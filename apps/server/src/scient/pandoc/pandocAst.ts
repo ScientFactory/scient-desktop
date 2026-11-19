@@ -33,6 +33,13 @@ export function isPandocNode(value: unknown): value is PandocNode {
   return Predicate.isObject(value) && Predicate.isString((value as { t?: unknown }).t);
 }
 
+/** The raw HTML text of an inline, or null when it is not a raw HTML inline. */
+export function rawHtmlInline(node: unknown): string | null {
+  if (!isPandocNode(node) || node.t !== "RawInline" || !Array.isArray(node.c)) return null;
+  const [format, text] = node.c;
+  return format === "html" && Predicate.isString(text) ? text.trim() : null;
+}
+
 /** Narrows the decoded top level into the mutable tree the passes rewrite. */
 export function toPandocDocument(decoded: {
   readonly "pandoc-api-version": ReadonlyArray<number>;

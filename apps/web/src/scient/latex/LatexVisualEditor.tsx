@@ -65,7 +65,7 @@ import {
 } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Code from "@tiptap/extension-code";
-import { LATEX_CANVAS_TEXT_MARKS } from "./latexTextFormatting";
+import { LATEX_CANVAS_TEXT_MARKS, latexConflictingTextMarks } from "./latexTextFormatting";
 import {
   LATEX_DIRECTION_MARKS,
   latexDocumentLanguage,
@@ -127,6 +127,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -175,7 +176,7 @@ import { DocumentFooter } from "../writing/DocumentFooter";
 import { countLatexWords } from "./latexWordCount";
 import { commandShortcut, menuShortcut } from "../keyboard/presentation";
 import { WritingCommandIcon } from "../writing/commandIcons";
-import { WRITING_COMMAND_LABELS } from "../writing/commandNames";
+import { WRITING_COMMAND_LABELS, type WritingCommandId } from "../writing/commandNames";
 import { scientMarkdownShortcut } from "../markdownEditor/shortcuts";
 import {
   DockButton,
@@ -5723,18 +5724,65 @@ const LatexScientific = Node.create({
   },
 });
 
-function toggleLatexProseMark(editor: Editor | null, mark: "bold" | "italic" | "code"): boolean {
+/** One row of the Formatting card; `mathFormat` is set for the styles that also act inside math. */
+interface LatexFormatAction {
+  readonly id: string;
+  readonly mathFormat?: "bold" | "italic" | "monospace";
+  readonly label: string;
+  readonly icon: ReactNode;
+  readonly action: () => boolean;
+  readonly active: boolean;
+  readonly preserveIconWeight: boolean;
+  readonly disabled: boolean;
+}
+
+type LatexProseMark =
+  | "bold"
+  | "italic"
+  | "code"
+  | "latexUline"
+  | "latexStrike"
+  | "latexSubscript"
+  | "latexSuperscript"
+  | "latexSmallCaps";
+
+function toggleLatexProseMark(editor: Editor | null, mark: LatexProseMark): boolean {
+  if (!editor) return false;
+  // An existing `\underline` counts as underlined: the command removes it rather than adding `\uline`.
+  if (mark === "latexUline" && editor.isActive("underline"))
+    return editor.chain().focus().unsetMark("underline").unsetMark("latexUline").run();
+  let chain = editor.chain().focus();
+  for (const conflict of latexConflictingTextMarks(mark)) chain = chain.unsetMark(conflict);
+  return chain.toggleMark(mark).run();
+}
+
+/** Writing commands that toggle one prose mark (bold, italic and code also act inside math). */
+const LATEX_PROSE_MARK_COMMANDS: Readonly<Record<string, LatexProseMark | undefined>> = {
+  "latex.underline": "latexUline",
+  "latex.strike": "latexStrike",
+  "latex.subscript": "latexSubscript",
+  "latex.superscript": "latexSuperscript",
+  "latex.smallCaps": "latexSmallCaps",
+};
+
+/** Character styles Clear formatting removes; direction and language marks stay. */
+const LATEX_CLEARED_MARKS = [
+  "bold",
+  "italic",
+  "code",
+  "underline",
+  "latexFontSize",
+  "latexFontFamily",
+  "latexColor",
+  "latexBackground",
+  ...LATEX_CANVAS_TEXT_MARKS.map(({ name }) => name),
+];
+
+function clearLatexProseFormatting(editor: Editor | null): boolean {
   if (!editor) return false;
   let chain = editor.chain().focus();
-  // A mark replaces the others of its kind: weight, shape, or family.
-  const conflicts =
-    mark === "bold"
-      ? ["latexMedium"]
-      : mark === "code"
-        ? ["latexRoman", "latexSans"]
-        : ["latexSmallCaps", "latexSlanted", "latexUpright"];
-  for (const conflict of conflicts) chain = chain.unsetMark(conflict);
-  return chain.toggleMark(mark).run();
+  for (const mark of LATEX_CLEARED_MARKS) chain = chain.unsetMark(mark);
+  return chain.run();
 }
 
 const LatexTextMarks = LATEX_CANVAS_TEXT_MARKS.map(({ name, style }) =>
@@ -9009,6 +9057,15 @@ function LatexVisualEditorReady(
           latexVisualLayoutProfile(mathSetupSource).baseFontPt,
         )
       );
+    const proseMark = LATEX_PROSE_MARK_COMMANDS[id];
+    if (proseMark)
+      return mathTarget.current
+        ? false
+        : toggleLatexProseMark(editor ? latexEditingTarget(editor) : null, proseMark);
+    if (id === "latex.clearFormatting")
+      return mathTarget.current
+        ? false
+        : clearLatexProseFormatting(editor ? latexEditingTarget(editor) : null);
     if (id === "latex.link") {
       const link = insertActions.find((action) => action.id === "link");
       if (!link || link.disabled || link.disabledReason) return false;
@@ -9733,8 +9790,8 @@ function LatexVisualEditorReady(
     };
   }, [editor, pageCount, pageBuild]);
 
-  // The same inline formatting, in the same order, as the Markdown bar; LaTeX
-  // has no strikethrough.
+  // The same character styles, in the same order, as the Markdown Formatting card. Bold, italic
+  // and code also act inside math; the others apply to prose only.
   // Inline formatting acts on text; on an object (title, figure, equation) it is off.
   const editingPresentation = useLatexEditingPresentation(
     editor,
@@ -9742,7 +9799,20 @@ function LatexVisualEditorReady(
   );
   const editingTarget = editingPresentation.editor;
   const formattingAvailable = editingPresentation.formattingAvailable;
-  const formatActions = [
+  const proseFormat = (
+    id: string,
+    command: WritingCommandId,
+    active: boolean,
+  ): LatexFormatAction => ({
+    id,
+    label: messages(WRITING_COMMAND_LABELS[command]),
+    icon: <WritingCommandIcon command={command} />,
+    action: () => shortcutAction(id),
+    active,
+    preserveIconWeight: false,
+    disabled: !formattingAvailable,
+  });
+  const formatActions: readonly LatexFormatAction[] = [
     {
       id: "latex.bold",
       mathFormat: "bold" as const,
@@ -9763,6 +9833,11 @@ function LatexVisualEditorReady(
       preserveIconWeight: false,
       disabled: !formattingAvailable,
     },
+    proseFormat("latex.underline", "underline", editingPresentation.underline),
+    proseFormat("latex.strike", "strikethrough", editingPresentation.strike),
+    proseFormat("latex.subscript", "subscript", editingPresentation.subscript),
+    proseFormat("latex.superscript", "superscript", editingPresentation.superscript),
+    proseFormat("latex.smallCaps", "smallCaps", editingPresentation.smallCaps),
     {
       id: "latex.inlineCode",
       mathFormat: "monospace" as const,
@@ -10133,11 +10208,16 @@ function LatexVisualEditorReady(
           key={action.id}
           checked={
             mathActive
-              ? activeMathFormat(renderedMathTarget, action.mathFormat, mathFormattingState)
-              : Boolean(action.active)
+              ? action.mathFormat !== undefined &&
+                activeMathFormat(renderedMathTarget, action.mathFormat, mathFormattingState)
+              : action.active
           }
           disabled={
-            readOnly || !editor || mathFormattingUnavailable || (!mathActive && action.disabled)
+            readOnly ||
+            !editor ||
+            (mathActive
+              ? mathFormattingUnavailable || action.mathFormat === undefined
+              : action.disabled)
           }
           aria-keyshortcuts={commandShortcut(action.id)?.ariaKeyShortcuts}
           onClick={action.action}
@@ -10145,6 +10225,18 @@ function LatexVisualEditorReady(
           <MenuRow icon={action.icon} label={action.label} shortcut={commandShortcut(action.id)} />
         </DockCommandCheckboxItem>
       ))}
+      <MenuSeparator />
+      <DockCommandItem
+        disabled={readOnly || !editor || mathActive || !formattingAvailable}
+        aria-keyshortcuts={commandShortcut("latex.clearFormatting")?.ariaKeyShortcuts}
+        onClick={() => shortcutAction("latex.clearFormatting")}
+      >
+        <MenuRow
+          icon={<WritingCommandIcon command="clearFormatting" />}
+          label={messages(WRITING_COMMAND_LABELS.clearFormatting)}
+          shortcut={commandShortcut("latex.clearFormatting")}
+        />
+      </DockCommandItem>
     </>
   );
   const fontEngine = latexFontEngine(mathSetupSource);

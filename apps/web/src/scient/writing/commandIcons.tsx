@@ -1,4 +1,5 @@
 import {
+  ALargeSmall,
   Bold,
   Code,
   Italic,
@@ -8,8 +9,13 @@ import {
   ListX,
   Plus,
   Redo2,
+  RemoveFormatting,
+  Strikethrough,
+  Subscript,
+  Superscript,
   TextInitial,
   TextQuote,
+  Underline,
   Undo2,
 } from "lucide-react";
 
@@ -30,8 +36,20 @@ export function WritingCommandIcon(props: {
       return <Bold className={className} strokeWidth={2.5} />;
     case "italic":
       return <Italic className={className} />;
+    case "underline":
+      return <Underline className={className} />;
+    case "strikethrough":
+      return <Strikethrough className={className} />;
+    case "subscript":
+      return <Subscript className={className} />;
+    case "superscript":
+      return <Superscript className={className} />;
+    case "smallCaps":
+      return <ALargeSmall className={className} />;
     case "inlineCode":
       return <Code className={className} />;
+    case "clearFormatting":
+      return <RemoveFormatting className={className} />;
     case "link":
       return <Link2 className={className} />;
     case "text":

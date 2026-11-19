@@ -38,13 +38,11 @@ import {
   Minus,
   NotebookText,
   PanelTop,
-  RemoveFormatting,
   Rows3,
   Search,
   Sigma,
   Split,
   SquareCode,
-  Strikethrough,
   Table as TableIcon,
   Trash2,
 } from "lucide-react";
@@ -95,7 +93,7 @@ import { FontControls } from "../../writing/FontControls";
 import { TextMenu, TextMenuItems } from "../../writing/TextMenu";
 import { MarkdownDocumentSettings } from "./MarkdownDocumentSettings";
 import { DockCommandCheckboxItem } from "../../writing/dockChrome";
-import { WRITING_COMMAND_LABELS } from "../../writing/commandNames";
+import { WRITING_COMMAND_LABELS, type WritingCommandId } from "../../writing/commandNames";
 
 import {
   filterScientMarkdownSlashCommands,
@@ -134,9 +132,11 @@ const ignoreWikiLinkSelection = () => undefined;
 const createLinkEditorHandle = () => PopoverCreateHandle();
 type LinkEditorHandle = ReturnType<typeof createLinkEditorHandle>;
 
+const MENU_ICON_CLASS = "size-4 text-muted-foreground";
+
 /** One icon per command, shared by the dock menus and the slash menu. */
 function commandIcon(command: ScientMarkdownCommand): ReactNode {
-  const className = "size-4 text-muted-foreground";
+  const className = MENU_ICON_CLASS;
   switch (command) {
     case "bold":
       return <WritingCommandIcon command="bold" className={className} />;
@@ -145,7 +145,7 @@ function commandIcon(command: ScientMarkdownCommand): ReactNode {
     case "inline-code":
       return <WritingCommandIcon command="inlineCode" className={className} />;
     case "strike":
-      return <Strikethrough className={className} />;
+      return <WritingCommandIcon command="strikethrough" className={className} />;
     case "paragraph":
       return <WritingCommandIcon command="text" className={className} />;
     case "heading-1":
@@ -323,59 +323,51 @@ function FormattingMenuItems({
   controller: ScientMarkdownEditorView;
   snapshot: ScientMarkdownEditorSnapshot;
 }) {
-  const gt = useGT();
   const messages = useMessages();
   const active = new Set(snapshot.activeMarks);
+  // Same order as LaTeX Visual. Subscript, superscript and small caps have no default key.
   const items: ReadonlyArray<{
     command: ScientMarkdownCommand;
-    label: string;
+    name: WritingCommandId;
     mark: string;
     shortcut: ScientMarkdownShortcutId;
   }> = [
-    {
-      command: "bold",
-      label: messages(WRITING_COMMAND_LABELS.bold),
-      mark: "strong",
-      shortcut: "bold",
-    },
-    {
-      command: "italic",
-      label: messages(WRITING_COMMAND_LABELS.italic),
-      mark: "em",
-      shortcut: "italic",
-    },
-    {
-      command: "inline-code",
-      label: messages(WRITING_COMMAND_LABELS.inlineCode),
-      mark: "code",
-      shortcut: "inlineCode",
-    },
-    { command: "strike", label: gt("Strikethrough"), mark: "strike", shortcut: "strike" },
+    { command: "bold", name: "bold", mark: "strong", shortcut: "bold" },
+    { command: "italic", name: "italic", mark: "em", shortcut: "italic" },
+    { command: "underline", name: "underline", mark: "underline", shortcut: "underline" },
+    { command: "strike", name: "strikethrough", mark: "strike", shortcut: "strike" },
+    { command: "subscript", name: "subscript", mark: "subscript", shortcut: "subscript" },
+    { command: "superscript", name: "superscript", mark: "superscript", shortcut: "superscript" },
+    { command: "small-caps", name: "smallCaps", mark: "small_caps", shortcut: "smallCaps" },
+    { command: "inline-code", name: "inlineCode", mark: "code", shortcut: "inlineCode" },
   ];
   return (
     <>
-      {items.map((item) => (
-        <DockCommandCheckboxItem
-          key={item.command}
-          checked={active.has(item.mark)}
-          aria-keyshortcuts={scientMarkdownShortcut(item.shortcut).ariaKeyShortcuts}
-          onClick={() => controller.execute(item.command)}
-        >
-          <MenuRow
-            icon={commandIcon(item.command)}
-            label={item.label}
-            shortcut={scientMarkdownShortcut(item.shortcut)}
-          />
-        </DockCommandCheckboxItem>
-      ))}
+      {items.map((item) => {
+        const shortcut = scientMarkdownShortcut(item.shortcut);
+        return (
+          <DockCommandCheckboxItem
+            key={item.command}
+            checked={active.has(item.mark)}
+            aria-keyshortcuts={shortcut.ariaKeyShortcuts}
+            onClick={() => controller.execute(item.command)}
+          >
+            <MenuRow
+              icon={<WritingCommandIcon command={item.name} className={MENU_ICON_CLASS} />}
+              label={messages(WRITING_COMMAND_LABELS[item.name])}
+              shortcut={shortcut}
+            />
+          </DockCommandCheckboxItem>
+        );
+      })}
       <MenuSeparator />
       <MenuItem
         onClick={() => controller.execute("clear-formatting")}
         aria-keyshortcuts={scientMarkdownShortcut("clearFormatting").ariaKeyShortcuts}
       >
         <MenuRow
-          icon={<RemoveFormatting className="size-4 text-muted-foreground" />}
-          label={gt("Clear formatting")}
+          icon={<WritingCommandIcon command="clearFormatting" className={MENU_ICON_CLASS} />}
+          label={messages(WRITING_COMMAND_LABELS.clearFormatting)}
           shortcut={scientMarkdownShortcut("clearFormatting")}
         />
       </MenuItem>

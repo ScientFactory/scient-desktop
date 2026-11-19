@@ -643,6 +643,47 @@ describe("formatting menu focus", () => {
     expect(hint.getAttribute("aria-hidden")).toBe("true");
   });
 
+  it("sorts the Text menu by what a command acts on, and lists the character styles in order", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+    const { controlsHost } = await fixture(_fixture);
+    await act(() =>
+      controlsHost.querySelector<HTMLButtonElement>('button[aria-label="Text"]')!.click(),
+    );
+    const rows = [
+      ...document.body.querySelectorAll<HTMLElement>("[data-slot='menu-label'], [role='menuitem']"),
+    ].map((item) => item.textContent);
+    expect(rows).toEqual([
+      "Characters",
+      "Font / Size",
+      "Formatting",
+      "Paragraph",
+      "Paragraph style",
+      "Direction",
+    ]);
+    await act(() =>
+      [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+        .find((item) => item.textContent === "Formatting")!
+        .click(),
+    );
+    const styles = [
+      ...document.body.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]'),
+    ].map((item) => item.textContent ?? "");
+    for (const [index, label] of [
+      "Bold",
+      "Italic",
+      "Underline",
+      "Strikethrough",
+      "Subscript",
+      "Superscript",
+      "Small caps",
+      "Inline code",
+    ].entries())
+      expect(styles[index]).toMatch(new RegExp(`^${label}`, "u"));
+    expect(styles).toHaveLength(8);
+  });
+
   it("closes nested outline actions and focuses the chosen heading", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));

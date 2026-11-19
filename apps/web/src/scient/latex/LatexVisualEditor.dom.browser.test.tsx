@@ -218,7 +218,7 @@ describe("writing editor source transactions", () => {
     await act(() => trigger.click());
     return vi.waitFor(() => {
       const items = [...document.body.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')];
-      expect(items).toHaveLength(3);
+      expect(items).toHaveLength(8);
       return items;
     });
   }
@@ -1003,7 +1003,54 @@ Control & 1 \\\\
     expect(editor(_fixture).isActive("bold")).toBe(true);
   });
 
-  it("offers the Markdown bar's inline formatting in the same order, without strikethrough", async (testContext) => {
+  it("writes the new character styles, replaces one script with the other, and clears them", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    await mount(_fixture, "Hello \\underline{world} x2");
+    const style = async (label: string) => {
+      await act(() =>
+        _fixture.container.querySelector<HTMLButtonElement>('button[aria-label="Text"]')!.click(),
+      );
+      await act(() =>
+        [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+          .find((item) => item.textContent === "Formatting")!
+          .click(),
+      );
+      const row = await vi.waitFor(() => {
+        const item = [...document.body.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find(
+          (element) => element.textContent?.trim().startsWith(label),
+        );
+        expect(item).toBeDefined();
+        return item!;
+      });
+      await act(() => row.click());
+      await advance();
+    };
+    // An existing \\underline counts as underlined: Underline removes it instead of adding \\uline.
+    await act(() => editor(_fixture).commands.setTextSelection({ from: 7, to: 12 }));
+    await style("Underline");
+    expect(current).toContain("Hello world x2");
+    expect(current).not.toContain("ulem");
+    await act(() => editor(_fixture).commands.setTextSelection({ from: 1, to: 6 }));
+    await style("Underline");
+    expect(current).toContain("\\uline{Hello}");
+    expect(current).toContain("\\usepackage[normalem]{ulem}");
+    // Subscript replaces superscript on the same text.
+    await act(() => editor(_fixture).commands.setTextSelection({ from: 14, to: 15 }));
+    await style("Superscript");
+    expect(current).toContain("x\\textsuperscript{2}");
+    await style("Subscript");
+    expect(current).toContain("x\\textsubscript{2}");
+    expect(current).not.toContain("textsuperscript");
+    await act(() => editor(_fixture).commands.setTextSelection({ from: 1, to: 15 }));
+    await style("Clear formatting");
+    expect(current).toContain("Hello world x2");
+    expect(current).not.toContain("\\uline");
+  });
+
+  it("offers the Markdown Formatting card's character styles in the same order", async (testContext) => {
     await using _fixture = _createFixture(testContext);
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
     await _setupFixture0(_fixture);
@@ -1030,22 +1077,32 @@ Control & 1 \\\\
           items.map((item) =>
             item.textContent
               ?.trim()
-              .split(/Ctrl|⌘|⌥/)[0]
+              .split(/Ctrl|Shift|⌘|⌥|⇧/)[0]
               ?.trim(),
           ),
-        ).toEqual(["Bold", "Italic", "Inline code"]);
+        ).toEqual([
+          "Bold",
+          "Italic",
+          "Underline",
+          "Strikethrough",
+          "Subscript",
+          "Superscript",
+          "Small caps",
+          "Inline code",
+        ]);
         return items;
       });
     };
     await act(() => editor(_fixture).commands.setTextSelection({ from: 1, to: 6 }));
+    const code = 7;
     let items = await openFormatting();
-    await act(() => items[2]!.click());
+    await act(() => items[code]!.click());
     await advance();
     expect(current).toContain("\\texttt{Hello}");
     expect(editor(_fixture).isFocused).toBe(true);
     items = await openFormatting();
-    expect(items[2]!.getAttribute("aria-checked")).toBe("true");
-    await act(() => items[2]!.click());
+    expect(items[code]!.getAttribute("aria-checked")).toBe("true");
+    await act(() => items[code]!.click());
     await advance();
     expect(current).not.toContain("\\texttt");
     // Link lives in Insert, not in the bar.

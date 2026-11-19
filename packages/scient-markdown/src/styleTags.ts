@@ -1,0 +1,110 @@
+/**
+ * The exact HTML forms Scient reads and writes for character styles Markdown has no syntax for:
+ * underline, subscript, superscript and small caps. Anything else stays literal HTML source.
+ */
+import { parseMarkdownFontSpanOpen } from "./fontSpans.ts";
+
+/** The one `style` value Scient reads and writes for small caps. */
+export const MARKDOWN_SMALL_CAPS_STYLE = "font-variant:small-caps";
+
+export const MARKDOWN_STYLE_TAGS = {
+  underline: { name: "u", open: "<u>", close: "</u>" },
+  subscript: { name: "sub", open: "<sub>", close: "</sub>" },
+  superscript: { name: "sup", open: "<sup>", close: "</sup>" },
+  small_caps: {
+    name: "span",
+    open: `<span style="${MARKDOWN_SMALL_CAPS_STYLE}">`,
+    close: "</span>",
+  },
+} as const;
+
+/** Element names of the style tags, font spans included (`span`), for tag scans. */
+const MARKDOWN_STYLE_ELEMENT_NAMES = [
+  ...new Set(Object.values(MARKDOWN_STYLE_TAGS).map((tag) => tag.name)),
+];
+
+export type MarkdownStyleTag = keyof typeof MARKDOWN_STYLE_TAGS;
+
+const MARKDOWN_STYLE_TAG_NAMES = Object.keys(MARKDOWN_STYLE_TAGS) as MarkdownStyleTag[];
+
+/** The style a complete opening tag stands for, or null for any other HTML. */
+export function markdownStyleTagOfOpen(html: string): MarkdownStyleTag | null {
+  return MARKDOWN_STYLE_TAG_NAMES.find((name) => MARKDOWN_STYLE_TAGS[name].open === html) ?? null;
+}
+
+/** The style a `style` attribute value stands for (only small caps has one), or null. */
+export function markdownStyleTagOfStyle(style: string): MarkdownStyleTag | null {
+  return style === MARKDOWN_SMALL_CAPS_STYLE ? "small_caps" : null;
+}
+
+/** Every mark a recognised style tag stands for: the four tags and the two font spans. */
+export type MarkdownStyleMark = MarkdownStyleTag | "font_size" | "font_family";
+
+/** The marks each style mark excludes: itself, and subscript and superscript each other. */
+export const MARKDOWN_STYLE_MARK_EXCLUDES: Readonly<
+  Record<MarkdownStyleMark, readonly MarkdownStyleMark[]>
+> = {
+  underline: ["underline"],
+  subscript: ["subscript", "superscript"],
+  superscript: ["subscript", "superscript"],
+  small_caps: ["small_caps"],
+  font_size: ["font_size"],
+  font_family: ["font_family"],
+};
+
+/** The mark a complete opening tag stands for, font spans included, or null for other HTML. */
+function markdownStyleMarkOfOpen(html: string): MarkdownStyleMark | null {
+  const font = parseMarkdownFontSpanOpen(html);
+  if (font !== null) return "size" in font ? "font_size" : "font_family";
+  return markdownStyleTagOfOpen(html);
+}
+
+export interface MarkdownStyleTagPair {
+  readonly mark: MarkdownStyleMark;
+  /** The opening tag, as written. */
+  readonly open: string;
+  readonly contentStart: number;
+  /** Offset of the closing tag. */
+  readonly contentEnd: number;
+  /** Offset just after the closing tag. */
+  readonly end: number;
+}
+
+const ELEMENTS = MARKDOWN_STYLE_ELEMENT_NAMES.join("|");
+
+/**
+ * The recognised style tag pair opening at `from` (closing before `max`), or null when it stays
+ * source: no matching close; code, a comment or an escape between the tags; or an inner tag the
+ * outer mark excludes. The editor's reader and the source ledger both decide with this function.
+ */
+export function readMarkdownStyleTagPair(
+  src: string,
+  from: number,
+  max = src.length,
+): MarkdownStyleTagPair | null {
+  const match = new RegExp(`^<(${ELEMENTS})\\b[^>]*>`, "u").exec(src.slice(from, max));
+  const mark = match ? markdownStyleMarkOfOpen(match[0]) : null;
+  if (!match || mark === null) return null;
+  const [open, name] = match;
+  const contentStart = from + open.length;
+  const tags = new RegExp(`<${name}\\b[^>]*>|</${name}>`, "gu");
+  tags.lastIndex = contentStart;
+  let depth = 1;
+  let contentEnd = -1;
+  for (let tag = tags.exec(src); tag && tag.index < max; tag = tags.exec(src)) {
+    depth += tag[0] === `</${name}>` ? -1 : 1;
+    if (depth === 0) {
+      contentEnd = tag.index;
+      break;
+    }
+  }
+  if (contentEnd < 0) return null;
+  if (/`|<!--|\\</u.test(src.slice(contentStart, contentEnd + 1))) return null;
+  const opens = new RegExp(`<(?:${ELEMENTS})\\b[^>]*>`, "gu");
+  opens.lastIndex = contentStart;
+  for (let tag = opens.exec(src); tag && tag.index < contentEnd; tag = opens.exec(src)) {
+    const inner = markdownStyleMarkOfOpen(tag[0]);
+    if (inner !== null && MARKDOWN_STYLE_MARK_EXCLUDES[mark].includes(inner)) return null;
+  }
+  return { mark, open, contentStart, contentEnd, end: contentEnd + `</${name}>`.length };
+}
