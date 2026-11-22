@@ -1,7 +1,7 @@
 // Seeded editing gestures over many paragraph kinds: an edit is refused only for the known family
 // left refused on purpose (an emphasis delimiter between a letter and punctuation). Size and font
-// tags are written outside other styles, so a delimiter never touches them inside a word. Strike,
-// inline code and formulas are not exercised.
+// tags, then the other HTML tags, are written outside bold and italic, so a delimiter never
+// touches a tag inside a word. Strike, inline code and formulas are not exercised.
 import { TextSelection } from "prosemirror-state";
 import { describe, expect, it } from "vite-plus/test";
 import { runScientMarkdownCommand, type ScientMarkdownCommand } from "./commands";
@@ -24,6 +24,11 @@ const DOCUMENTS: Readonly<Record<string, string>> = {
   punctuation: "aa, bb. cc! (dd) ee?\n",
   sizeSpan: 'aa <span style="font-size:14pt">bb cc</span> dd ee\n',
   familySpan: "aa <span style=\"font-family:'Arial'\">bb cc</span> dd ee\n",
+  underline: "aa <u>bb cc</u> dd ee\n",
+  subSuperscript: "H<sub>2</sub>O and 10<sup>3</sup> mm\n",
+  smallCaps: 'aa <span style="font-variant:small-caps">bb cc</span> dd\n',
+  styleInEmphasis: "aa <u>**bb** cc</u> *dd*\n",
+  longWord: "unbelievable wonderful\n",
 };
 
 const COMMANDS: readonly ScientMarkdownCommand[] = [
@@ -35,6 +40,10 @@ const COMMANDS: readonly ScientMarkdownCommand[] = [
   "font-family-default",
   "bold",
   "italic",
+  "underline",
+  "subscript",
+  "superscript",
+  "small-caps",
 ];
 
 const SEQUENCES_PER_DOCUMENT = 120;

@@ -660,12 +660,13 @@ export const scientMarkdownSchema: Schema = new Schema({
       excludes: ["code", ...CODE_FREE_MARKS].join(" "),
     })
     .addBefore("code", "strike", strikeSpec)
-    .addBefore("code", "underline", underlineSpec)
-    .addBefore("code", "subscript", subscriptSpec)
-    .addBefore("code", "superscript", superscriptSpec)
-    .addBefore("code", "small_caps", smallCapsSpec)
-    // Rank sets nesting: a link stays whole, and size and font tags go outside every other style,
-    // so their delimiters never touch a span tag inside a word (CommonMark misreads it).
+    // Rank sets nesting: a link stays whole, size and font tags go outside every other style, and
+    // the other HTML tags outside bold, italic and strike, so a `**`, `*` or `~~` never touches a
+    // tag inside a word (CommonMark misreads it there).
+    .addToStart("small_caps", smallCapsSpec)
+    .addToStart("superscript", superscriptSpec)
+    .addToStart("subscript", subscriptSpec)
+    .addToStart("underline", underlineSpec)
     .addToStart("font_family", fontFamilySpec)
     .addToStart("font_size", fontSizeSpec)
     .addToStart("link", { ...linkSpec, attrs: { ...linkSpec.attrs, ...referenceAttributes } }),
@@ -1248,7 +1249,8 @@ export const scientMarkdownSerializer = new ScientMarkdownSerializer(
     ...Object.fromEntries(
       Object.entries(MARKDOWN_STYLE_TAGS).map(([name, tag]) => [
         name,
-        { open: tag.open, close: tag.close, expelEnclosingWhitespace: true, mixable: true },
+        // Not mixable: the writer would reorder them inside the delimiters already open.
+        { open: tag.open, close: tag.close, expelEnclosingWhitespace: true },
       ]),
     ),
   },

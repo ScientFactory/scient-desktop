@@ -156,3 +156,29 @@ describe("Markdown style tags", () => {
     expect(session.session.draftSource).toBe("שלום <u>עולם</u>\n");
   });
 });
+
+describe("Style tags are written outside bold and italic, inside size tags and links", () => {
+  const SIZE = '<span style="font-size:14pt">';
+  it.each([
+    ["unbel<u>iev</u>able", 2, 8, "bold", "un**bel**<u>**iev**</u>able"],
+    ["unbel<sup>iev</sup>able", 2, 8, "italic", "un*bel*<sup>*iev*</sup>able"],
+    ["un**believ**able", 4, 7, "underline", "un**be**<u>**lie**</u>**v**able"],
+    ["un*believ*able", 4, 7, "small-caps", `un*be*${SMALL_CAPS}*lie*</span>*v*able`],
+    ["**H2O**", 1, 2, "subscript", "**H**<sub>**2**</sub>**O**"],
+    [`un${SIZE}believ</span>able`, 4, 6, "superscript", `un${SIZE}be<sup>li</sup>ev</span>able`],
+    ["[abc](https://x.example)", 1, 2, "underline", "[a<u>b</u>c](https://x.example)"],
+  ] as const)("in %s", (source, from, to, command, expected) => {
+    const session = open(`${source}\n`);
+    select(session, from, to);
+    run(session, command);
+    expect(session.pendingWriteback).toBeNull();
+    expect(session.session.draftSource).toBe(`${expected}\n`);
+  });
+
+  it("writes a size tag outside an underline", () => {
+    const session = open("a <u>bcd</u> e\n");
+    select(session, 3, 4);
+    run(session, "font-size-14");
+    expect(session.session.draftSource).toBe(`a <u>b</u>${SIZE}<u>c</u></span><u>d</u> e\n`);
+  });
+});

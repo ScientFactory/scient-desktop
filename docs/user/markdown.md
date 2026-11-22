@@ -393,7 +393,9 @@ source. A tag inside another tag of the same kind is not read either, so no text
 silently loses its style. Inline code cannot sit inside these tags: a style applied
 across code skips it, and turning text into code removes them. When Scient writes a
 style, a space at its edge stays outside the tag, as for bold; a tag written by
-hand keeps the spaces it holds.
+hand keeps the spaces it holds. Scient writes these tags outside bold, italic and
+strikethrough (`<u>**word**</u>`), because CommonMark does not read a `**` placed
+between a tag and a letter inside a word.
 
 PDF export keeps the four styles. Word export writes them as Word's own underline,
 subscript, superscript and small caps. Other Markdown readers may show the tags
@@ -425,7 +427,9 @@ The choice is saved in the file as `<span style="font-size:12pt">…</span>` and
 are read; any other span stays literal source. A size inside another size, or a
 font inside another font, is not read either: the outer span stays source so no
 text silently loses its font. Fonts come from a fixed list; a name outside it is
-never applied. A size or font span is written inside links and outside bold, italic and strikethrough (`<span style="font-size:14pt">**word**</span>`).
+never applied. A size or font span is written outside every other style
+(`<span style="font-size:14pt"><u>**word**</u></span>`), but inside a link, so a
+link stays whole (`[a<span style="font-size:14pt">b</span>c](https://example.com)`).
 
 A space or line break at the edge of a style carries no style. Applying a size or
 font to a selection that ends with a space leaves that space unsized, and a space
