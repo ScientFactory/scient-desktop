@@ -44,9 +44,13 @@ describe("LaTeX character styles", () => {
       [" ", undefined],
       ["e", ["latexSmallCaps"]],
     ]);
+    // An edit elsewhere in the paragraph leaves every command's bytes as they were.
     const projection = projectLatexVisualDocument(source);
-    const unchanged = applyLatexVisualDocumentChange(source, projection, projection.content, {});
-    expect(unchanged === null || unchanged.source === source).toBe(true);
+    const content = structuredClone(projection.content) as JSONContent;
+    content.content![0]!.content![0]!.text = "Za ";
+    expect(applyLatexVisualDocumentChange(source, projection, content, {})?.source).toBe(
+      source.replace("a \\uline", "Za \\uline"),
+    );
   });
 
   it("writes a new underline as \\uline and adds ulem with normalem once", () => {

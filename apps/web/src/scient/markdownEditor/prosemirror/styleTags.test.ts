@@ -61,16 +61,20 @@ describe("Markdown style tags", () => {
   });
 
   it.each([
-    "a <u>x <u>y</u> z</u>\n",
-    "<sup>a<sub>b</sub>c</sup>\n",
-    "- <sup>a<sub>b</sub>c</sup>\n",
-  ])("keeps the outer tag as source when it holds a style it excludes: %s", (source) => {
-    const session = open(source);
-    // The outer tag stays literal; only the inner one is read.
-    expect(markedText(session, "superscript")).toEqual([]);
-    expect(markedText(session, "underline").length).toBeLessThanOrEqual(1);
-    expect(session.session.draftSource).toBe(source);
-  });
+    ["a <u>x <u>y</u> z</u>\n", "underline", ["y"]],
+    ["<sup>a<sub>b</sub>c</sup>\n", "subscript", ["b"]],
+    // In a list item the source ledger keeps the whole pair literal, inner tag included.
+    ["- <sup>a<sub>b</sub>c</sup>\n", "subscript", []],
+  ] as const)(
+    "keeps the outer tag as source when it holds a style it excludes: %s",
+    (source, inner, read) => {
+      const session = open(source);
+      // The outer tag stays literal; only the inner one is read.
+      expect(markedText(session, "superscript")).toEqual([]);
+      expect(markedText(session, inner)).toEqual(read);
+      expect(session.session.draftSource).toBe(source);
+    },
+  );
 
   it("never puts a style tag mark on code, even when added directly as a paste would", () => {
     const session = open("a `code` b\n");
