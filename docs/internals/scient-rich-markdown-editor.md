@@ -39,7 +39,8 @@ It also reads `<u>`, `<sub>`, `<sup>` and `<span style="font-variant:small-caps"
 The tokenizer rule `scient_style_tag` reads all these tags; which pairs count is decided by
 `readMarkdownStyleTagPair` in `packages/scient-markdown/src/styleTags.ts`, shared with the
 source ledger. A block containing a style tag pair that cannot be read faithfully, such as
-nested spans of the same kind, remains editable as source.
+nested spans of the same kind or content that leaves `*`, `~`, `_`, a bracket or a link
+destination open across the tag, remains editable as source.
 Whole-document font choices use the `fontsize` and `mainfont` keys in YAML front matter.
 Mark rank is `link`, `font_size`, `font_family`, then `underline`, `subscript`, `superscript`,
 `small_caps`, then `em`, `strong`, `strike`, `code`. None of the HTML-tag marks is `mixable`,

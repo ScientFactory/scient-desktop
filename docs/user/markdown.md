@@ -390,7 +390,9 @@ other styles are saved as these exact HTML forms: `<u>…</u>`, `<sub>…</sub>`
 `<sup>…</sup>` and `<span style="font-variant:small-caps">…</span>`. Only these
 forms are read; any other HTML, such as `<ins>` or `<u class="…">`, stays literal
 source. A tag inside another tag of the same kind is not read either, so no text
-silently loses its style. Inline code cannot sit inside these tags: a style applied
+silently loses its style. Nor is a pair that crosses Markdown syntax, such as
+`<u>a *b</u> c*`: the italic is kept and the tags stay source; the same holds for
+size and font spans. Inline code cannot sit inside these tags: a style applied
 across code skips it, and turning text into code removes them. When Scient writes a
 style, a space at its edge stays outside the tag, as for bold; a tag written by
 hand keeps the spaces it holds. Scient writes these tags outside bold, italic and

@@ -73,9 +73,25 @@ export interface MarkdownStyleTagPair {
 const ELEMENTS = MARKDOWN_STYLE_ELEMENT_NAMES.join("|");
 
 /**
+ * Whether Markdown syntax inside a tag pair is left open, so it would pair with syntax outside
+ * the tags, as in `<u>a *b</u> c*`: an odd count of `*`, `~` or word-edge `_` runs, unbalanced
+ * brackets, or a link destination left open. Math and escaped characters do not count.
+ */
+function leavesMarkdownSyntaxOpen(content: string): boolean {
+  const text = content
+    .replace(/\$\$[\s\S]*?\$\$|\$[^$]*\$|\\\([\s\S]*?\\\)/gu, "")
+    .replace(/\\[\s\S]/gu, "");
+  const count = (pattern: RegExp) => text.match(pattern)?.length ?? 0;
+  if (count(/\*+/gu) % 2 === 1 || count(/~+/gu) % 2 === 1) return true;
+  if (count(/(?<![\p{L}\p{N}])_+|_+(?![\p{L}\p{N}])/gu) % 2 === 1) return true;
+  if (count(/\[/gu) !== count(/\]/gu)) return true;
+  return text.includes("](") && count(/\(/gu) !== count(/\)/gu);
+}
+
+/**
  * The recognised style tag pair opening at `from` (closing before `max`), or null when it stays
- * source: no matching close; code, a comment or an escape between the tags; or an inner tag the
- * outer mark excludes. The editor's reader and the source ledger both decide with this function.
+ * source: no matching close; code, a comment or an escape between the tags; Markdown syntax that
+ * crosses a tag; or an inner tag the outer mark excludes. The editor's reader and the source ledger both decide with this function.
  */
 export function readMarkdownStyleTagPair(
   src: string,
@@ -100,6 +116,7 @@ export function readMarkdownStyleTagPair(
   }
   if (contentEnd < 0) return null;
   if (/`|<!--|\\</u.test(src.slice(contentStart, contentEnd + 1))) return null;
+  if (leavesMarkdownSyntaxOpen(src.slice(contentStart, contentEnd))) return null;
   const opens = new RegExp(`<(?:${ELEMENTS})\\b[^>]*>`, "gu");
   opens.lastIndex = contentStart;
   for (let tag = opens.exec(src); tag && tag.index < contentEnd; tag = opens.exec(src)) {

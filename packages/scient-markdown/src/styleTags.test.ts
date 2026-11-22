@@ -47,8 +47,26 @@ describe("readMarkdownStyleTagPair", () => {
     "<sup>a<sub>b</sub>c</sup>",
     "<sub>a<sup>b</sup>c</sub>",
     "<u>unclosed",
+    "<u>a *b</u> c*",
+    "<u>a **b</u> c**",
+    "<u>a ~~b</u> c~~",
+    "<u>a _b</u> c_",
+    "<u>[a](b</u>)",
+    "<u>[a</u>](b)",
   ])("refuses what the editor leaves as source: %s", (src) => {
     expect(readMarkdownStyleTagPair(src, 0)).toBeNull();
+  });
+
+  it.each([
+    "<u>a *b* c</u>",
+    "<u>a ~~b~~ c</u>",
+    "<u>a ***b*** c **d**</u>",
+    "<u>snake_case</u>",
+    "<u>2\\*3</u>",
+    "<u>$a*b$</u>",
+    "<u>[a](b)</u>",
+  ])("reads Markdown syntax closed inside the tags: %s", (src) => {
+    expect(readMarkdownStyleTagPair(src, 0)?.mark).toBe("underline");
   });
 
   it("lets marks that do not exclude each other nest", () => {

@@ -76,6 +76,22 @@ describe("Markdown style tags", () => {
     },
   );
 
+  it("keeps the emphasis of a tag pair that crosses it, leaving the tags as source", () => {
+    const session = open("<u>a *b</u> c* z\n");
+    expect(markedText(session, "underline")).toEqual([]);
+    expect(markedText(session, "em")).toEqual(["b</u> c"]);
+  });
+
+  it.each(["2*3 x", "~5 x", "_a x", "[x y", "f(x](y"])(
+    "reads its own underline back around characters Markdown treats as syntax: %s",
+    (text) => {
+      const session = open(`${text}\n`);
+      select(session, 0, text.length);
+      run(session, "underline");
+      expect(markedText(open(session.session.draftSource), "underline").join("")).toBe(text);
+    },
+  );
+
   it("never puts a style tag mark on code, even when added directly as a paste would", () => {
     const session = open("a `code` b\n");
     const underline = session.state.schema.marks.underline!.create();
