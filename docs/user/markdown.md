@@ -384,6 +384,7 @@ formatting. The same card, in the same order, is in LaTeX Visual. Subscript and
 superscript exclude each other: applying one removes the other. Shortcuts:
 Command/Ctrl+B, I, U, Shift+X (strikethrough), E (inline code) and `\` (clear
 formatting). Subscript, superscript and small caps have no default shortcut.
+Clear formatting removes every character style, size and font, and keeps links.
 
 Markdown has its own syntax only for bold, italic, strikethrough and code. The
 other styles are saved as these exact HTML forms: `<u>…</u>`, `<sub>…</sub>`,

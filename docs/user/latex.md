@@ -170,7 +170,7 @@ existing `\underline{…}` is kept as written, and the Underline command removes
 Subscript, superscript and small caps are written `\textsubscript{…}`,
 `\textsuperscript{…}` and `\textsc{…}`. Inside math only Bold, Italic and
 Monospace apply. Clear formatting removes character styles, sizes, fonts and
-colours, and keeps language and direction.
+colours, and keeps links, language and direction.
 
 **Text > Paragraph style** contains Paragraph,
 the heading levels, Quote and Long quotation, plus Part and Chapter where

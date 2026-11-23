@@ -486,18 +486,25 @@ function setMarkdownBlockStyle(
   };
 }
 
-/** Strip every character mark in the selection (or stored marks at the caret). */
+/**
+ * Strip every character mark but links in the selection (or stored marks at the caret). A link
+ * is content, not formatting, as in LaTeX Visual.
+ */
 function clearMarkdownFormatting(): Command {
   return (state, dispatch) => {
     if (!dispatch) return true;
     const { from, to, empty } = state.selection;
+    const link = state.schema.marks.link;
     if (empty) {
-      dispatch(state.tr.setStoredMarks([]));
+      const kept = (state.storedMarks ?? state.selection.$from.marks()).filter(
+        (mark) => mark.type === link,
+      );
+      dispatch(state.tr.setStoredMarks(kept));
       return true;
     }
     let transaction = state.tr;
     for (const markType of Object.values(state.schema.marks)) {
-      transaction = transaction.removeMark(from, to, markType);
+      if (markType !== link) transaction = transaction.removeMark(from, to, markType);
     }
     if (transaction.docChanged || transaction.storedMarks !== state.storedMarks) {
       dispatch(transaction);
