@@ -4,7 +4,7 @@
  */
 import { DOMParser, DOMSerializer } from "prosemirror-model";
 import { EditorState } from "prosemirror-state";
-import { __parseFromClipboard, EditorView } from "prosemirror-view";
+import { EditorView } from "prosemirror-view";
 import { describe, expect, it } from "vite-plus/test";
 import { scientMarkdownSchema, scientMarkdownSerializer } from "./schema";
 import { ScientProseMirrorSession } from "./session";
@@ -52,15 +52,21 @@ describe("pasted underline", () => {
     // The HTML ProseMirror puts on the clipboard comes from the schema's toDOM.
     const html = document.createElement("div");
     html.append(DOMSerializer.fromSchema(scientMarkdownSchema).serializeFragment(doc.content));
-    const view = new EditorView(document.createElement("div"), {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const view = new EditorView(host, {
       state: EditorState.create({ schema: scientMarkdownSchema }),
     });
-    const slice = __parseFromClipboard(view, "", html.innerHTML, false, view.state.doc.resolve(1));
-    view.destroy();
+    const data = new DataTransfer();
+    data.setData("text/html", html.innerHTML);
+    data.setData("text/plain", "the guide");
+    view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true }));
     const marks: string[] = [];
-    slice.content.descendants((node) => {
+    view.state.doc.descendants((node) => {
       if (node.isText) marks.push(...node.marks.map((mark) => mark.type.name));
     });
+    view.destroy();
+    host.remove();
     expect(html.innerHTML).toContain("<u>the guide</u>");
     expect(marks.sort()).toEqual(["link", "underline"]);
   });
