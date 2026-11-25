@@ -2,9 +2,12 @@
  * Underline read from pasted HTML: a CSS underline becomes the underline mark, except on link
  * text, which other applications underline only for display.
  */
-import { DOMParser } from "prosemirror-model";
+import { DOMParser, DOMSerializer } from "prosemirror-model";
+import { EditorState } from "prosemirror-state";
+import { __parseFromClipboard, EditorView } from "prosemirror-view";
 import { describe, expect, it } from "vite-plus/test";
 import { scientMarkdownSchema, scientMarkdownSerializer } from "./schema";
+import { ScientProseMirrorSession } from "./session";
 
 function pasted(html: string): string {
   const host = document.createElement("div");
@@ -39,5 +42,26 @@ describe("pasted underline", () => {
 
   it("keeps the paragraph of an underlined block element", () => {
     expect(pasted(`<p style="text-decoration:underline">a</p><p>b</p>`)).toBe("<u>a</u>\n\nb");
+  });
+
+  it("keeps a link underlined by hand through a copy and paste inside Scient", () => {
+    const { doc } = new ScientProseMirrorSession({
+      source: "[<u>the guide</u>](https://e.com)\n",
+      revision: "r0",
+    }).state;
+    // The HTML ProseMirror puts on the clipboard comes from the schema's toDOM.
+    const html = document.createElement("div");
+    html.append(DOMSerializer.fromSchema(scientMarkdownSchema).serializeFragment(doc.content));
+    const view = new EditorView(document.createElement("div"), {
+      state: EditorState.create({ schema: scientMarkdownSchema }),
+    });
+    const slice = __parseFromClipboard(view, "", html.innerHTML, false, view.state.doc.resolve(1));
+    view.destroy();
+    const marks: string[] = [];
+    slice.content.descendants((node) => {
+      if (node.isText) marks.push(...node.marks.map((mark) => mark.type.name));
+    });
+    expect(html.innerHTML).toContain("<u>the guide</u>");
+    expect(marks.sort()).toEqual(["link", "underline"]);
   });
 });

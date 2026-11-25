@@ -60,14 +60,22 @@ describe("Markdown style tags", () => {
     expect(session.session.draftSource).toBe(`${source}\n`);
   });
 
-  it.each(["a <u>x <u>y</u> z</u>\n", "<sup>a<sub>b</sub>c</sup>\n", "<u>a *b</u> c* z\n"])(
-    "keeps a paragraph as source when a tag pair cannot be read faithfully: %s",
-    (source) => {
-      const session = open(source);
-      expect(session.state.doc.firstChild!.type.name).toBe("raw_block");
-      expect(session.session.draftSource).toBe(source);
-    },
-  );
+  it.each([
+    "a <u>x <u>y</u> z</u>\n",
+    "<sup>a<sub>b</sub>c</sup>\n",
+    "<u>a *b</u> c* z\n",
+    '<u>a <b title="</u>">t</b> c</u> d\n',
+  ])("keeps a paragraph as source when a tag pair cannot be read faithfully: %s", (source) => {
+    const session = open(source);
+    expect(session.state.doc.firstChild!.type.name).toBe("raw_block");
+    expect(session.session.draftSource).toBe(source);
+  });
+
+  it("keeps a paragraph with an unclosed tag as rich text", () => {
+    const session = open("a <u>b c\n");
+    expect(session.state.doc.firstChild!.type.name).toBe("paragraph");
+    expect(markedText(session, "underline")).toEqual([]);
+  });
 
   it("keeps the whole pair literal in a list item, inner tag included", () => {
     const source = "- <sup>a<sub>b</sub>c</sup>\n";

@@ -76,12 +76,21 @@ const ELEMENTS = MARKDOWN_STYLE_ELEMENT_NAMES.join("|");
 const UNESCAPED_BACKTICK = /(?:^|[^\\])(?:\\\\)*`/u;
 const ESCAPED_STYLE_TAG = new RegExp(`(?:^|[^\\\\])\\\\(?:\\\\\\\\)*</?(?:${ELEMENTS})\\b`, "u");
 
+// An unescaped tag still open at the end of the content: the close found sits in its attributes.
+const OPEN_TAG_AT_END = /(?:^|[^\\])(?:\\\\)*<\/?[A-Za-z][^<>]*$/u;
+
 /**
- * Whether text between the tags, closing tag included, can hide a tag from the raw scan:
- * code (an unescaped backtick), a comment, or an escaped style tag such as `a\</u>`.
+ * Whether the content can hide a tag from the raw scan: code (an unescaped backtick), a comment,
+ * an escaped style tag such as `a\</u>`, or an attribute holding the close (`<b title="</u>">`).
  */
-function hidesStyleTag(text: string): boolean {
-  return text.includes("<!--") || UNESCAPED_BACKTICK.test(text) || ESCAPED_STYLE_TAG.test(text);
+function hidesStyleTag(content: string, close: string): boolean {
+  const text = content + close;
+  return (
+    text.includes("<!--") ||
+    UNESCAPED_BACKTICK.test(text) ||
+    ESCAPED_STYLE_TAG.test(text) ||
+    OPEN_TAG_AT_END.test(content)
+  );
 }
 
 /**
@@ -128,7 +137,7 @@ export function readMarkdownStyleTagPair(
   }
   if (contentEnd < 0) return null;
   const end = contentEnd + `</${name}>`.length;
-  if (hidesStyleTag(src.slice(contentStart, end))) return "unsupported";
+  if (hidesStyleTag(src.slice(contentStart, contentEnd), `</${name}>`)) return "unsupported";
   if (leavesMarkdownSyntaxOpen(src.slice(contentStart, contentEnd))) return "unsupported";
   const opens = new RegExp(`<(?:${ELEMENTS})\\b[^>]*>`, "gu");
   opens.lastIndex = contentStart;
