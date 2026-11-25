@@ -80,16 +80,18 @@ describe("readMarkdownStyleTagPair", () => {
     "<u>$a*b$</u>",
     "<u>[a](b)</u>",
   ])("reads Markdown syntax closed inside the tags: %s", (src) => {
-    expect(readMarkdownStyleTagPair(src, 0)?.mark).toBe("underline");
+    expect(readMarkdownStyleTagPair(src, 0)).toMatchObject({ mark: "underline" });
   });
 
   it("lets marks that do not exclude each other nest", () => {
-    expect(readMarkdownStyleTagPair("<u>a <sub>b</sub></u>", 0)?.mark).toBe("underline");
+    expect(readMarkdownStyleTagPair("<u>a <sub>b</sub></u>", 0)).toMatchObject({
+      mark: "underline",
+    });
     expect(
       readMarkdownStyleTagPair(
         '<span style="font-variant:small-caps">a <span style="font-size:14pt">b</span></span>',
         0,
-      )?.mark,
-    ).toBe("small_caps");
+      ),
+    ).toMatchObject({ mark: "small_caps" });
   });
 });
