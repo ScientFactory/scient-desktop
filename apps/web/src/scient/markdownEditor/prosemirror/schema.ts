@@ -742,7 +742,8 @@ gfmTokenizer.inline.ruler.before("html_inline", "scient_hard_break", (state, sil
 // every open token its close.
 gfmTokenizer.inline.ruler.before("html_inline", "scient_style_tag", (state, silent) => {
   const pair = readMarkdownStyleTagPair(state.src, state.pos, state.posMax);
-  if (pair === null) return false;
+  if (pair === "unsupported" && !silent && state.env) state.env.unsupportedStyleTag = true;
+  if (pair === null || pair === "unsupported") return false;
   if (!silent) {
     const open = state.push(`${pair.mark}_open`, "", 1);
     open.meta = parseMarkdownFontSpanOpen(pair.open);

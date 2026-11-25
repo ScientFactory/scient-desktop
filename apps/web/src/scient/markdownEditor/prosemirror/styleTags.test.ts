@@ -60,26 +60,20 @@ describe("Markdown style tags", () => {
     expect(session.session.draftSource).toBe(`${source}\n`);
   });
 
-  it.each([
-    ["a <u>x <u>y</u> z</u>\n", "underline", ["y"]],
-    ["<sup>a<sub>b</sub>c</sup>\n", "subscript", ["b"]],
-    // In a list item the source ledger keeps the whole pair literal, inner tag included.
-    ["- <sup>a<sub>b</sub>c</sup>\n", "subscript", []],
-  ] as const)(
-    "keeps the outer tag as source when it holds a style it excludes: %s",
-    (source, inner, read) => {
+  it.each(["a <u>x <u>y</u> z</u>\n", "<sup>a<sub>b</sub>c</sup>\n", "<u>a *b</u> c* z\n"])(
+    "keeps a paragraph as source when a tag pair cannot be read faithfully: %s",
+    (source) => {
       const session = open(source);
-      // The outer tag stays literal; only the inner one is read.
-      expect(markedText(session, "superscript")).toEqual([]);
-      expect(markedText(session, inner)).toEqual(read);
+      expect(session.state.doc.firstChild!.type.name).toBe("raw_block");
       expect(session.session.draftSource).toBe(source);
     },
   );
 
-  it("keeps the emphasis of a tag pair that crosses it, leaving the tags as source", () => {
-    const session = open("<u>a *b</u> c* z\n");
-    expect(markedText(session, "underline")).toEqual([]);
-    expect(markedText(session, "em")).toEqual(["b</u> c"]);
+  it("keeps the whole pair literal in a list item, inner tag included", () => {
+    const source = "- <sup>a<sub>b</sub>c</sup>\n";
+    const session = open(source);
+    expect(markedText(session, "subscript")).toEqual([]);
+    expect(session.session.draftSource).toBe(source);
   });
 
   it.each(["2*3 x", "~5 x", "_a x", "[x y", "f(x](y"])(
@@ -97,7 +91,8 @@ describe("Markdown style tags", () => {
     const underline = session.state.schema.marks.underline!.create();
     session.applyTransaction(session.state.tr.addMark(1, 9, underline), "user");
     expect(markedText(session, "code")).toEqual(["code"]);
-    expect(markedText(session, "underline")).toEqual(["a ", " b"]);
+    // The live document drops style marks from whitespace at a style change, as the file does.
+    expect(markedText(session, "underline")).toEqual(["a", "b"]);
     expect(session.session.draftSource).toBe("<u>a</u> `code` <u>b</u>\n");
   });
 

@@ -39,6 +39,10 @@ describe("readMarkdownStyleTagPair", () => {
     });
   });
 
+  it("finds no pair when the close is missing", () => {
+    expect(readMarkdownStyleTagPair("<u>unclosed", 0)).toBeNull();
+  });
+
   it.each([
     "<u>a `b` c</u>",
     "<u>a <!-- b --> c</u>",
@@ -46,15 +50,14 @@ describe("readMarkdownStyleTagPair", () => {
     "<u>a <u>b</u> c</u>",
     "<sup>a<sub>b</sub>c</sup>",
     "<sub>a<sup>b</sup>c</sub>",
-    "<u>unclosed",
     "<u>a *b</u> c*",
     "<u>a **b</u> c**",
     "<u>a ~~b</u> c~~",
     "<u>a _b</u> c_",
     "<u>[a](b</u>)",
     "<u>[a</u>](b)",
-  ])("refuses what the editor leaves as source: %s", (src) => {
-    expect(readMarkdownStyleTagPair(src, 0)).toBeNull();
+  ])("reports a pair the editor leaves as source: %s", (src) => {
+    expect(readMarkdownStyleTagPair(src, 0)).toBe("unsupported");
   });
 
   it.each([

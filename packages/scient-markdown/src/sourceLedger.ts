@@ -150,7 +150,7 @@ function styleTagIndexes(children: ReadonlyArray<MdastValueNode>, text: SourceTe
   children.forEach((child, index) => {
     const from = start(child);
     const pair = from === null ? null : readMarkdownStyleTagPair(text.source, from);
-    if (pair === null) return;
+    if (pair === null || pair === "unsupported") return;
     const close = children.findIndex(
       (next, nextIndex) => nextIndex > index && start(next) === pair.contentEnd,
     );

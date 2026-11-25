@@ -89,15 +89,15 @@ function leavesMarkdownSyntaxOpen(content: string): boolean {
 }
 
 /**
- * The recognised style tag pair opening at `from` (closing before `max`), or null when it stays
- * source: no matching close; code, a comment or an escape between the tags; Markdown syntax that
- * crosses a tag; or an inner tag the outer mark excludes. The editor's reader and the source ledger both decide with this function.
+ * The recognised style tag pair opening at `from` (closing before `max`); null without one.
+ * "unsupported" when the pair exists but cannot be read faithfully (code, comment or escape
+ * inside, crossing Markdown syntax, an excluded inner tag): the editor keeps its block as source.
  */
 export function readMarkdownStyleTagPair(
   src: string,
   from: number,
   max = src.length,
-): MarkdownStyleTagPair | null {
+): MarkdownStyleTagPair | "unsupported" | null {
   const match = new RegExp(`^<(${ELEMENTS})\\b[^>]*>`, "u").exec(src.slice(from, max));
   const mark = match ? markdownStyleMarkOfOpen(match[0]) : null;
   if (!match || mark === null) return null;
@@ -115,13 +115,13 @@ export function readMarkdownStyleTagPair(
     }
   }
   if (contentEnd < 0) return null;
-  if (/`|<!--|\\</u.test(src.slice(contentStart, contentEnd + 1))) return null;
-  if (leavesMarkdownSyntaxOpen(src.slice(contentStart, contentEnd))) return null;
+  if (/`|<!--|\\</u.test(src.slice(contentStart, contentEnd + 1))) return "unsupported";
+  if (leavesMarkdownSyntaxOpen(src.slice(contentStart, contentEnd))) return "unsupported";
   const opens = new RegExp(`<(?:${ELEMENTS})\\b[^>]*>`, "gu");
   opens.lastIndex = contentStart;
   for (let tag = opens.exec(src); tag && tag.index < contentEnd; tag = opens.exec(src)) {
     const inner = markdownStyleMarkOfOpen(tag[0]);
-    if (inner !== null && MARKDOWN_STYLE_MARK_EXCLUDES[mark].includes(inner)) return null;
+    if (inner !== null && MARKDOWN_STYLE_MARK_EXCLUDES[mark].includes(inner)) return "unsupported";
   }
   return { mark, open, contentStart, contentEnd, end: contentEnd + `</${name}>`.length };
 }
