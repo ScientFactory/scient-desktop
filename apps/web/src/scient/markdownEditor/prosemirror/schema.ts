@@ -357,7 +357,20 @@ function styleRule(style: string, value: RegExp) {
 }
 
 const underlineSpec: MarkSpec = {
-  parseDOM: [{ tag: "u" }, styleRule("text-decoration", /\bunderline\b/u)],
+  parseDOM: [
+    { tag: "u" },
+    {
+      // CSS underline, except inside a link: Google Docs, Word and web pages underline links
+      // for display. Not consuming, so the element still becomes its own node or mark.
+      tag: "*",
+      consuming: false,
+      getAttrs: (element) =>
+        /\bunderline\b/u.test(element.style.getPropertyValue("text-decoration")) &&
+        element.closest("a") === null
+          ? null
+          : false,
+    },
+  ],
   toDOM: () => ["u", 0],
 };
 

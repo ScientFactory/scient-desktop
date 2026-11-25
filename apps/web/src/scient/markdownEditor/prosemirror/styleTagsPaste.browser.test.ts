@@ -1,0 +1,43 @@
+/**
+ * Underline read from pasted HTML: a CSS underline becomes the underline mark, except on link
+ * text, which other applications underline only for display.
+ */
+import { DOMParser } from "prosemirror-model";
+import { describe, expect, it } from "vite-plus/test";
+import { scientMarkdownSchema, scientMarkdownSerializer } from "./schema";
+
+function pasted(html: string): string {
+  const host = document.createElement("div");
+  host.innerHTML = html;
+  return scientMarkdownSerializer.serialize(DOMParser.fromSchema(scientMarkdownSchema).parse(host));
+}
+
+const DOCS_UNDERLINE = "text-decoration:underline;-webkit-text-decoration-skip:none";
+
+describe("pasted underline", () => {
+  it("reads a CSS underline outside a link", () => {
+    expect(pasted(`<p>See <span style="${DOCS_UNDERLINE}">this</span>.</p>`)).toBe(
+      "See <u>this</u>.",
+    );
+  });
+
+  it("drops the display underline of a link, as Google Docs writes it", () => {
+    const html = `<p>See <a href="https://e.com"><span style="${DOCS_UNDERLINE}">the guide</span></a>.</p>`;
+    expect(pasted(html)).toBe("See [the guide](https://e.com).");
+  });
+
+  it("drops a CSS underline set on the link itself", () => {
+    const html = `<p><a href="https://e.com" style="text-decoration:underline">the guide</a></p>`;
+    expect(pasted(html)).toBe("[the guide](https://e.com)");
+  });
+
+  it("keeps an explicit u tag, inside a link too", () => {
+    expect(pasted(`<p><u>a</u> <a href="https://e.com"><u>b</u></a></p>`)).toBe(
+      "<u>a</u> [<u>b</u>](https://e.com)",
+    );
+  });
+
+  it("keeps the paragraph of an underlined block element", () => {
+    expect(pasted(`<p style="text-decoration:underline">a</p><p>b</p>`)).toBe("<u>a</u>\n\nb");
+  });
+});
