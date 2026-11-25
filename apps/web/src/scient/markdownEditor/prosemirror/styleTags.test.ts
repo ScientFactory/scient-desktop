@@ -76,6 +76,27 @@ describe("Markdown style tags", () => {
     expect(session.session.draftSource).toBe(source);
   });
 
+  it.each([
+    ["p < 0.05", "<u>p \\< 0.05</u>\n"],
+    ["use the ` key", "<u>use the \\` key</u>\n"],
+  ])("underlines text the writer escapes: %s", (text, written) => {
+    const session = open(`${text}\n`);
+    select(session, 0, text.length);
+    run(session, "underline");
+    expect(session.session.draftSource).toBe(written);
+    expect(markedText(open(written), "underline")).toEqual([text]);
+  });
+
+  it("keeps an escaped style tag pair byte for byte when another paragraph changes", () => {
+    const source = "<u>p \\< 0.05</u> and <u>use the \\` key</u>\n\nx\n";
+    const session = open(source);
+    session.applyTransaction(
+      session.state.tr.insertText("y", session.state.doc.content.size - 1),
+      "user",
+    );
+    expect(session.session.draftSource).toBe(source.replace("x\n", "xy\n"));
+  });
+
   it.each(["2*3 x", "~5 x", "_a x", "[x y", "f(x](y"])(
     "reads its own underline back around characters Markdown treats as syntax: %s",
     (text) => {

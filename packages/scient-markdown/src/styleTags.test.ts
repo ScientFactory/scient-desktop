@@ -47,6 +47,7 @@ describe("readMarkdownStyleTagPair", () => {
     "<u>a `b` c</u>",
     "<u>a <!-- b --> c</u>",
     "<u>a \\</u> b</u>",
+    "<u>a \\\\`</u>` b</u>",
     "<u>a <u>b</u> c</u>",
     "<sup>a<sub>b</sub>c</sup>",
     "<sub>a<sup>b</sup>c</sub>",
@@ -59,6 +60,16 @@ describe("readMarkdownStyleTagPair", () => {
   ])("reports a pair the editor leaves as source: %s", (src) => {
     expect(readMarkdownStyleTagPair(src, 0)).toBe("unsupported");
   });
+
+  it.each(["<u>p \\< 0.05</u>", "<u>use the \\` key</u>", "<u>a \\\\</u>", "<u>a \\<b</u>"])(
+    "reads escaped characters that hide no tag: %s",
+    (src) => {
+      expect(readMarkdownStyleTagPair(src, 0)).toMatchObject({
+        mark: "underline",
+        end: src.length,
+      });
+    },
+  );
 
   it.each([
     "<u>a *b* c</u>",

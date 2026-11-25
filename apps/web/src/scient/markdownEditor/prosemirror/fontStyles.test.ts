@@ -111,6 +111,13 @@ describe("Markdown font size and family", () => {
     );
   });
 
+  it("sizes text that holds an escaped character", () => {
+    const session = open("p < 0.05\n");
+    select(session, 0, 8);
+    run(session, "font-size-14");
+    expect(session.session.draftSource).toBe('<span style="font-size:14pt">p \\< 0.05</span>\n');
+  });
+
   it("applies, replaces and removes a size on a selection, writing the exact span", () => {
     const session = open("one two three\n");
     select(session, 4, 7);

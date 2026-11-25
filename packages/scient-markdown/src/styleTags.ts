@@ -72,6 +72,18 @@ export interface MarkdownStyleTagPair {
 
 const ELEMENTS = MARKDOWN_STYLE_ELEMENT_NAMES.join("|");
 
+// An odd run of backslashes escapes the next character; an even run is literal backslashes.
+const UNESCAPED_BACKTICK = /(?:^|[^\\])(?:\\\\)*`/u;
+const ESCAPED_STYLE_TAG = new RegExp(`(?:^|[^\\\\])\\\\(?:\\\\\\\\)*</?(?:${ELEMENTS})\\b`, "u");
+
+/**
+ * Whether text between the tags, closing tag included, can hide a tag from the raw scan:
+ * code (an unescaped backtick), a comment, or an escaped style tag such as `a\</u>`.
+ */
+function hidesStyleTag(text: string): boolean {
+  return text.includes("<!--") || UNESCAPED_BACKTICK.test(text) || ESCAPED_STYLE_TAG.test(text);
+}
+
 /**
  * Whether Markdown syntax inside a tag pair is left open, so it would pair with syntax outside
  * the tags, as in `<u>a *b</u> c*`: an odd count of `*`, `~` or word-edge `_` runs, unbalanced
@@ -115,7 +127,8 @@ export function readMarkdownStyleTagPair(
     }
   }
   if (contentEnd < 0) return null;
-  if (/`|<!--|\\</u.test(src.slice(contentStart, contentEnd + 1))) return "unsupported";
+  const end = contentEnd + `</${name}>`.length;
+  if (hidesStyleTag(src.slice(contentStart, end))) return "unsupported";
   if (leavesMarkdownSyntaxOpen(src.slice(contentStart, contentEnd))) return "unsupported";
   const opens = new RegExp(`<(?:${ELEMENTS})\\b[^>]*>`, "gu");
   opens.lastIndex = contentStart;
@@ -123,5 +136,5 @@ export function readMarkdownStyleTagPair(
     const inner = markdownStyleMarkOfOpen(tag[0]);
     if (inner !== null && MARKDOWN_STYLE_MARK_EXCLUDES[mark].includes(inner)) return "unsupported";
   }
-  return { mark, open, contentStart, contentEnd, end: contentEnd + `</${name}>`.length };
+  return { mark, open, contentStart, contentEnd, end };
 }
