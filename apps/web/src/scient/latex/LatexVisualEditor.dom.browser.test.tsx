@@ -208,6 +208,16 @@ describe("writing editor source transactions", () => {
     await act(() => action!.click());
     await advance();
   }
+  async function closeMenus() {
+    for (let step = 0; step < 2; step++) {
+      await act(() => {
+        document.activeElement?.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+        );
+      });
+      await advance();
+    }
+  }
   async function openCellFormatting(_fixture: _Fixture) {
     await act(() =>
       _fixture.container.querySelector<HTMLButtonElement>('button[aria-label="Text"]')!.click(),
@@ -1010,14 +1020,17 @@ Control & 1 \\\\
 
     await mount(_fixture, "Hello \\underline{world} x2");
     const style = async (label: string) => {
-      await act(() =>
-        _fixture.container.querySelector<HTMLButtonElement>('button[aria-label="Text"]')!.click(),
-      );
-      await act(() =>
-        [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')]
-          .find((item) => item.textContent === "Formatting")!
-          .click(),
-      );
+      // The Formatting submenu stays open after a style: open it only the first time.
+      if (!document.body.querySelector('[role="menuitemcheckbox"]')) {
+        await act(() =>
+          _fixture.container.querySelector<HTMLButtonElement>('button[aria-label="Text"]')!.click(),
+        );
+        await act(() =>
+          [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+            .find((item) => item.textContent === "Formatting")!
+            .click(),
+        );
+      }
       const row = await vi.waitFor(() => {
         const item = [...document.body.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find(
           (element) => element.textContent?.trim().startsWith(label),
@@ -1095,13 +1108,13 @@ Control & 1 \\\\
     };
     await act(() => editor(_fixture).commands.setTextSelection({ from: 1, to: 6 }));
     const code = 7;
-    let items = await openFormatting();
+    const items = await openFormatting();
     await act(() => items[code]!.click());
     await advance();
     expect(current).toContain("\\texttt{Hello}");
-    expect(editor(_fixture).isFocused).toBe(true);
-    items = await openFormatting();
-    expect(items[code]!.getAttribute("aria-checked")).toBe("true");
+    // The submenu stays open and shows the new state.
+    expect(editor(_fixture).isFocused).toBe(false);
+    await vi.waitFor(() => expect(items[code]!.getAttribute("aria-checked")).toBe("true"));
     await act(() => items[code]!.click());
     await advance();
     expect(current).not.toContain("\\texttt");
@@ -2232,6 +2245,8 @@ Control & 1 \\\\
       expect(items[index]!.getAttribute("aria-checked")).toBe("true");
       await act(() => items[index]!.click());
       expect(inner.isActive(mark)).toBe(false);
+      // The Formatting submenu stays open after a style: Escape closes it and the Text menu.
+      await closeMenus();
       await advance();
       expect(current).not.toContain(`\\${command}{Marked}`);
       await focusCellEditor(_fixture, inner);
@@ -2240,6 +2255,7 @@ Control & 1 \\\\
       expect(items[index]!.getAttribute("aria-checked")).toBe("false");
       await act(() => items[index]!.click());
       expect(inner.isActive(mark)).toBe(true);
+      await closeMenus();
       await advance();
       expect(current).toContain(`Marked \\${mark === "italic" ? "emph" : command}{Plain}`);
       // A different cell has its own marks, even though the outer selection stays a table.

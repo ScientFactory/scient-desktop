@@ -1,4 +1,4 @@
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import "../../../index.css";
 import { nativeShortcut } from "../../../../test/nativeShortcut";
 
@@ -447,7 +447,7 @@ describe("formatting menu focus", () => {
     expect(editor.hidden).toBe(false);
   });
 
-  it("formats selected text from the shared hover card and restores editor focus", async () => {
+  it("keeps Text > Formatting open across several styles, then Escape gives the editor back its selection", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
 
@@ -455,37 +455,62 @@ describe("formatting menu focus", () => {
     await act(() =>
       view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1, 6))),
     );
-    const openFormatting = async () => {
-      await act(() =>
-        controlsHost.querySelector<HTMLButtonElement>('button[aria-label="Text"]')!.click(),
-      );
-      const trigger = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-        (item) => item.textContent === "Formatting",
-      )!;
-      await act(() => {
-        trigger.dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
-        trigger.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
-      });
-      return await vi.waitFor(() => {
-        const bold = [
-          ...document.body.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]'),
-        ].find((item) => item.textContent?.startsWith("Bold"));
-        expect(bold).toBeDefined();
-        return bold!;
-      });
-    };
-    let bold = await openFormatting();
-    await act(() => bold.click());
-    await vi.waitFor(() => expect(controller.session.session.draftSource).toContain("**Hello**"));
-    expect(view.hasFocus()).toBe(true);
-    bold = await openFormatting();
-    expect(bold.getAttribute("aria-checked")).toBe("true");
-    const clear = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-      (item) => item.textContent?.startsWith("Clear formatting"),
+    await act(() =>
+      controlsHost.querySelector<HTMLButtonElement>('button[aria-label="Text"]')!.click(),
+    );
+    const trigger = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (item) => item.textContent === "Formatting",
     )!;
+    await act(() => {
+      trigger.dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
+      trigger.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+    });
+    const style = (label: string) =>
+      vi.waitFor(() => {
+        const item = [
+          ...document.body.querySelectorAll<HTMLElement>(
+            '[role="menuitemcheckbox"], [role="menuitem"]',
+          ),
+        ].find((candidate) => candidate.textContent?.startsWith(label));
+        expect(item).toBeDefined();
+        return item!;
+      });
+    const stillOpen = async (item: HTMLElement) => {
+      expect(view.hasFocus()).toBe(false);
+      expect(document.body.contains(item)).toBe(true);
+      expect(item.closest("[data-closed]")).toBeNull();
+    };
+    const draft = () => controller.session.session.draftSource;
+
+    const bold = await style("Bold");
+    await act(() => bold.click());
+    await vi.waitFor(() => expect(draft()).toBe("**Hello** world.\n"));
+    await stillOpen(bold);
+    await vi.waitFor(() => expect(bold.getAttribute("aria-checked")).toBe("true"));
+
+    const underline = await style("Underline");
+    await act(() => underline.click());
+    await vi.waitFor(() => expect(draft()).toBe("<u>**Hello**</u> world.\n"));
+    await stillOpen(underline);
+    expect(underline.getAttribute("aria-checked")).toBe("true");
+
+    // Keyboard: from Underline, the arrow moves to Strikethrough and Enter applies it.
+    await act(() => underline.focus());
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    await vi.waitFor(() => expect(draft()).toBe("<u>**~~Hello~~**</u> world.\n"));
+    await stillOpen(underline);
+
+    const clear = await style("Clear formatting");
     await act(() => clear.click());
-    await vi.waitFor(() => expect(controller.session.session.draftSource).toBe("Hello world.\n"));
-    expect(view.hasFocus()).toBe(true);
+    await vi.waitFor(() => expect(draft()).toBe("Hello world.\n"));
+    await stillOpen(clear);
+
+    // Escape closes the submenu, then the Text menu; the editor gets focus and its selection.
+    await userEvent.keyboard("{Escape}");
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(view.hasFocus()).toBe(true));
+    expect(document.body.contains(clear) && clear.closest("[data-closed]") === null).toBe(false);
+    expect([view.state.selection.from, view.state.selection.to]).toEqual([1, 6]);
   });
 
   it("keeps the selection toolbar's size panel open while plus is clicked, with Alt and Shift steps", async () => {

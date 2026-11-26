@@ -5746,12 +5746,18 @@ type LatexProseMark =
   | "latexSuperscript"
   | "latexSmallCaps";
 
-function toggleLatexProseMark(editor: Editor | null, mark: LatexProseMark): boolean {
+/** `focusEditor` false leaves focus where it is, so the Formatting menu stays open. */
+function toggleLatexProseMark(
+  editor: Editor | null,
+  mark: LatexProseMark,
+  focusEditor = true,
+): boolean {
   if (!editor) return false;
+  const start = () => (focusEditor ? editor.chain().focus() : editor.chain());
   // An existing `\underline` counts as underlined: the command removes it rather than adding `\uline`.
   if (mark === "latexUline" && editor.isActive("underline"))
-    return editor.chain().focus().unsetMark("underline").unsetMark("latexUline").run();
-  let chain = editor.chain().focus();
+    return start().unsetMark("underline").unsetMark("latexUline").run();
+  let chain = start();
   for (const conflict of latexConflictingTextMarks(mark)) chain = chain.unsetMark(conflict);
   return chain.toggleMark(mark).run();
 }
@@ -5778,9 +5784,9 @@ const LATEX_CLEARED_MARKS = [
   ...LATEX_CANVAS_TEXT_MARKS.map(({ name }) => name),
 ];
 
-function clearLatexProseFormatting(editor: Editor | null): boolean {
+function clearLatexProseFormatting(editor: Editor | null, focusEditor = true): boolean {
   if (!editor) return false;
-  let chain = editor.chain().focus();
+  let chain = focusEditor ? editor.chain().focus() : editor.chain();
   for (const mark of LATEX_CLEARED_MARKS) chain = chain.unsetMark(mark);
   return chain.run();
 }
@@ -9024,7 +9030,8 @@ function LatexVisualEditorReady(
       run: () => insertVisualSource("\\newpage"),
     },
   ];
-  const shortcutAction = useStableCallback((id: string) => {
+  // `focusEditor` false: a menu that stays open runs the command and keeps focus.
+  const shortcutAction = useStableCallback((id: string, focusEditor: boolean = true) => {
     if (!editor || readOnly) return false;
     const selectionCommand = latexSelectionCommand(id);
     if (selectionCommand) return runLatexSelectionCommand(editor.view.dom, selectionCommand);
@@ -9039,15 +9046,15 @@ function LatexVisualEditorReady(
     if (id === "latex.bold")
       return mathTarget.current
         ? mathTarget.current.toggleTextFormat("bold")
-        : toggleLatexProseMark(editor ? latexEditingTarget(editor) : null, "bold");
+        : toggleLatexProseMark(editor ? latexEditingTarget(editor) : null, "bold", focusEditor);
     if (id === "latex.italic")
       return mathTarget.current
         ? mathTarget.current.toggleTextFormat("italic")
-        : toggleLatexProseMark(editor ? latexEditingTarget(editor) : null, "italic");
+        : toggleLatexProseMark(editor ? latexEditingTarget(editor) : null, "italic", focusEditor);
     if (id === "latex.inlineCode")
       return mathTarget.current
         ? mathTarget.current.toggleTextFormat("monospace")
-        : toggleLatexProseMark(editor ? latexEditingTarget(editor) : null, "code");
+        : toggleLatexProseMark(editor ? latexEditingTarget(editor) : null, "code", focusEditor);
     if (id === "latex.fontSizeLarger" || id === "latex.fontSizeSmaller")
       return (
         !mathTarget.current &&
@@ -9061,11 +9068,11 @@ function LatexVisualEditorReady(
     if (proseMark)
       return mathTarget.current
         ? false
-        : toggleLatexProseMark(editor ? latexEditingTarget(editor) : null, proseMark);
+        : toggleLatexProseMark(editor ? latexEditingTarget(editor) : null, proseMark, focusEditor);
     if (id === "latex.clearFormatting")
       return mathTarget.current
         ? false
-        : clearLatexProseFormatting(editor ? latexEditingTarget(editor) : null);
+        : clearLatexProseFormatting(editor ? latexEditingTarget(editor) : null, focusEditor);
     if (id === "latex.link") {
       const link = insertActions.find((action) => action.id === "link");
       if (!link || link.disabled || link.disabledReason) return false;
@@ -9807,7 +9814,7 @@ function LatexVisualEditorReady(
     id,
     label: messages(WRITING_COMMAND_LABELS[command]),
     icon: <WritingCommandIcon command={command} />,
-    action: () => shortcutAction(id),
+    action: () => shortcutAction(id, false),
     active,
     preserveIconWeight: false,
     disabled: !formattingAvailable,
@@ -9818,7 +9825,7 @@ function LatexVisualEditorReady(
       mathFormat: "bold" as const,
       label: messages(WRITING_COMMAND_LABELS.bold),
       icon: <WritingCommandIcon command="bold" />,
-      action: () => shortcutAction("latex.bold"),
+      action: () => shortcutAction("latex.bold", false),
       active: editingPresentation.bold,
       preserveIconWeight: true,
       disabled: !formattingAvailable,
@@ -9828,7 +9835,7 @@ function LatexVisualEditorReady(
       mathFormat: "italic" as const,
       label: messages(WRITING_COMMAND_LABELS.italic),
       icon: <WritingCommandIcon command="italic" />,
-      action: () => shortcutAction("latex.italic"),
+      action: () => shortcutAction("latex.italic", false),
       active: editingPresentation.italic,
       preserveIconWeight: false,
       disabled: !formattingAvailable,
@@ -9843,7 +9850,7 @@ function LatexVisualEditorReady(
       mathFormat: "monospace" as const,
       label: mathActive ? gt("Monospace") : messages(WRITING_COMMAND_LABELS.inlineCode),
       icon: <WritingCommandIcon command="inlineCode" />,
-      action: () => shortcutAction("latex.inlineCode"),
+      action: () => shortcutAction("latex.inlineCode", false),
       active: editingPresentation.code,
       preserveIconWeight: true,
       disabled: !formattingAvailable,
@@ -10206,6 +10213,7 @@ function LatexVisualEditorReady(
       {formatActions.map((action) => (
         <DockCommandCheckboxItem
           key={action.id}
+          keepOpen
           checked={
             mathActive
               ? action.mathFormat !== undefined &&
@@ -10227,9 +10235,10 @@ function LatexVisualEditorReady(
       ))}
       <MenuSeparator />
       <DockCommandItem
+        keepOpen
         disabled={readOnly || !editor || mathActive || !formattingAvailable}
         aria-keyshortcuts={commandShortcut("latex.clearFormatting")?.ariaKeyShortcuts}
-        onClick={() => shortcutAction("latex.clearFormatting")}
+        onClick={() => shortcutAction("latex.clearFormatting", false)}
       >
         <MenuRow
           icon={<WritingCommandIcon command="clearFormatting" />}

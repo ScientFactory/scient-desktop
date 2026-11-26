@@ -348,9 +348,11 @@ function FormattingMenuItems({
         return (
           <DockCommandCheckboxItem
             key={item.command}
+            keepOpen
+            restoreFocus={() => controller.focus()}
             checked={active.has(item.mark)}
             aria-keyshortcuts={shortcut.ariaKeyShortcuts}
-            onClick={() => controller.execute(item.command)}
+            onClick={() => controller.applyMenuCommand(item.command)}
           >
             <MenuRow
               icon={<WritingCommandIcon command={item.name} className={MENU_ICON_CLASS} />}
@@ -362,7 +364,9 @@ function FormattingMenuItems({
       })}
       <MenuSeparator />
       <MenuItem
-        onClick={() => controller.execute("clear-formatting")}
+        keepOpen
+        restoreFocus={() => controller.focus()}
+        onClick={() => controller.applyMenuCommand("clear-formatting")}
         aria-keyshortcuts={scientMarkdownShortcut("clearFormatting").ariaKeyShortcuts}
       >
         <MenuRow
@@ -390,9 +394,9 @@ function MarkdownFontControls({
       familyMixed={snapshot.fontFamilyMixed}
       sizeMixed={snapshot.fontSizeMixed}
       disabled={!snapshot.editable}
-      onFamily={(family) => controller.applyFontCommand(`font-family-${family ?? "default"}`)}
+      onFamily={(family) => controller.applyMenuCommand(`font-family-${family ?? "default"}`)}
       onSize={(size) =>
-        controller.applyFontCommand(size === null ? "font-size-default" : `font-size-${size}`)
+        controller.applyMenuCommand(size === null ? "font-size-default" : `font-size-${size}`)
       }
       onStep={(steps) => controller.stepFontSize(steps)}
     />
