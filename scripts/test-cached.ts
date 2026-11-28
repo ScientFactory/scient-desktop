@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
@@ -14,6 +15,16 @@ import { shardedTestFiles } from "./lib/sharded-tests.ts";
 const toPosix = (file: string) => file.replaceAll("\\", "/");
 
 const root = NodePath.resolve(import.meta.dirname, "..");
+// SCIENT-FORK:START — prefer checkout-local vp on POSIX so direct `node scripts/test-cached.ts`
+// works without node_modules/.bin on PATH, while Windows uses vitePlusCommand without a shell.
+const localVp = NodePath.join(root, "node_modules/.bin/vp");
+const resolveVpCommand = (args: ReadonlyArray<string>): [command: string, args: Array<string>] => {
+  const platform = HostProcess.Platform.defaultValue();
+  if (platform === "win32") return vitePlusCommand(args, platform);
+  if (NodeFS.existsSync(localVp)) return [localVp, [...args]];
+  return vitePlusCommand(args, platform);
+};
+// SCIENT-FORK:END
 const { values, positionals } = NodeUtil.parseArgs({
   args: process.argv[2] === "--" ? process.argv.slice(3) : process.argv.slice(2),
   allowPositionals: true,
@@ -72,9 +83,13 @@ console.log(
   `Cached tests: ${files.length} files, ${groupSize} per task, concurrency ${concurrency}`,
 );
 const run = NodeCrypto.randomBytes(16).toString("hex");
-const env = {
-  ...process.env,
-  T3_CACHED_TESTS: JSON.stringify({
+// SCIENT-FORK:START — pass cached test selection via T3_CACHED_TESTS_FILE so full-repo runs
+// stay below Linux's 128 KiB per-environment-entry limit (MAX_ARG_STRLEN).
+const requestDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cached-tests-"));
+const requestFile = NodePath.join(requestDir, "request.json");
+NodeFS.writeFileSync(
+  requestFile,
+  JSON.stringify({
     run,
     files,
     groupSize,
@@ -82,72 +97,84 @@ const env = {
       toPosix(NodePath.relative(root, NodePath.resolve(file))),
     ),
   }),
-};
-const started = performance.now();
-const [vpCmd, vpArgs] = vitePlusCommand(
-  ["run", "--concurrency-limit", String(concurrency), "test-cache"],
-  HostProcess.Platform.defaultValue(),
 );
-const result = NodeChildProcess.spawnSync(vpCmd, vpArgs, {
-  cwd: root,
-  env,
-  stdio: "inherit",
-});
-if (result.error) throw result.error;
-const cacheRunMs = performance.now() - started;
-process.exitCode = result.status ?? 1;
-if (verifyHits > 0) {
-  const cacheRoot =
-    process.env.VITE_CACHE_PATH || NodePath.join(root, "node_modules/.vite/task-cache");
-  const summary = readRunSummary(cacheRoot, run);
-  if (!summary) {
-    console.error(`No task summary from this run in ${cacheRoot}`);
-    process.exitCode ||= 1;
-  }
-  const rank = (task: string) =>
-    NodeCrypto.createHash("sha256")
-      .update(
-        `${process.env.GITHUB_RUN_ID || "local"}:${process.env.GITHUB_RUN_ATTEMPT || "1"}:${task}`,
-      )
-      .digest("hex");
-  const hits = (summary?.tasks ?? []).filter((task) => task.result.CacheHit);
-  const verify = hits
-    .toSorted((a, b) => rank(a.task_name).localeCompare(rank(b.task_name)))
-    .slice(0, verifyHits);
-  const verification: Array<{ task: string; exitCode: number; durationMs: number }> = [];
-  if (result.status === 0) {
-    for (const task of verify) {
-      console.log(`Verifying cached result without cache: ${task.task_name}`);
-      const start = performance.now();
-      const [auditCmd, auditArgs] = vitePlusCommand(
-        ["run", "--no-cache", "--remote-cache", "off", task.task_name],
-        HostProcess.Platform.defaultValue(),
+const env: NodeJS.ProcessEnv = { ...process.env, T3_CACHED_TESTS_FILE: requestFile };
+delete env.T3_CACHED_TESTS;
+try {
+  const started = performance.now();
+  const [vpCmd, vpArgs] = resolveVpCommand([
+    "run",
+    "--concurrency-limit",
+    String(concurrency),
+    "test-cache",
+  ]);
+  const result = NodeChildProcess.spawnSync(vpCmd, vpArgs, {
+    cwd: root,
+    env,
+    stdio: "inherit",
+  });
+  if (result.error) throw result.error;
+  const cacheRunMs = performance.now() - started;
+  process.exitCode = result.status ?? 1;
+  if (verifyHits > 0) {
+    const cacheRoot =
+      process.env.VITE_CACHE_PATH || NodePath.join(root, "node_modules/.vite/task-cache");
+    const summary = readRunSummary(cacheRoot, run);
+    if (!summary) {
+      console.error(`No task summary from this run in ${cacheRoot}`);
+      process.exitCode ||= 1;
+    }
+    const rank = (task: string) =>
+      NodeCrypto.createHash("sha256")
+        .update(
+          `${process.env.GITHUB_RUN_ID || "local"}:${process.env.GITHUB_RUN_ATTEMPT || "1"}:${task}`,
+        )
+        .digest("hex");
+    const hits = (summary?.tasks ?? []).filter((task) => task.result.CacheHit);
+    const verify = hits
+      .toSorted((a, b) => rank(a.task_name).localeCompare(rank(b.task_name)))
+      .slice(0, verifyHits);
+    const verification: Array<{ task: string; exitCode: number; durationMs: number }> = [];
+    if (result.status === 0) {
+      for (const task of verify) {
+        console.log(`Verifying cached result without cache: ${task.task_name}`);
+        const start = performance.now();
+        const [auditCmd, auditArgs] = resolveVpCommand([
+          "run",
+          "--no-cache",
+          "--remote-cache",
+          "off",
+          task.task_name,
+        ]);
+        const audit = NodeChildProcess.spawnSync(auditCmd, auditArgs, {
+          cwd: root,
+          env,
+          stdio: "inherit",
+        });
+        if (audit.error) throw audit.error;
+        verification.push({
+          task: task.task_name,
+          exitCode: audit.status ?? 1,
+          durationMs: performance.now() - start,
+        });
+        if (audit.status !== 0) process.exitCode = audit.status ?? 1;
+      }
+    }
+    if (process.env.GITHUB_STEP_SUMMARY) {
+      const remote = hits.filter((task) => task.result.CacheHit?.source === "Remote").length;
+      const savedMs = hits.reduce(
+        (total, task) => total + (task.result.CacheHit?.saved_duration_ms ?? 0),
+        0,
       );
-      const audit = NodeChildProcess.spawnSync(auditCmd, auditArgs, {
-        cwd: root,
-        env,
-        stdio: "inherit",
-      });
-      if (audit.error) throw audit.error;
-      verification.push({
-        task: task.task_name,
-        exitCode: audit.status ?? 1,
-        durationMs: performance.now() - start,
-      });
-      if (audit.status !== 0) process.exitCode = audit.status ?? 1;
+      NodeFS.appendFileSync(
+        process.env.GITHUB_STEP_SUMMARY,
+        `### Server test cache (${values.shard || "unsharded"})\n\n` +
+          `${files.length} files selected; ${hits.length} hits (${remote} remote); ${(savedMs / 1000).toFixed(1)}s task runtime avoided; ${(cacheRunMs / 1000).toFixed(1)}s elapsed.\n\n` +
+          `${verification.length} cached results re-executed without cache; ${verification.filter((audit) => audit.exitCode !== 0).length} verification failures.\n`,
+      );
     }
   }
-  if (process.env.GITHUB_STEP_SUMMARY) {
-    const remote = hits.filter((task) => task.result.CacheHit?.source === "Remote").length;
-    const savedMs = hits.reduce(
-      (total, task) => total + (task.result.CacheHit?.saved_duration_ms ?? 0),
-      0,
-    );
-    NodeFS.appendFileSync(
-      process.env.GITHUB_STEP_SUMMARY,
-      `### Server test cache (${values.shard || "unsharded"})\n\n` +
-        `${files.length} files selected; ${hits.length} hits (${remote} remote); ${(savedMs / 1000).toFixed(1)}s task runtime avoided; ${(cacheRunMs / 1000).toFixed(1)}s elapsed.\n\n` +
-        `${verification.length} cached results re-executed without cache; ${verification.filter((audit) => audit.exitCode !== 0).length} verification failures.\n`,
-    );
-  }
+} finally {
+  NodeFS.rmSync(requestDir, { recursive: true, force: true });
 }
+// SCIENT-FORK:END

@@ -185,6 +185,32 @@ NodeTest.test(
       true,
     );
 
+    // Quoted `"version"` / `'version'` keys in importer deps must still be followed into packages/snapshots.
+    const quotedVersionBase = BASE_LOCK.replace(
+      "        version: 4.1.2\n",
+      '        "version": 4.1.2\n',
+    );
+    const quotedVersionHead = quotedVersionBase.replace("sha512-effect-a", "sha512-effect-b");
+    NodeAssert.equal(
+      lockfileAffectsImporters({
+        baseContent: quotedVersionBase,
+        headContent: quotedVersionHead,
+        targetImporters: ["apps/server"],
+      }),
+      true,
+    );
+
+    // Missing `version` under an importer dep must fail closed instead of dropping the dependency.
+    const missingVersion = BASE_LOCK.replace("        version: 4.1.2\n", "");
+    NodeAssert.equal(
+      lockfileAffectsImporters({
+        baseContent: missingVersion,
+        headContent: missingVersion.replace("sha512-expo-a", "sha512-expo-b"),
+        targetImporters: ["apps/server"],
+      }),
+      true,
+    );
+
     for (const [baseContent, headContent] of [
       [null, BASE_LOCK],
       [BASE_LOCK, null],

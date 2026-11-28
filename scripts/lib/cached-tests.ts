@@ -52,6 +52,17 @@ export function matchesTestPath(file: string, filters: Array<string>) {
   );
 }
 
+// SCIENT-FORK:START — read cached test selections from a file when T3_CACHED_TESTS_FILE is set
+// so full-repo cached runs stay below Linux's 128 KiB per-environment-entry limit (MAX_ARG_STRLEN).
+export function readCachedTestRequest(
+  raw: string | undefined,
+  filePath: string | undefined,
+): string | undefined {
+  if (filePath) return NodeFS.readFileSync(filePath, "utf8");
+  return raw;
+}
+// SCIENT-FORK:END
+
 export function cachedTestTasks(
   raw: string | undefined,
   root = NodePath.resolve(import.meta.dirname, "../.."),

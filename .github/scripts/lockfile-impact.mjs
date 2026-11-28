@@ -212,11 +212,20 @@ function parseImporterDeps(entryText) {
   const lines = entryText.split("\n");
   let inDepGroup = false;
   let currentPkg = null;
+  let currentPkgHasVersion = false;
+
+  const finishCurrentPkg = () => {
+    if (currentPkg !== null && !currentPkgHasVersion) return false;
+    currentPkg = null;
+    currentPkgHasVersion = false;
+    return true;
+  };
 
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i];
     if (line.trim() === "" || line.trimStart().startsWith("#")) continue;
     if (line.startsWith("    ") && !line.startsWith("     ")) {
+      if (!finishCurrentPkg()) return null;
       const trimmed = line.slice(4);
       const colon = trimmed.indexOf(":");
       if (colon <= 0) return null;
@@ -229,8 +238,8 @@ function parseImporterDeps(entryText) {
       } else {
         inDepGroup = false;
       }
-      currentPkg = null;
     } else if (inDepGroup && line.startsWith("      ") && !line.startsWith("       ")) {
+      if (!finishCurrentPkg()) return null;
       const trimmed = line.slice(6);
       const match = /^('(?:''|[^'])*'|"(?:\\.|[^"])*"|[^:]+):(.*)$/.exec(trimmed);
       if (!match) return null;
@@ -238,17 +247,30 @@ function parseImporterDeps(entryText) {
       if (rest !== "") return null;
       currentPkg = unquoteYamlScalar(match[1]);
       if (!currentPkg) return null;
-    } else if (inDepGroup && currentPkg !== null && line.startsWith("        ")) {
+      currentPkgHasVersion = false;
+    } else if (
+      inDepGroup &&
+      currentPkg !== null &&
+      line.startsWith("        ") &&
+      !line.startsWith("         ")
+    ) {
       const trimmed = line.slice(8);
-      if (trimmed.startsWith("version:")) {
-        const version = unquoteYamlScalar(trimmed.slice("version:".length));
+      const match = /^('(?:''|[^'])*'|"(?:\\.|[^"])*"|[^:]+):(.*)$/.exec(trimmed);
+      if (!match) return null;
+      const field = unquoteYamlScalar(match[1]);
+      if (!field) return null;
+      if (field === "version") {
+        if (currentPkgHasVersion) return null;
+        const version = unquoteYamlScalar(match[2]);
         if (!version) return null;
         deps.push({ name: currentPkg, version });
+        currentPkgHasVersion = true;
       }
     } else if (inDepGroup) {
       return null;
     }
   }
+  if (!finishCurrentPkg()) return null;
   return deps;
 }
 

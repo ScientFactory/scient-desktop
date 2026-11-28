@@ -77,6 +77,7 @@ export function computeQualificationSuites(paths, context = null) {
     ".github/scripts/compute-roles.mjs",
     ".github/scripts/lockfile-impact.mjs",
     ".github/scripts/vite-config-impact.mjs",
+    ".pnpmfile.cjs",
     "apps/server/src/atomicWrite.ts",
     "apps/server/scripts/compute-recipes.ts",
     // The run table's live test runs in real_languages; these are what it exercises.

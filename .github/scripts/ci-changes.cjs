@@ -60,7 +60,7 @@ const RUST_INPUT =
 const BUILD_ONLY_DEPS = { t3: ["@t3tools/web"] };
 
 const MOBILE_NATIVE =
-  /^apps\/mobile\/[\s\S]*\.(swift|kt|kts)$|^apps\/mobile\/(\.swiftlint\.yml|detekt\.yml|\.editorconfig|Brewfile)$|^scripts\/mobile-native-static-check\.ts$|^scripts\/package\.json$|^package\.json$|^pnpm-workspace\.yaml$|^pnpm-lock\.yaml$|^\.github\/workflows\/ci\.yml$|^\.github\/scripts\/ci-changes\.cjs$|^\.github\/actions\/ci-changes\//;
+  /^apps\/mobile\/[\s\S]*\.(swift|kt|kts)$|^apps\/mobile\/(\.swiftlint\.yml|detekt\.yml|\.editorconfig|Brewfile)$|^scripts\/mobile-native-static-check\.ts$|^scripts\/package\.json$|^package\.json$|^pnpm-workspace\.yaml$|^pnpm-lock\.yaml$|^\.pnpmfile\.cjs$|^\.github\/workflows\/ci\.yml$|^\.github\/scripts\/ci-changes\.cjs$|^\.github\/actions\/ci-changes\//;
 
 function readWorkspace() {
   const patterns = [];

@@ -54,10 +54,14 @@ NodeTest.test(
     );
     NodeAssert.equal(classifyServerViteConfigDiff(BASE, setupAdded), "all");
 
-    // Newline after `return` changes JS ASI semantics -> must return "all".
+    // Newline after `return` or `async` changes JS ASI semantics -> must return "all".
     const helperBase = `function helper() { return 1; }\n${BASE}`;
     const helperAsi = `function helper() { return\n1; }\n${BASE}`;
     NodeAssert.equal(classifyServerViteConfigDiff(helperBase, helperAsi), "all");
+
+    const asyncBase = `async function helper() { return 1; }\n${BASE}`;
+    const asyncAsi = `async\nfunction helper() { return 1; }\n${BASE}`;
+    NodeAssert.equal(classifyServerViteConfigDiff(asyncBase, asyncAsi), "all");
 
     const topLevelImport = `import fs from "node:fs";\n${BASE}`;
     NodeAssert.equal(classifyServerViteConfigDiff(BASE, topLevelImport), "all");

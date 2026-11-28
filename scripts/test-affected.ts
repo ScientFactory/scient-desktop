@@ -274,6 +274,17 @@ function formatCiGates(gates: AffectedTestPlan["ciGates"]): string[] {
   return active;
 }
 
+function resolveVpCommand(
+  root: string,
+  args: ReadonlyArray<string>,
+): [command: string, args: Array<string>] {
+  const platform = HostProcess.Platform.defaultValue();
+  if (platform === "win32") return vitePlusCommand(args, platform);
+  const localVp = NodePath.join(root, "node_modules/.bin/vp");
+  if (NodeFS.existsSync(localVp)) return [localVp, [...args]];
+  return vitePlusCommand(args, platform);
+}
+
 function runCommand(command: string, args: ReadonlyArray<string>, cwd: string): number {
   const result = NodeChildProcess.spawnSync(command, args, {
     cwd,
@@ -364,10 +375,23 @@ function main(): void {
   if (plan.packages.length > 0) {
     if (values.cached) {
       const dirs = plan.packages.map((pkg) => pkg.dir);
+      // Tests that spawn nested `vp run` with auto-input tracking cannot run under an outer
+      // cached `vp run` file tracker; mark them uncached when `scripts` is selected.
+      const uncachedArgs = dirs.includes("scripts")
+        ? ["scripts/lib/cached-tests.test.ts", "scripts/lib/cached-tests.scient.test.ts"]
+            .filter((file) => NodeFS.existsSync(NodePath.join(root, file)))
+            .flatMap((file) => ["--uncached", file])
+        : [];
       console.log(`\n> node scripts/test-cached.ts (${dirs.join(", ")})`);
       const status = runCommand(
         process.execPath,
-        ["scripts/test-cached.ts", "--concurrency", String(serverWorkers), ...dirs],
+        [
+          "scripts/test-cached.ts",
+          "--concurrency",
+          String(serverWorkers),
+          ...uncachedArgs,
+          ...dirs,
+        ],
         root,
       );
       if (status !== 0) exitCode ||= status;
@@ -385,7 +409,7 @@ function main(): void {
           "test",
         ];
         console.log(`\n> vp ${args.join(" ")}`);
-        const [cmd, cmdArgs] = vitePlusCommand(args, HostProcess.Platform.defaultValue());
+        const [cmd, cmdArgs] = resolveVpCommand(root, args);
         const status = runCommand(cmd, cmdArgs, root);
         if (status !== 0) exitCode ||= status;
       }
@@ -399,7 +423,7 @@ function main(): void {
           `--maxWorkers=${serverWorkers}`,
         ];
         console.log(`\n> vp ${args.join(" ")}`);
-        const [cmd, cmdArgs] = vitePlusCommand(args, HostProcess.Platform.defaultValue());
+        const [cmd, cmdArgs] = resolveVpCommand(root, args);
         const status = runCommand(cmd, cmdArgs, root);
         if (status !== 0) exitCode ||= status;
       }

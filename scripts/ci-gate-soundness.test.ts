@@ -23,6 +23,14 @@ const { needsMacOverleaf } = require("../.github/scripts/overleaf-macos-ci-gate.
 const { needsDocumentLab } = require("../.github/scripts/document-lab-ci-gate.mjs") as {
   needsDocumentLab: (paths: ReadonlyArray<string>) => boolean;
 };
+const { computeQualificationSuites } = require("../.github/scripts/compute-ci-gate.mjs") as {
+  computeQualificationSuites: (paths: ReadonlyArray<string>) => {
+    realKernel: boolean;
+    managedPython: boolean;
+    pythonProduct: boolean;
+    platforms: string;
+  };
+};
 const { FILES: OVERLEAF_FILES } = require("../.github/scripts/overleaf-platform-tests.cjs") as {
   FILES: { win32: string[]; darwin: string[] };
 };
@@ -34,6 +42,11 @@ function readRepoFile(relPath: string): string {
 function collectTransitiveLocalImports(entryPaths: ReadonlyArray<string>): string[] {
   const visited = new Set<string>();
   const queue = [...entryPaths];
+  const importPatterns = [
+    /(?:from|import)\s*\(?\s*["'](\.[^"']+)["']/g,
+    /(?:require|createRequire\([^)]*\))\s*\(\s*["'](\.[^"']+)["']/g,
+    /new\s+URL\(\s*["'](\.[^"']+)["']\s*,\s*import\.meta\.url\s*\)/g,
+  ];
   while (queue.length > 0) {
     const rel = queue.shift()!;
     if (visited.has(rel)) continue;
@@ -41,14 +54,40 @@ function collectTransitiveLocalImports(entryPaths: ReadonlyArray<string>): strin
     if (!NodeFS.existsSync(abs) || !NodeFS.statSync(abs).isFile()) continue;
     visited.add(rel);
     const source = NodeFS.readFileSync(abs, "utf8");
-    for (const match of source.matchAll(/(?:from|import|require\()\s*["'](\.[^"']+)["']/g)) {
-      const target = NodePath.posix.normalize(
-        NodePath.posix.join(NodePath.posix.dirname(rel), match[1]!),
-      );
-      if (!visited.has(target)) queue.push(target);
+    for (const pattern of importPatterns) {
+      for (const match of source.matchAll(pattern)) {
+        const target = NodePath.posix.normalize(
+          NodePath.posix.join(NodePath.posix.dirname(rel), match[1]!),
+        );
+        if (!visited.has(target)) queue.push(target);
+      }
     }
   }
   return [...visited].sort();
+}
+
+function extractDesktopBuilderHooks(): { shared: string[]; win: string[]; linux: string[] } {
+  const source = readRepoFile("scripts/build-desktop-artifact.ts");
+  const shared = new Set<string>();
+  const win = new Set<string>();
+  const linux = new Set<string>();
+  for (const match of source.matchAll(
+    /(?:afterPack|afterSign|beforePack|afterAllArtifactBuild|sign)\s*[:=][\s\S]{0,160}?(?:["'](scripts\/[^"']+)["']|new URL\(\s*["'](\.[^"']+)["'])/g,
+  )) {
+    const raw = match[1]
+      ? match[1]
+      : NodePath.posix.normalize(NodePath.posix.join("scripts", match[2]!));
+    if (!NodeFS.existsSync(NodePath.join(root, raw))) continue;
+    if (raw.includes("macos")) continue;
+    if (raw.includes("linux")) linux.add(raw);
+    else if (raw.includes("windows") || raw.includes("publication-after-sign")) win.add(raw);
+    else shared.add(raw);
+  }
+  return {
+    shared: [...shared].sort(),
+    win: [...win].sort(),
+    linux: [...linux].sort(),
+  };
 }
 
 function extractWorkflowScriptPaths(workflowPath: string): string[] {
@@ -114,6 +153,33 @@ describe("CI gate static soundness", () => {
     ]) {
       expect(needsLinuxPackaging([file]), file).toBe(true);
     }
+
+    // Electron Builder afterPack / afterSign / sign hooks and their transitive imports.
+    const hooks = extractDesktopBuilderHooks();
+    expect(hooks.shared).toContain("scripts/prepare-server-compile-cache.cjs");
+    expect(hooks.linux).toContain("scripts/linux-after-pack.ts");
+    expect(hooks.win).toContain("scripts/publication-after-sign.ts");
+    for (const file of collectTransitiveLocalImports([...hooks.shared, ...hooks.win])) {
+      expect(needsWindowsPackaging([file]), `windows hook -> ${file}`).toBe(true);
+    }
+    for (const file of collectTransitiveLocalImports([...hooks.shared, ...hooks.linux])) {
+      expect(needsLinuxPackaging([file]), `linux hook -> ${file}`).toBe(true);
+    }
+  });
+
+  it("triggers every install-dependent CI gate on .pnpmfile.cjs", () => {
+    expect(needsWindowsPackaging([".pnpmfile.cjs"])).toBe(true);
+    expect(needsRemoteServerPackaging([".pnpmfile.cjs"])).toBe(true);
+    expect(needsLinuxPackaging([".pnpmfile.cjs"])).toBe(true);
+    expect(needsWindowsOverleaf([".pnpmfile.cjs"])).toBe(true);
+    expect(needsMacOverleaf([".pnpmfile.cjs"])).toBe(true);
+    expect(needsDocumentLab([".pnpmfile.cjs"])).toBe(true);
+    expect(computeQualificationSuites([".pnpmfile.cjs"])).toEqual({
+      realKernel: true,
+      managedPython: true,
+      pythonProduct: false,
+      platforms: "all",
+    });
   });
 
   it("covers every test, smoke script, and known cross-package dependency of overleaf_windows and overleaf_macos", () => {
@@ -187,6 +253,9 @@ describe("CI gate static soundness", () => {
       };
     };
     expect(parsed.on.pull_request.paths).not.toContain("apps/server/src/mcp/McpHttpServer.ts");
+    expect(parsed.on.pull_request.paths).toContain(".pnpmfile.cjs");
+    expect(parsed.on.pull_request.paths).toContain("packages/shared/**");
+    expect(parsed.on.pull_request.paths).toContain("packages/contracts/**");
     expect(parsed.jobs.real_office.needs).toContain("detect");
     expect(parsed.jobs.real_office.if).toContain("needs.detect.outputs.changed != 'false'");
     expect(parsed.jobs.detect.outputs.changed).toContain("github.event_name != 'pull_request'");
@@ -196,6 +265,7 @@ describe("CI gate static soundness", () => {
 
     for (const file of [
       docLabPath,
+      ".pnpmfile.cjs",
       ...provisioningImports,
       ...localActions,
       "native/file-exchange/publication-windows.c",
@@ -204,6 +274,9 @@ describe("CI gate static soundness", () => {
       "apps/server/src/scient/documents/docxJob/DocxTrackedReplacement.integration.test.ts",
       "apps/server/src/mcp/toolkits/documents/docxTrackedReplaceHandler.test.ts",
       "apps/server/package.json",
+      "packages/shared/package.json",
+      "packages/contracts/package.json",
+      "packages/scient-document/package.json",
       "scripts/package.json",
     ]) {
       expect(needsDocumentLab([file]), file).toBe(true);

@@ -36,6 +36,7 @@ const EXACT = new Set([
   "scripts/stage-file-exchange.ts",
   "pnpm-workspace.yaml",
   ".npmrc",
+  ".pnpmfile.cjs",
   ".node-version",
   ".nvmrc",
   "vite.config.ts",
@@ -64,7 +65,7 @@ const PREFIXES = [
 ];
 
 const PACKAGE_CONFIG =
-  /^(?:apps\/(?:server|desktop)|packages\/(?:shared|contracts|scient-sources|scient-citations|scient-markdown)|scripts)\/(?:package\.json|vite\.config\.ts|tsconfig\.json)$/;
+  /^(?:apps\/(?:server|desktop)|packages\/(?:shared|contracts|provider-core|scient-sources|scient-citations|scient-markdown)|scripts)\/(?:package\.json|vite\.config\.ts|tsconfig\.json)$/;
 
 function lockfileAffectsWindowsOverleaf(context) {
   if (!context?.base || !context?.head) return true;

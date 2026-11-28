@@ -42,6 +42,7 @@ const EXACT = new Set([
   "apps/desktop/scripts/dev-cold-handoff.mjs",
   "pnpm-workspace.yaml",
   ".npmrc",
+  ".pnpmfile.cjs",
   ".node-version",
   ".nvmrc",
   "vite.config.ts",
@@ -61,8 +62,8 @@ const PREFIXES = [
   "packages/scient-document/",
   "packages/scient-document-artifacts/",
   "packages/scient-pdf-validation/",
-  "packages/shared/src/",
-  "packages/contracts/src/",
+  "packages/shared/",
+  "packages/contracts/",
   "scripts/lib/",
   "patches/",
 ];

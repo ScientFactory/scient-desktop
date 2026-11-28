@@ -2,7 +2,6 @@
 // Returns "none" only for comment-only or pure static-literal `pack`/`run` edits; anything else
 // (including any `test` or `setupFiles` edit, executable expression, or ASI break) returns "all".
 
-const ASI_SENSITIVE_KEYWORDS = new Set(["return", "throw", "break", "continue", "yield"]);
 const STATIC_LITERALS = new Set(["true", "false", "null"]);
 
 /**
@@ -164,10 +163,9 @@ function tokenSequenceEqual(a, b) {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
     if (a[i].type !== b[i].type || a[i].raw !== b[i].raw) return false;
-    // Preserve newline significance after ASI-sensitive keywords (e.g. `return\nexpr`).
-    if (i > 0 && a[i - 1].type === "ident" && ASI_SENSITIVE_KEYWORDS.has(a[i - 1].raw)) {
-      if (a[i].hadNewline !== b[i].hadNewline) return false;
-    }
+    // Preserve every internal line-terminator boundary so ASI/newline-sensitive constructs
+    // (`return\n`, `async\nfunction`, `x\n++`, `(x)\n=>`, etc.) never compare equal.
+    if (i > 0 && a[i].hadNewline !== b[i].hadNewline) return false;
   }
   return true;
 }
