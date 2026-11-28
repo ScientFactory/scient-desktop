@@ -59,11 +59,26 @@ function extractWorkflowScriptPaths(workflowPath: string): string[] {
     if (NodeFS.existsSync(NodePath.join(root, candidate))) refs.add(candidate);
   }
   if (text.includes("dist:desktop:artifact")) refs.add("scripts/build-desktop-artifact.ts");
+  if (text.includes("--filter t3 build")) {
+    refs.add("apps/server/vite.config.ts");
+    refs.add("apps/server/scripts/cli.ts");
+    refs.add("scripts/stage-file-exchange.ts");
+  }
   return [...refs].sort();
 }
 
+function extractWorkflowLocalActions(workflowPath: string): string[] {
+  const text = readRepoFile(workflowPath);
+  const actions = new Set<string>();
+  for (const match of text.matchAll(/uses:\s*\.\/(\.github\/actions\/[\w-]+)/g)) {
+    const actionFile = `${match[1]!}/action.yml`;
+    if (NodeFS.existsSync(NodePath.join(root, actionFile))) actions.add(actionFile);
+  }
+  return [...actions].sort();
+}
+
 describe("CI gate static soundness", () => {
-  it("covers every script and transitive local import invoked by packaging workflows", () => {
+  it("covers every script, transitive local import, task expansion, and local action invoked by packaging workflows", () => {
     const cases = [
       [".github/workflows/windows-packaging.yml", needsWindowsPackaging],
       [".github/workflows/remote-server-packaging.yml", needsRemoteServerPackaging],
@@ -78,10 +93,30 @@ describe("CI gate static soundness", () => {
       for (const file of transitive) {
         expect(gate([file]), `${workflowPath} -> ${file}`).toBe(true);
       }
+      for (const actionFile of extractWorkflowLocalActions(workflowPath)) {
+        expect(gate([actionFile]), `${workflowPath} -> ${actionFile}`).toBe(true);
+      }
+    }
+
+    // Concrete soundness counterexamples for remote server and Linux AppImage packaging.
+    for (const file of [
+      "scripts/stage-file-exchange.ts",
+      "scripts/lib/cli-bundle-aliases.ts",
+      "scripts/apply-web-brand-assets.ts",
+    ]) {
+      expect(needsRemoteServerPackaging([file]), file).toBe(true);
+    }
+    for (const file of [
+      "apps/server/src/overleaf-packaging-probe.ts",
+      "apps/server/src/scient/overleaf/OverleafSync.ts",
+      "apps/server/src/config.ts",
+      ".github/actions/setup-apt-mirrors/action.yml",
+    ]) {
+      expect(needsLinuxPackaging([file]), file).toBe(true);
     }
   });
 
-  it("covers every test and smoke script executed by overleaf_windows and overleaf_macos in ci.yml", () => {
+  it("covers every test, smoke script, and known cross-package dependency of overleaf_windows and overleaf_macos", () => {
     const ci = YAML.parse(readRepoFile(".github/workflows/ci.yml")) as {
       jobs: Record<string, { steps?: Array<{ run?: string; "working-directory"?: string }> }>;
     };
@@ -122,9 +157,27 @@ describe("CI gate static soundness", () => {
     for (const ref of macRefs) {
       expect(needsMacOverleaf([ref]), `overleaf_macos -> ${ref}`).toBe(true);
     }
+
+    // Transitive server Vite config imports and known cross-package dependencies.
+    const serverViteImports = collectTransitiveLocalImports(["apps/server/vite.config.ts"]).filter(
+      (file) => file.startsWith("scripts/"),
+    );
+    for (const file of [
+      ...serverViteImports,
+      "apps/server/src/scient/projectScope/WorkspaceBindingResolver.ts",
+    ]) {
+      expect(needsWindowsOverleaf([file]), `win -> ${file}`).toBe(true);
+      expect(needsMacOverleaf([file]), `mac -> ${file}`).toBe(true);
+    }
+    for (const file of [
+      "packages/scient-citations/src/managedBibliography.ts",
+      "apps/desktop/src/preview/Manager.ts",
+    ]) {
+      expect(needsWindowsOverleaf([file]), `win -> ${file}`).toBe(true);
+    }
   });
 
-  it("covers Document Lab workflow scripts, tests, and path triggers without false-triggering on McpHttpServer", () => {
+  it("covers Document Lab workflow scripts, native helpers, local actions, and path triggers without McpHttpServer", () => {
     const docLabPath = ".github/workflows/scient-document-lab-qualification.yml";
     const parsed = YAML.parse(readRepoFile(docLabPath)) as {
       on: { pull_request: { paths: string[] } };
@@ -138,9 +191,16 @@ describe("CI gate static soundness", () => {
     expect(parsed.jobs.real_office.if).toContain("needs.detect.outputs.changed != 'false'");
     expect(parsed.jobs.detect.outputs.changed).toContain("github.event_name != 'pull_request'");
 
+    const provisioningImports = collectTransitiveLocalImports(["scripts/document-lab-office.mjs"]);
+    const localActions = extractWorkflowLocalActions(docLabPath);
+
     for (const file of [
       docLabPath,
-      "scripts/document-lab-office.mjs",
+      ...provisioningImports,
+      ...localActions,
+      "native/file-exchange/publication-windows.c",
+      "apps/server/vite.config.ts",
+      "apps/server/src/testUtils/gitConfig.setup.ts",
       "apps/server/src/scient/documents/docxJob/DocxTrackedReplacement.integration.test.ts",
       "apps/server/src/mcp/toolkits/documents/docxTrackedReplaceHandler.test.ts",
       "apps/server/package.json",

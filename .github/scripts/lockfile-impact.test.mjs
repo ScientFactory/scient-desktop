@@ -80,7 +80,7 @@ NodeTest.test("lockfileAffectsImporters ignores changes confined to unrelated im
     lockfileAffectsImporters({
       baseContent: BASE_LOCK,
       headContent: mobileAdded,
-      targetImporters: ["apps/server", "packages/shared"],
+      targetImporters: [".", "apps/server", "packages/shared"],
     }),
     false,
   );
@@ -89,21 +89,33 @@ NodeTest.test("lockfileAffectsImporters ignores changes confined to unrelated im
     lockfileAffectsImporters({
       baseContent: BASE_LOCK,
       headContent: mobileAdded,
-      targetImporters: ["apps/mobile"],
+      targetImporters: [".", "apps/mobile"],
     }),
     true,
   );
 });
 
 NodeTest.test(
-  "lockfileAffectsImporters detects direct, transitive, package-integrity, and global changes",
+  "lockfileAffectsImporters traverses link: edges and detects transitive, root, and global changes",
   () => {
+    // Even when only apps/server is passed, following `link:../../packages/shared` detects zod changes.
     const transitivePkgChange = BASE_LOCK.replace("sha512-zod-a", "sha512-zod-b");
     NodeAssert.equal(
       lockfileAffectsImporters({
         baseContent: BASE_LOCK,
         headContent: transitivePkgChange,
-        targetImporters: ["apps/server", "packages/shared"],
+        targetImporters: ["apps/server"],
+      }),
+      true,
+    );
+
+    // Root `.` devDependency changes (e.g. vite-plus) are detected when `.` is in the closure.
+    const rootVpChange = BASE_LOCK.replace("sha512-vp-a", "sha512-vp-b");
+    NodeAssert.equal(
+      lockfileAffectsImporters({
+        baseContent: BASE_LOCK,
+        headContent: rootVpChange,
+        targetImporters: [".", "apps/server"],
       }),
       true,
     );
@@ -117,38 +129,62 @@ NodeTest.test(
       }),
       true,
     );
-
-    const rootOnlyChange = BASE_LOCK.replace(
-      "      vite-plus:\n        specifier: 1.8.0\n        version: 1.8.0",
-      "      '@generaltranslation/icu':\n        specifier: 0.1.2\n        version: 0.1.2\n      vite-plus:\n        specifier: 1.8.0\n        version: 1.8.0",
-    )
-      .replace(
-        "packages:\n",
-        "packages:\n\n  '@generaltranslation/icu@0.1.2':\n    resolution: {integrity: sha512-icu}\n",
-      )
-      .replace("snapshots:\n", "snapshots:\n\n  '@generaltranslation/icu@0.1.2': {}\n");
-    NodeAssert.equal(
-      lockfileAffectsImporters({
-        baseContent: BASE_LOCK,
-        headContent: rootOnlyChange,
-        targetImporters: ["apps/server", "packages/shared"],
-      }),
-      false,
-    );
-    NodeAssert.equal(
-      lockfileAffectsImporters({
-        baseContent: BASE_LOCK,
-        headContent: rootOnlyChange,
-        targetImporters: ["."],
-      }),
-      true,
-    );
   },
 );
 
 NodeTest.test(
-  "lockfileAffectsImporters fails closed on missing, malformed, or newer lockfile versions",
+  "lockfileAffectsImporters fails closed on flow mappings, YAML escapes, duplicate keys, and missing importers",
   () => {
+    // Flow-style optionalDependencies inside a reachable snapshot must fail closed.
+    const flowBase = BASE_LOCK.replace(
+      "  effect@4.1.2: {}",
+      "  effect@4.1.2:\n    optionalDependencies: {opt: 1.0.0}\n\n  opt@1.0.0: {}",
+    ).replace(
+      "  effect@4.1.2:\n    resolution: {integrity: sha512-effect-a}",
+      "  effect@4.1.2:\n    resolution: {integrity: sha512-effect-a}\n\n  opt@1.0.0:\n    resolution: {integrity: sha512-opt-a}",
+    );
+    const flowHead = flowBase.replace("sha512-opt-a", "sha512-opt-b");
+    NodeAssert.equal(
+      lockfileAffectsImporters({
+        baseContent: flowBase,
+        headContent: flowHead,
+        targetImporters: ["apps/server"],
+      }),
+      true,
+    );
+
+    // Double-quoted YAML hex escape `"\x61pps/server"` must fail closed.
+    const hexEscaped = BASE_LOCK.replace("  apps/server:", '  "\\x61pps/server":');
+    NodeAssert.equal(
+      lockfileAffectsImporters({
+        baseContent: BASE_LOCK,
+        headContent: hexEscaped,
+        targetImporters: ["apps/server"],
+      }),
+      true,
+    );
+
+    // Duplicate snapshot key must fail closed.
+    const duplicateSnap = BASE_LOCK + "\n  effect@4.1.2: {}\n";
+    NodeAssert.equal(
+      lockfileAffectsImporters({
+        baseContent: BASE_LOCK,
+        headContent: duplicateSnap,
+        targetImporters: ["apps/mobile"],
+      }),
+      true,
+    );
+
+    // Missing target importer must fail closed.
+    NodeAssert.equal(
+      lockfileAffectsImporters({
+        baseContent: BASE_LOCK,
+        headContent: BASE_LOCK.replace("sha512-expo-a", "sha512-expo-b"),
+        targetImporters: ["apps/does-not-exist"],
+      }),
+      true,
+    );
+
     for (const [baseContent, headContent] of [
       [null, BASE_LOCK],
       [BASE_LOCK, null],
@@ -167,27 +203,35 @@ NodeTest.test(
   },
 );
 
-NodeTest.test("workspaceClosureDirs follows transitive workspace and build-only deps", () => {
-  const packages = [
-    { name: "t3", dir: "apps/server", deps: ["@t3tools/shared"] },
-    { name: "@t3tools/web", dir: "apps/web", deps: ["@t3tools/contracts"] },
-    { name: "@t3tools/shared", dir: "packages/shared", deps: [] },
-    { name: "@t3tools/contracts", dir: "packages/contracts", deps: [] },
-  ];
-  NodeAssert.deepEqual(workspaceClosureDirs(["t3"], packages), ["apps/server", "packages/shared"]);
-  NodeAssert.deepEqual(
-    workspaceClosureDirs(["t3"], packages, { includeBuildOnly: { t3: ["@t3tools/web"] } }),
-    ["apps/server", "apps/web", "packages/contracts", "packages/shared"],
-  );
-  NodeAssert.equal(workspaceClosureDirs(["missing"], packages), null);
-});
+NodeTest.test(
+  "workspaceClosureDirs includes root by default and follows transitive and build-only deps",
+  () => {
+    const packages = [
+      { name: "t3", dir: "apps/server", deps: ["@t3tools/shared"] },
+      { name: "@t3tools/web", dir: "apps/web", deps: ["@t3tools/contracts"] },
+      { name: "@t3tools/shared", dir: "packages/shared", deps: [] },
+      { name: "@t3tools/contracts", dir: "packages/contracts", deps: [] },
+    ];
+    NodeAssert.deepEqual(workspaceClosureDirs(["t3"], packages), [
+      ".",
+      "apps/server",
+      "packages/shared",
+    ]);
+    NodeAssert.deepEqual(
+      workspaceClosureDirs(["t3"], packages, { includeBuildOnly: { t3: ["@t3tools/web"] } }),
+      [".", "apps/server", "apps/web", "packages/contracts", "packages/shared"],
+    );
+    NodeAssert.equal(workspaceClosureDirs(["missing"], packages), null);
+  },
+);
 
 NodeTest.test(
-  "rootPackageJsonAffects ignores unrelated script additions and fails closed elsewhere",
+  "rootPackageJsonAffects matches lifecycle pre/post hooks and ignores unrelated script additions",
   () => {
     const base = JSON.stringify({
       scripts: {
         test: "vp run -r test",
+        "dist:desktop:artifact": "node scripts/build-desktop-artifact.ts",
         "lint:mobile": "node scripts/mobile-native-static-check.ts",
       },
       devDependencies: { "vite-plus": "1.8.0" },
@@ -196,39 +240,64 @@ NodeTest.test(
     const unrelatedScript = JSON.stringify({
       scripts: {
         test: "vp run -r test",
+        "dist:desktop:artifact": "node scripts/build-desktop-artifact.ts",
         "lint:mobile": "node scripts/mobile-native-static-check.ts",
         "i18n:translate": "node scripts/i18n-translate.ts",
       },
       devDependencies: { "vite-plus": "1.8.0" },
       engines: { node: "26.13.1" },
     });
-    const mobileScriptChanged = JSON.stringify({
-      scripts: { test: "vp run -r test", "lint:mobile": "node scripts/other.ts" },
+    const preHookAdded = JSON.stringify({
+      scripts: {
+        test: "vp run -r test",
+        "dist:desktop:artifact": "node scripts/build-desktop-artifact.ts",
+        "predist:desktop:artifact": "node scripts/hook.mjs",
+        "lint:mobile": "node scripts/mobile-native-static-check.ts",
+      },
+      devDependencies: { "vite-plus": "1.8.0" },
+      engines: { node: "26.13.1" },
+    });
+    const postHookAdded = JSON.stringify({
+      scripts: {
+        test: "vp run -r test",
+        "dist:desktop:artifact": "node scripts/build-desktop-artifact.ts",
+        "postdist:desktop:artifact": "node scripts/hook.mjs",
+        "lint:mobile": "node scripts/mobile-native-static-check.ts",
+      },
       devDependencies: { "vite-plus": "1.8.0" },
       engines: { node: "26.13.1" },
     });
     const devDepChanged = JSON.stringify({
       scripts: {
         test: "vp run -r test",
+        "dist:desktop:artifact": "node scripts/build-desktop-artifact.ts",
         "lint:mobile": "node scripts/mobile-native-static-check.ts",
       },
       devDependencies: { "vite-plus": "1.9.0" },
       engines: { node: "26.13.1" },
     });
-    const relevant = (name) => name === "lint:mobile";
+    const packagingRelevant = (name) => name.startsWith("build") || name.startsWith("dist:");
     NodeAssert.equal(
       rootPackageJsonAffects({
         baseContent: base,
         headContent: unrelatedScript,
-        relevantScripts: relevant,
+        relevantScripts: packagingRelevant,
       }),
       false,
     );
     NodeAssert.equal(
       rootPackageJsonAffects({
         baseContent: base,
-        headContent: mobileScriptChanged,
-        relevantScripts: relevant,
+        headContent: preHookAdded,
+        relevantScripts: packagingRelevant,
+      }),
+      true,
+    );
+    NodeAssert.equal(
+      rootPackageJsonAffects({
+        baseContent: base,
+        headContent: postHookAdded,
+        relevantScripts: packagingRelevant,
       }),
       true,
     );
@@ -236,12 +305,16 @@ NodeTest.test(
       rootPackageJsonAffects({
         baseContent: base,
         headContent: devDepChanged,
-        relevantScripts: relevant,
+        relevantScripts: packagingRelevant,
       }),
       true,
     );
     NodeAssert.equal(
-      rootPackageJsonAffects({ baseContent: base, headContent: "{bad", relevantScripts: relevant }),
+      rootPackageJsonAffects({
+        baseContent: base,
+        headContent: "{bad",
+        relevantScripts: packagingRelevant,
+      }),
       true,
     );
   },
@@ -269,6 +342,8 @@ settings:
   autoInstallPeers: true
 
 importers:
+
+  .: {}
 
   apps/server:
     devDependencies:
@@ -324,7 +399,7 @@ snapshots:
       lockfileAffectsImporters({
         baseContent: base,
         headContent: makeV12({ mobileDep: "2.0.0" }),
-        targetImporters: ["apps/server"],
+        targetImporters: [".", "apps/server"],
       }),
       false,
     );
@@ -332,7 +407,7 @@ snapshots:
       lockfileAffectsImporters({
         baseContent: base,
         headContent: makeV12({ mobileDep: "2.0.0" }),
-        targetImporters: ["apps/mobile"],
+        targetImporters: [".", "apps/mobile"],
       }),
       true,
     );
@@ -340,7 +415,7 @@ snapshots:
       lockfileAffectsImporters({
         baseContent: base,
         headContent: makeV12({ viteReal: "8.3.9000" }),
-        targetImporters: ["apps/server"],
+        targetImporters: [".", "apps/server"],
       }),
       true,
     );
@@ -348,7 +423,7 @@ snapshots:
       lockfileAffectsImporters({
         baseContent: base,
         headContent: makeV12({ preambleVer: "12.15.0" }),
-        targetImporters: ["apps/server"],
+        targetImporters: [".", "apps/server"],
       }),
       true,
     );

@@ -16,6 +16,12 @@ describe("check:changed Scient doc-reader and workflow contract selection", () =
     expect(docReaderTests(["docs/operations/ci-flakes.md"])).toEqual([
       ".github/scripts/ci-quarantine.test.cjs",
     ]);
+    expect(docReaderTests(["apps/desktop/src/ipc/DesktopIpcHandlers.ts"])).toEqual([
+      "apps/web/src/scient/documentExport/documentPdfExportSeam.test.ts",
+    ]);
+    expect(docReaderTests(["scripts/qualify-linux-packaged-runtime.mjs"])).toEqual([
+      ".github/scripts/linux-packaging-probe.test.mjs",
+    ]);
   });
 
   it("selects workflow and soundness contract tests when workflows or CI gates change", () => {

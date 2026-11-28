@@ -103,6 +103,7 @@ export function needsWindowsPackaging(paths, context = null) {
     "tsconfig.base.json",
     "pnpm-workspace.yaml",
     "vite.config.ts",
+    "infra/task-cache/src/remoteCache.ts",
   ]);
   const prefixes = [
     ...WINDOWS_SCRIPT_PREFIXES,
@@ -135,7 +136,7 @@ export function needsWindowsPackaging(paths, context = null) {
   return false;
 }
 
-/** Remote server tarball qualification covers server/web/shared builds and its packaging scripts, not desktop/Electron/installer-only changes. */
+/** Remote server tarball qualification covers server/web/shared builds and its packaging/staging scripts, not desktop/Electron/installer-only changes. */
 export function needsRemoteServerPackaging(paths, context = null) {
   const exact = new Set([
     ".github/workflows/ci.yml",
@@ -151,17 +152,19 @@ export function needsRemoteServerPackaging(paths, context = null) {
     "tsconfig.base.json",
     "pnpm-workspace.yaml",
     "vite.config.ts",
+    "infra/task-cache/src/remoteCache.ts",
     "scripts/package.json",
     "scripts/package-scient-server.ts",
     "scripts/qualify-scient-server.mjs",
     "scripts/qualify-overleaf-packaged.mjs",
-    "scripts/lib/cli-external-packages.ts",
-    "scripts/lib/resolve-catalog.ts",
+    "scripts/stage-file-exchange.ts",
+    "scripts/apply-web-brand-assets.ts",
   ]);
   const prefixes = [
     "apps/server/",
     "apps/web/",
     "packages/",
+    "scripts/lib/",
     "native/file-exchange/",
     "native/libghostty-vt/",
     "patches/",
@@ -188,7 +191,7 @@ export function needsRemoteServerPackaging(paths, context = null) {
   return false;
 }
 
-/** Linux assembly/native changes need an AppImage; ordinary renderer edits do not. */
+/** Linux assembly/native/probe changes need an AppImage; ordinary renderer edits do not. */
 export function needsLinuxPackaging(paths, context = null) {
   const exact = new Set([
     ".github/scripts/linux-packaging-probe.test.mjs",
@@ -198,15 +201,19 @@ export function needsLinuxPackaging(paths, context = null) {
     ".github/scripts/windows-packaging-ci-gate.mjs",
     ".github/scripts/windows-packaging-ci-gate.test.mjs",
     ".github/scripts/lockfile-impact.mjs",
+    "apps/server/src/config.ts",
+    "apps/server/src/overleaf-packaging-probe.ts",
     "pnpm-workspace.yaml",
     ".npmrc",
     ".node-version",
     ".nvmrc",
     "vite.config.ts",
+    "infra/task-cache/src/remoteCache.ts",
     "t3.json",
     "tsconfig.base.json",
   ]);
   const prefixes = [
+    ".github/actions/setup-apt-mirrors/",
     "apps/desktop/",
     "native/",
     "patches/",
@@ -221,6 +228,9 @@ export function needsLinuxPackaging(paths, context = null) {
     "scripts/update-release-package-versions.ts",
     "apps/server/src/speech/",
     "apps/server/src/speech-packaging-probe.ts",
+    "apps/server/src/scient/overleaf/",
+    "apps/server/src/scient/workspace/",
+    "apps/server/src/workspace/",
     "scripts/measure-linux-",
   ];
   for (const path of paths) {

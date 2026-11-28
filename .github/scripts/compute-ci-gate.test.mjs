@@ -349,6 +349,8 @@ NodeTest.test(
 
 importers:
 
+  .: {}
+
   apps/server:
     dependencies:
       srv:
@@ -428,7 +430,7 @@ snapshots:
           cwd: dir,
           packages,
         }),
-        linux,
+        both,
       );
       NodeAssert.deepEqual(
         computeQualificationSuites(["apps/server/vite.config.ts"], {

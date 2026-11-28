@@ -20,6 +20,7 @@ NodeTest.test("every macOS platform test file and the sign-in smoke select the j
   for (const path of [
     "apps/server/src/scient/overleaf/OverleafSync.ts",
     "apps/server/src/scient/workspace/NativeFilePublication.ts",
+    "apps/server/src/scient/projectScope/WorkspaceBindingResolver.ts",
     "apps/server/src/workspace/WorkspaceFileSystem.ts",
     "packages/shared/src/HostProcess.ts",
     "apps/desktop/scripts/google-sign-in-smoke.mjs",
@@ -30,6 +31,7 @@ NodeTest.test("every macOS platform test file and the sign-in smoke select the j
     "native/file-exchange/publication-posix.c",
     "native/file-exchange/entitlements.mac.plist",
     "scripts/stage-file-exchange.ts",
+    "scripts/lib/public-config.ts",
     "apps/server/src/config.ts",
     "apps/server/src/auth/serverInternalPaths.ts",
     "apps/server/src/testUtils/gitConfig.setup.ts",

@@ -2,92 +2,67 @@ import * as NodeAssert from "node:assert/strict";
 import * as NodeTest from "node:test";
 import { classifyServerViteConfigDiff } from "./vite-config-impact.mjs";
 
-const BASE_CONFIG = `import { defineConfig, mergeConfig } from "vite-plus";
-const packMode = process.env.T3CODE_PACK_EXE;
-export default mergeConfig(
-  baseConfig,
-  defineConfig({
-    run: {
-      tasks: {
-        build: { command: "node scripts/cli.ts build", cache: false },
+const BASE = `import { defineConfig } from "vite-plus";
+
+export default defineConfig({
+  pack: {
+    entry: ["src/index.ts", "src/bin.ts"],
+    format: "esm",
+  },
+  run: {
+    tasks: {
+      build: {
+        command: "vp pack",
       },
     },
-    pack: {
-      entry: [
-        "src/bin.ts",
-        "src/analytics-worker.ts",
-      ],
-      define: {
-        __FLAG__: JSON.stringify("a"),
-      },
-    },
-    test: {
-      fileParallelism: false,
-      setupFiles: [
-        "./src/testUtils/gitConfig.setup.ts",
-        "./src/testUtils/managedServiceEnv.setup.ts",
-      ],
-      hookTimeout: 120_000,
-      testTimeout: 120_000,
-    },
-  }),
-);
+  },
+  test: {
+    setupFiles: ["./src/testUtils/gitConfig.setup.ts"],
+    pool: "forks",
+  },
+});
 `;
 
-NodeTest.test("pack-only and run-only edits return none", () => {
-  const packEdit = BASE_CONFIG.replace(
-    '"src/analytics-worker.ts",',
-    '"src/sign-in-codes-worker.ts",\n        "src/analytics-worker.ts",',
+NodeTest.test("pure static-literal pack/run and comment-only edits return none", () => {
+  const packStaticEdit = BASE.replace(
+    'entry: ["src/index.ts", "src/bin.ts"]',
+    'entry: ["src/index.ts", "src/bin.ts", "src/extra-entry.ts"]',
   );
-  NodeAssert.equal(classifyServerViteConfigDiff(BASE_CONFIG, packEdit), "none");
+  NodeAssert.equal(classifyServerViteConfigDiff(BASE, packStaticEdit), "none");
 
-  const runEdit = BASE_CONFIG.replace("cache: false", "cache: true");
-  NodeAssert.equal(classifyServerViteConfigDiff(BASE_CONFIG, runEdit), "none");
+  const runStaticEdit = BASE.replace('command: "vp pack"', 'command: "vp pack --minify"');
+  NodeAssert.equal(classifyServerViteConfigDiff(BASE, runStaticEdit), "none");
 
-  const commentOnly = BASE_CONFIG.replace(
-    "fileParallelism: false,",
-    "// keep serial locally\n      fileParallelism: false,",
-  );
-  NodeAssert.equal(classifyServerViteConfigDiff(BASE_CONFIG, commentOnly), "none");
-});
-
-NodeTest.test("adding a static test setupFile returns setup-only", () => {
-  const setupEdit = BASE_CONFIG.replace(
-    '"./src/testUtils/managedServiceEnv.setup.ts",',
-    '"./src/testUtils/managedServiceEnv.setup.ts",\n        "./src/testUtils/unhandledRejection.scient.setup.ts",',
-  );
-  NodeAssert.equal(classifyServerViteConfigDiff(BASE_CONFIG, setupEdit), "setup-only");
-
-  // Combined pack + setupFiles edit still returns setup-only.
-  const combined = setupEdit.replace(
-    '"src/analytics-worker.ts",',
-    '"src/sign-in-codes-worker.ts",\n        "src/analytics-worker.ts",',
-  );
-  NodeAssert.equal(classifyServerViteConfigDiff(BASE_CONFIG, combined), "setup-only");
+  const commentOnly = "// explanatory comment\n" + BASE;
+  NodeAssert.equal(classifyServerViteConfigDiff(BASE, commentOnly), "none");
 });
 
 NodeTest.test(
-  "platform test exclusions, timeout changes, dynamic setupFiles, top-level edits, and parse errors fail closed to all",
+  "executable code in pack/run, ASI newline changes, test/setupFiles edits, and parse errors fail closed to all",
   () => {
-    const platformExclude = BASE_CONFIG.replace(
-      "fileParallelism: false,",
-      'fileParallelism: false,\n      exclude: process.platform === "win32" ? ["src/scient/compute/**"] : [],',
+    // Executable IIFE inside `pack` executes when Vitest loads vite.config.ts -> must return "all".
+    const packExecutable = BASE.replace(
+      'format: "esm",',
+      'format: "esm",\n    alias: (() => { if (process.platform === "win32") throw new Error("boom"); return {}; })(),',
     );
-    NodeAssert.equal(classifyServerViteConfigDiff(BASE_CONFIG, platformExclude), "all");
+    NodeAssert.equal(classifyServerViteConfigDiff(BASE, packExecutable), "all");
 
-    const timeoutEdit = BASE_CONFIG.replace("testTimeout: 120_000,", "testTimeout: 60_000,");
-    NodeAssert.equal(classifyServerViteConfigDiff(BASE_CONFIG, timeoutEdit), "all");
-
-    const dynamicSetup = BASE_CONFIG.replace(
-      '"./src/testUtils/managedServiceEnv.setup.ts",',
-      '...(process.platform === "win32" ? [] : ["./src/testUtils/managedServiceEnv.setup.ts"]),',
+    // Adding a static setupFile still runs on every platform -> must return "all".
+    const setupAdded = BASE.replace(
+      'setupFiles: ["./src/testUtils/gitConfig.setup.ts"],',
+      'setupFiles: ["./src/testUtils/gitConfig.setup.ts", "./src/testUtils/unhandledRejection.setup.ts"],',
     );
-    NodeAssert.equal(classifyServerViteConfigDiff(BASE_CONFIG, dynamicSetup), "all");
+    NodeAssert.equal(classifyServerViteConfigDiff(BASE, setupAdded), "all");
 
-    const topLevelEdit = BASE_CONFIG.replace("process.env.T3CODE_PACK_EXE", "process.env.OTHER");
-    NodeAssert.equal(classifyServerViteConfigDiff(BASE_CONFIG, topLevelEdit), "all");
+    // Newline after `return` changes JS ASI semantics -> must return "all".
+    const helperBase = `function helper() { return 1; }\n${BASE}`;
+    const helperAsi = `function helper() { return\n1; }\n${BASE}`;
+    NodeAssert.equal(classifyServerViteConfigDiff(helperBase, helperAsi), "all");
 
-    NodeAssert.equal(classifyServerViteConfigDiff(null, BASE_CONFIG), "all");
-    NodeAssert.equal(classifyServerViteConfigDiff(BASE_CONFIG, "/* unterminated"), "all");
+    const topLevelImport = `import fs from "node:fs";\n${BASE}`;
+    NodeAssert.equal(classifyServerViteConfigDiff(BASE, topLevelImport), "all");
+
+    NodeAssert.equal(classifyServerViteConfigDiff(null, BASE), "all");
+    NodeAssert.equal(classifyServerViteConfigDiff(BASE, "unclosed 'string"), "all");
   },
 );

@@ -11,21 +11,51 @@ on:
     - cron: "41 4 * * 3"
   pull_request:
     paths:
-      - "apps/server/src/scient/documents/docxJob/**"
+      - ".github/actions/drop-checkout-credentials/**"
+      - ".github/scripts/ci-comparison-base.cjs"
+      - ".github/scripts/document-lab-ci-gate.mjs"
+      - ".github/scripts/document-lab-ci-gate.test.mjs"
+      - ".github/scripts/lockfile-impact.mjs"
+      - ".github/scripts/vite-config-impact.mjs"
+      - ".github/workflows/scient-document-lab-qualification.yml"
+      - ".node-version"
+      - ".npmrc"
+      - ".nvmrc"
+      - "apps/desktop/scripts/dev-app-bundle.mjs"
+      - "apps/desktop/scripts/dev-app-process.mjs"
+      - "apps/desktop/scripts/dev-cold-handoff.mjs"
+      - "apps/server/package.json"
+      - "apps/server/src/config.ts"
       - "apps/server/src/mcp/toolkits/documents/docxTrackedReplace*"
       - "apps/server/src/mcp/toolkits/documents/projectDocumentBuild.ts"
-      - "apps/server/src/scient/documentExport/**"
       - "apps/server/src/scient/documentArtifacts/**"
-      - "apps/server/src/scient/workspace/WorkspaceFileMutations.ts"
+      - "apps/server/src/scient/documentExport/**"
+      - "apps/server/src/scient/documents/docxJob/**"
+      - "apps/server/src/scient/workspace/**"
+      - "apps/server/src/testUtils/**"
       - "apps/server/src/workspace/WorkspaceFileSystem.ts"
-      - "apps/server/package.json"
-      - "scripts/package.json"
-      - "scripts/document-lab-office.mjs"
+      - "apps/server/tsconfig.json"
+      - "apps/server/vite.config.ts"
+      - "infra/task-cache/src/remoteCache.ts"
+      - "native/file-exchange/**"
+      - "package.json"
+      - "packages/contracts/src/**"
+      - "packages/scient-document-artifacts/**"
+      - "packages/scient-document/**"
+      - "packages/scient-pdf-validation/**"
+      - "packages/shared/src/**"
+      - "patches/**"
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
-      - ".github/workflows/scient-document-lab-qualification.yml"
-      - ".github/scripts/document-lab-ci-gate.mjs"
-      - ".github/scripts/lockfile-impact.mjs"
+      - "scripts/dev-app/host.mjs"
+      - "scripts/dev-identity.mjs"
+      - "scripts/document-lab-office.mjs"
+      - "scripts/lib/**"
+      - "scripts/local-dev-app.mjs"
+      - "scripts/package.json"
+      - "scripts/stage-file-exchange.ts"
+      - "tsconfig.base.json"
+      - "vite.config.ts"
 
 permissions:
   contents: read
@@ -57,7 +87,7 @@ jobs:
 
       - name: Test Document Lab qualification gate
         if: github.event_name == 'pull_request'
-        run: node --test .github/scripts/document-lab-ci-gate.test.mjs .github/scripts/lockfile-impact.test.mjs
+        run: node --test .github/scripts/document-lab-ci-gate.test.mjs .github/scripts/lockfile-impact.test.mjs .github/scripts/vite-config-impact.test.mjs
 
       - name: Detect Document Lab changes
         id: gate

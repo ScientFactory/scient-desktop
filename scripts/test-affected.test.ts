@@ -38,7 +38,7 @@ describe("test:affected planning", () => {
     expect(desktopPlan.ciGates.windowsPackaging).toBe(true);
     expect(desktopPlan.ciGates.linuxPackaging).toBe(true);
     expect(desktopPlan.ciGates.remoteServerPackaging).toBe(false);
-    expect(desktopPlan.ciGates.windowsOverleaf).toBe(false);
+    expect(desktopPlan.ciGates.windowsOverleaf).toBe(true);
   });
 
   it("includes undeclared cross-package and doc-reader consumers", () => {
@@ -50,6 +50,13 @@ describe("test:affected planning", () => {
     expect(plotlyPlan.full).toBe(false);
     expect(plotlyPlan.packages.map((pkg) => pkg.name)).toEqual(["@t3tools/web"]);
 
+    const ipcPlan = planAffectedTests({
+      files: ["apps/desktop/src/ipc/DesktopIpcHandlers.ts"],
+      packages,
+      root,
+    });
+    expect(ipcPlan.packages.map((pkg) => pkg.name)).toEqual(["@t3tools/desktop", "@t3tools/web"]);
+
     const clientRuntimePlan = planAffectedTests({
       files: ["packages/client-runtime/src/state/threads.ts"],
       packages,
@@ -59,7 +66,7 @@ describe("test:affected planning", () => {
     expect(clientRuntimePlan.packages.map((pkg) => pkg.name)).toContain("@t3tools/web");
   });
 
-  it("fails closed to all testable packages on unknown files, root manifests, and shared test setup", () => {
+  it("fails closed to all testable packages and Node tests on unknown files, root manifests, and shared test setup", () => {
     const allTestableCount = packages.filter((pkg) => pkg.hasTest).length;
     for (const file of [
       "unknown-root-file.txt",
@@ -70,13 +77,17 @@ describe("test:affected planning", () => {
       const plan = planAffectedTests({ files: [file], packages, root });
       expect(plan.full, file).toBe(true);
       expect(plan.packages.length, file).toBe(allTestableCount);
+      expect(plan.nodeTests.length, file).toBeGreaterThan(10);
     }
   });
 
-  it("selects matching .github/scripts Node tests for workflow, flake-register, and gate edits", () => {
+  it("selects matching .github/scripts Node tests for workflow, flake-register, cross-file, and gate edits", () => {
     expect(selectNodeTests(["docs/operations/ci-flakes.md"], root)).toContain(
       ".github/scripts/ci-quarantine.test.cjs",
     );
+    expect(selectNodeTests(["scripts/qualify-linux-packaged-runtime.mjs"], root)).toEqual([
+      ".github/scripts/linux-packaging-probe.test.mjs",
+    ]);
     expect(selectNodeTests([".github/scripts/document-lab-ci-gate.mjs"], root)).toEqual([
       ".github/scripts/document-lab-ci-gate.test.mjs",
     ]);

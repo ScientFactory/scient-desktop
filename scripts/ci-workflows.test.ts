@@ -280,8 +280,16 @@ describe("CI workflow decisions", () => {
       "desktop production",
       ["apps/desktop/src/main.ts"],
       "pull_request",
-      ["test_web", "test_server", "build", "test", "windows_packaging", "linux_packaging"],
-      ["remote_server_packaging", "overleaf_windows"],
+      [
+        "test_web",
+        "test_server",
+        "build",
+        "test",
+        "overleaf_windows",
+        "windows_packaging",
+        "linux_packaging",
+      ],
+      ["remote_server_packaging"],
     ],
     [
       "Overleaf production",
@@ -296,8 +304,9 @@ describe("CI workflow decisions", () => {
         "overleaf_macos",
         "windows_packaging",
         "remote_server_packaging",
+        "linux_packaging",
       ],
-      ["linux_packaging"],
+      [],
     ],
     [
       "docs",
@@ -518,12 +527,12 @@ describe("CI workflow decisions", () => {
   it.each([
     ["web test PR", "apps/web/src/authBootstrap.test.ts", "pull_request", false, 35],
     ["server PR", "apps/server/src/git/GitManager.ts", "pull_request", false, 39],
-    ["desktop PR", "apps/desktop/src/main.ts", "pull_request", false, 37],
+    ["desktop PR", "apps/desktop/src/main.ts", "pull_request", false, 38],
     ["docs PR", "docs/operations/00_development.md", "pull_request", false, 35],
     // CI wiring runs Compute on Linux only; a push to main still runs all four. Only nightly and
     // manual runs add the full WSL installer's Linux prerequisites and payload check.
     ["workflow PR", ".github/workflows/ci.yml", "pull_request", false, 48],
-    ["lockfile PR", "pnpm-lock.yaml", "pull_request", false, 47],
+    ["lockfile PR", "pnpm-lock.yaml", "pull_request", false, 48],
     [
       "Compute PR",
       "apps/server/src/scient/compute/ComputeSessionService.ts",

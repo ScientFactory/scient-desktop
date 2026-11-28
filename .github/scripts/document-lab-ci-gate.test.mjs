@@ -10,7 +10,7 @@ import { needsDocumentLab } from "./document-lab-ci-gate.mjs";
 const here = (file) => NodeURL.fileURLToPath(new URL(file, import.meta.url));
 
 NodeTest.test(
-  "Document Lab inputs, provisioning, and workflow changes select qualification",
+  "Document Lab inputs, provisioning, native helpers, local actions, and workflow changes select qualification",
   () => {
     for (const path of [
       "apps/server/src/scient/documents/docxJob/DocxTrackedReplacement.integration.test.ts",
@@ -22,10 +22,17 @@ NodeTest.test(
       "apps/server/src/scient/documentArtifacts/store.ts",
       "apps/server/src/scient/workspace/WorkspaceFileMutations.ts",
       "apps/server/src/workspace/WorkspaceFileSystem.ts",
+      "apps/server/src/testUtils/gitConfig.setup.ts",
       "apps/server/package.json",
+      "apps/server/vite.config.ts",
       "scripts/package.json",
       "scripts/document-lab-office.mjs",
+      "scripts/local-dev-app.mjs",
+      "native/file-exchange/publication-windows.c",
+      "packages/scient-document-artifacts/src/index.ts",
       "pnpm-lock.yaml",
+      "package.json",
+      ".github/actions/drop-checkout-credentials/action.yml",
       ".github/workflows/scient-document-lab-qualification.yml",
       ".github/scripts/document-lab-ci-gate.mjs",
       ".github/scripts/lockfile-impact.mjs",
@@ -48,7 +55,7 @@ NodeTest.test("unrelated MCP server, UI, and documentation changes skip Document
 });
 
 NodeTest.test(
-  "lockfile edits confined to unrelated importers skip Document Lab; server/script deps run it",
+  "lockfile edits confined to unrelated workspace importers skip Document Lab; root/server/script deps run it",
   () => {
     const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "doc-lab-gate-"));
     const git = (...args) =>
@@ -56,16 +63,27 @@ NodeTest.test(
     const packages = [
       { name: "t3", dir: "apps/server", deps: [] },
       { name: "@t3tools/scripts", dir: "scripts", deps: [] },
+      { name: "@t3tools/mobile", dir: "apps/mobile", deps: [] },
     ];
-    const makeLock = ({ rootDep = "1.0.0", serverDep = "1.0.0" }) => `lockfileVersion: '9.0'
+    const makeLock = ({
+      mobileDep = "1.0.0",
+      rootDep = "1.0.0",
+      serverDep = "1.0.0",
+    }) => `lockfileVersion: '9.0'
 
 importers:
 
   .:
     devDependencies:
-      i18n-only:
+      vite-plus:
         specifier: ${rootDep}
         version: ${rootDep}
+
+  apps/mobile:
+    dependencies:
+      expo:
+        specifier: ${mobileDep}
+        version: ${mobileDep}
 
   apps/server:
     dependencies:
@@ -77,15 +95,20 @@ importers:
 
 packages:
 
-  i18n-only@${rootDep}:
-    resolution: {integrity: sha512-i18n-${rootDep}}
+  vite-plus@${rootDep}:
+    resolution: {integrity: sha512-vp-${rootDep}}
+
+  expo@${mobileDep}:
+    resolution: {integrity: sha512-expo-${mobileDep}}
 
   docx-helper@${serverDep}:
     resolution: {integrity: sha512-docx-${serverDep}}
 
 snapshots:
 
-  i18n-only@${rootDep}: {}
+  vite-plus@${rootDep}: {}
+
+  expo@${mobileDep}: {}
 
   docx-helper@${serverDep}: {}
 `;
@@ -98,22 +121,39 @@ snapshots:
       git("-c", "core.hooksPath=/dev/null", "commit", "--quiet", "-m", "base");
       const base = git("rev-parse", "HEAD");
 
-      NodeFS.writeFileSync(NodePath.join(dir, "pnpm-lock.yaml"), makeLock({ rootDep: "2.0.0" }));
+      NodeFS.writeFileSync(NodePath.join(dir, "pnpm-lock.yaml"), makeLock({ mobileDep: "2.0.0" }));
       git("add", "pnpm-lock.yaml");
-      git("-c", "core.hooksPath=/dev/null", "commit", "--quiet", "-m", "root only");
+      git("-c", "core.hooksPath=/dev/null", "commit", "--quiet", "-m", "mobile only");
+      const mobileHead = git("rev-parse", "HEAD");
+
+      NodeFS.writeFileSync(
+        NodePath.join(dir, "pnpm-lock.yaml"),
+        makeLock({ mobileDep: "2.0.0", rootDep: "2.0.0" }),
+      );
+      git("add", "pnpm-lock.yaml");
+      git("-c", "core.hooksPath=/dev/null", "commit", "--quiet", "-m", "root dep");
       const rootHead = git("rev-parse", "HEAD");
 
       NodeFS.writeFileSync(
         NodePath.join(dir, "pnpm-lock.yaml"),
-        makeLock({ rootDep: "2.0.0", serverDep: "2.0.0" }),
+        makeLock({ mobileDep: "2.0.0", rootDep: "2.0.0", serverDep: "2.0.0" }),
       );
       git("add", "pnpm-lock.yaml");
       git("-c", "core.hooksPath=/dev/null", "commit", "--quiet", "-m", "server dep");
       const serverHead = git("rev-parse", "HEAD");
 
       NodeAssert.equal(
-        needsDocumentLab(["pnpm-lock.yaml"], { base, head: rootHead, cwd: dir, packages }),
+        needsDocumentLab(["pnpm-lock.yaml"], { base, head: mobileHead, cwd: dir, packages }),
         false,
+      );
+      NodeAssert.equal(
+        needsDocumentLab(["pnpm-lock.yaml"], {
+          base: mobileHead,
+          head: rootHead,
+          cwd: dir,
+          packages,
+        }),
+        true,
       );
       NodeAssert.equal(
         needsDocumentLab(["pnpm-lock.yaml"], {

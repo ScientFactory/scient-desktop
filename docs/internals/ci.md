@@ -77,9 +77,10 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
 - **Mobile Native Static Analysis**: `vp run lint:mobile` on macOS, wrapping
   `scripts/mobile-native-static-check.ts`. The Linux **Changes** job gates it:
   the macOS runner only boots when the diff touches `apps/mobile` Swift/Kotlin sources, the
-  SwiftLint/detekt/ktlint configuration, the `Brewfile`, the check script, a `lint:mobile` or
-  non-script change in root `package.json` (unrelated root script additions do not trigger it when
-  diff bounds are readable), or `ci.yml`. Otherwise the job is skipped, which GitHub reports as
+  SwiftLint/detekt/ktlint configuration, the `Brewfile`, the check script, `scripts/package.json`,
+  `pnpm-workspace.yaml`, a `@t3tools/scripts`/root dependency change in `pnpm-lock.yaml`, a
+  `lint:mobile` or non-script change in root `package.json` (unrelated root script additions do not
+  trigger it when diff bounds are readable), or `ci.yml`. Otherwise the job is skipped, which GitHub reports as
   success for the required check. Like the other change gates, it diffs the run's comparison base
   against the tested commit with Git on every event, not a PR's live file list. Renames are matched on both their
   old and new path. The gate fails open in every other case: if the base is missing, the
@@ -238,10 +239,11 @@ The required `Check` gate includes applicable native Compute suites, selected by
 - Broad inputs (package manifests, workspace and root Vite configuration, server
   configuration and settings, `ci.yml`, workspace code and test infrastructure) run both suites on
   Linux only; the nightly run covers all four computers. `apps/server/vite.config.ts` diffs are
-  classified by `.github/scripts/vite-config-impact.mjs`: pack/run-only edits skip Compute, static
-  `test.setupFiles`-only edits run Linux only (matching `apps/server/src/testUtils/`), and any other
-  or unparseable edit fails closed to all platforms. `pnpm-lock.yaml` and root `package.json` diffs
-  are scoped to the `t3` dependency closure and `test*`/`compute*` scripts via
+  classified by `.github/scripts/vite-config-impact.mjs`: only comment-only edits and pure
+  static-literal changes inside `pack` or `run` skip Compute; any `test` or `setupFiles` edit, any
+  executable expression, or any unparseable edit fails closed to all platforms. `pnpm-lock.yaml`
+  and root `package.json` diffs are scoped to the `t3` (plus root `.`) dependency closure and
+  `test*`/`compute*` scripts (including `pre`/`post` hooks) via
   `.github/scripts/lockfile-impact.mjs`.
 - Unit tests, which run in the ordinary lanes, and the server's RPC fixture
   `ComputeRpcServerTests.ts` run neither, as do unrelated UI and docs changes. Mixed changes take

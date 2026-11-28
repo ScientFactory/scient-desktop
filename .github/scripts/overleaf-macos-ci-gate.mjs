@@ -33,14 +33,15 @@ const EXACT = new Set([
   "apps/desktop/scripts/ensure-electron-runtime.mjs",
   "apps/server/src/config.ts",
   "apps/server/src/auth/serverInternalPaths.ts",
+  "apps/server/src/scient/projectScope/WorkspaceBindingResolver.ts",
   "packages/provider-core/src/server/pathExpansion.ts",
   "scripts/stage-file-exchange.ts",
-  "scripts/lib/scient-file-publication-build.ts",
   "pnpm-workspace.yaml",
   ".npmrc",
   ".node-version",
   ".nvmrc",
   "vite.config.ts",
+  "infra/task-cache/src/remoteCache.ts",
   "tsconfig.base.json",
 ]);
 const PREFIXES = [
@@ -54,6 +55,7 @@ const PREFIXES = [
   "apps/desktop/src/scient/browser/",
   "apps/desktop/src/window/",
   "packages/shared/src/",
+  "scripts/lib/",
   "patches/",
 ];
 

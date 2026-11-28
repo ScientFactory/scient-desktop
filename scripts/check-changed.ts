@@ -280,6 +280,12 @@ export const docReaderTests = (files: ReadonlyArray<string>) => {
   if (files.includes("docs/operations/ci-flakes.md")) {
     matched.add(".github/scripts/ci-quarantine.test.cjs");
   }
+  if (files.includes("apps/desktop/src/ipc/DesktopIpcHandlers.ts")) {
+    matched.add("apps/web/src/scient/documentExport/documentPdfExportSeam.test.ts");
+  }
+  if (files.includes("scripts/qualify-linux-packaged-runtime.mjs")) {
+    matched.add(".github/scripts/linux-packaging-probe.test.mjs");
+  }
   // SCIENT-FORK:END
   return [...matched];
 };

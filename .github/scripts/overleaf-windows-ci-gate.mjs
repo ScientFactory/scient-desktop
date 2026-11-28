@@ -26,24 +26,25 @@ const EXACT = new Set([
   ".github/scripts/lockfile-impact.mjs",
   ".github/scripts/vite-config-impact.mjs",
   ".github/scripts/ci-comparison-base.cjs",
-  "apps/desktop/scripts/google-sign-in-smoke.mjs",
-  "apps/desktop/scripts/password-reveal-smoke.mjs",
-  "apps/desktop/scripts/ensure-electron-runtime.mjs",
   "apps/server/src/config.ts",
+  "apps/server/src/serverSettings.ts",
   "apps/server/src/auth/serverInternalPaths.ts",
   "apps/server/src/atomicWrite.ts",
+  "apps/server/src/noCopyOnWrite.ts",
+  "apps/server/src/scient/projectScope/WorkspaceBindingResolver.ts",
   "packages/provider-core/src/server/pathExpansion.ts",
   "scripts/stage-file-exchange.ts",
-  "scripts/lib/scient-file-publication-build.ts",
   "pnpm-workspace.yaml",
   ".npmrc",
   ".node-version",
   ".nvmrc",
   "vite.config.ts",
+  "infra/task-cache/src/remoteCache.ts",
   "tsconfig.base.json",
 ]);
 
 const PREFIXES = [
+  "apps/desktop/",
   "apps/server/src/scient/overleaf/",
   "apps/server/src/scient/workspace/",
   "apps/server/src/scient/sources/",
@@ -51,20 +52,19 @@ const PREFIXES = [
   "apps/server/src/workspace/",
   "apps/server/src/peer/fixtures/",
   "apps/server/src/testUtils/",
-  "apps/desktop/src/scient/accounts/",
-  "apps/desktop/src/scient/browser/",
-  "apps/desktop/src/preview/",
-  "apps/desktop/src/window/",
+  "packages/scient-citations/",
   "packages/scient-sources/",
+  "packages/scient-markdown/",
   "packages/contracts/src/",
   "packages/shared/src/",
   "native/file-exchange/",
   "native/browser-secret/",
+  "scripts/lib/",
   "patches/",
 ];
 
 const PACKAGE_CONFIG =
-  /^(?:apps\/(?:server|desktop)|packages\/(?:shared|contracts|scient-sources)|scripts)\/(?:package\.json|vite\.config\.ts|tsconfig\.json)$/;
+  /^(?:apps\/(?:server|desktop)|packages\/(?:shared|contracts|scient-sources|scient-citations|scient-markdown)|scripts)\/(?:package\.json|vite\.config\.ts|tsconfig\.json)$/;
 
 function lockfileAffectsWindowsOverleaf(context) {
   if (!context?.base || !context?.head) return true;

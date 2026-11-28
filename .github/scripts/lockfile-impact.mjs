@@ -1,5 +1,6 @@
 // SCIENT-FORK:START — zero-dependency, fail-closed lockfile and root-manifest impact helpers.
 import * as NodeChildProcess from "node:child_process";
+import * as NodePath from "node:path";
 
 const MAX_GIT_BLOB_BYTES = 64 * 1024 * 1024;
 const COMMIT_SHA = /^[a-f0-9]{40,64}$/;
@@ -21,11 +22,15 @@ export function readGitBlob(rev, filePath, cwd) {
 }
 
 /**
- * Compute workspace directory closure (`dir` strings like `apps/server`, `packages/shared`)
- * reachable from `rootNames` via declared workspace dependencies. Optionally includes
- * build-only deps (e.g. `t3` bundles `@t3tools/web`). Returns null if any root is unknown.
+ * Compute workspace directory closure (`dir` strings like `apps/server`, `packages/shared`, plus
+ * root `.` by default because pnpm/Node resolve root devDependencies across workspace packages)
+ * reachable from `rootNames` via declared workspace dependencies. Returns null if any root is unknown.
  */
-export function workspaceClosureDirs(rootNames, packages, { includeBuildOnly = {} } = {}) {
+export function workspaceClosureDirs(
+  rootNames,
+  packages,
+  { includeBuildOnly = {}, includeRoot = true } = {},
+) {
   const byName = new Map(packages.map((pkg) => [pkg.name, pkg]));
   const visited = new Set();
   const queue = [...rootNames];
@@ -38,21 +43,39 @@ export function workspaceClosureDirs(rootNames, packages, { includeBuildOnly = {
     for (const dep of pkg.deps ?? []) queue.push(dep);
     for (const dep of includeBuildOnly[name] ?? []) queue.push(dep);
   }
-  return [...visited].map((name) => byName.get(name).dir).sort();
+  const dirs = [...visited].map((name) => byName.get(name).dir);
+  if (includeRoot && !dirs.includes(".")) dirs.push(".");
+  return dirs.sort();
 }
 
-function unquoteYamlKey(raw) {
+/**
+ * Decode a single-line YAML scalar key/value, returning null on any escape or construct
+ * we cannot decode identically to a full YAML 1.2 parser (strictly fail-closed).
+ */
+function unquoteYamlScalar(raw) {
+  if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
-  if (trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
-    return trimmed.slice(1, -1).replaceAll("''", "'");
-  }
-  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+  if (trimmed.length === 0) return "";
+  if (trimmed.startsWith("'") || trimmed.startsWith('"')) {
+    if (trimmed.length < 2) return null;
+    if (trimmed.startsWith("'")) {
+      if (!trimmed.endsWith("'")) return null;
+      const inner = trimmed.slice(1, -1);
+      // Reject stray unescaped single quotes.
+      if (inner.replaceAll("''", "").includes("'")) return null;
+      return inner.replaceAll("''", "'");
+    }
+    if (!trimmed.endsWith('"')) return null;
+    // Double-quoted YAML supports escapes outside JSON (e.g. \x61, \0, \N); fail closed if JSON.parse rejects it.
     try {
-      return JSON.parse(trimmed);
+      const parsed = JSON.parse(trimmed);
+      return typeof parsed === "string" ? parsed : null;
     } catch {
-      return trimmed.slice(1, -1);
+      return null;
     }
   }
+  // Reject YAML anchors, aliases, tags, flow collections, or block scalar indicators in unquoted scalars.
+  if (/^[&*!{[|>%@]/.test(trimmed)) return null;
   return trimmed;
 }
 
@@ -65,7 +88,6 @@ function splitYamlDocuments(text) {
   if (typeof text !== "string" || text.length === 0) return null;
   const normalized = text.replace(/\r\n/g, "\n");
   const rawDocs = normalized.split(/^---[ \t]*$/m);
-  // Drop empty preface before an initial `---`.
   const docs = rawDocs.filter((doc, index) => !(index === 0 && doc.trim() === ""));
   if (docs.length === 0 || docs.length > 2) return null;
   return {
@@ -95,11 +117,11 @@ function splitTopLevelSections(text) {
       const colon = line.indexOf(":");
       if (colon <= 0) return null;
       if (currentName !== null) sections.set(currentName, currentLines.join("\n"));
-      const key = unquoteYamlKey(line.slice(0, colon));
+      const key = unquoteYamlScalar(line.slice(0, colon));
       const rest = line.slice(colon + 1).trim();
-      if (sections.has(key)) return null;
+      if (!key || sections.has(key)) return null;
       if (key === "lockfileVersion") {
-        if (unquoteYamlKey(rest) !== "9.0") return null;
+        if (unquoteYamlScalar(rest) !== "9.0") return null;
         seenLockfileVersion = true;
       }
       currentName = key;
@@ -117,16 +139,29 @@ function splitTopLevelSections(text) {
 /**
  * Parse a 2-space-indented map (`importers:`, `packages:`, `snapshots:`) into
  * `Map<key, rawEntryText>`. Supports YAML explicit `? key` / `: value` entries used by
- * pnpm for keys exceeding 1024 bytes. Returns null on unexpected structure.
+ * pnpm for keys exceeding 1024 bytes. Fails closed (returns null) on duplicate keys,
+ * unparseable YAML escapes, flow collections, or unexpected indentation.
  */
 function parseIndentedMap(sectionText) {
   if (typeof sectionText !== "string") return new Map();
   const lines = sectionText.split("\n");
   const header = lines[0]?.trim() ?? "";
-  if (header.endsWith(": {}")) return new Map();
+  const headerColon = header.indexOf(":");
+  if (headerColon <= 0) return null;
+  const headerRest = header.slice(headerColon + 1).trim();
+  if (headerRest === "{}") return new Map();
+  if (headerRest !== "") return null;
+
   const entries = new Map();
   let key = null;
   let block = [];
+
+  const flush = () => {
+    if (key === null) return true;
+    if (entries.has(key)) return false;
+    entries.set(key, block.join("\n").trimEnd());
+    return true;
+  };
 
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i];
@@ -135,8 +170,9 @@ function parseIndentedMap(sectionText) {
       continue;
     }
     if (line.startsWith("  ? ")) {
-      if (key !== null) entries.set(key, block.join("\n").trimEnd());
-      key = unquoteYamlKey(line.slice(4));
+      if (!flush()) return null;
+      key = unquoteYamlScalar(line.slice(4));
+      if (!key) return null;
       block = [line];
       const next = lines[i + 1];
       if (typeof next !== "string" || (!next.startsWith("  :") && next !== "  :")) return null;
@@ -146,8 +182,11 @@ function parseIndentedMap(sectionText) {
       const trimmed = line.slice(2);
       const match = /^('(?:''|[^'])*'|"(?:\\.|[^"])*"|[^:]+):(.*)$/.exec(trimmed);
       if (!match) return null;
-      if (key !== null) entries.set(key, block.join("\n").trimEnd());
-      key = unquoteYamlKey(match[1]);
+      if (!flush()) return null;
+      key = unquoteYamlScalar(match[1]);
+      if (!key) return null;
+      const valueRest = match[2].trim();
+      if (valueRest !== "" && valueRest !== "{}") return null;
       block = [line];
     } else if (line.startsWith("    ")) {
       if (key === null) return null;
@@ -156,11 +195,18 @@ function parseIndentedMap(sectionText) {
       return null;
     }
   }
-  if (key !== null) entries.set(key, block.join("\n").trimEnd());
+  if (!flush()) return null;
   return entries;
 }
 
-/** Extract direct resolved `(name, version)` npm deps from an `importers` entry block. */
+const IMPORTER_DEP_GROUPS = new Set([
+  "dependencies",
+  "devDependencies",
+  "optionalDependencies",
+  "peerDependencies",
+]);
+
+/** Extract direct resolved `(name, version)` deps from an `importers` entry block. Fail-closed. */
 function parseImporterDeps(entryText) {
   const deps = [];
   const lines = entryText.split("\n");
@@ -169,66 +215,92 @@ function parseImporterDeps(entryText) {
 
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i];
-    if (line.trim() === "") continue;
+    if (line.trim() === "" || line.trimStart().startsWith("#")) continue;
     if (line.startsWith("    ") && !line.startsWith("     ")) {
-      const group = unquoteYamlKey(line.slice(4).replace(/:.*$/, ""));
-      inDepGroup =
-        group === "dependencies" ||
-        group === "devDependencies" ||
-        group === "optionalDependencies" ||
-        group === "peerDependencies";
+      const trimmed = line.slice(4);
+      const colon = trimmed.indexOf(":");
+      if (colon <= 0) return null;
+      const group = unquoteYamlScalar(trimmed.slice(0, colon));
+      if (!group) return null;
+      const rest = trimmed.slice(colon + 1).trim();
+      if (IMPORTER_DEP_GROUPS.has(group)) {
+        if (rest !== "" && rest !== "{}") return null;
+        inDepGroup = rest === "";
+      } else {
+        inDepGroup = false;
+      }
       currentPkg = null;
     } else if (inDepGroup && line.startsWith("      ") && !line.startsWith("       ")) {
       const trimmed = line.slice(6);
       const match = /^('(?:''|[^'])*'|"(?:\\.|[^"])*"|[^:]+):(.*)$/.exec(trimmed);
       if (!match) return null;
-      currentPkg = unquoteYamlKey(match[1]);
+      const rest = match[2].trim();
+      if (rest !== "") return null;
+      currentPkg = unquoteYamlScalar(match[1]);
+      if (!currentPkg) return null;
     } else if (inDepGroup && currentPkg !== null && line.startsWith("        ")) {
       const trimmed = line.slice(8);
       if (trimmed.startsWith("version:")) {
-        const version = unquoteYamlKey(trimmed.slice("version:".length));
+        const version = unquoteYamlScalar(trimmed.slice("version:".length));
+        if (!version) return null;
         deps.push({ name: currentPkg, version });
       }
+    } else if (inDepGroup) {
+      return null;
     }
   }
   return deps;
 }
 
-/** Extract transitive `(name, version)` deps from a `snapshots` entry block. */
+const SNAPSHOT_DEP_GROUPS = new Set(["dependencies", "optionalDependencies"]);
+
+/** Extract transitive `(name, version)` deps from a `snapshots` entry block. Fail-closed. */
 function parseSnapshotDeps(entryText) {
   const deps = [];
   const lines = entryText.split("\n");
   let inDepGroup = false;
 
+  const enterGroup = (rawLine) => {
+    const colon = rawLine.indexOf(":");
+    if (colon <= 0) return false;
+    const group = unquoteYamlScalar(rawLine.slice(0, colon));
+    if (!group) return false;
+    const rest = rawLine.slice(colon + 1).trim();
+    if (SNAPSHOT_DEP_GROUPS.has(group)) {
+      // Flow-style mappings like `optionalDependencies: {foo: 1.0.0}` are rejected so we fail closed.
+      if (rest !== "" && rest !== "{}") return false;
+      inDepGroup = rest === "";
+    } else {
+      inDepGroup = false;
+    }
+    return true;
+  };
+
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i];
-    if (line.trim() === "") continue;
+    if (line.trim() === "" || line.trimStart().startsWith("#")) continue;
     // Explicit `? key` / `: dependencies:` entries carry the first group on the `: ` line at indent 2.
-    if (line.startsWith("  : ")) {
-      const rest = line.slice(4).trim();
-      const colon = rest.indexOf(":");
-      if (colon > 0) {
-        const group = unquoteYamlKey(rest.slice(0, colon));
-        const after = rest.slice(colon + 1).trim();
-        inDepGroup =
-          (group === "dependencies" || group === "optionalDependencies") && after !== "{}";
+    if (line.startsWith("  :")) {
+      const rest = line.slice(3).trim();
+      if (rest === "" || rest === "{}") {
+        inDepGroup = false;
+        continue;
       }
+      if (!enterGroup(rest)) return null;
       continue;
     }
     if (line.startsWith("    ") && !line.startsWith("     ")) {
-      const trimmed = line.slice(4);
-      const colon = trimmed.indexOf(":");
-      if (colon <= 0) return null;
-      const group = unquoteYamlKey(trimmed.slice(0, colon));
-      const rest = trimmed.slice(colon + 1).trim();
-      inDepGroup = (group === "dependencies" || group === "optionalDependencies") && rest !== "{}";
+      if (!enterGroup(line.slice(4))) return null;
     } else if (inDepGroup && line.startsWith("      ") && !line.startsWith("       ")) {
       const trimmed = line.slice(6);
       const match = /^('(?:''|[^'])*'|"(?:\\.|[^"])*"|[^:]+):(.*)$/.exec(trimmed);
       if (!match) return null;
-      const name = unquoteYamlKey(match[1]);
-      const version = unquoteYamlKey(match[2]);
-      if (version) deps.push({ name, version });
+      const name = unquoteYamlScalar(match[1]);
+      const version = unquoteYamlScalar(match[2]);
+      if (!name || !version) return null;
+      deps.push({ name, version });
+    } else if (inDepGroup) {
+      return null;
     }
   }
   return deps;
@@ -241,6 +313,16 @@ function snapshotKeyFor(name, version) {
   // Aliased specs (`@scope/real@1.2.3(...)` or `real@1.2.3(...)`) carry `@` after index 0 before `(`.
   if (base.indexOf("@", 1) !== -1) return version;
   return `${name}@${version}`;
+}
+
+function resolveLinkedImporter(fromImporter, version) {
+  if (!version.startsWith("link:")) return null;
+  const rel = version.slice("link:".length);
+  const baseDir = fromImporter === "." ? "" : fromImporter;
+  const normalized = NodePath.posix.normalize(NodePath.posix.join(baseDir, rel));
+  if (normalized === "" || normalized === ".") return ".";
+  if (normalized.startsWith("..")) return null;
+  return normalized.replace(/\/+$/, "");
 }
 
 /** Strip trailing peer-dependency suffix `(...)` from a snapshot key to get its `packages` key. */
@@ -262,29 +344,38 @@ function parseLockfile(text) {
 }
 
 function collectClosure(parsed, targetImporters) {
+  const importerKeys = new Set();
   const snapshotKeys = new Set();
   const packageKeys = new Set();
-  const queue = [];
+  const importerQueue = [...targetImporters];
+  const snapshotQueue = [];
 
-  for (const importer of targetImporters) {
+  while (importerQueue.length > 0) {
+    const importer = importerQueue.shift();
+    if (importerKeys.has(importer)) continue;
     const entry = parsed.importers.get(importer);
-    if (entry === undefined) continue;
+    // Missing target or linked importer: fail closed.
+    if (entry === undefined) return null;
+    importerKeys.add(importer);
     const deps = parseImporterDeps(entry);
     if (deps === null) return null;
     for (const { name, version } of deps) {
+      if (version.startsWith("link:")) {
+        const linked = resolveLinkedImporter(importer, version);
+        if (!linked) return null;
+        if (!importerKeys.has(linked)) importerQueue.push(linked);
+        continue;
+      }
       const snapKey = snapshotKeyFor(name, version);
-      if (snapKey !== null) queue.push(snapKey);
+      if (snapKey !== null) snapshotQueue.push(snapKey);
     }
   }
 
-  while (queue.length > 0) {
-    const snapKey = queue.shift();
+  while (snapshotQueue.length > 0) {
+    const snapKey = snapshotQueue.shift();
     if (snapshotKeys.has(snapKey)) continue;
     const snapEntry = parsed.snapshots.get(snapKey);
-    if (snapEntry === undefined) {
-      // Unresolved snapshot reference: fail closed rather than assuming safety.
-      return null;
-    }
+    if (snapEntry === undefined) return null;
     snapshotKeys.add(snapKey);
     const pkgKey = packageKeyFromSnapshot(snapKey);
     if (parsed.packages.has(pkgKey)) packageKeys.add(pkgKey);
@@ -293,10 +384,10 @@ function collectClosure(parsed, targetImporters) {
     if (deps === null) return null;
     for (const { name, version } of deps) {
       const nextKey = snapshotKeyFor(name, version);
-      if (nextKey !== null && !snapshotKeys.has(nextKey)) queue.push(nextKey);
+      if (nextKey !== null && !snapshotKeys.has(nextKey)) snapshotQueue.push(nextKey);
     }
   }
-  return { snapshotKeys, packageKeys };
+  return { importerKeys, snapshotKeys, packageKeys };
 }
 
 const DYNAMIC_SECTIONS = new Set(["importers", "packages", "snapshots"]);
@@ -330,16 +421,17 @@ export function lockfileAffectsImporters({ baseContent, headContent, targetImpor
     if (base.sections.get(section) !== head.sections.get(section)) return true;
   }
 
-  // Every target importer must exist identically in base and head.
-  for (const importer of targetImporters) {
-    if (base.importers.get(importer) !== head.importers.get(importer)) return true;
-  }
-
-  // Every reachable snapshot and package entry must be identical in base and head.
   const baseClosure = collectClosure(base, targetImporters);
   const headClosure = collectClosure(head, targetImporters);
   if (!baseClosure || !headClosure) return true;
 
+  // Every reachable importer (including traversed `link:` workspace edges) must be identical.
+  if (baseClosure.importerKeys.size !== headClosure.importerKeys.size) return true;
+  for (const key of baseClosure.importerKeys) {
+    if (base.importers.get(key) !== head.importers.get(key)) return true;
+  }
+
+  // Every reachable snapshot and package entry must be identical in base and head.
   if (baseClosure.snapshotKeys.size !== headClosure.snapshotKeys.size) return true;
   for (const key of baseClosure.snapshotKeys) {
     if (base.snapshots.get(key) !== head.snapshots.get(key)) return true;
@@ -354,7 +446,8 @@ export function lockfileAffectsImporters({ baseContent, headContent, targetImpor
 /**
  * Returns true if root `package.json` changed outside non-relevant `scripts` entries.
  * Any change to `engines`, `packageManager`, `dependencies`, `devDependencies`, `overrides`,
- * `pnpm`, or any script matching `relevantScripts` returns true. Strictly fail-closed.
+ * `pnpm`, or any script matching `relevantScripts` (including `pre`/`post` lifecycle hooks)
+ * returns true. Strictly fail-closed.
  */
 export function rootPackageJsonAffects({
   baseContent,
@@ -396,9 +489,15 @@ export function rootPackageJsonAffects({
   ) {
     return true;
   }
+  const matchesWithLifecycle = (name) => {
+    if (relevantScripts(name)) return true;
+    if (name.startsWith("pre") && name.length > 3 && relevantScripts(name.slice(3))) return true;
+    if (name.startsWith("post") && name.length > 4 && relevantScripts(name.slice(4))) return true;
+    return false;
+  };
   const scriptNames = new Set([...Object.keys(baseScripts), ...Object.keys(headScripts)]);
   for (const name of scriptNames) {
-    if (baseScripts[name] !== headScripts[name] && relevantScripts(name)) return true;
+    if (baseScripts[name] !== headScripts[name] && matchesWithLifecycle(name)) return true;
   }
   return false;
 }

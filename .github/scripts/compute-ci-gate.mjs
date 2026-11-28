@@ -104,6 +104,7 @@ export function computeQualificationSuites(paths, context = null) {
     "pnpm-workspace.yaml",
     "apps/server/package.json",
     "vite.config.ts",
+    "infra/task-cache/src/remoteCache.ts",
     "apps/server/src/config.ts",
     "apps/server/src/serverSettings.ts",
   ]);
@@ -115,15 +116,10 @@ export function computeQualificationSuites(paths, context = null) {
   for (const path of paths) {
     if (ordinaryTest(path)) continue;
     if (path === "apps/server/vite.config.ts") {
-      const impact = serverViteImpact(context);
-      if (impact === "all") {
+      if (serverViteImpact(context) !== "none") {
         realKernel = true;
         managedPython = true;
         allPlatforms = true;
-      } else if (impact === "setup-only") {
-        // Same Linux-only policy as apps/server/src/testUtils/; nightly covers all four computers.
-        realKernel = true;
-        managedPython = true;
       }
       continue;
     }

@@ -107,11 +107,23 @@ function listAllGithubScriptTests(root: string): string[] {
     .sort();
 }
 
+const CROSS_FILE_NODE_TESTS: ReadonlyArray<readonly [RegExp, string]> = [
+  [
+    /^scripts\/qualify-linux-packaged-runtime\.mjs$/,
+    ".github/scripts/linux-packaging-probe.test.mjs",
+  ],
+];
+
 export function selectNodeTests(files: ReadonlyArray<string>, root: string): string[] {
   const selected = new Set<string>();
   let runAllGithubScriptTests = false;
 
   for (const file of files) {
+    for (const [pattern, target] of CROSS_FILE_NODE_TESTS) {
+      if (pattern.test(file) && NodeFS.existsSync(NodePath.join(root, target))) {
+        selected.add(target);
+      }
+    }
     if (
       file.startsWith(".github/workflows/") ||
       file.startsWith(".github/actions/") ||
@@ -176,7 +188,8 @@ export function planAffectedTests({
     .sort((a, b) => a.name.localeCompare(b.name));
   const allTestableCount = packages.filter((pkg) => pkg.hasTest).length;
   const full = forceAll || (files.length > 0 && testable.length === allTestableCount);
-  const nodeTests = forceAll ? listAllGithubScriptTests(root) : selectNodeTests(files, root);
+  // Fail closed on Node tests whenever ownership fell back to all workspace packages.
+  const nodeTests = full ? listAllGithubScriptTests(root) : selectNodeTests(files, root);
 
   const compute = computeQualificationSuites(files, context);
   return {

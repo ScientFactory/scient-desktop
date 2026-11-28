@@ -62,6 +62,9 @@ NodeTest.test(
       "scripts/package-scient-server.ts",
       "scripts/qualify-scient-server.mjs",
       "scripts/qualify-overleaf-packaged.mjs",
+      "scripts/stage-file-exchange.ts",
+      "scripts/apply-web-brand-assets.ts",
+      "scripts/lib/cli-bundle-aliases.ts",
       "scripts/lib/cli-external-packages.ts",
       "scripts/lib/resolve-catalog.ts",
       "patches/native.patch",
@@ -104,6 +107,10 @@ NodeTest.test(
       "apps/server/src/speech/native.ts",
       "apps/server/src/speech/catalog.json",
       "apps/server/src/speech-packaging-probe.ts",
+      "apps/server/src/overleaf-packaging-probe.ts",
+      "apps/server/src/scient/overleaf/OverleafSync.ts",
+      "apps/server/src/config.ts",
+      ".github/actions/setup-apt-mirrors/action.yml",
       "apps/desktop/src/main.ts",
       "native/kde-snap-shot/src/main.rs",
       "apps/server/package.json",
@@ -379,6 +386,8 @@ NodeTest.test(
     const makeLock = (mobileVer, desktopVer) => `lockfileVersion: '9.0'
 
 importers:
+
+  .: {}
 
   apps/desktop:
     dependencies:
