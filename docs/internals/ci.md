@@ -75,10 +75,11 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   out of Check and Test so neither lane pays a ~7-9s Rust toolchain install for checks that take
   under 3s.
 - **Mobile Native Static Analysis**: `vp run lint:mobile` on macOS, wrapping
-  `scripts/mobile-native-static-check.ts`. A cheap Linux **Mobile Native Changes** job gates it:
+  `scripts/mobile-native-static-check.ts`. The Linux **Changes** job gates it:
   the macOS runner only boots when the diff touches `apps/mobile` Swift/Kotlin sources, the
-  SwiftLint/detekt/ktlint configuration, the `Brewfile`, the check script, the root `package.json`
-  that defines `lint:mobile`, or `ci.yml`. Otherwise the job is skipped, which GitHub reports as
+  SwiftLint/detekt/ktlint configuration, the `Brewfile`, the check script, a `lint:mobile` or
+  non-script change in root `package.json` (unrelated root script additions do not trigger it when
+  diff bounds are readable), or `ci.yml`. Otherwise the job is skipped, which GitHub reports as
   success for the required check. Like the other change gates, it diffs the run's comparison base
   against the tested commit with Git on every event, not a PR's live file list. Renames are matched on both their
   old and new path. The gate fails open in every other case: if the base is missing, the
@@ -93,13 +94,29 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   `.github/scripts/overleaf-platform-tests.cjs` must run without skips. Files run three at a time,
   each in its own process, rather than the server configuration's one at a time. Neither job
   restores a dependency store: on these hosted runners restoring the whole-workspace store took
-  longer than installing the server and desktop closures without one. Overleaf macOS runs on every
-  nightly run and every main push that cannot reuse, but on a pull request only when its diff can
-  reach what only macOS can show (`.github/scripts/overleaf-macos-ci-gate.mjs`: the Overleaf,
-  workspace and file-publication sources, the native publication helper, the Electron sign-in
-  smoke and setup, and the toolchain). The same files run on Linux and Windows in required lanes,
-  so a change that breaks them everywhere still fails there. Its steps cannot fail Changes: unless
-  a passing gate says `false`, the job runs.
+  longer than installing the server and desktop closures without one. Both jobs always run on every
+  nightly run and every main push that cannot reuse, and on pull requests (plus merge-queue runs for
+  required Overleaf Windows) only when the diff can reach what they test:
+  `.github/scripts/overleaf-windows-ci-gate.mjs` (Overleaf, workspace, file-publication, Accounts,
+  browser, Sources, Electron smokes, native helpers, contracts/shared, and scoped lockfile /
+  `package.json` / `apps/server/vite.config.ts`) and `.github/scripts/overleaf-macos-ci-gate.mjs`
+  (macOS Overleaf, workspace, file-publication, native helper, Electron smokes including
+  `password-reveal-smoke.mjs`, `apps/desktop/src/window/`, and scoped lockfile / `package.json` /
+  `apps/server/vite.config.ts`). For Overleaf macOS, its steps cannot fail Changes: unless a passing
+  gate says `false`, the job runs. For Overleaf Windows, `Check` enforces that a skipped job has an
+  explicit `windows_overleaf=false` from a successful Changes job or an exact queue reuse pass.
+- **Packaging qualification (`windows_packaging`, `remote_server_packaging`, `linux_packaging`)**:
+  gated independently by `.github/scripts/windows-packaging-ci-gate.mjs` (`windows_changed`,
+  `remote_server_changed`, `linux_changed`). Desktop/Electron-only changes skip
+  `remote_server_packaging`; non-packaging scripts under `scripts/` do not trigger packaging; and
+  `pnpm-lock.yaml` / root `package.json` changes are scoped to each lane's workspace closure via
+  `.github/scripts/lockfile-impact.mjs` (failing closed whenever diff bounds or lockfile parsing are
+  unavailable).
+- **Document Lab qualification** ([`.github/workflows/scient-document-lab-qualification.yml`](../../.github/workflows/scient-document-lab-qualification.yml)):
+  runs a fast Linux `detect` job (`.github/scripts/document-lab-ci-gate.mjs`) before provisioning
+  real LibreOffice on Linux, Windows, and Apple/Intel macOS, skipping PR runs when `pnpm-lock.yaml`
+  changed only outside the `t3` + `@t3tools/scripts` closure. Weekly `schedule` and manual
+  `workflow_dispatch` runs always execute every platform.
 
 Every change gate diffs the tested commit against one comparison base
 (`.github/scripts/ci-comparison-base.cjs`): the group's base for a queue run, `main` before the
@@ -218,9 +235,14 @@ The required `Check` gate includes applicable native Compute suites, selected by
   qualification, without the system-Python matrix.
 - Shared runtime, process ownership, persistence and Compute contracts run both. `ManagedPython*.ts`
   is shared too: the existing-Python runtime imports it even when not provisioning an environment.
-- Broad inputs (package manifests, the lockfile, workspace and root Vite configuration, server
+- Broad inputs (package manifests, workspace and root Vite configuration, server
   configuration and settings, `ci.yml`, workspace code and test infrastructure) run both suites on
-  Linux only; the nightly run covers all four computers.
+  Linux only; the nightly run covers all four computers. `apps/server/vite.config.ts` diffs are
+  classified by `.github/scripts/vite-config-impact.mjs`: pack/run-only edits skip Compute, static
+  `test.setupFiles`-only edits run Linux only (matching `apps/server/src/testUtils/`), and any other
+  or unparseable edit fails closed to all platforms. `pnpm-lock.yaml` and root `package.json` diffs
+  are scoped to the `t3` dependency closure and `test*`/`compute*` scripts via
+  `.github/scripts/lockfile-impact.mjs`.
 - Unit tests, which run in the ordinary lanes, and the server's RPC fixture
   `ComputeRpcServerTests.ts` run neither, as do unrelated UI and docs changes. Mixed changes take
   the union; uncertain diffs run everything.

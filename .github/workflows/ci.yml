@@ -103,7 +103,9 @@ jobs:
       python_product: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.compute.outputs.python_product }}
       compute_platforms: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'all' || steps.compute.outputs.platforms }}
       windows_changed: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.packaging.outputs.changed }}
+      remote_server_changed: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.packaging.outputs.remote_server_changed }}
       linux_changed: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.packaging.outputs.linux_changed }}
+      windows_overleaf: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.windows_overleaf.outputs.changed }}
       macos_overleaf: ${{ (github.event_name != 'pull_request' || steps.macos_overleaf.outcome != 'success') && 'true' || steps.macos_overleaf.outputs.changed }}
       # SCIENT-FORK:END
     steps:
@@ -145,6 +147,14 @@ jobs:
         id: packaging
         if: ${{ !cancelled() && steps.packaging_gate.outcome == 'success' }}
         run: node .github/scripts/windows-packaging-ci-gate.mjs detect
+      - name: Test Overleaf Windows gate
+        id: windows_overleaf_gate
+        if: ${{ !cancelled() }}
+        run: node --test .github/scripts/overleaf-windows-ci-gate.test.mjs
+      - name: Detect Overleaf Windows changes
+        id: windows_overleaf
+        if: ${{ !cancelled() && steps.windows_overleaf_gate.outcome == 'success' }}
+        run: node .github/scripts/overleaf-windows-ci-gate.mjs detect
       # Advisory: neither step can fail Changes. Without a `false` from a passing gate, Overleaf
       # macOS runs.
       - name: Test Overleaf macOS gate
@@ -914,8 +924,8 @@ jobs:
   # Sources ride this job to reuse its install: a job of their own would wait for a runner and install again.
   overleaf_windows:
     name: Overleaf Windows
-    needs: [queue_ci]
-    if: ${{ !cancelled() && needs.queue_ci.outputs.reused != 'true' }}
+    needs: [queue_ci, changes]
+    if: ${{ !cancelled() && needs.queue_ci.outputs.reused != 'true' && needs.changes.outputs.windows_overleaf != 'false' }}
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
@@ -1124,7 +1134,7 @@ jobs:
 
   remote_server_packaging:
     needs: [queue_ci, changes]
-    if: ${{ !cancelled() && needs.queue_ci.outputs.reused != 'true' && needs.changes.outputs.windows_changed != 'false' }}
+    if: ${{ !cancelled() && needs.queue_ci.outputs.reused != 'true' && needs.changes.outputs.remote_server_changed != 'false' }}
     uses: ./.github/workflows/remote-server-packaging.yml
 
   linux_packaging:
@@ -1266,12 +1276,17 @@ jobs:
           WINDOWS_DETECTION_RESULT: ${{ needs.changes.result }}
           WINDOWS_CHANGED: ${{ needs.changes.outputs.windows_changed }}
           WINDOWS_NATIVE_RESULT: ${{ steps.quarantine.outputs.ok == 'true' && needs.windows_packaging.result == 'failure' && 'success' || needs.windows_packaging.result }}
+          REMOTE_SERVER_CHANGED: ${{ needs.changes.outputs.remote_server_changed }}
           REMOTE_SERVER_RESULT: ${{ steps.quarantine.outputs.ok == 'true' && needs.remote_server_packaging.result == 'failure' && 'success' || needs.remote_server_packaging.result }}
           LINUX_CHANGED: ${{ needs.changes.outputs.linux_changed }}
           LINUX_NATIVE_RESULT: ${{ steps.quarantine.outputs.ok == 'true' && needs.linux_packaging.result == 'failure' && 'success' || needs.linux_packaging.result }}
+          WINDOWS_OVERLEAF_DETECTION_RESULT: ${{ needs.changes.result }}
+          WINDOWS_OVERLEAF_CHANGED: ${{ needs.changes.outputs.windows_overleaf }}
+          WINDOWS_OVERLEAF_RESULT: ${{ steps.quarantine.outputs.ok == 'true' && needs.overleaf_windows.result == 'failure' && 'success' || needs.overleaf_windows.result }}
         run: |
           node .github/scripts/compute-ci-gate.mjs check
           node .github/scripts/windows-packaging-ci-gate.mjs check
+          node .github/scripts/overleaf-windows-ci-gate.mjs check
 
       # thread-transfer-report.yml reads this artifact after CI, including restored queue evidence.
       - name: Require transfer measurements

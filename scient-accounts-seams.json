@@ -832,6 +832,11 @@
       "path": "apps/desktop/src/preview/sessionBeforeRequest.ts",
       "anchor": "Scient Accounts' watch for a made password's own request share it here",
       "purpose": "Share one onBeforeRequest per session between the loopback tunnel and the new-password submit watch."
+    },
+    {
+      "path": ".github/scripts/overleaf-windows-ci-gate.mjs",
+      "anchor": "\"apps/desktop/src/scient/accounts/\",",
+      "purpose": "Select Overleaf Windows CI qualification when desktop or server Accounts sources change."
     }
   ]
 }

@@ -262,10 +262,70 @@ const override = Effect.fn("checkChanged.override")(function* (
 });
 
 // Tests that read a doc; a changed doc has no test beside it to select them.
-export const docReaderTests = (files: ReadonlyArray<string>) =>
-  files.includes("docs/user/t3-connect-troubleshooting.md")
-    ? ["apps/server/src/cloud/ConnectReachability.test.ts"]
-    : [];
+export const docReaderTests = (files: ReadonlyArray<string>) => {
+  const matched = new Set<string>();
+  if (files.includes("docs/user/t3-connect-troubleshooting.md")) {
+    matched.add("apps/server/src/cloud/ConnectReachability.test.ts");
+  }
+  // SCIENT-FORK:START — Scient doc-reader and CI-flake register tests.
+  if (
+    files.includes("docs/user/scient-connect-troubleshooting.md") ||
+    files.includes("docs/internals/t3-connect-troubleshooting.md")
+  ) {
+    matched.add("apps/server/src/cloud/ConnectReachability.test.ts");
+  }
+  if (files.includes("docs/fixtures/scient-chat-plotly.md")) {
+    matched.add("apps/web/src/scient/visualizations/plotlySpec.test.ts");
+  }
+  if (files.includes("docs/operations/ci-flakes.md")) {
+    matched.add(".github/scripts/ci-quarantine.test.cjs");
+  }
+  // SCIENT-FORK:END
+  return [...matched];
+};
+
+// SCIENT-FORK:START — workflow and CI-gate contract tests when workflows/gates change.
+export const workflowContractTests = (files: ReadonlyArray<string>): string[] => {
+  const matched = new Set<string>();
+  const touchesWorkflows = files.some(
+    (file) => file.startsWith(".github/workflows/") || file.startsWith(".github/actions/"),
+  );
+  const touchesCiGateScripts = files.some(
+    (file) =>
+      file.startsWith(".github/scripts/") &&
+      /(?:ci-gate|ci-changes|ci-check|ci-queue-reuse|lockfile-impact|vite-config-impact|overleaf-platform-tests)/.test(
+        file,
+      ),
+  );
+  if (touchesWorkflows || touchesCiGateScripts) {
+    matched.add("scripts/ci-workflows.test.ts");
+    matched.add("scripts/ci-gate-soundness.test.ts");
+  }
+  if (
+    files.some(
+      (file) =>
+        file === ".github/workflows/scient-compute-python-kernel.yml" ||
+        file === ".github/workflows/ci.yml" ||
+        file.startsWith(".github/scripts/compute-"),
+    )
+  ) {
+    matched.add("scripts/compute-ci-workflows.test.ts");
+  }
+  if (
+    files.some(
+      (file) =>
+        file === ".github/workflows/windows-packaging.yml" ||
+        file === ".github/workflows/remote-server-packaging.yml" ||
+        file === ".github/workflows/linux-packaging.yml" ||
+        file === ".github/workflows/ci.yml" ||
+        file.startsWith(".github/scripts/windows-packaging-ci-gate"),
+    )
+  ) {
+    matched.add("scripts/windows-packaging-workflows.test.ts");
+  }
+  return [...matched];
+};
+// SCIENT-FORK:END
 
 const checkChanged = Effect.fn("checkChanged")(function* (input: {
   readonly ref: Option.Option<string>;
@@ -379,7 +439,14 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       if (entry.startsWith(prefix) && TEST.test(entry)) tests.add(path.join(dir, entry));
     }
   }
-  for (const test of docReaderTests(files)) tests.add(test);
+  for (const test of docReaderTests(files)) {
+    if (yield* fs.exists(inRoot(test))) tests.add(test);
+  }
+  // SCIENT-FORK:START — include workflow contract tests when CI workflows or gates change.
+  for (const test of workflowContractTests(files)) {
+    if (yield* fs.exists(inRoot(test))) tests.add(test);
+  }
+  // SCIENT-FORK:END
   // It reads files other than the ones beside it, so no changed file selects it.
   if (affected.includes("t3")) tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
   const scriptTests = new Set(splitTests(tests).nodeTests);

@@ -1,8 +1,18 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeModule from "node:module";
 import * as NodeURL from "node:url";
 import { resolveComparisonBase } from "./ci-comparison-base.cjs";
 import { testGatePasses } from "./compute-ci-gate.mjs";
+import {
+  lockfileAffectsImporters,
+  readGitBlob,
+  rootPackageJsonAffects,
+  workspaceClosureDirs,
+} from "./lockfile-impact.mjs";
+
+const require = NodeModule.createRequire(import.meta.url);
+const { readWorkspace } = require("./ci-changes.cjs");
 
 /**
  * These trees bypass bundler import reachability through wholesale copying/compilation, so every
@@ -36,27 +46,66 @@ export function cannotAffectPackaging(path) {
   );
 }
 
-export function needsWindowsPackaging(paths) {
+const DESKTOP_CLOSURE_ROOTS = ["@t3tools/desktop", "t3", "@t3tools/web", "@t3tools/scripts"];
+const REMOTE_SERVER_CLOSURE_ROOTS = ["t3", "@t3tools/web", "@t3tools/scripts"];
+const BUILD_ONLY_DEPS = { t3: ["@t3tools/web"] };
+
+function lockfileAffectsRoots(roots, context) {
+  if (!context?.base || !context?.head) return true;
+  const packages = context.packages ?? readWorkspace();
+  const targetImporters = workspaceClosureDirs(roots, packages, {
+    includeBuildOnly: BUILD_ONLY_DEPS,
+  });
+  if (!targetImporters) return true;
+  const baseContent = readGitBlob(context.base, "pnpm-lock.yaml", context.cwd);
+  const headContent = readGitBlob(context.head, "pnpm-lock.yaml", context.cwd);
+  return lockfileAffectsImporters({ baseContent, headContent, targetImporters });
+}
+
+function rootPackageAffectsPackaging(context, relevantScripts) {
+  if (!context?.base || !context?.head) return true;
+  const baseContent = readGitBlob(context.base, "package.json", context.cwd);
+  const headContent = readGitBlob(context.head, "package.json", context.cwd);
+  return rootPackageJsonAffects({ baseContent, headContent, relevantScripts });
+}
+
+const WINDOWS_SCRIPT_PREFIXES = [
+  "scripts/build-desktop-artifact",
+  "scripts/stage-",
+  "scripts/lib/",
+  "scripts/scient/",
+  "scripts/qualify-windows-",
+  "scripts/qualify-wsl-runtime.mjs",
+  "scripts/scient-wsl-qualification.mjs",
+  "scripts/write-scient-wsl-install-script.mjs",
+  "scripts/verify-windows-desktop-artifact",
+  "scripts/native-server-compile-cache.mjs",
+  "scripts/qualify-packaged-speech.mjs",
+  "scripts/qualify-overleaf-packaged.mjs",
+  "scripts/apply-web-brand-assets.ts",
+  "scripts/update-release-package-versions.ts",
+  "scripts/package.json",
+];
+
+export function needsWindowsPackaging(paths, context = null) {
   const exact = new Set([
     ".github/workflows/ci.yml",
     ".github/workflows/windows-packaging.yml",
-    ".github/workflows/remote-server-packaging.yml",
-    ".github/workflows/linux-packaging.yml",
     ".github/workflows/release.yml",
     ".github/scripts/windows-packaging-ci-gate.mjs",
     ".github/scripts/windows-packaging-ci-gate.test.mjs",
-    "package.json",
+    ".github/scripts/lockfile-impact.mjs",
+    ".github/scripts/wait-for-job.sh",
     ".npmrc",
     ".node-version",
     ".nvmrc",
     "t3.json",
     "tsconfig.base.json",
-    "pnpm-lock.yaml",
     "pnpm-workspace.yaml",
     "vite.config.ts",
   ]);
   const prefixes = [
-    "scripts/",
+    ...WINDOWS_SCRIPT_PREFIXES,
     "apps/desktop/",
     "apps/server/",
     "apps/web/",
@@ -64,15 +113,83 @@ export function needsWindowsPackaging(paths) {
     "native/",
     "patches/",
   ];
-  return paths.some(
-    (path) =>
-      exact.has(path) ||
-      (prefixes.some((prefix) => path.startsWith(prefix)) && !cannotAffectPackaging(path)),
-  );
+  for (const path of paths) {
+    if (exact.has(path)) return true;
+    if (path === "pnpm-lock.yaml") {
+      if (lockfileAffectsRoots(DESKTOP_CLOSURE_ROOTS, context)) return true;
+      continue;
+    }
+    if (path === "package.json") {
+      if (
+        rootPackageAffectsPackaging(
+          context,
+          (name) => name.startsWith("build") || name.startsWith("dist:"),
+        )
+      )
+        return true;
+      continue;
+    }
+    if (prefixes.some((prefix) => path.startsWith(prefix)) && !cannotAffectPackaging(path))
+      return true;
+  }
+  return false;
+}
+
+/** Remote server tarball qualification covers server/web/shared builds and its packaging scripts, not desktop/Electron/installer-only changes. */
+export function needsRemoteServerPackaging(paths, context = null) {
+  const exact = new Set([
+    ".github/workflows/ci.yml",
+    ".github/workflows/remote-server-packaging.yml",
+    ".github/workflows/release.yml",
+    ".github/scripts/windows-packaging-ci-gate.mjs",
+    ".github/scripts/windows-packaging-ci-gate.test.mjs",
+    ".github/scripts/lockfile-impact.mjs",
+    ".npmrc",
+    ".node-version",
+    ".nvmrc",
+    "t3.json",
+    "tsconfig.base.json",
+    "pnpm-workspace.yaml",
+    "vite.config.ts",
+    "scripts/package.json",
+    "scripts/package-scient-server.ts",
+    "scripts/qualify-scient-server.mjs",
+    "scripts/qualify-overleaf-packaged.mjs",
+    "scripts/lib/cli-external-packages.ts",
+    "scripts/lib/resolve-catalog.ts",
+  ]);
+  const prefixes = [
+    "apps/server/",
+    "apps/web/",
+    "packages/",
+    "native/file-exchange/",
+    "native/libghostty-vt/",
+    "patches/",
+  ];
+  for (const path of paths) {
+    if (exact.has(path)) return true;
+    if (path === "pnpm-lock.yaml") {
+      if (lockfileAffectsRoots(REMOTE_SERVER_CLOSURE_ROOTS, context)) return true;
+      continue;
+    }
+    if (path === "package.json") {
+      if (
+        rootPackageAffectsPackaging(
+          context,
+          (name) => name === "build" || name.startsWith("build:file-exchange"),
+        )
+      )
+        return true;
+      continue;
+    }
+    if (prefixes.some((prefix) => path.startsWith(prefix)) && !cannotAffectPackaging(path))
+      return true;
+  }
+  return false;
 }
 
 /** Linux assembly/native changes need an AppImage; ordinary renderer edits do not. */
-export function needsLinuxPackaging(paths) {
+export function needsLinuxPackaging(paths, context = null) {
   const exact = new Set([
     ".github/scripts/linux-packaging-probe.test.mjs",
     ".github/workflows/ci.yml",
@@ -80,8 +197,7 @@ export function needsLinuxPackaging(paths) {
     ".github/workflows/release.yml",
     ".github/scripts/windows-packaging-ci-gate.mjs",
     ".github/scripts/windows-packaging-ci-gate.test.mjs",
-    "package.json",
-    "pnpm-lock.yaml",
+    ".github/scripts/lockfile-impact.mjs",
     "pnpm-workspace.yaml",
     ".npmrc",
     ".node-version",
@@ -97,18 +213,39 @@ export function needsLinuxPackaging(paths) {
     "scripts/build-desktop-artifact",
     "scripts/stage-",
     "scripts/lib/",
+    "scripts/scient/",
     "scripts/qualify-linux-",
     "scripts/qualify-packaged-speech.mjs",
+    "scripts/qualify-overleaf-packaged.mjs",
+    "scripts/apply-web-brand-assets.ts",
+    "scripts/update-release-package-versions.ts",
     "apps/server/src/speech/",
     "apps/server/src/speech-packaging-probe.ts",
     "scripts/measure-linux-",
   ];
-  return paths.some(
-    (path) =>
-      exact.has(path) ||
-      path.endsWith("/package.json") ||
-      (prefixes.some((prefix) => path.startsWith(prefix)) && !cannotAffectPackaging(path)),
-  );
+  for (const path of paths) {
+    if (exact.has(path)) return true;
+    if (path === "pnpm-lock.yaml") {
+      if (lockfileAffectsRoots(DESKTOP_CLOSURE_ROOTS, context)) return true;
+      continue;
+    }
+    if (path === "package.json") {
+      if (
+        rootPackageAffectsPackaging(
+          context,
+          (name) => name.startsWith("build") || name.startsWith("dist:"),
+        )
+      )
+        return true;
+      continue;
+    }
+    if (
+      /^(?:apps\/(?:desktop|server|web)|packages\/[^/]+|scripts)\/package\.json$/.test(path) ||
+      (prefixes.some((prefix) => path.startsWith(prefix)) && !cannotAffectPackaging(path))
+    )
+      return true;
+  }
+  return false;
 }
 
 function detectChanges() {
@@ -116,7 +253,7 @@ function detectChanges() {
     const event = JSON.parse(NodeFS.readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
     const head = process.env.GITHUB_SHA;
     const base = resolveComparisonBase({ event, head });
-    if (![base, head].every((sha) => typeof sha === "string" && /^[a-f0-9]{40}$/.test(sha)))
+    if (![base, head].every((sha) => typeof sha === "string" && /^[a-f0-9]{40,64}$/.test(sha)))
       throw new Error("Missing immutable diff bounds");
     // No rename detection: moving a runtime file out of its directory must
     // include its old path, just like deleting it.
@@ -127,10 +264,15 @@ function detectChanges() {
     )
       .split("\0")
       .filter(Boolean);
-    return { changed: needsWindowsPackaging(paths), linux_changed: needsLinuxPackaging(paths) };
+    const context = { base, head };
+    return {
+      changed: needsWindowsPackaging(paths, context),
+      remote_server_changed: needsRemoteServerPackaging(paths, context),
+      linux_changed: needsLinuxPackaging(paths, context),
+    };
   } catch {
     console.warn("Could not establish the changed paths; running desktop packaging qualification.");
-    return { changed: true, linux_changed: true };
+    return { changed: true, remote_server_changed: true, linux_changed: true };
   }
 }
 
@@ -139,7 +281,7 @@ if (process.argv[1] && import.meta.url === NodeURL.pathToFileURL(process.argv[1]
     const result = detectChanges();
     NodeFS.appendFileSync(
       process.env.GITHUB_OUTPUT,
-      `changed=${result.changed}\nlinux_changed=${result.linux_changed}\n`,
+      `changed=${result.changed}\nremote_server_changed=${result.remote_server_changed}\nlinux_changed=${result.linux_changed}\n`,
     );
     console.log("Desktop packaging required:", result);
   } else if (process.argv[2] === "check") {
@@ -150,7 +292,11 @@ if (process.argv[1] && import.meta.url === NodeURL.pathToFileURL(process.argv[1]
       native: process.env.WINDOWS_NATIVE_RESULT,
     };
     console.log("Windows packaging gate:", results);
-    const remote = { ...results, native: process.env.REMOTE_SERVER_RESULT };
+    const remote = {
+      ...results,
+      changed: process.env.REMOTE_SERVER_CHANGED,
+      native: process.env.REMOTE_SERVER_RESULT,
+    };
     console.log("Remote server packaging gate:", remote);
     const linux = {
       ...results,

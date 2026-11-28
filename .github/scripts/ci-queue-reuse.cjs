@@ -131,9 +131,13 @@ async function writeReceipt({ github, context, core, needs, env = process.env })
     assert(positive(reusedFrom), "Reused qualification source is missing");
   }
   // A reused run skips Overleaf Windows: the source receipt it verified recorded that pass.
+  // A PR or queue run whose change gate proved Overleaf Windows inapplicable also qualifies it.
   const overleafWindows = reused
     ? needs.queue_ci.outputs.overleaf_windows === "true"
-    : needs.overleaf_windows?.result === "success";
+    : needs.overleaf_windows?.result === "success" ||
+      (needs.overleaf_windows?.result === "skipped" &&
+        needs.changes?.result === "success" &&
+        needs.changes?.outputs?.windows_overleaf === "false");
   const reports = Object.fromEntries(
     ["web", "server"].map((suite) => [
       suite,

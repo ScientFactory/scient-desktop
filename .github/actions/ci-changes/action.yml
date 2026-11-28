@@ -55,7 +55,7 @@ runs:
         git diff --name-only --no-renames -z "$BASE_SHA" "$GITHUB_SHA" > "$RUNNER_TEMP/changed-paths" \
           || fail_open "Could not resolve changed paths."
         if [[ "$EVENT_NAME" == push ]]; then
-          decide --paths0 "$RUNNER_TEMP/changed-paths" --full
+          decide --paths0 "$RUNNER_TEMP/changed-paths" --base "$BASE_SHA" --head "$GITHUB_SHA" --full
         fi
-        decide --paths0 "$RUNNER_TEMP/changed-paths"
+        decide --paths0 "$RUNNER_TEMP/changed-paths" --base "$BASE_SHA" --head "$GITHUB_SHA"
       # SCIENT-FORK:END
