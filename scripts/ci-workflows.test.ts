@@ -13,11 +13,15 @@ const { computeQualificationSuites } = require("../.github/scripts/compute-ci-ga
     platforms: string;
   };
 };
-const { needsLinuxPackaging, needsWindowsPackaging } =
+const { needsLinuxPackaging, needsRemoteServerPackaging, needsWindowsPackaging } =
   require("../.github/scripts/windows-packaging-ci-gate.mjs") as {
     needsLinuxPackaging: (paths: string[]) => boolean;
+    needsRemoteServerPackaging: (paths: string[]) => boolean;
     needsWindowsPackaging: (paths: string[]) => boolean;
   };
+const { needsWindowsOverleaf } = require("../.github/scripts/overleaf-windows-ci-gate.mjs") as {
+  needsWindowsOverleaf: (paths: string[]) => boolean;
+};
 const { needsMacOverleaf } = require("../.github/scripts/overleaf-macos-ci-gate.mjs") as {
   needsMacOverleaf: (paths: string[]) => boolean;
 };
@@ -69,7 +73,9 @@ function simulate(files: string[], eventName = "pull_request", reused = false, b
       python_product: full || compute.pythonProduct,
       compute_platforms: full ? "all" : compute.platforms,
       windows_changed: full || needsWindowsPackaging(files),
+      remote_server_changed: full || needsRemoteServerPackaging(files),
       linux_changed: full || needsLinuxPackaging(files),
+      windows_overleaf: full || needsWindowsOverleaf(files),
       macos_overleaf: eventName !== "pull_request" || needsMacOverleaf(files),
     }).map(([key, value]) => [key, String(value)]),
   );
@@ -234,6 +240,7 @@ describe("CI workflow decisions", () => {
         "compute_native",
         "mobile_native_static_analysis",
         "release_smoke",
+        "overleaf_windows",
         "linux_packaging",
         "windows_packaging",
         "remote_server_packaging",
@@ -249,6 +256,7 @@ describe("CI workflow decisions", () => {
         "compute_native",
         "mobile_native_static_analysis",
         "release_smoke",
+        "overleaf_windows",
         "linux_packaging",
         "windows_packaging",
         "remote_server_packaging",
@@ -259,14 +267,46 @@ describe("CI workflow decisions", () => {
       ["apps/web/src/authBootstrap.ts"],
       "pull_request",
       ["test_server", "test_web", "build", "test", "windows_packaging", "remote_server_packaging"],
-      ["linux_packaging"],
+      ["linux_packaging", "overleaf_windows"],
     ],
     [
       "server production",
       ["apps/server/src/git/GitManager.ts"],
       "pull_request",
       ["test_web", "test_server", "build", "test", "windows_packaging", "remote_server_packaging"],
-      ["linux_packaging"],
+      ["linux_packaging", "overleaf_windows"],
+    ],
+    [
+      "desktop production",
+      ["apps/desktop/src/main.ts"],
+      "pull_request",
+      [
+        "test_web",
+        "test_server",
+        "build",
+        "test",
+        "overleaf_windows",
+        "windows_packaging",
+        "linux_packaging",
+      ],
+      ["remote_server_packaging"],
+    ],
+    [
+      "Overleaf production",
+      ["apps/server/src/scient/overleaf/OverleafSync.ts"],
+      "pull_request",
+      [
+        "test_web",
+        "test_server",
+        "build",
+        "test",
+        "overleaf_windows",
+        "overleaf_macos",
+        "windows_packaging",
+        "remote_server_packaging",
+        "linux_packaging",
+      ],
+      [],
     ],
     [
       "docs",
@@ -275,6 +315,7 @@ describe("CI workflow decisions", () => {
       ["lint", "test_web", "test_server", "test", "build"],
       [
         "compute_native",
+        "overleaf_windows",
         "windows_packaging",
         "remote_server_packaging",
         "linux_packaging",
@@ -292,6 +333,7 @@ describe("CI workflow decisions", () => {
         "test_server",
         "test",
         "build",
+        "overleaf_windows",
         "compute_native",
         "windows_packaging",
         "remote_server_packaging",
@@ -307,7 +349,7 @@ describe("CI workflow decisions", () => {
       ["apps/web/src/authBootstrap.test.ts"],
       "merge_group",
       ["test_server", "queue_ci", "test_web", "test", "build"],
-      ["rust", "compute_native"],
+      ["rust", "compute_native", "overleaf_windows"],
     ],
     [
       "main backstop",
@@ -321,6 +363,7 @@ describe("CI workflow decisions", () => {
         "test",
         "test_web",
         "test_server",
+        "overleaf_windows",
         "rust",
         "mobile_native_static_analysis",
         "release_smoke",
@@ -482,22 +525,23 @@ describe("CI workflow decisions", () => {
   });
 
   it.each([
-    ["web test PR", "apps/web/src/authBootstrap.test.ts", "pull_request", false, 36],
-    ["server PR", "apps/server/src/git/GitManager.ts", "pull_request", false, 40],
-    ["docs PR", "docs/operations/00_development.md", "pull_request", false, 36],
+    ["web test PR", "apps/web/src/authBootstrap.test.ts", "pull_request", false, 35],
+    ["server PR", "apps/server/src/git/GitManager.ts", "pull_request", false, 39],
+    ["desktop PR", "apps/desktop/src/main.ts", "pull_request", false, 38],
+    ["docs PR", "docs/operations/00_development.md", "pull_request", false, 35],
     // CI wiring runs Compute on Linux only; a push to main still runs all four. Only nightly and
     // manual runs add the full WSL installer's Linux prerequisites and payload check.
     ["workflow PR", ".github/workflows/ci.yml", "pull_request", false, 48],
-    ["lockfile PR", "pnpm-lock.yaml", "pull_request", false, 47],
+    ["lockfile PR", "pnpm-lock.yaml", "pull_request", false, 48],
     [
       "Compute PR",
       "apps/server/src/scient/compute/ComputeSessionService.ts",
       "pull_request",
       false,
-      51,
+      50,
     ],
-    ["Rust PR", "native/resource-monitor/Cargo.toml", "pull_request", false, 43],
-    ["fresh merge group", "apps/web/src/authBootstrap.test.ts", "merge_group", false, 37],
+    ["Rust PR", "native/resource-monitor/Cargo.toml", "pull_request", false, 39],
+    ["fresh merge group", "apps/web/src/authBootstrap.test.ts", "merge_group", false, 36],
     // The probe, two suite reporters, four stable contexts, the receipt and Check.
     ["reused merge group", "apps/web/src/authBootstrap.test.ts", "merge_group", true, 9],
     ["main push", "docs/operations/00_development.md", "push", false, 56],

@@ -1,0 +1,108 @@
+// @effect-diagnostics nodeBuiltinImport:off - verifies file-backed cached test requests in isolated subprocesses.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+import { describe, expect, it } from "vite-plus/test";
+
+import { cachedTestTasks, readCachedTestRequest, readRunSummary } from "./cached-tests.ts";
+
+describe("readCachedTestRequest (T3_CACHED_TESTS_FILE)", () => {
+  it("reads the JSON payload from file when provided and falls back to inline raw JSON", async () => {
+    const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "cached-tests-file-"));
+    try {
+      const payload = JSON.stringify({ run: "file-run", files: ["a.test.ts"], groupSize: 1 });
+      const requestFile = NodePath.join(directory, "request.json");
+      await NodeFSP.writeFile(requestFile, payload);
+      expect(readCachedTestRequest('{"ignored":true}', requestFile)).toBe(payload);
+      expect(readCachedTestRequest(payload, undefined)).toBe(payload);
+      expect(readCachedTestRequest(undefined, undefined)).toBeUndefined();
+    } finally {
+      await NodeFSP.rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("handles selections larger than Linux MAX_ARG_STRLEN (128 KiB) via file transport", async () => {
+    const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "cached-tests-big-"));
+    try {
+      const files = Array.from(
+        { length: 4000 },
+        (_, i) => `packages/example/src/sub/file-${String(i).padStart(4, "0")}.test.ts`,
+      );
+      const payload = JSON.stringify({ run: "large-run", files, groupSize: 1 });
+      expect(Buffer.byteLength(payload, "utf8")).toBeGreaterThan(128 * 1024);
+      const requestFile = NodePath.join(directory, "request.json");
+      await NodeFSP.writeFile(requestFile, payload);
+      await NodeFSP.writeFile(NodePath.join(directory, "package.json"), '{"type":"module"}');
+      const tasks = cachedTestTasks(readCachedTestRequest(undefined, requestFile), directory);
+      expect(Object.keys(tasks)).toHaveLength(4002);
+    } finally {
+      await NodeFSP.rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("reuses cached results across runs when launched with T3_CACHED_TESTS_FILE", async () => {
+    const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "cached-tests-sub-"));
+    const requestDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "cached-tests-req-"));
+    const root = NodePath.resolve(import.meta.dirname, "../..");
+    let runId = 0;
+    const run = async (files = ["a.test.ts"]) => {
+      runId += 1;
+      const requestFile = NodePath.join(requestDir, `request-${runId}.json`);
+      await NodeFSP.writeFile(
+        requestFile,
+        JSON.stringify({ run: String(runId), files, groupSize: 1, uncached: [] }),
+      );
+      return await new Promise<number | null>((resolve, reject) => {
+        const childEnv: NodeJS.ProcessEnv = {
+          ...process.env,
+          NODE_OPTIONS: "",
+          VP_REMOTE_CACHE: "off",
+          T3_CACHED_TESTS_FILE: requestFile,
+          VITE_CACHE_PATH: NodePath.join(directory, "cache"),
+          PATH: `${NodePath.join(root, "node_modules/.bin")}${NodePath.delimiter}${process.env.PATH}`,
+        };
+        delete childEnv.VP_RUN;
+        delete childEnv.T3_CACHED_TESTS;
+        const child = NodeChildProcess.spawn(
+          process.execPath,
+          [NodePath.join(root, "node_modules/vite-plus/dist/bin.js"), "run", "test-cache"],
+          {
+            cwd: directory,
+            env: childEnv,
+            stdio: "ignore",
+          },
+        );
+        child.once("error", reject);
+        child.once("close", resolve);
+      });
+    };
+    try {
+      await NodeFSP.mkdir(NodePath.join(directory, "node_modules"));
+      await NodeFSP.symlink(
+        NodePath.join(root, "node_modules/vite-plus"),
+        NodePath.join(directory, "node_modules/vite-plus"),
+        "dir",
+      );
+      await NodeFSP.writeFile(NodePath.join(directory, "package.json"), '{"type":"module"}');
+      await NodeFSP.writeFile(
+        NodePath.join(directory, "vite.config.ts"),
+        `import {cachedTestTasks,readCachedTestRequest} from ${JSON.stringify(NodeURL.pathToFileURL(NodePath.join(root, "scripts/lib/cached-tests.ts")).href)}; export default {run:{tasks:cachedTestTasks(readCachedTestRequest(process.env.T3_CACHED_TESTS, process.env.T3_CACHED_TESTS_FILE), import.meta.dirname)},test:{include:["*.test.ts"]}};`,
+      );
+      await NodeFSP.writeFile(
+        NodePath.join(directory, "a.test.ts"),
+        'import {test,expect} from "vite-plus/test"; test("ok",()=>expect(1).toBe(1));',
+      );
+      expect(await run()).toBe(0);
+      expect(await run()).toBe(0);
+      const hits = readRunSummary(NodePath.join(directory, "cache"), String(runId))!.tasks.filter(
+        (task) => task.result.CacheHit,
+      ).length;
+      expect(hits).toBe(1);
+    } finally {
+      await NodeFSP.rm(directory, { recursive: true, force: true });
+      await NodeFSP.rm(requestDir, { recursive: true, force: true });
+    }
+  });
+});

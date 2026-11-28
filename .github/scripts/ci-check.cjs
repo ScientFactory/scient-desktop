@@ -3,14 +3,15 @@ const GATED = {
   rust: ["rust"],
   release_smoke: ["release_smoke"],
   mobile_native_static_analysis: ["mobile_native"],
+  overleaf_windows: ["windows_overleaf"],
   compute_native: ["compute_changed"],
   windows_packaging: ["windows_changed"],
-  remote_server_packaging: ["windows_changed"],
+  remote_server_packaging: ["remote_server_changed"],
   linux_packaging: ["linux_changed"],
 };
 const REPORTERS = ["test_web_reused", "test_server_reused", "stable_contexts_reused"];
 const ALWAYS = ["changes", "lint", "build", "test", "test_web", "test_server"];
-const JOBS = ["queue_ci", ...ALWAYS, "overleaf_windows", ...Object.keys(GATED), ...REPORTERS];
+const JOBS = ["queue_ci", ...ALWAYS, ...Object.keys(GATED), ...REPORTERS];
 // Evidence and upkeep only: these run beside the gate and never block a merge.
 const ADVISORY = ["overleaf_macos", "main_caches"];
 
@@ -44,7 +45,9 @@ function jobFailures(needs, { eventName, qualifyingPr = false, receipt = false }
     if (job === "queue_ci") skip = !probes;
     else if (job === "qualification") skip = !qualify;
     else if (reporting) skip = !reused;
-    else if (job === "overleaf_windows") skip = windowsReused;
+    else if (job === "overleaf_windows")
+      skip =
+        windowsReused || (!reused && GATED.overleaf_windows.every((key) => gates[key] === "false"));
     else skip = reused || (GATED[job]?.every((key) => gates[key] === "false") ?? false);
     // Active reporters and receipts must finish; every actual failure/cancellation blocks.
     if (result === "success" || (result === "skipped" && skip)) continue;

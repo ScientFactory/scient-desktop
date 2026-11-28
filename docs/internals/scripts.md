@@ -72,6 +72,12 @@ authenticated.
   options, so workspace type checking runs separately.
 - `vp run typecheck`: Strict TypeScript checks for all packages.
 - `vp run test`: Runs workspace tests.
+- `vp run test:affected [ref] [--dry-run] [--cached] [--server-workers <n>] [--all]`: Runs only
+  the workspace packages and `.github/scripts` Node tests affected by the branch's changes
+  (including uncommitted and untracked files), reusing `.github/scripts/ci-changes.cjs` (including
+  undeclared cross-package and doc-reader seams) and failing closed to all testable packages on
+  unknown paths, manifests, or shared test setup. Prints which CI native/platform gates apply to the
+  diff; `--cached` delegates affected Vitest package directories to `scripts/test-cached.ts`.
 - From `apps/server`, `vp run test:performance` runs the explicit, serial benchmark
   lane: portable/native imports with 100,000 warnings (each strictly under 1,000 ms),
   large conversation imports and near-limit SCIC validation, and 28/100/500-entry

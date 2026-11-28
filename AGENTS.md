@@ -124,7 +124,9 @@ Do not overlap installs or heavy local suites. Commands/platform prerequisites:
 
 Use focused tests, formatting, lint and affected-package checks while iterating.
 `vp run check:changed <ref>` includes uncommitted changes and does not replace final
-qualification. Use `vp run typecheck` in affected packages, including those without
+qualification; `vp run test:affected [ref]` (with optional `--dry-run` or `--cached`) runs the
+affected workspace test packages and `.github/scripts` Node suites using the fail-closed ownership
+map. Use `vp run typecheck` in affected packages, including those without
 an npm typecheck script; run snippets from the owning package so dependencies resolve.
 Run `pnpm run knip:check` when files, exports or dependencies change. For regression
 fixes, prove the focused test fails on broken behavior and passes with the repair;
