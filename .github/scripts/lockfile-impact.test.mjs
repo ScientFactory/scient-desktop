@@ -327,6 +327,29 @@ NodeTest.test(
       }),
       true,
     );
+    // Root install lifecycle hooks run during `pnpm install --filter ...` and affect every job.
+    for (const hook of [
+      "prepare",
+      "preprepare",
+      "postprepare",
+      "preinstall",
+      "postinstall",
+      "pnpm:devPreinstall",
+    ]) {
+      const hookChanged = JSON.stringify({
+        ...JSON.parse(base),
+        scripts: { ...JSON.parse(base).scripts, [hook]: "node scripts/check.mjs" },
+      });
+      NodeAssert.equal(
+        rootPackageJsonAffects({
+          baseContent: base,
+          headContent: hookChanged,
+          relevantScripts: () => false,
+        }),
+        true,
+        hook,
+      );
+    }
     NodeAssert.equal(
       rootPackageJsonAffects({
         baseContent: base,

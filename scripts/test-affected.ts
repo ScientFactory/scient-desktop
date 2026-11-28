@@ -375,23 +375,10 @@ function main(): void {
   if (plan.packages.length > 0) {
     if (values.cached) {
       const dirs = plan.packages.map((pkg) => pkg.dir);
-      // Tests that spawn nested `vp run` with auto-input tracking cannot run under an outer
-      // cached `vp run` file tracker; mark them uncached when `scripts` is selected.
-      const uncachedArgs = dirs.includes("scripts")
-        ? ["scripts/lib/cached-tests.test.ts", "scripts/lib/cached-tests.scient.test.ts"]
-            .filter((file) => NodeFS.existsSync(NodePath.join(root, file)))
-            .flatMap((file) => ["--uncached", file])
-        : [];
       console.log(`\n> node scripts/test-cached.ts (${dirs.join(", ")})`);
       const status = runCommand(
         process.execPath,
-        [
-          "scripts/test-cached.ts",
-          "--concurrency",
-          String(serverWorkers),
-          ...uncachedArgs,
-          ...dirs,
-        ],
+        ["scripts/test-cached.ts", "--concurrency", String(serverWorkers), ...dirs],
         root,
       );
       if (status !== 0) exitCode ||= status;

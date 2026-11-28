@@ -84,7 +84,12 @@ console.log(
 );
 const run = NodeCrypto.randomBytes(16).toString("hex");
 // SCIENT-FORK:START — pass cached test selection via T3_CACHED_TESTS_FILE so full-repo runs
-// stay below Linux's 128 KiB per-environment-entry limit (MAX_ARG_STRLEN).
+// stay below Linux's 128 KiB per-environment-entry limit (MAX_ARG_STRLEN). Tests that spawn nested
+// `vp run` with auto-input tracking cannot run under an outer cached `vp run` file tracker.
+const DEFAULT_UNCACHED_TESTS = [
+  "scripts/lib/cached-tests.test.ts",
+  "scripts/lib/cached-tests.scient.test.ts",
+];
 const requestDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cached-tests-"));
 const requestFile = NodePath.join(requestDir, "request.json");
 NodeFS.writeFileSync(
@@ -93,9 +98,12 @@ NodeFS.writeFileSync(
     run,
     files,
     groupSize,
-    uncached: values.uncached.map((file) =>
-      toPosix(NodePath.relative(root, NodePath.resolve(file))),
-    ),
+    uncached: [
+      ...new Set([
+        ...DEFAULT_UNCACHED_TESTS.filter((file) => files.includes(file)),
+        ...values.uncached.map((file) => toPosix(NodePath.relative(root, NodePath.resolve(file)))),
+      ]),
+    ],
   }),
 );
 const env: NodeJS.ProcessEnv = { ...process.env, T3_CACHED_TESTS_FILE: requestFile };

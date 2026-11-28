@@ -63,6 +63,22 @@ NodeTest.test(
     const asyncAsi = `async\nfunction helper() { return 1; }\n${BASE}`;
     NodeAssert.equal(classifyServerViteConfigDiff(asyncBase, asyncAsi), "all");
 
+    // Unicode line terminators (U+2028, U+2029) inside block comments trigger JS ASI -> "all".
+    const blockCommentBase = `function helper() { return /* sep */ ["./setup.ts"]; }\n${BASE}`;
+    const blockCommentLs = `function helper() { return /*\u2028*/ ["./setup.ts"]; }\n${BASE}`;
+    const blockCommentPs = `function helper() { return /*\u2029*/ ["./setup.ts"]; }\n${BASE}`;
+    NodeAssert.equal(classifyServerViteConfigDiff(blockCommentBase, blockCommentLs), "all");
+    NodeAssert.equal(classifyServerViteConfigDiff(blockCommentBase, blockCommentPs), "all");
+
+    // Maximal-munch operator boundaries (`a+++b` vs `a+ ++b`, `a---b` vs `a- --b`) -> "all".
+    const opBase = `function workers(a, b) { return a+++b; }\n${BASE}`;
+    const opSpaced = `function workers(a, b) { return a+ ++b; }\n${BASE}`;
+    NodeAssert.equal(classifyServerViteConfigDiff(opBase, opSpaced), "all");
+    NodeAssert.equal(
+      classifyServerViteConfigDiff(opBase.replace("+++", "---"), opSpaced.replace("+ ++", "- --")),
+      "all",
+    );
+
     const topLevelImport = `import fs from "node:fs";\n${BASE}`;
     NodeAssert.equal(classifyServerViteConfigDiff(BASE, topLevelImport), "all");
 

@@ -3,11 +3,50 @@
 // (including any `test` or `setupFiles` edit, executable expression, or ASI break) returns "all".
 
 const STATIC_LITERALS = new Set(["true", "false", "null"]);
+const isLineTerminator = (ch) => ch === "\n" || ch === "\r" || ch === "\u2028" || ch === "\u2029";
+const FOUR_CHAR_PUNCT = new Set([">>>="]);
+const THREE_CHAR_PUNCT = new Set([
+  "...",
+  "===",
+  "!==",
+  ">>>",
+  "<<=",
+  ">>=",
+  "**=",
+  "&&=",
+  "||=",
+  "??=",
+]);
+const TWO_CHAR_PUNCT = new Set([
+  "=>",
+  "==",
+  "!=",
+  "<=",
+  ">=",
+  "&&",
+  "||",
+  "??",
+  "?.",
+  "++",
+  "--",
+  "**",
+  "<<",
+  ">>",
+  "+=",
+  "-=",
+  "*=",
+  "/=",
+  "%=",
+  "&=",
+  "|=",
+  "^=",
+]);
 
 /**
- * Minimal JS/TS tokenizer that preserves strings, numbers, identifiers, punctuation, and
- * records whether a line terminator preceded each token (so ASI-sensitive newlines are never
- * discarded). Rejects regex literals and template literals with `${}` interpolations (returns null).
+ * Minimal JS/TS tokenizer that preserves strings, numbers, identifiers, maximal-munch
+ * punctuators, and records whether any ECMAScript line terminator (`\n`, `\r`, U+2028, U+2029)
+ * preceded each token. Rejects regex literals, template `${}` interpolations, and non-ASCII
+ * tokens outside strings/comments (returns null).
  */
 function tokenize(source) {
   if (typeof source !== "string") return null;
@@ -18,7 +57,7 @@ function tokenize(source) {
 
   while (i < n) {
     const ch = source[i];
-    if (ch === "\n" || ch === "\r") {
+    if (isLineTerminator(ch)) {
       hadNewline = true;
       i++;
       continue;
@@ -29,14 +68,14 @@ function tokenize(source) {
     }
     if (ch === "/" && source[i + 1] === "/") {
       i += 2;
-      while (i < n && source[i] !== "\n" && source[i] !== "\r") i++;
+      while (i < n && !isLineTerminator(source[i])) i++;
       continue;
     }
     if (ch === "/" && source[i + 1] === "*") {
       i += 2;
       let closed = false;
       while (i + 1 < n) {
-        if (source[i] === "\n" || source[i] === "\r") hadNewline = true;
+        if (isLineTerminator(source[i])) hadNewline = true;
         if (source[i] === "*" && source[i + 1] === "/") {
           i += 2;
           closed = true;
@@ -60,7 +99,7 @@ function tokenize(source) {
           j += 2;
           continue;
         }
-        if (c === "\n" || c === "\r") return null;
+        if (isLineTerminator(c)) return null;
         if (c === quote) {
           closed = true;
           j++;
@@ -111,6 +150,10 @@ function tokenize(source) {
       // Division or regex literal: fail closed rather than risking mis-lexing a regex.
       return null;
     }
+    if (ch.charCodeAt(0) > 0x7f) {
+      // Non-ASCII whitespace or identifier outside strings/comments: fail closed.
+      return null;
+    }
     if (/[A-Za-z_$]/.test(ch)) {
       let j = i + 1;
       while (j < n && /[A-Za-z0-9_$]/.test(source[j])) j++;
@@ -128,25 +171,22 @@ function tokenize(source) {
       i = j;
       continue;
     }
-    const two = source.slice(i, i + 2);
+    const four = source.slice(i, i + 4);
+    if (FOUR_CHAR_PUNCT.has(four)) {
+      tokens.push({ type: "punct", raw: four, hadNewline });
+      hadNewline = false;
+      i += 4;
+      continue;
+    }
     const three = source.slice(i, i + 3);
-    if (three === "..." || three === "===" || three === "!==") {
+    if (THREE_CHAR_PUNCT.has(three)) {
       tokens.push({ type: "punct", raw: three, hadNewline });
       hadNewline = false;
       i += 3;
       continue;
     }
-    if (
-      two === "=>" ||
-      two === "==" ||
-      two === "!=" ||
-      two === "<=" ||
-      two === ">=" ||
-      two === "&&" ||
-      two === "||" ||
-      two === "??" ||
-      two === "?."
-    ) {
+    const two = source.slice(i, i + 2);
+    if (TWO_CHAR_PUNCT.has(two)) {
       tokens.push({ type: "punct", raw: two, hadNewline });
       hadNewline = false;
       i += 2;

@@ -465,11 +465,24 @@ export function lockfileAffectsImporters({ baseContent, headContent, targetImpor
   return false;
 }
 
+// Root scripts executed automatically by pnpm/npm during `pnpm install` / `vp install`
+// (even with `--filter <pkg>...`), so any edit can affect every install-dependent CI job.
+const INSTALL_LIFECYCLE_SCRIPTS = new Set([
+  "pnpm:devPreinstall",
+  "preinstall",
+  "install",
+  "postinstall",
+  "preprepare",
+  "prepare",
+  "postprepare",
+  "prepublish",
+]);
+
 /**
  * Returns true if root `package.json` changed outside non-relevant `scripts` entries.
  * Any change to `engines`, `packageManager`, `dependencies`, `devDependencies`, `overrides`,
- * `pnpm`, or any script matching `relevantScripts` (including `pre`/`post` lifecycle hooks)
- * returns true. Strictly fail-closed.
+ * `pnpm`, install lifecycle hooks (`prepare`, `postinstall`, etc.), or any script matching
+ * `relevantScripts` (including `pre`/`post` lifecycle hooks) returns true. Strictly fail-closed.
  */
 export function rootPackageJsonAffects({
   baseContent,
@@ -512,6 +525,7 @@ export function rootPackageJsonAffects({
     return true;
   }
   const matchesWithLifecycle = (name) => {
+    if (INSTALL_LIFECYCLE_SCRIPTS.has(name)) return true;
     if (relevantScripts(name)) return true;
     if (name.startsWith("pre") && name.length > 3 && relevantScripts(name.slice(3))) return true;
     if (name.startsWith("post") && name.length > 4 && relevantScripts(name.slice(4))) return true;
