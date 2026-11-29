@@ -418,13 +418,16 @@ export const signInDetectionScript = String.raw`(() => {
   const invisibleCaptcha = (element) => element.closest(".grecaptcha-badge") !== null ||
     (element.tagName === "IFRAME" && /^https:\/\/(www\.)?(google\.com|recaptcha\.net)\/recaptcha\/(api2|enterprise)\/anchor\?(.*&)?size=invisible(&|$)/i.test(element.getAttribute("src") ?? ""));
   const captchaBoxes = Array.from(document.querySelectorAll('[class*=captcha i], [id*=captcha i]')).filter(box => !invisibleCaptcha(box) &&
-    !box.matches("button[data-sitekey], input[data-sitekey], [role=button][data-sitekey], [data-size=invisible i], [data-badge]"));
+    !box.matches("button[data-sitekey], input[data-sitekey], [role=button][data-sitekey]") &&
+    !(/^(this (site|page|form) is )?protected by (re|h)?captcha( and (the google|its) privacy policy and terms of service apply)?\.?$/i.test((box.innerText ?? "").trim().replace(/\s+/g, " ")) &&
+      !Array.from(box.querySelectorAll("input, select, textarea")).some(visible) &&
+      !Array.from(box.querySelectorAll("iframe, img, canvas, svg, button")).some(sized)));
   const frames = Array.from(document.querySelectorAll("iframe")).filter(sized);
   const captchaFrame = frames.some(frame => !invisibleCaptcha(frame) && (
     /captcha|turnstile|challenge/i.test([frame.getAttribute("src"), frame.title, frame.name].join(" ")) ||
     captchaBoxes.some(box => box.contains(frame))));
   const captchaContent = captchaBoxes.some(box => visible(box) && (
-    (box.innerText ?? "").replace(/[^.]*\bprotected by (re|h)?captcha\b[^.]*\.?/gi, "").trim() !== "" ||
+    (box.innerText ?? "").trim() !== "" ||
     Array.from(box.querySelectorAll("iframe, img, canvas, svg, input, button")).some(element => sized(element) && !invisibleCaptcha(element))));
   const captcha = captchaFrame || captchaContent;
   // A page that never painted shows no text, no control and no frame, whatever boxes it holds.

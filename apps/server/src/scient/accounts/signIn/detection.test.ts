@@ -158,6 +158,17 @@ it("asks no one to solve an invisible reCAPTCHA, only one the page shows", async
     await page.goto("https://idp.example.ac.il/login");
     expect(decodeDetection(await page.evaluate(signInDetectionScript)).challenge).toBeNull();
     expect(await page.evaluate(signInStopScript)).toEqual({ limited: false, captcha: false });
+    // A visible check beside the notice, or in a box with an inline badge, is still the person's.
+    answer.body =
+      form +
+      '<div class="captcha">This site is protected by reCAPTCHA <span>What is 3 + 4?</span> <input type="text" name="answer" style="height:18px"></div>';
+    await page.goto("https://idp.example.ac.il/login");
+    expect(decodeDetection(await page.evaluate(signInDetectionScript)).challenge).toBe("captcha");
+    answer.body =
+      form +
+      `<div class="g-recaptcha" data-badge="inline" data-size="invisible">${image}<input type="text" name="answer"></div>`;
+    await page.goto("https://idp.example.ac.il/login");
+    expect(await page.evaluate(signInStopScript)).toEqual({ limited: false, captcha: true });
   } finally {
     await browser.close();
   }
