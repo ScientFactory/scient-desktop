@@ -10,19 +10,21 @@ import { observeResize } from "~/lib/observeResize";
 import { useThreadPreviewState } from "~/previewStateStore";
 
 /**
- * The sign-in's own browser tab, live inside the conversation. The slot borrows the tab's
- * surface from the panel or floating player while it is mounted and hands it back after.
+ * The sign-in's own browser tab, live inside the conversation. While the browser panel shows
+ * the tab the card points there: a desktop tab has one native view, and taking it blanks the panel.
  */
 export function HandoffBrowser({
   environmentId,
   threadId,
   tabId,
+  shownInPanel,
   className,
   fallback,
 }: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly tabId: string;
+  readonly shownInPanel: boolean;
   readonly className: string;
   /** Shown when this client has no view of the tab (another device, or the tab closed). */
   readonly fallback: ReactNode;
@@ -35,6 +37,13 @@ export function HandoffBrowser({
   const [frame, setFrame] = useState<HTMLDivElement | null>(null);
   const inView = useFullyInView(frame);
   if (!snapshot) return fallback;
+  if (shownInPanel) {
+    return (
+      <p className="border-t px-3 py-1.5 text-xs text-muted-foreground">
+        <T>The page is open in the browser panel.</T>
+      </p>
+    );
+  }
   const runtimeTabId = previewRuntimeTabId(threadRef, previewState.serverEpoch, tabId);
   const streamed = snapshot.runtime === "server" && !nativeServerTab;
   return (

@@ -409,19 +409,24 @@ export const signInDetectionScript = String.raw`(() => {
     : undefined;
   // A CAPTCHA is what it renders, not its container: a visible frame of size that serves one
   // (often from another origin, so only the frame itself can be seen), or a box with content.
+  // An invisible one shows nothing to solve: not the controls and notice named after it, nor its badge.
   const sized = (element) => {
     if (!visible(element)) return false;
     const box = element.getBoundingClientRect();
     return box.width >= 20 && box.height >= 20;
   };
-  const captchaBoxes = Array.from(document.querySelectorAll('[class*=captcha i], [id*=captcha i]'));
+  const invisibleCaptcha = (element) => element.closest(".grecaptcha-badge") !== null ||
+    (element.tagName === "IFRAME" && /[?&]size=invisible\b/i.test(element.getAttribute("src") ?? ""));
+  const captchaBoxes = Array.from(document.querySelectorAll('[class*=captcha i], [id*=captcha i]')).filter(box =>
+    !box.matches('a, button, input, [role=button], [role=link]') && !invisibleCaptcha(box) &&
+    !/\bprotected by (re|h)?captcha\b/i.test(box.innerText ?? ""));
   const frames = Array.from(document.querySelectorAll("iframe")).filter(sized);
-  const captchaFrame = frames.some(frame =>
+  const captchaFrame = frames.some(frame => !invisibleCaptcha(frame) && (
     /captcha|turnstile|challenge/i.test([frame.getAttribute("src"), frame.title, frame.name].join(" ")) ||
-    captchaBoxes.some(box => box.contains(frame)));
+    captchaBoxes.some(box => box.contains(frame))));
   const captchaContent = captchaBoxes.some(box => visible(box) && (
     (box.innerText ?? "").trim() !== "" ||
-    Array.from(box.querySelectorAll("iframe, img, canvas, svg, input, button")).some(sized)));
+    Array.from(box.querySelectorAll("iframe, img, canvas, svg, input, button")).some(element => sized(element) && !invisibleCaptcha(element))));
   const captcha = captchaFrame || captchaContent;
   // A page that never painted shows no text, no control and no frame, whatever boxes it holds.
   const blank = !captcha && frames.length === 0 && !(document.body?.innerText ?? "").trim() && !Array.from(document.querySelectorAll("input, button, select, textarea, img, svg, canvas, video")).some(visible);

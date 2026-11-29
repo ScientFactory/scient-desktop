@@ -4226,6 +4226,11 @@ function ChatViewContent(props: ChatViewProps) {
             environmentId={activeThread.environmentId}
             handoffs={accountHandoffs.handoffs}
             canWrite={accountHandoffs.canWrite}
+            panelTabId={
+              renderedRightPanelSurface?.kind === "preview"
+                ? renderedRightPanelSurface.resourceId
+                : null
+            }
           />
         ) : null}
         {/* SCIENT-FORK:END */}

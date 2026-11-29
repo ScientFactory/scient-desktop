@@ -4861,6 +4861,65 @@ describe("AccountsService and Main", () => {
     }),
   );
 
+  it.effect("keeps the Undo of a new password that also names a login without a username", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const unnamed = (site: string, before: string) =>
+        service.save({
+          name: "Unnamed login",
+          details: { kind: "website", sites: [site] },
+          secrets: { password: { type: "scient", value: before } },
+        });
+      const undoes = (accountId: AccountId, before: string) =>
+        Effect.gen(function* () {
+          const update = (yield* service.snapshot).passwordUpdates?.find(
+            (entry) => entry.accountId === accountId,
+          );
+          expect(update).toBeDefined();
+          expect(yield* service.undoPasswordUpdate(update!.undoId)).toEqual({
+            restored: 1,
+            changed: 0,
+          });
+          expect(
+            secretEquals((yield* service.resolveSecrets(accountId, ["password"])).password, before),
+          ).toBe(true);
+          // Undo gives back the password only; the login keeps the username it was given.
+          expect(
+            (yield* service.snapshot).accounts.find((row) => row.accountId === accountId)?.details,
+          ).toMatchObject({ username: "person@example.edu" });
+        });
+      // Kept from the person's sign-in with a corrected password.
+      const kept = syntheticValue();
+      const typedAt = (yield* unnamed("idp.example.edu", kept)).accountId;
+      expect(
+        yield* service.keepTyped(typedAt, {
+          username: "person@example.edu",
+          password: Redacted.make(syntheticValue()),
+        }),
+      ).toBe("kept");
+      yield* undoes(typedAt, kept);
+      // Sent by the person's own sign-in form and taken by the site.
+      const origin = "https://sso.example.edu";
+      const sent = syntheticValue();
+      const sentAt = (yield* unnamed(origin, sent)).accountId;
+      const { pendingId } = yield* service.pending({
+        type: "rotate",
+        origin,
+        username: "person@example.edu",
+        password: syntheticValue(),
+        accountId: sentAt,
+        login: {
+          name: "Unnamed login",
+          details: { kind: "website", sites: [origin], username: "person@example.edu" },
+        },
+      });
+      expect(
+        yield* service.pending({ type: "settle", pendingId: pendingId!, outcome: "accepted" }),
+      ).toEqual({ accountId: sentAt });
+      yield* undoes(sentAt, sent);
+    }),
+  );
+
   it.effect("verifies a kept password only when Scient signs in with it", () =>
     Effect.gen(function* () {
       const { service } = yield* makeHarness();

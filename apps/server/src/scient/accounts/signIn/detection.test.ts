@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 import { chromium } from "playwright-core";
 import { expect, it } from "vite-plus/test";
-import { SignInDetection, signInDetectionScript } from "./detection.ts";
+import { SignInDetection, signInDetectionScript, signInStopScript } from "./detection.ts";
 import { decideSignIn } from "./decision.ts";
 import {
   accountsWorldDispatch,
@@ -92,6 +92,52 @@ it("says a page that never painted didn't load, even with an empty CAPTCHA box o
     await page.goto("https://idp.example.ac.il/login");
     const logo = decodeDetection(await page.evaluate(signInDetectionScript));
     expect(logo.challenge).toBeNull();
+  } finally {
+    await browser.close();
+  }
+});
+
+it("asks no one to solve an invisible reCAPTCHA, only one the page shows", async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await (await browser.newContext()).newPage();
+    const answer = { body: "" };
+    await page.route("https://**/*", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        status: 200,
+        body: route.request().url().startsWith("https://www.google.com/")
+          ? '<input type="checkbox" aria-label="I am not a robot">'
+          : answer.body,
+      }),
+    );
+    // regression: HUJI's login names its submit after the check it runs on submit, says it is
+    // protected by reCAPTCHA, and the band said "Solve the check." with nothing to solve.
+    const badge =
+      '<div class="grecaptcha-badge" style="width:256px;height:60px;position:fixed;bottom:14px;right:0"><div class="grecaptcha-logo"><iframe title="reCAPTCHA" width="256" height="60" src="https://www.google.com/recaptcha/api2/anchor?ar=1&k=key&size=invisible&badge=bottomright"></iframe></div></div>';
+    const form =
+      '<form method="post"><input type="text" id="hujicc-username" name="username" autocomplete="username"><input type="password" id="hujicc-password-input" name="password" autocomplete="current-password"><button type="submit" id="hujicc-captcha-btn-password" class="btn btn-primary hujicc-captcha-btn" data-sitekey="key">Enter</button></form>' +
+      '<p class="text-center hujicc-recaptcha-disclosure">This site is protected by reCAPTCHA and the Google <a href="https://policies.google.com/privacy">Privacy Policy</a> and <a href="https://policies.google.com/terms">Terms of Service</a> apply.</p>';
+    answer.body = form + badge;
+    await page.goto("https://idp.example.ac.il/login");
+    const invisible = decodeDetection(await page.evaluate(signInDetectionScript));
+    expect(invisible).toMatchObject({ challenge: null });
+    expect(invisible.username).toContain("input:nth-of-type(1)");
+    expect(invisible.password).toContain("input:nth-of-type(2)");
+    expect(await page.evaluate(signInStopScript)).toEqual({ limited: false, captcha: false });
+    // The challenge it opens on submit is the person's to solve.
+    answer.body =
+      form +
+      badge +
+      '<div style="position:absolute;top:10px"><iframe title="recaptcha challenge expires in two minutes" width="400" height="580" src="https://www.google.com/recaptcha/api2/bframe?hl=en&k=key"></iframe></div>';
+    await page.goto("https://idp.example.ac.il/login");
+    expect(decodeDetection(await page.evaluate(signInDetectionScript)).challenge).toBe("captcha");
+    // So is the checkbox reCAPTCHA, which renders its anchor without size=invisible.
+    answer.body =
+      form +
+      '<div class="g-recaptcha"><iframe title="reCAPTCHA" width="304" height="78" src="https://www.google.com/recaptcha/api2/anchor?ar=1&k=key&size=normal"></iframe></div>';
+    await page.goto("https://idp.example.ac.il/login");
+    expect(await page.evaluate(signInStopScript)).toEqual({ limited: false, captcha: true });
   } finally {
     await browser.close();
   }

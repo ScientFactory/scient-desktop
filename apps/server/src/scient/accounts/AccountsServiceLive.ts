@@ -4004,6 +4004,22 @@ export const layer = Layer.effect(
         return yield* fail("conflict", "It changed since it was read. Read it again.");
       return record;
     });
+    /** A first username is its own write, so a new password saved with it keeps its Undo. */
+    const fillUsername = Effect.fn("AccountsService.fillUsername")(function* (
+      row: StoredAccount,
+      username: string | undefined,
+    ) {
+      const { details } = row.summary;
+      if (details.kind !== "website" || details.username || !username) return details;
+      const filled = { ...details, username };
+      yield* save({
+        accountId: row.summary.accountId,
+        name: row.summary.name,
+        details: filled,
+        secrets: {},
+      });
+      return filled;
+    });
     /**
      * A save, with what it brings: a removed login back for good, the other copies of a login
      * updated, and one Undo for every row a new password reached (copies the save made included),
@@ -4640,10 +4656,7 @@ export const layer = Layer.effect(
                 ? {
                     accountId: row.summary.accountId,
                     name: row.summary.name,
-                    details: {
-                      ...details,
-                      ...(details.username || !named ? {} : { username: named }),
-                    },
+                    details: yield* fillUsername(row, named),
                   }
                 : held.login
                   ? { name: held.login.name, details: held.login.details }
@@ -6823,7 +6836,6 @@ export const layer = Layer.effect(
             const row = findAccount(accountId);
             if (!row || row.summary.details.kind !== "website") return "dropped" as const;
             const { summary } = row;
-            const details = summary.details;
             if (summary.controls.access === "off") return "dropped" as const;
             const target = { type: "account", accountId } as const;
             const linked = summary.secrets.password?.source.type;
@@ -6836,15 +6848,13 @@ export const layer = Layer.effect(
               });
               return "linked" as const;
             }
+            const filled = yield* fillUsername(row, typed.username);
             const before = loginPasswords(accountId);
             yield* save(
               {
                 accountId,
                 name: summary.name,
-                details:
-                  details.kind === "website" && details.username === undefined && typed.username
-                    ? { ...details, username: typed.username }
-                    : details,
+                details: filled,
                 secrets: { password: { type: "scient", value: Redacted.value(typed.password) } },
               },
               undefined,
