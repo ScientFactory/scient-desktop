@@ -573,6 +573,36 @@ it("keeps Ask the agent's recipient when the server rejects its send", async () 
   });
 });
 
+it("keeps Ask the agent's recipient through a stash and restore", async () => {
+  const name = "setup-ask-stash";
+  await using _app = await openThread(name, "codex", "gpt-5.4", [SIGNED_OUT_CODEX], {
+    room: ACTIVE_ROOM,
+  });
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make(name));
+  expect(
+    composer.ref?.current?.sendMessageIfIdle?.(threadRef, askAgentMessage(["private.tex"])),
+  ).toBe(true);
+  await expect.element(note).toBeVisible();
+  await vi.waitFor(() => expect(editor.element().textContent).toContain("private.tex"));
+
+  // Stashed while setup waits, then brought back once a model is connected.
+  await userEvent.click(editor);
+  await userEvent.keyboard("{ControlOrMeta>}s{/ControlOrMeta}");
+  await vi.waitFor(() => expect(editor.element().textContent).not.toContain("private.tex"));
+  await updateProviders([CODEX_PROVIDER]);
+  await userEvent.click(page.getByRole("button", { name: /^Stashed prompts/ }));
+  await userEvent.click(page.getByRole("button", { name: /^Restore stashed prompt/ }));
+  await vi.waitFor(() => expect(editor.element().textContent).toContain("private.tex"));
+
+  await userEvent.click(editor);
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(sentMessages().length + postedRoomMessages().length).toBe(1));
+  expect({ sent: sentMessages().length, posted: postedRoomMessages().length }).toEqual({
+    sent: 1,
+    posted: 0,
+  });
+});
+
 it("keeps a running shared thread's click and Enter aligned on Steer vs room post", async () => {
   await using _app = await openThread("setup-room-steer", "codex", "gpt-5.4", [CODEX_PROVIDER], {
     running: true,

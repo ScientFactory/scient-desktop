@@ -35,6 +35,8 @@ const StashEntrySchema = Schema.Struct({
   unreadableImageNames: Schema.optionalKey(Schema.Array(Schema.String)),
   pendingImageCount: Schema.optionalKey(Schema.Number),
   records: Schema.optionalKey(ForwardCompatibleArray(ComposerContextRecord)),
+  /** Asked of the agent (Ask the agent), so restoring it never sends it to the room. */
+  agentOnly: Schema.optionalKey(Schema.Boolean),
 });
 export type PromptStashEntry = typeof StashEntrySchema.Type;
 

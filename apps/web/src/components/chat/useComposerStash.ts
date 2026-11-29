@@ -313,6 +313,10 @@ export function useComposerStash(input: {
       setComposerCursor(collapseExpandedComposerCursor(nextPrompt, nextPrompt.length));
       setComposerTrigger(null);
     }
+    // An agent-only entry stays the agent's, with anything already in the composer.
+    if (entry.agentOnly && nextPrompt.trim().length > 0) {
+      useComposerDraftStore.getState().setAgentOnly(composerDraftTarget, true);
+    }
 
     let unrestoredFileNames: string[] = [];
     const expiredFileNames: string[] = [];
@@ -648,6 +652,7 @@ export function useComposerStash(input: {
     const stashTarget = composerDraftTarget;
     const movedQueuedMessage = editingQueuedMessage ?? null;
     const entryId = randomUUID();
+    const stashedAgentOnly = getComposerDraft(composerDraftTarget)?.agentOnly === true;
     const stashAndEncode = async () => {
       // Ordering matters in both directions: writing before clearing means a
       // crash or closed tab mid-encode still leaves the prompt recoverable,
@@ -663,6 +668,7 @@ export function useComposerStash(input: {
         unreadableImageNames: [],
         pendingImageCount: images.length,
         ...(stashedRecords.length > 0 ? { records: stashedRecords } : {}),
+        ...(stashedAgentOnly ? { agentOnly: true } : {}),
       });
 
       // A full or rejected write kept nothing, so leave the composer untouched.

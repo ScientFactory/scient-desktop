@@ -1,3 +1,4 @@
+import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import {
   EnvironmentId,
@@ -1408,6 +1409,69 @@ describe("mounted composer send admission owner", () => {
     await fixture.send();
     expect(onSideChat).not.toHaveBeenCalled();
     expect(showModelSetup).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["people are in the room", true],
+    ["the owner sends straight to the agent", false],
+  ])("keeps a send held for model setup for the agent when %s", async (_case, peopleInRoom) => {
+    using _live = vi.spyOn(roomComposer, "roomPostAppliesNow").mockReturnValue(peopleInRoom);
+    const showModelSetup = vi.fn();
+    await using fixture = await setup();
+    const originalGetSendContext = fixture.input.composerRef.current!.getSendContext;
+    fixture.input.composerRef.current!.getSendContext = () => ({
+      ...originalGetSendContext(),
+      needsModelSetup: true,
+    });
+    fixture.input.composerRef.current!.showModelSetup = showModelSetup;
+    fixture.input.promptRef.current = "Plan the assay";
+    useComposerDraftStore.getState().setPrompt(fixture.input.composerDraftTarget, "Plan the assay");
+    // "Send and new thread" reaches the agent's send directly, past the room's routing.
+    await fixture.send(undefined, "auto", "background");
+    expect(showModelSetup).toHaveBeenCalledOnce();
+    expect(
+      useComposerDraftStore.getState().getComposerDraft(fixture.input.composerDraftTarget)
+        ?.agentOnly,
+    ).toBe(peopleInRoom);
+  });
+
+  it("restores a rejected annotation send as the agent's", async () => {
+    await using fixture = await setup();
+    fixture.command.mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Busy"))));
+    const annotation = {
+      id: "ann-rejected",
+      pageUrl: "http://localhost:3000",
+      pageTitle: "App",
+      comment: "Fix spacing",
+      elements: [],
+      regions: [],
+      strokes: [],
+      styleChanges: [],
+      screenshot: null,
+      createdAt: "2026-11-29T00:00:00.000Z",
+    };
+    await fixture.send(undefined, "auto", "foreground", { annotation, image: null });
+    expect(fixture.command).toHaveBeenCalledOnce();
+    const restored = useComposerDraftStore
+      .getState()
+      .getComposerDraft(fixture.input.composerDraftTarget);
+    expect(restored?.previewAnnotations.map((entry) => entry.id)).toEqual([annotation.id]);
+    expect(restored?.agentOnly).toBe(true);
+  });
+
+  it("restores a rejected `/side` fork of an agent-only request as the agent's", async () => {
+    await using fixture = await setup({ onSideChat: async () => false });
+    const prompt = "/side Resolve the conflicts in private.tex";
+    fixture.input.promptRef.current = prompt;
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(fixture.input.composerDraftTarget, prompt);
+    store.setAgentOnly(fixture.input.composerDraftTarget, true);
+    await fixture.send();
+    const restored = useComposerDraftStore
+      .getState()
+      .getComposerDraft(fixture.input.composerDraftTarget);
+    expect(restored?.prompt).toContain("private.tex");
+    expect(restored?.agentOnly).toBe(true);
   });
   // SCIENT-FORK:END
 });

@@ -33,7 +33,7 @@ import {
 import { getComposerPromptInjectionState, getComposerProviderState } from "./composerProviderState";
 import { flushComposerDraftPersistence } from "../../composerDraftStore";
 // SCIENT-FORK: thread rooms.
-import { useRoomComposerPost } from "../../scient/room/roomComposer";
+import { roomPostAppliesNow, useRoomComposerPost } from "../../scient/room/roomComposer";
 import {
   composerSendIsForPeople,
   isAlternateComposerSend,
@@ -765,6 +765,9 @@ export function useComposerSend(input: ComposerSendInput) {
         prompt,
         sendableTerminalContexts,
         replyTo,
+        agentOnly:
+          useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.agentOnly ===
+          true,
       });
       const capabilities = liveAttachmentCapabilities(environmentId, snapshot.files);
       if (capabilities.fileBlockReason !== null) {
@@ -1244,13 +1247,19 @@ export function useComposerSend(input: ComposerSendInput) {
         // SCIENT-FORK:START — shared agent-dispatch boundary: every send that reaches a model
         // offers setup and keeps its draft when the selected provider cannot answer yet.
         if (directPrompt === null && sendCtx.needsModelSetup) {
+          const store = useComposerDraftStore.getState();
           if (directAnnotation) {
-            const store = useComposerDraftStore.getState();
             store.addPreviewAnnotation(composerDraftTarget, directAnnotation.annotation);
             if (directAnnotation.image) {
               store.addImages(composerDraftTarget, [directAnnotation.image]);
             }
-            // Annotation context only goes to the agent, so the staged draft is for the agent.
+          }
+          // This send was for the agent: annotation context only goes to it, and with people
+          // in the room a plain send would have gone to them. The held draft stays the agent's.
+          if (
+            directAnnotation ||
+            roomPostAppliesNow(scopeThreadRef(environmentId, activeThread.id))
+          ) {
             store.setAgentOnly(composerDraftTarget, true);
           }
           composerRef.current?.showModelSetup?.();
@@ -1283,7 +1292,10 @@ export function useComposerSend(input: ComposerSendInput) {
           threadContexts: composerThreadContexts,
           environmentContexts: composerEnvironmentContexts,
           replyTo,
-          agentOnly: options?.targetAgent === true || draftSnapshotForSend?.agentOnly === true,
+          agentOnly:
+            Boolean(directAnnotation) ||
+            options?.targetAgent === true ||
+            draftSnapshotForSend?.agentOnly === true,
         });
         const {
           files: composerFilesSnapshot,
