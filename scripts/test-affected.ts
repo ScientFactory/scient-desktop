@@ -236,13 +236,11 @@ export function scopedGitInputs(root: string) {
     if (/[RC]/.test(entry.slice(0, 2)) && isScopedInput(status[++i]!)) dirty = true;
   }
   const hiddenChanges: string[] = [];
-  let flagged = false;
   for (const entry of git(root, ["ls-files", "-v", "--stage", "-z"]).split("\0")) {
     if (!/^[a-zS] /.test(entry)) continue;
     const tab = entry.indexOf("\t");
     const path = entry.slice(tab + 1);
     if (!isScopedInput(path)) continue;
-    flagged = true;
     const [, mode, blob] = entry.slice(0, tab).split(" ");
     const stat = NodeFS.lstatSync(NodePath.join(root, path), { throwIfNoEntry: false });
     if (
@@ -254,7 +252,7 @@ export function scopedGitInputs(root: string) {
     }
   }
   return {
-    head: dirty || flagged ? undefined : git(root, ["rev-parse", "HEAD"]).trim(),
+    head: dirty || hiddenChanges.length > 0 ? undefined : git(root, ["rev-parse", "HEAD"]).trim(),
     hiddenChanges,
   };
 }
@@ -431,7 +429,10 @@ function main(): void {
   const heavy = new Map(
     plan.packages
       .filter((pkg) => pkg.dir === "apps/web" || pkg.dir === "apps/server")
-      .map((pkg) => [pkg.dir, `${pkg.name} (${countTestFiles(root, pkg.dir)} test files)`]),
+      .map((pkg) => [
+        pkg.dir,
+        `${pkg.name} (~${countTestFiles(root, pkg.dir)} Git-listed test files)`,
+      ]),
   );
   console.log(
     `  Packages (${plan.packages.length}): ${plan.packages.map((pkg) => heavy.get(pkg.dir) ?? pkg.name).join(", ") || "none"}`,

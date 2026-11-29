@@ -239,7 +239,7 @@ describe("test:affected CLI", () => {
     repo.write("apps/server/changed.ts", "");
     const serverOnly = repo.run("HEAD");
     expect(serverOnly.status).toBe(1);
-    expect(serverOnly.output).toMatch(/Held back: t3 \(1 test files?\)/);
+    expect(serverOnly.output).toMatch(/Held back: t3 \(~1 Git-listed test files?\)/);
     expect(serverOnly.output).not.toContain("EXECUTED");
     NodeFS.unlinkSync(NodePath.join(repo.path, "apps/server/changed.ts"));
     repo.write("apps/web/new.test.ts", "");
@@ -250,7 +250,7 @@ describe("test:affected CLI", () => {
     expect(held.output.split("\n").filter((line) => line.startsWith("EXECUTED "))).toEqual([
       "EXECUTED --concurrency 1 --group-size 4 --package apps/desktop",
     ]);
-    expect(held.output).toMatch(/@t3tools\/web \(2 test files\)/);
+    expect(held.output).toMatch(/@t3tools\/web \(~2 Git-listed test files\)/);
     expect(held.output).toContain("vp run check:changed HEAD");
     expect(held.status).toBe(1);
     const dry = repo.run("HEAD", "--dry-run");
@@ -352,6 +352,15 @@ describe("test:affected CLI", () => {
       return result.output.split("CI gates: ")[1]!.split("\n")[0];
     };
     expect(gates()).not.toContain("mobile_native");
+    for (const [flag, unflag] of [
+      ["--assume-unchanged", "--no-assume-unchanged"],
+      ["--skip-worktree", "--no-skip-worktree"],
+    ] as const) {
+      repo.git("update-index", flag, "apps/web/package.json");
+      expect(scopedGitInputs(repo.path).head, flag).toBe(repo.git("rev-parse", "HEAD"));
+      expect(gates(), flag).not.toContain("mobile_native");
+      repo.git("update-index", unflag, "apps/web/package.json");
+    }
     repo.git("config", "status.showUntrackedFiles", "no");
     repo.write("new folder/sub/package.json", "{}");
     expect(gates()).toContain("mobile_native");
