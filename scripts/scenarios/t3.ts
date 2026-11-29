@@ -35,6 +35,7 @@ import { Socket } from "effect/socket";
 
 import { APP_DIR, T3_HOME } from "../e2e.config.ts";
 import { run, ScenarioError } from "./shell.ts";
+import { SCENARIO_MACHINE_ENV, SCENARIO_STATE_DIR } from "./start-app.ts";
 
 export interface T3State {
   /** Creates a git repository holding `files` and adds it as a project. Returns its path. */
@@ -110,7 +111,13 @@ export function makeState(home: string, env: NodeJS.ProcessEnv = {}) {
       ["apps/server/src/bin.ts", ...args, "--base-dir", home],
       {
         cwd: APP_DIR,
-        env: { PATH: hostEnvironment.PATH, HOME: hostEnvironment.HOME, ...env },
+        // Same state dir as the scenario server, so CLI writes land where the server reads.
+        env: {
+          PATH: hostEnvironment.PATH,
+          HOME: hostEnvironment.HOME,
+          ...SCENARIO_MACHINE_ENV,
+          ...env,
+        },
         allowExit,
       },
     );
@@ -122,7 +129,7 @@ export function makeState(home: string, env: NodeJS.ProcessEnv = {}) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     return yield* decodeRuntimeState(
-      yield* fs.readFileString(path.join(home, "userdata", "server-runtime.json")),
+      yield* fs.readFileString(path.join(home, SCENARIO_STATE_DIR, "server-runtime.json")),
     );
   }).pipe(
     Effect.retry({

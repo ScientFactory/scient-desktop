@@ -33,6 +33,7 @@ import { clearVisualDraft } from "./visualDrafts";
 import { latexBenchmarkDocument } from "./visualBenchmark/latexBenchmarkDocument";
 import "./scient-latex.css";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
+import { blocksNotLaidOutAsRendered } from "./latexVisualTestReadiness";
 
 const source = latexBenchmarkDocument({ pages: 8 });
 
@@ -422,9 +423,18 @@ it("typing, splitting and joining keep content above still without app scrolling
   // position; step past them to a long paragraph with a block visible above it.
   let found: ReturnType<typeof target> = null;
   for (const fraction of [0.4, 0.43, 0.46, 0.49, 0.52]) {
-    await scrollAndLayout(editor, () => {
+    await scrollDelivered(editor, () => {
       scroll.scrollTop = (scroll.scrollHeight - scroll.clientHeight) * fraction;
     });
+    await act(() => vi.runOnlyPendingTimersAsync());
+    await expect
+      .poll(
+        () => pagedLayoutSettled(editor.view) && blocksNotLaidOutAsRendered(editor).length === 0,
+        {
+          message: "visible blocks have settled rendered pagination",
+        },
+      )
+      .toBe(true);
     found = target(editor);
     if (found) break;
   }

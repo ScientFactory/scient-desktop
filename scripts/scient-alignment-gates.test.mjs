@@ -43,6 +43,15 @@ if (args[0] === "-r" && args[1] === "ls") {
   console.log(JSON.stringify([{ name: "root", path: process.cwd() }, ...packages]));
 }
 const filter = args[args.indexOf("--filter") + 1];
+if (args.includes("test") && filter === "!t3" && process.env.FAKE_PLAN_RECORD) {
+  const { spawnSync } = await import("node:child_process");
+  const result = spawnSync(process.execPath, [process.env.FAKE_VP_CLI, "run", "--dry-run", "--json", ...args.slice(3)], { encoding: "utf8" });
+  if (result.status !== 0) {
+    process.stderr.write(result.stderr);
+    process.exit(result.status ?? 1);
+  }
+  NodeFS.writeFileSync(process.env.FAKE_PLAN_RECORD, result.stdout);
+}
 if (args.includes("test") && filter === "!t3" && list("FAKE_FAILING_PACKAGES").length) {
   // vp's summary: the failing package ran to its failure and "a" was cancelled.
   if (!process.env.FAKE_NO_SUMMARY) {
@@ -94,9 +103,17 @@ function fixture() {
   git("init", "--quiet", "--initial-branch=main");
   git("config", "core.hooksPath", NodePath.join(cwd, "no-hooks"));
   NodeFS.writeFileSync(NodePath.join(cwd, "file.txt"), "content\n");
+  NodeFS.writeFileSync(
+    NodePath.join(cwd, "package.json"),
+    JSON.stringify({
+      name: "gates-fixture-root",
+      private: true,
+      scripts: { test: "vp run -r test" },
+    }),
+  );
   for (const [name, scripts] of [
-    ["a", { test: "x" }],
-    ["b", { test: "x" }],
+    ["a", { test: "node -e '0'" }],
+    ["b", { test: "node -e '0'" }],
     ["untested", {}],
   ]) {
     NodeFS.mkdirSync(NodePath.join(cwd, "packages", name), { recursive: true });
@@ -173,6 +190,44 @@ test("one failing gate does not stop the rest, and host variables never reach a 
   NodeAssert.match(result.stdout, /Failed: lint/u);
 });
 
+test("the real task plan selects each child suite once and keeps the server separate", () => {
+  const gates = fixture();
+  NodeFS.writeFileSync(
+    NodePath.join(gates.cwd, "pnpm-workspace.yaml"),
+    "packages:\n  - packages/*\n  - apps/*\n",
+  );
+  const server = NodePath.join(gates.cwd, "apps", "server");
+  NodeFS.mkdirSync(server, { recursive: true });
+  NodeFS.writeFileSync(
+    NodePath.join(server, "package.json"),
+    JSON.stringify({ name: "t3", scripts: { test: "node -e '0'" } }),
+  );
+  const planPath = NodePath.join(gates.bin, "plan.json");
+  const require = NodeModule.createRequire(import.meta.url);
+  const vp = NodePath.join(
+    NodePath.dirname(require.resolve("vite-plus/package.json")),
+    "bin",
+    "vp",
+  );
+  const result = run(gates, ["--only", "test", "--tests"], {
+    FAKE_PLAN_RECORD: planPath,
+    FAKE_VP_CLI: vp,
+  });
+  NodeAssert.equal(
+    result.status,
+    0,
+    result.stdout +
+      result.stderr +
+      (result.record?.gates[0].log ? NodeFS.readFileSync(result.record.gates[0].log, "utf8") : ""),
+  );
+  const { plan } = JSON.parse(NodeFS.readFileSync(planPath, "utf8"));
+  NodeAssert.deepEqual(Object.keys(plan).sort(), ["packages/a#test", "packages/b#test"]);
+  NodeAssert.match(
+    result.record.gates[0].command,
+    /--filter !gates-fixture-root --concurrency-limit 1 test;/u,
+  );
+});
+
 test.each([
   ["vp's summary", {}, ["!t3", "a", "t3"], ["a"], ["b"]],
   ["a crash in the summary", { FAKE_FAIL_CODE: "134" }, ["!t3", "a", "t3"], ["a"], ["b"]],
@@ -199,6 +254,8 @@ test.each([
     const calls = NodeFS.readFileSync(env.FAKE_CALLS, "utf8").trim().split("\n").map(JSON.parse);
     const filters = calls.filter((args) => args.includes("--filter")).map((args) => args[4]);
     NodeAssert.deepEqual(filters, expectedFilters);
+    const aggregateCall = calls.find((args) => args[4] === "!t3");
+    NodeAssert.deepEqual(aggregateCall.slice(7), ["--concurrency-limit", "1", "test"]);
     NodeAssert.ok(calls.at(-1).includes("--maxWorkers=3"));
     NodeAssert.match(result.stdout, /server \d+ s, 3 files at a time; failed packages: .+; rerun/u);
   },

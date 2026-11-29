@@ -4,6 +4,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { T3_HOME } from "../e2e.config.ts";
+import { SCENARIO_STATE_DIR } from "./start-app.ts";
 import { runPromise, test, WEB } from "./t3.ts";
 
 const PREFIX = "Codex CLI command failed: ";
@@ -24,8 +25,10 @@ test(
         const path = yield* Path.Path;
         return {
           fakeCodex: path.join(T3_HOME, "bin/fake-codex"),
-          settingsPath: path.join(T3_HOME, "userdata/settings.json"),
-          originalSettings: yield* fs.readFileString(path.join(T3_HOME, "userdata/settings.json")),
+          settingsPath: path.join(T3_HOME, SCENARIO_STATE_DIR, "settings.json"),
+          originalSettings: yield* fs.readFileString(
+            path.join(T3_HOME, SCENARIO_STATE_DIR, "settings.json"),
+          ),
         };
       }),
     );
