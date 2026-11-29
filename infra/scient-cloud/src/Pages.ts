@@ -6,7 +6,7 @@ import * as Schema from "effect/Schema";
 
 import { CloudConfig, PageAssets, Shares, type CloudSettings } from "./Services.ts";
 
-export const SHARE_APP_PREFIX = "/s/_app/";
+const SHARE_APP_PREFIX = "/s/_app/";
 const isShareId = Schema.is(ShareId);
 
 const escapeHtml = (value: string) =>

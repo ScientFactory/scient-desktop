@@ -8,6 +8,7 @@
     "apps/server/src/scient/papers"
   ],
   "ownedFiles": [
+    "apps/server/src/testUtils/pureUnitFiles.json",
     "apps/web/src/testUtils/shardWeights.json",
     "evals/mcp-tool-use/cases/accounts.ndjson",
     "packages/contracts/src/scient/accounts.ts",

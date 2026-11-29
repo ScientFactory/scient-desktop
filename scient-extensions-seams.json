@@ -10,6 +10,7 @@
     "apps/server/src/orchestration-v2/Adapters/PluginKeyOverrides.scient.test.ts",
     "apps/server/src/provider/Drivers/PluginKeyProviderConfig.ts",
     "apps/server/src/provider/Drivers/PluginKeyProviderConfig.test.ts",
+    "apps/server/src/testUtils/pureUnitFiles.json",
     "apps/web/src/testUtils/shardWeights.json",
     "packages/contracts/src/scient/extensions.ts",
     "packages/contracts/src/scient/extensionRpcs.ts",

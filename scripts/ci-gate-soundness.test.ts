@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- statically verifies CI gate coverage against checked-in workflows and scripts.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
@@ -17,7 +18,10 @@ const {
 } = require("../.github/scripts/windows-packaging-ci-gate.mjs") as {
   windowsPackagingTier: (paths: ReadonlyArray<string>) => "pr" | "full";
   needsWindowsPackaging: (paths: ReadonlyArray<string>) => boolean;
-  needsRemoteServerPackaging: (paths: ReadonlyArray<string>) => boolean;
+  needsRemoteServerPackaging: (
+    paths: ReadonlyArray<string>,
+    context?: { base: string; head: string; cwd: string },
+  ) => boolean;
   needsLinuxPackaging: (paths: ReadonlyArray<string>) => boolean;
 };
 const { needsWindowsOverleaf } = require("../.github/scripts/overleaf-windows-ci-gate.mjs") as {
@@ -65,7 +69,10 @@ function collectTransitiveLocalImports(entryPaths: ReadonlyArray<string>): strin
         const target = NodePath.posix.normalize(
           NodePath.posix.join(NodePath.posix.dirname(rel), match[1]!),
         );
-        if (!visited.has(target)) queue.push(target);
+        const resolved = [target, `${target}.ts`, `${target}.tsx`, `${target}/index.ts`].find(
+          (path) => NodeFS.statSync(NodePath.join(root, path), { throwIfNoEntry: false })?.isFile(),
+        );
+        if (resolved && !visited.has(resolved)) queue.push(resolved);
       }
     }
   }
@@ -188,6 +195,87 @@ describe("CI gate static soundness", () => {
     for (const file of collectTransitiveLocalImports([...hooks.shared, ...hooks.linux])) {
       expect(needsLinuxPackaging([file]), `linux hook -> ${file}`).toBe(true);
     }
+  });
+
+  it("qualifies every workspace in the tarball build and the inputs copied or loaded outside those workspaces", () => {
+    const ref = NodeChildProcess.execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: root,
+      encoding: "utf8",
+    }).trim();
+    const check = (file: string) =>
+      needsRemoteServerPackaging([file], { base: ref, head: ref, cwd: root });
+    const { readWorkspace } = require("../.github/scripts/ci-changes.cjs") as {
+      readWorkspace: () => Array<{ name: string; dir: string; deps: string[] }>;
+    };
+    const packages = new Map(readWorkspace().map((pkg) => [pkg.name, pkg]));
+    const packageSources = NodeChildProcess.execFileSync(
+      "git",
+      ["ls-files", "packages/*/src/*.ts"],
+      { cwd: root, encoding: "utf8" },
+    )
+      .split("\n")
+      .filter(
+        (path) => !/(?:\.(?:test|spec|testkit)\.|\/(?:tests?|fixtures|testkit)\/)/.test(path),
+      );
+    const members = new Set(["t3", "@t3tools/web", "@t3tools/scripts"]);
+    for (const name of members) {
+      const pkg = packages.get(name)!;
+      const source = packageSources.find((path) => path.startsWith(`${pkg.dir}/src/`));
+      if (pkg.dir.startsWith("packages/")) expect(source, name).toBeDefined();
+      expect(check(source ?? `${pkg.dir}/package.json`), name).toBe(true);
+      for (const dep of pkg.deps) members.add(dep);
+    }
+    expect(members.has("@t3tools/client-runtime")).toBe(true);
+    expect(members.has("@scientfactory/pdf-validation")).toBe(true);
+    for (const file of collectTransitiveLocalImports([
+      "apps/web/vite.config.ts",
+      "apps/server/vite.config.ts",
+      "apps/server/scripts/cli.ts",
+      "scripts/package-scient-server.ts",
+      "scripts/qualify-scient-server.mjs",
+    ])) {
+      // With equal revisions there is no root manifest change to classify.
+      if (file !== "package.json") expect(check(file), file).toBe(true);
+    }
+    type Notice = {
+      bundles?: string[];
+      includeInBundles?: string[];
+      noticeFile?: string;
+      noticeFiles?: string[];
+    };
+    const licenses = JSON.parse(readRepoFile("third-party-licenses.config.json")) as {
+      packageOverrides: Notice[];
+      customNotices: Notice[];
+    };
+    const notices = [
+      ...licenses.packageOverrides,
+      ...licenses.customNotices.filter(
+        (notice) =>
+          (notice.includeInBundles ?? notice.bundles)?.some((bundle) =>
+            ["web", "server", "desktop"].includes(bundle),
+          ) ?? true,
+      ),
+    ];
+    for (const notice of notices) {
+      for (const path of notice.noticeFiles ?? (notice.noticeFile ? [notice.noticeFile] : []))
+        expect(check(path), path).toBe(true);
+    }
+    for (const file of [
+      "apps/server/src/scient/compute/bridge/scient_compute_bridge.py",
+      "apps/server/src/scient/compute/managed-python/uv.lock",
+      "apps/web/public/manifest.webmanifest",
+      "apps/web/src/assets/compute/r.svg",
+      "assets/prod/t3-black-web-apple-touch-180.png",
+      "third-party-licenses/spdx/v3.28.0/MIT.json",
+    ])
+      expect(check(file), file).toBe(true);
+    for (const file of [
+      "apps/mobile/src/App.tsx",
+      "apps/web/test/browserSetup.ts",
+      "infra/relay/src/account/AppleSignInRevocation.ts",
+      "scripts/lib/scient-synctex-build.ts",
+    ])
+      expect(check(file), file).toBe(false);
   });
 
   it("triggers every install-dependent CI gate on .pnpmfile.cjs", () => {

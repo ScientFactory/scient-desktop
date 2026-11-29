@@ -673,32 +673,6 @@ export async function bindScientProjectCitationKeys(input: {
   });
 }
 
-export async function unpinScientLibrarySource(input: {
-  readonly projectRoot: string;
-  readonly citationKey: string;
-  readonly actor: ScientSourceActor;
-}): Promise<
-  | { readonly outcome: "unpinned"; readonly pin: ScientProjectPin }
-  | { readonly outcome: "not-pinned" }
-> {
-  const root = await projectRootFor(input.projectRoot);
-  return withPinsLock(root, async () => {
-    const document = await readPinsDocument(root);
-    const found = findPin(document.pins, input.citationKey);
-    if (!found) return { outcome: "not-pinned" };
-    if (found.pin.note !== undefined) {
-      const { next: _keep, ...kept } = noteChange(found.pin, undefined, input.actor, undefined);
-      await recordScientProjectNoteChange(root, kept);
-    }
-    await writePinsDocument(
-      root,
-      document,
-      document.pins.filter((stored) => stored !== found),
-    );
-    return { outcome: "unpinned", pin: found.pin };
-  });
-}
-
 /**
  * Takes the paper `citationKey` names out of the project under every key it has here (a merge can
  * leave it two); `alsoUnpinned` names the others. They are found under the same lock that removes
@@ -839,8 +813,7 @@ export type ScientPinChange =
   | { readonly action: "unpin"; readonly citationKey: string };
 
 /**
- * Pins and unpins in order, each with the outcome `pinScientLibrarySource` or
- * `unpinScientLibrarySource` gives it alone, reading and writing `pins.json` once. A note sent
+ * Pins and unpins in order, reading and writing `pins.json` once. A note sent
  * for a source already pinned replaces its note when `noteBase` is the note it has, and is `stale`
  * otherwise. A change that cannot be made is `refused`.
  */

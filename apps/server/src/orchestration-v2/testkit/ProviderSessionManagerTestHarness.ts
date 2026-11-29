@@ -41,7 +41,7 @@ import type * as McpProviderSession from "@t3tools/provider-core/server/mcpSessi
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as McpSessionRegistry from "../../mcp/McpSessionRegistry.ts";
 import * as LegacyV1ThreadImporter from "../legacy/LegacyV1ThreadImporter.ts";
-import { layerMemory as SqlitePersistenceMemory } from "../../persistence/Sqlite.ts";
+import { freshMigratedDatabaseLayer } from "../../testUtils/migratedSqliteTemplate.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { CodexProviderCapabilitiesV2 } from "../Adapters/CodexAdapterV2.ts";
 import * as EventSink from "../EventSink.ts";
@@ -64,7 +64,7 @@ import * as ProviderSessionManager from "../ProviderSessionManager.ts";
 import { layerProviderRuntimeTestServices } from "./ProviderRuntimeTestServices.ts";
 import type { WorkspaceBindingResolver } from "../../scient/projectScope/WorkspaceBindingResolver.ts";
 
-const TestDatabaseLayer = SqlitePersistenceMemory;
+const TestDatabaseLayer = freshMigratedDatabaseLayer("scient-provider-session-db-");
 
 const TestStoresLayer = Layer.merge(EventStore.layer, ProjectionStore.layer).pipe(
   Layer.provide(TestDatabaseLayer),

@@ -98,6 +98,7 @@ NodeTest.test(
       "scripts/lib/cli-external-packages.ts",
       "scripts/lib/resolve-catalog.ts",
       "patches/native.patch",
+      "apps/mobile/package.json",
       "pnpm-lock.yaml",
       ".github/workflows/remote-server-packaging.yml",
       ".github/workflows/ci.yml",
@@ -119,6 +120,61 @@ NodeTest.test(
       "docs/operations/scient-release.md",
     ])
       NodeAssert.equal(needsRemoteServerPackaging([path]), false, path);
+  },
+);
+
+NodeTest.test(
+  "remote packaging follows workspace links in each Git tree and fails closed on unreadable inputs",
+  () => {
+    const cwd = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "remote-server-closure-"));
+    const git = (...args) =>
+      NodeChildProcess.execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+    const manifest = (dir, data) => {
+      NodeFS.mkdirSync(NodePath.join(cwd, dir), { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(cwd, dir, "package.json"), JSON.stringify(data));
+    };
+    const snapshot = (message) => {
+      git("add", ".");
+      git("-c", "core.hooksPath=/dev/null", "commit", "-qm", message);
+      return git("rev-parse", "HEAD");
+    };
+    try {
+      git("init", "-q");
+      git("config", "user.name", "Qualification fixture");
+      git("config", "user.email", "fixture@example.invalid");
+      NodeFS.writeFileSync(
+        NodePath.join(cwd, "pnpm-workspace.yaml"),
+        "packages:\n  - apps/*\n  - packages/*\n  - scripts\n",
+      );
+      manifest("apps/server", { name: "t3", dependencies: { bridge: "workspace:*" } });
+      manifest("apps/web", { name: "@t3tools/web" });
+      manifest("scripts", { name: "@t3tools/scripts" });
+      manifest("packages/bridge", {
+        name: "bridge",
+        optionalDependencies: { worker: "workspace:*" },
+      });
+      manifest("packages/old-worker", { name: "worker" });
+      manifest("packages/unused", { name: "unused" });
+      const base = snapshot("optional worker");
+      git("mv", "packages/old-worker", "packages/new-worker");
+      const head = snapshot("renamed worker");
+      const gate = (file, context = { base, head, cwd }) =>
+        needsRemoteServerPackaging([file], context);
+      // Prove each side's contribution independently of the manifest paths in the full diff.
+      NodeAssert.equal(gate("packages/old-worker/src/worker.ts"), true);
+      NodeAssert.equal(gate("packages/new-worker/src/worker.ts"), true);
+      NodeAssert.equal(gate("apps/mobile/package.json"), true);
+      NodeAssert.equal(gate("packages/unused/src/worker.ts"), false);
+      NodeAssert.equal(
+        gate("packages/unused/src/worker.ts", { base: "0".repeat(40), head, cwd }),
+        true,
+      );
+      manifest("packages/bridge", { name: "bridge", dependencies: { missing: "workspace:*" } });
+      const broken = snapshot("unresolved workspace edge");
+      NodeAssert.equal(gate("packages/unused/src/worker.ts", { base, head: broken, cwd }), true);
+    } finally {
+      NodeFS.rmSync(cwd, { recursive: true, force: true });
+    }
   },
 );
 

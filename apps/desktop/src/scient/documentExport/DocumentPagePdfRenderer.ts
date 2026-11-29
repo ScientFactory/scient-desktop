@@ -67,7 +67,7 @@ export interface DocumentPageSource {
   readonly files: DocumentPageFiles;
 }
 
-export const documentPageOrigin = (scheme: string) => `${scheme}://${DOCUMENT_PAGE_HOST}`;
+const documentPageOrigin = (scheme: string) => `${scheme}://${DOCUMENT_PAGE_HOST}`;
 
 export function documentPageUrl(scheme: string, inputUrl: string): string {
   const url = new URL(SCIENT_DOCUMENT_PAGE_PATH, documentPageOrigin(scheme));

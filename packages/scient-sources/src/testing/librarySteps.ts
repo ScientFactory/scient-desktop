@@ -24,8 +24,8 @@ import {
   refreshScientProjectPinSnapshots,
   resolveScientProjectPins,
   setScientProjectPinNote,
-  unpinScientLibrarySource,
 } from "../projectPins.ts";
+import { unpinByCitationKey } from "./unpinByCitationKey.ts";
 import {
   deleteScientSourcesPermanently,
   importScientSource,
@@ -235,7 +235,7 @@ export async function runStep(scenario: Scenario, model: Model, step: Step): Pro
       const project = scenario.projects[step.project]!;
       const pin = await pinFor(project, idOf(step.work));
       if (!pin) return {};
-      await unpinScientLibrarySource({
+      await unpinByCitationKey({
         projectRoot: project,
         citationKey: pin.citationKey,
         actor: "user",
