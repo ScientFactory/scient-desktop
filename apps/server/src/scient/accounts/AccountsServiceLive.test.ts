@@ -4863,7 +4863,8 @@ describe("AccountsService and Main", () => {
 
   it.effect("keeps the Undo of a new password that also names a login without a username", () =>
     Effect.gen(function* () {
-      const { service } = yield* makeHarness();
+      const storage = memoryStore();
+      const { service } = yield* makeHarness({ storage });
       const unnamed = (site: string, before: string) =>
         service.save({
           name: "Unnamed login",
@@ -4888,15 +4889,25 @@ describe("AccountsService and Main", () => {
             (yield* service.snapshot).accounts.find((row) => row.accountId === accountId)?.details,
           ).toMatchObject({ username: "person@example.edu" });
         });
+      // The new password's write fails once: nothing of the save lands, its username included.
+      const failsOnce = <A>(accountId: AccountId, attempt: Effect.Effect<A, AccountsError>) =>
+        Effect.gen(function* () {
+          storage.failWritesTo("accounts-state", "accounts-value-");
+          expect((yield* Effect.flip(attempt)).reason).toBe("unavailable");
+          storage.failWritesTo(undefined);
+          expect(
+            (yield* service.snapshot).accounts.find((row) => row.accountId === accountId)?.details,
+          ).not.toHaveProperty("username");
+        });
       // Kept from the person's sign-in with a corrected password.
       const kept = syntheticValue();
       const typedAt = (yield* unnamed("idp.example.edu", kept)).accountId;
-      expect(
-        yield* service.keepTyped(typedAt, {
-          username: "person@example.edu",
-          password: Redacted.make(syntheticValue()),
-        }),
-      ).toBe("kept");
+      const keep = service.keepTyped(typedAt, {
+        username: "person@example.edu",
+        password: Redacted.make(syntheticValue()),
+      });
+      yield* failsOnce(typedAt, keep);
+      expect(yield* keep).toBe("kept");
       yield* undoes(typedAt, kept);
       // Sent by the person's own sign-in form and taken by the site.
       const origin = "https://sso.example.edu";
@@ -4913,9 +4924,13 @@ describe("AccountsService and Main", () => {
           details: { kind: "website", sites: [origin], username: "person@example.edu" },
         },
       });
-      expect(
-        yield* service.pending({ type: "settle", pendingId: pendingId!, outcome: "accepted" }),
-      ).toEqual({ accountId: sentAt });
+      const settle = service.pending({
+        type: "settle",
+        pendingId: pendingId!,
+        outcome: "accepted",
+      });
+      yield* failsOnce(sentAt, settle);
+      expect(yield* settle).toEqual({ accountId: sentAt });
       yield* undoes(sentAt, sent);
     }),
   );

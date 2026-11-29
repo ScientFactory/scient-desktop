@@ -114,7 +114,7 @@ it("says why an agent asked, and what is typed in a tab streamed from the server
     startedAt: "2026-10-27T00:00:00Z",
     expiresAt: "2026-10-27T00:15:00Z",
   };
-  await using _screen = await render(
+  await using screen = await render(
     <AccountHandoffs
       environmentId={EnvironmentId.make("synthetic")}
       handoffs={[handoff]}
@@ -123,6 +123,17 @@ it("says why an agent asked, and what is typed in a tab streamed from the server
   );
   await expect.element(page.getByText("What you type here isn't kept.")).toBeVisible();
   await expect.element(page.getByText("To read the project's issues.")).toBeVisible();
+  // The notice stays on the card when the page moves to the browser panel.
+  await screen.rerender(
+    <AccountHandoffs
+      environmentId={EnvironmentId.make("synthetic")}
+      handoffs={[handoff]}
+      canWrite
+      panelTabId="synthetic-tab"
+    />,
+  );
+  await expect.element(page.getByText("The page is open in the browser panel.")).toBeVisible();
+  await expect.element(page.getByText("What you type here isn't kept.")).toBeVisible();
 });
 
 it("leaves the page in the browser panel while the panel shows the sign-in's tab", async () => {

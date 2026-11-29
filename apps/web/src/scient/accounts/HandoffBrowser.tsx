@@ -37,13 +37,6 @@ export function HandoffBrowser({
   const [frame, setFrame] = useState<HTMLDivElement | null>(null);
   const inView = useFullyInView(frame);
   if (!snapshot) return fallback;
-  if (shownInPanel) {
-    return (
-      <p className="border-t px-3 py-1.5 text-xs text-muted-foreground">
-        <T>The page is open in the browser panel.</T>
-      </p>
-    );
-  }
   const runtimeTabId = previewRuntimeTabId(threadRef, previewState.serverEpoch, tabId);
   const streamed = snapshot.runtime === "server" && !nativeServerTab;
   return (
@@ -54,35 +47,41 @@ export function HandoffBrowser({
           <T>What you type here isn't kept.</T>
         </p>
       ) : null}
-      <div ref={setFrame} className={`relative ${className}`}>
-        {streamed ? (
-          <ServerBrowserSurface
-            environmentId={environmentId}
-            threadId={threadId}
-            tabId={tabId}
-            documentRuntimeTabId={runtimeTabId}
-            visible
-            followSize={false}
-            controlPosition="bottom"
-            className="size-full"
-          />
-        ) : (
-          <>
-            <BrowserSurfaceSlot
-              tabId={runtimeTabId}
-              visible={inView && Boolean(desktopOverlay?.hasWebContents)}
-              fitSourceContent
+      {shownInPanel ? (
+        <p className="border-t px-3 py-1.5 text-xs text-muted-foreground">
+          <T>The page is open in the browser panel.</T>
+        </p>
+      ) : (
+        <div ref={setFrame} className={`relative ${className}`}>
+          {streamed ? (
+            <ServerBrowserSurface
+              environmentId={environmentId}
+              threadId={threadId}
+              tabId={tabId}
+              documentRuntimeTabId={runtimeTabId}
+              visible
+              followSize={false}
+              controlPosition="bottom"
               className="size-full"
             />
-            {/* The page is a native layer over the app, so it can't be half-hidden by scrolling. */}
-            {inView ? null : (
-              <div className="absolute inset-0 flex items-start justify-center bg-muted/40 pt-8 text-xs text-muted-foreground">
-                <T>Scroll to bring the page into view</T>
-              </div>
-            )}
-          </>
-        )}
-      </div>
+          ) : (
+            <>
+              <BrowserSurfaceSlot
+                tabId={runtimeTabId}
+                visible={inView && Boolean(desktopOverlay?.hasWebContents)}
+                fitSourceContent
+                className="size-full"
+              />
+              {/* The page is a native layer over the app, so it can't be half-hidden by scrolling. */}
+              {inView ? null : (
+                <div className="absolute inset-0 flex items-start justify-center bg-muted/40 pt-8 text-xs text-muted-foreground">
+                  <T>Scroll to bring the page into view</T>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
     </>
   );
 }

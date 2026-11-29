@@ -409,24 +409,26 @@ export const signInDetectionScript = String.raw`(() => {
     : undefined;
   // A CAPTCHA is what it renders, not its container: a visible frame of size that serves one
   // (often from another origin, so only the frame itself can be seen), or a box with content.
-  // An invisible one shows nothing to solve: not the controls and notice named after it, nor its badge.
+  // An invisible one shows nothing to solve: not its badge, nor the controls and notice named after it.
   const sized = (element) => {
     if (!visible(element)) return false;
     const box = element.getBoundingClientRect();
     return box.width >= 20 && box.height >= 20;
   };
   const invisibleCaptcha = (element) => element.closest(".grecaptcha-badge") !== null ||
-    (element.tagName === "IFRAME" && /[?&]size=invisible\b/i.test(element.getAttribute("src") ?? ""));
-  const captchaBoxes = Array.from(document.querySelectorAll('[class*=captcha i], [id*=captcha i]')).filter(box =>
-    !box.matches('a, button, input, [role=button], [role=link]') && !invisibleCaptcha(box) &&
-    !/\bprotected by (re|h)?captcha\b/i.test(box.innerText ?? ""));
+    (element.tagName === "IFRAME" && /^https:\/\/(www\.)?(google\.com|recaptcha\.net)\/recaptcha\/(api2|enterprise)\/anchor\?(.*&)?size=invisible(&|$)/i.test(element.getAttribute("src") ?? ""));
+  const shows = (root, selector, except) => Array.from(root.querySelectorAll(selector)).some(element =>
+    !except?.contains(element) && sized(element) && !invisibleCaptcha(element));
+  const captchaBoxes = Array.from(document.querySelectorAll('[class*=captcha i], [id*=captcha i]')).filter(box => !invisibleCaptcha(box));
   const frames = Array.from(document.querySelectorAll("iframe")).filter(sized);
   const captchaFrame = frames.some(frame => !invisibleCaptcha(frame) && (
     /captcha|turnstile|challenge/i.test([frame.getAttribute("src"), frame.title, frame.name].join(" ")) ||
     captchaBoxes.some(box => box.contains(frame))));
-  const captchaContent = captchaBoxes.some(box => visible(box) && (
-    (box.innerText ?? "").trim() !== "" ||
-    Array.from(box.querySelectorAll("iframe, img, canvas, svg, input, button")).some(element => sized(element) && !invisibleCaptcha(element))));
+  const captchaContent = captchaBoxes.some(box => visible(box) && (box.matches("a, button, input, [role=button], [role=link]")
+    // A control (refresh, answer, submit) counts only beside the challenge it serves.
+    ? box.parentElement !== null && shows(box.parentElement, "iframe, img, canvas", box)
+    : shows(box, "iframe, img, canvas, svg, input, button") ||
+      (box.innerText ?? "").replace(/[^.]*\bprotected by (re|h)?captcha\b[^.]*\.?/gi, "").trim() !== ""));
   const captcha = captchaFrame || captchaContent;
   // A page that never painted shows no text, no control and no frame, whatever boxes it holds.
   const blank = !captcha && frames.length === 0 && !(document.body?.innerText ?? "").trim() && !Array.from(document.querySelectorAll("input, button, select, textarea, img, svg, canvas, video")).some(visible);

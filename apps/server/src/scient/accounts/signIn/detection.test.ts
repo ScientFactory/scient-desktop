@@ -138,6 +138,18 @@ it("asks no one to solve an invisible reCAPTCHA, only one the page shows", async
       '<div class="g-recaptcha"><iframe title="reCAPTCHA" width="304" height="78" src="https://www.google.com/recaptcha/api2/anchor?ar=1&k=key&size=normal"></iframe></div>';
     await page.goto("https://idp.example.ac.il/login");
     expect(await page.evaluate(signInStopScript)).toEqual({ limited: false, captcha: true });
+    // A site's own image check counts even beside the notice, or marked only by its refresh button.
+    const image =
+      '<img alt="" width="150" height="50" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">';
+    answer.body =
+      form +
+      `<div class="captcha">${image}<input type="text" name="answer"><p>This site is protected by reCAPTCHA and the Google Privacy Policy apply.</p></div>`;
+    await page.goto("https://idp.example.ac.il/login");
+    expect(decodeDetection(await page.evaluate(signInDetectionScript)).challenge).toBe("captcha");
+    answer.body =
+      form + `<div>${image}<button type="button" class="captcha-reload">New image</button></div>`;
+    await page.goto("https://idp.example.ac.il/login");
+    expect(await page.evaluate(signInStopScript)).toEqual({ limited: false, captcha: true });
   } finally {
     await browser.close();
   }
