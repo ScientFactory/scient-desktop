@@ -182,6 +182,8 @@ export interface CreateWorktreeOptions {
   /** Null or omitted defers to the checkout's t3.json. */
   readonly submodules?: WorktreeSubmodules | null;
   readonly worktreesDirectory?: string;
+  /** Omit the background refresh when a caller may immediately write the worktree index. */
+  readonly skipBackgroundIndexRefresh?: boolean;
   /** Clone the checkout from the macOS worktree checkout cache. */
   readonly fastCheckout?: boolean;
 }
