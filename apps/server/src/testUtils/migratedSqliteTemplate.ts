@@ -1,0 +1,42 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeFSP from "node:fs/promises";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import { afterAll } from "vite-plus/test";
+import * as ServerConfig from "../config.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+
+let migratedTemplate: Promise<string> | undefined;
+// Recorded as soon as it exists, so a failed migration still removes it.
+let migratedTemplateBase: string | undefined;
+/**
+ * Fixtures copy this database only after the production migration layer has closed its connections.
+ */
+export const migratedDatabase = (config: ServerConfig.ServerConfig["Service"]) =>
+  Effect.promise(() => {
+    migratedTemplate ??= Effect.runPromise(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const base = yield* fs.makeTempDirectory({ prefix: "t3-router-database-" });
+        migratedTemplateBase = base;
+        const paths = yield* ServerConfig.deriveServerPaths(base, config.devUrl);
+        yield* fs.makeDirectory(paths.stateDir, { recursive: true });
+        yield* Effect.scoped(
+          Layer.build(SqlitePersistence.layerConfig).pipe(
+            Effect.provide(ServerConfig.layer({ ...config, baseDir: base, ...paths })),
+          ),
+        );
+        return paths.dbPath;
+      }).pipe(Effect.provide(NodeServices.layer)),
+    );
+    return migratedTemplate;
+  });
+
+afterAll(async () => {
+  migratedTemplate = undefined;
+  if (migratedTemplateBase)
+    await NodeFSP.rm(migratedTemplateBase, { recursive: true, force: true });
+  migratedTemplateBase = undefined;
+});

@@ -294,6 +294,20 @@ function runCommand(command: string, args: ReadonlyArray<string>, cwd: string): 
   return result.status ?? 1;
 }
 
+export function cachedTestArgs(dirs: ReadonlyArray<string>, workers: number, groupSize = "4") {
+  const size = Number(groupSize);
+  if (!Number.isSafeInteger(size) || size < 1)
+    throw new Error("--group-size must be a positive integer");
+  return [
+    "scripts/test-cached.ts",
+    "--concurrency",
+    String(workers),
+    "--group-size",
+    String(size),
+    ...dirs,
+  ];
+}
+
 function main(): void {
   const root = NodePath.resolve(import.meta.dirname, "..");
   const { values, positionals } = NodeUtil.parseArgs({
@@ -304,13 +318,14 @@ function main(): void {
       cached: { type: "boolean", default: false },
       all: { type: "boolean", default: false },
       "server-workers": { type: "string" },
+      "group-size": { type: "string" },
       help: { type: "boolean", short: "h", default: false },
     },
   });
 
   if (values.help) {
     console.log(
-      "Usage: vp run test:affected [ref] [--dry-run] [--cached] [--server-workers <n>] [--all]",
+      "Usage: vp run test:affected [ref] [--dry-run] [--cached [--group-size <n>]] [--server-workers <n>] [--all]",
     );
     return;
   }
@@ -357,7 +372,18 @@ function main(): void {
   const activeGates = formatCiGates(plan.ciGates);
   console.log(`  CI gates: ${activeGates.join(", ") || "none (core lanes only)"}`);
 
-  if (values["dry-run"]) return;
+  const cachedArgs = values.cached
+    ? cachedTestArgs(
+        plan.packages.map((pkg) => pkg.dir),
+        serverWorkers,
+        values["group-size"],
+      )
+    : undefined;
+  if (values["dry-run"]) {
+    if (cachedArgs && plan.packages.length > 0)
+      console.log(`  Cached command: node ${cachedArgs.join(" ")}`);
+    return;
+  }
 
   if (plan.packages.length === 0 && plan.nodeTests.length === 0) {
     console.log("No affected tests to run.");
@@ -373,14 +399,9 @@ function main(): void {
   }
 
   if (plan.packages.length > 0) {
-    if (values.cached) {
-      const dirs = plan.packages.map((pkg) => pkg.dir);
-      console.log(`\n> node scripts/test-cached.ts (${dirs.join(", ")})`);
-      const status = runCommand(
-        process.execPath,
-        ["scripts/test-cached.ts", "--concurrency", String(serverWorkers), ...dirs],
-        root,
-      );
+    if (cachedArgs) {
+      console.log(`\n> node ${cachedArgs.join(" ")}`);
+      const status = runCommand(process.execPath, cachedArgs, root);
       if (status !== 0) exitCode ||= status;
     } else {
       const nonServer = plan.packages.filter((pkg) => pkg.name !== "t3");

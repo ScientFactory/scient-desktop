@@ -12,6 +12,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import { afterAll } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -33,6 +34,20 @@ const VOLUME = "0A1B2C3D-0000-4000-8000-000000000001";
 export const PROJECT = "0123456789abcdef01234567";
 export const OTHER_PROJECT = "fedcba9876543210fedcba98";
 export const TOKEN = "test-token";
+
+let seedRoot: string | undefined;
+let seedReady: Promise<string> | undefined;
+function defaultGitSeed(initialize: (root: string) => Promise<void>): Promise<string> {
+  return (seedReady ??= (async () => {
+    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-sync-seed-"));
+    seedRoot = root;
+    await initialize(root);
+    return root;
+  })());
+}
+afterAll(async () => {
+  if (seedRoot) await NodeFSP.rm(seedRoot, { recursive: true, force: true });
+});
 
 export const write = (folder: string, files: Record<string, string>) =>
   Effect.promise(async () => {
@@ -114,11 +129,10 @@ export const overleafSyncWorld = (input?: {
     const token = new TextEncoder().encode(TOKEN);
     const overleafFor = (projectId: string) => NodePath.join(root, `overleaf-${projectId}.git`);
     const collaboratorFor = (projectId: string) => NodePath.join(root, `collab-${projectId}.git`);
-    const collaborate = Effect.fnUntraced(function* (
-      projectId: string,
+    const pushContents = Effect.fnUntraced(function* (
+      collaborator: string,
       contents: Record<string, string>,
     ) {
-      const collaborator = collaboratorFor(projectId);
       const current = yield* repos
         .fetch({ repo: collaborator, branch: "master", token })
         .pipe(Effect.option);
@@ -140,6 +154,8 @@ export const overleafSyncWorld = (input?: {
       const pushed = yield* repos.push({ repo: collaborator, commit, branch: "master", token });
       if (pushed._tag !== "accepted") return yield* Effect.die(pushed);
     });
+    const collaborate = (projectId: string, contents: Record<string, string>) =>
+      pushContents(collaboratorFor(projectId), contents);
     const overleafNow = Effect.fnUntraced(function* (projectId: string) {
       const collaborator = collaboratorFor(projectId);
       const now = yield* repos.fetch({ repo: collaborator, branch: "master", token });
@@ -150,15 +166,41 @@ export const overleafSyncWorld = (input?: {
         );
       return contents;
     });
-    for (const [projectId, contents] of Object.entries(
-      input?.overleaf ?? { [PROJECT]: { "main.tex": "from Overleaf" } },
-    )) {
+    const seedProject = Effect.fnUntraced(function* (
+      remote: string,
+      collaborator: string,
+      contents: Record<string, string>,
+    ) {
       yield* git.execute({
-        cwd: root,
-        args: ["init", "-q", "--bare", "-b", "master", overleafFor(projectId)],
+        cwd: NodePath.dirname(remote),
+        args: ["init", "-q", "--bare", "-b", "master", remote],
       });
-      yield* repos.initialize({ repo: collaboratorFor(projectId), gitUrl: overleafFor(projectId) });
-      yield* collaborate(projectId, contents);
+      yield* repos.initialize({ repo: collaborator, gitUrl: remote });
+      yield* pushContents(collaborator, contents);
+    });
+    if (input?.overleaf === undefined) {
+      const runSeed = Effect.runPromiseWith(yield* Effect.context<never>());
+      const seed = yield* Effect.promise(() =>
+        defaultGitSeed((dir) =>
+          runSeed(
+            seedProject(NodePath.join(dir, "remote.git"), NodePath.join(dir, "collaborator.git"), {
+              "main.tex": "from Overleaf",
+            }),
+          ),
+        ),
+      );
+      const remote = overleafFor(PROJECT);
+      const collaborator = collaboratorFor(PROJECT);
+      yield* Effect.promise(async () => {
+        await NodeFSP.cp(NodePath.join(seed, "remote.git"), remote, { recursive: true });
+        await NodeFSP.cp(NodePath.join(seed, "collaborator.git"), collaborator, {
+          recursive: true,
+        });
+      });
+      yield* git.execute({ cwd: collaborator, args: ["remote", "set-url", "origin", remote] });
+    } else {
+      for (const [id, contents] of Object.entries(input.overleaf))
+        yield* seedProject(overleafFor(id), collaboratorFor(id), contents);
     }
 
     // Workspace authority: `main` and `worktree` are one host project; `elsewhere` is another.

@@ -550,12 +550,13 @@ jobs:
             ~/AppData/Local/electron/Cache
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/package.json') }}
 
+      # Linux Packaging shares the existing Linux key. The Windows and Mac builds include build.rs.
       - name: Cache resource monitor
         id: resource_monitor_cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: native/resource-monitor/target/${{ matrix.rust_target }}/release/scient-resource-monitor${{ matrix.platform == 'win' && '.exe' || '' }}
-          key: resource-monitor-${{ matrix.rust_target }}-${{ hashFiles('.cargo/config.toml', 'native/resource-monitor/Cargo.lock', 'native/resource-monitor/Cargo.toml', 'native/resource-monitor/src/**') }}
+          key: resource-monitor-${{ matrix.rust_target }}-${{ matrix.platform == 'linux' && hashFiles('.cargo/config.toml', 'native/resource-monitor/Cargo.lock', 'native/resource-monitor/Cargo.toml', 'native/resource-monitor/src/**') || hashFiles('.cargo/config.toml', 'native/resource-monitor/Cargo.lock', 'native/resource-monitor/Cargo.toml', 'native/resource-monitor/build.rs', 'native/resource-monitor/src/**') }}
 
       - name: Cache Linux capture helpers
         if: matrix.platform == 'linux'
@@ -1160,10 +1161,52 @@ jobs:
           } elseif ($pinned.Count -gt 0) {
             throw "An unsigned Windows build must not pin publisher '$($pinned -join "', '")'"
           }
+      - name: Exercise packaged terminal and Cursor helpers
+        shell: pwsh
+        run: node scripts/qualify-windows-packaged-runtime.mjs verify/win-unpacked
+      - name: Upgrade 0.6.21 with the exact release installer
+        shell: pwsh
+        timeout-minutes: 20
+        env:
+          SCIENT_SPEECH_PROBE_CACHE: ${{ runner.temp }}/scient-speech-probe
+          SCIENT_NEXT_HOME: ${{ runner.temp }}/scient-upgrade-profile
+          APPDATA: ${{ runner.temp }}/scient-upgrade-appdata
+        run: |
+          $stable = Join-Path $env:RUNNER_TEMP 'Scient-0.6.21-x64.exe'
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest 'https://github.com/ScientFactory/scient-desktop/releases/download/v0.6.21/Scient-0.6.21-x64.exe' -OutFile $stable -ConnectionTimeoutSeconds 30 -OperationTimeoutSeconds 60
+          if ((Get-FileHash $stable -Algorithm SHA256).Hash -ne '173891f53b4d03c15fd9e551a0bb298fc9cac5ed128176cdd9f5ceb0e6a0a409') { throw 'Stable installer checksum mismatch' }
+          $dir = 'C:\scient-install-upgrade'
+          $old = Start-Process $stable -ArgumentList '/S', "/D=$dir" -Wait -PassThru
+          if ($old.ExitCode -ne 0 -or (Get-Item "$dir/Scient.exe").VersionInfo.ProductVersion -ne '0.6.21.0') { throw 'Could not install 0.6.21' }
+          if (!(Test-Path "$dir/resources/wsl-runtime.tar.gz")) { throw '0.6.21 installed no WSL runtime to replace' }
+          node scripts/qualify-windows-install-folder.mjs writable "$dir"
+          if ($LASTEXITCODE -ne 0) { throw 'The upgrade fixture is not open to Users' }
+          $id = node scripts/qualify-windows-install-folder.mjs identity "$dir"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read the install folder identity' }
+          $upgrade = Start-Process (Resolve-Path verify/installer.exe).Path -ArgumentList '/S' -Wait -PassThru
+          if ($upgrade.ExitCode -ne 0) { throw "Upgrade failed with exit $($upgrade.ExitCode)" }
+          if ((Get-FileHash "$dir/Scient.exe").Hash -ne (Get-FileHash verify/win-unpacked/Scient.exe).Hash) { throw 'Upgrade did not install the release executable' }
+          foreach ($name in @('wsl-runtime.tar.gz', 'wsl-runtime.tar.gz.sha256')) {
+            if (Test-Path "$dir/resources/$name") { throw "The upgrade left 0.6.21's resources/$name" }
+          }
+          node scripts/qualify-windows-install-folder.mjs installed "$dir" "$id"
+          if ($LASTEXITCODE -ne 0) { throw 'The upgraded folder failed protection checks' }
+          node scripts/native-server-compile-cache.mjs check "$dir" Scient.exe
+          if ($LASTEXITCODE -ne 0) { throw 'The upgraded app rejected its server bytecode' }
+          node scripts/qualify-windows-packaged-runtime.mjs "$dir" --launch-smoke
+      - name: Check fresh, shared and linked folders with the exact release installer
+        shell: pwsh
+        timeout-minutes: 10
+        run: node scripts/qualify-windows-install-folder.mjs fixtures (Resolve-Path verify/installer.exe).Path
       # SCIENT-FORK:START — the installed app, not only the unpacked stage, must accept its prepared
       # server bytecode; then assembly gets the SHA-256 of the installer every check above passed.
       - name: Require the installed app to accept its server bytecode
         shell: pwsh
+        env:
+          SCIENT_SPEECH_PROBE_CACHE: ${{ runner.temp }}/scient-speech-probe
+          SCIENT_NEXT_HOME: ${{ runner.temp }}/scient-fresh-profile
+          APPDATA: ${{ runner.temp }}/scient-fresh-appdata
         run: |
           $installDir = 'C:\scient-verify-install'
           $installer = (Resolve-Path verify/installer.exe).Path
@@ -1171,6 +1214,7 @@ jobs:
           if ($process.ExitCode -ne 0) { throw "Installer failed with exit $($process.ExitCode)" }
           node scripts/native-server-compile-cache.mjs check "$installDir" Scient.exe
           if ($LASTEXITCODE -ne 0) { throw 'The installed app did not accept its server bytecode' }
+          node scripts/qualify-windows-packaged-runtime.mjs "$installDir" --launch-smoke
       - name: Report the checked installer
         id: checked_installer
         shell: bash

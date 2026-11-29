@@ -138,9 +138,16 @@ export function cachedTestTasks(
     groups.push(...entries.filter((file) => uncached.includes(file)).map((file) => [file]));
     for (const group of groups) {
       const key = NodeCrypto.createHash("sha256").update(group.join("\0")).digest("hex");
+      const workerOptions = group.length > 1 ? " --isolate --maxWorkers=1" : "";
+      const paths = group
+        .map(
+          (file) =>
+            `'${NodePath.relative(directory, NodePath.join(root, file)).replaceAll("'", "'\"'\"'")}'`,
+        )
+        .join(" ");
       tasks[`test-cache:${key}`] = {
         dependsOn: [runTask],
-        command: `${command} ${group.map((file) => `'${NodePath.relative(directory, NodePath.join(root, file)).replaceAll("'", "'\"'\"'")}'`).join(" ")}`,
+        command: `${command}${workerOptions} ${paths}`,
         ...(directory === root ? {} : { cwd: NodePath.relative(root, directory) }),
         cache: uncached.includes(group[0]!)
           ? false

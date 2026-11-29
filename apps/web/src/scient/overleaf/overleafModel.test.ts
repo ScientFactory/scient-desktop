@@ -6,6 +6,9 @@ import type {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  actionableDecisions,
+  fileDecisionsRequest,
+  newFilesToSend,
   outgoingAfterDecisions,
   readNothingToDoLine,
   reviewHeldLines,
@@ -638,6 +641,33 @@ describe("refusalText", () => {
   });
 });
 
+it("counts new files and sends only decisions allowed by the review", () => {
+  const current = review({
+    additions: [
+      { path: "plot.pdf", size: 10, selected: true, skippedBecause: null },
+      { path: "main.aux", size: 10, selected: false, skippedBecause: "build-output" },
+      { path: "raw.bin", size: 60_000_000, selected: false, skippedBecause: "too-large" },
+    ],
+    localOnly: ["notes.md"],
+  });
+  expect(newFilesToSend(current, new Map())).toBe(1);
+  expect(newFilesToSend(current, new Map([["plot.pdf", "keep"]]))).toBe(0);
+  const decisions = actionableDecisions(
+    current,
+    new Map([
+      ["main.aux", "send"],
+      ["notes.md", "send"],
+      ["raw.bin", "send"],
+    ]),
+  );
+  expect(fileDecisionsRequest(decisions)).toEqual({
+    send: ["main.aux", "notes.md"],
+    keepOnlyHere: [],
+    release: [],
+  });
+  expect(newFilesToSend(current, decisions)).toBe(2);
+});
+
 describe("choicesFor", () => {
   it("sends a choice only for a conflict that allows it", () => {
     const current = review({
@@ -647,18 +677,16 @@ describe("choicesFor", () => {
         { key: "c", paths: ["c.tex"], allowed: ["mine", "theirs"], chosen: null },
       ],
     });
-    expect(
-      choicesFor(
-        current,
-        new Map([
-          ["a", "markers"],
-          ["c", "markers"],
-        ]),
-      ),
-    ).toEqual([
-      { key: "a", choice: "markers" },
-      { key: "b", choice: "theirs" },
-    ]);
+    for (const choice of ["mine", "theirs", "markers"] as const) {
+      const chosen = new Map([
+        ["a", choice],
+        ["c", "markers" as const],
+      ]);
+      expect(choicesFor(current, chosen)).toEqual([
+        { key: "a", choice },
+        { key: "b", choice: "theirs" },
+      ]);
+    }
   });
 });
 

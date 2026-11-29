@@ -9,7 +9,8 @@ import {
   type DesktopAccountsBridge,
   type DesktopSignInPage,
 } from "@t3tools/contracts";
-import { act, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
+import { advanceTestClock } from "../../../test/testClock";
 import { BrowserAccountControls } from "./BrowserAccountControls";
 
 const state = vi.hoisted(() => ({
@@ -477,21 +478,24 @@ it("answers each capture with its own choice of tenant", async () => {
  * One sign-in sent from example.com/login, answered by the server with `result`, and the page
  * the tab is on once it settles.
  */
-async function signInSent(options: {
-  readonly result: "password-changed" | "new";
-  readonly username: string;
-  /** What the tab shows at each look; the last one stays. */
-  readonly signInPage: DesktopSignInPage | ReadonlyArray<DesktopSignInPage>;
-  /** The site set a new sign-in cookie after the form was sent. */
-  readonly newCookie?: boolean;
-  /** The site's cookies at each read, the first as the form was sent (round 6c). */
-  readonly cookies?: (read: number) => ReadonlyArray<{
-    readonly domain: string;
-    readonly httpOnly?: boolean;
-    readonly name?: string;
-    readonly digest?: string;
-  }>;
-}) {
+async function signInSent(
+  signal: AbortSignal,
+  options: {
+    readonly result: "password-changed" | "new";
+    readonly username: string;
+    /** What the tab shows at each look; the last one stays. */
+    readonly signInPage: DesktopSignInPage | ReadonlyArray<DesktopSignInPage>;
+    /** The site set a new sign-in cookie after the form was sent. */
+    readonly newCookie?: boolean;
+    /** The site's cookies at each read, the first as the form was sent (round 6c). */
+    readonly cookies?: (read: number) => ReadonlyArray<{
+      readonly domain: string;
+      readonly httpOnly?: boolean;
+      readonly name?: string;
+      readonly digest?: string;
+    }>;
+  },
+) {
   setup();
   state.toasts = [];
   const lab = {
@@ -564,12 +568,13 @@ async function signInSent(options: {
     },
   };
   const previous = Object.getOwnPropertyDescriptor(window, "desktopBridge");
-  const restore = {
+  await using resources = new AsyncDisposableStack();
+  resources.use({
     [Symbol.dispose]() {
       if (previous) Object.defineProperty(window, "desktopBridge", previous);
       else Reflect.deleteProperty(window, "desktopBridge");
     },
-  };
+  });
   Object.defineProperty(window, "desktopBridge", {
     configurable: true,
     value: { accounts: bridge },
@@ -589,15 +594,19 @@ async function signInSent(options: {
     accountsProtocol: 2,
   };
   const environmentId = EnvironmentId.make("synthetic");
-  const screen = await render(
-    <BrowserAccountControls
-      environmentId={environmentId}
-      threadRef={{ environmentId, threadId: ThreadId.make("synthetic-thread") }}
-      tabId="synthetic-tab"
-      profileId="default"
-      url="https://example.com/login"
-    />,
+  const clock = resources.use(new DisposableStack());
+  resources.use(
+    await render(
+      <BrowserAccountControls
+        environmentId={environmentId}
+        threadRef={{ environmentId, threadId: ThreadId.make("synthetic-thread") }}
+        tabId="synthetic-tab"
+        profileId="default"
+        url="https://example.com/login"
+      />,
+    ),
   );
+  clock.use(fakeTimers());
   await act(async () => {
     for (const listener of listeners)
       listener({
@@ -615,23 +624,28 @@ async function signInSent(options: {
   expect(page.getByRole("button", { name: "Update" }).elements()).toHaveLength(0);
   // The tab is looked at once the site has had time to answer, until it shows where it ended.
   const pages = "state" in options.signInPage ? 1 : options.signInPage.length;
-  await expect
-    .poll(() => looks.length, { timeout: 15_000 + pages * 3_000 })
-    .toBeGreaterThanOrEqual(pages);
-  await act(async () => undefined);
+  await advanceTestClock(signal, 5_999);
+  expect(saved).toEqual([]);
+  expect(looks).toHaveLength(0);
+  await advanceTestClock(signal, 1);
+  expect(looks).toHaveLength(1);
+  for (let page = 1; page < pages; page++) {
+    expect(saved).toEqual([]);
+    await advanceTestClock(signal, 2_000);
+    expect(looks).toHaveLength(page + 1);
+  }
+  const cleanup = resources.move();
   return {
     lab,
     saved,
     seen,
-    async [Symbol.asyncDispose]() {
-      await screen[Symbol.asyncDispose]();
-      restore[Symbol.dispose]();
-    },
+    recheck: () => advanceTestClock(signal, 4_000),
+    [Symbol.asyncDispose]: () => cleanup.disposeAsync(),
   };
 }
 
-it("updates the same login once its new password works, with no card", async () => {
-  await using sent = await signInSent({
+it("updates the same login once its new password works, with no card", async ({ signal }) => {
+  await using sent = await signInSent(signal, {
     result: "password-changed",
     username: "synthetic",
     signInPage: { state: "done", url: "https://example.com/home" },
@@ -649,8 +663,10 @@ it("updates the same login once its new password works, with no card", async () 
   expect(state.toasts).toHaveLength(0);
 });
 
-it("saves a new username where the saved one was refused, once signed in, with Undo", async () => {
-  await using sent = await signInSent({
+it("saves a new username where the saved one was refused, once signed in, with Undo", async ({
+  signal,
+}) => {
+  await using sent = await signInSent(signal, {
     result: "new",
     username: "synthetic-other",
     signInPage: { state: "done", url: "https://example.com/home" },
@@ -662,8 +678,8 @@ it("saves a new username where the saved one was refused, once signed in, with U
     .toEqual(["Saved synthetic-other"]);
 });
 
-it("follows a sign-in through its code step and saves once it is past it", async () => {
-  await using sent = await signInSent({
+it("follows a sign-in through its code step and saves once it is past it", async ({ signal }) => {
+  await using sent = await signInSent(signal, {
     result: "password-changed",
     username: "synthetic",
     // regression: the first look at the code step ended the check, and nothing was saved.
@@ -689,15 +705,15 @@ const unfinished = [
   // regression: a fieldless refusal page on a new path read as success.
   { signInPage: { state: "done", url: "https://example.com/error" }, newCookie: false },
 ] as const;
-it.each(
+it.for(
   (["password-changed", "new"] as const).flatMap((result) =>
     unfinished.map((page, index) => ({ result, page, index })),
   ),
 )(
   "writes nothing for $result when the sign-in didn't finish (case $index)",
-  async ({ result, page }) => {
+  async ({ result, page }, { signal }) => {
     const username = result === "new" ? "synthetic-other" : "synthetic";
-    await using sent = await signInSent({ result, username, ...page });
+    await using sent = await signInSent(signal, { result, username, ...page });
     expect(sent.saved).toEqual([]);
     expect(state.toasts).toEqual([]);
   },
@@ -711,8 +727,8 @@ describe("only an authenticated session says it worked (round 6c, finding 10)", 
     path: "/",
     digest,
   });
-  it("writes nothing when a refusal page only set a bot check's cookie", async () => {
-    await using sent = await signInSent({
+  it("writes nothing when a refusal page only set a bot check's cookie", async ({ signal }) => {
+    await using sent = await signInSent(signal, {
       result: "password-changed",
       username: "synthetic",
       signInPage: { state: "done", url: "https://example.com/locked" },
@@ -721,22 +737,23 @@ describe("only an authenticated session says it worked (round 6c, finding 10)", 
     expect(sent.saved).toEqual([]);
   });
 
-  it("asks the person with the card when a settled page only set a flow's state cookie", async () => {
-    await using sent = await signInSent({
+  it("asks the person with the card when a settled page only set a flow's state cookie", async ({
+    signal,
+  }) => {
+    await using sent = await signInSent(signal, {
       result: "password-changed",
       username: "synthetic",
       signInPage: { state: "done", url: "https://example.com/oops" },
       // regression: a fieldless refusal that set an HttpOnly state cookie saved the password.
       cookies: (read) => (read === 0 ? [] : [session("oauth_state", "aaaa")]),
     });
-    await expect
-      .element(page.getByRole("button", { name: "Update" }), { timeout: 15_000 })
-      .toBeVisible();
+    await sent.recheck();
+    await expect.element(page.getByRole("button", { name: "Update" })).toBeVisible();
     expect(sent.saved).toEqual([]);
   });
 
-  it("saves once the code step rotated the session in place", async () => {
-    await using sent = await signInSent({
+  it("saves once the code step rotated the session in place", async ({ signal }) => {
+    await using sent = await signInSent(signal, {
       result: "password-changed",
       username: "synthetic",
       signInPage: [
@@ -749,18 +766,19 @@ describe("only an authenticated session says it worked (round 6c, finding 10)", 
     await expect.poll(() => sent.saved).toHaveLength(1);
   });
 
-  it("asks the person every time a sign-in shows only a generic cookie (round 6h)", async () => {
+  it("asks the person every time a sign-in shows only a generic cookie (round 6h)", async ({
+    signal,
+  }) => {
     for (let time = 0; time < 2; time++) {
-      await using sent = await signInSent({
+      await using sent = await signInSent(signal, {
         result: "password-changed",
         username: "synthetic",
         signInPage: { state: "done", url: "https://example.com/home" },
         cookies: (read) => (read === 0 ? [] : [session("ex_k", "aaaa")]),
       });
       // regression: a Save taught the site's cookie, and the next sign-in saved unasked.
-      await expect
-        .element(page.getByRole("button", { name: "Update" }), { timeout: 15_000 })
-        .toBeVisible();
+      await sent.recheck();
+      await expect.element(page.getByRole("button", { name: "Update" })).toBeVisible();
       if (time === 0) {
         await page.getByRole("button", { name: "Update" }).click();
         await expect.poll(() => sent.saved).toHaveLength(1);
@@ -768,8 +786,10 @@ describe("only an authenticated session says it worked (round 6c, finding 10)", 
     }
   });
 
-  it("follows the page until the session arrives, a moment after it settled", async () => {
-    await using sent = await signInSent({
+  it("follows the page until the session arrives, a moment after it settled", async ({
+    signal,
+  }) => {
+    await using sent = await signInSent(signal, {
       result: "password-changed",
       username: "synthetic",
       // Settled at the first look with no session yet; it comes by the second.
@@ -779,6 +799,6 @@ describe("only an authenticated session says it worked (round 6c, finding 10)", 
       ],
       cookies: (read) => (read < 2 ? [] : [session("session", "late")]),
     });
-    await expect.poll(() => sent.saved, { timeout: 10_000 }).toHaveLength(1);
+    await expect.poll(() => sent.saved).toHaveLength(1);
   });
 });

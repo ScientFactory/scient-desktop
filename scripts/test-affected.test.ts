@@ -3,7 +3,12 @@ import * as NodePath from "node:path";
 import * as NodeModule from "node:module";
 import { describe, expect, it } from "@effect/vitest";
 
-import { planAffectedTests, selectNodeTests, type WorkspacePackage } from "./test-affected.ts";
+import {
+  cachedTestArgs,
+  planAffectedTests,
+  selectNodeTests,
+  type WorkspacePackage,
+} from "./test-affected.ts";
 
 const require = NodeModule.createRequire(import.meta.url);
 const { readWorkspace } = require("../.github/scripts/ci-changes.cjs") as {
@@ -14,6 +19,15 @@ const root = NodePath.resolve(import.meta.dirname, "..");
 const packages = readWorkspace();
 
 describe("test:affected planning", () => {
+  it("batches the same package selection and respects explicit group sizes", () => {
+    const dirs = ["apps/server", "packages/shared"];
+    const args = ["scripts/test-cached.ts", "--concurrency", "2", "--group-size"];
+    expect(cachedTestArgs(dirs, 2)).toEqual([...args, "4", ...dirs]);
+    expect(cachedTestArgs(dirs, 2, "1")).toEqual([...args, "1", ...dirs]);
+    for (const size of ["0", "-1", "1.5", "x"])
+      expect(() => cachedTestArgs(dirs, 2, size)).toThrow("--group-size");
+  });
+
   it("selects only the owning package and its workspace dependents for scoped changes", () => {
     const mobilePlan = planAffectedTests({
       files: ["apps/mobile/src/App.tsx"],

@@ -23,6 +23,45 @@ describe("readCachedTestRequest (T3_CACHED_TESTS_FILE)", () => {
     }
   });
 
+  it("groups by package, isolates files, and runs each forced miss alone", () => {
+    const files = [
+      "apps/server/a.test.ts",
+      "apps/server/b.test.ts",
+      "apps/server/c.test.ts",
+      "apps/web/a.test.ts",
+    ];
+    const tasks = Object.values(
+      cachedTestTasks(
+        JSON.stringify({
+          run: "batch",
+          files,
+          uncached: [files[1]],
+          groupSize: 4,
+        }),
+      ),
+    ).filter((task) => task.cwd);
+    expect(tasks).toHaveLength(3);
+    expect(tasks).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          cwd: "apps/server",
+          command: expect.stringContaining("--isolate --maxWorkers=1 'a.test.ts' 'c.test.ts'"),
+          cache: expect.any(Object),
+        }),
+        expect.objectContaining({
+          cwd: "apps/server",
+          command: expect.stringMatching(/ 'b\.test\.ts'$/),
+          cache: false,
+        }),
+        expect.objectContaining({
+          cwd: "apps/web",
+          command: expect.stringMatching(/ 'a\.test\.ts'$/),
+          cache: expect.any(Object),
+        }),
+      ]),
+    );
+  });
+
   it("handles selections larger than Linux MAX_ARG_STRLEN (128 KiB) via file transport", async () => {
     const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "cached-tests-big-"));
     try {

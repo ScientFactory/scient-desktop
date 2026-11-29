@@ -8,12 +8,17 @@ import * as YAML from "yaml";
 const require = NodeModule.createRequire(import.meta.url);
 const root = NodePath.resolve(import.meta.dirname, "..");
 
-const { needsLinuxPackaging, needsRemoteServerPackaging, needsWindowsPackaging } =
-  require("../.github/scripts/windows-packaging-ci-gate.mjs") as {
-    needsWindowsPackaging: (paths: ReadonlyArray<string>) => boolean;
-    needsRemoteServerPackaging: (paths: ReadonlyArray<string>) => boolean;
-    needsLinuxPackaging: (paths: ReadonlyArray<string>) => boolean;
-  };
+const {
+  needsLinuxPackaging,
+  needsRemoteServerPackaging,
+  needsWindowsPackaging,
+  windowsPackagingTier,
+} = require("../.github/scripts/windows-packaging-ci-gate.mjs") as {
+  windowsPackagingTier: (paths: ReadonlyArray<string>) => "pr" | "full";
+  needsWindowsPackaging: (paths: ReadonlyArray<string>) => boolean;
+  needsRemoteServerPackaging: (paths: ReadonlyArray<string>) => boolean;
+  needsLinuxPackaging: (paths: ReadonlyArray<string>) => boolean;
+};
 const { needsWindowsOverleaf } = require("../.github/scripts/overleaf-windows-ci-gate.mjs") as {
   needsWindowsOverleaf: (paths: ReadonlyArray<string>) => boolean;
 };
@@ -131,6 +136,7 @@ describe("CI gate static soundness", () => {
       const transitive = collectTransitiveLocalImports(entryScripts);
       for (const file of transitive) {
         expect(gate([file]), `${workflowPath} -> ${file}`).toBe(true);
+        if (gate === needsWindowsPackaging) expect(windowsPackagingTier([file]), file).toBe("full");
       }
       for (const actionFile of extractWorkflowLocalActions(workflowPath)) {
         expect(gate([actionFile]), `${workflowPath} -> ${actionFile}`).toBe(true);
@@ -161,6 +167,7 @@ describe("CI gate static soundness", () => {
     expect(hooks.win).toContain("scripts/publication-after-sign.ts");
     for (const file of collectTransitiveLocalImports([...hooks.shared, ...hooks.win])) {
       expect(needsWindowsPackaging([file]), `windows hook -> ${file}`).toBe(true);
+      expect(windowsPackagingTier([file]), file).toBe("full");
     }
     for (const file of collectTransitiveLocalImports([...hooks.shared, ...hooks.linux])) {
       expect(needsLinuxPackaging([file]), `linux hook -> ${file}`).toBe(true);

@@ -8,10 +8,10 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { afterAll, expect } from "@effect/vitest";
+import { build } from "../../../../../scripts/node_modules/esbuild/lib/main.js";
+import { afterAll, beforeAll, expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import {
@@ -23,11 +23,28 @@ import type { CrashJob } from "./WorkspaceApplier.crash-child.ts";
 import type { WorkspaceApplyPlan } from "./WorkspaceApplier.ts";
 import { fixture } from "./WorkspaceApplier.testkit.ts";
 
-const child = NodePath.join(import.meta.dirname, "WorkspaceApplier.crash-child.ts");
-// Every case starts a child that loads the same modules; Node's compile cache, keyed by their
-// content, spares each child after the first most of that load.
-const compileCache = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-crash-compile-"));
-afterAll(() => NodeFSP.rm(compileCache, { recursive: true, force: true }));
+// The bundled graph still resolves native packages from the server's node_modules.
+const serverModules = NodePath.resolve(import.meta.dirname, "../../../node_modules");
+let bundleDirectory: string;
+let child: string;
+beforeAll(async () => {
+  bundleDirectory = await NodeFSP.mkdtemp(NodePath.join(serverModules, ".scient-crash-"));
+  child = NodePath.join(bundleDirectory, "child.mjs");
+  await build({
+    entryPoints: [NodePath.join(import.meta.dirname, "WorkspaceApplier.crash-child.ts")],
+    outfile: child,
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    target: "node24",
+    banner: {
+      js: 'import { createRequire as createCrashRequire } from "node:module"; const require = createCrashRequire(import.meta.url);',
+    },
+  });
+});
+afterAll(async () => {
+  if (bundleDirectory) await NodeFSP.rm(bundleDirectory, { recursive: true, force: true });
+});
 export const revisions = (files: Record<string, string>) =>
   Object.fromEntries(
     Object.entries(files).map(([name, text]) => [name, bytesRevision(Buffer.from(text))]),
@@ -132,7 +149,7 @@ export async function crashAt(
   const run = NodeChildProcess.spawnSync(process.execPath, [child, jobPath], {
     encoding: "utf8",
     timeout: 60_000,
-    env: { ...process.env, NODE_COMPILE_CACHE: compileCache },
+    env: { ...process.env, NODE_COMPILE_CACHE: bundleDirectory },
   });
   if (HostProcess.Platform.defaultValue() === "win32") expect(run.status, run.stderr).toBe(73);
   else expect(run.signal, run.stderr).toBe("SIGKILL");

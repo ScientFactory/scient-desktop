@@ -650,6 +650,13 @@ test("queue receipt requires every lane, including non-required layout and mobil
     await assert.rejects(writeReceipt(f), /qualification/);
     f.needs[gate].outputs[output] = "false";
   }
+  // Either tier still requires the selected installer job to pass before recording its receipt.
+  for (const tier of ["pr", "full"]) {
+    f.needs.changes.outputs.windows_changed = "true";
+    f.needs.changes.outputs.windows_tier = tier;
+    await assert.rejects(writeReceipt(f), /windows_packaging: skipped/);
+    f.needs.changes.outputs.windows_changed = "false";
+  }
   assert.equal(await writeReceipt(f), true);
   assert.deepEqual(written(f), {
     schemaVersion: 4,

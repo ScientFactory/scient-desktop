@@ -301,6 +301,9 @@ async function scrollToWord(editor: ProseEditor, word: string, context: TestCont
 // at the same source offsets, still taller than both panes, without the later math,
 // tables and long table the front-matter fields never reach.
 const template26FirstPage = `${template26.slice(0, template26.indexOf("\\clearpage"))}\\end{document}\n`;
+// Keep the authored offsets through the target row and omit later tables and code.
+const firstTableEnd = template26.indexOf("\\end{table}") + "\\end{table}".length;
+const template26FirstTable = template26.slice(0, firstTableEnd) + "\n\\end{document}\n";
 // Template 26's preamble and its math section alone: the display alignment, the matrix and
 // cases grid and the formulas around them, without the front matter and tables.
 const template26Math = `${template26.slice(0, template26.indexOf("\\maketitle"))}${template26.slice(
@@ -313,11 +316,11 @@ const template26Math = `${template26.slice(0, template26.indexOf("\\maketitle"))
 // latexVisualDocument.test.ts maps words in every other block kind of template 26.
 const WORD_CASES = [
   ["26", template26, "פסקה"],
-  ["26-table", template26, "ראשונה"],
+  ["26-table", template26FirstTable, "ראשונה"],
   ["26-title", template26FirstPage, "נוספים"],
   ["26-author", template26FirstPage, "מחבר"],
   ["26-date", template26FirstPage, "אוקטובר"],
-  ["26-footnote", template26, "ובה"],
+  ["26-footnote", template26FirstPage, "ובה"],
   ["26-code", template26, "return"],
   ["28", template28, "Early"],
 ] as const;
@@ -345,6 +348,22 @@ async function selectWordWithoutJumping(
   _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
 
   const state = await mount(_fixture, source, name, context);
+  const scroll = _fixture.host.querySelector<HTMLElement>(".scient-latex-visual-scroll")!;
+  if (name === "26-table" || name === "26-footnote") {
+    const sourceScroll = _fixture.host.querySelector<HTMLElement>(".file-preview-virtualizer")!;
+    expect(sourceScroll.scrollHeight, "Source pane scrolls").toBeGreaterThan(
+      sourceScroll.clientHeight,
+    );
+    const target =
+      name === "26-table"
+        ? wordPosition(state.visual.view.dom, word, false).box
+        : _fixture.host
+            .querySelector('[aria-label="Return to footnote 1 marker"]')!
+            .getBoundingClientRect();
+    expect(target.top, "target begins below the Visual pane").toBeGreaterThanOrEqual(
+      scroll.getBoundingClientRect().bottom,
+    );
+  }
   if (name === "26-footnote") {
     await page
       .getByRole("button", { name: "Return to footnote 1 marker", exact: true })
@@ -355,7 +374,6 @@ async function selectWordWithoutJumping(
       .poll(() => _fixture.host.querySelector('[aria-label="Footnote text"]'))
       .toBeTruthy();
   }
-  const scroll = _fixture.host.querySelector<HTMLElement>(".scient-latex-visual-scroll")!;
   // A pane that cannot scroll cannot jump: every manuscript here is taller than its pane.
   expect(scroll.scrollHeight, "Visual pane scrolls").toBeGreaterThan(scroll.clientHeight);
   // On the fixture, so a test past its deadline stops holding the next test's reports.

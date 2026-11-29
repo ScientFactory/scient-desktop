@@ -193,7 +193,9 @@ const harness = Effect.fnUntraced(function* (
     });
     yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
   }
+  let promptWriter: Fiber.Fiber<unknown, unknown> | undefined;
   const writeBlocked = yield* Deferred.make<void>();
+  const writeCancelled = yield* Deferred.make<void>();
   const releaseWrite = yield* Deferred.make<void>();
   const nativeTerminated = yield* Deferred.make<void>();
   const toolLogBlocked = yield* Deferred.make<void>();
@@ -271,20 +273,27 @@ const harness = Effect.fnUntraced(function* (
               },
             }
           : {}),
-        ...(scenario?.blockPromptWrite || scenario?.blockModelWrite
-          ? {
-              requestLogger: (event) =>
-                event.status === "started" &&
-                ((scenario?.blockPromptWrite && event.method === "session/prompt") ||
-                  (scenario?.blockModelWrite &&
-                    event.method === "session/set_config_option" &&
-                    isDelayedModelWrite(event.payload)))
-                  ? Deferred.succeed(writeBlocked, undefined).pipe(
-                      Effect.andThen(Deferred.await(releaseWrite)),
-                    )
-                  : (input.requestLogger?.(event) ?? Effect.void),
-            }
-          : {}),
+        requestLogger: (event) => {
+          const prompt = event.status === "started" && event.method === "session/prompt";
+          const block =
+            (prompt && scenario?.blockPromptWrite) ||
+            (scenario?.blockModelWrite &&
+              event.status === "started" &&
+              event.method === "session/set_config_option" &&
+              isDelayedModelWrite(event.payload));
+          const log = block
+            ? Deferred.succeed(writeBlocked, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseWrite)),
+                Effect.onInterrupt(() => Deferred.succeed(writeCancelled, undefined)),
+              )
+            : (input.requestLogger?.(event) ?? Effect.void);
+          return prompt
+            ? Effect.withFiber((writer) => {
+                promptWriter = writer;
+                return log;
+              })
+            : log;
+        },
       }).pipe(
         Effect.map((native) => {
           const runtime =
@@ -476,6 +485,12 @@ const harness = Effect.fnUntraced(function* (
     ownedPids: () => NodeFS.readFileSync(pidsPath, "utf8").trim().split("\n").map(Number),
     providerThread,
     writeBlocked,
+    promptWriterDone: Effect.suspend(() =>
+      promptWriter === undefined
+        ? Effect.die("No native prompt writer started")
+        : Fiber.await(promptWriter).pipe(Effect.asVoid),
+    ),
+    writeCancelled,
     releaseWrite,
     signal: (value: string) => {
       const nextControlPath = `${controlPath}.next`;
@@ -930,7 +945,7 @@ it.layer(testLayer)("Droid native inactivity supervision", (it) => {
             h,
             (event) => event.type === "message.updated" && event.message.text === "Partial work.",
           );
-          yield* livePause(50);
+          yield* h.batchesClosed;
           yield* TestClock.adjust(350);
           const failed = yield* h.terminal;
           assert.equal(failed.status, "failed");
@@ -953,7 +968,8 @@ it.layer(testLayer)("Droid native inactivity supervision", (it) => {
           yield* h.send(2, "full-access", "default", "recover");
           assert.equal((yield* h.terminal).status, "completed");
           yield* TestClock.adjust("2 hours");
-          yield* livePause(50);
+          yield* h.promptWriterDone;
+          yield* h.batchesClosed;
           assert.deepEqual(
             terminals(h).map((event) => event.status),
             ["failed", "completed"],
@@ -1591,7 +1607,11 @@ it.layer(testLayer)("Droid native inactivity supervision", (it) => {
         assert.equal(settled.providerTurn.nativeAcceptance, "pending");
         assert.isUndefined(settled.providerTurn.acceptedAt);
         yield* Deferred.succeed(h.releaseWrite, undefined);
-        yield* livePause(50);
+        yield* h.promptWriterDone;
+        assert.isTrue(
+          yield* Deferred.isDone(h.writeCancelled),
+          "Blocked prompt writer was cancelled before dispatch",
+        );
         assert.isFalse(
           (yield* h.readLog!()).some((message) => message.method === "session/prompt"),
         );
@@ -1626,7 +1646,8 @@ it.layer(testLayer)("Droid native inactivity supervision", (it) => {
           yield* h.send(2, "full-access", "default", "recover");
           assert.equal((yield* h.terminal).status, "completed");
           yield* TestClock.adjust("2 hours");
-          yield* livePause(50);
+          yield* h.promptWriterDone;
+          yield* h.batchesClosed;
           assert.deepEqual(
             terminals(h).map((event) => event.status),
             ["interrupted", "completed"],

@@ -1,4 +1,3 @@
-import { validateCuratedAddress } from "./extensionsView";
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import { describe, expect, it } from "vitest";
 import {
@@ -12,6 +11,9 @@ import {
   providerExtensionAudience,
   providerStoreAudience,
   worksWithCardAgents,
+  validateConnectorUrl,
+  validateHeaderName,
+  validateCuratedAddress,
 } from "./extensionsView";
 
 const provider = (driver: string, id = driver) =>
@@ -173,6 +175,20 @@ it("drops the catalog's access words from a connector once its sign-in works", (
   ]);
 });
 
+it("validates typed server URLs and HTTP header names", () => {
+  expect(validateConnectorUrl("")).toBe("Enter the server URL.");
+  expect(validateConnectorUrl("mcp.example.com")).toBe(
+    "Enter a full URL, for example https://mcp.example.com/mcp.",
+  );
+  expect(validateConnectorUrl("http://mcp.example.com/mcp")).toBe(
+    "Use an https:// URL. Plain http:// is allowed only for this computer.",
+  );
+  expect(validateConnectorUrl("http://127.0.0.1:8080/mcp")).toBeNull();
+  expect(validateHeaderName("")).toBe("Enter the header name.");
+  expect(validateHeaderName("X API Key")).toBe("Header names use letters, digits and dashes.");
+  expect(validateHeaderName("X-API-Key")).toBeNull();
+});
+
 // Tenant endpoints must never accept an alternate host, credentials or query parameters.
 describe("curated tenant addresses", () => {
   it("accepts one tenant label and refuses URL components outside the template", () => {
@@ -181,13 +197,13 @@ describe("curated tenant addresses", () => {
     for (const url of [
       "http://lab.mcp.benchling.com/mcp",
       "https://a.b.mcp.benchling.com/mcp",
-      "https://lab.mcp.benchling.com.evil/mcp",
+      "https://lab.mcp.benchling.com.evil.example/mcp",
       "https://user@lab.mcp.benchling.com/mcp",
       "https://lab.mcp.benchling.com/mcp?key=x",
       "https://lab.mcp.benchling.com/other",
       "invalid",
     ]) {
-      expect(validateCuratedAddress(url, template)).not.toBeNull();
+      expect(validateCuratedAddress(url, template), url).not.toBeNull();
     }
   });
 });
