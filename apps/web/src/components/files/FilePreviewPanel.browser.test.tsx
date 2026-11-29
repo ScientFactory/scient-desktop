@@ -7,9 +7,11 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import JSZip from "jszip";
-import { StrictMode, useSyncExternalStore, type ReactNode } from "react"; // SCIENT-FORK: useDraft
+import { StrictMode, useState, useSyncExternalStore, type ReactNode } from "react"; // SCIENT-FORK: useDraft
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, userEvent } from "vite-plus/test/browser";
+import { pdfBytes, waitForText } from "~/scient/pdf/anchors/pdfReaderTestKit";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import appCss from "~/index.css?inline";
 import { isMacPlatform } from "~/lib/utils";
@@ -37,6 +39,7 @@ const state = vi.hoisted(() => ({
   writeFile: vi.fn(),
   assetUrl: { _tag: "Loading" } as TestAssetUrl,
   assetUrlForRevision: null as ((revision: string | null | undefined) => TestAssetUrl) | null,
+  assetRenewed: null as TestAssetUrl | null,
   // SCIENT-FORK:END
   assetResources: [] as Array<import("@t3tools/contracts").AssetResource>,
   mintUrl: vi.fn<() => Promise<string | null>>(),
@@ -54,6 +57,10 @@ vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
   readEnvironmentScope: () => true,
   useEnvironmentScope: () => true,
+  usePreparedConnection: (() => ({
+    _tag: "Some",
+    value: { httpBaseUrl: "http://environment.test" },
+  })) as never,
 }));
 vi.mock(import("~/state/filesystem"), async (original) => ({
   ...(await original()),
@@ -93,10 +100,24 @@ vi.mock(import("~/assets/assetUrls"), async (original) => ({
     resource: import("@t3tools/contracts").AssetResource | null,
     revision?: string | null,
   ) => {
+    const key = JSON.stringify([resource, revision]);
+    const [renewed, setRenewed] = useState<{ key: string; value: TestAssetUrl } | null>(null);
+    const refresh = useStableCallback(() =>
+      setRenewed({
+        key,
+        value:
+          state.assetRenewed ??
+          (state.assetUrlForRevision ? state.assetUrlForRevision(revision) : state.assetUrl),
+      }),
+    );
     if (resource) state.assetResources.push(resource);
-    return (
-      state.assetUrlForRevision ? state.assetUrlForRevision(revision) : state.assetUrl
-    ) as import("~/assets/assetUrls").AssetUrlState; // SCIENT-FORK: see TestAssetUrl
+    const current =
+      renewed?.key === key
+        ? renewed.value
+        : state.assetUrlForRevision
+          ? state.assetUrlForRevision(revision)
+          : state.assetUrl;
+    return { ...current, refresh } as import("~/assets/assetUrls").AssetUrlState; // SCIENT-FORK: see TestAssetUrl
   },
 }));
 vi.mock(import("~/browser/previewRuntime"), async (original) => ({
@@ -214,7 +235,7 @@ import {
 } from "~/hooks/useSettings";
 import { I18nProvider } from "~/i18n/I18nProvider";
 import { initializeI18n } from "~/i18n/initializeI18n";
-import { startI18n, whenLocaleReady } from "~/i18n/runtime";
+import { setI18nLanguage, startI18n } from "~/i18n/runtime";
 import { ensureLocalApi } from "~/localApi";
 import FilePreviewPanel from "./FilePreviewPanel";
 import BinaryViewer from "./BinaryViewer";
@@ -225,6 +246,7 @@ import type { WordPageSize, WordSpan } from "./office/word-protocol";
 import { PREVIEW_PAGE_ROWS } from "./largeTextProtocol";
 import { PreviewPositionKey } from "./previewPosition";
 import VirtualTablePreview from "./VirtualTablePreview";
+import { DelimitedTablePreview } from "./DelimitedTablePreview";
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
 import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 
@@ -254,6 +276,7 @@ function setup() {
   state.optimistic = null;
   state.assetUrl = { _tag: "Loading" };
   state.assetUrlForRevision = null;
+  state.assetRenewed = null;
   state.assetResources = [];
   state.openedBrowserUrls = [];
   state.diffWorkersReady = true;
@@ -931,28 +954,17 @@ describe("workspace browser preview refresh", () => {
       workspaceMutationId: "mutation-1" as string | null,
       withFileRevision: false,
     },
-    {
-      label: "reloads a PDF preview on refresh when fileRevision advances",
-      relativePath: "report.pdf",
-      workspaceMutationId: null as string | null,
-      withFileRevision: true,
-    },
   ])("$label", async ({ relativePath, workspaceMutationId, withFileRevision }) => {
     using _settings = setup();
-    using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(true);
     localStorage.setItem("t3code.fileExplorerOpen", "true");
-    const isPdf = relativePath.endsWith(".pdf");
-    const mediaType = isPdf ? "application/pdf" : "text/html";
-    const v1Url = `data:${mediaType},v1`;
-    const v2Url = `data:${mediaType},v2`;
-    if (!isPdf) {
-      state.file = {
-        relativePath,
-        contents: "<h1>v1</h1>",
-        byteLength: 11,
-        truncated: false,
-      };
-    }
+    const v1Url = "data:text/html,v1";
+    const v2Url = "data:text/html,v2";
+    state.file = {
+      relativePath,
+      contents: "<h1>v1</h1>",
+      byteLength: 11,
+      truncated: false,
+    };
     const seenRevisions: Array<string | null | undefined> = [];
     state.assetUrlForRevision = (revision) => {
       seenRevisions.push(revision);
@@ -977,10 +989,40 @@ describe("workspace browser preview refresh", () => {
 
     await vi.waitFor(() => expect(shownIframeSrc()?.startsWith(v2Url)).toBe(true));
     expect(seenRevisions.at(-1)).not.toBe(workspaceMutationId);
-    if (isPdf) expect(state.fileRefresh).not.toHaveBeenCalled();
-    else expect(state.fileRefresh).toHaveBeenCalledOnce();
+    expect(state.fileRefresh).toHaveBeenCalledOnce();
   });
 });
+
+// SCIENT-FORK:START — the PDF renders through PDF.js; the iframe route is retired.
+describe("workspace PDF preview refresh", () => {
+  it("replaces a PDF preview with the renewed document on refresh", async () => {
+    using _settings = setup();
+    using _style = withAppCss();
+    localStorage.setItem("t3code.fileExplorerOpen", "true");
+    const pdfUrl = (text: string) =>
+      URL.createObjectURL(
+        new Blob([pdfBytes([[text]]).slice().buffer], { type: "application/pdf" }),
+      );
+    const v1Url = pdfUrl("Report v1");
+    const v2Url = pdfUrl("Report v2");
+    try {
+      state.assetUrl = { _tag: "Success", url: v1Url, expiresAt: Number.MAX_SAFE_INTEGER };
+      state.assetRenewed = { _tag: "Success", url: v2Url, expiresAt: Number.MAX_SAFE_INTEGER };
+      await using screen = await render(sized(filePreview("report.pdf")));
+      await waitForText(screen.container, "Report v1");
+
+      await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
+
+      await waitForText(screen.container, "Report v2");
+      expect(screen.container.textContent).not.toContain("Report v1");
+      expect(state.fileRefresh).not.toHaveBeenCalled();
+    } finally {
+      URL.revokeObjectURL(v1Url);
+      URL.revokeObjectURL(v2Url);
+    }
+  });
+});
+// SCIENT-FORK:END
 
 describe("workspace large file preview refresh", () => {
   it.each([
@@ -1006,8 +1048,10 @@ describe("workspace large file preview refresh", () => {
       truncated: true,
     };
     let waitingForRefresh = false;
+    const seenRevisions: Array<string | null | undefined> = [];
     state.assetUrlForRevision = (revision) => {
-      const refreshed = (revision ?? null) !== workspaceMutationId;
+      seenRevisions.push(revision);
+      const refreshed = revision !== seenRevisions[0];
       if (refreshed && waitingForRefresh) {
         return {
           _tag: "Success",
@@ -1087,28 +1131,33 @@ describe("workspace image previews", () => {
 });
 
 describe("workspace image preview refresh", () => {
-  it("reloads an open image when workspace files refresh", async () => {
+  it("shows the renewed image when workspace files refresh", async () => {
     using _settings = setup();
     localStorage.setItem("t3code.fileExplorerOpen", "true");
     state.file = null;
-    const seenRevisions: Array<string | null | undefined> = [];
-    state.assetUrlForRevision = (revision) => {
-      seenRevisions.push(revision);
-      return {
-        _tag: "Success",
-        url: "/assets/diagram.png",
-        expiresAt: Number.MAX_SAFE_INTEGER,
-      };
+    state.assetUrl = {
+      _tag: "Success",
+      url: "/apple-touch-icon.png",
+      expiresAt: Number.MAX_SAFE_INTEGER,
+    };
+    state.assetRenewed = {
+      _tag: "Success",
+      url: "/icon-512x512.png",
+      expiresAt: Number.MAX_SAFE_INTEGER,
     };
     await using screen = await render(filePreview("diagram.png"));
-    await vi.waitFor(() => expect(seenRevisions).not.toHaveLength(0));
-    const loaded = seenRevisions.at(-1);
+    const shownImage = () =>
+      screen.container.querySelector<HTMLImageElement>('img:not([aria-hidden="true"])');
+    await vi.waitFor(() => {
+      expect(shownImage()?.src).toContain("/apple-touch-icon.png");
+      expect(shownImage()?.naturalWidth).toBe(180);
+    });
 
     await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
 
     await vi.waitFor(() => {
-      expect(seenRevisions.at(-1)).toEqual(expect.any(String));
-      expect(seenRevisions.at(-1)).not.toBe(loaded);
+      expect(shownImage()?.src).toContain("/icon-512x512.png");
+      expect(shownImage()?.naturalWidth).toBe(512);
     });
   });
 });
@@ -1215,16 +1264,18 @@ describe("table preview select all", () => {
   it("selects only the table, headers included, in a CSV preview", async () => {
     using _settings = setup();
     using _style = withAppCss();
-    state.file = {
-      relativePath: "cities.csv",
-      contents: "name,city\nAda,London\nBob,Paris\n",
-      byteLength: 31,
-      truncated: false,
-    };
+    const contents = "name,city\nAda,London\nBob,Paris\n";
     await using screen = await render(
       <>
         <p>Transcript text from the chat thread.</p>
-        {sized(filePreview("cities.csv"))}
+        {sized(
+          <DelimitedTablePreview
+            name="cities.csv"
+            text={contents}
+            truncated={false}
+            delimiter=","
+          />,
+        )}
       </>,
     );
     await userEvent.click(screen.getByText("London"));
@@ -1414,18 +1465,24 @@ describe("Word document preview select all", () => {
         {sized(<OpenXmlOfficeViewer src="/assets/report.docx" name="report.docx" kind="docx" />)}
       </>,
     );
-    await expect.element(screen.getByText("1 page · Fit to width")).toBeVisible();
     await expect.element(screen.getByText("Quarterly Engineering Brief")).toBeVisible();
 
     await userEvent.click(screen.getByText("Quarterly Engineering Brief"));
     await userEvent.keyboard(
       isMacPlatform(navigator.platform) ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}",
     );
-    const selection = window.getSelection()?.toString() ?? "";
-    expect(selection).toContain("Quarterly Engineering Brief");
-    expect(selection).toContain("Throughput improved after worker migration.");
-    expect(selection).not.toContain("Transcript text from the chat thread.");
-    expect(selection).not.toContain("Fit to width");
+    const selection = window.getSelection();
+    const text = selection?.toString() ?? "";
+    const scroller = document.querySelector("[data-office-pages]");
+    const fitWidth = document.querySelector('[aria-label^="Fit width"]');
+    expect(scroller).not.toBeNull();
+    expect(selection?.anchorNode).toBe(scroller);
+    expect(selection?.focusNode).toBe(scroller);
+    expect(fitWidth).not.toBeNull();
+    expect(selection?.containsNode(fitWidth as Node, true)).toBe(false);
+    expect(text).toContain("Quarterly Engineering Brief");
+    expect(text).toContain("Throughput improved after worker migration.");
+    expect(text).not.toContain("Transcript text from the chat thread.");
   });
 });
 
@@ -1440,7 +1497,21 @@ describe("PowerPoint preview select all", () => {
         const value =
           message.method === "open"
             ? [{ width: 960, height: 540, hidden: false, notes: "Mention the hiring plan." }]
-            : { kind: "cancelled" };
+            : message.method === "text"
+              ? [
+                  {
+                    text: "Quarterly roadmap slide body.",
+                    left: 0.1,
+                    top: 0.2,
+                    size: 0.05,
+                    transform: "scaleX(1)",
+                    dir: "ltr",
+                    link: undefined,
+                    title: undefined,
+                    after: undefined,
+                  },
+                ]
+              : { kind: "cancelled" };
         queueMicrotask(() =>
           this.dispatchEvent(
             new MessageEvent("message", {
@@ -1465,17 +1536,26 @@ describe("PowerPoint preview select all", () => {
         {sized(<Presentation bytes={new ArrayBuffer(8)} onDetails={noop} onError={noop} />)}
       </>,
     );
+    await expect.element(screen.getByText("Quarterly roadmap slide body.")).toBeVisible();
     await expect.element(screen.getByText("Mention the hiring plan.")).toBeVisible();
 
-    await userEvent.click(screen.getByText("Mention the hiring plan."));
+    await userEvent.click(screen.getByText("Quarterly roadmap slide body."));
     await userEvent.keyboard(
       isMacPlatform(navigator.platform) ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}",
     );
-    const selection = window.getSelection()?.toString() ?? "";
+    const selection = window.getSelection();
+    const text = selection?.toString() ?? "";
+    const scroller = document.querySelector("[data-office-pages]");
+    const fitWidth = document.querySelector('[aria-label^="Fit width"]');
+    expect(scroller).not.toBeNull();
+    expect(selection?.anchorNode).toBe(scroller);
+    expect(selection?.focusNode).toBe(scroller);
+    expect(fitWidth).not.toBeNull();
+    expect(selection?.containsNode(fitWidth as Node, true)).toBe(false);
     window.getSelection()?.removeAllRanges();
-    expect(selection).toContain("Mention the hiring plan.");
-    expect(selection).not.toContain("Transcript text from the chat thread.");
-    expect(selection).not.toContain("Slide 1 of 1");
+    expect(text).toContain("Quarterly roadmap slide body.");
+    expect(text).toContain("Mention the hiring plan.");
+    expect(text).not.toContain("Transcript text from the chat thread.");
   });
 });
 
@@ -1500,24 +1580,27 @@ describe("rendered Markdown image refresh", () => {
   it("re-mints embedded workspace images when workspace files refresh", async () => {
     using _settings = setup();
     localStorage.setItem("t3code.fileExplorerOpen", "true");
-    const seenRevisions: Array<string | null | undefined> = [];
-    state.assetUrlForRevision = (revision) => {
-      seenRevisions.push(revision);
-      return {
-        _tag: "Success",
-        url: `data:image/png;base64,${typeof revision === "string" ? "djI=" : "djE="}`,
-        expiresAt: Number.MAX_SAFE_INTEGER,
-      };
+    state.assetUrl = {
+      _tag: "Success",
+      url: "/apple-touch-icon.png",
+      expiresAt: Number.MAX_SAFE_INTEGER,
     };
-    await using screen = await render(markdownPreview(false, "![diagram](diagram.png)\n"));
-    await vi.waitFor(() => expect(seenRevisions).not.toHaveLength(0));
-    const loaded = seenRevisions.at(-1);
+    await using screen = await render(
+      markdownPreview(false, "![diagram](diagram.png)\n", "notes.mdx"),
+    );
+    const image = () => screen.container.querySelector<HTMLImageElement>('img[alt="diagram"]');
+    await vi.waitFor(() => expect(image()?.naturalWidth).toBe(180));
+    state.assetRenewed = {
+      _tag: "Success",
+      url: "/icon-512x512.png",
+      expiresAt: Number.MAX_SAFE_INTEGER,
+    };
 
     await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
 
     await vi.waitFor(() => {
-      expect(seenRevisions.at(-1)).toEqual(expect.any(String));
-      expect(seenRevisions.at(-1)).not.toBe(loaded);
+      expect(image()?.src).toContain("/icon-512x512.png");
+      expect(image()?.naturalWidth).toBe(512);
     });
   });
 });
@@ -1526,8 +1609,7 @@ describe("large rendered Markdown image refresh", () => {
   it("re-mints embedded workspace images when workspace files refresh", async () => {
     using _settings = setup();
     localStorage.setItem("t3code.fileExplorerOpen", "true");
-    const imageRevisions: Array<string | null | undefined> = [];
-    state.assetUrlForRevision = (revision) => {
+    state.assetUrlForRevision = () => {
       if (!JSON.stringify(state.assetResources.at(-1)).includes("diagram.png")) {
         return {
           _tag: "Success",
@@ -1535,10 +1617,9 @@ describe("large rendered Markdown image refresh", () => {
           expiresAt: Number.MAX_SAFE_INTEGER,
         };
       }
-      imageRevisions.push(revision);
       return {
         _tag: "Success",
-        url: `data:image/png;base64,${typeof revision === "string" ? "djI=" : "djE="}`,
+        url: "/apple-touch-icon.png",
         expiresAt: Number.MAX_SAFE_INTEGER,
       };
     };
@@ -1552,15 +1633,20 @@ describe("large rendered Markdown image refresh", () => {
       );
     await using screen = await render(markdownPreview(true, "![diagram](diagram.png)\n", "big.md"));
     await expect.element(screen.getByText("Past the first megabyte")).toBeVisible();
-    await vi.waitFor(() => expect(imageRevisions).not.toHaveLength(0));
-    const loaded = imageRevisions.at(-1);
+    const image = () => screen.container.querySelector<HTMLImageElement>('img[alt="diagram"]');
+    await vi.waitFor(() => expect(image()?.naturalWidth).toBe(180));
+    state.assetRenewed = {
+      _tag: "Success",
+      url: "/icon-512x512.png",
+      expiresAt: Number.MAX_SAFE_INTEGER,
+    };
 
     await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
     await expect.element(screen.getByText("Past the first megabyte")).toBeVisible();
 
     await vi.waitFor(() => {
-      expect(imageRevisions.at(-1)).toEqual(expect.any(String));
-      expect(imageRevisions.at(-1)).not.toBe(loaded);
+      expect(image()?.src).toContain("/icon-512x512.png");
+      expect(image()?.naturalWidth).toBe(512);
     });
   });
 });
@@ -2254,7 +2340,7 @@ it("groups a truncated preview's byte count in the app language, not the browser
   const setLanguage = async (language: string) => {
     await act(async () => {
       await updateClientSettings({ language });
-      await whenLocaleReady();
+      await setI18nLanguage(language);
     });
   };
   try {
@@ -2267,7 +2353,7 @@ it("groups a truncated preview's byte count in the app language, not the browser
       truncated: true,
     };
     await using screen = await render(<I18nProvider>{filePreview("flow.mmd")}</I18nProvider>);
-    const byteCount = () => /einer (\S+) Byte/.exec(screen.container.textContent ?? "")?.[1];
+    const byteCount = () => /Datei mit (\S+) Byte/.exec(screen.container.textContent ?? "")?.[1];
     await vi.waitFor(() => expect(byteCount()).toBe("2.345.678"));
   } finally {
     await setLanguage("en");

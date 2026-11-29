@@ -16,7 +16,7 @@ layer("059_OrchestrationV2", (it) => {
     Effect.sync(() => {
       assert.deepStrictEqual(
         migrationEntries.map(([id]) => id),
-        Array.from({ length: 124 }, (_, index) => index + 1).filter((id) => id !== 50),
+        Array.from({ length: 125 }, (_, index) => index + 1).filter((id) => id !== 50),
       );
     }),
   );
@@ -96,6 +96,7 @@ layer("059_OrchestrationV2", (it) => {
         [122, "WorkflowPools"],
         [123, "WorkflowRunSubject"],
         [124, "GuardMessageSearchTriggers"],
+        [125, "PeerLinkReachabilityErrors"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
 
@@ -185,6 +186,7 @@ layer("059_OrchestrationV2", (it) => {
         { migration_id: 122, name: "WorkflowPools" },
         { migration_id: 123, name: "WorkflowRunSubject" },
         { migration_id: 124, name: "GuardMessageSearchTriggers" },
+        { migration_id: 125, name: "PeerLinkReachabilityErrors" },
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`

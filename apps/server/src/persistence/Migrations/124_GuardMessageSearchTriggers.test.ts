@@ -38,7 +38,10 @@ it.effect("refreshes installed search triggers on a profile already at migration
     yield* insertThread("unreadable", "{not json");
     assert.isTrue(Result.isFailure(yield* Effect.result(insertMessage("new", "unreadable"))));
 
-    assert.deepEqual(yield* runMigrations(), [[124, "GuardMessageSearchTriggers"]]);
+    assert.deepEqual(yield* runMigrations(), [
+      [124, "GuardMessageSearchTriggers"],
+      [125, "PeerLinkReachabilityErrors"],
+    ]);
     yield* insertMessage("new", "unreadable");
     assert.deepEqual(
       yield* sql`

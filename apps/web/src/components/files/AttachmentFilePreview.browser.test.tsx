@@ -58,7 +58,7 @@ import {
 } from "~/hooks/useSettings";
 import { I18nProvider } from "~/i18n/I18nProvider";
 import { initializeI18n } from "~/i18n/initializeI18n";
-import { startI18n, whenLocaleReady } from "~/i18n/runtime";
+import { setI18nLanguage, startI18n } from "~/i18n/runtime";
 import { ensureLocalApi } from "~/localApi";
 import { refreshTheme, setAppearanceMode } from "~/hooks/useTheme";
 import { THEME_APPEARANCE_MODE_STORAGE_KEY } from "~/themePalette";
@@ -682,7 +682,7 @@ describe("bounded binary previews", () => {
     const setLanguage = async (language: string) => {
       await act(async () => {
         await updateClientSettings({ language });
-        await whenLocaleReady();
+        await setI18nLanguage(language);
       });
     };
     const zip = new JSZip();
@@ -1335,7 +1335,7 @@ describe("large text preview recovery", () => {
     const setLanguage = async (language: string) => {
       await act(async () => {
         await updateClientSettings({ language });
-        await whenLocaleReady();
+        await setI18nLanguage(language);
       });
     };
     try {
@@ -1713,7 +1713,7 @@ it("groups a truncated attachment's byte count in the app language, not the brow
   const setLanguage = async (language: string) => {
     await act(async () => {
       await updateClientSettings({ language });
-      await whenLocaleReady();
+      await setI18nLanguage(language);
     });
   };
   try {
@@ -1813,6 +1813,10 @@ it("refreshes authorization and retries a failed streamed attachment", async () 
     expect(screen.container.querySelector('button[aria-label="Copy contents"]')).toBeNull();
 
     await screen.getByRole("button", { name: "Try again" }).click();
+    await expect
+      .element(screen.getByRole("button", { name: "Details", exact: true }))
+      .toHaveAttribute("aria-expanded", "false");
+    await screen.getByRole("button", { name: "Details", exact: true }).click();
     // A cold large-text worker can take longer than waitFor's default to boot on CI.
     await vi.waitFor(
       () => expect(screen.container.textContent).toContain("This file contains binary data."),

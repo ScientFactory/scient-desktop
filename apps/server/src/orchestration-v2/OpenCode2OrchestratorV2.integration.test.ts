@@ -596,8 +596,11 @@ describe("OpenCode 2 through the orchestrator", () => {
             reply("session.active", { data: { [sessionID]: { type: "running" } } }),
           ];
         }
-        if (entry.label === "message.list") {
+        if (entry.label === "message.list.synthetic.response") {
+          // Recorded typed-history reads stay intact; the slash variant's extra post-turn-one
+          // read follows them, before the fork.
           return [
+            entry,
             out("message.list", { sessionID, cursor: "after-turn-one", limit: "1" }),
             reply("message.list", {
               data: [
@@ -612,10 +615,7 @@ describe("OpenCode 2 through the orchestrator", () => {
             }),
           ];
         }
-        return entry.label === "session.prompt.response.2" ||
-          entry.label?.startsWith("message.list.")
-          ? []
-          : [entry];
+        return entry.label === "session.prompt.response.2" ? [] : [entry];
       });
       const transcript = yield* OpenCode2OrchestratorReplayHarness.decodeTranscript(
         withDirectory({ ...recorded, entries }, cwd),

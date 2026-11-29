@@ -2817,7 +2817,19 @@ it.effect("drops a quarantined profile's tabs, so nothing of Scient writes there
         operation: "status",
         input: {},
       });
-      expect([status.available, status.tabId]).toEqual([false, null]);
+      expect([status.available, status.tabId]).toEqual([true, null]);
+      const navigated = yield* broker
+        .invoke({
+          scope,
+          tabId: PreviewTabId.make(opened.tabId!),
+          operation: "navigate",
+          input: { url: "https://held.example/write", timeoutMs: 4_000 },
+        })
+        .pipe(Effect.exit);
+      expect(Exit.isFailure(navigated)).toBe(true);
+      expect(contexts[0]!.page.goto.mock.calls.map(([url]) => url)).not.toContain(
+        "https://held.example/write",
+      );
     }),
   ).pipe(Effect.provide(layer)),
 );

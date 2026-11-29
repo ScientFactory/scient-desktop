@@ -805,7 +805,7 @@ it.layer(NodeServices.layer)("t3 update with a service whose home it cannot read
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
       const targetVersion = "99.0.0";
       const runtime = pinnedRuntimePaths(path, baseDir, targetVersion);
-      yield* fs.makeDirectory(runtime.versionDir, { recursive: true });
+      yield* fs.makeDirectory(path.dirname(runtime.entryPath), { recursive: true });
       yield* fs.writeFileString(runtime.entryPath, "");
       yield* fs.writeFileString(runtime.sentinelPath, `${targetVersion}\n`);
       const unitPath = path.join(baseDir, "t3code.service");
@@ -862,10 +862,10 @@ it.layer(NodeServices.layer)("t3 update with a service whose home it cannot read
         ),
       );
 
-      assert.notInclude(output, "another T3 home");
+      assert.notInclude(output, "another Scient home");
       assert.include(
         output,
-        `A background service definition was found, but its T3 home could not be determined, so it was left unchanged. Check ${unitPath}.`,
+        `A background service definition was found, but its Scient home could not be determined, so it was left unchanged. Check ${unitPath}.`,
       );
     }).pipe(
       Effect.provideService(HostProcess.Platform, "linux"),

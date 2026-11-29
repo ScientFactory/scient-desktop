@@ -1,7 +1,7 @@
 /* oxlint-disable react/no-unstable-nested-components -- These callbacks return overlays, and are invoked as render functions. */
 import { msg, T, useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
-import { FileSurfaceLoading, selectRenderedContentOnSelectAll } from "../fileSurfaceChrome";
+import { FileSurfaceLoading } from "../fileSurfaceChrome";
 import type { PaintPage } from "./OfficePages";
 // SCIENT-FORK:START
 import { ScientOfficeReader, type OfficeReaderDocument } from "~/scient/office/ScientOfficeReader";
@@ -153,11 +153,7 @@ export default function Presentation(props: {
   if (!opened) return <FileSurfaceLoading />;
   return (
     // SCIENT-FORK:START — Scient's reader draws the slides with its controls, sidebar and find.
-    <div
-      tabIndex={-1}
-      className="flex min-h-0 flex-1 flex-col outline-none"
-      onKeyDown={selectRenderedContentOnSelectAll}
-    >
+    <div className="flex min-h-0 flex-1 flex-col">
       <ScientOfficeReader
         document={{
           kind: "presentation",

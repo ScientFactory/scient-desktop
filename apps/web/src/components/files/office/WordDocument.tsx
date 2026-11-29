@@ -3,7 +3,7 @@
 import { msg } from "gt-react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { m } from "~/i18n/messages";
-import { FileSurfaceLoading, selectRenderedContentOnSelectAll } from "../fileSurfaceChrome";
+import { FileSurfaceLoading } from "../fileSurfaceChrome";
 import type { PaintPage } from "./OfficePages";
 // SCIENT-FORK:START
 import {
@@ -204,11 +204,7 @@ export default function WordDocument(props: {
   };
   return (
     // SCIENT-FORK:START — Scient's reader draws the pages with its controls, sidebar and find.
-    <div
-      tabIndex={-1}
-      className="flex min-h-0 flex-1 flex-col outline-none"
-      onKeyDown={selectRenderedContentOnSelectAll}
-    >
+    <div className="flex min-h-0 flex-1 flex-col">
       <ScientOfficeReader
         document={{
           kind: "document",

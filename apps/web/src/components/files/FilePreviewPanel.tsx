@@ -1920,6 +1920,9 @@ function FilePreviewPanelContent({
     relativePath !== null && quietMarkdownPaths.has(relativePath),
   );
   const [fileRefreshRevision, setFileRefreshRevision] = useState(0);
+  // SCIENT-FORK:START — manual and watched refreshes reach retained image and PDF viewers.
+  const retainedViewerRefreshKey = viewerRefreshKey + fileRefreshRevision;
+  // SCIENT-FORK:END
   // Folder links fail file reads; retain mutation refresh to detect conversion to files. Host folders own
   // roots; folderTrail keeps descendants.
   const breadcrumbPath =
@@ -3063,7 +3066,9 @@ function FilePreviewPanelContent({
               relativePath={relativePath}
               absolutePath={absolutePath}
               alt={relativePath}
-              refreshKey={viewerRefreshKey}
+              // SCIENT-FORK:START
+              refreshKey={retainedViewerRefreshKey}
+              // SCIENT-FORK:END
             />
           ) : relativePath && isPdf && absolutePath && pdfSource ? (
             // SCIENT-FORK: kept hidden for a while once left.
@@ -3073,7 +3078,9 @@ function FilePreviewPanelContent({
                   key={absolutePath}
                   source={pdfSource}
                   readerScope={threadRef.threadId}
-                  refreshKey={viewerRefreshKey}
+                  // SCIENT-FORK:START
+                  refreshKey={retainedViewerRefreshKey}
+                  // SCIENT-FORK:END
                   // SCIENT-FORK:START — Ask in chat quotes this PDF into the panel's conversation.
                   citeThread={threadRef}
                   // SCIENT-FORK:END

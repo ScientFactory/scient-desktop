@@ -1999,16 +1999,17 @@ const ConversationTimeline = memo(function ConversationTimeline({
     // A list that never reported loaded remounts too: its new opening is covered again.
     if (openingShownKey !== null) setOpeningShownKey(null);
     // SCIENT-FORK:END
+    // SCIENT-FORK:START — empty views keep the shared provider and announcer mounted.
     if (hideEmptyPlaceholder) {
       return (
-        <>
+        <TooltipProvider>
           {activityAnnouncer}
           <div className="h-full min-h-0" data-timeline-loading="true" />
-        </>
+        </TooltipProvider>
       );
     }
     return (
-      <>
+      <TooltipProvider>
         {activityAnnouncer}
         <div
           className="scient-reading-ui flex h-full items-center justify-center ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end)"
@@ -2018,8 +2019,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
             <T>Send a message to start the conversation.</T>
           </p>
         </div>
-      </>
+      </TooltipProvider>
     );
+    // SCIENT-FORK:END
   }
 
   return (
