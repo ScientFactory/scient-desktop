@@ -15,8 +15,8 @@ const matchesBlockAt = (start: number): boolean =>
       process.env[`GIT_CONFIG_VALUE_${start + index}`] === value,
   );
 
-let count = Number(process.env.GIT_CONFIG_COUNT ?? "0");
-while (
+const count = Number(process.env.GIT_CONFIG_COUNT ?? "0");
+if (
   Number.isInteger(count) &&
   count >= entries.length * 2 &&
   matchesBlockAt(count - entries.length) &&
@@ -27,6 +27,5 @@ while (
     delete process.env[`GIT_CONFIG_KEY_${index}`];
     delete process.env[`GIT_CONFIG_VALUE_${index}`];
   }
-  count = trimmed;
-  process.env.GIT_CONFIG_COUNT = String(count);
+  process.env.GIT_CONFIG_COUNT = String(trimmed);
 }
