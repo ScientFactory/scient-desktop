@@ -4861,6 +4861,163 @@ describe("AccountsService and Main", () => {
     }),
   );
 
+  it.effect("keeps the Undo of a new password that also names a login without a username", () =>
+    Effect.gen(function* () {
+      const storage = memoryStore();
+      const { service } = yield* makeHarness({ storage });
+      const unnamed = (site: string, before: string) =>
+        service.save({
+          name: "Unnamed login",
+          details: { kind: "website", sites: [site] },
+          secrets: { password: { type: "scient", value: before } },
+        });
+      const undoes = (accountId: AccountId, before: string) =>
+        Effect.gen(function* () {
+          const update = (yield* service.snapshot).passwordUpdates?.find(
+            (entry) => entry.accountId === accountId,
+          );
+          expect(update).toBeDefined();
+          expect(yield* service.undoPasswordUpdate(update!.undoId)).toEqual({
+            restored: 1,
+            changed: 0,
+          });
+          expect(
+            secretEquals((yield* service.resolveSecrets(accountId, ["password"])).password, before),
+          ).toBe(true);
+          // Undo gives back the password only; the login keeps the username it was given.
+          expect(
+            (yield* service.snapshot).accounts.find((row) => row.accountId === accountId)?.details,
+          ).toMatchObject({ username: "person@example.edu" });
+        });
+      // The new password's write fails once: nothing of the save lands, its username included.
+      const failsOnce = <A>(accountId: AccountId, attempt: Effect.Effect<A, AccountsError>) =>
+        Effect.gen(function* () {
+          storage.failWritesTo("accounts-state", "accounts-value-");
+          expect((yield* Effect.flip(attempt)).reason).toBe("unavailable");
+          storage.failWritesTo(undefined);
+          expect(
+            (yield* service.snapshot).accounts.find((row) => row.accountId === accountId)?.details,
+          ).not.toHaveProperty("username");
+        });
+      // Kept from the person's sign-in with a corrected password.
+      const kept = syntheticValue();
+      const typedAt = (yield* unnamed("idp.example.edu", kept)).accountId;
+      const keep = service.keepTyped(typedAt, {
+        username: "person@example.edu",
+        password: Redacted.make(syntheticValue()),
+      });
+      yield* failsOnce(typedAt, keep);
+      expect(yield* keep).toBe("kept");
+      yield* undoes(typedAt, kept);
+      // Sent by the person's own sign-in form and taken by the site.
+      const origin = "https://sso.example.edu";
+      const sent = syntheticValue();
+      const sentAt = (yield* unnamed(origin, sent)).accountId;
+      const { pendingId } = yield* service.pending({
+        type: "rotate",
+        origin,
+        username: "person@example.edu",
+        password: syntheticValue(),
+        accountId: sentAt,
+        login: {
+          name: "Unnamed login",
+          details: { kind: "website", sites: [origin], username: "person@example.edu" },
+        },
+      });
+      const settle = service.pending({
+        type: "settle",
+        pendingId: pendingId!,
+        outcome: "accepted",
+      });
+      yield* failsOnce(sentAt, settle);
+      expect(yield* settle).toEqual({ accountId: sentAt });
+      yield* undoes(sentAt, sent);
+    }),
+  );
+
+  it.effect("keeps a login's proven earlier password offered once it is given its username", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const { accountId } = yield* service.save({
+        name: "Unnamed login",
+        details: { kind: "website", sites: ["idp.example.edu"] },
+        secrets: { password: { type: "scient", value: "working-A" } },
+      });
+      yield* service.recordUse(
+        {
+          target: { type: "account", accountId },
+          action: "sign-in",
+          signInOutcome: "signed-in",
+          outcome: "ok",
+          savedPasswordUsed: true,
+        },
+        undefined,
+        true,
+      );
+      yield* service.keepTyped(accountId, {
+        username: "person@example.edu",
+        password: Redacted.make("typed-B"),
+      });
+      expect(yield* earlierPasswords(service, accountId)).toEqual(["working-A"]);
+      const row = (yield* service.snapshot).accounts.find(
+        (entry) => entry.accountId === accountId,
+      )!;
+      const [earlier] = row.secrets.password!.history!;
+      expect(earlier!.provenAt).toBeDefined();
+      yield* service.usePassword(accountId, earlier!.version);
+      expect(
+        secretEquals(
+          (yield* service.resolveSecrets(accountId, ["password"])).password,
+          "working-A",
+        ),
+      ).toBe(true);
+    }),
+  );
+
+  it.effect("keeps a login's open Undos once it is given its username", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const unnamed = (site: string, value: string, accountId?: AccountId) =>
+        service.save({
+          ...(accountId ? { accountId } : {}),
+          name: "Unnamed login",
+          details: { kind: "website", sites: [site] },
+          secrets: { password: { type: "scient", value } },
+        });
+      const password = (accountId: AccountId) =>
+        Effect.map(service.resolveSecrets(accountId, ["password"]), (values) => values.password);
+      const named = (accountId: AccountId, value: string) =>
+        service.keepTyped(accountId, {
+          username: "person@example.edu",
+          password: Redacted.make(value),
+        });
+      // An Undo of a password saved before the login was named still gives it back.
+      const { accountId: updated } = yield* unnamed("idp.example.edu", "working-A");
+      const first = (yield* unnamed("idp.example.edu", "typed-B", updated)).undoId!;
+      yield* named(updated, "typed-C");
+      const second = (yield* service.snapshot).passwordUpdates!.find(
+        (entry) => entry.undoId !== first,
+      )!.undoId;
+      yield* service.undoPasswordUpdate(second);
+      expect(secretEquals(yield* password(updated), "typed-B")).toBe(true);
+      expect(yield* service.undoPasswordUpdate(first)).toEqual({ restored: 1, changed: 0 });
+      expect(secretEquals(yield* password(updated), "working-A")).toBe(true);
+      // An earlier password removed before it was named comes back with its Undo.
+      const { accountId: removedFrom } = yield* unnamed("sso.example.edu", "working-A");
+      yield* unnamed("sso.example.edu", "typed-B", removedFrom);
+      const row = (yield* service.snapshot).accounts.find(
+        (entry) => entry.accountId === removedFrom,
+      )!;
+      const { undoId } = yield* service.removePasswordVersion(
+        removedFrom,
+        row.secrets.password!.history![0]!.version,
+      );
+      yield* named(removedFrom, "typed-C");
+      yield* service.restorePasswordVersion(undoId);
+      expect(yield* earlierPasswords(service, removedFrom)).toContain("working-A");
+    }),
+  );
+
   it.effect("verifies a kept password only when Scient signs in with it", () =>
     Effect.gen(function* () {
       const { service } = yield* makeHarness();

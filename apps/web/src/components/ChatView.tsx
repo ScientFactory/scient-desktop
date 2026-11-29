@@ -2405,6 +2405,8 @@ function ChatViewContent(props: ChatViewProps) {
     activeThreadRef,
     activeWorkspaceRoot,
   );
+  // The panel renders its tabs: never in a side chat, nor while a fork's panel is held.
+  const rightPanelContentShown = !embedded && !forkPdfContinuityPending;
   // SCIENT-FORK:END
   const activeTerminalLaunchContext =
     terminalUiLaunchContext?.threadId === activeThreadId ? terminalUiLaunchContext : null;
@@ -4226,6 +4228,16 @@ function ChatViewContent(props: ChatViewProps) {
             environmentId={activeThread.environmentId}
             handoffs={accountHandoffs.handoffs}
             canWrite={accountHandoffs.canWrite}
+            panelTabId={
+              rightPanelOpen &&
+              rightPanelContentShown &&
+              // PreviewPanel's own condition: without these it shows a message, not the page.
+              canOperatePreview &&
+              browserAvailable &&
+              renderedRightPanelSurface?.kind === "preview"
+                ? renderedRightPanelSurface.resourceId
+                : null
+            }
           />
         ) : null}
         {/* SCIENT-FORK:END */}
@@ -5395,7 +5407,7 @@ function ChatViewContent(props: ChatViewProps) {
           sideChatDisabledReason={sideChatDisabledReason}
         >
           {/* SCIENT-FORK:START — the project's file list can sit beside any tab, whose page can open it in a new window */}
-          {forkPdfContinuityPending ? null : (
+          {rightPanelContentShown ? (
             <PanelFilesLayout
               surface={renderedRightPanelSurface}
               environmentId={activeThreadRef.environmentId}
@@ -5412,7 +5424,7 @@ function ChatViewContent(props: ChatViewProps) {
                 {rightPanelContent}
               </PanelTabNewWindowProvider>
             </PanelFilesLayout>
-          )}
+          ) : null}
           {/* SCIENT-FORK:END */}
         </ChatRightPanel>
       ) : null}

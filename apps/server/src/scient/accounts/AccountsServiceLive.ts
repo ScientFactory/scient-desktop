@@ -727,6 +727,32 @@ export const layer = Layer.effect(
               .sort(),
           ].join("\n")
         : "";
+    /** The row as the login it names once given its first username: the same login, named. */
+    const namedAs = (row: StoredAccount, username: string | undefined): StoredAccount =>
+      row.summary.details.kind === "website" && !row.summary.details.username && username
+        ? { ...row, summary: { ...row.summary, details: { ...row.summary.details, username } } }
+        : row;
+    type Renamed = { readonly accountId: AccountId; readonly from: string; readonly to: string };
+    /** A receipt's copy of a login named since (`namedAs`) is that login's, named. */
+    const renamedCopy = <
+      Copy extends { readonly accountId: string; readonly identity?: string | undefined },
+    >(
+      renamed: Renamed,
+      copy: Copy,
+    ): Copy =>
+      copy.accountId === renamed.accountId && copy.identity === renamed.from
+        ? { ...copy, identity: renamed.to }
+        : copy;
+    /** The password Undos held now, after a write that named a login (`renamed`). */
+    const renameReceipts = (renamed: Renamed | undefined) => {
+      if (!renamed) return;
+      for (const [undoId, entry] of passwordUndos)
+        if (entry.field === undefined)
+          passwordUndos.set(undoId, {
+            ...entry,
+            copies: entry.copies.map((copy) => renamedCopy(renamed, copy)),
+          });
+    };
     /** A login's other copies, each with its password ref and which login it is, as now. */
     const copyRefsOf = (accountId: AccountId) =>
       loginCopies(
@@ -1410,11 +1436,13 @@ export const layer = Layer.effect(
       previousAccounts: readonly StoredAccount[] = state.accounts,
       /** What sign-ins are compared with: a row brought back by Undo signed in nothing new. */
       signInsBefore: AccountsState = state,
+      /** The row whose first username this write fills (`namedAs`): still the same login. */
+      named?: AccountId,
     ) {
       // Every path that records a sign-in passes here, in the same locked write.
       const at = yield* now;
       // Every password a login held stays in its history, in the same write as the new one.
-      const { state: historied } = withPasswordHistory(
+      const { state: historied, renamed } = withPasswordHistory(
         state,
         withProfileVersions(
           state,
@@ -1425,6 +1453,7 @@ export const layer = Layer.effect(
           at,
         ),
         at,
+        named,
       );
       const revised = withRevisions(
         state,
@@ -1487,6 +1516,7 @@ export const layer = Layer.effect(
       if (!usageOnly) bindingRevision++;
       if (batch) {
         state = next;
+        renameReceipts(renamed);
         batch.dirty = true;
         return;
       }
@@ -1498,6 +1528,7 @@ export const layer = Layer.effect(
         ),
       );
       state = next;
+      renameReceipts(renamed);
       // A restored slot goes with the last row naming its escrow; the escrow itself, with the sweep.
       for (const escrow of escrowsGone)
         yield* (
@@ -2282,6 +2313,8 @@ export const layer = Layer.effect(
       later?: { finish?: Effect.Effect<AccountSaveResult, AccountsError> },
       /** The password goes back to this ref of the login's history, no new value written. */
       reuse?: string,
+      /** A first username it fills is the same login (`namedAs`): its Previous and Undo stand. */
+      naming?: true,
     ) {
       const existing = input.accountId ? findAccount(input.accountId) : undefined;
       if (input.accountId && !existing) return yield* missing();
@@ -2520,6 +2553,10 @@ export const layer = Layer.effect(
             ),
           },
         }),
+        undefined,
+        undefined,
+        undefined,
+        naming && accountId,
       );
       const wrote = { ...values };
       // Each field's copies count only while that field's own write stands: a later save of
@@ -2831,8 +2868,11 @@ export const layer = Layer.effect(
       }
       return warnings;
     });
-    /** A login row and its password as it is now (none, for a row without one), before a save. */
-    const passwordOf = (accountId: AccountId) => {
+    /**
+     * A login row and its password as it is now (none, for a row without one), before a save; as
+     * the login `username` names it, should the save fill its first one.
+     */
+    const passwordOf = (accountId: AccountId, username?: string) => {
       const row = findAccount(accountId);
       if (!row) return [];
       // A linked password has no value of Scient's own: its link is what Undo gives back.
@@ -2842,7 +2882,7 @@ export const layer = Layer.effect(
         {
           accountId,
           // The login as it was before the save: a receipt never crosses an identity change.
-          identity: identityOf(row.summary),
+          identity: identityOf(namedAs(row, username).summary),
           beforeRevision: row.revisions?.["password"] ?? 0,
           ...(beforeSecret ? { beforeSecret } : {}),
           ...(beforeRef ? { beforeRef } : {}),
@@ -2850,10 +2890,16 @@ export const layer = Layer.effect(
       ];
     };
     /** Each copy of a login and its password as it is now, before a new one is saved. */
-    const loginPasswords = (accountId: AccountId) => {
-      const rows = state.accounts.map((account) => account.summary);
+    const loginPasswords = (accountId: AccountId, username?: string) => {
+      const rows = state.accounts.map(
+        (account) =>
+          (account.summary.accountId === accountId ? namedAs(account, username) : account).summary,
+      );
       return [accountId, ...loginCopies(rows, accountId).map((copy) => copy.accountId)].flatMap(
-        (id) => passwordOf(id).filter((entry) => entry.beforeRef !== undefined),
+        (id) =>
+          passwordOf(id, id === accountId ? username : undefined).filter(
+            (entry) => entry.beforeRef !== undefined,
+          ),
       );
     };
     /**
@@ -4014,6 +4060,8 @@ export const layer = Layer.effect(
       linkedValues: Record<string, Redacted.Redacted<string>>,
       later: SaveLater,
       eligible?: (copy: StoredAccount) => boolean,
+      /** A first username it fills names the same login (`namedAs`). */
+      naming?: true,
     ) {
       // A new password for a saved login: what it had, so one Undo gives it back (a first
       // password included, taken out again).
@@ -4021,8 +4069,11 @@ export const layer = Layer.effect(
         input.accountId !== undefined &&
         input.details.kind === "website" &&
         input.secrets["password"] !== undefined;
-      const self = passwordChange ? passwordOf(input.accountId!) : [];
-      const saved = yield* save(input, undefined, linkedValues, later);
+      const self =
+        passwordChange && input.details.kind === "website"
+          ? passwordOf(input.accountId!, naming && input.details.username)
+          : [];
+      const saved = yield* save(input, undefined, linkedValues, later, undefined, naming);
       // Saving a login the person removed brings it back for good.
       const restored = input.accountId
         ? []
@@ -4249,19 +4300,38 @@ export const layer = Layer.effect(
      * clear or removal). A version held again becomes the login's as it is now. An identity edit
      * makes the current one the edited login's, unproven, with no Previous.
      */
-    const withPasswordHistory = (before: AccountsState, after: AccountsState, at: string) => {
+    const withPasswordHistory = (
+      before: AccountsState,
+      after: AccountsState,
+      at: string,
+      named?: AccountId,
+    ) => {
       const was = new Map(before.accounts.map((row) => [row.summary.accountId, row]));
       const histories = new Map(
         (after.passwordHistory ?? []).map((history) => [history.accountId, history.versions]),
       );
       const cleared = new Set<string>();
+      /** The login this write named (`namedAs`): what was its as unnamed is its as named. */
+      let renamed: Renamed | undefined;
       const passwordHistory: PasswordHistory[] = [];
       const accounts: StoredAccount[] = [];
       for (const row of after.accounts) {
         const accountId = row.summary.accountId;
         let versions = [...(histories.get(accountId) ?? [])];
         histories.delete(accountId);
-        const old = was.get(accountId);
+        const found = was.get(accountId);
+        const old =
+          found && accountId === named && row.summary.details.kind === "website"
+            ? namedAs(found, row.summary.details.username)
+            : found;
+        // Named by this write and nothing else: its earlier passwords are the named login's too.
+        if (found && old && old !== found && identityOf(old.summary) === identityOf(row.summary)) {
+          renamed = { accountId, from: identityOf(found.summary), to: identityOf(row.summary) };
+          const { from, to } = renamed;
+          versions = versions.map((entry) =>
+            entry.identity === from ? { ...entry, identity: to } : entry,
+          );
+        }
         const current = row.values["password"];
         const previous = row.previous?.password;
         const moved = old?.values["password"] !== current || old?.previous?.password !== previous;
@@ -4347,16 +4417,33 @@ export const layer = Layer.effect(
         }
         if (versions.length) passwordHistory.push({ accountId, versions });
       }
-      const removedVersions = after.removedVersions?.filter(
-        (entry) => !cleared.has(entry.accountId),
+      const rename = renamed;
+      const removedVersions = after.removedVersions?.flatMap((entry) =>
+        cleared.has(entry.accountId)
+          ? []
+          : [
+              rename &&
+              entry.accountId === rename.accountId &&
+              entry.version.identity === rename.from
+                ? { ...entry, version: { ...entry.version, identity: rename.to } }
+                : entry,
+            ],
       );
+      const passwordUndos = rename
+        ? after.passwordUndos?.map((entry) => ({
+            ...entry,
+            copies: entry.copies.map((copy) => renamedCopy(rename, copy)),
+          }))
+        : after.passwordUndos;
       return {
         state: {
           ...after,
           accounts,
           passwordHistory,
           ...(removedVersions ? { removedVersions } : {}),
+          ...(passwordUndos ? { passwordUndos } : {}),
         },
+        renamed,
       };
     };
     /** The login's history with `versions`, for a commit. */
@@ -4640,10 +4727,7 @@ export const layer = Layer.effect(
                 ? {
                     accountId: row.summary.accountId,
                     name: row.summary.name,
-                    details: {
-                      ...details,
-                      ...(details.username || !named ? {} : { username: named }),
-                    },
+                    details: namedAs(row, named).summary.details,
                   }
                 : held.login
                   ? { name: held.login.name, details: held.login.details }
@@ -4674,6 +4758,7 @@ export const layer = Layer.effect(
               {},
               later,
               (copy) => copies.some((pinned) => pinned.accountId === copy.summary.accountId),
+              true,
             );
             // On the site's word, Scient may submit it by itself until a site refuses it.
             if (!choice.person)
@@ -6823,7 +6908,6 @@ export const layer = Layer.effect(
             const row = findAccount(accountId);
             if (!row || row.summary.details.kind !== "website") return "dropped" as const;
             const { summary } = row;
-            const details = summary.details;
             if (summary.controls.access === "off") return "dropped" as const;
             const target = { type: "account", accountId } as const;
             const linked = summary.secrets.password?.source.type;
@@ -6836,20 +6920,20 @@ export const layer = Layer.effect(
               });
               return "linked" as const;
             }
-            const before = loginPasswords(accountId);
+            const filled = namedAs(row, typed.username).summary.details;
+            const before = loginPasswords(accountId, typed.username);
             yield* save(
               {
                 accountId,
                 name: summary.name,
-                details:
-                  details.kind === "website" && details.username === undefined && typed.username
-                    ? { ...details, username: typed.username }
-                    : details,
+                details: filled,
                 secrets: { password: { type: "scient", value: Redacted.value(typed.password) } },
               },
               undefined,
               undefined,
               later,
+              undefined,
+              true,
             );
             yield* updateCopies(accountId, {
               password: { type: "scient", value: Redacted.value(typed.password) },

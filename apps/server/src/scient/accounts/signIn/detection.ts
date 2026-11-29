@@ -409,19 +409,45 @@ export const signInDetectionScript = String.raw`(() => {
     : undefined;
   // A CAPTCHA is what it renders, not its container: a visible frame of size that serves one
   // (often from another origin, so only the frame itself can be seen), or a box with content.
+  // An invisible reCAPTCHA shows nothing to solve: not its badge, its bound submit, nor its notice.
   const sized = (element) => {
     if (!visible(element)) return false;
     const box = element.getBoundingClientRect();
     return box.width >= 20 && box.height >= 20;
   };
-  const captchaBoxes = Array.from(document.querySelectorAll('[class*=captcha i], [id*=captcha i]'));
+  const invisibleAnchors = Array.from(document.querySelectorAll("iframe")).filter(frame =>
+    /^https:\/\/(www\.)?(google\.com|recaptcha\.net)\/recaptcha\/(api2|enterprise)\/anchor\?(.*&)?size=invisible(&|$)/i.test(frame.getAttribute("src") ?? ""));
+  const invisibleKeys = new Set(invisibleAnchors.map(frame => new URL(frame.src).searchParams.get("k")).filter(Boolean));
+  // What a box shows besides text: a control, a field or media, the box itself included.
+  const shown = "iframe, img, canvas, svg, video, audio, button, input, select, textarea, a, [role=button], [role=checkbox], [role=link], [role=textbox], [role=img], [contenteditable]";
+  const showsMore = (container, except = () => false) => [container, ...container.querySelectorAll(shown)]
+    .some(inner => inner.matches(shown) && visible(inner) && !invisibleAnchors.includes(inner) && !except(inner));
+  // The badge is decoration while it shows no text and nothing but invisible anchors.
+  const badgeDecoration = (element) => {
+    const badge = element.closest(".grecaptcha-badge");
+    return badge !== null && !(badge.innerText ?? "").trim() && !showsMore(badge);
+  };
+  // The bound submit: the sign-in form's one submit with an invisible anchor's key, not named as a check.
+  const boundSubmit = (box) => {
+    const key = box.getAttribute("data-sitekey");
+    const named = [box.innerText, box.value, box.getAttribute("aria-label"), box.title,
+      ...(box.getAttribute("aria-labelledby") ?? "").split(/\s+/).map(id => document.getElementById(id)?.textContent ?? "")].join(" ");
+    return Boolean(box.form) && box.type === "submit" && invisibleKeys.has(key) &&
+      [username, password, otp].some(field => field?.form === box.form) &&
+      Array.from(document.querySelectorAll("button, input")).filter(other => other.form === box.form &&
+        (other.type === "submit" || other.type === "image") && other.getAttribute("data-sitekey") === key).length === 1 &&
+      !/robot|human|verif|captcha|challenge|puzzle/i.test(named);
+  };
+  const captchaBoxes = Array.from(document.querySelectorAll('[class*=captcha i], [id*=captcha i]')).filter(box => !badgeDecoration(box) && !boundSubmit(box) &&
+    !(/^(this (site|page|form) is )?protected by (re|h)?captcha( and (the google|its) privacy policy and terms of service apply)?\.?$/i.test((box.innerText ?? "").trim().replace(/\s+/g, " ")) &&
+      !showsMore(box, inner => inner.tagName === "A" && /^https:\/\/(policies\.google\.com|(www\.)?hcaptcha\.com)\//i.test(inner.href))));
   const frames = Array.from(document.querySelectorAll("iframe")).filter(sized);
-  const captchaFrame = frames.some(frame =>
+  const captchaFrame = frames.some(frame => !invisibleAnchors.includes(frame) && (
     /captcha|turnstile|challenge/i.test([frame.getAttribute("src"), frame.title, frame.name].join(" ")) ||
-    captchaBoxes.some(box => box.contains(frame)));
+    captchaBoxes.some(box => box.contains(frame))));
   const captchaContent = captchaBoxes.some(box => visible(box) && (
     (box.innerText ?? "").trim() !== "" ||
-    Array.from(box.querySelectorAll("iframe, img, canvas, svg, input, button")).some(sized)));
+    Array.from(box.querySelectorAll("iframe, img, canvas, svg, input, button")).some(element => sized(element) && !invisibleAnchors.includes(element))));
   const captcha = captchaFrame || captchaContent;
   // A page that never painted shows no text, no control and no frame, whatever boxes it holds.
   const blank = !captcha && frames.length === 0 && !(document.body?.innerText ?? "").trim() && !Array.from(document.querySelectorAll("input, button, select, textarea, img, svg, canvas, video")).some(visible);

@@ -1,6 +1,8 @@
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { AccountId, EnvironmentId, ThreadId, type AccountHandoff } from "@t3tools/contracts";
+import { acquireBrowserSurface } from "~/browser/browserSurfaceStore";
+import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { render } from "../../../test/render";
 import { AccountHandoffs } from "./AccountApprovals";
 import { accountsState } from "./accountsState";
@@ -15,7 +17,11 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock("~/previewStateStore", async (original) => ({
   ...(await original<typeof import("~/previewStateStore")>()),
-  useThreadPreviewState: () => ({ sessions: state.sessions, desktopByTabId: {}, serverEpoch: 0 }),
+  useThreadPreviewState: () => ({
+    sessions: state.sessions,
+    desktopByTabId: {},
+    serverEpoch: null,
+  }),
 }));
 vi.mock("~/browser/previewRuntime", async (original) => ({
   ...(await original<typeof import("~/browser/previewRuntime")>()),
@@ -108,7 +114,7 @@ it("says why an agent asked, and what is typed in a tab streamed from the server
     startedAt: "2026-10-27T00:00:00Z",
     expiresAt: "2026-10-27T00:15:00Z",
   };
-  await using _screen = await render(
+  await using screen = await render(
     <AccountHandoffs
       environmentId={EnvironmentId.make("synthetic")}
       handoffs={[handoff]}
@@ -117,6 +123,66 @@ it("says why an agent asked, and what is typed in a tab streamed from the server
   );
   await expect.element(page.getByText("What you type here isn't kept.")).toBeVisible();
   await expect.element(page.getByText("To read the project's issues.")).toBeVisible();
+  // The notice stays on the card when the page moves to the browser panel.
+  await screen.rerender(
+    <AccountHandoffs
+      environmentId={EnvironmentId.make("synthetic")}
+      handoffs={[handoff]}
+      canWrite
+      panelTabId="synthetic-tab"
+    />,
+  );
+  await expect.element(page.getByText("The page is open in the browser panel.")).toBeVisible();
+  await expect.element(page.getByText("What you type here isn't kept.")).toBeVisible();
+});
+
+it("leaves the page in the browser panel while the panel shows the sign-in's tab", async () => {
+  state.sessions = { "synthetic-tab": { runtime: "desktop" } };
+  const handoff: AccountHandoff = {
+    handoffId: "synthetic-panel",
+    threadId: ThreadId.make("synthetic-thread"),
+    accountId: AccountId.make("acc_synthetic01"),
+    accountName: "Synthetic account",
+    site: "example.com",
+    kind: "captcha",
+    tabId: "synthetic-tab",
+    startedAt: "2026-10-27T00:00:00Z",
+    expiresAt: "2026-10-27T00:03:00Z",
+  };
+  const environmentId = EnvironmentId.make("synthetic");
+  const runtimeTabId = previewRuntimeTabId(
+    { environmentId, threadId: handoff.threadId },
+    null,
+    "synthetic-tab",
+  );
+  const panelRect = { x: 600, y: 0, width: 400, height: 600 };
+  const panel = acquireBrowserSurface(runtimeTabId);
+  panel.present(panelRect, true);
+  await using screen = await render(
+    <AccountHandoffs
+      environmentId={environmentId}
+      handoffs={[handoff]}
+      canWrite
+      panelTabId="synthetic-tab"
+    />,
+  );
+  await expect.element(page.getByText("The page is open in the browser panel.")).toBeVisible();
+  // regression: the card took the tab's only view, so the panel went blank.
+  expect(panel.present(panelRect, true)).toBe(true);
+
+  await screen.rerender(
+    <AccountHandoffs
+      environmentId={environmentId}
+      handoffs={[handoff]}
+      canWrite
+      panelTabId="another-tab"
+    />,
+  );
+  await expect
+    .element(page.getByText("The page is open in the browser panel."))
+    .not.toBeInTheDocument();
+  expect(panel.present(panelRect, true)).toBe(false);
+  panel.release();
 });
 
 it("inserts the code the person picks, by its id, when Scient couldn't be sure which", async () => {
