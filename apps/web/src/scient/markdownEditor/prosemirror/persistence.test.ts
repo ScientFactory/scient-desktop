@@ -1,7 +1,5 @@
-import {
-  MarkdownPersistenceCoordinator,
-  type MarkdownSaveIntent,
-} from "@scientfactory/scient-markdown";
+import { DocumentPersistenceCoordinator } from "@scientfactory/scient-document";
+import { reconcileMarkdown, type MarkdownSaveIntent } from "@scientfactory/scient-markdown";
 import { undo } from "prosemirror-history";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -9,7 +7,8 @@ import { ScientProseMirrorSession } from "./session";
 
 function harness(persist = vi.fn(async (_intent: MarkdownSaveIntent) => ({ revision: "r1" }))) {
   const read = vi.fn(async () => ({ source: "Original", revision: "r0" }));
-  const coordinator = new MarkdownPersistenceCoordinator({
+  const coordinator = new DocumentPersistenceCoordinator({
+    reconcile: reconcileMarkdown,
     source: "Original",
     revision: "r0",
     debounceMs: 60_000,

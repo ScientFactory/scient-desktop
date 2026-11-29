@@ -10,7 +10,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import { build } from "../../../../../scripts/node_modules/esbuild/lib/main.js";
+import { Rolldown } from "vite-plus/pack";
 import { afterAll, beforeAll, expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
@@ -30,16 +30,10 @@ let child: string;
 beforeAll(async () => {
   bundleDirectory = await NodeFSP.mkdtemp(NodePath.join(serverModules, ".scient-crash-"));
   child = NodePath.join(bundleDirectory, "child.mjs");
-  await build({
-    entryPoints: [NodePath.join(import.meta.dirname, "WorkspaceApplier.crash-child.ts")],
-    outfile: child,
-    bundle: true,
+  await Rolldown.build({
+    input: NodePath.join(import.meta.dirname, "WorkspaceApplier.crash-child.ts"),
     platform: "node",
-    format: "esm",
-    target: "node24",
-    banner: {
-      js: 'import { createRequire as createCrashRequire } from "node:module"; const require = createCrashRequire(import.meta.url);',
-    },
+    output: { file: child, format: "esm", codeSplitting: false },
   });
 });
 afterAll(async () => {

@@ -1,8 +1,9 @@
+import { DocumentPersistenceCoordinator } from "@scientfactory/scient-document";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
 import { EnvironmentId, ProjectWriteFileError } from "@t3tools/contracts";
-import { MarkdownPersistenceCoordinator } from "@scientfactory/scient-markdown";
+import { reconcileMarkdown } from "@scientfactory/scient-markdown";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { RpcClientError } from "effect/rpc";
@@ -106,7 +107,8 @@ describe("Markdown persistence transport", () => {
         }),
       );
     const transport = createMarkdownPersistenceTransport(target);
-    const coordinator = new MarkdownPersistenceCoordinator({
+    const coordinator = new DocumentPersistenceCoordinator({
+      reconcile: reconcileMarkdown,
       source: "Before",
       revision: "rBefore",
       write: transport.write,
@@ -211,7 +213,8 @@ describe("Markdown persistence transport", () => {
 
   it("reconfirms the cache after undo returns to the same baseline revision without writing", () => {
     const transport = createMarkdownPersistenceTransport(target);
-    const coordinator = new MarkdownPersistenceCoordinator({
+    const coordinator = new DocumentPersistenceCoordinator({
+      reconcile: reconcileMarkdown,
       source: "A",
       revision: "rA",
       write: transport.write,

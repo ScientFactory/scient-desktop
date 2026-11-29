@@ -8,7 +8,7 @@ import { chooseCodeFor } from "./codeChoice.ts";
 import { runSignInCodesWorker, type CodeReaders } from "./codeSourcesHelper.ts";
 import { readMailCodes } from "./mailCodes.ts";
 import type { CodeCandidate } from "./messageCodes.ts";
-import { readMessageCodes, serviceIdentity, serviceWords, sharedService } from "./messageCodes.ts";
+import { readMessageCodes, serviceIdentity, serviceWords } from "./messageCodes.ts";
 
 const APPLE_EPOCH_MS = Date.UTC(2001, 0, 1);
 const now = Date.UTC(2026, 10, 26, 10);
@@ -57,8 +57,7 @@ function mail(from: string, subject: string, summary: string) {
 const govIl = { name: "login.gov.il", sites: ["login.gov.il"] };
 const look = (account: typeof govIl, username?: string) => ({
   sinceMs: now - 60_000,
-  service: serviceWords(account),
-  shared: sharedService(account),
+  ...serviceIdentity(account),
   sites: account.sites,
   ...(username ? { username } : {}),
 });
@@ -152,8 +151,7 @@ describe("a code is this service's only when the message says so, and holds one 
   const overleaf = { name: "Overleaf", sites: ["overleaf.com"] };
   const overleafLook = {
     sinceMs: now - 60_000,
-    service: serviceWords(overleaf),
-    shared: sharedService(overleaf),
+    ...serviceIdentity(overleaf),
     sites: overleaf.sites,
     username: "ada@example.org",
   };

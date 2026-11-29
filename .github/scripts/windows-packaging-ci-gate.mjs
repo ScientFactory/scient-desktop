@@ -90,11 +90,24 @@ const WINDOWS_SCRIPT_PREFIXES = [
   "scripts/package.json",
 ];
 
+// Shared workspace modules in the desktop builder's import graph.
+const WINDOWS_BUILDER_INPUTS = new Set([
+  "packages/shared/src/HostProcess.ts",
+  "packages/shared/src/logging.ts",
+  "packages/shared/src/observability.ts",
+  "packages/shared/src/relayAuth.ts",
+  "packages/shared/src/schemaJson.ts",
+  "packages/shared/src/schemaYaml.ts",
+  "packages/shared/src/scientDesktopIdentity.ts",
+  "packages/shared/src/semver.ts",
+  "packages/shared/src/shell.ts",
+]);
+
 // Only ordinary packaged source qualifies for the shorter proof. Build inputs, copied trees
 // and unfamiliar paths keep the full installer fixtures when they accompany a runtime edit.
 export function windowsPackagingTier(paths) {
   for (const path of paths) {
-    if (path.startsWith(".github/")) return "full";
+    if (path.startsWith(".github/") || WINDOWS_BUILDER_INPUTS.has(path)) return "full";
     if (cannotAffectPackaging(path)) continue;
     if (
       !/^(?:apps\/(?:web|server|desktop)|packages\/[^/]+)\/src\/.+\.(?:[cm]?[jt]sx?|css)$/.test(

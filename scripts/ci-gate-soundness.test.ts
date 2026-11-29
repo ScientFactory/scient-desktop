@@ -2,6 +2,7 @@
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import { describe, expect, it } from "@effect/vitest";
 import * as YAML from "yaml";
 
@@ -158,6 +159,21 @@ describe("CI gate static soundness", () => {
       ".github/actions/setup-apt-mirrors/action.yml",
     ]) {
       expect(needsLinuxPackaging([file]), file).toBe(true);
+    }
+
+    // Workspace exports used by the desktop builder and its staging scripts.
+    const workspaceInputs = new Set<string>();
+    for (const file of collectTransitiveLocalImports(["scripts/build-desktop-artifact.ts"])) {
+      for (const match of readRepoFile(file).matchAll(
+        /from\s*["']((?:@t3tools|@scientfactory)\/[^"']+)["']/g,
+      )) {
+        const resolved = NodeURL.fileURLToPath(import.meta.resolve(match[1]!));
+        workspaceInputs.add(NodePath.relative(root, resolved).split(NodePath.sep).join("/"));
+      }
+    }
+    expect(workspaceInputs).toContain("packages/shared/src/scientDesktopIdentity.ts");
+    for (const file of collectTransitiveLocalImports([...workspaceInputs])) {
+      expect(windowsPackagingTier([file]), file).toBe("full");
     }
 
     // Electron Builder afterPack / afterSign / sign hooks and their transitive imports.

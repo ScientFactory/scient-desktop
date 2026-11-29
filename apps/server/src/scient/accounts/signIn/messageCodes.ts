@@ -89,10 +89,6 @@ export function serviceIdentity(input: Parameters<typeof serviceWords>[0]) {
   };
 }
 
-/** Whether only a domain other services share names the service (gov.il, or huji.ac.il's). */
-export const sharedService = (input: Parameters<typeof serviceWords>[0]) =>
-  serviceIdentity(input).shared;
-
 /**
  * The sign-in code in a message's text, when it talks about a code and names this service. A fresh
  * code from anyone else must never go into this site's page, so anything unclear goes to the card.
@@ -124,11 +120,6 @@ export function namedCodeInText(
   const named = service.some((word) => words.has(word));
   const code = named ? anyCodeInText(codeText) : undefined;
   return code === undefined ? undefined : { code, shared: false };
-}
-
-/** The code `namedCodeInText` finds, for a service named by its own words. */
-export function codeInText(text: string, service: ReadonlyArray<string>, sender?: string | null) {
-  return namedCodeInText(text, service, sender)?.code;
 }
 
 /**

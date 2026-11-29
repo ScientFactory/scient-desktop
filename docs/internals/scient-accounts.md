@@ -960,7 +960,7 @@ unless turned off and readable only with Full Disk Access; a `code` the agent pa
 (`askCode`), which reaches every device and never completes when no one can answer. Gmail's Atom
 feed is not a source: it answers 401 even with the inbox open in the same profile.
 
-A reader returns every message that names the service (`codeInText`) since the wait began (−10 s
+A reader returns every message that names the service (`namedCodeInText`) since the wait began (−10 s
 for a phone's clock, for offering only); mail only from the site's registrable domain. `chooseCode`
 inserts one with no click only when it is certain: the one distinct unused code, in a message that
 arrived after the last submit that sent something (`requestedAt`; a new challenge in the same

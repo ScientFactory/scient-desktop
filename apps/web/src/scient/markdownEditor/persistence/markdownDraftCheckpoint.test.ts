@@ -1,5 +1,6 @@
+import { DocumentPersistenceCoordinator } from "@scientfactory/scient-document";
 import "fake-indexeddb/auto";
-import { MarkdownPersistenceCoordinator } from "@scientfactory/scient-markdown";
+import { reconcileMarkdown } from "@scientfactory/scient-markdown";
 import { EnvironmentId } from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import {
@@ -24,7 +25,8 @@ function memoryStore(initial?: MarkdownDraftCheckpoint) {
   return { store, value: () => value };
 }
 function snapshot(draftSource = "A", baselineSource = "A") {
-  return new MarkdownPersistenceCoordinator({
+  return new DocumentPersistenceCoordinator({
+    reconcile: reconcileMarkdown,
     source: baselineSource,
     revision: `r${baselineSource}`,
     draftSource,
@@ -430,7 +432,8 @@ it("retains an accepted missing hold even when every source byte equals baseline
 
 it("replays the exact ambiguous publication identity recovered from IndexedDB instead of generating another", async () => {
   let rejectWrite!: (error: unknown) => void;
-  const coordinator = new MarkdownPersistenceCoordinator({
+  const coordinator = new DocumentPersistenceCoordinator({
+    reconcile: reconcileMarkdown,
     source: "A",
     revision: "rA",
     write: () =>
@@ -454,7 +457,8 @@ it("replays the exact ambiguous publication identity recovered from IndexedDB in
   };
   await indexedDbMarkdownDrafts.replace("restart-identity", undefined, value);
   const recovered = (await indexedDbMarkdownDrafts.read("restart-identity"))!;
-  const replay = new MarkdownPersistenceCoordinator({
+  const replay = new DocumentPersistenceCoordinator({
+    reconcile: reconcileMarkdown,
     source: recovered.baselineSource,
     revision: recovered.baselineRevision,
     draftSource: recovered.draftSource,

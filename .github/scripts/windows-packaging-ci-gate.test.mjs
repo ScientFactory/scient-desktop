@@ -25,6 +25,7 @@ NodeTest.test("only ordinary packaged source receives the PR installer proof", (
   for (const input of [
     "apps/desktop/resources/installer.nsh",
     "apps/desktop/src/electron/ElectronUpdater.ts",
+    "packages/shared/src/scientDesktopIdentity.ts",
     "packages/shared/src/windowsSecurityDescriptor.ts",
     "native/resource-monitor/build.rs",
     ".cargo/config.toml",

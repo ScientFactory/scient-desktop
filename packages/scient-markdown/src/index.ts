@@ -21,15 +21,14 @@ export {
   type MarkdownExternalConflict,
   type MarkdownSaveIntent,
 } from "./session.ts";
-export {
-  MarkdownPersistenceCoordinator,
-  type MarkdownAuthorizedCurrentReview,
-  type MarkdownPersistenceFailureKind,
-  type MarkdownPersistenceOptions,
-  type MarkdownPersistenceReadResult,
-  type MarkdownPersistenceSnapshot,
-  type MarkdownExternalUpdate,
-  type PrepareMarkdownExternalUpdate,
+export type {
+  MarkdownAuthorizedCurrentReview,
+  MarkdownPersistenceFailureKind,
+  MarkdownPersistenceOptions,
+  MarkdownPersistenceReadResult,
+  MarkdownPersistenceSnapshot,
+  MarkdownExternalUpdate,
+  PrepareMarkdownExternalUpdate,
 } from "./persistenceCoordinator.ts";
 export { reconcileMarkdown, type MarkdownReconciliation } from "./reconciliation.ts";
 export {

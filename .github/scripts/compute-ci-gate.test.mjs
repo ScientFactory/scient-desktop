@@ -9,7 +9,6 @@ import {
   computeQualificationSuites,
   intelToolkitTier,
   toolkitTransitions,
-  needsComputeQualification,
   testGatePasses,
 } from "./compute-ci-gate.mjs";
 
@@ -103,7 +102,6 @@ NodeTest.test(
       computeQualificationSuites([product]),
       suites(false, false, true, "linux"),
     );
-    NodeAssert.equal(needsComputeQualification([product]), true);
     for (const path of [
       "apps/server/src/scient/data/DataViews.ts",
       "apps/server/src/scient/data/DataViews.live.test.ts",
@@ -111,9 +109,9 @@ NodeTest.test(
     ]) {
       NodeAssert.deepEqual(computeQualificationSuites([path]), suites(false, false, true, "linux"));
     }
-    NodeAssert.equal(
-      needsComputeQualification(["apps/server/src/scient/data/DataViews.scale.live.test.ts"]),
-      false,
+    NodeAssert.deepEqual(
+      computeQualificationSuites(["apps/server/src/scient/data/DataViews.scale.live.test.ts"]),
+      neither,
     );
     NodeAssert.deepEqual(
       computeQualificationSuites(["apps/server/src/scient/compute/managed-python/uv.lock"]),
@@ -141,6 +139,11 @@ NodeTest.test("Compute's own code and how it runs select both suites on every pl
     "apps/server/src/scient/compute/bridge/scient_compute_bridge.py",
     "apps/server/src/scient/execution/LocalOwnedProcess.ts",
     "apps/server/src/atomicWrite.ts",
+    "apps/server/src/localEndpoints/OwnedLocalEndpointRegistry.ts",
+    "packages/scient-compute/src/service.ts",
+    "packages/contracts/src/scientCompute.ts",
+    ".github/scripts/compute-ci-gate.mjs",
+    ".github/scripts/compute-ci-gate.test.mjs",
     "apps/server/vite.config.ts",
     "packages/scient-execution/src/index.ts",
     "packages/scient-project-init/src/index.ts",
@@ -221,35 +224,8 @@ NodeTest.test("selection is a union: adding files never removes required coverag
   NodeAssert.deepEqual(computeQualificationSuites([]), neither);
 });
 
-NodeTest.test(
-  "native inputs, lifecycle dependencies and the gate itself trigger qualification",
-  () => {
-    for (const path of [
-      "apps/server/src/scient/compute/PythonKernel.integration.test.ts",
-      "apps/server/src/scient/execution/LocalOwnedProcess.ts",
-      "apps/server/src/atomicWrite.ts",
-      "apps/server/src/preview/PortScannerPythonCompute.integration.test.ts",
-      "apps/server/src/localEndpoints/OwnedLocalEndpointRegistry.ts",
-      "apps/server/scripts/compute-recipes.ts",
-      "packages/scient-compute/src/service.ts",
-      "packages/contracts/src/scientCompute.ts",
-      "pnpm-lock.yaml",
-      "pnpm-workspace.yaml",
-      "package.json",
-      "apps/server/package.json",
-      "apps/server/vite.config.ts",
-      ".github/workflows/ci.yml",
-      ".github/workflows/scient-compute-python-kernel.yml",
-      ".github/scripts/compute-ci-gate.mjs",
-      ".github/scripts/compute-ci-gate.test.mjs",
-    ])
-      NodeAssert.equal(needsComputeQualification([path]), true, path);
-  },
-);
-
-NodeTest.test("unrelated changes and empty diffs do not schedule native kernels", () => {
-  NodeAssert.equal(needsComputeQualification([]), false);
-  NodeAssert.equal(needsComputeQualification(["README.md", "apps/web/src/App.tsx"]), false);
+NodeTest.test("unrelated changes do not schedule native kernels", () => {
+  NodeAssert.deepEqual(computeQualificationSuites(["README.md", "apps/web/src/App.tsx"]), neither);
 });
 
 NodeTest.test("all result combinations reject failures, cancellations and unexpected skips", () => {

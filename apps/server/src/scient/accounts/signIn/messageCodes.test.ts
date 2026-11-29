@@ -4,7 +4,13 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import { describe, expect, it } from "vite-plus/test";
-import { attributedText, codeInText, readMessageCodes, serviceWords } from "./messageCodes.ts";
+import {
+  attributedText,
+  namedCodeInText,
+  readMessageCodes,
+  serviceIdentity,
+  serviceWords,
+} from "./messageCodes.ts";
 
 const APPLE_EPOCH_MS = Date.UTC(2001, 0, 1);
 
@@ -19,7 +25,9 @@ describe("sign-in codes in messages", () => {
     ["Call Example on 03-1234567 about your code", undefined],
     ["Your Other Bank code is 482913", undefined],
   ])("%s", (text, code) => {
-    expect(codeInText(text, service)).toBe(code);
+    expect(namedCodeInText(text, service)).toEqual(
+      code === undefined ? undefined : { code, shared: false },
+    );
   });
 
   it("names a service by its sites and account, not by what every site shares", () => {
@@ -84,27 +92,47 @@ describe("sign-in codes in messages", () => {
 it("needs the service's whole name, so a domain label can't match inside another word", () => {
   const service = serviceWords({ name: "Sydney", sites: ["sydney.edu.au"] });
   expect(service).not.toContain("edu");
-  expect(codeInText("Your Schedule code is 123456", service)).toBeUndefined();
-  expect(codeInText("Sydney University code 123456", service)).toBe("123456");
+  expect(namedCodeInText("Your Schedule code is 123456", service)).toBeUndefined();
+  expect(namedCodeInText("Sydney University code 123456", service)).toEqual({
+    code: "123456",
+    shared: false,
+  });
 });
 
 it("takes the code from the message, never the sender's number or a year", () => {
   const service = serviceWords({ name: "Example", sites: ["example.com"] });
-  expect(codeInText("Your verification code is 482913", service, "Example")).toBe("482913");
-  expect(codeInText("Example: your code is 482913", service, "32665")).toBe("482913");
-  expect(codeInText("In 2026 Example code is 482913", service)).toBe("482913");
-  expect(codeInText("G-482913 is your Example verification code.", service)).toBe("482913");
+  expect(namedCodeInText("Your verification code is 482913", service, "Example")).toEqual({
+    code: "482913",
+    shared: false,
+  });
+  expect(namedCodeInText("Example: your code is 482913", service, "32665")).toEqual({
+    code: "482913",
+    shared: false,
+  });
+  expect(namedCodeInText("In 2026 Example code is 482913", service)).toEqual({
+    code: "482913",
+    shared: false,
+  });
+  expect(namedCodeInText("G-482913 is your Example verification code.", service)).toEqual({
+    code: "482913",
+    shared: false,
+  });
 });
 
 describe("codes for a site named only with generic words (Step 7)", () => {
   it("matches login.gov.il's codes by its domain, written out or as the sender ID", () => {
-    const service = serviceWords({ name: "login.gov.il", sites: ["login.gov.il"] });
+    const { service, shared } = serviceIdentity({ name: "login.gov.il", sites: ["login.gov.il"] });
     // regression: "login" and "gov" are generic and "il" too short, so nothing matched.
     expect(service).toEqual(["gov.il", "govil"]);
-    expect(codeInText("קוד האימות שלך לאתר gov.il הוא 482913", service, "GOVIL")).toBe("482913");
-    expect(codeInText("קוד אימות: 482913", service, "GOVIL")).toBe("482913");
+    expect(
+      namedCodeInText("קוד האימות שלך לאתר gov.il הוא 482913", service, "GOVIL", shared),
+    ).toEqual({ code: "482913", shared: true });
+    expect(namedCodeInText("קוד אימות: 482913", service, "GOVIL", shared)).toEqual({
+      code: "482913",
+      shared: true,
+    });
     // Another service's code is not this site's.
-    expect(codeInText("Your Bank code is 482913", service, "MYBANK")).toBeUndefined();
+    expect(namedCodeInText("Your Bank code is 482913", service, "MYBANK", shared)).toBeUndefined();
   });
 
   it("keeps the specific words a site has, and falls back for every all-generic host", () => {

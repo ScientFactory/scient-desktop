@@ -1,3 +1,4 @@
+import { DocumentPersistenceCoordinator } from "@scientfactory/scient-document";
 import {
   runStressScenario,
   totalStressStats,
@@ -6,8 +7,7 @@ import {
 } from "@scientfactory/scient-document/testing";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { MarkdownPersistenceCoordinator } from "./persistenceCoordinator.ts";
-import type { MarkdownReconciliation } from "./reconciliation.ts";
+import { reconcileMarkdown, type MarkdownReconciliation } from "./reconciliation.ts";
 
 /**
  * Tracked paragraphs sit between structural blocks neither side edits; every published source must
@@ -130,7 +130,7 @@ const markdown: StressDocumentFormat = {
   },
 };
 
-describe("MarkdownPersistenceCoordinator under randomized interleavings", () => {
+describe("Markdown persistence under randomized interleavings", () => {
   beforeEach(() => {
     vi.useFakeTimers();
   });
@@ -147,7 +147,8 @@ describe("MarkdownPersistenceCoordinator under randomized interleavings", () => 
       expect(markdown.validate!(INITIAL)).toBeNull();
       const result = await runStressScenario<MarkdownReconciliation>({
         format: markdown,
-        createCoordinator: (options) => new MarkdownPersistenceCoordinator(options),
+        createCoordinator: (options) =>
+          new DocumentPersistenceCoordinator({ ...options, reconcile: reconcileMarkdown }),
         advanceTime: async (ms) => {
           await vi.advanceTimersByTimeAsync(ms);
         },

@@ -188,11 +188,6 @@ export function toolkitTransitions(tier = "full") {
   throw new Error(`Unknown managed toolkit tier: ${tier}`);
 }
 
-export function needsComputeQualification(paths, context = null) {
-  const suites = computeQualificationSuites(paths, context);
-  return suites.realKernel || suites.managedPython || suites.pythonProduct;
-}
-
 export function testGatePasses({ workspace, detection, changed, native }) {
   return (
     workspace === "success" &&

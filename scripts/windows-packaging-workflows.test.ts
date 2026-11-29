@@ -143,19 +143,33 @@ it("builds a missing Windows monitor under the exact cache key that packaging re
     enableCrossOsArchive: true,
     key: "${{ steps.windows_monitor.outputs.cache-primary-key }}",
   });
+});
+
+it("shares the monitor build inputs between packaging and release for each target", () => {
+  const windowsRestore = installer.find((s) => s.id === "resource_monitor_cache")!;
   const releaseCache = (release.build_desktop.steps as Step[]).find(
     (s) => s.id === "resource_monitor_cache",
   )!;
-  const resolveKey = (key: string) =>
+  const resolveKey = (key: string, platform: string, target: string) =>
     key.replace(/\$\{\{ (.*?) \}\}/g, (_, expr: string) =>
       String(
         NodeVM.runInNewContext(expr, {
-          matrix: { platform: "win", rust_target: "x86_64-pc-windows-msvc" },
+          matrix: { platform, rust_target: target },
           hashFiles: (...files: string[]) => files.join("|"),
         }),
       ),
     );
-  expect(resolveKey(releaseCache.with!.key as string)).toBe(resolveKey(key));
+  const linuxRestore = (jobsOf("linux-packaging").jobs.appimage.steps as Step[]).find(
+    (s) => s.id === "resource_monitor_cache",
+  )!;
+  for (const [platform, target, packagingKey] of [
+    ["win", "x86_64-pc-windows-msvc", windowsRestore.with!.key as string],
+    ["linux", "x86_64-unknown-linux-gnu", linuxRestore.with!.key as string],
+  ] as const) {
+    const resolved = resolveKey(packagingKey, platform, target);
+    expect(resolved).toContain("native/resource-monitor/build.rs");
+    expect(resolveKey(releaseCache.with!.key as string, platform, target)).toBe(resolved);
+  }
 });
 
 it("requires full proof of the release installer before reporting its digest for assembly", () => {

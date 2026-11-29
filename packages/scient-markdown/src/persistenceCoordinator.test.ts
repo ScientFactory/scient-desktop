@@ -1,7 +1,8 @@
+import { DocumentPersistenceCoordinator } from "@scientfactory/scient-document";
+import { reconcileMarkdown } from "./reconciliation.ts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
-  MarkdownPersistenceCoordinator,
   type MarkdownPersistenceFailureKind,
   type MarkdownPersistenceOptions,
   type MarkdownPersistenceReadResult,
@@ -34,7 +35,8 @@ function fixture(overrides: Partial<MarkdownPersistenceOptions> = {}) {
     return { revision: disk.revision };
   });
   const read = vi.fn(async () => disk);
-  const coordinator = new MarkdownPersistenceCoordinator({
+  const coordinator = new DocumentPersistenceCoordinator({
+    reconcile: reconcileMarkdown,
     source: "A",
     revision: "rA",
     write,
@@ -61,7 +63,7 @@ const settleMicrotasks = async () => {
   await Promise.resolve();
 };
 
-describe("MarkdownPersistenceCoordinator", () => {
+describe("Markdown persistence", () => {
   it("publishes an offline verification retry as retained read work before notifying observers", async () => {
     let composing = true;
     const h = fixture({ prepareExternalUpdate: () => (composing ? "defer" : () => {}) });
