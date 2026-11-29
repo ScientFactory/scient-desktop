@@ -204,26 +204,28 @@ export default function WordDocument(props: {
   };
   return (
     // SCIENT-FORK:START — Scient's reader draws the pages with its controls, sidebar and find.
-    <ScientOfficeReader
-      document={{
-        kind: "document",
-        pages: opened.pages,
-        paint: opened.paint,
-        complete: opened.complete,
-        ...opened.reader,
-      }}
-      scrollRef={scroll}
-      onError={onError}
-      // SCIENT-FORK:END
-      overlay={(index) => (
-        <WordTextLayer
-          engine={opened.engine}
-          index={index}
-          page={opened.pages[index]}
-          follow={follow}
-        />
-      )}
-    />
+    <div className="flex min-h-0 flex-1 flex-col">
+      <ScientOfficeReader
+        document={{
+          kind: "document",
+          pages: opened.pages,
+          paint: opened.paint,
+          complete: opened.complete,
+          ...opened.reader,
+        }}
+        scrollRef={scroll}
+        onError={onError}
+        // SCIENT-FORK:END
+        overlay={(index) => (
+          <WordTextLayer
+            engine={opened.engine}
+            index={index}
+            page={opened.pages[index]}
+            follow={follow}
+          />
+        )}
+      />
+    </div>
   );
 }
 

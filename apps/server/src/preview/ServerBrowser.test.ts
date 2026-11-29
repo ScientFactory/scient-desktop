@@ -2817,7 +2817,19 @@ it.effect("drops a quarantined profile's tabs, so nothing of Scient writes there
         operation: "status",
         input: {},
       });
-      expect([status.available, status.tabId]).toEqual([false, null]);
+      expect([status.available, status.tabId]).toEqual([true, null]);
+      const navigated = yield* broker
+        .invoke({
+          scope,
+          tabId: PreviewTabId.make(opened.tabId!),
+          operation: "navigate",
+          input: { url: "https://held.example/write", timeoutMs: 4_000 },
+        })
+        .pipe(Effect.exit);
+      expect(Exit.isFailure(navigated)).toBe(true);
+      expect(contexts[0]!.page.goto.mock.calls.map(([url]) => url)).not.toContain(
+        "https://held.example/write",
+      );
     }),
   ).pipe(Effect.provide(layer)),
 );
@@ -5399,6 +5411,39 @@ it.effect("preview_open reports a hidden desktop tab it reveals as visible", () 
 
       expect(opened.visible).toBe(true);
       expect(opened.tabs).toEqual([expect.objectContaining({ tabId, visible: true })]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("browser automation stays available without an open tab", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const emptyScope = {
+        ...scope,
+        threadId: ThreadId.make("empty-browser-thread"),
+      };
+      const empty = yield* broker.invoke<PreviewAutomationStatus>({
+        scope: emptyScope,
+        operation: "status",
+        input: {},
+      });
+      expect(empty).toMatchObject({ available: true, visible: false, tabId: null });
+      yield* broker.invoke({ scope, tabId, operation: "close", input: {} });
+      const closed = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "status",
+        input: {},
+      });
+      expect(closed).toMatchObject({ available: true, visible: false, tabId: null });
+      expect(contexts).toHaveLength(1);
+      const reopened = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { open: false },
+      });
+      expect(reopened.available).toBe(true);
+      expect(reopened.tabId).not.toBeNull();
     }),
   ).pipe(Effect.provide(layer)),
 );

@@ -646,12 +646,12 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
   );
 
   it.effect.each(
-    (["appended", "last", "absent", "duplicate", "weak", "foreign-thread"] as const).map(
-      (boundary) => ({
-        caseTitle: `cuts frozen native forks at an inclusive confirmed boundary: ${boundary}`,
-        boundary,
-      }),
-    ),
+    (
+      ["appended", "last", "absent", "duplicate", "weak", "foreign-thread", "command-cut"] as const
+    ).map((boundary) => ({
+      caseTitle: `cuts frozen native forks at an inclusive confirmed boundary: ${boundary}`,
+      boundary,
+    })),
   )("$caseTitle", ({ boundary }) =>
     Effect.gen(function* () {
       const FORK = "ses_f1484db83ffeLGtrRCFimo1H0e";
@@ -662,13 +662,16 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         type: "user",
       };
       const appended = { ...selectedMessage, id: "msg_appended", time: { created: 2 } };
-      const shouldFork = boundary === "appended" || boundary === "last";
+      const commandPath = boundary === "command-cut";
+      const command = { ...appended, id: "msg_command", time: { created: 3 } };
+      const shouldFork =
+        boundary === "appended" || boundary === "last" || boundary === "command-cut";
       const shouldRead = boundary !== "weak" && boundary !== "foreign-thread";
       const { runtime, thread } = yield* resumed([
         out("session.prompt", { sessionID: SESSION, id: PROMPT_ID, text: "<any>" }),
         promptAccepted,
         event("session.execution.succeeded", { sessionID: SESSION }),
-        ...(shouldRead
+        ...(shouldRead && !commandPath
           ? [
               out("message.list", { sessionID: SESSION, limit: "100", type: "user" }),
               reply("message.list", {
@@ -686,11 +689,19 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
               reply("message.list", { data: [], cursor: {} }),
             ]
           : []),
+        ...(commandPath
+          ? [
+              out("message.list", { sessionID: SESSION, order: "asc", limit: "100" }),
+              reply("message.list", { data: [selectedMessage, appended, command], cursor: {} }),
+              out("message.list", { sessionID: SESSION, cursor: "cursor_next", limit: "1" }),
+              reply("message.list", { data: [command], cursor: {} }),
+            ]
+          : []),
         ...(shouldFork
           ? [
               out("session.fork", {
                 sessionID: SESSION,
-                ...(boundary === "appended" ? { before: "msg_appended" } : {}),
+                ...(boundary === "last" ? {} : { before: "msg_appended" }),
               }),
               replyData("session.fork", sessionInfo({ id: FORK })),
               out("session.update", { sessionID: FORK, permissions: "<any>" }),
@@ -730,11 +741,22 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           : boundary === "foreign-thread"
             ? { ...confirmed, providerThreadId: ProviderThreadId.make("foreign-provider-thread") }
             : confirmed;
+      // A slash command after the selected turn is retained as a weak command-cursor turn.
+      const commandTurn: OrchestrationV2ProviderTurn = {
+        ...confirmed,
+        id: ProviderTurnId.make("provider-turn:command"),
+        ordinal: confirmed.ordinal + 1,
+        nativeTurnRef: {
+          ...confirmed.nativeTurnRef,
+          nativeId: "command-cursor:cursor_next",
+          strength: "weak",
+        },
+      };
       // Admission retained this turn only; native history may already contain a later prompt.
       const forked = yield* runtime
         .forkThread({
           sourceProviderThread: thread,
-          sourceProviderTurns: [selected],
+          sourceProviderTurns: [selected, ...(commandPath ? [commandTurn] : [])],
           providerTurnId: selected.id,
           targetThreadId: ThreadId.make("thread:opencode2-adapter:fork"),
         })

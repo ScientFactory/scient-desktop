@@ -1915,13 +1915,28 @@ it.layer(testLayer)("Droid native inactivity supervision", (it) => {
           });
           yield* h.send(1, "full-access");
           assert.equal((yield* h.terminal).status, "completed");
-          const completed = h.recorded.flatMap((event) =>
+          const completedUpdates = h.recorded.flatMap((event) =>
             event.type === "turn_item.updated" &&
             (event.turnItem.type === "reasoning" || event.turnItem.type === "assistant_message") &&
             event.turnItem.status === "completed"
               ? [event.turnItem]
               : [],
           );
+          // Upstream republishes each completed assistant item at finish with phase final_answer.
+          // The first completion per item ID fixes the ordered segment list; later completions must
+          // repeat the same item text, and assistant completions must carry the final-answer phase.
+          const firstCompleted = new Map<string, (typeof completedUpdates)[number]>();
+          for (const item of completedUpdates) {
+            const first = firstCompleted.get(item.id);
+            if (first === undefined) {
+              firstCompleted.set(item.id, item);
+              continue;
+            }
+            assert.equal(item.type, first.type);
+            assert.equal(item.text, first.text);
+            if (item.type === "assistant_message") assert.equal(item.phase, "final_answer");
+          }
+          const completed = [...firstCompleted.values()];
           assert.deepEqual(
             completed.map((item) => [item.type, item.text]),
             [
@@ -1931,7 +1946,7 @@ it.layer(testLayer)("Droid native inactivity supervision", (it) => {
               ["reasoning", "Now the second audit."],
             ],
           );
-          assert.equal(new Set(completed.map((item) => item.id)).size, 4);
+          assert.equal(firstCompleted.size, 4);
         }),
       ),
   );

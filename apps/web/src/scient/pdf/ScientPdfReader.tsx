@@ -28,6 +28,7 @@ import {
   type SetStateAction,
 } from "react";
 
+import { isScopedSelectAllEvent } from "~/components/files/fileSurfaceChrome";
 import { m as resolveMessage } from "~/i18n/messages";
 import { DropdownMenuItem, DropdownMenuSeparator } from "~/components/ui/menu";
 import { Button } from "~/components/ui/button";
@@ -996,6 +997,19 @@ function LoadedScientPdfReader(props: {
             ref={setContainer}
             className="scient-pdf-presentation-mount"
             tabIndex={0}
+            onKeyDown={(event) => {
+              const presented = reader.presentation?.container;
+              const target = event.nativeEvent.composedPath()[0];
+              if (
+                !presented ||
+                !isScopedSelectAllEvent(event) ||
+                (target instanceof Element &&
+                  target.closest("input,textarea,select,[contenteditable='true']"))
+              )
+                return;
+              event.preventDefault();
+              presented.ownerDocument.getSelection()?.selectAllChildren(presented);
+            }}
             onDoubleClick={(event) => {
               if (isEditedDocument || !currentPresentation) return;
               const onInverseSearch = props.syncNavigation?.onInverseSearch;

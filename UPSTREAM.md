@@ -731,6 +731,15 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`94d26165e46df191b75871de3eebca02709440b5` is recorded in
+[the 2026-11-29 94d26165e46 receipt](docs/internals/t3-upstream-sync-20261129-94d26165e46.md), Scient PR #1190.
+Literal merge `95ef4d9670f8e5cd3526cc33a1f7c576c1482894` has owned base
+`4e6a0cf3a7659c0eb93839f34c43491e39b7ab40` and the frozen official target as parents, retaining
+the 115 official commits after `ddeb226831`. The range improves preview refresh and selection,
+worktree safety and provider recovery. T3's Chrome identity for the desktop browser replaces
+Scient's per-site rule. Release remains separate.
+
+The previous committed alignment through
 `ddeb226831a3cbca8d6d07f362e9c55f82b41eab` is recorded in
 [the 2026-11-28 ddeb226831 receipt](docs/internals/t3-upstream-sync-20261128-ddeb226831.md), Scient PR #1180.
 Literal merge `5f69412114443ec2f701ccab819c2a41ad3b46ab` has owned base

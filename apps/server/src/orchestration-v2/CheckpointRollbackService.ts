@@ -277,12 +277,9 @@ export const layer: Layer.Layer<
               gitWorkflow.pruneWorktrees({ cwd: checkout.repositoryPath }).pipe(
                 Effect.andThen(
                   gitWorkflow.createWorktree(
-                    {
-                      cwd: checkout.repositoryPath,
-                      refName: branch,
-                      path: checkout.worktreePath,
-                    },
-                    { skipBackgroundIndexRefresh: true },
+                    { cwd: checkout.repositoryPath, refName: branch, path: checkout.worktreePath },
+                    // The restore that follows needs index.lock.
+                    { refreshIndexBeforeReturning: true },
                   ),
                 ),
               ),
@@ -322,7 +319,7 @@ export const layer: Layer.Layer<
                 Effect.andThen(
                   gitWorkflow.createWorktree(
                     { cwd: project.value.workspaceRoot, refName: branch, path: worktreePath },
-                    { skipBackgroundIndexRefresh: true },
+                    { refreshIndexBeforeReturning: true },
                   ),
                 ),
               );
