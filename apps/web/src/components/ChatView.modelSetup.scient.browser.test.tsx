@@ -681,9 +681,44 @@ it("keeps room Send enabled on a running thread with signed-out Antigravity", as
   await userEvent.keyboard("Room note while running");
   const roomButton = page.getByRole("button", { name: "Send to room" });
   await expect.element(roomButton).toBeEnabled();
+  // The modifier sends to the signed-out agent instead, so Send is off and names why.
+  await userEvent.keyboard("{ControlOrMeta>}");
+  await expect.element(roomButton).not.toBeInTheDocument();
+  await vi.waitFor(() =>
+    expect(document.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true),
+  );
+  await userEvent.keyboard("{/ControlOrMeta}");
+  await expect.element(roomButton).toBeEnabled();
   await roomButton.click();
   await vi.waitFor(() => expect(postedRoomMessages()).toHaveLength(1));
   expect(sentMessages()).toEqual([]);
+});
+
+it("sends a request the composer took as the agent's to the agent, past the room", async () => {
+  const name = "setup-agent-insert";
+  await using _app = await openThread(name, "codex", "gpt-5.4", [CODEX_PROVIDER], {
+    room: ACTIVE_ROOM,
+  });
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make(name));
+  await userEvent.click(editor);
+  await userEvent.keyboard("Room note");
+  // Overleaf's deferred Ask the agent: appended to an occupied draft, for the agent.
+  expect(
+    composer.ref?.current?.insertTextAtEnd(askAgentMessage(["main.tex"]), {
+      ensureLeadingBoundary: true,
+      agentRequest: true,
+    }),
+  ).toBe(true);
+  await vi.waitFor(() =>
+    expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.agentOnly).toBe(true),
+  );
+  await userEvent.click(editor);
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(sentMessages().length + postedRoomMessages().length).toBe(1));
+  expect({ sent: sentMessages().length, posted: postedRoomMessages().length }).toEqual({
+    sent: 1,
+    posted: 0,
+  });
 });
 
 it("opens a bare /side without a model, and keeps /side with a prompt for setup", async () => {

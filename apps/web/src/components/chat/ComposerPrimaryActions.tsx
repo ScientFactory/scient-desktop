@@ -55,6 +55,8 @@ interface ComposerPrimaryActionsProps {
   /** A send is armed and waiting for its attachments to finish preparing or uploading. */
   isSendHeld?: boolean;
   sendDisabledReason: string | null;
+  /** Why a send to the agent can't go now; used while the modifier sends a room draft to it. */
+  agentSendDisabledReason?: string | null;
   isEnvironmentUnavailable: boolean;
   isPreparingWorktree: boolean;
   hasSendableContent: boolean;
@@ -255,7 +257,8 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   voiceInputActive = false,
   isSendBusy,
   isSendHeld = false,
-  sendDisabledReason,
+  sendDisabledReason: roomOrAgentSendDisabledReason,
+  agentSendDisabledReason,
   isEnvironmentUnavailable,
   isPreparingWorktree,
   hasSendableContent,
@@ -293,6 +296,10 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   // A modifier click while the agent runs is the alternate send, which never goes to the room.
   const showsRoomSend =
     sendsToRoom && !(isRunning && (shortcutModifiers.metaKey || shortcutModifiers.ctrlKey));
+  const sendDisabledReason =
+    sendsToRoom && !showsRoomSend && agentSendDisabledReason !== undefined
+      ? agentSendDisabledReason
+      : roomOrAgentSendDisabledReason;
   const isSendDisabled = !canOperateThread || sendDisabledReason !== null;
   const stageBackdropVariant = useSidebarStageBackdropVariant(environmentIdentificationMode);
 

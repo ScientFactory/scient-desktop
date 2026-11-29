@@ -404,7 +404,12 @@ export interface ChatComposerHandle {
   hasPendingAttachments: () => boolean;
   insertTextAtEnd: (
     text: string,
-    options?: { ensureLeadingBoundary?: boolean; clipboardPaste?: PastedComposerClipboard },
+    options?: {
+      ensureLeadingBoundary?: boolean;
+      clipboardPaste?: PastedComposerClipboard;
+      /** The text asks the agent: the draft that receives it goes to the agent, never the room. */
+      agentRequest?: boolean;
+    },
   ) => boolean;
   pasteTextAtEnd: (
     clipboardData: DataTransfer,
@@ -3446,6 +3451,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const insertComposerTextAtEnd: ChatComposerHandle["insertTextAtEnd"] = (text, options) => {
     const inserted = insertComposerText(text, "end", options);
+    // Marks the draft that took the text, which may be a queued edit's rather than the thread's.
+    if (inserted && options?.agentRequest) {
+      useComposerDraftStore.getState().setAgentOnly(composerDraftTarget, true);
+    }
     if (inserted && isComposerCollapsedMobile) {
       // Reveal the mobile editor before its focus frame.
       expandMobileComposer();
@@ -4880,6 +4889,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       // too while a turn runs (DF-028).
                       showSendWhileRunning
                       sendsToRoom={draftRoutesToRoom}
+                      agentSendDisabledReason={agentSendDisabledReason}
                       // SCIENT-FORK:END
                       isEditingQueuedMessage={isEditingQueuedMessage}
                       onSubmitMessage={handleSubmitMessageStable}

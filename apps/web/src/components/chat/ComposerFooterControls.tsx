@@ -229,6 +229,7 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
   isSendBusy: boolean;
   isSendHeld?: boolean;
   sendDisabledReason: string | null;
+  agentSendDisabledReason?: string | null;
   isEnvironmentUnavailable: boolean;
   hasSendableContent: boolean;
   canResume: boolean;
@@ -265,6 +266,9 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
         isSendBusy={props.isSendBusy}
         isSendHeld={props.isSendHeld ?? false}
         sendDisabledReason={props.sendDisabledReason}
+        {...(props.agentSendDisabledReason === undefined
+          ? {}
+          : { agentSendDisabledReason: props.agentSendDisabledReason })}
         isEnvironmentUnavailable={props.isEnvironmentUnavailable}
         isPreparingWorktree={props.isPreparingWorktree}
         hasSendableContent={props.hasSendableContent}

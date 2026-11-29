@@ -28,7 +28,6 @@ import { useComposerHandleContext } from "~/composerHandleContext";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { readOverleafDiff } from "./client";
 
-import { useComposerDraftStore } from "~/composerDraftStore";
 import { OverleafMark } from "~/scient/files/ExternalFolderMarks";
 
 import {
@@ -384,10 +383,8 @@ export function OverleafReviewPanel(props: {
       const handle = composer?.current;
       const inserted =
         !handle?.getSendContext().answeringPendingUserInput &&
-        handle?.insertTextAtEnd(message, { ensureLeadingBoundary: true });
+        handle?.insertTextAtEnd(message, { ensureLeadingBoundary: true, agentRequest: true });
       if (inserted) {
-        // The draft now asks the agent; people in the thread's room must not get it.
-        useComposerDraftStore.getState().setAgentOnly(threadRef, true);
         composer?.current?.focusAtEnd();
         toastManager.add({
           type: "info",

@@ -11,6 +11,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vitest/browser";
 
 import type { ChatComposerHandle } from "~/components/chat/ChatComposer";
+import type { ComposerThreadTarget } from "~/composerDraftStore";
 import { ComposerHandleContext } from "~/composerHandleContext";
 
 const client = vi.hoisted(() => ({
@@ -59,7 +60,8 @@ vi.mock("./overleafThreadTarget", async (importOriginal) => ({
   useReadShownThread: () => () => shown.thread,
 }));
 
-const { createEmptyThreadDraft, useComposerDraftStore } = await import("~/composerDraftStore");
+const { DraftId, createEmptyThreadDraft, useComposerDraftStore } =
+  await import("~/composerDraftStore");
 const { sendPreparedComposerMessage } = await import("~/scient/chat/sendPreparedComposerMessage");
 const { useRightPanelStore } = await import("~/rightPanelStore");
 const { scopedThreadKey } = await import("@t3tools/client-runtime/environment");
@@ -143,13 +145,16 @@ const applied: ScientOverleafSyncResult = {
   linkedElsewhere: false,
 };
 
-function composerStub() {
+/** `insertTarget` is the draft the composer edits: the thread's, or a queued edit's. */
+function composerStub(insertTarget: ComposerThreadTarget = threadRef) {
   const state = { ready: true, answering: false };
   const sent: string[] = [];
-  const insertTextAtEnd = vi.fn((message: string) => {
+  // Like the composer: the draft that takes an agent request goes to the agent.
+  const insertTextAtEnd = vi.fn<ChatComposerHandle["insertTextAtEnd"]>((message, options) => {
     const store = useComposerDraftStore.getState();
-    const prompt = store.getComposerDraft(threadRef)?.prompt ?? "";
-    store.setPrompt(threadRef, prompt ? `${prompt}\n\n${message}` : message);
+    const prompt = store.getComposerDraft(insertTarget)?.prompt ?? "";
+    store.setPrompt(insertTarget, prompt ? `${prompt}\n\n${message}` : message);
+    if (options?.agentRequest) store.setAgentOnly(insertTarget, true);
     return true;
   });
   const focusAtEnd = vi.fn();
@@ -356,6 +361,39 @@ describe("OverleafReviewPanel", () => {
       );
     },
   );
+
+  it("leaves the thread's room draft alone when a queued edit takes the request", async () => {
+    reset();
+    recordOverleafSync(environmentId, "c1", {
+      ...decision,
+      review: review({ conflicts: [review().conflicts[0]!] }),
+    });
+    let finish!: (result: ScientOverleafSyncResult) => void;
+    client.syncOverleaf.mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    useComposerDraftStore.getState().setPrompt(threadRef, "Room note");
+    const queuedEdit = DraftId.make("queued-edit-overleaf");
+    const composer = composerStub(queuedEdit);
+    await using _screen = await render(
+      <ComposerHandleContext value={composer.ref}>{panel()}</ComposerHandleContext>,
+    );
+    await page.getByRole("button", { name: "Ask the agent" }).click();
+    await page.getByRole("button", { name: "Sync again" }).click();
+    await expect.poll(() => client.syncOverleaf.mock.calls.length).toBe(1);
+    composer.state.ready = false;
+    finish(applied);
+    await expect
+      .poll(() => useComposerDraftStore.getState().getComposerDraft(queuedEdit)?.prompt)
+      .toContain("- paper/main.tex");
+    expect(useComposerDraftStore.getState().getComposerDraft(queuedEdit)?.agentOnly).toBe(true);
+    // The room note the person wrote still goes to the room.
+    const roomDraft = useComposerDraftStore.getState().getComposerDraft(threadRef);
+    expect(roomDraft?.prompt).toBe("Room note");
+    expect(roomDraft?.agentOnly).toBe(false);
+  });
 
   it("lists what came in and what is to send, and opens a file from the list", async () => {
     reset();
