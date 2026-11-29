@@ -1,3 +1,5 @@
+// @effect-diagnostics nodeBuiltinImport:off - this fixture intercepts native parent watches.
+import type * as NodeFS from "node:fs";
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentThemeFile,
@@ -7,6 +9,7 @@ import {
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, describe, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -21,6 +24,30 @@ import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import { ServerSettingsService } from "./serverSettings.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
+
+// Watches under `silentWatch.roots` stay open but report nothing, so the test drives only the probes and its own calls.
+const silentWatch = vi.hoisted(() => {
+  const roots = new Set<string>();
+  return {
+    roots,
+    owns: (path: string) =>
+      [...roots].some(
+        (root) => path === root || path.startsWith(`${root}/`) || path.startsWith(`${root}\\`),
+      ),
+  };
+});
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof NodeFS>();
+  const silentWatcher = { on: () => undefined, close: () => undefined };
+  return {
+    ...actual,
+    watch: (...args: Parameters<typeof actual.watch>) =>
+      silentWatch.owns(String(args[0]))
+        ? (silentWatcher as unknown as ReturnType<typeof actual.watch>)
+        : actual.watch(...args),
+  };
+});
 
 const encodeThemeFile = Schema.encodeSync(Schema.fromJsonString(EnvironmentThemeFile));
 /** Writes non-ASCII characters as `\uXXXX` escapes, as encoders such as Python's json.dumps do. */
@@ -460,6 +487,8 @@ describe("environment theme", () => {
             );
             assert.deepEqual(yield* Queue.take(snapshots), ["Nightfall"]);
             linkedEntry = environmentThemesDir;
+            silentWatch.roots.add(environmentThemesDir);
+            silentWatch.roots.add(fixture);
             yield* fs.rename(environmentThemesDir, path.join(fixture, "original"));
             yield* fs.symlink(target, environmentThemesDir);
             assert.deepEqual(
@@ -476,6 +505,11 @@ describe("environment theme", () => {
               path.join(previous, "shared", "themes", "nightfall.json"),
               encodeThemeFile(NIGHTFALL_THEME),
             );
+            // A catalog read can observe the missing target before the periodic probe.
+            assert.deepEqual(
+              (yield* service.current).map((theme) => theme.name),
+              [],
+            );
             assert.deepEqual(yield* Queue.take(snapshots), []);
             yield* fs.rename(previous, active);
             yield* Deferred.succeed(resumeProbes, undefined);
@@ -485,6 +519,13 @@ describe("environment theme", () => {
             wrapFileSystem: (fs) =>
               FileSystem.FileSystem.of({
                 ...fs,
+                watch: (file, options) =>
+                  silentWatch.owns(file)
+                    ? Stream.fromEffect(Effect.sync(() => options?.onReady?.())).pipe(
+                        Stream.drain,
+                        Stream.concat(Stream.never),
+                      )
+                    : fs.watch(file, options),
                 stat: (entry) =>
                   Effect.suspend(() =>
                     entry === linkedEntry && holdProbes
@@ -493,7 +534,7 @@ describe("environment theme", () => {
                   ),
               }),
           },
-        );
+        ).pipe(Effect.ensuring(Effect.sync(() => silentWatch.roots.clear())));
       }),
   );
 

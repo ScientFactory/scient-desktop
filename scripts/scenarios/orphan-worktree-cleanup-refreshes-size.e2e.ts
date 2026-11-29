@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
+import { SCENARIO_STATE_DIR } from "./start-app.ts";
 import { runPromise, test, WEB } from "./t3.ts";
 
 const decodeSettings = Schema.decodeSync(
@@ -18,7 +19,7 @@ test(
   WEB,
   async ({ t3, app, browser, screen }) => {
     const project = await t3.project("cleanup-size", { "README.md": "Example project" });
-    const settingsPath = `${T3_HOME}/userdata/settings.json`;
+    const settingsPath = `${T3_HOME}/${SCENARIO_STATE_DIR}/settings.json`;
     const original = await runPromise(
       Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(settingsPath)),
     );

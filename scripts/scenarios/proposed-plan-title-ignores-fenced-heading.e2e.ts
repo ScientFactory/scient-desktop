@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { T3_HOME } from "../e2e.config.ts";
+import { SCENARIO_STATE_DIR } from "./start-app.ts";
 import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 const PLAN = "```md\n```\u00a0\n# Sample heading\n```\n\n# Release plan\n\nRun a smoke check.";
@@ -44,7 +45,7 @@ test(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const settingsPath = path.join(T3_HOME, "userdata/settings.json");
+        const settingsPath = path.join(T3_HOME, SCENARIO_STATE_DIR, "settings.json");
         const original = yield* fs.readFileString(settingsPath);
         const settings = yield* decodeSettings(original);
         const planAgent = {

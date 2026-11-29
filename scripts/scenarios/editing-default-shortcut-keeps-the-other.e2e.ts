@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
 import { T3_HOME } from "../e2e.config.ts";
+import { SCENARIO_STATE_DIR } from "./start-app.ts";
 import { runPromise, test, WEB } from "./t3.ts";
 
 test(
@@ -10,7 +11,7 @@ test(
   WEB,
   async ({ t3, app, screen }) => {
     await t3.project("inherited-shortcuts");
-    const keybindingsPath = `${T3_HOME}/userdata/keybindings.json`;
+    const keybindingsPath = `${T3_HOME}/${SCENARIO_STATE_DIR}/keybindings.json`;
     const original = await runPromise(
       Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(keybindingsPath)),
     );

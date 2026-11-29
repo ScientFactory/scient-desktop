@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 import { expect } from "e2e";
 
 import { T3_HOME } from "../e2e.config.ts";
+import { SCENARIO_STATE_DIR } from "./start-app.ts";
 import { makeState, runPromise, test, WEB } from "./t3.ts";
 
 const FILE = "location-proof.ts";
@@ -46,7 +47,7 @@ test(
     const project = await t3.project("demo", { [`src/${FILE}`]: "export {};\n" });
     const script = NodePath.join(project, "location-acp.mjs");
     const gate = NodePath.join(project, "release-edit");
-    const settingsPath = NodePath.join(T3_HOME, "userdata/settings.json");
+    const settingsPath = NodePath.join(T3_HOME, SCENARIO_STATE_DIR, "settings.json");
     const originalSettings = await NodeFSP.readFile(settingsPath, "utf8");
     const settings = JSON.parse(originalSettings);
     await NodeFSP.writeFile(script, ACP);

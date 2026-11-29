@@ -191,7 +191,10 @@ smoke run that leaves its temporary home empty resolved state elsewhere and fail
 
 The test gate is `pnpm run test` in two parts:
 
-- **Every package except the server** runs in one workspace aggregate. After a failure, that
+- **Every child package except the server** runs once in one workspace aggregate, one package
+  task at a time (`--concurrency-limit 1`); each suite keeps its own test parallelism. The root's
+  recursive test wrapper is excluded by its package name, so it cannot reselect the same suites
+  or the server inside the aggregate. After a failure, that
   aggregate cancels running packages and skips their dependents. The gate reads vp's run summary
   from a cache directory only that run used. A package that exited with its own failure is a
   complete result, and killed (cancelled) or skipped packages run again on their own. All

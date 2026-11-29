@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
 import { T3_HOME } from "../e2e.config.ts";
+import { SCENARIO_STATE_DIR } from "./start-app.ts";
 import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 const REPLY = "The screenshot is a blue frame.";
@@ -71,7 +72,7 @@ test(
   async ({ t3, app, screen, browser }) => {
     const project = await t3.project("demo");
     const script = NodePath.join(project, "pending-read-acp.mjs");
-    const settingsPath = NodePath.join(T3_HOME, "userdata/settings.json");
+    const settingsPath = NodePath.join(T3_HOME, SCENARIO_STATE_DIR, "settings.json");
     const originalSettings = await NodeFSP.readFile(settingsPath, "utf8");
     const settings = JSON.parse(originalSettings);
     const signals = await NodeFSP.mkdtemp(NodePath.join(T3_HOME, "pending-read-"));
