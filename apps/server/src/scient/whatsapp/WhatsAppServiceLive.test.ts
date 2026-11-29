@@ -12,6 +12,7 @@ import type {
   WhatsAppLinkState,
   WhatsAppToolError,
 } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -19,6 +20,8 @@ import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../config.ts";
@@ -133,6 +136,17 @@ const serveDelegate = (address: string, reply: (request: unknown) => object | un
 const delegateOf = (fake: FakeWacli) =>
   NodePath.join(fake.calls().at(-1)?.split("|").at(-1) ?? "", ".send.sock");
 
+const spawnerReporting = (onSpawn: (command: ChildProcess.Command) => Effect.Effect<unknown>) =>
+  Layer.effect(
+    ChildProcessSpawner.ChildProcessSpawner,
+    Effect.gen(function* () {
+      const real = yield* ChildProcessSpawner.ChildProcessSpawner;
+      return ChildProcessSpawner.make((command) =>
+        real.spawn(command).pipe(Effect.tap(() => onSpawn(command))),
+      );
+    }),
+  );
+
 const withService = <A, E>(
   files: Record<string, string>,
   options: {
@@ -141,6 +155,7 @@ const withService = <A, E>(
     readonly restriction?: { readonly until: number; readonly stated: boolean };
     /** A previous unlink could not delete the store. */
     readonly unlinkPending?: boolean;
+    readonly onSpawn?: (command: ChildProcess.Command) => Effect.Effect<unknown>;
   },
   body: (input: {
     readonly fake: FakeWacli;
@@ -196,7 +211,10 @@ const withService = <A, E>(
     if (options.unlinkPending === true) {
       NodeFS.writeFileSync(NodePath.join(stateDir, "whatsapp", "unlink-pending"), "");
     }
-    const layer = WhatsAppServiceLive.layer.pipe(
+    const serviceLayer = options.onSpawn
+      ? WhatsAppServiceLive.layer.pipe(Layer.provide(spawnerReporting(options.onSpawn)))
+      : WhatsAppServiceLive.layer;
+    const layer = serviceLayer.pipe(
       Layer.provide(
         Layer.succeed(WacliInstall, { supported: true, executable: Effect.succeed(fake.script) }),
       ),
@@ -333,33 +351,37 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
   );
 
   it.effect("a cancel pressed while a scanned link is finishing stops it from linking", () =>
-    withService(
-      {
-        "auth.stderr": [event("qr_code", { code: "2@first" }), event("connected")].join("\n"),
-        // The link's final check runs under the control lock; Cancel arrives while it does.
-        "doctor.stdout": LINKED_DOCTOR,
-        "doctor.hold": "",
-      },
-      {},
-      ({ fake, storeDir }) =>
-        Effect.gen(function* () {
-          const service = yield* WhatsAppService;
-          yield* service.startLink;
-          // The final check started: the link's finish now holds the control lock.
-          yield* Effect.promise(() =>
-            expect
-              .poll(() => fake.calls().some((call) => call.includes("|--read-only --json doctor|")))
-              .toBe(true),
-          );
-          const cancel = yield* Effect.forkChild(service.cancelLink);
-          yield* Effect.yieldNow;
-          fake.release("doctor");
-          expect((yield* Fiber.join(cancel)).state._tag).toBe("Unlinked");
-          expect(fake.calls().some((call) => call.includes("auth logout"))).toBe(true);
-          expect(fake.calls().some((call) => call.includes("|sync "))).toBe(false);
-          expect(NodeFS.existsSync(storeDir)).toBe(false);
-        }),
-    ),
+    Effect.gen(function* () {
+      const doctorStarted = yield* Deferred.make<void>();
+      return yield* withService(
+        {
+          "auth.stderr": [event("qr_code", { code: "2@first" }), event("connected")].join("\n"),
+          // The link's final check runs under the control lock; Cancel arrives while it does.
+          "doctor.stdout": LINKED_DOCTOR,
+          "doctor.hold": "",
+        },
+        {
+          onSpawn: (command) =>
+            ChildProcess.isStandardCommand(command) &&
+            command.args.join(" ") === "--read-only --json doctor"
+              ? Deferred.succeed(doctorStarted, undefined)
+              : Effect.void,
+        },
+        ({ fake, storeDir }) =>
+          Effect.gen(function* () {
+            const service = yield* WhatsAppService;
+            yield* service.startLink;
+            // The final check's spawn succeeded: the link's finish now holds the control lock.
+            yield* Deferred.await(doctorStarted);
+            const cancel = yield* Effect.forkChild(service.cancelLink, { startImmediately: true });
+            fake.release("doctor");
+            expect((yield* Fiber.join(cancel)).state._tag).toBe("Unlinked");
+            expect(fake.calls().some((call) => call.includes("auth logout"))).toBe(true);
+            expect(fake.calls().some((call) => call.includes("|sync "))).toBe(false);
+            expect(NodeFS.existsSync(storeDir)).toBe(false);
+          }),
+      );
+    }),
   );
 
   it.effect("linking again over a store the startup check couldn't read logs it out first", () =>
