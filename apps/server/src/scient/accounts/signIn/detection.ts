@@ -409,7 +409,7 @@ export const signInDetectionScript = String.raw`(() => {
     : undefined;
   // A CAPTCHA is what it renders, not its container: a visible frame of size that serves one
   // (often from another origin, so only the frame itself can be seen), or a box with content.
-  // An invisible one shows nothing to solve: not its badge, nor the controls and notice named after it.
+  // An invisible reCAPTCHA shows nothing to solve: not its badge, its bound submit, nor its notice.
   const sized = (element) => {
     if (!visible(element)) return false;
     const box = element.getBoundingClientRect();
@@ -417,26 +417,15 @@ export const signInDetectionScript = String.raw`(() => {
   };
   const invisibleCaptcha = (element) => element.closest(".grecaptcha-badge") !== null ||
     (element.tagName === "IFRAME" && /^https:\/\/(www\.)?(google\.com|recaptcha\.net)\/recaptcha\/(api2|enterprise)\/anchor\?(.*&)?size=invisible(&|$)/i.test(element.getAttribute("src") ?? ""));
-  const shows = (root, selector, except) => Array.from(root.querySelectorAll(selector)).some(element =>
-    !except?.contains(element) && sized(element) && !invisibleCaptcha(element));
-  const captchaBoxes = Array.from(document.querySelectorAll('[class*=captcha i], [id*=captcha i]')).filter(box => !invisibleCaptcha(box));
+  const captchaBoxes = Array.from(document.querySelectorAll('[class*=captcha i], [id*=captcha i]')).filter(box => !invisibleCaptcha(box) &&
+    !box.matches("button[data-sitekey], input[data-sitekey], [role=button][data-sitekey], [data-size=invisible i], [data-badge]"));
   const frames = Array.from(document.querySelectorAll("iframe")).filter(sized);
   const captchaFrame = frames.some(frame => !invisibleCaptcha(frame) && (
     /captcha|turnstile|challenge/i.test([frame.getAttribute("src"), frame.title, frame.name].join(" ")) ||
     captchaBoxes.some(box => box.contains(frame))));
-  const refresh = /(refresh|reload|new|another|change|get a new)\s*(image|picture|captcha|code|challenge)|refresh|reload|↻|⟳|🔄/i;
-  const captchaContent = captchaBoxes.some(box => {
-    if (!visible(box)) return false;
-    if (!box.matches("a, button, input, [role=button], [role=link]")) return shows(box, "iframe, img, canvas, svg, input, button") ||
-      (box.innerText ?? "").replace(/[^.]*\bprotected by (re|h)?captcha\b[^.]*\.?/gi, "").trim() !== "";
-    // A control counts only as the answer or refresh of an image beside it; a native submitter never does.
-    if (box.matches("input[type=submit], input[type=image]") || (box.tagName === "BUTTON" && box.type === "submit")) return false;
-    const label = [box.getAttribute("aria-label"), referenced(box.getAttribute("aria-labelledby")), box.title].join(" ").trim();
-    return (box.matches("input:not([type=button], [type=reset])") ||
-        refresh.test([box.innerText, box.id, box.className, label].join(" ")) ||
-        (box.tagName !== "INPUT" && !(box.innerText ?? "").trim() && !label)) &&
-      box.parentElement !== null && shows(box.parentElement, "iframe, img, canvas", box);
-  });
+  const captchaContent = captchaBoxes.some(box => visible(box) && (
+    (box.innerText ?? "").replace(/[^.]*\bprotected by (re|h)?captcha\b[^.]*\.?/gi, "").trim() !== "" ||
+    Array.from(box.querySelectorAll("iframe, img, canvas, svg, input, button")).some(element => sized(element) && !invisibleCaptcha(element))));
   const captcha = captchaFrame || captchaContent;
   // A page that never painted shows no text, no control and no frame, whatever boxes it holds.
   const blank = !captcha && frames.length === 0 && !(document.body?.innerText ?? "").trim() && !Array.from(document.querySelectorAll("input, button, select, textarea, img, svg, canvas, video")).some(visible);

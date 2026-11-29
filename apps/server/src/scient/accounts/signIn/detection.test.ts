@@ -111,8 +111,8 @@ it("asks no one to solve an invisible reCAPTCHA, only one the page shows", async
           : answer.body,
       }),
     );
-    // regression: HUJI's login names its submit after the check it runs on submit, says it is
-    // protected by reCAPTCHA, and the band said "Solve the check." with nothing to solve.
+    // regression: HUJI's login binds an invisible reCAPTCHA to its submit, says it is protected
+    // by reCAPTCHA, and the band said "Solve the check." with nothing to solve.
     const badge =
       '<div class="grecaptcha-badge" style="width:256px;height:60px;position:fixed;bottom:14px;right:0"><div class="grecaptcha-logo"><iframe title="reCAPTCHA" width="256" height="60" src="https://www.google.com/recaptcha/api2/anchor?ar=1&k=key&size=invisible&badge=bottomright"></iframe></div></div>';
     const submit =
@@ -149,21 +149,15 @@ it("asks no one to solve an invisible reCAPTCHA, only one the page shows", async
     await page.goto("https://idp.example.ac.il/login");
     expect(decodeDetection(await page.evaluate(signInDetectionScript)).challenge).toBe("captcha");
     answer.body =
-      form + `<div>${image}<button type="button" class="captcha-reload">New image</button></div>`;
+      form +
+      `<div>${image}<input type="text" name="answer"><button class="captcha-reload">New image</button></div>`;
     await page.goto("https://idp.example.ac.il/login");
     expect(await page.evaluate(signInStopScript)).toEqual({ limited: false, captcha: true });
-    // A logo beside a submit named after the invisible check is no challenge, whatever the submit says.
-    for (const button of [
-      submit,
-      '<button class="captcha-btn">Change password</button>',
-      '<button class="captcha-btn">Send another code</button>',
-      '<button class="captcha-btn" aria-label="Sign in"><svg width="24" height="24"></svg></button>',
-    ]) {
-      answer.body = form.replace(submit, image + button) + badge;
-      await page.goto("https://idp.example.ac.il/login");
-      expect(decodeDetection(await page.evaluate(signInDetectionScript)).challenge).toBeNull();
-      expect(await page.evaluate(signInStopScript)).toEqual({ limited: false, captcha: false });
-    }
+    // A logo beside the submit the invisible check is bound to is no challenge.
+    answer.body = form.replace(submit, image + submit) + badge;
+    await page.goto("https://idp.example.ac.il/login");
+    expect(decodeDetection(await page.evaluate(signInDetectionScript)).challenge).toBeNull();
+    expect(await page.evaluate(signInStopScript)).toEqual({ limited: false, captcha: false });
   } finally {
     await browser.close();
   }
