@@ -35,7 +35,7 @@ const GATES = [
     id: "test",
     argv: ["pnpm", "run", "test"],
     command: (root) =>
-      `pnpm exec vp run --filter !t3 --filter ${rootPackageFilter(root)} test; pnpm exec vp run --filter t3 test --fileParallelism`,
+      `pnpm exec vp run --filter !t3 --filter ${rootPackageFilter(root)} --concurrency-limit 1 test; pnpm exec vp run --filter t3 test --fileParallelism`,
     run: runTests,
     windows: WINDOWS_TESTS,
   },
@@ -262,6 +262,8 @@ function runTests({ root, home, out, log, workers, baseline, recording, commandE
   const cacheRoot = NodePath.join(out, "aggregate-task-cache");
   // The root package's `test` script (`vp run -r test`) would expand back into every
   // package, the server included, so the root is excluded by name as well.
+  // One package task at a time: each suite keeps its own test parallelism, and heavy
+  // suites must not overlap (see docs/internals/scripts.md).
   const aggregate = runLogged(
     [
       "pnpm",
@@ -272,6 +274,8 @@ function runTests({ root, home, out, log, workers, baseline, recording, commandE
       `!${SERVER.name}`,
       "--filter",
       rootPackageFilter(root),
+      "--concurrency-limit",
+      "1",
       "test",
     ],
     { root, home, log: packagesLog, env: { ...commandEnv, VITE_CACHE_PATH: cacheRoot } },

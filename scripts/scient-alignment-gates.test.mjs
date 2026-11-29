@@ -222,7 +222,10 @@ test("the real task plan selects each child suite once and keeps the server sepa
   );
   const { plan } = JSON.parse(NodeFS.readFileSync(planPath, "utf8"));
   NodeAssert.deepEqual(Object.keys(plan).sort(), ["packages/a#test", "packages/b#test"]);
-  NodeAssert.match(result.record.gates[0].command, /--filter !gates-fixture-root/u);
+  NodeAssert.match(
+    result.record.gates[0].command,
+    /--filter !gates-fixture-root --concurrency-limit 1 test;/u,
+  );
 });
 
 test.each([
@@ -251,6 +254,8 @@ test.each([
     const calls = NodeFS.readFileSync(env.FAKE_CALLS, "utf8").trim().split("\n").map(JSON.parse);
     const filters = calls.filter((args) => args.includes("--filter")).map((args) => args[4]);
     NodeAssert.deepEqual(filters, expectedFilters);
+    const aggregateCall = calls.find((args) => args[4] === "!t3");
+    NodeAssert.deepEqual(aggregateCall.slice(7), ["--concurrency-limit", "1", "test"]);
     NodeAssert.ok(calls.at(-1).includes("--maxWorkers=3"));
     NodeAssert.match(result.stdout, /server \d+ s, 3 files at a time; failed packages: .+; rerun/u);
   },
