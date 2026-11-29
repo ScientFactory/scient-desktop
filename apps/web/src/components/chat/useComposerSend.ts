@@ -1250,6 +1250,8 @@ export function useComposerSend(input: ComposerSendInput) {
             if (directAnnotation.image) {
               store.addImages(composerDraftTarget, [directAnnotation.image]);
             }
+            // Annotation context only goes to the agent, so the staged draft is for the agent.
+            store.setAgentOnly(composerDraftTarget, true);
           }
           composerRef.current?.showModelSetup?.();
           return;
@@ -1281,6 +1283,7 @@ export function useComposerSend(input: ComposerSendInput) {
           threadContexts: composerThreadContexts,
           environmentContexts: composerEnvironmentContexts,
           replyTo,
+          agentOnly: options?.targetAgent === true || draftSnapshotForSend?.agentOnly === true,
         });
         const {
           files: composerFilesSnapshot,

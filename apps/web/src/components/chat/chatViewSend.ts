@@ -335,6 +335,8 @@ export function restoreComposerDraft(
     current?.prompt.trim() ? `${current.prompt}\n\n${snapshot.draftText}` : snapshot.draftText,
   );
   store.setReplyTo(draftTarget, current?.replyTo ?? snapshot.replyTo);
+  // An agent-only message stays one when it comes back, with anything typed since.
+  if (snapshot.agentOnly) store.setAgentOnly(draftTarget, true);
   store.addImages(draftTarget, images);
   store.addFiles(draftTarget, snapshot.files);
   store.setTerminalContexts(

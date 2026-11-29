@@ -1,12 +1,13 @@
 import "~/index.css";
 
 import { createMemoryHistory } from "@tanstack/react-router";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   ProviderInstanceId,
   RoomParticipantId,
   ThreadId,
   ThreadRoomId,
+  type OrchestrationV2Command,
   type ThreadRoom,
 } from "@t3tools/contracts";
 import type { Editor } from "@tiptap/core";
@@ -16,20 +17,26 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
-import { useComposerDraftStore } from "~/composerDraftStore";
+import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import type * as ChatComposerModule from "~/components/chat/ChatComposer";
 // Loaded here so its slow first transform stays out of the test's timeout.
 import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import {
+  readPendingWorkspaceDefault,
+  trackPendingDraftCheckout,
+} from "~/lib/draftWorkspaceDefaults";
 import { getRouter } from "~/router";
 import { askAgentMessage } from "~/scient/overleaf/overleafModel";
 import { readThreadProjection } from "~/state/entities";
 import {
   CODEX_PROVIDER,
   ENVIRONMENT_ID,
+  PROJECT_ID,
   dispatchedCommands,
   emitThreadEvent,
   installFakeEnvironment,
+  rejectPendingCommand,
   threadWithHistory,
   threadWithQuestion,
   updateProviders,
@@ -166,6 +173,8 @@ async function openThread(
     readonly otherThread?: string;
     /** An open question, which takes a typed answer. */
     readonly question?: string;
+    /** Commands the server leaves unanswered until `rejectPendingCommand`. */
+    readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
   } = {},
 ) {
   const history =
@@ -187,7 +196,11 @@ async function openThread(
       options.otherThread === undefined
         ? [thread]
         : [thread, threadWithHistory(options.otherThread, 1)],
-      { acceptCommands: true, providers },
+      {
+        acceptCommands: true,
+        providers,
+        ...(options.holdCommand ? { holdCommand: options.holdCommand } : {}),
+      },
     ),
   );
   __setClientSettingsForTests({
@@ -530,6 +543,36 @@ it("keeps Ask the agent's recipient after leaving the thread and coming back", a
   });
 });
 
+it("keeps Ask the agent's recipient when the server rejects its send", async () => {
+  const name = "setup-ask-rejected";
+  let held = 0;
+  await using _app = await openThread(name, "codex", "gpt-5.4", [SIGNED_OUT_CODEX], {
+    room: ACTIVE_ROOM,
+    holdCommand: (command) => command.type === "message.dispatch" && held++ === 0,
+  });
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make(name));
+  expect(
+    composer.ref?.current?.sendMessageIfIdle?.(threadRef, askAgentMessage(["private.tex"])),
+  ).toBe(true);
+  await expect.element(note).toBeVisible();
+  await updateProviders([CODEX_PROVIDER]);
+  await expect.element(note).not.toBeInTheDocument();
+  await userEvent.click(editor);
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+
+  // The server refuses it; the request comes back to the composer, still for the agent.
+  await rejectPendingCommand("The provider is busy.");
+  await vi.waitFor(() => expect(editor.element().textContent).toContain("private.tex"));
+  await userEvent.click(editor);
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(sentMessages().length + postedRoomMessages().length).toBe(2));
+  expect({ sent: sentMessages().length, posted: postedRoomMessages().length }).toEqual({
+    sent: 2,
+    posted: 0,
+  });
+});
+
 it("keeps a running shared thread's click and Enter aligned on Steer vs room post", async () => {
   await using _app = await openThread("setup-room-steer", "codex", "gpt-5.4", [CODEX_PROVIDER], {
     running: true,
@@ -617,5 +660,45 @@ it("offers setup instead of dispatching a blank model when every Scient model is
   await userEvent.keyboard("Plan the assay{Enter}");
   await expect.element(note).toBeVisible();
   await expect.element(editor).toHaveTextContent("Plan the assay");
+  expect(sentMessages()).toEqual([]);
+});
+
+it("keeps the Goal chip when a pending draft checkout resolves into model setup", async () => {
+  const provider = {
+    ...SIGNED_OUT_CODEX,
+    slashCommands: [{ name: "goal", description: "Set a goal" }],
+  };
+  await using app = await openThread("checkout-initial", "codex", "gpt-5.4", [provider]);
+  const draftId = DraftId.make("goal-checkout-draft");
+  const project = scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID);
+  const drafts = useComposerDraftStore.getState();
+  drafts.setProjectDraftThreadId(project, draftId, { threadId: ThreadId.make("goal-checkout") });
+  drafts.setModelSelection(
+    draftId,
+    { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+    { explicit: true },
+  );
+  await app.router.navigate({ to: "/draft/$draftId", params: { draftId } });
+  await expect.element(editor).toBeVisible();
+  await userEvent.click(editor);
+  await userEvent.keyboard("/goal");
+  await page.getByRole("option", { name: /^\/goal/ }).click();
+  const chip = page.getByRole("button", { name: /your next message is sent as a goal/i });
+  await expect.element(chip).toBeVisible();
+  await userEvent.click(editor);
+  await userEvent.keyboard("Check the controls");
+
+  const checkout = Promise.withResolvers<boolean>();
+  trackPendingDraftCheckout(draftId, project, checkout.promise);
+  try {
+    await userEvent.keyboard("{Enter}");
+    expect(readPendingWorkspaceDefault(draftId)).not.toBeNull();
+    expect(note.all()).toHaveLength(0);
+  } finally {
+    checkout.resolve(true);
+  }
+  await expect.element(note).toBeVisible();
+  expect(editor.element().textContent).toBe("Check the controls");
+  expect(chip.all()).toHaveLength(1);
   expect(sentMessages()).toEqual([]);
 });

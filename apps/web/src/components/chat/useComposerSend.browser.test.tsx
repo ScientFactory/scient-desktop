@@ -473,6 +473,7 @@ function fanoutInput(fixture: Awaited<ReturnType<typeof setup>>) {
       threadContexts: [],
       environmentContexts: [],
       replyTo: null,
+      agentOnly: false,
       messageText: fixture.context.prompt,
       draftText: fixture.context.prompt,
     },
@@ -1374,12 +1375,12 @@ describe("mounted composer send admission owner", () => {
     expect(roomPost).not.toHaveBeenCalled();
     expect(fixture.command).not.toHaveBeenCalled();
     expect(showModelSetup).toHaveBeenCalledTimes(2);
-    expect(
-      useComposerDraftStore
-        .getState()
-        .getComposerDraft(fixture.input.composerDraftTarget)
-        ?.previewAnnotations.some((entry) => entry.id === annotation.id),
-    ).toBe(true);
+    const staged = useComposerDraftStore
+      .getState()
+      .getComposerDraft(fixture.input.composerDraftTarget);
+    expect(staged?.previewAnnotations.some((entry) => entry.id === annotation.id)).toBe(true);
+    // Its context only goes to the agent, so the retry after setup must not post to the room.
+    expect(staged?.agentOnly).toBe(true);
   });
 
   it("asks for model setup for `/side <prompt>` while a question is open", async () => {
