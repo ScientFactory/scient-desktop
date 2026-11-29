@@ -14,6 +14,7 @@ import {
 } from "@t3tools/contracts";
 import {
   getDefaultHiddenAgentModels, // SCIENT-FORK
+  readCustomModelEntries, // SCIENT-FORK
   resolveAutomaticModel,
 } from "@t3tools/shared/model";
 import {
@@ -45,8 +46,8 @@ export interface ProviderInstanceEntry {
   readonly isAvailable: boolean;
   readonly snapshot: ServerProvider;
   readonly models: ReadonlyArray<ServerProviderModel>;
-  // SCIENT-FORK: models the picker leaves out, so an automatic choice does not count them.
-  readonly hiddenModels?: ReadonlyArray<string> | undefined;
+  // SCIENT-FORK: settings-backed picker models, so automatic selection matches the picker.
+  readonly pickerModels?: ReadonlyArray<ServerProviderModel> | undefined;
 }
 
 /** Status dots share one corner per user, so a badge on one row can't move only that row's dot. */
@@ -203,21 +204,67 @@ export function providerInstanceEntriesFor(
   return pipe(
     deriveProviderInstanceEntries(providers),
     (entries) => applyProviderInstanceSettings(entries, settings, projectId),
-    (entries) => withHiddenModels(entries, settings.providerModelPreferences), // SCIENT-FORK
+    (entries) => withPickerModels(entries, settings), // SCIENT-FORK
     sortProviderInstanceEntries,
   );
 }
 
-// SCIENT-FORK:START — the models the picker leaves out: the saved ones, or an agent's defaults.
-function withHiddenModels(
+// SCIENT-FORK:START — mirrors getAppModelOptionsForInstance so automatic selection never picks a
+// hidden built-in model or a deleted custom model lingering in a stale provider snapshot.
+const MAX_CUSTOM_MODEL_SLUG_LENGTH = 256;
+
+function withPickerModels(
   entries: ReadonlyArray<ProviderInstanceEntry>,
-  preferences: ServerSettings["providerModelPreferences"] | undefined,
+  settings: Pick<ServerSettings, "providerInstances"> &
+    Partial<Pick<ServerSettings, "providerModelPreferences">>,
 ): ReadonlyArray<ProviderInstanceEntry> {
   return entries.map((entry) => {
     const hiddenModels =
-      preferences?.[entry.instanceId]?.hiddenModels ??
+      settings.providerModelPreferences?.[entry.instanceId]?.hiddenModels ??
       getDefaultHiddenAgentModels(entry.driverKind, entry.models);
-    return hiddenModels.length === 0 ? entry : { ...entry, hiddenModels };
+    const builtInSlugs = new Set<string>();
+    const pickerModels: ServerProviderModel[] = [];
+    const seen = new Set<string>();
+    for (const model of entry.models) {
+      if (model.isCustom) continue;
+      builtInSlugs.add(model.slug);
+      if (model.unavailableReason || hiddenModels.includes(model.slug) || seen.has(model.slug)) {
+        continue;
+      }
+      seen.add(model.slug);
+      pickerModels.push(model);
+    }
+    if (entry.driverKind !== "antigravity") {
+      const config = settings.providerInstances?.[entry.instanceId]?.config;
+      const rawCustomModels =
+        config !== null && typeof config === "object"
+          ? (config as Record<string, unknown>).customModels
+          : undefined;
+      const customModels = Array.isArray(rawCustomModels)
+        ? readCustomModelEntries(rawCustomModels)
+        : [];
+      for (const custom of customModels) {
+        if (
+          custom.slug.length > MAX_CUSTOM_MODEL_SLUG_LENGTH ||
+          builtInSlugs.has(custom.slug) ||
+          seen.has(custom.slug)
+        ) {
+          continue;
+        }
+        const snapshotModel = entry.models.find((model) => model.slug === custom.slug);
+        if (snapshotModel?.unavailableReason) continue;
+        seen.add(custom.slug);
+        pickerModels.push(
+          snapshotModel ?? {
+            slug: custom.slug,
+            name: custom.name,
+            isCustom: true,
+            capabilities: null,
+          },
+        );
+      }
+    }
+    return { ...entry, pickerModels };
   });
 }
 // SCIENT-FORK:END
@@ -297,9 +344,7 @@ export function resolveSelectableProviderInstance(
 // SCIENT-FORK:START — an automatic choice goes to a provider that can answer, Scient first.
 /** A model the picker offers, or the default its driver starts with. */
 function resolveVisibleAutomaticModel(entry: ProviderInstanceEntry): string | undefined {
-  const models = entry.models.filter(
-    (model) => model.isCustom || !entry.hiddenModels?.includes(model.slug),
-  );
+  const models = entry.pickerModels ?? entry.models;
   // A driver's own default only stands in for a list it does not report.
   if (models.length === 0 && entry.models.length > 0) return undefined;
   return resolveAutomaticModel(entry.driverKind, models);
@@ -346,11 +391,8 @@ export function resolveProjectDefaultProviderModelSelection(
       undefined,
     ) ??
     resolveSelectableProviderInstanceEntry(entries, undefined);
-  // SCIENT-FORK:START — a visible model first, as the provider choice counts them.
-  const model = entry
-    ? (resolveVisibleAutomaticModel(entry) ??
-      getDefaultProviderInstanceModel(providers, entry.instanceId))
-    : undefined;
+  // SCIENT-FORK:START — only return a model the picker offers; never fall back to a hidden or deleted slug.
+  const model = entry ? resolveVisibleAutomaticModel(entry) : undefined;
   // SCIENT-FORK:END
   return entry && model ? { instanceId: entry.instanceId, model } : null;
 }

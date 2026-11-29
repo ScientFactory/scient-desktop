@@ -2,7 +2,13 @@ import "~/index.css";
 
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import {
+  ProviderInstanceId,
+  RoomParticipantId,
+  ThreadId,
+  ThreadRoomId,
+  type ThreadRoom,
+} from "@t3tools/contracts";
 import type { Editor } from "@tiptap/core";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
@@ -85,6 +91,25 @@ const editor = page.getByTestId("composer-editor");
 const sendButton = page.getByRole("button", { name: "Submit message" });
 const sentMessages = () =>
   dispatchedCommands().filter((command) => command.type === "message.dispatch");
+const postedRoomMessages = () =>
+  dispatchedCommands().filter(
+    (command) => command.type === "thread.room" && command.action.type === "post",
+  );
+const ACTIVE_ROOM: ThreadRoom = {
+  id: ThreadRoomId.make("room-setup"),
+  host: "env.scient.test",
+  createdAt: "2026-11-01T00:00:00.000Z",
+  participants: [
+    {
+      id: RoomParticipantId.make("ann"),
+      name: "Ann",
+      role: "discuss",
+      invitedAt: "2026-11-01T00:00:00.000Z",
+      expiresAt: "2099-01-01T00:00:00.000Z",
+      joinedAt: "2026-11-01T00:00:00.000Z",
+    },
+  ],
+};
 
 /** The whole app on a thread that uses `instanceId`. */
 async function openThread(
@@ -92,22 +117,29 @@ async function openThread(
   instanceId: string,
   model: string,
   providers: ReadonlyArray<unknown>,
-  options: { readonly running?: boolean; readonly phone?: boolean } = {},
+  options: {
+    readonly running?: boolean;
+    readonly phone?: boolean;
+    readonly room?: ThreadRoom;
+    readonly followUpBehavior?: "queue" | "steer";
+  } = {},
 ) {
   const history = threadWithHistory(name, 1);
   const thread = {
     ...history,
     modelSelection: { instanceId: ProviderInstanceId.make(instanceId), model },
+    ...(options.room === undefined ? {} : { room: options.room }),
     runs: options.running
       ? [{ ...history.runs[0]!, status: "running" as const, completedAt: null }]
       : history.runs,
   };
   await (options.phone ? page.viewport(390, 844) : page.viewport(1280, 800));
-  const stack = new AsyncDisposableStack();
+  await using stack = new AsyncDisposableStack();
   stack.use(installFakeEnvironment([thread], { acceptCommands: true, providers }));
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    ...(options.followUpBehavior ? { followUpBehavior: options.followUpBehavior } : {}),
   });
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
@@ -118,7 +150,7 @@ async function openThread(
   await expect.element(page.getByText(`Answer 0 for ${name}.`)).toBeVisible();
   // The app keeps its config subscription between tests, so each test reports its own providers.
   await updateProviders(providers);
-  return stack;
+  return stack.move();
 }
 
 it("keeps a message that nothing can answer, until it is cleared", async () => {
@@ -347,5 +379,88 @@ it("sends as before with a provider that can answer", async () => {
   await userEvent.click(editor);
   await userEvent.keyboard("Run it{Enter}");
   await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  await expect.element(note).not.toBeInTheDocument();
+});
+
+it("still posts to people in a shared thread, and asks for a model when sent to the agent", async () => {
+  await using _app = await openThread("setup-room", "scient", "", [], {
+    room: ACTIVE_ROOM,
+  });
+  await userEvent.click(editor);
+  await userEvent.keyboard("Check lane 2 before running{Enter}");
+  await vi.waitFor(() => expect(postedRoomMessages()).toHaveLength(1));
+  await expect.element(note).not.toBeInTheDocument();
+  expect(sentMessages()).toEqual([]);
+
+  // Turning on "Send straight to the agent" routes the message to a model, so setup appears.
+  const straightToAgent = page.getByRole("button", { name: "Send straight to the agent" });
+  await straightToAgent.click();
+  await userEvent.click(editor);
+  await userEvent.keyboard("Plan the assay{Enter}");
+  await expect.element(note).toBeVisible();
+  await expect.element(editor).toHaveTextContent("Plan the assay");
+  expect(postedRoomMessages()).toHaveLength(1);
+  expect(sentMessages()).toEqual([]);
+
+  // Switching back to people clears the setup note and posts the kept draft to the room.
+  await straightToAgent.click();
+  await expect.element(note).not.toBeInTheDocument();
+  await userEvent.click(editor);
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(postedRoomMessages()).toHaveLength(2));
+  expect(sentMessages()).toEqual([]);
+});
+
+it("keeps a running shared thread's click and Enter aligned on Steer vs room post", async () => {
+  await using _app = await openThread("setup-room-steer", "codex", "gpt-5.4", [CODEX_PROVIDER], {
+    running: true,
+    room: ACTIVE_ROOM,
+    followUpBehavior: "steer",
+  });
+  await userEvent.click(editor);
+  await userEvent.keyboard("Steer by button");
+  await page.getByRole("button", { name: "Steer message" }).click();
+  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  expect(postedRoomMessages()).toEqual([]);
+});
+
+it("keeps room Send enabled on a running thread with signed-out Antigravity", async () => {
+  await using _app = await openThread(
+    "setup-room-antigravity",
+    "antigravity",
+    "gemini-pro",
+    [SIGNED_OUT_ANTIGRAVITY],
+    {
+      running: true,
+      room: ACTIVE_ROOM,
+      followUpBehavior: "queue",
+    },
+  );
+  await userEvent.click(editor);
+  await userEvent.keyboard("Room note while running");
+  const queueButton = page.getByRole("button", { name: "Queue message" });
+  await expect.element(queueButton).toBeEnabled();
+  await queueButton.click();
+  await vi.waitFor(() => expect(postedRoomMessages()).toHaveLength(1));
+  expect(sentMessages()).toEqual([]);
+});
+
+it("opens a bare /side without a model, and keeps /side with a prompt for setup", async () => {
+  await using _app = await openThread("setup-side", "scient", "", [EMPTY_SCIENT, CODEX_PROVIDER]);
+  await userEvent.click(editor);
+  await userEvent.keyboard("/side why?{Enter}");
+  await expect.element(note).toBeVisible();
+  await expect.element(editor).toHaveTextContent("/side why?");
+  expect(sentMessages()).toEqual([]);
+
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
+  await expect.element(note).not.toBeInTheDocument();
+  await userEvent.keyboard("/side ");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(
+      dispatchedCommands().filter((command) => command.type === "thread.fork" && command.sideChat),
+    ).toHaveLength(1),
+  );
   await expect.element(note).not.toBeInTheDocument();
 });

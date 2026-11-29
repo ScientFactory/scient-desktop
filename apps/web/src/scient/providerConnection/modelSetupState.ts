@@ -1,13 +1,5 @@
 import type { ServerProvider } from "@t3tools/contracts";
-import { parseCodexFeedbackCommand } from "@t3tools/client-runtime/state/threads";
-import { isClearComposerCommand } from "@t3tools/shared/composerTrigger";
-import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 
-import { isStandaloneForkSlashCommand } from "../../composer-logic";
-import {
-  codexOpenAiFeedbackText,
-  parseScientFeedbackCommand,
-} from "../feedback/feedbackSlashCommand";
 import { providerConnectionPresentation } from "./providerConnectionPresentation";
 import { scientAgentAccountOperation, scientAgentAccounts } from "./scientAgentAccountList";
 
@@ -32,15 +24,26 @@ export function needsFirstModel(provider: ServerProvider): boolean {
 
 /**
  * Certain to fail if sent, with setup to offer. An unknown sign-in is not certain: some agents
- * only check it as they start. A custom model may need no account.
+ * only check it as they start. A selected custom model may need no account.
  */
-export function cannotAnswerUntilSetUp(provider: ServerProvider): boolean {
-  return (
-    needsFirstModel(provider) ||
-    (provider.auth.status === "unauthenticated" &&
-      providerConnectionPresentation(provider).kind === "not-connected" &&
-      !provider.models.some((model) => model.isCustom && !model.unavailableReason))
-  );
+export function cannotAnswerUntilSetUp(
+  provider: ServerProvider,
+  selectedModel?: string | null,
+): boolean {
+  if (needsFirstModel(provider)) return true;
+  if (provider.auth.status !== "unauthenticated") return false;
+  const presentation = providerConnectionPresentation(provider).kind;
+  const awaitingSignIn =
+    presentation === "not-connected" ||
+    (presentation === "connecting" && canSignInFromManageCard(provider));
+  if (!awaitingSignIn) return false;
+  const selectedIsAvailableCustom =
+    typeof selectedModel === "string" &&
+    selectedModel.length > 0 &&
+    provider.models.some(
+      (model) => model.slug === selectedModel && model.isCustom && !model.unavailableReason,
+    );
+  return !selectedIsAvailableCustom;
 }
 
 /** Whether the Manage card has an account to sign in to. */
@@ -49,35 +52,4 @@ export function canSignInFromManageCard(provider: ServerProvider): boolean {
     ? (scientAgentAccounts(provider)?.length ?? 0) > 0 ||
         scientAgentAccountOperation(provider) !== null
     : (provider.connection?.methods.length ?? 0) > 0;
-}
-
-/**
- * A command the app runs itself, so it works with no model. These are the conditions a send
- * uses (`useComposerSend`); otherwise the command is a message. `/side` always sends one.
- */
-export function runsWithoutModel(
-  prompt: string,
-  draft: {
-    /** Nothing is attached, and it is not a reply. */
-    readonly holdsOnlyText: boolean;
-    readonly usageLimits: boolean;
-    readonly freshSession: boolean;
-    /** Codex is selected, so its own feedback command is offered. */
-    readonly codexFeedback: boolean;
-    /** Scient's feedback is offered, so `/feedback` is Scient's, not Codex's. */
-    readonly scientFeedback: boolean;
-  },
-): boolean {
-  // With anything attached, this asks to remove it and sends nothing.
-  if (draft.scientFeedback && parseScientFeedbackCommand(prompt) !== null) return true;
-  if (!draft.holdsOnlyText) return false;
-  const codexFeedback = draft.scientFeedback ? codexOpenAiFeedbackText(prompt) : prompt;
-  return (
-    (draft.usageLimits && isUsageLimitsCommand(prompt)) ||
-    (draft.freshSession && isClearComposerCommand(prompt)) ||
-    isStandaloneForkSlashCommand(prompt) ||
-    (draft.codexFeedback &&
-      codexFeedback !== null &&
-      parseCodexFeedbackCommand(codexFeedback) !== null)
-  );
 }

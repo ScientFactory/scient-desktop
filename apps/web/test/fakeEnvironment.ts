@@ -248,6 +248,8 @@ export interface FakeThread {
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
   readonly runtimeRequests?: OrchestrationV2ThreadProjection["runtimeRequests"];
+  // SCIENT-FORK: active room participants for shared-thread composer tests.
+  readonly room?: OrchestrationV2ThreadProjection["thread"]["room"];
 }
 
 /** A thread of `turns` user prompts, each answered in markdown with a list and inline code. */
@@ -399,6 +401,8 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       settledAt: shell.settledAt,
       lastVisitedAt: AT,
       deletedAt: null,
+      // SCIENT-FORK: preserve shared-thread room metadata in fake thread snapshots.
+      ...(thread.room === undefined ? {} : { room: thread.room }),
     },
     runs: [...thread.runs],
     attempts: [],

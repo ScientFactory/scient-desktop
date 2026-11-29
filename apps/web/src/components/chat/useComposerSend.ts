@@ -34,7 +34,10 @@ import { getComposerPromptInjectionState, getComposerProviderState } from "./com
 import { flushComposerDraftPersistence } from "../../composerDraftStore";
 // SCIENT-FORK: thread rooms.
 import { useRoomComposerPost } from "../../scient/room/roomComposer";
-import { composerSendIsForPeople } from "../../scient/room/roomComposerRouting";
+import {
+  composerSendIsForPeople,
+  isAlternateComposerSend,
+} from "../../scient/room/roomComposerRouting";
 
 import {
   mergeDirectPreviewAnnotation,
@@ -537,8 +540,8 @@ export function useComposerSend(input: ComposerSendInput) {
       annotation: PreviewAnnotationPayload;
       image: ComposerImageAttachment | null;
     },
-    // SCIENT-FORK:START — explicit steer bypasses normal server admission.
-    options?: { steer?: boolean; directPrompt?: string },
+    // SCIENT-FORK:START — explicit steer bypasses normal server admission; targetAgent skips room routing.
+    options?: { steer?: boolean; directPrompt?: string; targetAgent?: boolean },
     // SCIENT-FORK:END
   ) => {
     e?.preventDefault();
@@ -769,6 +772,11 @@ export function useComposerSend(input: ComposerSendInput) {
         return;
       }
       const sendsDraft = hasSendableContent && !sendCtx.answeringPendingUserInput;
+      // SCIENT-FORK: bare `/side` opens an empty side chat without a model; a prompt needs one.
+      if (sendsDraft && sendCtx.needsModelSetup) {
+        composerRef.current?.showModelSetup?.();
+        return;
+      }
       sendInFlightRef.current = true;
       if (capabilities.supportsAttachmentUploads) startDraftAttachmentUploads(snapshot.attachments);
       // Cleared at send, like a regular message, so nothing in it can change or vanish mid-start.
@@ -917,7 +925,7 @@ export function useComposerSend(input: ComposerSendInput) {
           onAdvanceActivePendingUserInput();
           return;
         }
-        if (!sendCtx?.providerAvailable || sendCtx.pendingAttachments) {
+        if (!sendCtx || sendCtx.pendingAttachments) {
           notifyDirectAnnotationAttached();
           return;
         }
@@ -1004,6 +1012,9 @@ export function useComposerSend(input: ComposerSendInput) {
         const promptForSend = withReplyReference(draftPrompt, replyTo);
         if (warnStrandedThreadContext(promptForSend, composerThreadContexts)) return;
         if (savesQueuedEdit) {
+          if (!sendCtx.providerAvailable) {
+            return;
+          }
           // A queued message stays in its thread, so saving `/side` would send it to main.
           if (!directAnnotation && parseSideChatCommand(promptAtSend)) {
             toastManager.add(
@@ -1214,10 +1225,6 @@ export function useComposerSend(input: ComposerSendInput) {
 
           return;
         }
-        if (!sendCtx.providerAvailable) {
-          notifyDirectAnnotationAttached();
-          return;
-        }
         if (!hasSendableContent) {
           if (expiredTerminalContextCount > 0) {
             const toastCopy = buildExpiredTerminalContextToastCopy(
@@ -1232,6 +1239,24 @@ export function useComposerSend(input: ComposerSendInput) {
               }),
             );
           }
+          return;
+        }
+        // SCIENT-FORK:START — shared agent-dispatch boundary: every send that reaches a model
+        // offers setup and keeps its draft when the selected provider cannot answer yet.
+        if (directPrompt === null && sendCtx.needsModelSetup) {
+          if (directAnnotation) {
+            const store = useComposerDraftStore.getState();
+            store.addPreviewAnnotation(composerDraftTarget, directAnnotation.annotation);
+            if (directAnnotation.image) {
+              store.addImages(composerDraftTarget, [directAnnotation.image]);
+            }
+          }
+          composerRef.current?.showModelSetup?.();
+          return;
+        }
+        // SCIENT-FORK:END
+        if (!sendCtx.providerAvailable) {
+          notifyDirectAnnotationAttached();
           return;
         }
         if (activeThread.projectId !== null && !activeProject) {
@@ -2244,26 +2269,22 @@ export function useComposerSend(input: ComposerSendInput) {
     args[0]?.preventDefault();
     // SCIENT-FORK:START — only a plain new message is for people.
     const roomSendCtx = composerRef.current?.getSendContext();
-    const sendEvent = args[0];
-    // A modifier click while the agent runs is the alternate send, like its shortcut.
-    const modifierClick =
-      sendEvent !== undefined &&
-      "metaKey" in sendEvent &&
-      "ctrlKey" in sendEvent &&
-      (sendEvent.metaKey === true || sendEvent.ctrlKey === true);
     if (
       postToRoom.applies() &&
       composerSendIsForPeople({
         steer: args[4]?.steer === true,
-        alternate:
-          (args[2] !== undefined && args[2] !== "foreground") ||
-          (modifierClick && args[1] !== undefined && args[1] !== "auto"),
+        alternate: isAlternateComposerSend({
+          event: args[0],
+          dispatchMode: args[1],
+          submissionIntent: args[2],
+        }),
         directPrompt: args[4]?.directPrompt !== undefined,
         annotation: args[3] !== undefined,
         queueEdit: queuedRunEdit.isEditing,
         answering:
           (Boolean(activePendingUserInput) && roomSendCtx?.answeringPendingUserInput !== false) ||
           (roomSendCtx?.shownPendingApprovalIds.length ?? 0) > 0,
+        agentOnly: args[4]?.targetAgent === true,
         prompt: promptRef.current,
       })
     ) {

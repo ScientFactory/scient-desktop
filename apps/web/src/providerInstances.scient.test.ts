@@ -166,13 +166,35 @@ describe("the automatic provider for a new chat", () => {
     expect(automatic([ready, codex()], { settings: hidden })).toBe("codex");
     expect(projectDefault([ready, codex()], hidden)?.instanceId).toBe("codex");
 
-    // A custom model is always offered, whatever is hidden.
+    // A configured custom model is offered even when built-ins are hidden.
+    const withCustom = {
+      providerInstances: {
+        scient: { driver: "scient", enabled: true, config: { customModels: ["lab/custom"] } },
+      },
+      projectSettingsOverrides: {},
+      providerModelPreferences: { scient: { hiddenModels: ["local/llama"], modelOrder: [] } },
+    } as never;
     const custom = scient({
       status: "ready",
       models: [model("local/llama"), { ...model("lab/custom"), isCustom: true }],
     });
-    expect(automatic([custom, codex()], { settings: hidden })).toBe("scient");
-    expect(projectDefault([custom, codex()], hidden)?.instanceId).toBe("scient");
+    expect(automatic([custom, codex()], { settings: withCustom })).toBe("scient");
+    expect(projectDefault([custom, codex()], withCustom)).toEqual({
+      instanceId: "scient",
+      model: "lab/custom",
+    });
+
+    // A deleted custom model lingering in a stale snapshot is absent from the picker and skipped.
+    const staleCustom = scient({
+      status: "ready",
+      models: [{ ...model("lab/deleted"), isCustom: true }],
+    });
+    expect(automatic([staleCustom, codex()])).toBe("codex");
+    expect(projectDefault([staleCustom, codex()])?.instanceId).toBe("codex");
+
+    // When filtering leaves no visible model on the only provider, keep it for setup with no default model.
+    expect(automatic([ready], { settings: hidden })).toBe("scient");
+    expect(projectDefault([ready], hidden)).toBeNull();
   });
 
   it("uses a model that is not hidden", () => {

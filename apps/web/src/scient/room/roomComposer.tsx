@@ -15,7 +15,7 @@ import { type ComposerThreadTarget, useComposerDraftStore } from "~/composerDraf
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { m } from "~/i18n/messages";
 import { randomUUID } from "~/lib/utils";
-import { useQuietThreadProjection } from "~/state/entities";
+import { readThreadProjection, useQuietThreadProjection } from "~/state/entities";
 import { useEnvironmentScope } from "~/state/session";
 import { threadEnvironment } from "~/state/threads";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
@@ -47,6 +47,23 @@ export function OwnerRoomAgentToggle({
   );
 }
 
+/** Reactive counterpart to `roomPostAppliesNow` for composer buttons and setup note visibility. */
+export function useRoomPostsToPeople(threadRef: ScopedThreadRef | null): boolean {
+  const room = useQuietThreadProjection(threadRef)?.projection.thread.room ?? null;
+  const key = threadRef === null ? "" : scopedThreadKey(threadRef);
+  const direct = useRoomDirectStore((state) => state.direct[key] === true);
+  const nowMs = Date.parse(`${useNowMinute()}Z`);
+  return threadRef !== null && !direct && roomHasPeople(room, nowMs);
+}
+
+/** Whether a plain send on this server thread currently goes to people in its room. */
+export function roomPostAppliesNow(threadRef: ScopedThreadRef | null): boolean {
+  if (threadRef === null) return false;
+  if (useRoomDirectStore.getState().direct[scopedThreadKey(threadRef)] === true) return false;
+  const room = readThreadProjection(threadRef)?.projection.thread.room ?? null;
+  return roomHasPeople(room, Date.now());
+}
+
 /**
  * In a thread with people in it, the composer's message is for them until someone sends it to
  * the agent, unless the owner turned on "straight to the agent". When `applies`, the send is
@@ -70,11 +87,8 @@ export function useRoomComposerPost(input: {
     input.threadId === null
       ? null
       : { environmentId: input.environmentId, threadId: input.threadId };
-  const room = useQuietThreadProjection(threadRef)?.projection.thread.room ?? null;
-  const key = threadRef === null ? "" : scopedThreadKey(threadRef);
-  const direct = useRoomDirectStore((state) => state.direct[key] === true);
-  // Decided synchronously, so a send to the agent goes out with no extra wait.
-  const applies = () => input.threadId !== null && !direct && roomHasPeople(room, Date.now());
+  // Decided synchronously from live store state so dispatch never lags behind a render.
+  const applies = () => roomPostAppliesNow(threadRef);
   const post = async (options?: { readonly prompt?: string }) => {
     if (input.threadId === null) return;
     const threadId = input.threadId;

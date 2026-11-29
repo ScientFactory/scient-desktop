@@ -26,13 +26,10 @@ import {
 import { applyVoiceTranscript } from "../../scient/voice/voiceComposerInsert.ts";
 import { useScientVoiceDraftOrigin } from "../../scient/voice/voiceDraftOrigin.ts";
 // SCIENT-FORK:START — model setup when a message needs it.
-import { feedbackAvailable } from "../../scient/feedback/FeedbackDialog.tsx";
 import { ComposerModelSetupNote } from "../../scient/providerConnection/ComposerModelSetupNote.tsx";
 import { useModelPickerOverlay } from "../../scient/providerConnection/ModelPickerOverlayContext.ts";
-import {
-  cannotAnswerUntilSetUp,
-  runsWithoutModel,
-} from "../../scient/providerConnection/modelSetupState.ts";
+import { cannotAnswerUntilSetUp } from "../../scient/providerConnection/modelSetupState.ts";
+import { resolveComposerSteerRequested } from "../../scient/threadQueue/disposition.ts";
 // SCIENT-FORK:END
 import { ProviderOnboardingPicker } from "../../scient/providerConnection/ProviderOnboardingPicker.tsx";
 import {
@@ -289,7 +286,15 @@ import {
 import { CollapsedComposerStopAction, ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
 // SCIENT-FORK: thread rooms.
-import { OwnerRoomAgentToggle } from "~/scient/room/roomComposer";
+import {
+  OwnerRoomAgentToggle,
+  roomPostAppliesNow,
+  useRoomPostsToPeople,
+} from "~/scient/room/roomComposer";
+import {
+  composerSendIsForPeople,
+  isAlternateComposerSend,
+} from "~/scient/room/roomComposerRouting";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
 import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDetail.logic";
@@ -447,6 +452,8 @@ export interface ChatComposerHandle {
     selectedModelSelection: ModelSelection;
     multipleModelSelections: ReadonlyArray<ModelSelection> | null;
     providerAvailable: boolean;
+    // SCIENT-FORK: shared agent-dispatch boundary checks this before sending to a model.
+    needsModelSetup?: boolean;
     selectedProvider: ProviderDriverKind;
     selectedModel: string;
     selectedProviderModels: ReadonlyArray<ServerProvider["models"][number]>;
@@ -454,6 +461,8 @@ export interface ChatComposerHandle {
   };
   validateProviderInput: (providerInput: string) => boolean;
   setMultipleModelSelections: (selections: ReadonlyArray<ModelSelection>) => void;
+  // SCIENT-FORK: shows the model-setup note for the current draft when a send reaches a model.
+  showModelSetup?: () => void;
 }
 
 export interface ChatComposerProps {
@@ -575,8 +584,8 @@ export interface ChatComposerProps {
       image: ComposerImageAttachment | null;
     },
     // SCIENT-FORK:START — steer submissions bypass the Scient thread queue;
-    // ChatView owns the queue-vs-send disposition.
-    options?: { steer?: boolean; directPrompt?: string },
+    // targetAgent routes explicitly to the agent instead of room participants.
+    options?: { steer?: boolean; directPrompt?: string; targetAgent?: boolean },
     // SCIENT-FORK:END
   ) => void;
   onResume: () => void;
@@ -1136,7 +1145,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       phase !== "running" &&
       phase !== "connecting" &&
       selectedProviderEntry !== undefined &&
-      cannotAnswerUntilSetUp(selectedProviderEntry.snapshot));
+      cannotAnswerUntilSetUp(selectedProviderEntry.snapshot, selectedModel));
   // SCIENT-FORK:END
   // Called before the derivation below: a hook between it and its uses stops React Compiler
   // from caching the mode options, and the footer then re-renders on every keystroke.
@@ -1205,12 +1214,54 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   });
   // SCIENT-FORK:END
 
+  // SCIENT-FORK:START — Goal and Plan chips: the mode the next message is sent in, per draft.
+  const [composerModeState, setComposerModeState] = useState<{
+    readonly key: string;
+    readonly mode: ComposerMode;
+  } | null>(null);
+  const composerMode =
+    composerModeState?.key === attachmentTargetKey ? composerModeState.mode : null;
+  const setComposerMode = (mode: ComposerMode | null) =>
+    setComposerModeState(mode === null ? null : { key: attachmentTargetKey, mode });
+  const roomThreadRef =
+    props.activeThreadShell !== null && activeThreadId
+      ? { environmentId, threadId: activeThreadId }
+      : null;
+  const roomPostsToPeople = useRoomPostsToPeople(roomThreadRef);
+  const hasShownPendingApproval = pendingApprovals.some(
+    (approval) => !heldRequestIds.has(approval.requestId),
+  );
+  // A send declines the approvals shown here to redirect the agent, so it steers the waiting
+  // turn instead of queueing behind it. Approvals the typing guard holds stay unseen and pending.
+  const followUpBehavior = hasShownPendingApproval ? "steer" : settings.followUpBehavior;
+  const foregroundSteer =
+    routeKind === "server" &&
+    resolveComposerSteerRequested({
+      threadBusy: phase === "running",
+      followUpBehavior,
+      alternateRequested: false,
+    });
+  const draftRoutesToRoom =
+    roomPostsToPeople &&
+    !activePendingProgress &&
+    !isEditingQueuedMessage &&
+    composerSendIsForPeople({
+      steer: foregroundSteer,
+      alternate: false,
+      directPrompt: false,
+      annotation: false,
+      queueEdit: false,
+      answering: hasShownPendingApproval,
+      prompt: composerMode !== null ? composerModePrompt(composerMode, prompt) : prompt,
+    });
+  // SCIENT-FORK:END
+
   const providerSendBlockReason = getAntigravitySendBlockReason(
     selectedProviderEntry?.snapshot,
     selectedModel,
     m,
   );
-  const sendDisabledReason =
+  const agentSendDisabledReason =
     externalSendDisabledReason ??
     providerRuntimeUpdateSendDisabledReason ??
     (multipleModelSelections?.length === 0 ? gt("Select at least one model.") : null) ??
@@ -1222,6 +1273,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         (multipleModelSelections === null && (isEditingQueuedMessage || !needsModelSetupToSend)
           ? providerSendBlockReason
           : null)));
+  const sendDisabledReason = draftRoutesToRoom
+    ? (externalSendDisabledReason ?? attachmentBlockReason)
+    : agentSendDisabledReason;
   const isSendDisabled = sendDisabledReason !== null;
   const selectedProviderStatus = selectedProviderEntry?.snapshot ?? null;
   const selectedProviderSkills = selectedProviderStatus
@@ -1230,19 +1284,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const selectedProviderSlashCommands = selectedProviderStatus
     ? resolveProviderSlashCommandsForCwd(selectedProviderStatus, gitCwd)
     : NO_PROVIDER_SLASH_COMMANDS;
-  // SCIENT-FORK:START — Goal and Plan chips: the mode the next message is sent in, per draft.
-  const [composerModeState, setComposerModeState] = useState<{
-    readonly key: string;
-    readonly mode: ComposerMode;
-  } | null>(null);
-  const composerMode =
-    composerModeState?.key === attachmentTargetKey ? composerModeState.mode : null;
-  const setComposerMode = (mode: ComposerMode | null) =>
-    setComposerModeState(mode === null ? null : { key: attachmentTargetKey, mode });
+  // SCIENT-FORK: Goal and Plan chip availability.
   const supportsComposerMode = (name: ComposerMode) =>
     props.modeChips !== undefined &&
     selectedProviderSlashCommands.some((command) => command.name === name);
-  // SCIENT-FORK:END
   // SCIENT-FORK:START — Scient skills join the provider's for menus and chips.
   const effectiveSelectedProviderSkills = mergeEffectiveProviderSkills({
     provider: selectedProvider,
@@ -1507,13 +1552,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   });
 
   const isComposerApprovalState = activePendingApproval !== null;
-  // A send declines the approvals shown here to redirect the agent, so it steers the waiting
-  // turn instead of queueing behind it. Approvals the typing guard holds stay unseen and pending.
-  const followUpBehavior = pendingApprovals.some(
-    (approval) => !heldRequestIds.has(approval.requestId),
-  )
-    ? "steer"
-    : settings.followUpBehavior;
   const composerSuggestionsVisible = composerMenuOpen;
   const composerSuggestionListVisible = composerSuggestionsVisible && composerMenuItems.length > 0;
   const activePendingUserInput = pendingUserInputs[0] ?? null;
@@ -1595,7 +1633,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const hasMessageToSend = composerSendState.hasSendableContent || messageHasPreparingImages;
   // SCIENT-FORK:START — the note is about one message: it goes when that message or the need does.
-  const modelSetupAttemptKey = `${composerTargetKey(composerDraftTarget)}:${environmentId}:${selectedInstanceId}`;
+  const modelSetupAttemptKey = `${composerTargetKey(composerDraftTarget)}:${environmentId}:${selectedInstanceId}:${roomPostsToPeople ? "room" : "agent"}`;
   const modelSetupDue =
     needsModelSetupToSend && hasMessageToSend && modelSetupAttempt === modelSetupAttemptKey;
   // Signing in changes the provider before it finishes, so an open card keeps the note.
@@ -1616,26 +1654,34 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     !composerDraftHasUserContent(composerDraft) &&
     !messageHasPreparingImages &&
     !isEditingQueuedMessage;
+  const providerBlocksSendControl =
+    noProviderAvailable &&
+    !draftRoutesToRoom &&
+    !(needsModelSetupToSend && !isEditingQueuedMessage);
   const collapsedComposerPrimaryActionDisabled =
     isSendBusy ||
     composerSendHeld ||
     isSendDisabled ||
-    // SCIENT-FORK: with setup to offer, Send stays usable and shows the note.
-    (noProviderAvailable && !needsModelSetupToSend) ||
+    // SCIENT-FORK: room posts and drafts with setup to offer keep Send usable.
+    providerBlocksSendControl ||
     projectSelectionRequired ||
     environmentUnavailable !== null ||
     (!hasMessageToSend && !showResumeAction);
-  // SCIENT-FORK: submitting a running thread queues the message, so the label
-  // follows the real disposition; a held send and resume keep upstream's wording.
+  // SCIENT-FORK: submitting a running thread queues or steers the message (or posts to room
+  // participants), so the label follows the real disposition.
   const collapsedComposerPrimaryActionLabel = composerSendHeld
     ? gt("Sending when ready")
     : showResumeAction
       ? gt("Resume thread")
-      : phase === "running"
-        ? gt("Queue message")
-        : props.resumeCompactionTokens !== null && !props.keepFullHistory
-          ? gt("Open composer to compact and send")
-          : gt("Send message");
+      : draftRoutesToRoom
+        ? gt("Send message")
+        : phase === "running"
+          ? foregroundSteer && canSteer
+            ? gt("Steer message")
+            : gt("Queue message")
+          : props.resumeCompactionTokens !== null && !props.keepFullHistory
+            ? gt("Open composer to compact and send")
+            : gt("Send message");
   const showMobilePendingAnswerActions =
     isMobileViewport && !isComposerCollapsedMobile && pendingPrimaryAction !== null;
 
@@ -2294,8 +2340,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const primaryActionEnvironmentUnavailable =
     environmentUnavailable !== null ||
     (!activePendingProgress &&
-      // SCIENT-FORK: with setup to offer, Send stays usable and shows the note.
-      ((noProviderAvailable && !needsModelSetupToSend) || projectSelectionRequired));
+      // SCIENT-FORK: room posts and drafts with setup to offer keep Send usable.
+      (providerBlocksSendControl || projectSelectionRequired));
   const resolveActiveComposerTrigger = (): {
     snapshot: { value: string; cursor: number; expandedCursor: number };
     trigger: ComposerTrigger | null;
@@ -2587,8 +2633,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     (
       dispatchMode?: ComposerDispatchMode,
       submissionIntent?: ComposerSubmissionIntent,
-      // SCIENT-FORK:START — a held send keeps its steer request.
-      options?: { steer?: boolean },
+      // SCIENT-FORK:START — a held send keeps its steer and destination flags.
+      options?: { steer?: boolean; targetAgent?: boolean },
       // SCIENT-FORK:END
     ) => void
   >(() => {});
@@ -2596,43 +2642,70 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     event?: { preventDefault: () => void },
     dispatchMode?: ComposerDispatchMode,
     submissionIntent?: ComposerSubmissionIntent,
-    // SCIENT-FORK:START — steer submissions bypass the Scient thread queue;
-    // ChatView owns the queue-vs-send disposition.
-    options?: { steer?: boolean },
+    // SCIENT-FORK:START — steer bypasses the queue; targetAgent skips room routing.
+    options?: { steer?: boolean; targetAgent?: boolean },
     // SCIENT-FORK:END
   ) => {
-    // SCIENT-FORK:START — every way to send comes through here; answers and queued edits do not need it.
-    if (
-      needsModelSetupToSend &&
+    // SCIENT-FORK:START — resolve dispatch mode, steer, and room routing once for every trigger;
+    // model setup itself runs at the shared agent-dispatch boundary in useComposerSend.
+    const effectiveDispatchMode =
+      dispatchMode ??
+      resolveComposerDispatchMode({
+        running: phase === "running" || phase === "connecting",
+        alternateModifier: false,
+        activeTurnDefault: followUpBehavior,
+        canSteer,
+      });
+    const effectiveSteer =
+      options?.steer ??
+      (routeKind === "server" &&
+        resolveComposerSteerRequested({
+          threadBusy: phase === "running",
+          followUpBehavior,
+          alternateRequested: submissionIntent === "alternate",
+        }));
+    const effectiveOptions = { ...options, steer: effectiveSteer };
+    const promptForRouting =
+      composerMode !== null && !activePendingProgress
+        ? composerModePrompt(composerMode, promptRef.current)
+        : promptRef.current;
+    const sendsToRoom =
+      roomThreadRef !== null &&
       submissionTarget === "provider-turn" &&
       !isEditingQueuedMessage &&
-      sendDisabledReason === null &&
-      environmentUnavailable === null &&
-      !projectSelectionRequired &&
-      !isSendBusy &&
-      !composerSendHeld &&
-      // Text can be added and sent in one step, before the render that counts it.
-      (hasMessageToSend || promptRef.current.trim().length > 0) &&
-      // With no provider, or one whose Send is off, these commands could not run either.
-      (noProviderAvailable ||
-        providerSendBlockReason !== null ||
-        !runsWithoutModel(promptRef.current, {
-          holdsOnlyText:
-            !composerDraftHasUserContent({ ...composerDraft, prompt: "" }) &&
-            countPreparingComposerImages(attachmentTargetKey) === 0,
-          usageLimits: props.onUsageLimitsCommand !== undefined,
-          freshSession: props.onFreshSession !== undefined,
-          codexFeedback: selectedProvider === "codex",
-          scientFeedback: feedbackAvailable(),
-        })) &&
-      readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
-    ) {
-      event?.preventDefault();
-      setModelSetupAttempt(modelSetupAttemptKey);
-      return false;
-    }
+      roomPostAppliesNow(roomThreadRef) &&
+      composerSendIsForPeople({
+        steer: effectiveSteer,
+        alternate: isAlternateComposerSend({
+          event,
+          dispatchMode: effectiveDispatchMode,
+          submissionIntent,
+        }),
+        directPrompt: false,
+        annotation: false,
+        queueEdit: false,
+        answering: hasShownPendingApproval,
+        agentOnly: options?.targetAgent === true,
+        prompt: promptForRouting,
+      });
+    const submissionBlockedForSend = sendsToRoom
+      ? externalSendDisabledReason !== null ||
+        attachmentBlockReason !== null ||
+        environmentUnavailable !== null
+      : needsModelSetupToSend && !isEditingQueuedMessage && submissionTarget === "provider-turn"
+        ? agentSendDisabledReason !== null || environmentUnavailable !== null
+        : isComposerSubmissionBlocked({
+            submissionTarget,
+            noProviderAvailable,
+            sendDisabledReason: agentSendDisabledReason,
+            attachmentBlockReason,
+            environmentUnavailable: environmentUnavailable !== null,
+          });
     // SCIENT-FORK:END
-    if (submissionBlocked || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
+    if (
+      submissionBlockedForSend ||
+      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+    ) {
       event?.preventDefault();
       return false;
     }
@@ -2684,19 +2757,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       event,
       onSend: (sendEvent) => {
         providerInputRejectedRef.current = false;
-        onSend(
-          sendEvent,
-          dispatchMode ??
-            resolveComposerDispatchMode({
-              running: phase === "running" || phase === "connecting",
-              alternateModifier: false,
-              activeTurnDefault: followUpBehavior,
-              canSteer,
-            }),
-          submissionIntent,
-          undefined,
-          options,
-        );
+        onSend(sendEvent, effectiveDispatchMode, submissionIntent, undefined, effectiveOptions);
         return !providerInputRejectedRef.current;
       },
     });
@@ -2742,7 +2803,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     insert: insertVoiceTranscript,
     sendReady: () =>
       composerMountedRef.current &&
-      (!noProviderAvailable || needsModelSetupToSend) &&
+      !providerBlocksSendControl &&
       !isSendDisabled &&
       !isSendBusy &&
       readEnvironmentScope(environmentId, AuthOrchestrationOperateScope),
@@ -2764,6 +2825,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     event.preventDefault();
     const running = phase === "running" || phase === "connecting";
     const alternateModifier = event.metaKey || event.ctrlKey;
+    const intent = running && alternateModifier ? "alternate" : undefined;
     submitComposer(
       event,
       resolveComposerDispatchMode({
@@ -2772,7 +2834,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         activeTurnDefault: followUpBehavior,
         canSteer,
       }),
-      running && alternateModifier ? "alternate" : undefined,
+      intent,
     );
   };
   const handleSubmitMessageStable = useStableCallback(handleSubmitMessage);
@@ -3347,8 +3409,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         activeThreadId === threadRef.threadId &&
         activeThread !== null &&
         canOperateThread &&
-        !noProviderAvailable &&
-        !isSendDisabled &&
+        (!noProviderAvailable || needsModelSetupToSend) &&
+        agentSendDisabledReason === null &&
         !isSendBusy &&
         !isRevertingCheckpoint &&
         environmentUnavailable === null &&
@@ -3364,7 +3426,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       prompt: promptRef.current,
       message,
       insert: insertComposerTextAtEndStable,
-      submit: submitComposerStable,
+      submit: () => submitComposerStable(undefined, undefined, undefined, { targetAgent: true }),
     });
   const sendMessageIfIdleStable = useStableCallback(sendMessageIfIdle);
   // SCIENT-FORK:END
@@ -4015,11 +4077,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         providerAvailable:
           multipleModelSelections !== null ||
           (!noProviderAvailable && providerSendBlockReason === null),
+        needsModelSetup: needsModelSetupToSend,
         selectedProvider,
         selectedModel,
         selectedProviderModels,
       }),
       setMultipleModelSelections,
+      showModelSetup: () => {
+        providerInputRejectedRef.current = true;
+        setModelSetupAttempt(modelSetupAttemptKey);
+      },
       validateProviderInput: (providerInput: string) => {
         const validationMessage = getComposerSubmissionValidationMessage({
           prompt: promptRef.current,
@@ -4080,6 +4147,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       setMultipleModelSelections,
       routeKind,
       noProviderAvailable,
+      needsModelSetupToSend,
+      modelSetupAttemptKey,
       providerSendBlockReason,
       selectedPromptEffort,
       selectedProvider,

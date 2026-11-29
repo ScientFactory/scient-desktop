@@ -2,7 +2,7 @@ import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3
 import { describe, expect, it } from "vite-plus/test";
 
 import { getProviderStatusBannerKey } from "../../components/chat/ProviderStatusBanner";
-import { cannotAnswerUntilSetUp, needsFirstModel, runsWithoutModel } from "./modelSetupState";
+import { cannotAnswerUntilSetUp, needsFirstModel } from "./modelSetupState";
 
 const emptyScient: ServerProvider = {
   instanceId: ProviderInstanceId.make("scient"),
@@ -69,64 +69,39 @@ describe("a message that cannot be answered", () => {
   };
 
   it("is certain once a provider with a sign-in reports it is signed out", () => {
-    expect(cannotAnswerUntilSetUp(signedOut)).toBe(true);
+    expect(cannotAnswerUntilSetUp(signedOut, "gpt-5.4")).toBe(true);
+  });
+
+  it("stays gated while browser sign-in is still in progress", () => {
+    const signingIn: ServerProvider = {
+      ...signedOut,
+      connection: {
+        methods: ["codex_browser"],
+        canDisconnect: false,
+        operation: {
+          operationId: "op-1",
+          method: "codex_browser",
+          status: "waiting_for_browser",
+          startedAt: "2026-11-29T00:00:00Z",
+          finishedAt: null,
+          message: "Finish signing in.",
+        },
+      },
+    };
+    expect(cannotAnswerUntilSetUp(signingIn, "gpt-5.4")).toBe(true);
   });
 
   it("is not assumed while the sign-in is only unknown", () => {
-    expect(cannotAnswerUntilSetUp({ ...signedOut, auth: { status: "unknown" } })).toBe(false);
+    expect(cannotAnswerUntilSetUp({ ...signedOut, auth: { status: "unknown" } }, "gpt-5.4")).toBe(
+      false,
+    );
   });
 
-  it("is not assumed when a custom model can answer without the account", () => {
+  it("exempts only the selected custom model, not unrelated built-in models", () => {
+    const builtIn = { slug: "gpt-5.4", name: "GPT-5.4", isCustom: false, capabilities: null };
     const custom = { slug: "local", name: "Local", isCustom: true, capabilities: null };
-    expect(cannotAnswerUntilSetUp({ ...signedOut, models: [custom] })).toBe(false);
-  });
-});
-
-describe("a command that needs no model", () => {
-  const draft = {
-    codexFeedback: false,
-    freshSession: true,
-    holdsOnlyText: true,
-    scientFeedback: true,
-    usageLimits: true,
-  };
-
-  it.each(["/usage-limits", "/clear ", "/fork", "/feedback", "/feedback I cannot connect a model"])(
-    "runs %j",
-    (prompt) => {
-      expect(runsWithoutModel(prompt, draft)).toBe(true);
-    },
-  );
-
-  it.each([
-    "",
-    "Plan the assay",
-    "/side why?",
-    "/plan the assay",
-    "/clear the table",
-    "/feedbacks",
-  ])("leaves %j to a model", (prompt) => {
-    expect(runsWithoutModel(prompt, draft)).toBe(false);
-  });
-
-  it("leaves a command with anything attached to a model, except Scient's feedback", () => {
-    const attached = { ...draft, codexFeedback: true, holdsOnlyText: false };
-    for (const prompt of ["/usage-limits", "/clear", "/fork", "/feedback-openai slow"]) {
-      expect(runsWithoutModel(prompt, attached)).toBe(false);
-    }
-    expect(runsWithoutModel("/feedback slow", attached)).toBe(true);
-  });
-
-  it("leaves a command that is not offered here to a model", () => {
-    expect(runsWithoutModel("/usage-limits", { ...draft, usageLimits: false })).toBe(false);
-    expect(runsWithoutModel("/clear", { ...draft, freshSession: false })).toBe(false);
-    expect(runsWithoutModel("/feedback-openai slow", draft)).toBe(false);
-    expect(runsWithoutModel("/feedback-openai slow", { ...draft, codexFeedback: true })).toBe(true);
-  });
-
-  it("without Scient's feedback, leaves /feedback to Codex or a model", () => {
-    const browser = { ...draft, scientFeedback: false };
-    expect(runsWithoutModel("/feedback slow", browser)).toBe(false);
-    expect(runsWithoutModel("/feedback slow", { ...browser, codexFeedback: true })).toBe(true);
+    const mixed = { ...signedOut, models: [builtIn, custom] };
+    expect(cannotAnswerUntilSetUp(mixed, "local")).toBe(false);
+    expect(cannotAnswerUntilSetUp(mixed, "gpt-5.4")).toBe(true);
   });
 });

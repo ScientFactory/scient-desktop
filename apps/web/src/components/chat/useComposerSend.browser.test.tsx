@@ -1326,4 +1326,58 @@ describe("mounted composer send admission owner", () => {
       0,
     );
   });
+
+  // SCIENT-FORK:START — shared agent-dispatch boundary for explicit agent requests and annotations.
+  it("routes targetAgent sends and preview annotations to model setup instead of room or dispatch", async () => {
+    const roomPost = vi.fn(async () => {});
+    using _room = vi.spyOn(roomComposer, "useRoomComposerPost").mockReturnValue({
+      applies: () => true,
+      post: roomPost,
+    });
+    const showModelSetup = vi.fn();
+    await using fixture = await setup();
+    const originalGetSendContext = fixture.input.composerRef.current!.getSendContext;
+    fixture.input.composerRef.current!.getSendContext = () => ({
+      ...originalGetSendContext(),
+      needsModelSetup: true,
+    });
+    fixture.input.composerRef.current!.showModelSetup = showModelSetup;
+
+    // Explicit agent request (e.g. Overleaf "Ask the agent") skips room posting and asks for setup.
+    fixture.input.promptRef.current = "Resolve conflicts in main.tex";
+    useComposerDraftStore
+      .getState()
+      .setPrompt(fixture.input.composerDraftTarget, "Resolve conflicts in main.tex");
+    await fixture.send(undefined, "auto", "foreground", undefined, { targetAgent: true });
+    expect(roomPost).not.toHaveBeenCalled();
+    expect(fixture.command).not.toHaveBeenCalled();
+    expect(showModelSetup).toHaveBeenCalledTimes(1);
+
+    // Direct preview annotation send stages the annotation and asks for setup instead of dispatching.
+    fixture.input.promptRef.current = "";
+    useComposerDraftStore.getState().setPrompt(fixture.input.composerDraftTarget, "");
+    const annotation = {
+      id: "ann-setup-1",
+      pageUrl: "http://localhost:3000",
+      pageTitle: "App",
+      comment: "Fix spacing",
+      elements: [],
+      regions: [],
+      strokes: [],
+      styleChanges: [],
+      screenshot: null,
+      createdAt: "2026-11-29T00:00:00.000Z",
+    };
+    await fixture.send(undefined, "auto", "foreground", { annotation, image: null });
+    expect(roomPost).not.toHaveBeenCalled();
+    expect(fixture.command).not.toHaveBeenCalled();
+    expect(showModelSetup).toHaveBeenCalledTimes(2);
+    expect(
+      useComposerDraftStore
+        .getState()
+        .getComposerDraft(fixture.input.composerDraftTarget)
+        ?.previewAnnotations.some((entry) => entry.id === annotation.id),
+    ).toBe(true);
+  });
+  // SCIENT-FORK:END
 });
