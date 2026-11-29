@@ -5,7 +5,8 @@
 //   vp run test:affected                  compare against closest remote main merge-base
 //   vp run test:affected <ref>            compare against merge-base with <ref>
 //   vp run test:affected --dry-run        print affected packages, Node tests, and CI gates
-//   vp run test:affected --cached         run affected Vitest packages via scripts/test-cached.ts
+//   vp run test:affected --include-heavy  also run selected web/server suites (even on a cold cache)
+//   vp run test:affected --no-cached      use normal package test commands
 //   vp run test:affected --server-workers 4
 //   vp run test:affected --all            force full workspace test run
 import * as NodeChildProcess from "node:child_process";
@@ -180,11 +181,9 @@ export function planAffectedTests({
   readonly forceAll?: boolean | undefined;
 }): AffectedTestPlan {
   const context = base && head ? { base, head, cwd: root, packages } : null;
-  const { affected, outputs } = decide(forceAll ? null : [...files], packages, forceAll, context);
-  const byName = new Map(packages.map((pkg) => [pkg.name, pkg]));
-  const testable = affected
-    .map((name) => byName.get(name))
-    .filter((pkg): pkg is WorkspacePackage => pkg !== undefined && pkg.hasTest)
+  const { affected, outputs } = decide([...files], packages, false, context);
+  const testable = packages
+    .filter((pkg) => pkg.hasTest && (forceAll || affected.includes(pkg.name)))
     .sort((a, b) => a.name.localeCompare(b.name));
   const allTestableCount = packages.filter((pkg) => pkg.hasTest).length;
   const full = forceAll || (files.length > 0 && testable.length === allTestableCount);
@@ -218,6 +217,64 @@ function git(cwd: string, args: ReadonlyArray<string>): string {
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
   });
+}
+
+function isScopedInput(path: string): boolean {
+  return (
+    NodePath.posix.basename(path) === "package.json" ||
+    ["pnpm-lock.yaml", "pnpm-workspace.yaml", "apps/server/vite.config.ts"].includes(path)
+  );
+}
+
+export function scopedGitInputs(root: string) {
+  // Porcelain -z uses slash-separated paths and puts a rename/copy source in the next field.
+  const status = git(root, ["status", "--porcelain=v1", "-z", "-uall"]).split("\0");
+  let dirty = false;
+  for (let i = 0; i < status.length; i++) {
+    const entry = status[i]!;
+    if (isScopedInput(entry.slice(3))) dirty = true;
+    if (/[RC]/.test(entry.slice(0, 2)) && isScopedInput(status[++i]!)) dirty = true;
+  }
+  const hiddenChanges: string[] = [];
+  for (const entry of git(root, ["ls-files", "-v", "--stage", "-z"]).split("\0")) {
+    if (!/^[a-zS] /.test(entry)) continue;
+    const tab = entry.indexOf("\t");
+    const path = entry.slice(tab + 1);
+    if (!isScopedInput(path)) continue;
+    const [, mode, blob] = entry.slice(0, tab).split(" ");
+    const stat = NodeFS.lstatSync(NodePath.join(root, path), { throwIfNoEntry: false });
+    if (
+      !stat?.isFile() ||
+      !mode?.startsWith("100") ||
+      git(root, ["hash-object", "--", path]).trim() !== blob
+    ) {
+      hiddenChanges.push(path);
+    }
+  }
+  return {
+    head: dirty || hiddenChanges.length > 0 ? undefined : git(root, ["rev-parse", "HEAD"]).trim(),
+    hiddenChanges,
+  };
+}
+
+function countTestFiles(root: string, dir: string): number {
+  const paths = git(root, [
+    "ls-files",
+    "-z",
+    "--cached",
+    "--others",
+    "--exclude-standard",
+    "--",
+    dir,
+  ]);
+  return [...new Set(paths.split("\0"))].filter(
+    (file) =>
+      /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file) && NodeFS.existsSync(NodePath.join(root, file)),
+  ).length;
+}
+
+function displayArg(arg: string): string {
+  return /^[\w@./=:-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", "'\"'\"'")}'`;
 }
 
 function resolveComparisonBase(root: string, explicitRef?: string): { ref: string; base: string } {
@@ -294,7 +351,7 @@ function runCommand(command: string, args: ReadonlyArray<string>, cwd: string): 
   return result.status ?? 1;
 }
 
-export function cachedTestArgs(dirs: ReadonlyArray<string>, workers: number, groupSize = "4") {
+export function cachedTestArgs(workers: number, groupSize = "4") {
   const size = Number(groupSize);
   if (!Number.isSafeInteger(size) || size < 1)
     throw new Error("--group-size must be a positive integer");
@@ -304,18 +361,22 @@ export function cachedTestArgs(dirs: ReadonlyArray<string>, workers: number, gro
     String(workers),
     "--group-size",
     String(size),
-    ...dirs,
+    "--package",
   ];
 }
 
 function main(): void {
   const root = NodePath.resolve(import.meta.dirname, "..");
+  const cliArgs = process.argv.slice(process.argv[2] === "--" ? 3 : 2);
   const { values, positionals } = NodeUtil.parseArgs({
-    args: process.argv[2] === "--" ? process.argv.slice(3) : process.argv.slice(2),
+    args: cliArgs,
     allowPositionals: true,
     options: {
       "dry-run": { type: "boolean", default: false },
-      cached: { type: "boolean", default: false },
+      cached: { type: "boolean" },
+      "no-cached": { type: "boolean" },
+      uncached: { type: "boolean" },
+      "include-heavy": { type: "boolean" },
       all: { type: "boolean", default: false },
       "server-workers": { type: "string" },
       "group-size": { type: "string" },
@@ -325,10 +386,14 @@ function main(): void {
 
   if (values.help) {
     console.log(
-      "Usage: vp run test:affected [ref] [--dry-run] [--cached [--group-size <n>]] [--server-workers <n>] [--all]",
+      "Usage: vp run test:affected [ref] [--dry-run] [--cached (default) | --no-cached | --uncached] [--group-size <n>] [--server-workers <n>] [--include-heavy | --all]",
     );
     return;
   }
+
+  const useCache = !(values["no-cached"] || values.uncached);
+  if (!useCache && values.cached)
+    throw new Error("Choose either --cached or --no-cached/--uncached");
 
   const serverWorkers = values["server-workers"]
     ? Number(values["server-workers"])
@@ -344,12 +409,8 @@ function main(): void {
   const untracked = git(root, ["ls-files", "--others", "--exclude-standard", "-z"])
     .split("\0")
     .filter(Boolean);
-  const files = [...new Set([...changed, ...untracked])].sort();
-
-  // Only pass head SHA for git blob diffing when the working tree has no dirty changes on
-  // scoped manifests/configs; otherwise fail closed on those files.
-  const dirty = git(root, ["status", "--porcelain", "-z"]).split("\0").filter(Boolean);
-  const head = dirty.length === 0 ? git(root, ["rev-parse", "HEAD"]).trim() : undefined;
+  const { head, hiddenChanges } = scopedGitInputs(root);
+  const files = [...new Set([...changed, ...untracked, ...hiddenChanges])].sort();
 
   const packages = readWorkspace();
   const plan = planAffectedTests({
@@ -363,82 +424,75 @@ function main(): void {
 
   console.log(
     `test:affected: ${files.length} changed file(s) since ${base.slice(0, 12)} (${ref})` +
-      (plan.full ? " [fail-closed: all testable packages]" : ""),
+      (plan.full ? " [all testable packages selected]" : ""),
+  );
+  const heavy = new Map(
+    plan.packages
+      .filter((pkg) => pkg.dir === "apps/web" || pkg.dir === "apps/server")
+      .map((pkg) => [
+        pkg.dir,
+        `${pkg.name} (~${countTestFiles(root, pkg.dir)} Git-listed test files)`,
+      ]),
   );
   console.log(
-    `  Packages (${plan.packages.length}): ${plan.packages.map((pkg) => pkg.name).join(", ") || "none"}`,
+    `  Packages (${plan.packages.length}): ${plan.packages.map((pkg) => heavy.get(pkg.dir) ?? pkg.name).join(", ") || "none"}`,
   );
   console.log(`  Node tests (${plan.nodeTests.length}): ${plan.nodeTests.join(", ") || "none"}`);
   const activeGates = formatCiGates(plan.ciGates);
   console.log(`  CI gates: ${activeGates.join(", ") || "none (core lanes only)"}`);
 
-  const cachedArgs = values.cached
-    ? cachedTestArgs(
-        plan.packages.map((pkg) => pkg.dir),
-        serverWorkers,
-        values["group-size"],
-      )
-    : undefined;
-  if (values["dry-run"]) {
-    if (cachedArgs && plan.packages.length > 0)
-      console.log(`  Cached command: node ${cachedArgs.join(" ")}`);
-    return;
+  const holdHeavy = heavy.size > 0 && !values["include-heavy"] && !values.all;
+  const runnable = plan.packages.filter((pkg) => !holdHeavy || !heavy.has(pkg.dir));
+  if (holdHeavy) {
+    const optIn = ["--include-heavy", ...cliArgs.filter((arg) => arg !== "--dry-run")];
+    console.error(`Held back: ${[...heavy.values()].join(", ")}. A cold cache runs every selected file.
+  Use vp run check:changed ${displayArg(ref)} or focused vp test run <files>.
+  To run the full affected suites: vp run test:affected ${optIn.map(displayArg).join(" ")}`);
   }
-
-  if (plan.packages.length === 0 && plan.nodeTests.length === 0) {
-    console.log("No affected tests to run.");
-    return;
-  }
-
+  const dryRun = values["dry-run"];
   let exitCode = 0;
+  const run = (program: "node" | "vp", args: string[]) => {
+    console.log(`> ${program} ${args.map(displayArg).join(" ")}`);
+    if (dryRun) return;
+    const [cmd, cmdArgs] =
+      program === "node" ? [process.execPath, args] : resolveVpCommand(root, args);
+    const status = runCommand(cmd, cmdArgs, root);
+    exitCode ||= status;
+  };
 
-  if (plan.nodeTests.length > 0) {
-    console.log(`\n> node --test (${plan.nodeTests.length} files)`);
-    const status = runCommand(process.execPath, ["--test", ...plan.nodeTests], root);
-    if (status !== 0) exitCode ||= status;
+  // Mobile's nested module manifests would run their tests outside the mobile Vitest projects.
+  const cached = useCache ? runnable.filter((pkg) => pkg.dir !== "apps/mobile") : [];
+  const cacheArgs = useCache ? cachedTestArgs(serverWorkers, values["group-size"]) : [];
+  if (plan.nodeTests.length) run("node", ["--test", ...plan.nodeTests]);
+  for (const pkg of cached) run("node", [...cacheArgs, pkg.dir]);
+  const regular = runnable.filter((pkg) => !cached.includes(pkg));
+  const nonServer = regular.filter((pkg) => pkg.name !== "t3");
+  if (nonServer.length) {
+    run("vp", [
+      "run",
+      "--parallel",
+      "--concurrency-limit",
+      String(Math.min(4, nonServer.length)),
+      ...nonServer.flatMap((pkg) => ["--filter", pkg.name]),
+      "test",
+    ]);
   }
-
-  if (plan.packages.length > 0) {
-    if (cachedArgs) {
-      console.log(`\n> node ${cachedArgs.join(" ")}`);
-      const status = runCommand(process.execPath, cachedArgs, root);
-      if (status !== 0) exitCode ||= status;
-    } else {
-      const nonServer = plan.packages.filter((pkg) => pkg.name !== "t3");
-      const hasServer = plan.packages.some((pkg) => pkg.name === "t3");
-      if (nonServer.length > 0) {
-        const filters = nonServer.flatMap((pkg) => ["--filter", pkg.name]);
-        const args = [
-          "run",
-          "--parallel",
-          "--concurrency-limit",
-          String(Math.min(4, nonServer.length)),
-          ...filters,
-          "test",
-        ];
-        console.log(`\n> vp ${args.join(" ")}`);
-        const [cmd, cmdArgs] = resolveVpCommand(root, args);
-        const status = runCommand(cmd, cmdArgs, root);
-        if (status !== 0) exitCode ||= status;
-      }
-      if (hasServer) {
-        const args = [
-          "run",
-          "--filter",
-          "t3",
-          "test",
-          "--fileParallelism",
-          `--maxWorkers=${serverWorkers}`,
-        ];
-        console.log(`\n> vp ${args.join(" ")}`);
-        const [cmd, cmdArgs] = resolveVpCommand(root, args);
-        const status = runCommand(cmd, cmdArgs, root);
-        if (status !== 0) exitCode ||= status;
-      }
-    }
+  if (regular.some((pkg) => pkg.name === "t3")) {
+    run("vp", [
+      "run",
+      "--filter",
+      "t3",
+      "test",
+      "--fileParallelism",
+      `--maxWorkers=${serverWorkers}`,
+    ]);
   }
-
-  if (exitCode !== 0) process.exitCode = exitCode;
+  if (!plan.packages.length && !plan.nodeTests.length) console.log("No affected tests to run.");
+  if (holdHeavy && !dryRun) {
+    console.error("Affected run incomplete: the heavy suites listed above were held back.");
+    exitCode ||= 1;
+  }
+  if (exitCode) process.exitCode = exitCode;
 }
 
 if (process.argv[1] && import.meta.url === NodeURL.pathToFileURL(process.argv[1]).href) {

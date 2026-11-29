@@ -122,11 +122,12 @@ Do not overlap installs or heavy local suites. Commands/platform prerequisites:
 
 ### Verification
 
-Use focused tests, formatting, lint and affected-package checks while iterating.
-`vp run check:changed <ref>` includes uncommitted changes and does not replace final
-qualification; `vp run test:affected [ref]` (with optional `--dry-run` or `--cached`) runs the
-affected workspace test packages and `.github/scripts` Node suites using the fail-closed ownership
-map. Use `vp run typecheck` in affected packages, including those without
+During iteration, run focused `vp test run <files>` and file-level `vp run check:changed <ref>`
+(includes uncommitted changes). Use `vp run test:affected [ref] --dry-run` to inspect packages
+and CI gates. Selection is package-granular: one web or server edit selects about 1,800 or 1,590
+test files respectively. Reserve `vp run test:affected [ref]` for pre-push package sweeps.
+It defaults to cached execution and requires `--include-heavy` for affected web/server suites
+(`--all` runs the whole workspace). Use `vp run typecheck` in affected packages, including those without
 an npm typecheck script; run snippets from the owning package so dependencies resolve.
 Run `pnpm run knip:check` when files, exports or dependencies change. For regression
 fixes, prove the focused test fails on broken behavior and passes with the repair;

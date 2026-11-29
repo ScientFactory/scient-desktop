@@ -38,9 +38,10 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   plugin and SSH; and `Test 6` runs desktop with its Electron runtime, browser secret helper libraries and
   export smokes. The 20-minute job ceiling is wider than upstream's 10 because Scient's suite is
   roughly three times larger on a runner with half the vCPUs.
-- Locally, `test:affected --cached` groups up to four files from the same package per Vitest
-  invocation. `--group-size 1` selects individual cache entries. Batched files use isolated
-  workers, and forced-uncached files still run alone.
+- Locally, preview package selection and CI gates with `vp run test:affected --dry-run`.
+  Package sweeps default to cached batches of four files with isolated workers. `--group-size 1`
+  selects individual cache entries. Web and server require `--include-heavy` or `--all` even
+  with caching. See [local test commands](./scripts.md#build-check-test) for opt-outs and package coverage.
 - **Test Web**: twelve shards of `vp run --filter @t3tools/web test --shard N/12`, each on its own
   runner, covering both unit tests and `*.browser.test.{ts,tsx}` in headless Chromium. This keeps
   the large web suite from competing with other workspace packages. The last shard first builds

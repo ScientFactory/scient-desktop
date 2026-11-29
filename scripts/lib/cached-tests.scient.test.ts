@@ -6,7 +6,12 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import { describe, expect, it } from "vite-plus/test";
 
-import { cachedTestTasks, readCachedTestRequest, readRunSummary } from "./cached-tests.ts";
+import {
+  cachedTestTasks,
+  readCachedTestRequest,
+  readRunSummary,
+  verifyExecutedFiles,
+} from "./cached-tests.ts";
 
 describe("readCachedTestRequest (T3_CACHED_TESTS_FILE)", () => {
   it("reads the JSON payload from file when provided and falls back to inline raw JSON", async () => {
@@ -62,6 +67,32 @@ describe("readCachedTestRequest (T3_CACHED_TESTS_FILE)", () => {
     );
   });
 
+  it("runs Desktop's external KDE files in the discovering package", () => {
+    const kde = "native/kde-snap-shot/src/activate.test.ts";
+    const tasks = cachedTestTasks(
+      JSON.stringify({
+        run: "desktop",
+        packageDir: "apps/desktop",
+        files: [kde],
+        groupSize: 4,
+      }),
+    );
+    expect(Object.values(tasks)).toContainEqual(
+      expect.objectContaining({
+        cwd: NodePath.join("apps", "desktop"),
+        command: expect.stringContaining(`-- '../../${kde}'`),
+      }),
+    );
+  });
+
+  it("rejects a passing JSON report that includes an extra file", () => {
+    const requested = "ci-workflows.test.ts";
+    const extra = "compute-ci-workflows.test.ts";
+    expect(() => verifyExecutedFiles([requested], [{ name: requested }, { name: extra }])).toThrow(
+      `Vitest ran unexpected files: ${NodePath.resolve(extra)}`,
+    );
+  });
+
   it("handles selections larger than Linux MAX_ARG_STRLEN (128 KiB) via file transport", async () => {
     const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "cached-tests-big-"));
     try {
@@ -81,12 +112,20 @@ describe("readCachedTestRequest (T3_CACHED_TESTS_FILE)", () => {
     }
   });
 
+  it("rejects a successful report containing an extra test file", () => {
+    const selected = "ci-workflows.test.ts";
+    const extra = "compute-ci-workflows.test.ts";
+    expect(() => verifyExecutedFiles([selected], [{ name: selected }, { name: extra }])).toThrow(
+      /unexpected files: .*compute-ci-workflows\.test\.ts/,
+    );
+  });
+
   it("reuses a complete file-backed batch and rejects a batch missing a selected file", async () => {
     const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "cached-tests-sub-"));
     const requestDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "cached-tests-req-"));
     const root = NodePath.resolve(import.meta.dirname, "../..");
     let runId = 0;
-    const files = ["clock.test.ts", "issueLinks.test.ts"];
+    const files = ["ci-workflows.test.ts", "issueLinks.test.ts"];
     const run = async () => {
       runId += 1;
       const requestFile = NodePath.join(requestDir, `request-${runId}.json`);
@@ -143,16 +182,20 @@ describe("readCachedTestRequest (T3_CACHED_TESTS_FILE)", () => {
           NodePath.join(directory, file),
           'import {test,expect} from "vite-plus/test"; test("ok",()=>expect(1).toBe(1));',
         );
+      await NodeFSP.writeFile(
+        NodePath.join(directory, "compute-ci-workflows.test.ts"),
+        'import {test} from "vite-plus/test"; test("unexpected file",()=>{throw new Error("unexpected file executed")});',
+      );
       expect(await run()).toMatchObject({ status: 0 });
       expect(await run()).toMatchObject({ status: 0 });
       const hits = readRunSummary(NodePath.join(directory, "cache"), String(runId))!.tasks.filter(
         (task) => task.result.CacheHit,
       ).length;
       expect(hits).toBe(1);
-      await configure(["clock.test.ts"]);
+      await configure(["ci-workflows.test.ts"]);
       expect(await run()).toMatchObject({
         status: 1,
-        output: expect.stringContaining("Vitest did not run selected files: clock.test.ts"),
+        output: expect.stringContaining("Vitest did not run selected files: ci-workflows.test.ts"),
       });
     } finally {
       await NodeFSP.rm(directory, { recursive: true, force: true });
