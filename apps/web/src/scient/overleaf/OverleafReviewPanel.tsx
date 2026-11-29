@@ -28,6 +28,7 @@ import { useComposerHandleContext } from "~/composerHandleContext";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { readOverleafDiff } from "./client";
 
+import { useComposerDraftStore } from "~/composerDraftStore";
 import { OverleafMark } from "~/scient/files/ExternalFolderMarks";
 
 import {
@@ -38,7 +39,11 @@ import {
   runOverleafSync,
 } from "./overleafActions";
 import { askAgentOnLinkedCopy, openFileOnLinkedCopy } from "./askAgentOnLinkedCopy";
-import { appendToThreadDraft, sameThread, useReadShownThread } from "./overleafThreadTarget";
+import {
+  appendAgentRequestToThreadDraft,
+  sameThread,
+  useReadShownThread,
+} from "./overleafThreadTarget";
 import { OverleafNewFiles } from "./OverleafNewFiles";
 import { OverleafUndoDialog } from "./OverleafUndoDialog";
 import {
@@ -381,6 +386,8 @@ export function OverleafReviewPanel(props: {
         !handle?.getSendContext().answeringPendingUserInput &&
         handle?.insertTextAtEnd(message, { ensureLeadingBoundary: true });
       if (inserted) {
+        // The draft now asks the agent; people in the thread's room must not get it.
+        useComposerDraftStore.getState().setAgentOnly(threadRef, true);
         composer?.current?.focusAtEnd();
         toastManager.add({
           type: "info",
@@ -391,7 +398,7 @@ export function OverleafReviewPanel(props: {
       }
     }
     if (threadRef) {
-      appendToThreadDraft(threadRef, message);
+      appendAgentRequestToThreadDraft(threadRef, message);
       toastManager.add({
         type: "info",
         title: gt("The message for the agent is in the thread's draft"),

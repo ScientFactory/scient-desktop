@@ -290,6 +290,9 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       alternateModifier: shortcutModifiers.metaKey || shortcutModifiers.ctrlKey,
     }) === "queue";
   const alternateAction = alternateComposerDispatchAction(followUpBehavior);
+  // A modifier click while the agent runs is the alternate send, which never goes to the room.
+  const showsRoomSend =
+    sendsToRoom && !(isRunning && (shortcutModifiers.metaKey || shortcutModifiers.ctrlKey));
   const isSendDisabled = !canOperateThread || sendDisabledReason !== null;
   const stageBackdropVariant = useSidebarStageBackdropVariant(environmentIdentificationMode);
 
@@ -405,13 +408,13 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     compactBeforeSendTokens !== null && !showResume && !isEditingQueuedMessage
       ? formatContextWindowTokens(compactBeforeSendTokens)
       : null;
-  const compactsBeforeSend = compactTokens !== null && !keepFullHistory && !sendsToRoom;
+  const compactsBeforeSend = compactTokens !== null && !keepFullHistory && !showsRoomSend;
 
   const submitLabel = showResume
     ? gt("Resume thread")
     : isEditingQueuedMessage
       ? gt("Update queued message")
-      : sendsToRoom
+      : showsRoomSend
         ? gt("Send to room")
         : compactsBeforeSend
           ? gt("Compact and send")
@@ -449,7 +452,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         : gt("Click to queue, {modifier}-click to steer", { modifier });
   const submitTooltip =
     submitStatus ??
-    (sendsToRoom && !showResume && !isEditingQueuedMessage
+    (showsRoomSend && !showResume && !isEditingQueuedMessage
       ? submitLabel
       : compactsBeforeSend
         ? gt("Summarize {tokens} tokens of history, then send", { tokens: compactTokens })

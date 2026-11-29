@@ -175,12 +175,23 @@ async function openThread(
     readonly question?: string;
     /** Commands the server leaves unanswered until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
+    /** The running turn is compacting the thread, so a follow-up can only queue. */
+    readonly compacting?: boolean;
   } = {},
 ) {
-  const history =
+  const asked =
     options.question === undefined
       ? threadWithHistory(name, 1)
       : customAnswerQuestion(threadWithQuestion(name, options.question));
+  // A running `/compact` turn: a follow-up can only queue behind it.
+  const history: FakeThread = options.compacting
+    ? {
+        ...asked,
+        items: asked.items.map((item) =>
+          item.type === "user_message" ? { ...item, text: "/compact" } : item,
+        ),
+      }
+    : asked;
   const thread = {
     ...history,
     modelSelection: { instanceId: ProviderInstanceId.make(instanceId), model },
@@ -614,6 +625,44 @@ it("keeps a running shared thread's click and Enter aligned on Steer vs room pos
   await page.getByRole("button", { name: "Steer message" }).click();
   await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
   expect(postedRoomMessages()).toEqual([]);
+});
+
+it("queues a Steer follow-up to the agent while the thread compacts, never to the room", async () => {
+  await using _app = await openThread(
+    "setup-room-compacting",
+    "codex",
+    "gpt-5.4",
+    [CODEX_PROVIDER],
+    {
+      running: true,
+      room: ACTIVE_ROOM,
+      followUpBehavior: "steer",
+      compacting: true,
+    },
+  );
+  await userEvent.click(editor);
+  await userEvent.keyboard("Follow up on compaction");
+  // The button names the agent's queue, not the room.
+  await expect.element(page.getByRole("button", { name: "Queue message" })).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(sentMessages().length + postedRoomMessages().length).toBe(1));
+  expect(postedRoomMessages()).toEqual([]);
+  expect(sentMessages()[0]?.dispatchMode.type).toBe("queue_after_active");
+});
+
+it("names the agent on Send while the modifier is held in a running shared thread", async () => {
+  await using _app = await openThread("setup-room-modifier", "codex", "gpt-5.4", [CODEX_PROVIDER], {
+    running: true,
+    room: ACTIVE_ROOM,
+    followUpBehavior: "queue",
+  });
+  await userEvent.click(editor);
+  await userEvent.keyboard("For the agent");
+  await expect.element(page.getByRole("button", { name: "Send to room" })).toBeVisible();
+  await userEvent.keyboard("{ControlOrMeta>}");
+  await expect.element(page.getByRole("button", { name: "Steer message" })).toBeVisible();
+  await userEvent.keyboard("{/ControlOrMeta}");
+  await expect.element(page.getByRole("button", { name: "Send to room" })).toBeVisible();
 });
 
 it("keeps room Send enabled on a running thread with signed-out Antigravity", async () => {

@@ -343,6 +343,8 @@ describe("OverleafReviewPanel", () => {
       const draft = useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt;
       expect(draft).toContain("- paper/main.tex");
       if (change === "new draft") expect(draft).toMatch(/^My unfinished request\n\n/u);
+      // A deferred request is still the agent's: in a shared thread, people never get it.
+      expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.agentOnly).toBe(true);
       expect(toasts.add).toHaveBeenCalledWith(
         expect.objectContaining({
           type: "info",

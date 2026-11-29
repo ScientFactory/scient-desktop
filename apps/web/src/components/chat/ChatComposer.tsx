@@ -1252,13 +1252,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // A send declines the approvals shown here to redirect the agent, so it steers the waiting
   // turn instead of queueing behind it. Approvals the typing guard holds stay unseen and pending.
   const followUpBehavior = hasShownPendingApproval ? "steer" : settings.followUpBehavior;
+  // What the user asked for: a follow-up to the running agent is the agent's even while it can
+  // only be queued (canSteer decides steer or queue, not the recipient).
   const foregroundSteer =
     routeKind === "server" &&
     resolveComposerSteerRequested({
       threadBusy: phase === "running",
       followUpBehavior,
       alternateRequested: false,
-      canSteer,
     });
   const draftRoutesToRoom =
     roomPostsToPeople &&
@@ -2701,7 +2702,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           alternateRequested: submissionIntent === "alternate",
           canSteer,
         }));
-    const targetAgent = options?.targetAgent === true || draftTargetsAgent;
+    // A follow-up the user asked to steer into the running agent stays the agent's when it can
+    // only be queued, as during compaction; it never falls through to the room.
+    const followUpForAgent =
+      routeKind === "server" &&
+      resolveComposerSteerRequested({
+        threadBusy: phase === "running",
+        followUpBehavior,
+        alternateRequested: submissionIntent === "alternate",
+      });
+    const targetAgent = options?.targetAgent === true || draftTargetsAgent || followUpForAgent;
     const effectiveOptions = {
       ...options,
       steer: effectiveSteer,

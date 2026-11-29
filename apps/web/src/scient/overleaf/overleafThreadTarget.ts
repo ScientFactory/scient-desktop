@@ -21,9 +21,13 @@ export function sameThread(left: ScopedThreadRef | null, right: ScopedThreadRef 
   return left !== null && right !== null && scopedThreadKey(left) === scopedThreadKey(right);
 }
 
-/** Appends to one thread's draft by its identity, whether or not it is on screen. */
-export function appendToThreadDraft(threadRef: ScopedThreadRef, message: string): void {
+/**
+ * Appends a message for the agent to one thread's draft by its identity, whether or not it is
+ * on screen. The draft is then the agent's, so people in the thread's room never get it.
+ */
+export function appendAgentRequestToThreadDraft(threadRef: ScopedThreadRef, message: string): void {
   const store = useComposerDraftStore.getState();
   const existing = store.getComposerDraft(threadRef)?.prompt ?? "";
   store.setPrompt(threadRef, existing.length > 0 ? `${existing}\n\n${message}` : message);
+  store.setAgentOnly(threadRef, true);
 }
