@@ -127,61 +127,59 @@ it("asks no one to solve an invisible reCAPTCHA, only one the page shows", async
     expect(invisible.username).toContain("input:nth-of-type(1)");
     expect(invisible.password).toContain("input:nth-of-type(2)");
     expect(await page.evaluate(signInStopScript)).toEqual({ limited: false, captcha: false });
-    // The challenge it opens on submit is the person's to solve.
-    answer.body =
-      form +
-      badge +
-      '<div style="position:absolute;top:10px"><iframe title="recaptcha challenge expires in two minutes" width="400" height="580" src="https://www.google.com/recaptcha/api2/bframe?hl=en&k=key"></iframe></div>';
-    await page.goto("https://idp.example.ac.il/login");
-    expect(decodeDetection(await page.evaluate(signInDetectionScript)).challenge).toBe("captcha");
+    // Every check below sits on that same page, so only the check itself can make it one.
+    const checked = async (challenge: string, html = form + badge) => {
+      answer.body = html + challenge;
+      await page.goto("https://idp.example.ac.il/login");
+      expect(decodeDetection(await page.evaluate(signInDetectionScript)).challenge).toBe("captcha");
+      expect(await page.evaluate(signInStopScript)).toEqual({ limited: false, captcha: true });
+    };
+    // The challenge it opens on submit is the person's to solve, in the badge or out of it.
+    const bframe =
+      '<iframe title="recaptcha challenge expires in two minutes" width="400" height="580" src="https://www.google.com/recaptcha/api2/bframe?hl=en&k=key"></iframe>';
+    await checked(`<div style="position:absolute;top:10px">${bframe}</div>`);
+    await checked(`<div class="grecaptcha-badge">${bframe}</div>`);
     // So is the checkbox reCAPTCHA, which renders its anchor without size=invisible.
-    answer.body =
-      form +
-      '<div class="g-recaptcha"><iframe title="reCAPTCHA" width="304" height="78" src="https://www.google.com/recaptcha/api2/anchor?ar=1&k=key&size=normal"></iframe></div>';
-    await page.goto("https://idp.example.ac.il/login");
-    expect(await page.evaluate(signInStopScript)).toEqual({ limited: false, captcha: true });
-    // A site's own image check counts even beside the notice, or marked only by its refresh button.
+    await checked(
+      '<div class="g-recaptcha"><iframe title="reCAPTCHA" width="304" height="78" src="https://www.google.com/recaptcha/api2/anchor?ar=1&k=key&size=normal"></iframe></div>',
+    );
+    // A site's own image check counts beside the notice, marked only by its refresh button, or
+    // only by a badge wrapper; so does a frame whose only mark is that wrapper.
     const image =
       '<img alt="" width="150" height="50" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">';
-    answer.body =
-      form +
-      `<div class="captcha">${image}<input type="text" name="answer"><p>This site is protected by reCAPTCHA and the Google Privacy Policy apply.</p></div>`;
-    await page.goto("https://idp.example.ac.il/login");
-    expect(decodeDetection(await page.evaluate(signInDetectionScript)).challenge).toBe("captcha");
-    answer.body =
-      form +
-      `<div>${image}<input type="text" name="answer"><button class="captcha-reload">New image</button></div>`;
-    await page.goto("https://idp.example.ac.il/login");
-    expect(await page.evaluate(signInStopScript)).toEqual({ limited: false, captcha: true });
+    await checked(
+      `<div class="captcha">${image}<input type="text" name="answer"><p>This site is protected by reCAPTCHA and the Google Privacy Policy apply.</p></div>`,
+    );
+    await checked(
+      `<div>${image}<input type="text" name="answer"><button class="captcha-reload">New image</button></div>`,
+    );
+    await checked(`<div class="grecaptcha-badge">${image}<input type="text" name="answer"></div>`);
+    await checked(
+      '<div class="grecaptcha-badge"><iframe title="Security verification" width="300" height="200" src="about:blank"></iframe></div>',
+    );
+    // A visible check beside the notice, or in a box with an inline badge, is still the person's.
+    await checked(
+      '<div class="captcha">This site is protected by reCAPTCHA <span>What is 3 + 4?</span> <input type="text" name="answer" style="height:18px"></div>',
+    );
+    await checked(
+      `<div class="g-recaptcha" data-badge="inline" data-size="invisible">${image}<input type="text" name="answer"></div>`,
+    );
+    // Only the submit an invisible anchor's key binds is excused; another sitekey button is a check,
+    // typed as a button or left to submit.
+    const robot = (type: string) =>
+      form.replace(
+        submit,
+        `${submit}<button ${type} class="captcha-check" data-sitekey="other">I am not a robot</button>`,
+      ) + badge;
+    await checked("", robot('type="button"'));
+    await checked("", robot(""));
     // A logo beside the submit the invisible check is bound to is no challenge.
     answer.body = form.replace(submit, image + submit) + badge;
     await page.goto("https://idp.example.ac.il/login");
     expect(decodeDetection(await page.evaluate(signInDetectionScript)).challenge).toBeNull();
     expect(await page.evaluate(signInStopScript)).toEqual({ limited: false, captcha: false });
-    // A visible check beside the notice, or in a box with an inline badge, is still the person's.
-    answer.body =
-      form +
-      '<div class="captcha">This site is protected by reCAPTCHA <span>What is 3 + 4?</span> <input type="text" name="answer" style="height:18px"></div>';
-    await page.goto("https://idp.example.ac.il/login");
-    expect(decodeDetection(await page.evaluate(signInDetectionScript)).challenge).toBe("captcha");
-    answer.body =
-      form +
-      `<div class="g-recaptcha" data-badge="inline" data-size="invisible">${image}<input type="text" name="answer"></div>`;
-    await page.goto("https://idp.example.ac.il/login");
-    expect(await page.evaluate(signInStopScript)).toEqual({ limited: false, captcha: true });
-    // Only the form's own submit carries the invisible check; another sitekey button is a check.
-    answer.body = form.replace(
-      submit,
-      '<button type="submit">Sign in</button><button type="button" class="captcha-check" data-sitekey="key">I am not a robot</button>',
-    );
-    await page.goto("https://idp.example.ac.il/login");
-    expect(decodeDetection(await page.evaluate(signInDetectionScript)).challenge).toBe("captcha");
-    // The challenge an invisible check opens counts even when the page puts it in the badge.
-    answer.body =
-      form +
-      '<div class="grecaptcha-badge"><iframe title="recaptcha challenge expires in two minutes" width="400" height="580" src="https://www.google.com/recaptcha/api2/bframe?hl=en&k=key"></iframe></div>';
-    await page.goto("https://idp.example.ac.il/login");
-    expect(await page.evaluate(signInStopScript)).toEqual({ limited: false, captcha: true });
+    // Without an invisible anchor for its key, the sitekey submit is no longer excused.
+    await checked("", form);
   } finally {
     await browser.close();
   }
