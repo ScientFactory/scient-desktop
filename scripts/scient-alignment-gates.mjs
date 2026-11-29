@@ -34,8 +34,8 @@ const GATES = [
   {
     id: "test",
     argv: ["pnpm", "run", "test"],
-    command:
-      "pnpm exec vp run --filter !t3 test; pnpm exec vp run --filter t3 test --fileParallelism",
+    command: (root) =>
+      `pnpm exec vp run --filter !t3 --filter ${rootPackageFilter(root)} --concurrency-limit 1 test; pnpm exec vp run --filter t3 test --fileParallelism`,
     run: runTests,
     windows: WINDOWS_TESTS,
   },
@@ -243,6 +243,13 @@ export function readAggregateOutcomes(cacheRoot) {
 }
 const CANCELLED = new Set([137, 143]);
 
+function rootPackageFilter(root) {
+  const { name } = JSON.parse(NodeFS.readFileSync(NodePath.join(root, "package.json"), "utf8"));
+  if (typeof name !== "string" || name.length === 0)
+    throw new Error("The workspace root package needs a name to exclude its recursive test task.");
+  return `!${name}`;
+}
+
 /**
  * Packages other than the server run in one aggregate. One failure there cancels
  * running packages and skips dependents, so only those rerun on their own. The
@@ -253,8 +260,24 @@ function runTests({ root, home, out, log, workers, baseline, recording, commandE
   const packagesLog = log;
   const started = performance.now();
   const cacheRoot = NodePath.join(out, "aggregate-task-cache");
+  // The root package's `test` script (`vp run -r test`) would expand back into every
+  // package, the server included, so the root is excluded by name as well.
+  // One package task at a time: each suite keeps its own test parallelism, and heavy
+  // suites must not overlap (see docs/internals/scripts.md).
   const aggregate = runLogged(
-    ["pnpm", "exec", "vp", "run", "--filter", `!${SERVER.name}`, "test"],
+    [
+      "pnpm",
+      "exec",
+      "vp",
+      "run",
+      "--filter",
+      `!${SERVER.name}`,
+      "--filter",
+      rootPackageFilter(root),
+      "--concurrency-limit",
+      "1",
+      "test",
+    ],
     { root, home, log: packagesLog, env: { ...commandEnv, VITE_CACHE_PATH: cacheRoot } },
   );
   const packagesFailed = [];
@@ -761,7 +784,10 @@ function runGates(
       status: result.status === 0 && !result.error ? "passed" : "failed",
       exit: result.status,
       seconds: Math.round((performance.now() - start) / 1000),
-      command: gate.command ?? gate.argv.join(" "),
+      command:
+        typeof gate.command === "function"
+          ? gate.command(root)
+          : (gate.command ?? gate.argv.join(" ")),
       log,
       ...(result.details ? { tests: result.details } : {}),
     };
