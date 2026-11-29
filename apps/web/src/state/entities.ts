@@ -552,6 +552,34 @@ export function useThreadRelationshipShells(
   return useAtomValue(relationshipShellsAtomFamily(threadKey(ref)));
 }
 
+// SCIENT-FORK:START — projects only the latest joined room participant expiry as a primitive so
+// the composer never re-renders on timeline structure changes in private or unchanged threads.
+const EMPTY_ROOM_EXPIRY_ATOM = Atom.make<number | null>(null);
+
+const roomLatestExpiryAtomFamily = Atom.family((key: string) => {
+  const ref = parseThreadKey(key);
+  return Atom.make((get) => {
+    const room = get(environmentThreadDetails.quietThreadAtom(ref))?.projection.thread.room ?? null;
+    if (room === null) return null;
+    let latest: number | null = null;
+    for (const participant of room.participants) {
+      if (participant.name === null) continue;
+      const expiresAt = Date.parse(participant.expiresAt);
+      if (Number.isFinite(expiresAt) && (latest === null || expiresAt > latest)) {
+        latest = expiresAt;
+      }
+    }
+    return latest;
+  }).pipe(Atom.withLabel(`web-thread-room-latest-expiry:${key}`));
+});
+
+export function useThreadRoomLatestExpiry(ref: ScopedThreadRef | null): number | null {
+  return useAtomValue(
+    ref === null ? EMPTY_ROOM_EXPIRY_ATOM : roomLatestExpiryAtomFamily(threadKey(ref)),
+  );
+}
+// SCIENT-FORK:END
+
 interface SubagentChild {
   readonly threadId: ThreadId;
   /** Set when the task ran on a linked environment, which holds its thread. */

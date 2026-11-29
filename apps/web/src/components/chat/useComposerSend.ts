@@ -773,7 +773,7 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       const sendsDraft = hasSendableContent && !sendCtx.answeringPendingUserInput;
       // SCIENT-FORK: bare `/side` opens an empty side chat without a model; a prompt needs one.
-      if (sendsDraft && sendCtx.needsModelSetup) {
+      if (hasSendableContent && sendCtx.needsModelSetup) {
         composerRef.current?.showModelSetup?.();
         return;
       }

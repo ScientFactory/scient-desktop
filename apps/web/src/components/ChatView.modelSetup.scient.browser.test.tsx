@@ -438,9 +438,9 @@ it("keeps room Send enabled on a running thread with signed-out Antigravity", as
   );
   await userEvent.click(editor);
   await userEvent.keyboard("Room note while running");
-  const queueButton = page.getByRole("button", { name: "Queue message" });
-  await expect.element(queueButton).toBeEnabled();
-  await queueButton.click();
+  const roomButton = page.getByRole("button", { name: "Send to room" });
+  await expect.element(roomButton).toBeEnabled();
+  await roomButton.click();
   await vi.waitFor(() => expect(postedRoomMessages()).toHaveLength(1));
   expect(sentMessages()).toEqual([]);
 });
@@ -463,4 +463,21 @@ it("opens a bare /side without a model, and keeps /side with a prompt for setup"
     ).toHaveLength(1),
   );
   await expect.element(note).not.toBeInTheDocument();
+});
+
+it("offers setup instead of dispatching a blank model when every Scient model is hidden", async () => {
+  const hiddenOnlyScient = {
+    ...EMPTY_SCIENT,
+    status: "ready",
+    message: null,
+    models: [
+      { slug: "anthropic/claude-opus-4-5", name: "Opus 4.5", isCustom: false, capabilities: null },
+    ],
+  };
+  await using _app = await openThread("setup-hidden", "scient", "", [hiddenOnlyScient]);
+  await userEvent.click(editor);
+  await userEvent.keyboard("Plan the assay{Enter}");
+  await expect.element(note).toBeVisible();
+  await expect.element(editor).toHaveTextContent("Plan the assay");
+  expect(sentMessages()).toEqual([]);
 });

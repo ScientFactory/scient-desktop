@@ -104,4 +104,14 @@ describe("a message that cannot be answered", () => {
     expect(cannotAnswerUntilSetUp(mixed, "local")).toBe(false);
     expect(cannotAnswerUntilSetUp(mixed, "gpt-5.4")).toBe(true);
   });
+
+  it("gates a ready native agent when no visible model is selected", () => {
+    const readyScient: ServerProvider = {
+      ...emptyScient,
+      status: "ready",
+      models: [{ slug: "local/llama", name: "Llama", isCustom: false, capabilities: null }],
+    };
+    expect(cannotAnswerUntilSetUp(readyScient, "")).toBe(true);
+    expect(cannotAnswerUntilSetUp(readyScient, "local/llama")).toBe(false);
+  });
 });

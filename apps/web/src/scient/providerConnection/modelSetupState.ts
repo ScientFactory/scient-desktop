@@ -31,6 +31,20 @@ export function cannotAnswerUntilSetUp(
   selectedModel?: string | null,
 ): boolean {
   if (needsFirstModel(provider)) return true;
+  // Native multi-model agents have no driver-level default; when every visible model is gone
+  // (e.g. hidden or unavailable), gate dispatch instead of sending a blank model slug.
+  if (
+    (provider.driver === "scient" || provider.driver === "omp") &&
+    provider.enabled &&
+    provider.installed &&
+    provider.status !== "error" &&
+    provider.modelsRetained !== true &&
+    provider.probePending !== true &&
+    selectedModel !== undefined &&
+    (selectedModel === null || selectedModel.trim().length === 0)
+  ) {
+    return true;
+  }
   if (provider.auth.status !== "unauthenticated") return false;
   const presentation = providerConnectionPresentation(provider).kind;
   const awaitingSignIn =

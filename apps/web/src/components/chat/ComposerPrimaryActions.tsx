@@ -65,6 +65,8 @@ interface ComposerPrimaryActionsProps {
    * SCIENT-FORK: Available on desktop as well as mobile.
    */
   showSendWhileRunning?: boolean;
+  // SCIENT-FORK: plain message in a shared thread publishes to room participants.
+  sendsToRoom?: boolean;
   isEditingQueuedMessage?: boolean;
   onSubmitMessage?: MouseEventHandler<HTMLButtonElement>;
   onResume?: () => void;
@@ -260,6 +262,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   canResume = false,
   preserveComposerFocusOnPointerDown = false,
   showSendWhileRunning = false,
+  sendsToRoom = false,
   isEditingQueuedMessage = false,
   onSubmitMessage,
   onResume,
@@ -402,19 +405,21 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     compactBeforeSendTokens !== null && !showResume && !isEditingQueuedMessage
       ? formatContextWindowTokens(compactBeforeSendTokens)
       : null;
-  const compactsBeforeSend = compactTokens !== null && !keepFullHistory;
+  const compactsBeforeSend = compactTokens !== null && !keepFullHistory && !sendsToRoom;
 
   const submitLabel = showResume
     ? gt("Resume thread")
     : isEditingQueuedMessage
       ? gt("Update queued message")
-      : compactsBeforeSend
-        ? gt("Compact and send")
-        : isQueuing
-          ? gt("Queue message")
-          : isRunning
-            ? gt("Steer message")
-            : gt("Submit message");
+      : sendsToRoom
+        ? gt("Send to room")
+        : compactsBeforeSend
+          ? gt("Compact and send")
+          : isQueuing
+            ? gt("Queue message")
+            : isRunning
+              ? gt("Steer message")
+              : gt("Submit message");
   const submitStatus = isEnvironmentUnavailable
     ? gt("Environment disconnected")
     : isSendHeld
@@ -444,11 +449,13 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         : gt("Click to queue, {modifier}-click to steer", { modifier });
   const submitTooltip =
     submitStatus ??
-    (compactsBeforeSend
-      ? gt("Summarize {tokens} tokens of history, then send", { tokens: compactTokens })
-      : isRunning && !isEditingQueuedMessage && canSteer
-        ? dispatchTooltip
-        : submitLabel);
+    (sendsToRoom && !showResume && !isEditingQueuedMessage
+      ? submitLabel
+      : compactsBeforeSend
+        ? gt("Summarize {tokens} tokens of history, then send", { tokens: compactTokens })
+        : isRunning && !isEditingQueuedMessage && canSteer
+          ? dispatchTooltip
+          : submitLabel);
 
   const isBusyOrHeld = isSendBusy || isSendHeld;
   const sendButton = (

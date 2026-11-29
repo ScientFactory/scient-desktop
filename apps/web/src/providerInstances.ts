@@ -13,10 +13,11 @@ import {
   type ServerProviderState,
 } from "@t3tools/contracts";
 import {
-  getDefaultHiddenAgentModels, // SCIENT-FORK
   readCustomModelEntries, // SCIENT-FORK
   resolveAutomaticModel,
+  resolveProviderModelPreferences, // SCIENT-FORK
 } from "@t3tools/shared/model";
+import { sortModelsForProviderInstance } from "./modelOrdering"; // SCIENT-FORK
 import {
   normalizeProviderAccentColor,
   resolveProviderInstanceDisplayName,
@@ -219,16 +220,19 @@ function withPickerModels(
     Partial<Pick<ServerSettings, "providerModelPreferences">>,
 ): ReadonlyArray<ProviderInstanceEntry> {
   return entries.map((entry) => {
-    const hiddenModels =
-      settings.providerModelPreferences?.[entry.instanceId]?.hiddenModels ??
-      getDefaultHiddenAgentModels(entry.driverKind, entry.models);
+    const preferences = resolveProviderModelPreferences(
+      entry.driverKind,
+      entry.models,
+      settings.providerModelPreferences?.[entry.instanceId],
+    );
+    const hiddenModels = new Set(preferences.hiddenModels);
     const builtInSlugs = new Set<string>();
     const pickerModels: ServerProviderModel[] = [];
     const seen = new Set<string>();
     for (const model of entry.models) {
       if (model.isCustom) continue;
       builtInSlugs.add(model.slug);
-      if (model.unavailableReason || hiddenModels.includes(model.slug) || seen.has(model.slug)) {
+      if (model.unavailableReason || hiddenModels.has(model.slug) || seen.has(model.slug)) {
         continue;
       }
       seen.add(model.slug);
@@ -264,7 +268,12 @@ function withPickerModels(
         );
       }
     }
-    return { ...entry, pickerModels };
+    return {
+      ...entry,
+      pickerModels: sortModelsForProviderInstance(pickerModels, {
+        modelOrder: preferences.modelOrder,
+      }),
+    };
   });
 }
 // SCIENT-FORK:END

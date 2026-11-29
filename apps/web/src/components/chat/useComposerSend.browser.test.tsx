@@ -1379,5 +1379,32 @@ describe("mounted composer send admission owner", () => {
         ?.previewAnnotations.some((entry) => entry.id === annotation.id),
     ).toBe(true);
   });
+
+  it("asks for model setup for `/side <prompt>` while a question is open", async () => {
+    const onSideChat = vi.fn(async () => true);
+    const showModelSetup = vi.fn();
+    await using fixture = await setup({
+      onSideChat,
+      activePendingUserInput: {
+        requestId: "req-question-1" as never,
+        createdAt: "2026-11-29T00:00:00.000Z",
+        questions: [],
+        responseCapability: "live",
+        dismissible: false,
+      },
+    });
+    const originalGetSendContext = fixture.input.composerRef.current!.getSendContext;
+    fixture.input.composerRef.current!.getSendContext = () => ({
+      ...originalGetSendContext(),
+      answeringPendingUserInput: true,
+      needsModelSetup: true,
+    });
+    fixture.input.composerRef.current!.showModelSetup = showModelSetup;
+    fixture.input.promptRef.current = "/side why?";
+    useComposerDraftStore.getState().setPrompt(fixture.input.composerDraftTarget, "/side why?");
+    await fixture.send();
+    expect(onSideChat).not.toHaveBeenCalled();
+    expect(showModelSetup).toHaveBeenCalledOnce();
+  });
   // SCIENT-FORK:END
 });

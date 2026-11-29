@@ -212,6 +212,19 @@ describe("the automatic provider for a new chat", () => {
       instanceId: "scient",
       model: "local/second",
     });
+
+    // Saved model order ranks the automatic default just as the picker does.
+    const ordered = {
+      providerInstances: {},
+      projectSettingsOverrides: {},
+      providerModelPreferences: {
+        scient: { hiddenModels: [], modelOrder: ["local/second", "local/first"] },
+      },
+    } as never;
+    expect(projectDefault([ready, codex()], ordered)).toEqual({
+      instanceId: "scient",
+      model: "local/second",
+    });
   });
 
   it("skips an agent that only lists models hidden by default", () => {

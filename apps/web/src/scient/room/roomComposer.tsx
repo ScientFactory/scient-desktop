@@ -1,3 +1,4 @@
+import { minuteTick } from "@t3tools/client-runtime/clock";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -8,14 +9,18 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { msg } from "gt-react";
-import type { RefObject } from "react";
+import { useSyncExternalStore, type RefObject } from "react";
 
 import { prepareTurnAttachments } from "~/components/chat/chatViewSend";
 import { type ComposerThreadTarget, useComposerDraftStore } from "~/composerDraftStore";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { m } from "~/i18n/messages";
 import { randomUUID } from "~/lib/utils";
-import { readThreadProjection, useQuietThreadProjection } from "~/state/entities";
+import {
+  readThreadProjection,
+  useQuietThreadProjection,
+  useThreadRoomLatestExpiry,
+} from "~/state/entities";
 import { useEnvironmentScope } from "~/state/session";
 import { threadEnvironment } from "~/state/threads";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
@@ -47,13 +52,27 @@ export function OwnerRoomAgentToggle({
   );
 }
 
+const noopSubscribe = () => () => {};
+const getNoopMinute = () => "";
+
 /** Reactive counterpart to `roomPostAppliesNow` for composer buttons and setup note visibility. */
 export function useRoomPostsToPeople(threadRef: ScopedThreadRef | null): boolean {
-  const room = useQuietThreadProjection(threadRef)?.projection.thread.room ?? null;
+  const latestExpiresAt = useThreadRoomLatestExpiry(threadRef);
   const key = threadRef === null ? "" : scopedThreadKey(threadRef);
   const direct = useRoomDirectStore((state) => state.direct[key] === true);
-  const nowMs = Date.parse(`${useNowMinute()}Z`);
-  return threadRef !== null && !direct && roomHasPeople(room, nowMs);
+  const canExpire =
+    threadRef !== null &&
+    !direct &&
+    latestExpiresAt !== null &&
+    latestExpiresAt > Date.parse(`${minuteTick.getSnapshot()}Z`);
+  // Only subscribe to the minute clock while an active participant can still expire.
+  const minute = useSyncExternalStore(
+    canExpire ? minuteTick.subscribe : noopSubscribe,
+    canExpire ? minuteTick.getSnapshot : getNoopMinute,
+    getNoopMinute,
+  );
+  if (!canExpire) return false;
+  return latestExpiresAt > Date.parse(`${minute}Z`);
 }
 
 /** Whether a plain send on this server thread currently goes to people in its room. */

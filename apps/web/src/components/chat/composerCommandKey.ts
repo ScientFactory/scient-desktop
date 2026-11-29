@@ -295,6 +295,7 @@ export function composerCommandKeyHandler(input: {
           threadBusy: phase === "running",
           followUpBehavior,
           alternateRequested: submissionIntent === "alternate",
+          canSteer,
         });
       submitComposer(
         undefined,

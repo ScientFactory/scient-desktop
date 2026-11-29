@@ -7,7 +7,8 @@ export function resolveComposerSteerRequested(input: {
   readonly threadBusy: boolean;
   readonly followUpBehavior: "queue" | "steer";
   readonly alternateRequested: boolean;
+  readonly canSteer?: boolean;
 }): boolean {
-  if (!input.threadBusy) return false;
+  if (!input.threadBusy || input.canSteer === false) return false;
   return (input.followUpBehavior === "steer") !== input.alternateRequested;
 }
