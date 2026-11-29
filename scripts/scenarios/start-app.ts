@@ -58,11 +58,15 @@ export const SCENARIO_MACHINE_ENV = {
 
 const encodeSettings = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-export const prepareHome = Effect.fn("startApp.prepareHome")(function* (home: string) {
+/** `stateDir`: the profile directory under `home`; the metrics bench uses production `userdata`. */
+export const prepareHome = Effect.fn("startApp.prepareHome")(function* (
+  home: string,
+  stateDir = SCENARIO_STATE_DIR,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   yield* fs.remove(home, { recursive: true, force: true });
-  yield* fs.makeDirectory(path.join(home, SCENARIO_STATE_DIR), { recursive: true });
+  yield* fs.makeDirectory(path.join(home, stateDir), { recursive: true });
   yield* fs.makeDirectory(path.join(home, "bin"));
   // Editor discovery is cached, so the recording shim must exist before the server starts.
   writeFakeCli({
@@ -80,7 +84,7 @@ export const prepareHome = Effect.fn("startApp.prepareHome")(function* (home: st
     source: 'process.stderr.write("scenarios run no model\\n");\nprocess.exit(1);',
   });
   yield* fs.writeFileString(
-    path.join(home, SCENARIO_STATE_DIR, "settings.json"),
+    path.join(home, stateDir, "settings.json"),
     yield* encodeSettings({
       defaultModelSelection: REPLAY,
       providerInstances: Object.fromEntries(
