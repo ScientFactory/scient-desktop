@@ -1,0 +1,302 @@
+import "~/index.css";
+
+import { createMemoryHistory } from "@tanstack/react-router";
+import { ProviderInstanceId } from "@t3tools/contracts";
+import type { Editor } from "@tiptap/core";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import type * as Context from "effect/Context";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import { AppRoot } from "~/AppRoot";
+// Loaded here so its slow first transform stays out of the test's timeout.
+import "~/components/ChatView";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { getRouter } from "~/router";
+import {
+  CODEX_PROVIDER,
+  ENVIRONMENT_ID,
+  dispatchedCommands,
+  installFakeEnvironment,
+  threadWithHistory,
+  updateProviders,
+  type FakeDriver,
+} from "../../test/fakeEnvironment";
+import { render } from "../../test/render";
+
+// The socket is the only fake layer.
+vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
+  const [actual, { fakeDriver }, Layer] = await Promise.all([
+    importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
+    import("../../test/fakeEnvironment"),
+    import("effect/Layer"),
+  ]);
+  return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+});
+
+const EMPTY_SCIENT = {
+  ...CODEX_PROVIDER,
+  instanceId: "scient",
+  driver: "scient",
+  displayName: "Scient",
+  status: "warning",
+  auth: { status: "unknown", required: false },
+  message: "Scient Agent has no models yet.",
+  models: [],
+  connection: {
+    methods: ["scient_agent_account"],
+    canDisconnect: false,
+    operation: null,
+    accounts: [
+      {
+        id: "openai",
+        name: "OpenAI",
+        kind: "account",
+        connected: false,
+        canDisconnect: false,
+      },
+    ],
+  },
+};
+
+const signedOut = (driver: string, displayName: string, method: string, model: string) => ({
+  ...CODEX_PROVIDER,
+  instanceId: driver,
+  driver,
+  displayName,
+  status: "error",
+  auth: { status: "unauthenticated", required: true },
+  message: `${displayName} is signed out.`,
+  models: [{ slug: model, name: model, isCustom: false, capabilities: null }],
+  connection: { methods: [method], canDisconnect: false, operation: null },
+});
+const SIGNED_OUT_CODEX = signedOut("codex", "Codex", "codex_browser", "gpt-5.4");
+const SIGNED_OUT_ANTIGRAVITY = signedOut(
+  "antigravity",
+  "Antigravity",
+  "antigravity_google",
+  "gemini-pro",
+);
+
+const note = page.getByText("Connect a model to send your message.");
+const editor = page.getByTestId("composer-editor");
+const sendButton = page.getByRole("button", { name: "Submit message" });
+const sentMessages = () =>
+  dispatchedCommands().filter((command) => command.type === "message.dispatch");
+
+/** The whole app on a thread that uses `instanceId`. */
+async function openThread(
+  name: string,
+  instanceId: string,
+  model: string,
+  providers: ReadonlyArray<unknown>,
+  options: { readonly running?: boolean; readonly phone?: boolean } = {},
+) {
+  const history = threadWithHistory(name, 1);
+  const thread = {
+    ...history,
+    modelSelection: { instanceId: ProviderInstanceId.make(instanceId), model },
+    runs: options.running
+      ? [{ ...history.runs[0]!, status: "running" as const, completedAt: null }]
+      : history.runs,
+  };
+  await (options.phone ? page.viewport(390, 844) : page.viewport(1280, 800));
+  const stack = new AsyncDisposableStack();
+  stack.use(installFakeEnvironment([thread], { acceptCommands: true, providers }));
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  // AppRoot brings its own router.
+  stack.use(await render(<AppRoot router={router} />, { router: false }));
+  await expect.element(page.getByText(`Answer 0 for ${name}.`)).toBeVisible();
+  // The app keeps its config subscription between tests, so each test reports its own providers.
+  await updateProviders(providers);
+  return stack;
+}
+
+it("keeps a message that nothing can answer, until it is cleared", async () => {
+  await using _app = await openThread("setup-enter", "scient", "", [EMPTY_SCIENT, CODEX_PROVIDER]);
+  // Nothing is shown until a message needs it.
+  await expect.element(page.getByText("Scient Agent has no models yet.")).not.toBeInTheDocument();
+  await expect.element(note).not.toBeInTheDocument();
+
+  await userEvent.click(editor);
+  await userEvent.keyboard("Plan the assay{Enter}");
+  await expect.element(note).toBeVisible();
+  await expect.element(editor).toHaveTextContent("Plan the assay");
+  await expect.element(page.getByRole("button", { name: "Connect models" })).toBeVisible();
+
+  // It belongs to that message: a new one starts without it.
+  await userEvent.fill(editor, "");
+  await expect.element(note).not.toBeInTheDocument();
+  await userEvent.keyboard("Another");
+  await expect.element(editor).toHaveTextContent("Another");
+  await expect.element(note).not.toBeInTheDocument();
+  expect(sentMessages()).toEqual([]);
+});
+
+it("offers model setup from the Send button", async () => {
+  await using _app = await openThread("setup-button", "scient", "", [EMPTY_SCIENT, CODEX_PROVIDER]);
+  await userEvent.click(editor);
+  await userEvent.keyboard("Plan the assay");
+  await sendButton.click();
+  await expect.element(note).toBeVisible();
+  await sendButton.click();
+  expect(note.all()).toHaveLength(1);
+
+  // Sign in opens the card Manage opens. Closing it changes nothing, and focus comes back.
+  const signIn = page.getByRole("button", { name: "Sign in to Scient" });
+  await signIn.click();
+  const card = page.getByRole("dialog");
+  await expect.element(card.getByText("OpenAI")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(card).not.toBeInTheDocument();
+  await expect.element(signIn).toHaveFocus();
+  await expect.element(editor).toHaveTextContent("Plan the assay");
+  expect(sentMessages()).toEqual([]);
+});
+
+it("offers model setup from the closed phone composer", async () => {
+  const providers = [EMPTY_SCIENT, CODEX_PROVIDER];
+  await using _app = await openThread("setup-phone", "scient", "", providers, { phone: true });
+  const expand = page.getByRole("button", { name: "Expand composer" });
+  await expand.click();
+  await expect.element(editor).toHaveFocus();
+  await userEvent.keyboard("Plan the assay");
+  (editor.element() as HTMLElement).blur();
+  await page.getByRole("button", { name: "Send message" }).click();
+  await expect.element(note).toBeVisible();
+
+  // With the composer open again, pressing Sign in closes it without losing the press.
+  await expand.click();
+  await expect.element(editor).toHaveFocus();
+  await page.getByRole("button", { name: "Sign in to Scient" }).click();
+  await expect.element(page.getByRole("dialog").getByText("OpenAI")).toBeVisible();
+  expect(sentMessages()).toEqual([]);
+});
+
+it("offers model setup for text sent before the screen updates", async () => {
+  await using _app = await openThread("setup-sync", "scient", "", [EMPTY_SCIENT, CODEX_PROVIDER]);
+  await userEvent.click(editor);
+  // Dictation and Ask the agent also add their text and send it in one step.
+  const element = editor.element() as HTMLElement & { readonly editor: Editor };
+  element.editor.commands.insertContent("Plan the assay");
+  element.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+  );
+  await expect.element(note).toBeVisible();
+  await expect.element(editor).toHaveTextContent("Plan the assay");
+  expect(sentMessages()).toEqual([]);
+});
+
+it("keeps the sign-in card open while it signs in, then lets the message send", async () => {
+  await using _app = await openThread("setup-codex", "codex", "gpt-5.4", [SIGNED_OUT_CODEX]);
+  await userEvent.click(editor);
+  await userEvent.keyboard("Run it{Enter}");
+  await expect.element(note).toBeVisible();
+  await page.getByRole("button", { name: "Sign in to Codex" }).click();
+  const card = page.getByRole("dialog");
+  await expect.element(card).toBeVisible();
+
+  await updateProviders([
+    {
+      ...SIGNED_OUT_CODEX,
+      connection: {
+        ...SIGNED_OUT_CODEX.connection,
+        operation: {
+          operationId: "sign-in",
+          method: "codex_browser",
+          status: "waiting_for_browser",
+          startedAt: "2026-03-17T19:12:28.000Z",
+          finishedAt: null,
+          message: "Finish signing in.",
+        },
+      },
+    },
+  ]);
+  const signingIn = card.getByText("Finish signing in", { exact: true });
+  await expect.element(signingIn).toBeVisible();
+
+  await updateProviders([
+    {
+      ...CODEX_PROVIDER,
+      displayName: "Codex",
+      connection: { methods: ["codex_browser"], canDisconnect: true, operation: null },
+    },
+  ]);
+  await expect.element(signingIn).not.toBeInTheDocument();
+  await expect.element(card).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(card).not.toBeInTheDocument();
+  await expect.element(note).not.toBeInTheDocument();
+
+  // Focus is back in the message, ready to send.
+  await expect.element(editor).toHaveFocus();
+  await expect.element(editor).toHaveTextContent("Run it");
+  expect(sentMessages()).toEqual([]);
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+});
+
+it("offers Antigravity sign-in too", async () => {
+  await using _app = await openThread("setup-antigravity", "antigravity", "gemini-pro", [
+    SIGNED_OUT_ANTIGRAVITY,
+  ]);
+  await userEvent.click(editor);
+  await userEvent.keyboard("Run it");
+  await sendButton.click();
+  await expect.element(note).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Sign in to Antigravity" })).toBeVisible();
+  expect(sentMessages()).toEqual([]);
+});
+
+it("offers the provider choice when there is no provider", async () => {
+  await using _app = await openThread("setup-none", "codex", "gpt-5.4", []);
+  await userEvent.click(editor);
+  await userEvent.keyboard("Run it{Enter}");
+  await expect.element(note).toBeVisible();
+  await page.getByRole("button", { name: "Choose your AI" }).click();
+  await expect.element(page.getByLabelText("AI providers")).toBeVisible();
+  expect(sentMessages()).toEqual([]);
+});
+
+it("still runs a command that needs no model", async () => {
+  await using _app = await openThread("setup-command", "scient", "", [
+    EMPTY_SCIENT,
+    CODEX_PROVIDER,
+  ]);
+  await userEvent.click(editor);
+  await userEvent.keyboard("/clear ");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(editor).not.toHaveTextContent("/clear");
+  await expect.element(note).not.toBeInTheDocument();
+  expect(sentMessages()).toEqual([]);
+});
+
+it("does not stop a message to a thread that is running", async () => {
+  // Its provider is answering, whatever the last sign-in check said.
+  const providers = [SIGNED_OUT_CODEX];
+  await using _app = await openThread("setup-running", "codex", "gpt-5.4", providers, {
+    running: true,
+  });
+  await userEvent.click(editor);
+  await userEvent.keyboard("Also check the controls{Enter}");
+  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  await expect.element(note).not.toBeInTheDocument();
+});
+
+it("sends as before with a provider that can answer", async () => {
+  await using _app = await openThread("setup-ready", "codex", "gpt-5.4", [
+    EMPTY_SCIENT,
+    CODEX_PROVIDER,
+  ]);
+  await userEvent.click(editor);
+  await userEvent.keyboard("Run it{Enter}");
+  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  await expect.element(note).not.toBeInTheDocument();
+});

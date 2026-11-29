@@ -25,6 +25,14 @@ import {
 // SCIENT-FORK:END
 import { applyVoiceTranscript } from "../../scient/voice/voiceComposerInsert.ts";
 import { useScientVoiceDraftOrigin } from "../../scient/voice/voiceDraftOrigin.ts";
+// SCIENT-FORK:START — model setup when a message needs it.
+import { ComposerModelSetupNote } from "../../scient/providerConnection/ComposerModelSetupNote.tsx";
+import { useModelPickerOverlay } from "../../scient/providerConnection/ModelPickerOverlayContext.ts";
+import {
+  cannotAnswerUntilSetUp,
+  runsWithoutModel,
+} from "../../scient/providerConnection/modelSetupState.ts";
+// SCIENT-FORK:END
 import { ProviderOnboardingPicker } from "../../scient/providerConnection/ProviderOnboardingPicker.tsx";
 import {
   useComposerProviderRuntimeUpdate,
@@ -1119,6 +1127,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedProviderEntry === undefined && multipleModelSelections === null;
   const providerCatalogPending = noProviderAvailable && !providerCatalogKnown;
   const showProviderUnavailable = noProviderAvailable && !providerCatalogPending;
+  // SCIENT-FORK:START — a send nothing can answer offers model setup and keeps the draft.
+  const needsModelSetupToSend =
+    showProviderUnavailable ||
+    // A thread that is running is being answered, whatever the last check said.
+    (multipleModelSelections === null &&
+      phase !== "running" &&
+      phase !== "connecting" &&
+      selectedProviderEntry !== undefined &&
+      cannotAnswerUntilSetUp(selectedProviderEntry.snapshot));
+  // SCIENT-FORK:END
   // Called before the derivation below: a hook between it and its uses stops React Compiler
   // from caching the mode options, and the footer then re-renders on every keystroke.
   const managedPolicy = useManagedPolicy(environmentId);
@@ -1199,7 +1217,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ? attachmentBlockReason
       : (attachmentBlockReason ??
         runtimeModeCeilingDenial ??
-        (multipleModelSelections === null ? providerSendBlockReason : null)));
+        // SCIENT-FORK: a sign-in the setup note offers does not turn Send off.
+        (multipleModelSelections === null && (isEditingQueuedMessage || !needsModelSetupToSend)
+          ? providerSendBlockReason
+          : null)));
   const isSendDisabled = sendDisabledReason !== null;
   const selectedProviderStatus = selectedProviderEntry?.snapshot ?? null;
   const selectedProviderSkills = selectedProviderStatus
@@ -1311,6 +1332,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const isSoftwareKeyboardOpen = useSoftwareKeyboardOpen();
   const [isComposerFocused, setIsComposerFocused] = useState(false);
   const [composerSubmissionError, setComposerSubmissionError] = useState<string | null>(null);
+  // SCIENT-FORK:START — the last send that needed model setup, and the setup card it opened.
+  const [modelSetupAttempt, setModelSetupAttempt] = useState<string | null>(null);
+  const { context: modelSetupOverlay } = useModelPickerOverlay(true);
+  // SCIENT-FORK:END
   const [providerInputSubmissionError, setProviderInputSubmissionError] = useState<string | null>(
     null,
   );
@@ -1568,6 +1593,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // SCIENT-FORK:END
 
   const hasMessageToSend = composerSendState.hasSendableContent || messageHasPreparingImages;
+  // SCIENT-FORK:START — the note is about one message: it goes when that message or the need does.
+  const modelSetupAttemptKey = `${composerTargetKey(composerDraftTarget)}:${environmentId}:${selectedInstanceId}`;
+  const modelSetupDue =
+    needsModelSetupToSend && hasMessageToSend && modelSetupAttempt === modelSetupAttemptKey;
+  // Signing in changes the provider before it finishes, so an open card keeps the note.
+  const showModelSetupNote = modelSetupDue || modelSetupOverlay.instanceId !== null;
+  if (modelSetupAttempt !== null && !showModelSetupNote) setModelSetupAttempt(null);
+  const setModelSetupCard = useStableCallback((instanceId: ProviderInstanceId | null) => {
+    modelSetupOverlay.setInstanceId(instanceId);
+    // The note goes as its card closes, so focus returns to the message it was about.
+    if (instanceId === null && !modelSetupDue) scheduleComposerFocus();
+  });
+  // SCIENT-FORK:END
   const showResumeAction =
     canResume &&
     !composerDraftHasUserContent(composerDraft) &&
@@ -1577,7 +1615,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     isSendBusy ||
     composerSendHeld ||
     isSendDisabled ||
-    noProviderAvailable ||
+    // SCIENT-FORK: with setup to offer, Send stays usable and shows the note.
+    (noProviderAvailable && !needsModelSetupToSend) ||
     projectSelectionRequired ||
     environmentUnavailable !== null ||
     (!hasMessageToSend && !showResumeAction);
@@ -2249,7 +2288,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     : sendDisabledReason;
   const primaryActionEnvironmentUnavailable =
     environmentUnavailable !== null ||
-    (!activePendingProgress && (noProviderAvailable || projectSelectionRequired));
+    (!activePendingProgress &&
+      // SCIENT-FORK: with setup to offer, Send stays usable and shows the note.
+      ((noProviderAvailable && !needsModelSetupToSend) || projectSelectionRequired));
   const resolveActiveComposerTrigger = (): {
     snapshot: { value: string; cursor: number; expandedCursor: number };
     trigger: ComposerTrigger | null;
@@ -2555,6 +2596,29 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     options?: { steer?: boolean },
     // SCIENT-FORK:END
   ) => {
+    // SCIENT-FORK:START — every way to send comes through here; answers and queued edits do not need it.
+    if (
+      needsModelSetupToSend &&
+      submissionTarget === "provider-turn" &&
+      !isEditingQueuedMessage &&
+      sendDisabledReason === null &&
+      environmentUnavailable === null &&
+      !projectSelectionRequired &&
+      !isSendBusy &&
+      !composerSendHeld &&
+      // Text can be added and sent in one step, before the render that counts it.
+      (hasMessageToSend || promptRef.current.trim().length > 0) &&
+      // With no provider, or one whose Send is off, these commands could not run either.
+      (noProviderAvailable ||
+        providerSendBlockReason !== null ||
+        !runsWithoutModel(promptRef.current)) &&
+      readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+    ) {
+      event?.preventDefault();
+      setModelSetupAttempt(modelSetupAttemptKey);
+      return false;
+    }
+    // SCIENT-FORK:END
     if (submissionBlocked || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
       event?.preventDefault();
       return false;
@@ -2665,7 +2729,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     insert: insertVoiceTranscript,
     sendReady: () =>
       composerMountedRef.current &&
-      !noProviderAvailable &&
+      (!noProviderAvailable || needsModelSetupToSend) &&
       !isSendDisabled &&
       !isSendBusy &&
       readEnvironmentScope(environmentId, AuthOrchestrationOperateScope),
@@ -4129,6 +4193,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />
+          {/* SCIENT-FORK:START — model setup, only once a message needs it. */}
+          {showModelSetupNote ? (
+            <ComposerModelSetupNote
+              entries={providerInstanceEntries}
+              environmentId={environmentId}
+              onChooseProvider={() => setIsProviderOnboardingOpen(true)}
+              overlay={{ ...modelSetupOverlay, setInstanceId: setModelSetupCard }}
+              selectedEntry={selectedProviderEntry}
+            />
+          ) : null}
+          {/* SCIENT-FORK:END */}
           {showComposerTopDrawer ? (
             <ComposerBanner.Attachment>
               <ComposerBanner.Root data-chat-composer-top-drawer="true" variant="info">

@@ -35,7 +35,9 @@ is not on the server's `PATH`. Scient preserves an explicit custom path rather t
 it with a managed installation. Linux with musl (Alpine) does not offer managed installation.
 
 Until Scient finds the executable and a model, a new conversation starts with the next provider
-that is ready.
+that is ready. If the conversation's provider still needs a model or a sign-in, or there is no
+provider to use, sending keeps your message in the composer. A notice above it offers
+**Connect models**, **Sign in** or **Choose your AI**.
 
 Updates wait for running work before activating the verified replacement. A failed check leaves
 the previous release in place. Removing the managed executable preserves model sign-ins,
@@ -76,7 +78,7 @@ still being served, a notice says until when.
 Scient Agent starts with no sign-ins. Give it a model in one of these ways:
 
 - **Sign in to a model account.** Select Scient Agent in the composer model picker and choose
-  **Connect models**, or open **Manage** in **Settings > Providers**.
+  **Connect models** or **Sign in**, or open **Manage** in **Settings > Providers**.
   **Model accounts** lists every sign-in the agent supports: accounts you sign in to in your
   browser, and services you add an API key for. Choose one, finish in the browser, and paste a
   code or key if the agent asks for one. Some sign-ins ask more than one question, such as

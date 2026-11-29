@@ -8,6 +8,7 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import { memo, useRef, useState, useSyncExternalStore } from "react";
 import { InfoIcon, XIcon } from "lucide-react";
 import { providerConnectionPresentation } from "../../scient/providerConnection/providerConnectionPresentation";
+import { needsFirstModel } from "../../scient/providerConnection/modelSetupState"; // SCIENT-FORK
 import { providerStatusMessageText } from "../../scient/providerConnection/providerStatusMessageCopy";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button, InlineButton } from "../ui/button";
@@ -81,6 +82,8 @@ export function getProviderStatusBannerKey(status: ServerProvider | null): strin
     return null;
   }
   if (isExpectedAssistedLifecycleState(status)) return null;
+  // SCIENT-FORK: setup stays in the model selector until a message needs it.
+  if (needsFirstModel(status)) return null;
   return [
     status.instanceId,
     status.status,
