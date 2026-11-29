@@ -1,3 +1,4 @@
+import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import {
   EnvironmentId,
@@ -473,6 +474,7 @@ function fanoutInput(fixture: Awaited<ReturnType<typeof setup>>) {
       threadContexts: [],
       environmentContexts: [],
       replyTo: null,
+      agentOnly: false,
       messageText: fixture.context.prompt,
       draftText: fixture.context.prompt,
     },
@@ -772,7 +774,8 @@ describe("mounted composer send admission owner", () => {
     const posted: Array<{ readonly prompt: string | undefined; readonly images: number }> = [];
     const target = { current: undefined as ComposerSendInput["composerDraftTarget"] | undefined };
     using _room = vi.spyOn(roomComposer, "useRoomComposerPost").mockReturnValue({
-      applies: () => true,
+      appliesAtRender: true,
+      appliesNow: () => true,
       post: async (options) => {
         const draft = useComposerDraftStore.getState().getComposerDraft(target.current!);
         posted.push({ prompt: options?.prompt, images: draft?.images.length ?? 0 });
@@ -1326,4 +1329,149 @@ describe("mounted composer send admission owner", () => {
       0,
     );
   });
+
+  // SCIENT-FORK:START — shared agent-dispatch boundary for explicit agent requests and annotations.
+  it("routes targetAgent sends and preview annotations to model setup instead of room or dispatch", async () => {
+    const roomPost = vi.fn(async () => {});
+    using _room = vi.spyOn(roomComposer, "useRoomComposerPost").mockReturnValue({
+      appliesAtRender: true,
+      appliesNow: () => true,
+      post: roomPost,
+    });
+    const showModelSetup = vi.fn();
+    await using fixture = await setup();
+    const originalGetSendContext = fixture.input.composerRef.current!.getSendContext;
+    fixture.input.composerRef.current!.getSendContext = () => ({
+      ...originalGetSendContext(),
+      needsModelSetup: true,
+    });
+    fixture.input.composerRef.current!.showModelSetup = showModelSetup;
+
+    // Explicit agent request (e.g. Overleaf "Ask the agent") skips room posting and asks for setup.
+    fixture.input.promptRef.current = "Resolve conflicts in main.tex";
+    useComposerDraftStore
+      .getState()
+      .setPrompt(fixture.input.composerDraftTarget, "Resolve conflicts in main.tex");
+    await fixture.send(undefined, "auto", "foreground", undefined, { targetAgent: true });
+    expect(roomPost).not.toHaveBeenCalled();
+    expect(fixture.command).not.toHaveBeenCalled();
+    expect(showModelSetup).toHaveBeenCalledTimes(1);
+
+    // Direct preview annotation send stages the annotation and asks for setup instead of dispatching.
+    fixture.input.promptRef.current = "";
+    useComposerDraftStore.getState().setPrompt(fixture.input.composerDraftTarget, "");
+    const annotation = {
+      id: "ann-setup-1",
+      pageUrl: "http://localhost:3000",
+      pageTitle: "App",
+      comment: "Fix spacing",
+      elements: [],
+      regions: [],
+      strokes: [],
+      styleChanges: [],
+      screenshot: null,
+      createdAt: "2026-11-29T00:00:00.000Z",
+    };
+    await fixture.send(undefined, "auto", "foreground", { annotation, image: null });
+    expect(roomPost).not.toHaveBeenCalled();
+    expect(fixture.command).not.toHaveBeenCalled();
+    expect(showModelSetup).toHaveBeenCalledTimes(2);
+    const staged = useComposerDraftStore
+      .getState()
+      .getComposerDraft(fixture.input.composerDraftTarget);
+    expect(staged?.previewAnnotations.some((entry) => entry.id === annotation.id)).toBe(true);
+    // Its context only goes to the agent, so the retry after setup must not post to the room.
+    expect(staged?.agentOnly).toBe(true);
+  });
+
+  it("asks for model setup for `/side <prompt>` while a question is open", async () => {
+    const onSideChat = vi.fn(async () => true);
+    const showModelSetup = vi.fn();
+    await using fixture = await setup({
+      onSideChat,
+      activePendingUserInput: {
+        requestId: "req-question-1" as never,
+        createdAt: "2026-11-29T00:00:00.000Z",
+        questions: [],
+        responseCapability: "live",
+        dismissible: false,
+      },
+    });
+    const originalGetSendContext = fixture.input.composerRef.current!.getSendContext;
+    fixture.input.composerRef.current!.getSendContext = () => ({
+      ...originalGetSendContext(),
+      answeringPendingUserInput: true,
+      needsModelSetup: true,
+    });
+    fixture.input.composerRef.current!.showModelSetup = showModelSetup;
+    fixture.input.promptRef.current = "/side why?";
+    useComposerDraftStore.getState().setPrompt(fixture.input.composerDraftTarget, "/side why?");
+    await fixture.send();
+    expect(onSideChat).not.toHaveBeenCalled();
+    expect(showModelSetup).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["people are in the room", true],
+    ["the owner sends straight to the agent", false],
+  ])("keeps a send held for model setup for the agent when %s", async (_case, peopleInRoom) => {
+    using _live = vi.spyOn(roomComposer, "roomPostAppliesNow").mockReturnValue(peopleInRoom);
+    const showModelSetup = vi.fn();
+    await using fixture = await setup();
+    const originalGetSendContext = fixture.input.composerRef.current!.getSendContext;
+    fixture.input.composerRef.current!.getSendContext = () => ({
+      ...originalGetSendContext(),
+      needsModelSetup: true,
+    });
+    fixture.input.composerRef.current!.showModelSetup = showModelSetup;
+    fixture.input.promptRef.current = "Plan the assay";
+    useComposerDraftStore.getState().setPrompt(fixture.input.composerDraftTarget, "Plan the assay");
+    // "Send and new thread" reaches the agent's send directly, past the room's routing.
+    await fixture.send(undefined, "auto", "background");
+    expect(showModelSetup).toHaveBeenCalledOnce();
+    expect(
+      useComposerDraftStore.getState().getComposerDraft(fixture.input.composerDraftTarget)
+        ?.agentOnly,
+    ).toBe(peopleInRoom);
+  });
+
+  it("restores a rejected annotation send as the agent's", async () => {
+    await using fixture = await setup();
+    fixture.command.mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Busy"))));
+    const annotation = {
+      id: "ann-rejected",
+      pageUrl: "http://localhost:3000",
+      pageTitle: "App",
+      comment: "Fix spacing",
+      elements: [],
+      regions: [],
+      strokes: [],
+      styleChanges: [],
+      screenshot: null,
+      createdAt: "2026-11-29T00:00:00.000Z",
+    };
+    await fixture.send(undefined, "auto", "foreground", { annotation, image: null });
+    expect(fixture.command).toHaveBeenCalledOnce();
+    const restored = useComposerDraftStore
+      .getState()
+      .getComposerDraft(fixture.input.composerDraftTarget);
+    expect(restored?.previewAnnotations.map((entry) => entry.id)).toEqual([annotation.id]);
+    expect(restored?.agentOnly).toBe(true);
+  });
+
+  it("restores a rejected `/side` fork of an agent-only request as the agent's", async () => {
+    await using fixture = await setup({ onSideChat: async () => false });
+    const prompt = "/side Resolve the conflicts in private.tex";
+    fixture.input.promptRef.current = prompt;
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(fixture.input.composerDraftTarget, prompt);
+    store.setAgentOnly(fixture.input.composerDraftTarget, true);
+    await fixture.send();
+    const restored = useComposerDraftStore
+      .getState()
+      .getComposerDraft(fixture.input.composerDraftTarget);
+    expect(restored?.prompt).toContain("private.tex");
+    expect(restored?.agentOnly).toBe(true);
+  });
+  // SCIENT-FORK:END
 });

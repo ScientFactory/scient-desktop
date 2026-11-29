@@ -25,6 +25,12 @@ import {
 // SCIENT-FORK:END
 import { applyVoiceTranscript } from "../../scient/voice/voiceComposerInsert.ts";
 import { useScientVoiceDraftOrigin } from "../../scient/voice/voiceDraftOrigin.ts";
+// SCIENT-FORK:START — model setup when a message needs it.
+import { ComposerModelSetupNote } from "../../scient/providerConnection/ComposerModelSetupNote.tsx";
+import { useModelPickerOverlay } from "../../scient/providerConnection/ModelPickerOverlayContext.ts";
+import { cannotAnswerUntilSetUp } from "../../scient/providerConnection/modelSetupState.ts";
+import { resolveComposerSteerRequested } from "../../scient/threadQueue/disposition.ts";
+// SCIENT-FORK:END
 import { ProviderOnboardingPicker } from "../../scient/providerConnection/ProviderOnboardingPicker.tsx";
 import {
   useComposerProviderRuntimeUpdate,
@@ -280,7 +286,15 @@ import {
 import { CollapsedComposerStopAction, ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
 // SCIENT-FORK: thread rooms.
-import { OwnerRoomAgentToggle } from "~/scient/room/roomComposer";
+import {
+  OwnerRoomAgentToggle,
+  roomPostAppliesNow,
+  useRoomPostsToPeople,
+} from "~/scient/room/roomComposer";
+import {
+  composerSendIsForPeople,
+  isAlternateComposerSend,
+} from "~/scient/room/roomComposerRouting";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
 import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDetail.logic";
@@ -390,7 +404,12 @@ export interface ChatComposerHandle {
   hasPendingAttachments: () => boolean;
   insertTextAtEnd: (
     text: string,
-    options?: { ensureLeadingBoundary?: boolean; clipboardPaste?: PastedComposerClipboard },
+    options?: {
+      ensureLeadingBoundary?: boolean;
+      clipboardPaste?: PastedComposerClipboard;
+      /** The text asks the agent: the draft that receives it goes to the agent, never the room. */
+      agentRequest?: boolean;
+    },
   ) => boolean;
   pasteTextAtEnd: (
     clipboardData: DataTransfer,
@@ -438,6 +457,8 @@ export interface ChatComposerHandle {
     selectedModelSelection: ModelSelection;
     multipleModelSelections: ReadonlyArray<ModelSelection> | null;
     providerAvailable: boolean;
+    // SCIENT-FORK: shared agent-dispatch boundary checks this before sending to a model.
+    needsModelSetup?: boolean;
     selectedProvider: ProviderDriverKind;
     selectedModel: string;
     selectedProviderModels: ReadonlyArray<ServerProvider["models"][number]>;
@@ -445,6 +466,8 @@ export interface ChatComposerHandle {
   };
   validateProviderInput: (providerInput: string) => boolean;
   setMultipleModelSelections: (selections: ReadonlyArray<ModelSelection>) => void;
+  // SCIENT-FORK: shows the model-setup note for the current draft when a send reaches a model.
+  showModelSetup?: () => void;
 }
 
 export interface ChatComposerProps {
@@ -566,8 +589,8 @@ export interface ChatComposerProps {
       image: ComposerImageAttachment | null;
     },
     // SCIENT-FORK:START — steer submissions bypass the Scient thread queue;
-    // ChatView owns the queue-vs-send disposition.
-    options?: { steer?: boolean; directPrompt?: string },
+    // targetAgent routes explicitly to the agent instead of room participants.
+    options?: { steer?: boolean; directPrompt?: string; targetAgent?: boolean },
     // SCIENT-FORK:END
   ) => void;
   onResume: () => void;
@@ -1119,6 +1142,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedProviderEntry === undefined && multipleModelSelections === null;
   const providerCatalogPending = noProviderAvailable && !providerCatalogKnown;
   const showProviderUnavailable = noProviderAvailable && !providerCatalogPending;
+  // SCIENT-FORK:START — a send nothing can answer offers model setup and keeps the draft.
+  const needsModelSetupToSend =
+    showProviderUnavailable ||
+    // A thread that is running is being answered, whatever the last check said.
+    (multipleModelSelections === null &&
+      phase !== "running" &&
+      phase !== "connecting" &&
+      selectedProviderEntry !== undefined &&
+      cannotAnswerUntilSetUp(selectedProviderEntry.snapshot, selectedModel));
+  // SCIENT-FORK:END
   // Called before the derivation below: a hook between it and its uses stops React Compiler
   // from caching the mode options, and the footer then re-renders on every keystroke.
   const managedPolicy = useManagedPolicy(environmentId);
@@ -1186,28 +1219,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   });
   // SCIENT-FORK:END
 
-  const providerSendBlockReason = getAntigravitySendBlockReason(
-    selectedProviderEntry?.snapshot,
-    selectedModel,
-    m,
-  );
-  const sendDisabledReason =
-    externalSendDisabledReason ??
-    providerRuntimeUpdateSendDisabledReason ??
-    (multipleModelSelections?.length === 0 ? gt("Select at least one model.") : null) ??
-    (activePendingProgress
-      ? attachmentBlockReason
-      : (attachmentBlockReason ??
-        runtimeModeCeilingDenial ??
-        (multipleModelSelections === null ? providerSendBlockReason : null)));
-  const isSendDisabled = sendDisabledReason !== null;
-  const selectedProviderStatus = selectedProviderEntry?.snapshot ?? null;
-  const selectedProviderSkills = selectedProviderStatus
-    ? resolveProviderSkillsForCwd(selectedProviderStatus, gitCwd)
-    : NO_PROVIDER_SKILLS;
-  const selectedProviderSlashCommands = selectedProviderStatus
-    ? resolveProviderSlashCommandsForCwd(selectedProviderStatus, gitCwd)
-    : NO_PROVIDER_SLASH_COMMANDS;
   // SCIENT-FORK:START — Goal and Plan chips: the mode the next message is sent in, per draft.
   const [composerModeState, setComposerModeState] = useState<{
     readonly key: string;
@@ -1217,10 +1228,92 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerModeState?.key === attachmentTargetKey ? composerModeState.mode : null;
   const setComposerMode = (mode: ComposerMode | null) =>
     setComposerModeState(mode === null ? null : { key: attachmentTargetKey, mode });
+  const roomThreadRef =
+    props.activeThreadShell !== null && activeThreadId
+      ? { environmentId, threadId: activeThreadId }
+      : null;
+  const roomPostsToPeople = useRoomPostsToPeople(roomThreadRef);
+  const [pendingModeHoldKey, setPendingModeHoldKey] = useState<string | null>(null);
+  const pendingModeSubmissionRef = useRef<{
+    readonly key: string;
+    readonly mode: ComposerMode;
+    readonly modePrompt: string;
+    readonly promptBeforeMode: string;
+  } | null>(null);
+  // An explicit agent recipient (Ask the agent) is stored with its draft: people joining or
+  // leaving the room, or switching threads, don't change it; sending or clearing the draft does.
+  const draftTargetsAgent = composerDraft?.agentOnly === true;
+  const draftAgentOnlyIsStale =
+    composerDraft?.agentOnly === true && !composerDraftHasUserContent(composerDraft);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops an emptied draft's stored recipient so the next message is routed afresh
+  useEffect(() => {
+    if (draftAgentOnlyIsStale) {
+      useComposerDraftStore.getState().setAgentOnly(composerDraftTarget, false);
+    }
+  }, [draftAgentOnlyIsStale, composerDraftTarget]);
+  const hasShownPendingApproval = pendingApprovals.some(
+    (approval) => !heldRequestIds.has(approval.requestId),
+  );
+  // A send declines the approvals shown here to redirect the agent, so it steers the waiting
+  // turn instead of queueing behind it. Approvals the typing guard holds stay unseen and pending.
+  const followUpBehavior = hasShownPendingApproval ? "steer" : settings.followUpBehavior;
+  // What the user asked for: a follow-up to the running agent is the agent's even while it can
+  // only be queued (canSteer decides steer or queue, not the recipient).
+  const foregroundSteer =
+    routeKind === "server" &&
+    resolveComposerSteerRequested({
+      threadBusy: phase === "running",
+      followUpBehavior,
+      alternateRequested: false,
+    });
+  const draftRoutesToRoom =
+    roomPostsToPeople &&
+    !activePendingProgress &&
+    !isEditingQueuedMessage &&
+    composerSendIsForPeople({
+      steer: foregroundSteer,
+      alternate: false,
+      directPrompt: false,
+      annotation: false,
+      queueEdit: false,
+      answering: hasShownPendingApproval,
+      agentOnly: draftTargetsAgent,
+      prompt: composerMode !== null ? composerModePrompt(composerMode, prompt) : prompt,
+    });
+  // SCIENT-FORK:END
+
+  const providerSendBlockReason = getAntigravitySendBlockReason(
+    selectedProviderEntry?.snapshot,
+    selectedModel,
+    m,
+  );
+  const agentSendDisabledReason =
+    externalSendDisabledReason ??
+    providerRuntimeUpdateSendDisabledReason ??
+    (multipleModelSelections?.length === 0 ? gt("Select at least one model.") : null) ??
+    (activePendingProgress
+      ? attachmentBlockReason
+      : (attachmentBlockReason ??
+        runtimeModeCeilingDenial ??
+        // SCIENT-FORK: a sign-in the setup note offers does not turn Send off.
+        (multipleModelSelections === null && (isEditingQueuedMessage || !needsModelSetupToSend)
+          ? providerSendBlockReason
+          : null)));
+  const sendDisabledReason = draftRoutesToRoom
+    ? (externalSendDisabledReason ?? attachmentBlockReason)
+    : agentSendDisabledReason;
+  const isSendDisabled = sendDisabledReason !== null;
+  const selectedProviderStatus = selectedProviderEntry?.snapshot ?? null;
+  const selectedProviderSkills = selectedProviderStatus
+    ? resolveProviderSkillsForCwd(selectedProviderStatus, gitCwd)
+    : NO_PROVIDER_SKILLS;
+  const selectedProviderSlashCommands = selectedProviderStatus
+    ? resolveProviderSlashCommandsForCwd(selectedProviderStatus, gitCwd)
+    : NO_PROVIDER_SLASH_COMMANDS;
+  // SCIENT-FORK: Goal and Plan chip availability.
   const supportsComposerMode = (name: ComposerMode) =>
     props.modeChips !== undefined &&
     selectedProviderSlashCommands.some((command) => command.name === name);
-  // SCIENT-FORK:END
   // SCIENT-FORK:START — Scient skills join the provider's for menus and chips.
   const effectiveSelectedProviderSkills = mergeEffectiveProviderSkills({
     provider: selectedProvider,
@@ -1311,6 +1404,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const isSoftwareKeyboardOpen = useSoftwareKeyboardOpen();
   const [isComposerFocused, setIsComposerFocused] = useState(false);
   const [composerSubmissionError, setComposerSubmissionError] = useState<string | null>(null);
+  // SCIENT-FORK:START — the last send that needed model setup, and the setup card it opened.
+  const [modelSetupAttempt, setModelSetupAttempt] = useState<string | null>(null);
+  const { context: modelSetupOverlay } = useModelPickerOverlay(true);
+  // SCIENT-FORK:END
   const [providerInputSubmissionError, setProviderInputSubmissionError] = useState<string | null>(
     null,
   );
@@ -1481,13 +1578,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   });
 
   const isComposerApprovalState = activePendingApproval !== null;
-  // A send declines the approvals shown here to redirect the agent, so it steers the waiting
-  // turn instead of queueing behind it. Approvals the typing guard holds stay unseen and pending.
-  const followUpBehavior = pendingApprovals.some(
-    (approval) => !heldRequestIds.has(approval.requestId),
-  )
-    ? "steer"
-    : settings.followUpBehavior;
   const composerSuggestionsVisible = composerMenuOpen;
   const composerSuggestionListVisible = composerSuggestionsVisible && composerMenuItems.length > 0;
   const activePendingUserInput = pendingUserInputs[0] ?? null;
@@ -1568,30 +1658,72 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // SCIENT-FORK:END
 
   const hasMessageToSend = composerSendState.hasSendableContent || messageHasPreparingImages;
+  // SCIENT-FORK:START — the note is about one message: it goes when that message or the need does.
+  const modelSetupAttemptKey = `${composerTargetKey(composerDraftTarget)}:${environmentId}:${selectedInstanceId}`;
+  // With a question open the editor holds its answer, where `/side <prompt>` is typed.
+  const setupMessagePresent =
+    activePendingProgress !== null
+      ? (activePendingProgress.customAnswer ?? "").trim().length > 0
+      : hasMessageToSend;
+  // A message for people in the room needs no model.
+  const modelSetupDue =
+    needsModelSetupToSend &&
+    !draftRoutesToRoom &&
+    setupMessagePresent &&
+    modelSetupAttempt === modelSetupAttemptKey;
+  // Signing in changes the provider before it finishes, so an open card keeps the note.
+  const showModelSetupNote = modelSetupDue || modelSetupOverlay.instanceId !== null;
+  if (
+    modelSetupAttempt !== null &&
+    (!showModelSetupNote || !setupMessagePresent || modelSetupAttempt !== modelSetupAttemptKey)
+  )
+    setModelSetupAttempt(null);
+  if (
+    pendingModeHoldKey !== null &&
+    (!hasMessageToSend || pendingModeHoldKey !== attachmentTargetKey)
+  ) {
+    setPendingModeHoldKey(null);
+    if (!hasMessageToSend && composerMode !== null) setComposerMode(null);
+  }
+  const setModelSetupCard = useStableCallback((instanceId: ProviderInstanceId | null) => {
+    modelSetupOverlay.setInstanceId(instanceId);
+    // The note goes as its card closes, so focus returns to the message it was about.
+    if (instanceId === null && !modelSetupDue) scheduleComposerFocus();
+  });
+  // SCIENT-FORK:END
   const showResumeAction =
     canResume &&
     !composerDraftHasUserContent(composerDraft) &&
     !messageHasPreparingImages &&
     !isEditingQueuedMessage;
+  const providerBlocksSendControl =
+    noProviderAvailable &&
+    !draftRoutesToRoom &&
+    !(needsModelSetupToSend && !isEditingQueuedMessage);
   const collapsedComposerPrimaryActionDisabled =
     isSendBusy ||
     composerSendHeld ||
     isSendDisabled ||
-    noProviderAvailable ||
+    // SCIENT-FORK: room posts and drafts with setup to offer keep Send usable.
+    providerBlocksSendControl ||
     projectSelectionRequired ||
     environmentUnavailable !== null ||
     (!hasMessageToSend && !showResumeAction);
-  // SCIENT-FORK: submitting a running thread queues the message, so the label
-  // follows the real disposition; a held send and resume keep upstream's wording.
+  // SCIENT-FORK: submitting a running thread queues or steers the message (or posts to room
+  // participants), so the label follows the real disposition.
   const collapsedComposerPrimaryActionLabel = composerSendHeld
     ? gt("Sending when ready")
     : showResumeAction
       ? gt("Resume thread")
-      : phase === "running"
-        ? gt("Queue message")
-        : props.resumeCompactionTokens !== null && !props.keepFullHistory
-          ? gt("Open composer to compact and send")
-          : gt("Send message");
+      : draftRoutesToRoom
+        ? gt("Send to room")
+        : phase === "running"
+          ? foregroundSteer && canSteer
+            ? gt("Steer message")
+            : gt("Queue message")
+          : props.resumeCompactionTokens !== null && !props.keepFullHistory
+            ? gt("Open composer to compact and send")
+            : gt("Send message");
   const showMobilePendingAnswerActions =
     isMobileViewport && !isComposerCollapsedMobile && pendingPrimaryAction !== null;
 
@@ -2249,7 +2381,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     : sendDisabledReason;
   const primaryActionEnvironmentUnavailable =
     environmentUnavailable !== null ||
-    (!activePendingProgress && (noProviderAvailable || projectSelectionRequired));
+    (!activePendingProgress &&
+      // SCIENT-FORK: room posts and drafts with setup to offer keep Send usable.
+      (providerBlocksSendControl || projectSelectionRequired));
   const resolveActiveComposerTrigger = (): {
     snapshot: { value: string; cursor: number; expandedCursor: number };
     trigger: ComposerTrigger | null;
@@ -2541,8 +2675,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     (
       dispatchMode?: ComposerDispatchMode,
       submissionIntent?: ComposerSubmissionIntent,
-      // SCIENT-FORK:START — a held send keeps its steer request.
-      options?: { steer?: boolean },
+      // SCIENT-FORK:START — a held send keeps its steer and destination flags.
+      options?: { steer?: boolean; targetAgent?: boolean },
       // SCIENT-FORK:END
     ) => void
   >(() => {});
@@ -2550,12 +2684,85 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     event?: { preventDefault: () => void },
     dispatchMode?: ComposerDispatchMode,
     submissionIntent?: ComposerSubmissionIntent,
-    // SCIENT-FORK:START — steer submissions bypass the Scient thread queue;
-    // ChatView owns the queue-vs-send disposition.
-    options?: { steer?: boolean },
+    // SCIENT-FORK:START — steer bypasses the queue; targetAgent skips room routing.
+    options?: { steer?: boolean; targetAgent?: boolean },
     // SCIENT-FORK:END
   ) => {
-    if (submissionBlocked || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
+    // SCIENT-FORK:START — resolve dispatch mode, steer, and room routing once for every trigger;
+    // model setup itself runs at the shared agent-dispatch boundary in useComposerSend.
+    const effectiveDispatchMode =
+      dispatchMode ??
+      resolveComposerDispatchMode({
+        running: phase === "running" || phase === "connecting",
+        alternateModifier: false,
+        activeTurnDefault: followUpBehavior,
+        canSteer,
+      });
+    const effectiveSteer =
+      options?.steer ??
+      (routeKind === "server" &&
+        resolveComposerSteerRequested({
+          threadBusy: phase === "running",
+          followUpBehavior,
+          alternateRequested: submissionIntent === "alternate",
+          canSteer,
+        }));
+    // A follow-up the user asked to steer into the running agent stays the agent's when it can
+    // only be queued, as during compaction; it never falls through to the room.
+    const followUpForAgent =
+      routeKind === "server" &&
+      resolveComposerSteerRequested({
+        threadBusy: phase === "running",
+        followUpBehavior,
+        alternateRequested: submissionIntent === "alternate",
+      });
+    const targetAgent = options?.targetAgent === true || draftTargetsAgent || followUpForAgent;
+    const effectiveOptions = {
+      ...options,
+      steer: effectiveSteer,
+      ...(targetAgent ? { targetAgent: true } : {}),
+    };
+    const promptForRouting =
+      composerMode !== null && !activePendingProgress
+        ? composerModePrompt(composerMode, promptRef.current)
+        : promptRef.current;
+    const sendsToRoom =
+      roomThreadRef !== null &&
+      submissionTarget === "provider-turn" &&
+      !isEditingQueuedMessage &&
+      roomPostAppliesNow(roomThreadRef) &&
+      composerSendIsForPeople({
+        steer: effectiveSteer,
+        alternate: isAlternateComposerSend({
+          event,
+          dispatchMode: effectiveDispatchMode,
+          submissionIntent,
+        }),
+        directPrompt: false,
+        annotation: false,
+        queueEdit: false,
+        answering: hasShownPendingApproval,
+        agentOnly: targetAgent,
+        prompt: promptForRouting,
+      });
+    const submissionBlockedForSend = sendsToRoom
+      ? externalSendDisabledReason !== null ||
+        attachmentBlockReason !== null ||
+        environmentUnavailable !== null
+      : needsModelSetupToSend && !isEditingQueuedMessage && submissionTarget === "provider-turn"
+        ? agentSendDisabledReason !== null || environmentUnavailable !== null
+        : isComposerSubmissionBlocked({
+            submissionTarget,
+            noProviderAvailable,
+            sendDisabledReason: agentSendDisabledReason,
+            attachmentBlockReason,
+            environmentUnavailable: environmentUnavailable !== null,
+          });
+    // SCIENT-FORK:END
+    if (
+      submissionBlockedForSend ||
+      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+    ) {
       event?.preventDefault();
       return false;
     }
@@ -2596,9 +2803,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerMode !== null && !activePendingProgress
         ? composerModePrompt(composerMode, promptBeforeMode)
         : promptBeforeMode;
-    if (modePrompt !== promptBeforeMode) {
+    const hasPreparingImages = countPreparingComposerImages(attachmentTargetKey) > 0;
+    if (modePrompt !== promptBeforeMode && composerMode !== null) {
+      pendingModeSubmissionRef.current = {
+        key: attachmentTargetKey,
+        mode: composerMode,
+        modePrompt,
+        promptBeforeMode,
+      };
       promptRef.current = modePrompt;
       setComposerDraftPrompt(composerDraftTarget, modePrompt);
+    } else {
+      pendingModeSubmissionRef.current = null;
     }
     // SCIENT-FORK:END
     const submission = submitComposerDraft({
@@ -2607,35 +2823,28 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       event,
       onSend: (sendEvent) => {
         providerInputRejectedRef.current = false;
-        onSend(
-          sendEvent,
-          dispatchMode ??
-            resolveComposerDispatchMode({
-              running: phase === "running" || phase === "connecting",
-              alternateModifier: false,
-              activeTurnDefault: followUpBehavior,
-              canSteer,
-            }),
-          submissionIntent,
-          undefined,
-          options,
-        );
+        onSend(sendEvent, effectiveDispatchMode, submissionIntent, undefined, effectiveOptions);
         return !providerInputRejectedRef.current;
       },
     });
     setComposerSubmissionError(submission.validationMessage);
-    // SCIENT-FORK:START — a sent message ends the mode; an unsent one gets its text back.
+    // SCIENT-FORK:START — an accepted message keeps its mode until the send clears the draft;
+    // a send that later opens model setup (after an image, checkout or refresh wait) restores it.
     if (modePrompt !== promptBeforeMode) {
-      if (submission.didDispatch) setComposerMode(null);
-      else if (promptRef.current === modePrompt) {
-        promptRef.current = promptBeforeMode;
-        setComposerDraftPrompt(composerDraftTarget, promptBeforeMode);
+      if (submission.didDispatch) {
+        setPendingModeHoldKey(attachmentTargetKey);
+      } else {
+        pendingModeSubmissionRef.current = null;
+        if (promptRef.current === modePrompt) {
+          promptRef.current = promptBeforeMode;
+          setComposerDraftPrompt(composerDraftTarget, promptBeforeMode);
+        }
       }
     }
     // SCIENT-FORK:END
     if (!submission.didDispatch) return false;
     onTypingGuardSend();
-    if (shouldBlurMobileComposerOnSubmit()) {
+    if (!hasPreparingImages && shouldBlurMobileComposerOnSubmit()) {
       blurMobileComposerAfterSend();
     }
     return true;
@@ -2665,7 +2874,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     insert: insertVoiceTranscript,
     sendReady: () =>
       composerMountedRef.current &&
-      !noProviderAvailable &&
+      !providerBlocksSendControl &&
       !isSendDisabled &&
       !isSendBusy &&
       readEnvironmentScope(environmentId, AuthOrchestrationOperateScope),
@@ -2687,6 +2896,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     event.preventDefault();
     const running = phase === "running" || phase === "connecting";
     const alternateModifier = event.metaKey || event.ctrlKey;
+    const intent = running && alternateModifier ? "alternate" : undefined;
     submitComposer(
       event,
       resolveComposerDispatchMode({
@@ -2695,7 +2905,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         activeTurnDefault: followUpBehavior,
         canSteer,
       }),
-      running && alternateModifier ? "alternate" : undefined,
+      intent,
     );
   };
   const handleSubmitMessageStable = useStableCallback(handleSubmitMessage);
@@ -3241,6 +3451,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const insertComposerTextAtEnd: ChatComposerHandle["insertTextAtEnd"] = (text, options) => {
     const inserted = insertComposerText(text, "end", options);
+    // Marks the draft that took the text, which may be a queued edit's rather than the thread's.
+    if (inserted && options?.agentRequest) {
+      useComposerDraftStore.getState().setAgentOnly(composerDraftTarget, true);
+    }
     if (inserted && isComposerCollapsedMobile) {
       // Reveal the mobile editor before its focus frame.
       expandMobileComposer();
@@ -3270,8 +3484,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         activeThreadId === threadRef.threadId &&
         activeThread !== null &&
         canOperateThread &&
-        !noProviderAvailable &&
-        !isSendDisabled &&
+        (!noProviderAvailable || needsModelSetupToSend) &&
+        agentSendDisabledReason === null &&
         !isSendBusy &&
         !isRevertingCheckpoint &&
         environmentUnavailable === null &&
@@ -3287,9 +3501,28 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       prompt: promptRef.current,
       message,
       insert: insertComposerTextAtEndStable,
-      submit: submitComposerStable,
+      submit: () => {
+        useComposerDraftStore.getState().setAgentOnly(composerDraftTarget, true);
+        submitComposerStable(undefined, undefined, undefined, { targetAgent: true });
+      },
     });
   const sendMessageIfIdleStable = useStableCallback(sendMessageIfIdle);
+  const showModelSetupStable = useStableCallback(() => {
+    providerInputRejectedRef.current = true;
+    const pendingMode = pendingModeSubmissionRef.current;
+    if (
+      pendingMode &&
+      pendingMode.key === attachmentTargetKeyRef.current &&
+      promptRef.current === pendingMode.modePrompt
+    ) {
+      pendingModeSubmissionRef.current = null;
+      setPendingModeHoldKey(null);
+      promptRef.current = pendingMode.promptBeforeMode;
+      setComposerDraftPrompt(composerDraftTarget, pendingMode.promptBeforeMode);
+      setComposerMode(pendingMode.mode);
+    }
+    setModelSetupAttempt(modelSetupAttemptKey);
+  });
   // SCIENT-FORK:END
 
   const insertComposerFolders = async (
@@ -3938,11 +4171,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         providerAvailable:
           multipleModelSelections !== null ||
           (!noProviderAvailable && providerSendBlockReason === null),
+        needsModelSetup: needsModelSetupToSend,
         selectedProvider,
         selectedModel,
         selectedProviderModels,
       }),
       setMultipleModelSelections,
+      showModelSetup: showModelSetupStable,
       validateProviderInput: (providerInput: string) => {
         const validationMessage = getComposerSubmissionValidationMessage({
           prompt: promptRef.current,
@@ -4003,6 +4238,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       setMultipleModelSelections,
       routeKind,
       noProviderAvailable,
+      needsModelSetupToSend,
+      showModelSetupStable,
       providerSendBlockReason,
       selectedPromptEffort,
       selectedProvider,
@@ -4129,6 +4366,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />
+          {/* SCIENT-FORK:START — model setup, only once a message needs it. */}
+          {showModelSetupNote ? (
+            <ComposerModelSetupNote
+              entries={providerInstanceEntries}
+              environmentId={environmentId}
+              onChooseProvider={() => setIsProviderOnboardingOpen(true)}
+              overlay={{ ...modelSetupOverlay, setInstanceId: setModelSetupCard }}
+              selectedEntry={selectedProviderEntry}
+            />
+          ) : null}
+          {/* SCIENT-FORK:END */}
           {showComposerTopDrawer ? (
             <ComposerBanner.Attachment>
               <ComposerBanner.Root data-chat-composer-top-drawer="true" variant="info">
@@ -4236,7 +4484,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onClick={(event) => {
                       event.stopPropagation();
                       if (showResumeAction) onResume();
-                      else if (props.resumeCompactionTokens !== null && !props.keepFullHistory)
+                      else if (
+                        !draftRoutesToRoom &&
+                        props.resumeCompactionTokens !== null &&
+                        !props.keepFullHistory
+                      )
                         expandMobileComposer();
                       else submitComposer();
                     }}
@@ -4636,6 +4888,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       // SCIENT-FORK:START — the queue affordance appears beside stop on desktop
                       // too while a turn runs (DF-028).
                       showSendWhileRunning
+                      sendsToRoom={draftRoutesToRoom}
+                      agentSendDisabledReason={agentSendDisabledReason}
                       // SCIENT-FORK:END
                       isEditingQueuedMessage={isEditingQueuedMessage}
                       onSubmitMessage={handleSubmitMessageStable}

@@ -17,6 +17,7 @@ import {
   RunId,
   RuntimeRequestId,
   ServerConfig,
+  type ServerConfigStreamEvent, // SCIENT-FORK
   ThreadId,
   TurnItemId,
   WS_METHODS,
@@ -247,6 +248,8 @@ export interface FakeThread {
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
   readonly runtimeRequests?: OrchestrationV2ThreadProjection["runtimeRequests"];
+  // SCIENT-FORK: active room participants for shared-thread composer tests.
+  readonly room?: OrchestrationV2ThreadProjection["thread"]["room"];
 }
 
 /** A thread of `turns` user prompts, each answered in markdown with a list and inline code. */
@@ -398,6 +401,8 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       settledAt: shell.settledAt,
       lastVisitedAt: AT,
       deletedAt: null,
+      // SCIENT-FORK: preserve shared-thread room metadata in fake thread snapshots.
+      ...(thread.room === undefined ? {} : { room: thread.room }),
     },
     runs: [...thread.runs],
     attempts: [],
@@ -430,6 +435,8 @@ let threads: ReadonlyArray<FakeThread> = [];
 let dispatched: OrchestrationV2Command[] = [];
 // SCIENT-FORK: thread loads the app asked for, so tests can assert one was never requested.
 let requestedThreadIds: ThreadId[] = [];
+// SCIENT-FORK: live server config subscriptions, for pushing provider updates to them.
+const serverConfigSubscribers = new Set<Queue.Queue<ServerConfigStreamEvent>>();
 let acceptCommands = false;
 let projects: ReadonlyArray<OrchestrationProjectShell> = [project];
 let holdCommand: (command: OrchestrationV2Command) => boolean = () => false;
@@ -572,8 +579,16 @@ const client = new Proxy(handlers, {
 const session: EnvironmentConnectionLease["session"] = {
   client: client as unknown as WsRpcProtocolClient,
   initialConfig: Effect.sync(serverConfig),
+  // SCIENT-FORK:START — kept, so a test can push provider updates.
   subscribeServerConfig: () =>
-    subscribe([{ version: 1 as const, type: "snapshot" as const, config: serverConfig() }]),
+    subscribe<ServerConfigStreamEvent>(
+      [{ version: 1, type: "snapshot", config: serverConfig() }],
+      (queue) => {
+        serverConfigSubscribers.add(queue);
+        return () => serverConfigSubscribers.delete(queue);
+      },
+    ),
+  // SCIENT-FORK:END
   ready: Effect.void,
   probe: Effect.void,
   inboundFrames: Effect.succeed(0),
@@ -713,6 +728,25 @@ export function dispatchedCommands(): ReadonlyArray<OrchestrationV2Command> {
 /** Thread ids the app asked to load over the socket, oldest first, including unknown ones. */
 export function requestedThreadSubscriptions(): ReadonlyArray<ThreadId> {
   return requestedThreadIds;
+}
+// SCIENT-FORK:END
+
+// SCIENT-FORK:START — provider checks that finish while the app is open.
+/** Reports these providers, as the server does when a check or a sign-in changes one. */
+export async function updateProviders(providers: ReadonlyArray<unknown>): Promise<void> {
+  baseServerConfig = {
+    ...baseServerConfig,
+    providers: makeServerConfig(providers).providers,
+  };
+  for (const queue of serverConfigSubscribers) {
+    await Effect.runPromise(
+      Queue.offer(queue, {
+        version: 1,
+        type: "providerStatuses",
+        payload: { providers: baseServerConfig.providers },
+      }),
+    );
+  }
 }
 // SCIENT-FORK:END
 

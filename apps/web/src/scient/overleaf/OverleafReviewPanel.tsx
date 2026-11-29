@@ -38,7 +38,11 @@ import {
   runOverleafSync,
 } from "./overleafActions";
 import { askAgentOnLinkedCopy, openFileOnLinkedCopy } from "./askAgentOnLinkedCopy";
-import { appendToThreadDraft, sameThread, useReadShownThread } from "./overleafThreadTarget";
+import {
+  appendAgentRequestToThreadDraft,
+  sameThread,
+  useReadShownThread,
+} from "./overleafThreadTarget";
 import { OverleafNewFiles } from "./OverleafNewFiles";
 import { OverleafUndoDialog } from "./OverleafUndoDialog";
 import {
@@ -379,7 +383,7 @@ export function OverleafReviewPanel(props: {
       const handle = composer?.current;
       const inserted =
         !handle?.getSendContext().answeringPendingUserInput &&
-        handle?.insertTextAtEnd(message, { ensureLeadingBoundary: true });
+        handle?.insertTextAtEnd(message, { ensureLeadingBoundary: true, agentRequest: true });
       if (inserted) {
         composer?.current?.focusAtEnd();
         toastManager.add({
@@ -391,7 +395,7 @@ export function OverleafReviewPanel(props: {
       }
     }
     if (threadRef) {
-      appendToThreadDraft(threadRef, message);
+      appendAgentRequestToThreadDraft(threadRef, message);
       toastManager.add({
         type: "info",
         title: gt("The message for the agent is in the thread's draft"),

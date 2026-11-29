@@ -55,6 +55,8 @@ interface ComposerPrimaryActionsProps {
   /** A send is armed and waiting for its attachments to finish preparing or uploading. */
   isSendHeld?: boolean;
   sendDisabledReason: string | null;
+  /** Why a send to the agent can't go now; used while the modifier sends a room draft to it. */
+  agentSendDisabledReason?: string | null;
   isEnvironmentUnavailable: boolean;
   isPreparingWorktree: boolean;
   hasSendableContent: boolean;
@@ -65,6 +67,8 @@ interface ComposerPrimaryActionsProps {
    * SCIENT-FORK: Available on desktop as well as mobile.
    */
   showSendWhileRunning?: boolean;
+  // SCIENT-FORK: plain message in a shared thread publishes to room participants.
+  sendsToRoom?: boolean;
   isEditingQueuedMessage?: boolean;
   onSubmitMessage?: MouseEventHandler<HTMLButtonElement>;
   onResume?: () => void;
@@ -253,13 +257,15 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   voiceInputActive = false,
   isSendBusy,
   isSendHeld = false,
-  sendDisabledReason,
+  sendDisabledReason: roomOrAgentSendDisabledReason,
+  agentSendDisabledReason,
   isEnvironmentUnavailable,
   isPreparingWorktree,
   hasSendableContent,
   canResume = false,
   preserveComposerFocusOnPointerDown = false,
   showSendWhileRunning = false,
+  sendsToRoom = false,
   isEditingQueuedMessage = false,
   onSubmitMessage,
   onResume,
@@ -287,6 +293,13 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       alternateModifier: shortcutModifiers.metaKey || shortcutModifiers.ctrlKey,
     }) === "queue";
   const alternateAction = alternateComposerDispatchAction(followUpBehavior);
+  // A modifier click while the agent runs is the alternate send, which never goes to the room.
+  const showsRoomSend =
+    sendsToRoom && !(isRunning && (shortcutModifiers.metaKey || shortcutModifiers.ctrlKey));
+  const sendDisabledReason =
+    sendsToRoom && !showsRoomSend && agentSendDisabledReason !== undefined
+      ? agentSendDisabledReason
+      : roomOrAgentSendDisabledReason;
   const isSendDisabled = !canOperateThread || sendDisabledReason !== null;
   const stageBackdropVariant = useSidebarStageBackdropVariant(environmentIdentificationMode);
 
@@ -402,19 +415,21 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     compactBeforeSendTokens !== null && !showResume && !isEditingQueuedMessage
       ? formatContextWindowTokens(compactBeforeSendTokens)
       : null;
-  const compactsBeforeSend = compactTokens !== null && !keepFullHistory;
+  const compactsBeforeSend = compactTokens !== null && !keepFullHistory && !showsRoomSend;
 
   const submitLabel = showResume
     ? gt("Resume thread")
     : isEditingQueuedMessage
       ? gt("Update queued message")
-      : compactsBeforeSend
-        ? gt("Compact and send")
-        : isQueuing
-          ? gt("Queue message")
-          : isRunning
-            ? gt("Steer message")
-            : gt("Submit message");
+      : showsRoomSend
+        ? gt("Send to room")
+        : compactsBeforeSend
+          ? gt("Compact and send")
+          : isQueuing
+            ? gt("Queue message")
+            : isRunning
+              ? gt("Steer message")
+              : gt("Submit message");
   const submitStatus = isEnvironmentUnavailable
     ? gt("Environment disconnected")
     : isSendHeld
@@ -444,11 +459,13 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         : gt("Click to queue, {modifier}-click to steer", { modifier });
   const submitTooltip =
     submitStatus ??
-    (compactsBeforeSend
-      ? gt("Summarize {tokens} tokens of history, then send", { tokens: compactTokens })
-      : isRunning && !isEditingQueuedMessage && canSteer
-        ? dispatchTooltip
-        : submitLabel);
+    (showsRoomSend && !showResume && !isEditingQueuedMessage
+      ? submitLabel
+      : compactsBeforeSend
+        ? gt("Summarize {tokens} tokens of history, then send", { tokens: compactTokens })
+        : isRunning && !isEditingQueuedMessage && canSteer
+          ? dispatchTooltip
+          : submitLabel);
 
   const isBusyOrHeld = isSendBusy || isSendHeld;
   const sendButton = (

@@ -118,6 +118,7 @@ import type { DesktopPreviewOverlay } from "../previewStateStore";
 import type { RightPanelSurface } from "../rightPanelStore";
 import {
   NO_PROVIDER_MODEL_SELECTION,
+  resolveAutomaticProviderInstanceEntry, // SCIENT-FORK
   resolveSelectableProviderInstanceEntry,
   type ProviderInstanceEntry,
 } from "../providerInstances";
@@ -573,6 +574,11 @@ export function resolveComposerProviderSelection(input: {
         ),
       )
       .find((entry) => entry !== undefined) ??
+    // SCIENT-FORK:START — with nothing chosen and no started thread, a provider that can answer wins.
+    (requestedInstanceId === undefined && input.lockedProvider === null
+      ? resolveAutomaticProviderInstanceEntry(compatibleEntries)
+      : undefined) ??
+    // SCIENT-FORK:END
     resolveSelectableProviderInstanceEntry(
       compatibleEntries.filter((entry) => entry.driverKind === requestedDriverKind),
       undefined,
@@ -1454,6 +1460,8 @@ export interface ComposerSendContents {
   readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
   /** The response the message replies to. `prompt` already leads with its reference. */
   readonly replyTo: ResponseContextRecord | null;
+  /** Asked of the agent (Ask the agent, an annotation), so a retry never goes to the room. */
+  readonly agentOnly?: boolean;
 }
 
 /**
@@ -1483,6 +1491,7 @@ export function snapshotComposerSend(contents: ComposerSendContents) {
     threadContexts: [...contents.threadContexts],
     environmentContexts: [...contents.environmentContexts],
     replyTo: contents.replyTo,
+    agentOnly: contents.agentOnly === true,
     messageText,
     /** What a failed send puts back in the composer: the reply returns above it, not in the text. */
     draftText: contents.replyTo
