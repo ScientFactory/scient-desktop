@@ -596,25 +596,26 @@ describe("OpenCode 2 through the orchestrator", () => {
             reply("session.active", { data: { [sessionID]: { type: "running" } } }),
           ];
         }
-        if (entry.label === "message.list.synthetic.response") {
-          // Recorded typed-history reads stay intact; the slash variant's extra post-turn-one
-          // read follows them, before the fork.
+        if (entry.label === "message.list") {
+          // The slash variant reads the whole history in native order, then from its cursor.
+          const prompt = (id: string, created: number) => ({
+            id,
+            type: "user",
+            time: { created },
+            text: "Reply exactly.",
+          });
+          const command = prompt("msg_0eb7b1f9f001g95Bduh3bi8syS", 2);
           return [
-            entry,
-            out("message.list", { sessionID, cursor: "after-turn-one", limit: "1" }),
+            out("message.list", { sessionID, order: "asc", limit: "100" }),
             reply("message.list", {
-              data: [
-                {
-                  id: "msg_0eb7b1f9f001g95Bduh3bi8syS",
-                  type: "user",
-                  time: { created: 2 },
-                  text: "Reply exactly TWO.",
-                },
-              ],
+              data: [prompt("msg_0eb7b1597001e14VBV3nmQYdFS", 1), command],
               cursor: {},
             }),
+            out("message.list", { sessionID, cursor: "after-turn-one", limit: "1" }),
+            reply("message.list", { data: [command], cursor: {} }),
           ];
         }
+        if (entry.label?.startsWith("message.list.")) return [];
         return entry.label === "session.prompt.response.2" ? [] : [entry];
       });
       const transcript = yield* OpenCode2OrchestratorReplayHarness.decodeTranscript(

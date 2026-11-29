@@ -647,17 +647,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
 
   it.effect.each(
     (
-      [
-        "appended",
-        "last",
-        "absent",
-        "duplicate",
-        "weak",
-        "foreign-thread",
-        "command-absent",
-        "command-duplicate",
-        "command-cut",
-      ] as const
+      ["appended", "last", "absent", "duplicate", "weak", "foreign-thread", "command-cut"] as const
     ).map((boundary) => ({
       caseTitle: `cuts frozen native forks at an inclusive confirmed boundary: ${boundary}`,
       boundary,
@@ -672,8 +662,8 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         type: "user",
       };
       const appended = { ...selectedMessage, id: "msg_appended", time: { created: 2 } };
-      const commandPath = boundary.startsWith("command-");
-      const base = boundary.replace("command-", "");
+      const commandPath = boundary === "command-cut";
+      const command = { ...appended, id: "msg_command", time: { created: 3 } };
       const shouldFork =
         boundary === "appended" || boundary === "last" || boundary === "command-cut";
       const shouldRead = boundary !== "weak" && boundary !== "foreign-thread";
@@ -681,16 +671,16 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         out("session.prompt", { sessionID: SESSION, id: PROMPT_ID, text: "<any>" }),
         promptAccepted,
         event("session.execution.succeeded", { sessionID: SESSION }),
-        ...(shouldRead
+        ...(shouldRead && !commandPath
           ? [
               out("message.list", { sessionID: SESSION, limit: "100", type: "user" }),
               reply("message.list", {
                 data:
-                  base === "absent"
+                  boundary === "absent"
                     ? [appended]
-                    : base === "duplicate"
+                    : boundary === "duplicate"
                       ? [selectedMessage, selectedMessage]
-                      : base === "appended"
+                      : boundary === "appended"
                         ? [appended, selectedMessage]
                         : [selectedMessage],
                 cursor: {},
@@ -699,20 +689,19 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
               reply("message.list", { data: [], cursor: {} }),
             ]
           : []),
-        ...(boundary === "command-cut"
+        ...(commandPath
           ? [
+              out("message.list", { sessionID: SESSION, order: "asc", limit: "100" }),
+              reply("message.list", { data: [selectedMessage, appended, command], cursor: {} }),
               out("message.list", { sessionID: SESSION, cursor: "cursor_next", limit: "1" }),
-              reply("message.list", {
-                data: [{ ...appended, id: "msg_command", time: { created: 3 } }],
-                cursor: {},
-              }),
+              reply("message.list", { data: [command], cursor: {} }),
             ]
           : []),
         ...(shouldFork
           ? [
               out("session.fork", {
                 sessionID: SESSION,
-                ...(boundary === "appended" ? { before: "msg_appended" } : {}),
+                ...(boundary === "last" ? {} : { before: "msg_appended" }),
               }),
               replyData("session.fork", sessionInfo({ id: FORK })),
               out("session.update", { sessionID: FORK, permissions: "<any>" }),

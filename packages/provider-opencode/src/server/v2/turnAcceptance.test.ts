@@ -31,43 +31,43 @@ const selectedTurn = (nativeId = promptId): OrchestrationV2ProviderTurn => ({
   completedAt: null,
 });
 
+interface NativeMessage {
+  readonly id: string;
+  readonly type: string;
+  readonly created: number;
+}
+
+/** Oldest first; a cursor is the position its page starts at, and pages hold two messages. */
+const nativeClient = (history: ReadonlyArray<NativeMessage>) =>
+  ({
+    message: {
+      list: (input: {
+        readonly type?: string;
+        readonly cursor?: string;
+        readonly order?: string;
+        readonly limit: number;
+      }) => {
+        const listed = history.filter((message) => !input.type || message.type === input.type);
+        // A typed read has no order and starts with the newest message.
+        const ordered = input.type ? listed.toReversed() : listed;
+        const from = Number(input.cursor ?? 0);
+        const to = from + Math.min(input.limit, 2);
+        return Effect.succeed({
+          data: ordered.slice(from, to).map(({ created, ...message }) => ({
+            ...message,
+            time: { created: DateTime.makeUnsafe(created) },
+          })),
+          cursor: to < ordered.length ? { next: String(to) } : {},
+        });
+      },
+    },
+  }) as unknown as OpenCodeClient;
+
 const acceptance = (
   turn: OrchestrationV2ProviderTurn,
-  prompts: ReadonlyArray<string | { readonly id: string; readonly created: number }>,
-  command?: {
-    readonly cursor: string;
-    readonly first?: { readonly id: string; readonly created: number };
-  },
+  history: ReadonlyArray<NativeMessage>,
+  command?: { readonly cursor: string },
 ) => {
-  const nativeClient = {
-    message: {
-      // Newest first, created 10 ms apart; every prompt here is a user message.
-      list: (input: { readonly type?: string }) =>
-        Effect.succeed({
-          data:
-            input.type === "user"
-              ? prompts.map((prompt, index) => ({
-                  id: typeof prompt === "string" ? prompt : prompt.id,
-                  type: "user",
-                  time: {
-                    created: DateTime.makeUnsafe(
-                      typeof prompt === "string" ? 10 * (prompts.length - index) : prompt.created,
-                    ),
-                  },
-                }))
-              : // A slash command's cut is read without a type filter, from its cursor.
-                input.type === undefined && command?.first !== undefined
-                ? [
-                    {
-                      id: command.first.id,
-                      time: { created: DateTime.makeUnsafe(command.first.created) },
-                    },
-                  ]
-                : [],
-          cursor: {},
-        }),
-    },
-  } as unknown as OpenCodeClient;
   const state = {
     sessionId: "session:opencode-acceptance",
     providerThread: { id: providerThreadId },
@@ -82,36 +82,35 @@ const acceptance = (
       emitProviderTurn: () => Effect.void,
       ref: (nativeId) => ({ driver, nativeId, strength: "strong" }),
       promptOf: () => promptId,
-      getClient: () => nativeClient,
+      getClient: () => nativeClient(history),
     });
-    return yield* helper.forkBoundaryAfter(
-      state.sessionId,
-      providerThreadId,
-      turn,
-      command === undefined ? undefined : { cursor: command.cursor },
-    );
+    return yield* helper.forkBoundaryAfter(state.sessionId, providerThreadId, turn, command);
   });
 };
+
+const message = (id: string, created: number, type = "user"): NativeMessage => ({
+  id,
+  type,
+  created,
+});
+const selected = message(promptId, 100);
+const reply = message("message:reply", 101, "assistant");
 
 it.effect("resolves the next prompt after a completed, strong native fork boundary", () =>
   Effect.gen(function* () {
     assert.strictEqual(
-      yield* acceptance(selectedTurn(), ["message:later", promptId]),
+      yield* acceptance(selectedTurn(), [selected, reply, message("message:later", 110)]),
       "message:later",
     );
   }),
 );
 
-it.effect("refuses a boundary missing from native history", () =>
+it.effect.each([
+  { label: "missing from", history: [message("message:later", 110)] },
+  { label: "duplicated in", history: [selected, selected] },
+])("refuses a boundary $label native history", ({ history }) =>
   Effect.gen(function* () {
-    const error = yield* acceptance(selectedTurn(), ["message:later"]).pipe(Effect.flip);
-    assert.instanceOf(error, ProviderAdapter.ProviderAdapterProtocolError);
-  }),
-);
-
-it.effect("refuses an ambiguous duplicate boundary in native history", () =>
-  Effect.gen(function* () {
-    const error = yield* acceptance(selectedTurn(), [promptId, promptId]).pipe(Effect.flip);
+    const error = yield* acceptance(selectedTurn(), history).pipe(Effect.flip);
     assert.instanceOf(error, ProviderAdapter.ProviderAdapterProtocolError);
   }),
 );
@@ -122,92 +121,49 @@ it.effect("refuses a weak native reference even if its id is in history", () =>
       ...selectedTurn(),
       nativeTurnRef: { driver, nativeId: promptId, strength: "weak" as const },
     };
-    const error = yield* acceptance(turn, [promptId]).pipe(Effect.flip);
+    const error = yield* acceptance(turn, [selected]).pipe(Effect.flip);
     assert.instanceOf(error, ProviderAdapter.ProviderAdapterProtocolError);
   }),
 );
 
-const commandAt = (id: string, created: number, cursor = "cursor:next") => ({
-  cursor,
-  first: { id, created },
-});
-
-// The selected prompt is created at 10 and each later native prompt 10 ms after the previous.
+// The selected turn is always followed by its reply; the cursor is the command's first position.
 it.effect.each([
   {
-    label: "its first message when that precedes the next native prompt",
-    prompts: ["message:later", promptId],
-    command: commandAt("message:command", 15),
+    label: "the command's own prompt",
+    after: [message("message:command", 110)],
+    cursor: "2",
     cut: "message:command",
   },
   {
-    label: "a wake or external prompt sent before the command",
-    prompts: ["message:wake", promptId],
-    command: commandAt("message:command", 30),
+    label: "a command that starts with another message, even at the selected time",
+    after: [message("message:command", 100, "assistant")],
+    cursor: "2",
+    cut: "message:command",
+  },
+  {
+    label: "the first of two earlier prompts, whatever their clock says",
+    after: [
+      message("message:wake", 90, "synthetic"),
+      message("message:external", 80),
+      message("message:command", 110, "assistant"),
+    ],
+    cursor: "4",
     cut: "message:wake",
   },
-  {
-    label: "its own prompt by native position, not its listed time",
-    prompts: ["message:command", promptId],
-    command: commandAt("message:command", 0),
-    cut: "message:command",
-  },
-  {
-    label: "its first message when no native prompt follows the selected one",
-    prompts: [promptId],
-    command: commandAt("message:command", 20),
-    cut: "message:command",
-  },
-])("cuts a slash command at $label", ({ prompts, command, cut }) =>
+])("cuts before a slash command at $label", ({ after, cursor, cut }) =>
   Effect.gen(function* () {
-    assert.strictEqual(yield* acceptance(selectedTurn(), prompts, command), cut);
+    const history = [selected, reply, ...after];
+    assert.strictEqual(yield* acceptance(selectedTurn(), history, { cursor }), cut);
   }),
 );
 
 it.effect.each([
-  {
-    label: "the selected prompt is absent",
-    prompts: ["message:later"],
-    command: commandAt("message:command", 20),
-  },
-  {
-    label: "the selected prompt is ambiguous",
-    prompts: [promptId, promptId],
-    command: commandAt("message:command", 20),
-  },
-  {
-    label: "no message follows a stale cursor",
-    prompts: ["message:later", promptId],
-    command: { cursor: "cursor:stale" },
-  },
-  {
-    label: "an empty cursor reads a prompt at or before the selected one",
-    prompts: [promptId],
-    command: commandAt(promptId, 10, ""),
-  },
-  {
-    label: "its first message is not after the selected prompt",
-    prompts: [promptId],
-    command: commandAt("message:command", 10),
-  },
-  {
-    label: "its first message ties the next native prompt",
-    prompts: ["message:wake", promptId],
-    command: commandAt("message:command", 20),
-  },
-  {
-    label: "the selected and next prompts cannot be ordered by time",
-    prompts: [{ id: "message:wake", created: 10 }, promptId],
-    command: commandAt("message:command", 30),
-  },
-  {
-    label: "two native prompts tie for the earliest cut",
-    prompts: [{ id: "message:other", created: 20 }, "message:wake", promptId],
-    command: commandAt("message:command", 30),
-  },
-])("refuses a slash-command cut when $label", ({ prompts, command }) =>
+  { label: "the selected prompt is missing", history: [reply, reply], cursor: "1" },
+  { label: "nothing follows a stale cursor", history: [selected, reply], cursor: "9" },
+  { label: "its cursor is not after the selected prompt", history: [selected, reply], cursor: "" },
+])("refuses a slash-command cut when $label", ({ history, cursor }) =>
   Effect.gen(function* () {
-    const error = yield* acceptance(selectedTurn(), prompts, command).pipe(Effect.flip);
+    const error = yield* acceptance(selectedTurn(), history, { cursor }).pipe(Effect.flip);
     assert.instanceOf(error, ProviderAdapter.ProviderAdapterProtocolError);
   }),
 );
