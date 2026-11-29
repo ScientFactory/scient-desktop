@@ -21,8 +21,11 @@ import { EditableFileEditor, useFileLineReveal } from "~/components/files/FilePr
 import { revealFileEditorSelection } from "~/components/files/fileEditorSourceReveal";
 import { sourceOffset, sourcePosition } from "../math/input/sourceAdapter";
 import { latexTextSelectionRects } from "./latexTextSelectionRects";
-import { pagedLayoutIncludesRendered, pagedLayoutSettled } from "./latexPagedGeometry";
-import { waitForLatexVisualTestReadiness } from "./latexVisualTestReadiness";
+import { pagedLayoutSettled } from "./latexPagedGeometry";
+import {
+  blocksNotLaidOutAsRendered,
+  waitForLatexVisualTestReadiness,
+} from "./latexVisualTestReadiness";
 import type { MathfieldElement } from "mathlive";
 import template26 from "./fixtures/hebrew-math-and-tables.tex?raw";
 import template28 from "./fixtures/mock-medical-article.tex?raw";
@@ -32,25 +35,6 @@ import "./scient-latex.css";
 async function _cleanupFixture0(_fixture: _Fixture) {
   await _fixture.root0?.unmount();
   _fixture.host?.remove();
-}
-// Blocks the browser may skip rendering (content-visibility: auto), split columns included.
-const LAZY_BLOCKS =
-  ':scope > *, .scient-latex-content-layout[data-layout="sourceColumns"] > .scient-latex-content-layout-body > div > *';
-/**
- * The skippable blocks on screen that pagination has not laid out as rendered. A scroll
- * reveals blocks the browser skipped; it reports them in a later rendering step, and each
- * report starts a pagination pass that can move the content in view.
- */
-function blocksNotLaidOutAsRendered(editor: ProseEditor) {
-  const view = editor.view;
-  const screen = view.dom.closest(".scient-latex-visual-scroll")!.getBoundingClientRect();
-  return [...view.dom.querySelectorAll<HTMLElement>(LAZY_BLOCKS)].filter((block) => {
-    if (block.classList.contains("ProseMirror-widget")) return false;
-    if (getComputedStyle(block).contentVisibility !== "auto") return false;
-    const box = block.getBoundingClientRect();
-    if (box.bottom <= screen.top || box.top >= screen.bottom) return false;
-    return !pagedLayoutIncludesRendered(view, block);
-  });
 }
 async function readyToHit(editor: ProseEditor, measure: () => DOMRect) {
   // Eventual readiness: pagination of a revealed long table takes seconds on a slow runner.
