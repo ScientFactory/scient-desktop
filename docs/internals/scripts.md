@@ -72,12 +72,20 @@ authenticated.
   options, so workspace type checking runs separately.
 - `vp run typecheck`: Strict TypeScript checks for all packages.
 - `vp run test`: Runs workspace tests.
-- `vp run test:affected [ref] [--dry-run] [--cached] [--server-workers <n>] [--all]`: Runs only
-  the workspace packages and `.github/scripts` Node tests affected by the branch's changes
-  (including uncommitted and untracked files), reusing `.github/scripts/ci-changes.cjs` (including
-  undeclared cross-package and doc-reader seams) and failing closed to all testable packages on
-  unknown paths, manifests, or shared test setup. Prints which CI native/platform gates apply to the
-  diff; `--cached` delegates affected Vitest package directories to `scripts/test-cached.ts`.
+- During iteration, use `vp test run <files>` for focused tests and `vp run check:changed <ref>`
+  for file-level checks, affected typechecks and tests beside changed files.
+- Before a package sweep, use `vp run test:affected [ref] --dry-run` to see the selected packages,
+  web/server test file counts, Node tests, CI gates and commands. The comparison includes uncommitted
+  and untracked files. The CI ownership map includes cross-package consumers and selects all
+  testable packages for unknown paths, manifests or shared test setup.
+- `vp run test:affected [ref]` runs selected `.github/scripts` Node tests and defaults to cached
+  Vitest batches (`--cached`). Desktop includes its external KDE tests. Mobile uses its package
+  command to preserve the mobile test configuration for nested modules. Use `--group-size <n>`
+  for files per cache entry (default 4), `--server-workers <n>` for cache concurrency or uncached
+  server workers, or `--no-cached` (alias `--uncached`) to use package commands throughout.
+- A cold cache runs every selected file. If web or server is selected, the command holds back
+  those suites, runs the remaining tests and exits nonzero. Use `--include-heavy` to run both
+  heavy suites when affected, or `--all` to run every testable package and all Node tests.
 - From `apps/server`, `vp run test:performance` runs the explicit, serial benchmark
   lane: portable/native imports with 100,000 warnings (each strictly under 1,000 ms),
   large conversation imports and near-limit SCIC validation, and 28/100/500-entry
