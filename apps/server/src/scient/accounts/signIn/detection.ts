@@ -415,10 +415,11 @@ export const signInDetectionScript = String.raw`(() => {
     const box = element.getBoundingClientRect();
     return box.width >= 20 && box.height >= 20;
   };
-  const invisibleCaptcha = (element) => element.closest(".grecaptcha-badge") !== null ||
-    (element.tagName === "IFRAME" && /^https:\/\/(www\.)?(google\.com|recaptcha\.net)\/recaptcha\/(api2|enterprise)\/anchor\?(.*&)?size=invisible(&|$)/i.test(element.getAttribute("src") ?? ""));
+  const invisibleCaptcha = (element) => element.tagName === "IFRAME"
+    ? /^https:\/\/(www\.)?(google\.com|recaptcha\.net)\/recaptcha\/(api2|enterprise)\/anchor\?(.*&)?size=invisible(&|$)/i.test(element.getAttribute("src") ?? "")
+    : element.closest(".grecaptcha-badge") !== null;
   const captchaBoxes = Array.from(document.querySelectorAll('[class*=captcha i], [id*=captcha i]')).filter(box => !invisibleCaptcha(box) &&
-    !box.matches("button[data-sitekey], input[data-sitekey], [role=button][data-sitekey]") &&
+    !(box.hasAttribute("data-sitekey") && box.form && box.type === "submit") &&
     !(/^(this (site|page|form) is )?protected by (re|h)?captcha( and (the google|its) privacy policy and terms of service apply)?\.?$/i.test((box.innerText ?? "").trim().replace(/\s+/g, " ")) &&
       !Array.from(box.querySelectorAll("input, select, textarea")).some(visible) &&
       !Array.from(box.querySelectorAll("iframe, img, canvas, svg, button")).some(sized)));

@@ -169,6 +169,19 @@ it("asks no one to solve an invisible reCAPTCHA, only one the page shows", async
       `<div class="g-recaptcha" data-badge="inline" data-size="invisible">${image}<input type="text" name="answer"></div>`;
     await page.goto("https://idp.example.ac.il/login");
     expect(await page.evaluate(signInStopScript)).toEqual({ limited: false, captcha: true });
+    // Only the form's own submit carries the invisible check; another sitekey button is a check.
+    answer.body = form.replace(
+      submit,
+      '<button type="submit">Sign in</button><button type="button" class="captcha-check" data-sitekey="key">I am not a robot</button>',
+    );
+    await page.goto("https://idp.example.ac.il/login");
+    expect(decodeDetection(await page.evaluate(signInDetectionScript)).challenge).toBe("captcha");
+    // The challenge an invisible check opens counts even when the page puts it in the badge.
+    answer.body =
+      form +
+      '<div class="grecaptcha-badge"><iframe title="recaptcha challenge expires in two minutes" width="400" height="580" src="https://www.google.com/recaptcha/api2/bframe?hl=en&k=key"></iframe></div>';
+    await page.goto("https://idp.example.ac.il/login");
+    expect(await page.evaluate(signInStopScript)).toEqual({ limited: false, captcha: true });
   } finally {
     await browser.close();
   }
