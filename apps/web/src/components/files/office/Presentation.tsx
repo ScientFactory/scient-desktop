@@ -1,7 +1,7 @@
 /* oxlint-disable react/no-unstable-nested-components -- These callbacks return overlays, and are invoked as render functions. */
 import { msg, T, useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
-import { FileSurfaceLoading } from "../fileSurfaceChrome";
+import { FileSurfaceLoading, selectRenderedContentOnSelectAll } from "../fileSurfaceChrome";
 import type { PaintPage } from "./OfficePages";
 // SCIENT-FORK:START
 import { ScientOfficeReader, type OfficeReaderDocument } from "~/scient/office/ScientOfficeReader";
@@ -153,54 +153,60 @@ export default function Presentation(props: {
   if (!opened) return <FileSurfaceLoading />;
   return (
     // SCIENT-FORK:START — Scient's reader draws the slides with its controls, sidebar and find.
-    <ScientOfficeReader
-      document={{
-        kind: "presentation",
-        pages: opened.slides,
-        paint: opened.paint,
-        ...opened.reader,
-      }}
-      scrollRef={scroll}
-      onError={onError}
-      // SCIENT-FORK:END
-      overlay={(index) => (
-        <>
-          {/* SCIENT-FORK: the slide's text, for selection, find and quotes. */}
-          <SlideTextLayer index={index} text={opened.text} />
-          {opened.slides[index]?.hidden ? (
-            <div className="pointer-events-none absolute inset-0 bg-white/50" />
-          ) : null}
-          {failed[index] ? (
-            <p
-              role="status"
-              className="absolute inset-0 flex items-center justify-center bg-background/80 p-4 text-xs text-foreground"
-            >
-              <T>This slide could not be drawn.</T>
-            </p>
-          ) : null}
-        </>
-      )}
-      footer={(index) => {
-        const slide = opened.slides[index];
-        return slide?.notes || slide?.hidden ? (
-          <div className="space-y-1 text-xs text-muted-foreground">
-            {slide.hidden ? (
-              <p>
-                <T>Hidden slide</T>
-              </p>
+    <div
+      tabIndex={-1}
+      className="flex min-h-0 flex-1 flex-col outline-none"
+      onKeyDown={selectRenderedContentOnSelectAll}
+    >
+      <ScientOfficeReader
+        document={{
+          kind: "presentation",
+          pages: opened.slides,
+          paint: opened.paint,
+          ...opened.reader,
+        }}
+        scrollRef={scroll}
+        onError={onError}
+        // SCIENT-FORK:END
+        overlay={(index) => (
+          <>
+            {/* SCIENT-FORK: the slide's text, for selection, find and quotes. */}
+            <SlideTextLayer index={index} text={opened.text} />
+            {opened.slides[index]?.hidden ? (
+              <div className="pointer-events-none absolute inset-0 bg-white/50" />
             ) : null}
-            {slide.notes ? (
+            {failed[index] ? (
               <p
-                role="note"
-                aria-label={gt("Speaker notes")}
-                className="select-text whitespace-pre-wrap break-words"
+                role="status"
+                className="absolute inset-0 flex items-center justify-center bg-background/80 p-4 text-xs text-foreground"
               >
-                {slide.notes}
+                <T>This slide could not be drawn.</T>
               </p>
             ) : null}
-          </div>
-        ) : null;
-      }}
-    />
+          </>
+        )}
+        footer={(index) => {
+          const slide = opened.slides[index];
+          return slide?.notes || slide?.hidden ? (
+            <div className="space-y-1 text-xs text-muted-foreground">
+              {slide.hidden ? (
+                <p>
+                  <T>Hidden slide</T>
+                </p>
+              ) : null}
+              {slide.notes ? (
+                <p
+                  role="note"
+                  aria-label={gt("Speaker notes")}
+                  className="select-text whitespace-pre-wrap break-words"
+                >
+                  {slide.notes}
+                </p>
+              ) : null}
+            </div>
+          ) : null;
+        }}
+      />
+    </div>
   );
 }

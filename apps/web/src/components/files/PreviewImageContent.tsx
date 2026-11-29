@@ -2,6 +2,7 @@ import { useGT, useMessages } from "gt-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { MaximizeIcon, MinusIcon, PlusIcon, ScanIcon } from "lucide-react";
 import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { observeResize } from "~/lib/observeResize";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { mediaFailureCopy } from "~/scient/fileSurfaces/fileFailureCopy";
@@ -20,6 +21,7 @@ export default function PreviewImageContent(props: {
   const gt = useGT();
   // SCIENT-FORK: failure copy in the active language.
   const messages = useMessages();
+  const sizeFormat = new Intl.NumberFormat(useFormattingLocale());
   const [failed, setFailed] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [natural, setNatural] = useState({ width: 0, height: 0 });
@@ -75,7 +77,7 @@ export default function PreviewImageContent(props: {
           {tiff?.info ? (
             <TiffPreviewSummary info={tiff.info} preview={tiff} />
           ) : /* SCIENT-FORK:END */ natural.width ? (
-            `${natural.width.toLocaleString()} × ${natural.height.toLocaleString()}`
+            `${sizeFormat.format(natural.width)} × ${sizeFormat.format(natural.height)}`
           ) : (
             gt("Loading image…")
           )}

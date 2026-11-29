@@ -2380,6 +2380,7 @@ it.effect("ends a nested native subagent and its thread when the root run is int
       Layer.provide(PreviewAgentActivity.layer),
       Layer.provide(
         Layer.mergeAll(
+          threadCommandExecutorLayer,
           Layer.mock(CheckpointService.CheckpointServiceV2)({ captureBaseline: () => Effect.void }),
           layerTurnItemPositionsTest,
           mockEventSink({
@@ -4683,6 +4684,7 @@ it.effect("settles native subagents when a workspace handoff completes the root 
     const layerTest = RunExecutionService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
+          threadCommandExecutorLayer,
           McpAppModelContext.layerEmpty,
           PreviewAgentActivity.layer,
           Layer.mock(CheckpointService.CheckpointServiceV2)({

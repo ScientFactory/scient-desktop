@@ -106,6 +106,8 @@ export const makeOpenCodeTurnAcceptance = <
     sessionId: string,
     providerThreadId: OrchestrationV2ProviderThread["id"],
     selected: OrchestrationV2ProviderTurn,
+    // The next retained turn, when it is a slash command with no prompt id to cut at.
+    command?: { readonly cursor: string },
   ) {
     const messageId = promptOf(selected);
     if (
@@ -120,9 +122,9 @@ export const makeOpenCodeTurnAcceptance = <
         detail: "This OpenCode fork has no confirmed completed native prompt boundary.",
       });
     }
+    const client = getClient();
     // Only prompts can be cuts. Listing them by type also skips compaction
     // messages that the bundled SDK cannot decode (OpenCode 2.2.5 omits `recent`).
-    const client = getClient();
     const history = yield* Stream.fromIterable(["user", "synthetic"] as const).pipe(
       Stream.flatMap((type) =>
         paginate({ sessionID: Session.ID.make(sessionId), limit: 100, type }, client.message.list),
@@ -139,7 +141,14 @@ export const makeOpenCodeTurnAcceptance = <
         detail: "The confirmed OpenCode fork boundary is absent or ambiguous in native history.",
       });
     }
-    return index === 0 ? null : prompts[index - 1]!;
+    if (command === undefined) return index === 0 ? null : prompts[index - 1]!;
+    // A slash command's cut is the first message after its cursor.
+    const page = yield* client.message.list({
+      sessionID: Session.ID.make(sessionId),
+      ...(command.cursor ? { cursor: command.cursor } : { order: "asc" }),
+      limit: 1,
+    });
+    return page.data[0]?.id ?? null;
   });
 
   return { markTurnAccepted, confirmPromptBoundary, forkBoundaryAfter };

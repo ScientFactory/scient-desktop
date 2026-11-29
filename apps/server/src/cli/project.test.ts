@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off - CLI integration uses temporary Node paths.
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -137,8 +138,10 @@ it.live("uses the literal folder when a relative project path starts with a spac
     const cwd = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
     const baseDir = NodePath.join(cwd, "state");
     const intended = NodePath.join(cwd, " notes");
+    const tracked = NodePath.join(cwd, " subdir");
     yield* fs.makeDirectory(intended);
     yield* fs.makeDirectory(NodePath.join(cwd, "notes"));
+    yield* fs.makeDirectory(tracked);
 
     const runProject = Effect.fn("test.runProject")(function* (args: ReadonlyArray<string>) {
       const entrypoint = NodePath.join(import.meta.dirname, "../bin.ts");
@@ -150,16 +153,41 @@ it.live("uses the literal folder when a relative project path starts with a spac
       assert.equal(Number(yield* spawner.exitCode(command)), 0, args.join(" "));
     });
 
-    yield* runProject(["add", " notes", "--title", "Literal"]);
+    yield* runProject(["add", " notes", "--title", "Literal", "--track", " subdir"]);
     yield* runProject(["rename", " notes", "Renamed"]);
     assert.deepEqual(
-      (yield* readStoredProjects(baseDir)).projects.map(({ title, workspaceRoot }) => ({
-        title,
-        workspaceRoot,
-      })),
-      [{ title: "Renamed", workspaceRoot: intended }],
+      (yield* readStoredProjects(baseDir)).projects.map(
+        ({ title, workspaceRoot, trackedFolders }) => ({
+          title,
+          workspaceRoot,
+          trackedFolders,
+        }),
+      ),
+      [
+        {
+          title: "Renamed",
+          workspaceRoot: intended,
+          trackedFolders: [{ path: tracked, name: "subdir" }],
+        },
+      ],
     );
   }).pipe(Effect.provide(CliRuntimeLayer)),
+);
+
+it.effect.each(["", "   "])(
+  "refuses a blank project path (%j) instead of adding this folder",
+  (path) =>
+    Effect.gen(function* () {
+      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v2-project-blank-"));
+      const error = yield* runCli(["project", "add", path, "--base-dir", baseDir]).pipe(
+        Effect.match({
+          onFailure: (failure) => failure,
+          onSuccess: () => assert.fail("Expected a blank project path to fail."),
+        }),
+      );
+      assert.equal(error.message, "Project path cannot be empty.");
+      assert.deepEqual((yield* readStoredProjects(baseDir)).projects, []);
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 it.effect(
@@ -183,8 +211,57 @@ it.effect(
       yield* runCli(["project", "remove", added?.id ?? "", "--base-dir", baseDir]);
       assert.deepEqual((yield* readStoredProjects(baseDir)).projects, []);
 
-      // Repositories inside the folder are found; `--track` adds one from outside it.
       const shared = yield* fs.makeTempDirectoryScoped({ prefix: "t3-v2-project-shared-" });
+      const liveBaseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-v2-project-live-" });
+      yield* persistServerRuntimeState({
+        path: NodePath.join(liveBaseDir, "userdata", "server-runtime.json"),
+        state: yield* makePersistedServerRuntimeState({
+          config: { host: "127.0.0.1", devUrl: undefined },
+          port: 3_773,
+        }),
+      });
+      let liveRequests = 0;
+      const liveFetch: typeof globalThis.fetch = async () => {
+        liveRequests++;
+        return Response.json({ projects: [], updatedAt: "2026-01-01T00:00:00.000Z" });
+      };
+      const localError = yield* runCli([
+        "project",
+        "add",
+        workspaceRoot,
+        "--track",
+        shared,
+        "--track",
+        "   ",
+        "--base-dir",
+        baseDir,
+      ]).pipe(
+        Effect.match({
+          onFailure: (error) => error,
+          onSuccess: () => assert.fail("Expected a whitespace-only --track to fail."),
+        }),
+      );
+      assert.equal(localError.message, "--track folder path cannot be empty.");
+      const liveError = yield* runCli([
+        "project",
+        "add",
+        workspaceRoot,
+        "--track",
+        "",
+        "--base-dir",
+        liveBaseDir,
+      ]).pipe(
+        Effect.provideService(FetchHttpClient.Fetch, liveFetch),
+        Effect.match({
+          onFailure: (error) => error,
+          onSuccess: () => assert.fail("Expected blank --track to fail before live-server RPC."),
+        }),
+      );
+      assert.equal(liveError.message, "--track folder path cannot be empty.");
+      assert.deepEqual((yield* readStoredProjects(baseDir)).projects, []);
+      assert.equal(liveRequests, 0);
+
+      // Repositories inside the folder are found; `--track` adds one from outside it.
       const homeShared = yield* fs.makeTempDirectoryScoped({ prefix: "t3-v2-project-home-" });
       yield* fs.makeDirectory(NodePath.join(workspaceRoot, "api", ".git"), { recursive: true });
       yield* fs.makeDirectory(NodePath.join(workspaceRoot, "notes"));

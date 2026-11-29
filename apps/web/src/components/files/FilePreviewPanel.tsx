@@ -52,6 +52,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { CopyIcon, CheckIcon, Code2Icon, EyeIcon, Table2Icon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m, type MessageResolver } from "~/i18n/messages";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { Spinner } from "~/components/ui/spinner";
 import { LatexDocumentPreparation } from "~/scient/latex/latexOpeningPresentation";
@@ -465,6 +466,16 @@ const htmlPreviewFrame = (
     now + HTML_PREVIEW_MAX_GRANT_HOLD_MS,
   ),
 });
+
+function withRefreshRevision(
+  workspaceMutationId: string | null,
+  refreshRevision: number,
+): string | null {
+  if (refreshRevision === 0) return workspaceMutationId;
+  return workspaceMutationId === null
+    ? `refresh:${refreshRevision}`
+    : `${workspaceMutationId}:refresh:${refreshRevision}`;
+}
 
 /** Opaque-origin HTML cannot reach app storage; adjacent assets may be outside the workspace. */
 export function WorkspaceBrowserPreview(props: {
@@ -1804,6 +1815,7 @@ function FilePreviewPanelContent({
     attachment === undefined ? resolveFilePreviewPath(requestedPath, cwd) : requestedPath;
   const draft = typeof composerDraftTarget === "string";
   const gt = useGT();
+  const sizeFormat = new Intl.NumberFormat(useFormattingLocale());
   const m = useMessages();
   const { resolvedTheme } = useTheme();
   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
@@ -2990,7 +3002,7 @@ function FilePreviewPanelContent({
         <div className="shrink-0 border-b border-warning/20 bg-warning-surface px-3 py-1.5 scient-reading-micro text-warning-foreground">
           {gt(
             "{count, plural, one {Read-only preview limited to the first 1 MB of a {formatted} byte file.} other {Read-only preview limited to the first 1 MB of a {formatted} byte file.}}",
-            { count: file.data.byteLength, formatted: file.data.byteLength.toLocaleString() },
+            { count: file.data.byteLength, formatted: sizeFormat.format(file.data.byteLength) },
           )}
         </div>
       ) : null}
@@ -3026,7 +3038,7 @@ function FilePreviewPanelContent({
               workspaceRoot={cwd}
               relativePath={relativePath}
               name={relativePath}
-              workspaceMutationId={workspaceMutationId}
+              workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
               refreshKey={viewerRefreshKey}
             />
           ) : relativePath && isAudio && absolutePath ? (
@@ -3038,7 +3050,7 @@ function FilePreviewPanelContent({
               absolutePath={absolutePath}
               workspaceRoot={cwd}
               name={relativePath}
-              workspaceMutationId={workspaceMutationId}
+              workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
               refreshKey={viewerRefreshKey}
             />
           ) : relativePath && isImage && absolutePath ? (
@@ -3156,6 +3168,7 @@ function FilePreviewPanelContent({
               onPostRender={fileLineReveal("codeView")}
               workspaceMutationId={workspaceMutationId}
               refreshKey={viewerRefreshKey}
+              refreshRevision={fileRefreshRevision}
               revealLine={currentRevealLine}
               revealRequestId={revealRequestId}
               wordWrap={wordWrap}
@@ -3214,6 +3227,7 @@ function FilePreviewPanelContent({
                   name={relativePath}
                   text={file.data.contents}
                   delimiter={tableDelimiter}
+                  truncated={file.data.truncated}
                 />
               ) : isMarkdownDocument && renderMarkdown ? (
                 <RenderedMarkdownSurface
@@ -3373,7 +3387,8 @@ function FilePreviewPanelContent({
                 initialSource={queriedFile.authoritativeData?.contents ?? ""}
                 revision={queriedFile.authoritativeData?.revision ?? ""}
                 truncated={file.data.truncated}
-                workspaceMutationId={workspaceMutationId}
+                // A refresh re-mints embedded images too; their cached URLs keep the old bytes.
+                workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
                 readOnly={file.data.truncated || isHostFile || !canWriteFiles}
                 onPendingChange={handlePendingChange}
                 onSaveFailure={handleSaveFailure}
@@ -3386,6 +3401,7 @@ function FilePreviewPanelContent({
                 key={`${threadRef.threadId}:${relativePath}`}
                 name={relativePath}
                 text={file.data.contents}
+                truncated={file.data.truncated}
                 delimiter={tableDelimiter}
               />
             ) : file.data.truncated ? (
@@ -3501,10 +3517,10 @@ function FilePreviewPanelContent({
                     }
                   : {})}
                 // SCIENT-FORK:END
-                {...(previewPath && !isMedia && !isPdf
+                {...(previewPath
                   ? {
                       onRefreshSelectedFile: () => {
-                        if (!isDocument) file.refresh();
+                        if (!isDocument && !isPdf && !isMedia) file.refresh();
                         setFileRefreshRevision((value) => value + 1);
                       },
                     }
@@ -3598,6 +3614,7 @@ export function WorkspaceLargeTextPreview(props: {
   onPostRender?: ComponentProps<typeof LargeFilePreview>["onPostRender"];
   workspaceMutationId: string | null;
   refreshKey: number;
+  refreshRevision?: number;
   revealLine: number | null;
   revealRequestId: number;
   wordWrap: boolean;
@@ -3612,13 +3629,13 @@ export function WorkspaceLargeTextPreview(props: {
       description: thrownErrorMessage(cause, m) ?? gt("Try again."),
     });
   };
-  // Each workspace mutation re-mints the URL, so an edited file loads its new bytes.
+  // Each workspace mutation or manual refresh re-mints the file's URL and its embedded images' URLs.
   // SCIENT-FORK:START — the existing watcher invalidates the bounded reader too.
-  const assetUrl = useAssetUrlState(
-    props.environmentId,
-    resource,
+  const assetRevision = withRefreshRevision(
     `${props.workspaceMutationId ?? ""}:${props.refreshKey}`,
+    props.refreshRevision ?? 0,
   );
+  const assetUrl = useAssetUrlState(props.environmentId, resource, assetRevision);
   // SCIENT-FORK:END
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   const contentRevision = JSON.stringify([
@@ -3627,9 +3644,10 @@ export function WorkspaceLargeTextPreview(props: {
     assetUrl._tag === "Success" ? (assetUrl.fileRevision ?? props.workspaceMutationId) : null,
     props.refreshKey,
     revision,
+    props.refreshRevision ?? 0,
   ]);
   const [loaded, setLoaded] = useState<{ revision: string; url: string } | null>(null);
-  if (assetUrl._tag === "Success" && loaded?.revision !== contentRevision) {
+  if (assetUrl._tag === "Success" && !assetUrl.waiting && loaded?.revision !== contentRevision) {
     setLoaded({ revision: contentRevision, url: assetUrl.url });
   }
   if (assetUrl._tag === "Failure")
@@ -3660,7 +3678,7 @@ export function WorkspaceLargeTextPreview(props: {
       delimiter={props.delimiter}
       markdownCwd={props.markdownCwd}
       threadRef={props.threadRef}
-      workspaceMutationId={props.workspaceMutationId}
+      workspaceMutationId={assetRevision}
       copyContents={props.copyContents}
       onRetry={retry}
       onPostRender={props.onPostRender}

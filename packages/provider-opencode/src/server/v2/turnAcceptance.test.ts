@@ -31,7 +31,11 @@ const selectedTurn = (nativeId = promptId): OrchestrationV2ProviderTurn => ({
   completedAt: null,
 });
 
-const acceptance = (turn: OrchestrationV2ProviderTurn, prompts: ReadonlyArray<string>) => {
+const acceptance = (
+  turn: OrchestrationV2ProviderTurn,
+  prompts: ReadonlyArray<string>,
+  command?: { readonly cursor: string; readonly next: ReadonlyArray<string> },
+) => {
   const nativeClient = {
     message: {
       // Newest first; every prompt here is a user message.
@@ -44,12 +48,14 @@ const acceptance = (turn: OrchestrationV2ProviderTurn, prompts: ReadonlyArray<st
                   type: "user",
                   time: { created: DateTime.makeUnsafe(prompts.length - index) },
                 }))
-              : [],
+              : // A slash command's cut is read without a type filter, from its cursor.
+                input.type === undefined && command !== undefined
+                ? command.next.map((id) => ({ id }))
+                : [],
           cursor: {},
         }),
     },
   } as unknown as OpenCodeClient;
-  const turnState = { providerTurn: turn, unsent: false };
   const state = {
     sessionId: "session:opencode-acceptance",
     providerThread: { id: providerThreadId },
@@ -69,7 +75,8 @@ const acceptance = (turn: OrchestrationV2ProviderTurn, prompts: ReadonlyArray<st
     return yield* helper.forkBoundaryAfter(
       state.sessionId,
       providerThreadId,
-      turnState.providerTurn,
+      turn,
+      command === undefined ? undefined : { cursor: command.cursor },
     );
   });
 };
@@ -105,5 +112,37 @@ it.effect("refuses a weak native reference even if its id is in history", () =>
     };
     const error = yield* acceptance(turn, [promptId]).pipe(Effect.flip);
     assert.instanceOf(error, ProviderAdapter.ProviderAdapterProtocolError);
+  }),
+);
+
+it.effect("refuses a slash-command cut when the selected prompt is absent", () =>
+  Effect.gen(function* () {
+    const error = yield* acceptance(selectedTurn(), ["message:later"], {
+      cursor: "cursor:next",
+      next: ["message:command"],
+    }).pipe(Effect.flip);
+    assert.instanceOf(error, ProviderAdapter.ProviderAdapterProtocolError);
+  }),
+);
+
+it.effect("refuses a slash-command cut when the selected prompt is ambiguous", () =>
+  Effect.gen(function* () {
+    const error = yield* acceptance(selectedTurn(), [promptId, promptId], {
+      cursor: "cursor:next",
+      next: ["message:command"],
+    }).pipe(Effect.flip);
+    assert.instanceOf(error, ProviderAdapter.ProviderAdapterProtocolError);
+  }),
+);
+
+it.effect("cuts a slash command at the first message after its cursor", () =>
+  Effect.gen(function* () {
+    assert.strictEqual(
+      yield* acceptance(selectedTurn(), ["message:later", promptId], {
+        cursor: "cursor:next",
+        next: ["message:command"],
+      }),
+      "message:command",
+    );
   }),
 );

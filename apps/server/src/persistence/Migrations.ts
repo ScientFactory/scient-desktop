@@ -172,6 +172,7 @@ import Migration0121 from "./Migrations/121_WorkflowMailSender.ts";
 import Migration0122 from "./Migrations/122_WorkflowPools.ts";
 import Migration0123 from "./Migrations/123_WorkflowRunSubject.ts";
 import Migration0124 from "./Migrations/124_GuardMessageSearchTriggers.ts";
+import Migration0125 from "./Migrations/125_PeerLinkReachabilityErrors.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — immutable owned migration identities.
 import { validateScientMigrationLedger } from "./scientMigrationLedger.ts";
@@ -338,6 +339,7 @@ export const migrationEntries = [
   [122, "WorkflowPools", Migration0122],
   [123, "WorkflowRunSubject", Migration0123],
   [124, "GuardMessageSearchTriggers", Migration0124],
+  [125, "PeerLinkReachabilityErrors", Migration0125],
   // SCIENT-FORK:END
 ] as const;
 

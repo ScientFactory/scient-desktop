@@ -1,6 +1,6 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { Certificate, Session, WebContents } from "electron";
-import { BrowserWindow, session, systemPreferences } from "electron";
+import { app, BrowserWindow, session, systemPreferences } from "electron";
 import { msg } from "gt-i18n";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -23,9 +23,7 @@ import { m } from "../i18n/messages.ts";
 // SCIENT-FORK:START — Scient Accounts: sign-ins outlive the app.
 import { keepSessionCookies } from "../scient/accounts/keepSessionCookies.ts";
 // SCIENT-FORK:END
-// SCIENT-FORK:START — Scient Browser: sites that refuse Electron open normally.
-import { matchSiteBrowserIdentity } from "../scient/browser/siteBrowserIdentity.ts";
-// SCIENT-FORK:END
+import { resolveSpellCheckerLanguages } from "../window/SpellCheckerLanguages.ts";
 
 const PREVIEW_PARTITION_PREFIX = SCIENT_DESKTOP_IDENTITY.previewPartitionPrefix;
 /** Ephemeral partitions omit persist: but retain a product prefix so the webview gate recognizes them. */
@@ -90,6 +88,13 @@ export const lowEntropyClientHints = (
     "sec-ch-ua-platform": `"${platform === "darwin" ? "macOS" : platform === "win32" ? "Windows" : "Linux"}"`,
   };
 };
+
+/** Chrome's reduced User-Agent on this engine: Electron's own without its app and `Electron/` tokens. */
+export const chromeUserAgent = (nativeUserAgent: string, chromeVersion: string): string =>
+  nativeUserAgent.replace(
+    /\(KHTML, like Gecko\) .* Safari\/537\.36$/,
+    `(KHTML, like Gecko) Chrome/${Number.parseInt(chromeVersion, 10)}.0.0.0 Safari/537.36`,
+  );
 
 const isPotentiallyTrustworthy = (rawUrl: string): boolean => {
   try {
@@ -708,26 +713,35 @@ export const make = Effect.gen(function* BrowserSessionMake() {
     namespace?: BrowserSessionPartitionNamespace,
   ) {
     const partition = yield* getPartition(scope, persistent, namespace);
+    const preferredSystemLanguages = yield* electronApp.preferredSystemLanguages;
     return yield* SynchronizedRef.modifyEffect(sessionsRef, (sessions) => {
       const existing = sessions.get(partition);
       if (existing) return Effect.succeed([existing, sessions] as const);
       return Effect.try({
         try: () => {
+          // Sites refuse the app and Electron tokens. Workers read only the app-wide fallback, and a
+          // page whose workers disagree with it fails Turnstile (600010), so a session override can't
+          // do this. The app window's session follows the fallback too, so it is pinned first.
+          const nativeUserAgent = app.userAgentFallback;
+          const previewUserAgent = chromeUserAgent(nativeUserAgent, process.versions.chrome);
+          if (previewUserAgent !== nativeUserAgent) {
+            session.defaultSession.setUserAgent(nativeUserAgent);
+            app.userAgentFallback = previewUserAgent;
+          }
           const browserSession = session.fromPartition(partition);
           // SCIENT-FORK:START — Scient Accounts: sign-ins outlive the app.
           if (persistent) keepSessionCookies(browserSession);
           // SCIENT-FORK:END
-          // SCIENT-FORK:START — Scient Browser: sites that refuse Electron open normally.
-          const clientHints = lowEntropyClientHints(process.versions.chrome, platform);
-          // Electron adds client hints to subresources only; sites that compare them across a session reject navigations without them.
-          matchSiteBrowserIdentity(browserSession, ({ url, resourceType, requestHeaders }) =>
-            (resourceType === "mainFrame" || resourceType === "subFrame") &&
-            !Object.keys(requestHeaders).some((name) => name.toLowerCase() === "sec-ch-ua") &&
-            isPotentiallyTrustworthy(url)
-              ? clientHints
-              : undefined,
-          );
-          // SCIENT-FORK:END
+          // Each session has its own dictionaries; the app window's follow the OS the same way.
+          if (platform !== "darwin") {
+            const spellCheckerLanguages = resolveSpellCheckerLanguages(
+              browserSession.getSpellCheckerLanguages(),
+              preferredSystemLanguages,
+              browserSession.availableSpellCheckerLanguages,
+            );
+            if (spellCheckerLanguages)
+              browserSession.setSpellCheckerLanguages(spellCheckerLanguages);
+          }
           // Location and clipboard decisions are remembered separately for each origin.
           const permissionDecisions = {
             "clipboard-read": new Map<string, boolean>(),
@@ -872,7 +886,6 @@ export const make = Effect.gen(function* BrowserSessionMake() {
               },
             );
           };
-          // Rewriting Electron's native User-Agent makes Turnstile fail integrity checks with error 600010.
           browserSession.setPermissionRequestHandler(
             (webContents, permission, callback, details) => {
               if (permission === "openExternal") {
@@ -927,9 +940,20 @@ export const make = Effect.gen(function* BrowserSessionMake() {
               return ALLOWED_PREVIEW_PERMISSIONS.has(permission);
             },
           );
-          // SCIENT-FORK: Electron allows one header listener per session. Scient's site identity
-          // above already drops the Electron token for every site, Teams included, and adds
-          // the navigation client hints.
+          // Electron adds client hints to subresources only; sites that compare them across a session reject navigations without them.
+          const clientHints = lowEntropyClientHints(process.versions.chrome, platform);
+          browserSession.webRequest.onBeforeSendHeaders(
+            { urls: ["http://*/*", "https://*/*"] },
+            ({ url, resourceType, requestHeaders }, callback) => {
+              callback(
+                (resourceType === "mainFrame" || resourceType === "subFrame") &&
+                  !Object.keys(requestHeaders).some((name) => name.toLowerCase() === "sec-ch-ua") &&
+                  isPotentiallyTrustworthy(url)
+                  ? { requestHeaders: { ...requestHeaders, ...clientHints } }
+                  : {},
+              );
+            },
+          );
           return browserSession;
         },
         catch: (cause) =>
