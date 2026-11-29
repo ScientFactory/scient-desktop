@@ -9,6 +9,70 @@ import type { ScientReleaseNote } from "./model";
  */
 export const SCIENT_RELEASE_NOTES = [
   {
+    version: "0.6.35",
+    publishedAt: "2026-11-29",
+    format: "paragraphs",
+    headline: "Fewer sign-ins. Better tools for reading and recording.",
+    highlights: [
+      {
+        id: "accounts-0635",
+        title: "Keep accounts ready for your agents",
+        description:
+          "Accounts & secrets brings website sign-ins, passwords, API keys and browser profiles together. Scient can sign back in with saved passwords and two-factor codes, asking you when a step needs you. New accounts start allowed for agents; choose Ask me, turn access off, or limit them to selected projects.",
+      },
+      {
+        id: "background-0635",
+        title: "Keep working after you close the window",
+        description:
+          "Keep Scient running in the background lets agents, scheduled tasks and sign-ins continue after you close the last window. It starts on for macOS and off for Windows and Linux. Change it in Settings → General; quitting Scient completely still stops its work.",
+      },
+      {
+        id: "recording-0635",
+        title: "Record lectures, meetings and interviews",
+        description:
+          "Follow live captions, mark important moments, and turn a recording into a transcript and notes suited to the session. With voice chat configured, use Talk to ask a question aloud; recording pauses until you finish the conversation.",
+      },
+      {
+        id: "sessions-0635",
+        title: "Bring recordings and research together",
+        description:
+          "The new Sessions page brings transcripts, notes and supporting material together. Combine recordings from one project into a single timeline, link slides or Library papers, and send selected material to chat. Timestamp links keep pointing to the saved transcript even after you reorder or split a session.",
+      },
+      {
+        id: "scanned-pdfs-0635",
+        title: "Read and annotate scanned PDFs",
+        description:
+          "Scient recognizes English and Hebrew text on scanned pages locally, so you can search, select, copy and quote it in chat. Mark an area to add a note to a figure, table or part of a page. Recognition can make mistakes; check important text and numbers against the scan.",
+      },
+      {
+        id: "paper-downloads-0635",
+        title: "Fetch papers with fewer interruptions",
+        description:
+          "Connect your university from the Library and use Get PDF or Get missing PDFs. Papers that need the same sign-in wait together, then continue when access is restored. The queue also resumes after a restart.",
+      },
+      {
+        id: "whatsapp-0635",
+        title: "Use WhatsApp with your agent",
+        description:
+          "Link WhatsApp in Extensions to let agents find chats, read and search messages, and send a text when you ask. This is an unofficial connection, and WhatsApp may restrict accounts linked this way; Scient explains the risks before linking.",
+      },
+      {
+        id: "image-folder-context-0635",
+        title: "Show your agent exactly what you mean",
+        description:
+          "Draw on image attachments before sending them. In the desktop app, attach a folder when your agent runs on the same computer; it reads the folder in place without uploading it.",
+      },
+      {
+        id: "windows-download-0635",
+        title: "A lighter Windows download",
+        description:
+          "The Windows installer is smaller and includes improvements to first launch after installation or an update. This release runs directly on Windows; the bundled WSL backend is no longer included.",
+      },
+    ],
+    alsoIncluded:
+      "Polish interface translation, restored Antigravity limits, provider usage access on by default with an off switch, browser-tab previews, restored spreadsheet scroll positions, Library and Zotero fixes, and warnings when low memory, disk space or machine load may slow your agents.",
+  },
+  {
     version: "0.6.34",
     publishedAt: "2026-11-25",
     format: "paragraphs",
