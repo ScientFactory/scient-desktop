@@ -40,6 +40,7 @@ it("detects draft edits during upload preparation without treating upload metada
     threadContexts: [],
     environmentContexts: [],
     replyTo: null,
+    agentOnly: false,
     modelSelectionByProvider: {},
     activeProvider: null,
     runtimeMode: null,

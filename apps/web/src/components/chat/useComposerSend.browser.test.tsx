@@ -772,7 +772,8 @@ describe("mounted composer send admission owner", () => {
     const posted: Array<{ readonly prompt: string | undefined; readonly images: number }> = [];
     const target = { current: undefined as ComposerSendInput["composerDraftTarget"] | undefined };
     using _room = vi.spyOn(roomComposer, "useRoomComposerPost").mockReturnValue({
-      applies: () => true,
+      appliesAtRender: true,
+      appliesNow: () => true,
       post: async (options) => {
         const draft = useComposerDraftStore.getState().getComposerDraft(target.current!);
         posted.push({ prompt: options?.prompt, images: draft?.images.length ?? 0 });
@@ -1331,7 +1332,8 @@ describe("mounted composer send admission owner", () => {
   it("routes targetAgent sends and preview annotations to model setup instead of room or dispatch", async () => {
     const roomPost = vi.fn(async () => {});
     using _room = vi.spyOn(roomComposer, "useRoomComposerPost").mockReturnValue({
-      applies: () => true,
+      appliesAtRender: true,
+      appliesNow: () => true,
       post: roomPost,
     });
     const showModelSetup = vi.fn();

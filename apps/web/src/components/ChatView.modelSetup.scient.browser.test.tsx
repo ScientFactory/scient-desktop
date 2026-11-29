@@ -17,18 +17,24 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
 import { useComposerDraftStore } from "~/composerDraftStore";
+import type * as ChatComposerModule from "~/components/chat/ChatComposer";
 // Loaded here so its slow first transform stays out of the test's timeout.
 import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
+import { askAgentMessage } from "~/scient/overleaf/overleafModel";
+import { readThreadProjection } from "~/state/entities";
 import {
   CODEX_PROVIDER,
   ENVIRONMENT_ID,
   dispatchedCommands,
+  emitThreadEvent,
   installFakeEnvironment,
   threadWithHistory,
+  threadWithQuestion,
   updateProviders,
   type FakeDriver,
+  type FakeThread,
 } from "../../test/fakeEnvironment";
 import { render } from "../../test/render";
 
@@ -40,6 +46,22 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
     import("effect/Layer"),
   ]);
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+});
+
+// The mounted composer's handle, which Overleaf's "Ask the agent" calls.
+const composer = vi.hoisted(() => ({
+  ref: null as { readonly current: ChatComposerModule.ChatComposerHandle | null } | null,
+}));
+vi.mock("./chat/ChatComposer", async (importOriginal) => {
+  const actual = await importOriginal<typeof ChatComposerModule>();
+  const Composer = actual.ChatComposer;
+  return {
+    ...actual,
+    ChatComposer: (props: React.ComponentProps<typeof Composer>) => {
+      composer.ref = props.composerRef;
+      return <Composer {...props} />;
+    },
+  };
 });
 
 const EMPTY_SCIENT = {
@@ -111,6 +133,24 @@ const ACTIVE_ROOM: ThreadRoom = {
   ],
 };
 
+/** A question that takes a typed answer, where `/side` can be written. */
+function customAnswerQuestion(thread: FakeThread): FakeThread {
+  return {
+    ...thread,
+    items: thread.items.map((item) =>
+      item.type === "user_input_request"
+        ? {
+            ...item,
+            questions: item.questions.map((question) => ({
+              ...question,
+              allowCustomAnswer: true,
+            })),
+          }
+        : item,
+    ),
+  };
+}
+
 /** The whole app on a thread that uses `instanceId`. */
 async function openThread(
   name: string,
@@ -122,9 +162,16 @@ async function openThread(
     readonly phone?: boolean;
     readonly room?: ThreadRoom;
     readonly followUpBehavior?: "queue" | "steer";
+    /** Another thread to switch to. */
+    readonly otherThread?: string;
+    /** An open question, which takes a typed answer. */
+    readonly question?: string;
   } = {},
 ) {
-  const history = threadWithHistory(name, 1);
+  const history =
+    options.question === undefined
+      ? threadWithHistory(name, 1)
+      : customAnswerQuestion(threadWithQuestion(name, options.question));
   const thread = {
     ...history,
     modelSelection: { instanceId: ProviderInstanceId.make(instanceId), model },
@@ -135,7 +182,14 @@ async function openThread(
   };
   await (options.phone ? page.viewport(390, 844) : page.viewport(1280, 800));
   await using stack = new AsyncDisposableStack();
-  stack.use(installFakeEnvironment([thread], { acceptCommands: true, providers }));
+  stack.use(
+    installFakeEnvironment(
+      options.otherThread === undefined
+        ? [thread]
+        : [thread, threadWithHistory(options.otherThread, 1)],
+      { acceptCommands: true, providers },
+    ),
+  );
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -150,7 +204,7 @@ async function openThread(
   await expect.element(page.getByText(`Answer 0 for ${name}.`)).toBeVisible();
   // The app keeps its config subscription between tests, so each test reports its own providers.
   await updateProviders(providers);
-  return stack.move();
+  return Object.assign(stack.move(), { router });
 }
 
 it("keeps a message that nothing can answer, until it is cleared", async () => {
@@ -411,6 +465,71 @@ it("still posts to people in a shared thread, and asks for a model when sent to 
   expect(sentMessages()).toEqual([]);
 });
 
+it("keeps Ask the agent's recipient when someone joins the room before the retry", async () => {
+  const name = "setup-ask-join";
+  await using _app = await openThread(name, "codex", "gpt-5.4", [SIGNED_OUT_CODEX]);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make(name));
+  const request = askAgentMessage(["main.tex"]);
+  // Nobody is in the room: Ask the agent keeps its draft for setup.
+  expect(composer.ref?.current?.sendMessageIfIdle?.(threadRef, request)).toBe(true);
+  await expect.element(note).toBeVisible();
+  await vi.waitFor(() => expect(editor.element().textContent).toContain("main.tex"));
+
+  // A collaborator joins while the draft waits.
+  const thread = readThreadProjection(threadRef)!.projection.thread;
+  await emitThreadEvent(thread.id, {
+    type: "thread.metadata-updated",
+    payload: { ...thread, room: ACTIVE_ROOM },
+  });
+  await expect
+    .element(page.getByRole("button", { name: "Send straight to the agent" }))
+    .toBeVisible();
+  await expect.element(note).toBeVisible();
+
+  // A model connects, and the ordinary retry still goes to the agent only.
+  await updateProviders([CODEX_PROVIDER]);
+  await expect.element(note).not.toBeInTheDocument();
+  await userEvent.click(editor);
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(sentMessages().length + postedRoomMessages().length).toBe(1));
+  expect({ sent: sentMessages().length, posted: postedRoomMessages().length }).toEqual({
+    sent: 1,
+    posted: 0,
+  });
+});
+
+it("keeps Ask the agent's recipient after leaving the thread and coming back", async () => {
+  const name = "setup-ask-return";
+  const app = await openThread(name, "codex", "gpt-5.4", [SIGNED_OUT_CODEX], {
+    room: ACTIVE_ROOM,
+    otherThread: "setup-ask-elsewhere",
+  });
+  await using _app = app;
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make(name));
+  // People are in the room; Ask the agent still asks the agent, and keeps its draft for setup.
+  expect(composer.ref?.current?.sendMessageIfIdle?.(threadRef, askAgentMessage(["main.tex"]))).toBe(
+    true,
+  );
+  await expect.element(note).toBeVisible();
+  await vi.waitFor(() => expect(editor.element().textContent).toContain("main.tex"));
+
+  // Away to another thread while signing in, then back.
+  await app.router.navigate({ to: `/${ENVIRONMENT_ID}/setup-ask-elsewhere` });
+  await expect.element(page.getByText("Answer 0 for setup-ask-elsewhere.")).toBeVisible();
+  await updateProviders([CODEX_PROVIDER]);
+  await app.router.navigate({ to: `/${ENVIRONMENT_ID}/${name}` });
+  await expect.element(page.getByText(`Answer 0 for ${name}.`)).toBeVisible();
+  await vi.waitFor(() => expect(editor.element().textContent).toContain("main.tex"));
+
+  await userEvent.click(editor);
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(sentMessages().length + postedRoomMessages().length).toBe(1));
+  expect({ sent: sentMessages().length, posted: postedRoomMessages().length }).toEqual({
+    sent: 1,
+    posted: 0,
+  });
+});
+
 it("keeps a running shared thread's click and Enter aligned on Steer vs room post", async () => {
   await using _app = await openThread("setup-room-steer", "codex", "gpt-5.4", [CODEX_PROVIDER], {
     running: true,
@@ -463,6 +582,25 @@ it("opens a bare /side without a model, and keeps /side with a prompt for setup"
     ).toHaveLength(1),
   );
   await expect.element(note).not.toBeInTheDocument();
+});
+
+it("asks for model setup for `/side <prompt>` typed into an open question", async () => {
+  await using _app = await openThread(
+    "setup-side-question",
+    "codex",
+    "gpt-5.4",
+    [SIGNED_OUT_CODEX],
+    {
+      question: "Which file should change?",
+    },
+  );
+  await expect.element(page.getByText("Which file should change?")).toBeVisible();
+  await userEvent.click(editor);
+  await userEvent.keyboard("/side why?{Enter}");
+  await expect.element(note).toBeVisible();
+  await expect.element(editor).toHaveTextContent("/side why?");
+  expect(sentMessages()).toEqual([]);
+  expect(dispatchedCommands().filter((command) => command.type === "thread.fork")).toEqual([]);
 });
 
 it("offers setup instead of dispatching a blank model when every Scient model is hidden", async () => {

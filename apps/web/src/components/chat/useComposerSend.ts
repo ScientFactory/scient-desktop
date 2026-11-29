@@ -2269,8 +2269,9 @@ export function useComposerSend(input: ComposerSendInput) {
     args[0]?.preventDefault();
     // SCIENT-FORK:START — only a plain new message is for people.
     const roomSendCtx = composerRef.current?.getSendContext();
+    const roomAppliesNow = postToRoom.appliesNow();
     if (
-      postToRoom.applies() &&
+      (postToRoom.appliesAtRender || roomAppliesNow) &&
       composerSendIsForPeople({
         steer: args[4]?.steer === true,
         alternate: isAlternateComposerSend({
@@ -2288,11 +2289,12 @@ export function useComposerSend(input: ComposerSendInput) {
         prompt: promptRef.current,
       })
     ) {
+      if (postToRoom.appliesAtRender !== roomAppliesNow) return;
       // An image still compressing would be left out of the post, so it waits as a send to the
       // agent does; the people stay its destination.
       const held = holdComposerSend(composerDraftTarget);
       if (held === null) return postToRoom.post();
-      if ((await held).status === "cancelled") return;
+      if ((await held).status === "cancelled" || !postToRoom.appliesNow()) return;
       const draft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
       return postToRoom.post({ prompt: draft?.prompt ?? "" });
     }

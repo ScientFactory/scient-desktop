@@ -1228,8 +1228,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ? { environmentId, threadId: activeThreadId }
       : null;
   const roomPostsToPeople = useRoomPostsToPeople(roomThreadRef);
-  const agentOnlyDraftScope = `${attachmentTargetKey}:${roomPostsToPeople ? "room" : "agent"}`;
-  const [agentOnlyDraftKey, setAgentOnlyDraftKey] = useState<string | null>(null);
   const [pendingModeHoldKey, setPendingModeHoldKey] = useState<string | null>(null);
   const pendingModeSubmissionRef = useRef<{
     readonly key: string;
@@ -1237,7 +1235,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     readonly modePrompt: string;
     readonly promptBeforeMode: string;
   } | null>(null);
-  const draftTargetsAgent = agentOnlyDraftKey === agentOnlyDraftScope;
+  // An explicit agent recipient (Ask the agent) is stored with its draft: people joining or
+  // leaving the room, or switching threads, don't change it; sending or clearing the draft does.
+  const draftTargetsAgent = composerDraft?.agentOnly === true;
+  const draftAgentOnlyIsStale =
+    composerDraft?.agentOnly === true && !composerDraftHasUserContent(composerDraft);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops an emptied draft's stored recipient so the next message is routed afresh
+  useEffect(() => {
+    if (draftAgentOnlyIsStale) {
+      useComposerDraftStore.getState().setAgentOnly(composerDraftTarget, false);
+    }
+  }, [draftAgentOnlyIsStale, composerDraftTarget]);
   const hasShownPendingApproval = pendingApprovals.some(
     (approval) => !heldRequestIds.has(approval.requestId),
   );
@@ -1645,21 +1653,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const hasMessageToSend = composerSendState.hasSendableContent || messageHasPreparingImages;
   // SCIENT-FORK:START — the note is about one message: it goes when that message or the need does.
-  const modelSetupAttemptKey = `${composerTargetKey(composerDraftTarget)}:${environmentId}:${selectedInstanceId}:${roomPostsToPeople ? "room" : "agent"}`;
+  const modelSetupAttemptKey = `${composerTargetKey(composerDraftTarget)}:${environmentId}:${selectedInstanceId}`;
+  // With a question open the editor holds its answer, where `/side <prompt>` is typed.
+  const setupMessagePresent =
+    activePendingProgress !== null
+      ? (activePendingProgress.customAnswer ?? "").trim().length > 0
+      : hasMessageToSend;
+  // A message for people in the room needs no model.
   const modelSetupDue =
-    needsModelSetupToSend && hasMessageToSend && modelSetupAttempt === modelSetupAttemptKey;
+    needsModelSetupToSend &&
+    !draftRoutesToRoom &&
+    setupMessagePresent &&
+    modelSetupAttempt === modelSetupAttemptKey;
   // Signing in changes the provider before it finishes, so an open card keeps the note.
   const showModelSetupNote = modelSetupDue || modelSetupOverlay.instanceId !== null;
   if (
     modelSetupAttempt !== null &&
-    (!showModelSetupNote || !hasMessageToSend || modelSetupAttempt !== modelSetupAttemptKey)
+    (!showModelSetupNote || !setupMessagePresent || modelSetupAttempt !== modelSetupAttemptKey)
   )
     setModelSetupAttempt(null);
-  if (
-    agentOnlyDraftKey !== null &&
-    (!hasMessageToSend || agentOnlyDraftKey !== agentOnlyDraftScope)
-  )
-    setAgentOnlyDraftKey(null);
   if (
     pendingModeHoldKey !== null &&
     (!hasMessageToSend || pendingModeHoldKey !== attachmentTargetKey)
@@ -2801,15 +2813,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       },
     });
     setComposerSubmissionError(submission.validationMessage);
-    // SCIENT-FORK:START — a sent message ends the mode; an unsent or image-held one waits.
+    // SCIENT-FORK:START — an accepted message keeps its mode until the send clears the draft;
+    // a send that later opens model setup (after an image, checkout or refresh wait) restores it.
     if (modePrompt !== promptBeforeMode) {
       if (submission.didDispatch) {
-        if (hasPreparingImages) {
-          setPendingModeHoldKey(attachmentTargetKey);
-        } else {
-          pendingModeSubmissionRef.current = null;
-          setComposerMode(null);
-        }
+        setPendingModeHoldKey(attachmentTargetKey);
       } else {
         pendingModeSubmissionRef.current = null;
         if (promptRef.current === modePrompt) {
@@ -3475,7 +3483,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       message,
       insert: insertComposerTextAtEndStable,
       submit: () => {
-        setAgentOnlyDraftKey(agentOnlyDraftScope);
+        useComposerDraftStore.getState().setAgentOnly(composerDraftTarget, true);
         submitComposerStable(undefined, undefined, undefined, { targetAgent: true });
       },
     });
