@@ -418,24 +418,29 @@ export const signInDetectionScript = String.raw`(() => {
   const invisibleAnchors = Array.from(document.querySelectorAll("iframe")).filter(frame =>
     /^https:\/\/(www\.)?(google\.com|recaptcha\.net)\/recaptcha\/(api2|enterprise)\/anchor\?(.*&)?size=invisible(&|$)/i.test(frame.getAttribute("src") ?? ""));
   const invisibleKeys = new Set(invisibleAnchors.map(frame => new URL(frame.src).searchParams.get("k")).filter(Boolean));
+  // What a box shows besides text: a control, a field or media, the box itself included.
+  const shown = "iframe, img, canvas, svg, video, audio, button, input, select, textarea, a, [role=button], [role=checkbox], [role=link], [role=textbox], [role=img], [contenteditable]";
+  const showsMore = (container, except = () => false) => [container, ...container.querySelectorAll(shown)]
+    .some(inner => inner.matches(shown) && visible(inner) && !invisibleAnchors.includes(inner) && !except(inner));
   // The badge is decoration while it shows no text and nothing but invisible anchors.
   const badgeDecoration = (element) => {
     const badge = element.closest(".grecaptcha-badge");
-    return badge !== null && !(badge.innerText ?? "").trim() &&
-      !Array.from(badge.querySelectorAll("iframe, img, canvas, svg, video, button, input, select, textarea, a, [role=button]"))
-        .some(inner => !invisibleAnchors.includes(inner) && visible(inner));
+    return badge !== null && !(badge.innerText ?? "").trim() && !showsMore(badge);
   };
-  // The bound submit: its form's one submit with an invisible anchor's key, not named as a check.
+  // The bound submit: the sign-in form's one submit with an invisible anchor's key, not named as a check.
   const boundSubmit = (box) => {
     const key = box.getAttribute("data-sitekey");
+    const named = [box.innerText, box.value, box.getAttribute("aria-label"), box.title,
+      ...(box.getAttribute("aria-labelledby") ?? "").split(/\s+/).map(id => document.getElementById(id)?.textContent ?? "")].join(" ");
     return Boolean(box.form) && box.type === "submit" && invisibleKeys.has(key) &&
-      Array.from(box.form.elements).filter(other => other.type === "submit" && other.getAttribute("data-sitekey") === key).length === 1 &&
-      !/robot|human|verif|captcha|challenge|puzzle/i.test([box.innerText, box.value, box.getAttribute("aria-label"), box.title].join(" "));
+      [username, password, otp].some(field => field?.form === box.form) &&
+      Array.from(document.querySelectorAll("button, input")).filter(other => other.form === box.form &&
+        (other.type === "submit" || other.type === "image") && other.getAttribute("data-sitekey") === key).length === 1 &&
+      !/robot|human|verif|captcha|challenge|puzzle/i.test(named);
   };
   const captchaBoxes = Array.from(document.querySelectorAll('[class*=captcha i], [id*=captcha i]')).filter(box => !badgeDecoration(box) && !boundSubmit(box) &&
     !(/^(this (site|page|form) is )?protected by (re|h)?captcha( and (the google|its) privacy policy and terms of service apply)?\.?$/i.test((box.innerText ?? "").trim().replace(/\s+/g, " ")) &&
-      !Array.from(box.querySelectorAll("input, select, textarea")).some(visible) &&
-      !Array.from(box.querySelectorAll("iframe, img, canvas, svg, button")).some(sized)));
+      !showsMore(box, inner => inner.tagName === "A" && /^https:\/\/(policies\.google\.com|(www\.)?hcaptcha\.com)\//i.test(inner.href))));
   const frames = Array.from(document.querySelectorAll("iframe")).filter(sized);
   const captchaFrame = frames.some(frame => !invisibleAnchors.includes(frame) && (
     /captcha|turnstile|challenge/i.test([frame.getAttribute("src"), frame.title, frame.name].join(" ")) ||

@@ -186,6 +186,27 @@ it("asks no one to solve an invisible reCAPTCHA, only one the page shows", async
     await checked(
       `<div class="grecaptcha-badge">${robotButton}<iframe title="reCAPTCHA" width="256" height="60" src="https://www.google.com/recaptcha/api2/anchor?ar=1&k=key&size=invisible"></iframe></div>`,
     );
+    await checked(
+      '<iframe class="grecaptcha-badge" title="Security verification" width="300" height="200" src="about:blank"></iframe>',
+    );
+    // A verification step of its own is no sign-in submit, whatever it says or how it is named.
+    await checked(
+      '<form><button class="captcha-continue" data-sitekey="key">Continue</button></form>',
+    );
+    await checked(
+      '<form><button class="captcha-btn" data-sitekey="key">אני לא רובוט</button></form>',
+    );
+    await checked(
+      "",
+      form.replace(
+        submit,
+        '<span id="named-check">Verify you are human</span><button type="submit" class="captcha-btn" data-sitekey="key" aria-labelledby="named-check">Go</button>',
+      ) + badge,
+    );
+    // The notice beside a control of the check is no longer only the notice.
+    await checked(
+      '<div class="captcha"><span role="checkbox" aria-checked="false" style="display:inline-block;width:12px;height:12px;border:1px solid"></span>This site is protected by reCAPTCHA</div>',
+    );
     // A logo beside the submit the invisible check is bound to is no challenge.
     answer.body = form.replace(submit, image + submit) + badge;
     await page.goto("https://idp.example.ac.il/login");
