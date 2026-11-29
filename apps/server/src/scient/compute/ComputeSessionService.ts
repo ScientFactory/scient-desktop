@@ -294,6 +294,8 @@ export interface ComputeRuntimeVerificationRequest {
  */
 export interface ComputeSessionServiceOptions {
   readonly maximumConcurrentStarts: number;
+  readonly maximumPendingExecutions?: number;
+  readonly maximumExecutionSources?: number;
   readonly idleTimeoutMs: number | null;
   readonly maximumExecutionOutputBytes: number;
   readonly maximumSessionOutputBytes: number;
@@ -614,6 +616,7 @@ const make = Effect.gen(function* () {
   const observeComputeOutputs = yield* makeComputeOutputAnalytics;
   const bindings = [...(yield* ComputeRuntimeBindings)];
   const options = yield* ComputeSessionServiceConfig;
+  const maximumPending = options.maximumPendingExecutions ?? MAXIMUM_PENDING_COMPUTE_EXECUTIONS;
   const hostEnvironment = yield* HostProcess.Environment;
   const startupSlots = yield* Semaphore.make(
     positiveHostLimit(
@@ -2182,7 +2185,8 @@ const make = Effect.gen(function* () {
         });
         // Keep provenance after completion, not the full submitted code. Old
         // functions can still fail; evicted entries must produce no guessed link.
-        if (next.size > 256) next.delete(next.keys().next().value!);
+        if (next.size > (options.maximumExecutionSources ?? 256))
+          next.delete(next.keys().next().value!);
         return next;
       });
     }
@@ -3435,6 +3439,7 @@ const make = Effect.gen(function* () {
     const admission = yield* admitComputeExecution(
       yield* Ref.get(live.queueRef),
       input.executionId,
+      maximumPending,
     ).pipe(
       Effect.tapError((cause) =>
         appendJournal("submit", live, "queue-rejected", cause.message, input.executionId),
@@ -3560,7 +3565,7 @@ const make = Effect.gen(function* () {
               TERMINAL_COMPUTE_EXECUTION_STATUSES.has(earlier.result.status);
             if (!pendingNow.has(submission.executionId) && !settled) newWork += 1;
           }
-          if (newWork > MAXIMUM_PENDING_COMPUTE_EXECUTIONS - queue.pending.length) {
+          if (newWork > maximumPending - queue.pending.length) {
             return yield* computeError(
               "submit",
               "queue-full",

@@ -28,9 +28,9 @@ import {
   resolveScientProjectPins,
   scientProjectPinsText,
   setScientProjectPinNote,
-  unpinScientLibrarySource,
   unpinScientProjectWork,
 } from "./projectPins.ts";
+import { unpinByCitationKey } from "./testing/unpinByCitationKey.ts";
 import {
   importScientSource,
   listScientSourceRecords,
@@ -215,7 +215,7 @@ describe("project pins", () => {
     ).toMatchObject({ outcome: "updated", pin: { citationKey: "smith2020deep" } });
     expect((await readScientProjectPins(projectRoot))[0]).not.toHaveProperty("note");
     expect(
-      await unpinScientLibrarySource({ projectRoot, citationKey: "smith2020deepa", actor: "user" }),
+      await unpinByCitationKey({ projectRoot, citationKey: "smith2020deepa", actor: "user" }),
     ).toMatchObject({ outcome: "unpinned" });
     expect((await readScientProjectPins(projectRoot)).map((pin) => pin.citationKey)).toEqual([
       "smith2020deep",
@@ -274,7 +274,7 @@ describe("project pins", () => {
                 sourceId: change.sourceId,
                 actor: "user",
               })
-            : unpinScientLibrarySource({
+            : unpinByCitationKey({
                 projectRoot: one,
                 citationKey: change.citationKey,
                 actor: "user",

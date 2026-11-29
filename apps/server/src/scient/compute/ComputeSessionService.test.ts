@@ -274,6 +274,12 @@ const script = (code: string): SimulatedComputeExecution => {
     // media type or a bug in a future adapter, and either would arrive here.
     case "phantom-figure":
       return { _tag: "completes", outputs: [imageOutput], outcome: "succeeded" };
+    case "subscriber-overflow":
+      return {
+        _tag: "completes",
+        outputs: Array.from({ length: 513 }, (_, index) => streamOutput(index, "line")),
+        outcome: "succeeded",
+      };
     case "flood":
       return {
         _tag: "completes",
@@ -3334,7 +3340,9 @@ describe("compute session execution", () => {
     () =>
       Effect.gen(function* () {
         let context: ComputeDiagnosticContext | undefined;
+        const sourceLimit = 4;
         const test = yield* harness({
+          service: { maximumExecutionSources: sourceLimit },
           adapter: {
             normalizeDiagnostic: (report, current) => {
               context = current;
@@ -3398,7 +3406,7 @@ describe("compute session execution", () => {
             expect(failed.result?.diagnostics[0]?.frames).toEqual([
               { relativePath: "original.py", line: 21, column: null, functionName: "retained" },
             ]);
-            for (let i = 0; i < 257; i++) {
+            for (let i = 0; i < sourceLimit; i++) {
               const id = `bounded-${i}`;
               const completed = yield* submitAndComplete(
                 "print(1)",
@@ -3410,7 +3418,7 @@ describe("compute session execution", () => {
             }
             const evicted = yield* submitAndComplete("boom", "after-eviction");
             expect(evicted.result?.status).toBe("failed");
-            expect(context?.executionSources?.size).toBe(256);
+            expect(context?.executionSources?.size).toBe(sourceLimit);
             expect(context?.executionSources?.has("first")).toBe(false);
             expect(evicted.result?.diagnostics[0]?.frames).toEqual([]);
             const restarted = yield* service.restartSession({
@@ -3797,14 +3805,15 @@ describe("compute session execution", () => {
 
   it.effect("refuses more work than the queue can hold, and records the refusal", () =>
     Effect.gen(function* () {
-      const test = yield* harness();
+      const limit = 8;
+      const test = yield* harness({ service: { maximumPendingExecutions: limit } });
 
       yield* test.use(
         Effect.gen(function* () {
           yield* start;
           yield* submit("quiet-hold", "execution-0");
           yield* waitForExecution(ComputeExecutionId.make("execution-0"), "running");
-          for (let index = 0; index < MAXIMUM_PENDING_COMPUTE_EXECUTIONS; index += 1) {
+          for (let index = 0; index < limit; index += 1) {
             yield* submit("print(1)", `execution-${index + 1}`);
           }
 
@@ -3812,7 +3821,7 @@ describe("compute session execution", () => {
           expect(error.reason).toBe("queue-full");
           expect(yield* journalEvents).toContain("queue-rejected");
           const session = yield* waitForSession("ready");
-          expect(session.pendingCount).toBe(MAXIMUM_PENDING_COMPUTE_EXECUTIONS);
+          expect(session.pendingCount).toBe(limit);
         }),
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
@@ -4888,19 +4897,21 @@ describe("compute session under load", () => {
           // paused renderer, a socket that stopped draining. Publishing runs on
           // the fiber draining the runtime, so if a subscriber's buffer can
           // apply backpressure, this client stops every session on the server.
-          yield* service.subscribeSessions({ projectId: PROJECT_ID }).pipe(Effect.asVoid);
-
-          // Far more events than any per-subscriber buffer would hold.
-          for (let index = 0; index < 200; index += 1) {
-            const executionId = ComputeExecutionId.make(`flood-${index}`);
-            yield* submit("flood", executionId);
-            yield* waitForExecution(executionId, "succeeded");
-          }
+          const events = yield* service.subscribeSessions({ projectId: PROJECT_ID });
+          const executionId = ComputeExecutionId.make("subscriber-overflow");
+          yield* submit("subscriber-overflow", executionId);
+          yield* waitForExecution(executionId, "succeeded");
 
           // A durable result precedes idle publication; await idle itself so a
           // blocked publisher cannot pass by leaving an already-ready record.
           const session = yield* waitForSession("ready", { activity: "idle" });
           expect(session.activity).toBe("idle");
+          const [oldest] = yield* events.pipe(
+            Stream.filter((event) => event._tag !== "session-snapshot"),
+            Stream.take(1),
+            Stream.runCollect,
+          );
+          expect(oldest?.eventSequence).toBeGreaterThan(0);
         }),
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
@@ -5028,7 +5039,8 @@ describe("compute session under load", () => {
 
   it.effect("admits exactly a queue's worth from a simultaneous burst", () =>
     Effect.gen(function* () {
-      const test = yield* harness();
+      const limit = 8;
+      const test = yield* harness({ service: { maximumPendingExecutions: limit } });
 
       yield* test.use(
         Effect.gen(function* () {
@@ -5037,10 +5049,7 @@ describe("compute session under load", () => {
           yield* waitForExecution(ComputeExecutionId.make("execution-blocking"), "running");
 
           const overflow = 8;
-          const ids = Array.from(
-            { length: MAXIMUM_PENDING_COMPUTE_EXECUTIONS + overflow },
-            (_, index) => `burst-${index}`,
-          );
+          const ids = Array.from({ length: limit + overflow }, (_, index) => `burst-${index}`);
           // All at once, so an admission check that reads the queue and then
           // writes it across a yield point would over-admit here.
           const outcomes = yield* Effect.forEach(
@@ -5054,10 +5063,10 @@ describe("compute session under load", () => {
           );
 
           const accepted = outcomes.filter((outcome) => outcome === "accepted");
-          expect(accepted).toHaveLength(MAXIMUM_PENDING_COMPUTE_EXECUTIONS);
+          expect(accepted).toHaveLength(limit);
           expect(outcomes.filter((outcome) => outcome === "queue-full")).toHaveLength(overflow);
           const session = yield* waitForSession("ready");
-          expect(session.pendingCount).toBe(MAXIMUM_PENDING_COMPUTE_EXECUTIONS);
+          expect(session.pendingCount).toBe(limit);
         }),
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
@@ -5065,16 +5074,14 @@ describe("compute session under load", () => {
 
   it.effect("keeps a session's transcript inside its ceiling however much it produces", () =>
     Effect.gen(function* () {
-      // A hundred executions of 120 bytes each against a 500 byte ceiling: the
-      // ceiling is crossed early and then run at for a long time, which is when
-      // an off-by-one in the accounting compounds instead of cancelling out.
-      const ceiling = 500;
+      // Three equal stream facts cross the session ceiling by exactly one byte.
+      const ceiling = 3 * computeOutputByteLength(streamOutput(0, "a".repeat(40))) - 1;
       const test = yield* harness({ service: { maximumSessionOutputBytes: ceiling } });
 
       yield* test.use(
         Effect.gen(function* () {
           yield* start;
-          const count = 100;
+          const count = 8;
           for (let index = 0; index < count; index += 1) {
             const executionId = ComputeExecutionId.make(`bounded-${index}`);
             yield* submit("flood", executionId);
@@ -5086,11 +5093,13 @@ describe("compute session under load", () => {
           for (let index = 0; index < count; index += 1) {
             const transcript = yield* outputsOf(ComputeExecutionId.make(`bounded-${index}`));
             for (const output of transcript.outputs) {
-              if (output._tag === "stream") keptBytes += Buffer.byteLength(output.text, "utf8");
+              if (output._tag === "stream")
+                keptBytes += Buffer.byteLength(yield* encodeUnknownJson(output), "utf8") + 1;
               if (output._tag === "system" && output.event === "output-truncated") markers += 1;
             }
           }
 
+          expect(keptBytes).toBeGreaterThan(0);
           expect(keptBytes).toBeLessThanOrEqual(ceiling);
           // Every execution past the ceiling says so once, rather than once per
           // chunk it dropped.

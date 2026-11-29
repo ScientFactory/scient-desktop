@@ -280,9 +280,13 @@ jobs:
       - name: Build and validate the real NSIS installer
         shell: bash
         env:
+          QUALIFICATION_TIER: ${{ inputs.tier }}
           T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: ${{ steps.resource_monitor_cache.outputs.cache-hit == 'true' }}
         run: |
           set -euo pipefail
+          if [[ "$QUALIFICATION_TIER" == "pr" ]]; then
+            export ELECTRON_BUILDER_COMPRESSION_LEVEL=1
+          fi
           vp run dist:desktop:artifact --platform win --target nsis --arch x64 --build-version 0.6.22 --keep-stage --omit-wsl-runtime --verbose \
             --synctex-runtime "$GITHUB_WORKSPACE/native-runtimes/synctex-runtime"
       - name: Verify the packaged app with the release verifier

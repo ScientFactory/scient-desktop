@@ -10,6 +10,7 @@ import rootPackageJson from "../../package.json" with { type: "json" };
 import packageJson from "./package.json" with { type: "json" };
 import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
 import { WeightedShardSequencer } from "./src/testUtils/weightedShardSequencer.ts";
+import pureUnitFiles from "./src/testUtils/pureUnitFiles.json" with { type: "json" };
 // WSL's plain Node cannot read inside asar; external packages must exist on disk.
 // Bundle everything except cli-external-packages exemptions to bound installer file count.
 import {
@@ -203,6 +204,18 @@ export default mergeConfig(
       // Parallel sqlite/git/worktree/orchestration tests introduce load-sensitive flakes.
       fileParallelism: false,
       sequence: { sequencer: WeightedShardSequencer },
+      projects: [
+        { extends: true, test: { name: "server-isolated", exclude: pureUnitFiles } },
+        {
+          extends: true,
+          test: {
+            name: "unit-pure",
+            include: pureUnitFiles,
+            isolate: false,
+            benchmark: { exclude: ["**/*"] },
+          },
+        },
+      ],
       // SCIENT-FORK:START — real measurements run in the maintained benchmark lane.
       benchmark: { include: ["src/**/*.bench.ts"] },
       // SCIENT-FORK:END

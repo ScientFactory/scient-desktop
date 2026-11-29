@@ -412,6 +412,9 @@ jobs:
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.12"
+      - name: Configure APT mirror failover
+        if: ${{ !cancelled() && steps.vp.outcome == 'success' && runner.os == 'Linux' }}
+        uses: ./.github/actions/setup-apt-mirrors
       - name: Setup R
         id: languages-r
         if: ${{ !cancelled() && steps.vp.outcome == 'success' }}

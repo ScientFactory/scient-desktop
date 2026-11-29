@@ -4445,37 +4445,6 @@ export async function commitScientSourceZoteroSync(input: {
   });
 }
 
-/** Replaces a source's links to other reference managers, as a new revision. */
-export async function updateScientSourceExternalReferences(input: {
-  readonly root: ScientSourceStoreLocation;
-  readonly sourceId: string;
-  readonly expectedRevision: number;
-  readonly externalReferences: ReadonlyArray<ScientSourceExternalReference>;
-  readonly actor?: ScientSourceActor;
-}): Promise<{
-  readonly outcome: "updated" | "unchanged" | "stale";
-  readonly record: ScientSourceRecord;
-}> {
-  const paths = await sourceStorePaths(input.root);
-  assertSafeIdentifier(input.sourceId, "Source ID");
-  return withStoreLock(paths, "source-write", async () => {
-    const current = await readSourceRecordFromPaths(paths, input.sourceId);
-    if (JSON.stringify(current.externalReferences) === JSON.stringify(input.externalReferences)) {
-      return { outcome: "unchanged", record: current };
-    }
-    if (current.revision !== input.expectedRevision) return { outcome: "stale", record: current };
-    const next: ScientSourceRecord = {
-      ...current,
-      externalReferences: [...input.externalReferences],
-      revision: current.revision + 1,
-      updatedAt: new Date().toISOString(),
-      updatedBy: input.actor ?? "user",
-    };
-    await persistSourceRevision(paths, current, next);
-    return { outcome: "updated", record: next };
-  });
-}
-
 /** For sibling store modules (collections, reviews) that share this store's safety rules. */
 export const scientSourceStoreInternals = {
   preparePdfAttachment,

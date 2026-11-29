@@ -330,6 +330,16 @@ describe("Compute CI suite selection", () => {
     );
     expectPlainPython(steps);
     const index = (id: string) => steps.findIndex((step) => step.id === id);
+    const mirrors = steps.findIndex((step) => step.uses === "./.github/actions/setup-apt-mirrors");
+    const setupR = steps.findIndex((step) => step.uses?.startsWith("r-lib/actions/setup-r@"));
+    expect(mirrors).toBeGreaterThan(
+      steps.findIndex((step) => step.uses?.startsWith("actions/checkout@")),
+    );
+    expect(mirrors).toBeLessThan(setupR);
+    for (const os of ["Linux", "Windows", "macOS"])
+      expect(
+        evaluate(steps[mirrors]!.if!, { runner: { os }, steps: { vp: { outcome: "success" } } }),
+      ).toBe(os === "Linux");
     const llvm = steps.findIndex((step) => step.run?.includes("match-windows-llvm.sh"));
     expect(llvm).toBeGreaterThan(-1);
     expect(llvm).toBeLessThan(index("people"));

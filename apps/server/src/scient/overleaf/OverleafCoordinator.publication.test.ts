@@ -25,6 +25,59 @@ import {
 const marked = "<<<<<<< mine\nours\n=======\ntheirs\n>>>>>>> theirs\n";
 
 describe.skipIf(!hasPrivateFoldersAndIdentity)("OverleafCoordinator, publication", () => {
+  it.live("isolates refs, objects and remotes across copies of a starting repository", () =>
+    run(
+      Effect.gen(function* () {
+        const initial = { "main.tex": "A" };
+        const input = { overleaf: "git" as const, synced: initial, remote: initial };
+        const first = yield* world(input);
+        const base = yield* first.overleafNow;
+        const [entry] = yield* first.repos.readTree({ repo: first.repo, tree: base.tree });
+        const object = NodePath.join(
+          first.repo,
+          "objects",
+          entry!.oid.slice(0, 2),
+          entry!.oid.slice(2),
+        );
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(
+            NodePath.join(first.repo, "refs", "heads", "private"),
+            base.commit + "\n",
+          );
+          await NodeFSP.chmod(object, 0o600);
+          await NodeFSP.writeFile(object, "damaged private blob");
+          await NodeFSP.writeFile(
+            NodePath.join(first.repo, "config"),
+            '[remote "origin"]\nurl = invalid\n',
+          );
+        });
+        yield* first.collaborate({ "main.tex": "first only" });
+        const second = yield* world(input);
+        expect(
+          yield* Effect.promise(() => NodeFSP.readdir(NodePath.join(second.repo, "refs", "heads"))),
+        ).not.toContain("private");
+        expect(
+          new TextDecoder().decode(
+            yield* second.repos.readBlob({
+              repo: second.repo,
+              oid: entry!.oid,
+              maxBytes: 1024,
+            }),
+          ),
+        ).toBe("A");
+        expect((yield* second.overleafNow).contents).toEqual(initial);
+        yield* second.collaborate({ "main.tex": "second only" });
+        const head = yield* second.repos.fetch({
+          repo: second.repo,
+          branch: "main",
+          token: new TextEncoder().encode("test-token"),
+        });
+        expect(head.commit).toBe((yield* second.overleafNow).commit);
+        expect((yield* first.overleafNow).contents).toEqual({ "main.tex": "first only" });
+      }),
+    ),
+  );
+
   it.live("sends a two-way sync once: the reviewed tree on the fetched head", () =>
     run(
       Effect.gen(function* () {
@@ -525,8 +578,12 @@ describe.skipIf(!hasPrivateFoldersAndIdentity)("OverleafCoordinator, publication
         // Overleaf replaces the landed commit with its own of the same files on the same
         // parent, then far more edits than the bounded history looks at.
         yield* w.replaceHead(attempt!.parentCommit, { "main.tex": "A, sent", "other.tex": "O" });
-        for (let edit = 0; edit < 70; edit++)
-          yield* w.collaborate({ "main.tex": "A, sent", "other.tex": `O${edit}` });
+        yield* w.collaborateHistory(
+          Array.from({ length: 70 }, (_, edit) => ({
+            "main.tex": "A, sent",
+            "other.tex": `O${edit}`,
+          })),
+        );
         const next = yield* w.coordinator.prepare({ connectionId: CONNECTION });
         if (next._tag !== "review") return yield* Effect.die(next);
         expect((yield* w.connection).attempts[0]).toMatchObject({

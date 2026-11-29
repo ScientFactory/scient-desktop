@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeFSP from "node:fs/promises";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -33,6 +34,20 @@ export const migratedDatabase = (config: ServerConfig.ServerConfig["Service"]) =
     );
     return migratedTemplate;
   });
+
+/** Disposable replacement for layerMemory; each layer build owns a separate writable copy. */
+export const freshMigratedDatabaseLayer = (prefix: string) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const config = yield* ServerConfig.ServerConfig;
+      yield* fs.copyFile(yield* migratedDatabase(config), config.dbPath);
+      return NodeSqliteClient.layer({ filename: config.dbPath });
+    }),
+  ).pipe(
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix })),
+    Layer.provide(NodeServices.layer),
+  );
 
 afterAll(async () => {
   migratedTemplate = undefined;

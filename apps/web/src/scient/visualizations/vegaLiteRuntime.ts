@@ -20,7 +20,7 @@ export interface MountedVegaLiteView {
 }
 
 export const MAX_VEGA_REMOTE_RESOURCE_BYTES = 20 * 1024 * 1024;
-export const VEGA_REMOTE_RESOURCE_TIMEOUT_MS = 15_000;
+const VEGA_REMOTE_RESOURCE_TIMEOUT_MS = 15_000;
 
 const MICRO_CROSS_CURSOR_SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" fill="none" stroke="white" stroke-linecap="round" stroke-width="3"/><path d="M8 3v10M3 8h10" fill="none" stroke="#171717" stroke-linecap="round" stroke-width="1"/></svg>';
@@ -33,7 +33,7 @@ export const SCIENT_VEGA_TOOLTIP_CURSOR = `url("data:image/svg+xml,${encodeURICo
 let vegaEmbedRuntimePromise: Promise<typeof import("vega-embed")> | null = null;
 
 /** Vega is sizeable, so no renderer code enters the initial chat bundle. */
-export function getVegaEmbedRuntimePromise(): Promise<typeof import("vega-embed")> {
+function getVegaEmbedRuntimePromise(): Promise<typeof import("vega-embed")> {
   vegaEmbedRuntimePromise ??= import("vega-embed").catch((cause: unknown) => {
     vegaEmbedRuntimePromise = null;
     throw cause;
@@ -258,7 +258,7 @@ export function createVegaResourceLoader(vega: typeof import("vega")): VegaResou
  * Category labels under a chart lie flat when they fit, slant when they would touch, and stand
  * upright when even slanted ones would. An angle the chart sets itself always wins.
  */
-export const X_CATEGORY_LABEL_ANGLES = [0, -45, -90] as const;
+const X_CATEGORY_LABEL_ANGLES = [0, -45, -90] as const;
 export type XCategoryLabelAngle = (typeof X_CATEGORY_LABEL_ANGLES)[number];
 
 const X_LABEL_ANGLE_CONFIG_SCOPES = [

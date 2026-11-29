@@ -176,44 +176,147 @@ export function needsWindowsPackaging(paths, context = null) {
   return false;
 }
 
-/** Remote server tarball qualification covers server/web/shared builds and its packaging/staging scripts, not desktop/Electron/installer-only changes. */
+// Changes runs before dependency installation. Read the manifests from Git, including the side
+// where a removed or renamed dependency still existed.
+function remoteServerWorkspaceDirs(rev, cwd) {
+  if (!/^[a-f0-9]{40,64}$/.test(rev ?? "")) return null;
+  try {
+    const git = (args, input) =>
+      NodeChildProcess.execFileSync("git", args, {
+        cwd,
+        input,
+        encoding: "utf8",
+        timeout: 30_000,
+        maxBuffer: 16 * 1024 * 1024,
+        stdio: ["pipe", "pipe", "ignore"],
+      });
+    const workspace = readGitBlob(rev, "pnpm-workspace.yaml", cwd);
+    const entries = /^packages:[ \t]*\r?\n((?:(?:[ \t#][^\n]*|)\n)*)/m.exec(workspace ?? "")?.[1];
+    if (!entries) return null;
+    const patterns = entries
+      .split("\n")
+      .filter((line) => line.trim() && !line.trimStart().startsWith("#"))
+      .map((line) => {
+        const match = /^\s*-\s+([\w/-]+(?:\/\*)?)\s*$/.exec(line);
+        if (!match) throw new Error("Unknown workspace pattern");
+        return match[1];
+      });
+    // Git pathspec globs use the workspace's own directory patterns. Unreadable or empty
+    // manifests cannot satisfy a dependency edge.
+    if (!patterns.length) return null;
+    const paths = git([
+      "grep",
+      "--full-name",
+      "-lz",
+      "^",
+      rev,
+      "--",
+      ...patterns.map((pattern) => `:(glob)${pattern}/package.json`),
+    ])
+      .split("\0")
+      .filter(Boolean)
+      .map((path) => path.slice(rev.length + 1));
+    const records = git(
+      ["cat-file", "--batch", "-Z"],
+      paths.map((path) => `${rev}:${path}\0`).join(""),
+    ).split("\0");
+    if (records.length !== 2 * paths.length + 1) return null;
+    const packages = paths.map((path, i) => {
+      if (!/^[a-f0-9]+ blob \d+$/.test(records[2 * i])) throw new Error("Unreadable manifest");
+      const manifest = JSON.parse(records[2 * i + 1]);
+      if (typeof manifest.name !== "string" || !manifest.name) throw new Error("Unnamed workspace");
+      const deps = new Set();
+      for (const group of [
+        "dependencies",
+        "devDependencies",
+        "peerDependencies",
+        "optionalDependencies",
+      ]) {
+        const entries = manifest[group] ?? {};
+        if (typeof entries !== "object" || Array.isArray(entries))
+          throw new Error("Invalid dependency group");
+        for (const [name, spec] of Object.entries(entries)) {
+          if (spec.startsWith("workspace:")) {
+            // Aliases and path-based workspace specs need resolution before we can skip.
+            deps.add(/^workspace:[*^~]$/.test(spec) ? name : spec);
+          } else if (
+            /^(?:file|link):/.test(spec) &&
+            !/^file:(?:\.\/)?(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.tgz$/.test(spec)
+          ) {
+            deps.add(spec);
+          }
+        }
+      }
+      return { name: manifest.name, dir: path.slice(0, -"/package.json".length), deps };
+    });
+    if (new Set(packages.map((pkg) => pkg.name)).size !== packages.length) return null;
+    return workspaceClosureDirs(REMOTE_SERVER_CLOSURE_ROOTS, packages, { includeRoot: false });
+  } catch {
+    return null;
+  }
+}
+
+const REMOTE_SERVER_INPUTS = new Set([
+  ".github/workflows/ci.yml",
+  ".github/workflows/remote-server-packaging.yml",
+  ".github/workflows/release.yml",
+  ".github/scripts/windows-packaging-ci-gate.mjs",
+  ".github/scripts/windows-packaging-ci-gate.test.mjs",
+  ".github/scripts/lockfile-impact.mjs",
+  ".npmrc",
+  ".pnpmfile.cjs",
+  ".node-version",
+  ".nvmrc",
+  "t3.json",
+  "tsconfig.base.json",
+  "pnpm-workspace.yaml",
+  "vite.config.ts",
+  "infra/task-cache/src/remoteCache.ts",
+  ".github/scripts/ci-comparison-base.cjs",
+  "apps/desktop/package.json",
+  "apps/web/test/scientCpuThrottle.ts",
+  "third-party-licenses.config.json",
+  "apps/mobile/modules/t3-composer-editor/LICENSE",
+  "scripts/lib/brand-assets.ts",
+  "scripts/lib/cached-tests.ts",
+  "scripts/lib/cli-bundle-aliases.ts",
+  "scripts/lib/cli-executable-imports.ts",
+  "scripts/lib/cli-external-packages.ts",
+  "scripts/lib/linux-arm64-sea.ts",
+  "scripts/lib/public-config.ts",
+  "scripts/lib/resolve-catalog.ts",
+  "scripts/lib/tagged-source-version.ts",
+  "scripts/lib/third-party-licenses.ts",
+  "scripts/package.json",
+  "scripts/package-scient-server.ts",
+  "scripts/qualify-scient-server.mjs",
+  "scripts/qualify-overleaf-packaged.mjs",
+  "scripts/stage-file-exchange.ts",
+  "scripts/apply-web-brand-assets.ts",
+]);
+
 export function needsRemoteServerPackaging(paths, context = null) {
-  const exact = new Set([
-    ".github/workflows/ci.yml",
-    ".github/workflows/remote-server-packaging.yml",
-    ".github/workflows/release.yml",
-    ".github/scripts/windows-packaging-ci-gate.mjs",
-    ".github/scripts/windows-packaging-ci-gate.test.mjs",
-    ".github/scripts/lockfile-impact.mjs",
-    ".npmrc",
-    ".pnpmfile.cjs",
-    ".node-version",
-    ".nvmrc",
-    "t3.json",
-    "tsconfig.base.json",
-    "pnpm-workspace.yaml",
-    "vite.config.ts",
-    "infra/task-cache/src/remoteCache.ts",
-    "scripts/package.json",
-    "scripts/package-scient-server.ts",
-    "scripts/qualify-scient-server.mjs",
-    "scripts/qualify-overleaf-packaged.mjs",
-    "scripts/stage-file-exchange.ts",
-    "scripts/apply-web-brand-assets.ts",
-  ]);
+  const packagePaths = [];
   const prefixes = [
     "apps/server/",
     "apps/web/",
-    "packages/",
-    "scripts/lib/",
+    "assets/",
+    "third-party-licenses/spdx/",
     "native/file-exchange/",
     "native/libghostty-vt/",
     "patches/",
   ];
   for (const path of paths) {
-    if (exact.has(path)) return true;
+    if (REMOTE_SERVER_INPUTS.has(path)) return true;
     if (path === "pnpm-lock.yaml") {
-      if (lockfileAffectsRoots(REMOTE_SERVER_CLOSURE_ROOTS, context)) return true;
+      if (
+        lockfileAffectsImporters({
+          baseContent: readGitBlob(context?.base, path, context?.cwd),
+          headContent: readGitBlob(context?.head, path, context?.cwd),
+          targetImporters: [".", "apps/server", "apps/web", "scripts"],
+        })
+      )
+        return true;
       continue;
     }
     if (path === "package.json") {
@@ -226,10 +329,17 @@ export function needsRemoteServerPackaging(paths, context = null) {
         return true;
       continue;
     }
-    if (prefixes.some((prefix) => path.startsWith(prefix)) && !cannotAffectPackaging(path))
-      return true;
+    if (cannotAffectPackaging(path)) continue;
+    if (prefixes.some((prefix) => path.startsWith(prefix))) return true;
+    // The scripts workspace supplies packaging tools. Its source inputs are listed above.
+    if (!path.startsWith("scripts/")) packagePaths.push(path);
   }
-  return false;
+  if (packagePaths.length === 0) return false;
+  if (!context) return packagePaths.some((path) => path.startsWith("packages/"));
+  return [...new Set([context.base, context.head])].some((rev) => {
+    const dirs = remoteServerWorkspaceDirs(rev, context?.cwd);
+    return !dirs || packagePaths.some((path) => dirs.some((dir) => path.startsWith(`${dir}/`)));
+  });
 }
 
 /** Linux assembly/native/probe changes need an AppImage; ordinary renderer edits do not. */

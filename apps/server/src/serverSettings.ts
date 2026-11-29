@@ -93,7 +93,7 @@ import {
 // SCIENT-FORK:START — Scient Accounts: keep a removed agent's keys before its secrets are deleted.
 import { type RemovedAgentKeeper, removedAgentIds } from "./scient/accounts/removedAgentKeys.ts";
 // SCIENT-FORK:END
-import { resolveCustomModelKey } from "./customModels.ts";
+import { resolveCustomModelKey, withCustomModelKeyHints } from "./customModels.ts";
 // SCIENT-FORK:START — custom-model methods and text-generation fallback
 import {
   customModelsTestMethods,
@@ -1282,6 +1282,7 @@ const make = Effect.gen(function* () {
     // SCIENT-FORK:START — Scient Accounts: derive Custom models hints after decryption or legacy sealing.
     settings = {
       ...settings,
+      customModels: yield* withCustomModelKeyHints(settings.customModels, customModelSecrets),
     };
     // SCIENT-FORK:END
     const legacyProjectRows =

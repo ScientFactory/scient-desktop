@@ -53,7 +53,7 @@ export function boundWarnings<A>(input: {
 }
 
 /** The asset ids a bundle's Markdown actually refers to. */
-export function referencedDocumentAssetIds(markdown: string): ReadonlySet<string> {
+function referencedDocumentAssetIds(markdown: string): ReadonlySet<string> {
   const ids = new Set<string>();
   const prefix = DOCUMENT_ASSET_URL_PREFIX.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
   for (const match of markdown.matchAll(new RegExp(`${prefix}([a-z0-9][a-z0-9-]*)`, "gu"))) {

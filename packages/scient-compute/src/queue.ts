@@ -60,13 +60,14 @@ export function computeQueuePositionOf(
 export function admitComputeExecution(
   state: ComputeQueueState,
   executionId: ComputeExecutionId,
+  limit = MAXIMUM_PENDING_COMPUTE_EXECUTIONS,
 ): Effect.Effect<{ state: ComputeQueueState; position: number }, ComputeQueueFullError> {
   const existing = computeQueuePositionOf(state, executionId);
   if (existing !== null) return Effect.succeed({ state, position: existing });
-  if (state.pending.length >= MAXIMUM_PENDING_COMPUTE_EXECUTIONS) {
+  if (state.pending.length >= limit) {
     return Effect.fail(
       new ComputeQueueFullError({
-        limit: MAXIMUM_PENDING_COMPUTE_EXECUTIONS,
+        limit,
         pending: state.pending.length,
       }),
     );

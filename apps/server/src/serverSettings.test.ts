@@ -282,6 +282,34 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     });
 
   // SCIENT-FORK:START — Uses the settings suite's scoped server and secret-store fixtures.
+  it.effect("loads the last four characters of a legacy dedicated custom-model key", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      const credentialId = "legacy-dedicated";
+      const secretName = customModelSecretName(credentialId);
+      const legacyKey = new TextEncoder().encode("synthetic-model-Z9x8");
+      // Use the test directory's file-backed vault on every platform.
+      yield* secrets.getOrCreateRandom("accounts-master-key", 32);
+      yield* secrets.set(secretName, legacyKey);
+      yield* fs.writeFileString(
+        config.settingsPath,
+        JSON.stringify({
+          customModels: {
+            revision: 1,
+            connections: [{ ...modelConnection, protocol: "anthropic-messages", credentialId }],
+          },
+        }),
+      );
+
+      const catalog = (yield* service.getSettings).customModels;
+      assert.equal(catalog.connections[0]?.apiKeySuffix, "Z9x8");
+      assert.notDeepEqual(Option.getOrThrow(yield* secrets.get(secretName)), legacyKey);
+    }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+  );
+
   it.effect("keeps typed agent keys without holding the settings write lock", () =>
     Effect.scoped(
       Effect.gen(function* () {

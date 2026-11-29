@@ -10,7 +10,7 @@ import type { CreatedCompanion } from "./newDocumentCompanions";
 import type { FolderEntry, NewDocumentFileCommands } from "./newDocumentPlacement";
 
 /** Whether a project-file command failed because its path is taken. */
-export function isPathTaken(result: {
+function isPathTaken(result: {
   readonly _tag: string;
   readonly cause?: Cause.Cause<unknown>;
 }): boolean {

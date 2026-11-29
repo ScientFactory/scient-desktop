@@ -10,6 +10,7 @@
     "packages/scient-pdf-validation"
   ],
   "ownedFiles": [
+    "apps/server/src/testUtils/pureUnitFiles.json",
     "apps/web/src/testUtils/shardWeights.json",
     "apps/server/src/mcp/toolkits/documents/handlers.ts",
     "apps/server/src/mcp/toolkits/documents/latexHandler.ts",

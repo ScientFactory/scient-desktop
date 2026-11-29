@@ -114,11 +114,15 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   explicit `windows_overleaf=false` from a successful Changes job or an exact queue reuse pass.
 - **Packaging qualification (`windows_packaging`, `remote_server_packaging`, `linux_packaging`)**:
   gated independently by `.github/scripts/windows-packaging-ci-gate.mjs` (`windows_changed`,
-  `remote_server_changed`, `linux_changed`). Desktop/Electron-only changes skip
-  `remote_server_packaging`; non-packaging scripts under `scripts/` do not trigger packaging; and
-  `pnpm-lock.yaml` / root `package.json` changes are scoped to each lane's workspace closure via
-  `.github/scripts/lockfile-impact.mjs` (failing closed whenever diff bounds or lockfile parsing are
-  unavailable).
+  `remote_server_changed`, `linux_changed`). The remote tarball contains the server, the
+  built web client, and the staged Compute and native helpers. Its gate follows workspace
+  dependencies in both Git revisions, including build and optional dependencies. It also covers
+  the packaging scripts, brand assets and license inputs used by the build. An unrelated mobile
+  or desktop source change can skip the remote install jobs. A diff or dependency graph the gate
+  cannot read runs qualification. Lockfile changes are checked against each lane's install
+  closure, and root manifest changes against the scripts that lane runs.
+  The ordinary PR tier builds its slim Windows NSIS installer with 7-Zip compression level 1.
+  Full qualification and Windows release builds use the builder's default compression.
 - **Document Lab qualification** ([`.github/workflows/scient-document-lab-qualification.yml`](../../.github/workflows/scient-document-lab-qualification.yml)):
   runs a fast Linux `detect` job (`.github/scripts/document-lab-ci-gate.mjs`) before provisioning
   real LibreOffice on Linux, Windows, and Apple/Intel macOS, skipping PR runs when `pnpm-lock.yaml`

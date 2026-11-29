@@ -110,7 +110,7 @@ function signingScalar(privateKeyPem: string): Uint8Array {
 }
 
 /** The ES256 client secret Apple's token and revoke endpoints expect. */
-export function makeAppleClientSecret(input: {
+function makeAppleClientSecret(input: {
   readonly teamId: string;
   readonly keyId: string;
   readonly privateKey: Redacted.Redacted<string>;
