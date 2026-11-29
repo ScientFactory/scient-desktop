@@ -131,24 +131,56 @@ export const makeOpenCodeTurnAcceptance = <
       ),
       Stream.runCollect,
     );
-    const prompts = history
-      .toSorted((left, right) => DateTime.Order(right.time.created, left.time.created))
-      .map((message) => String(message.id));
-    const index = prompts.indexOf(messageId);
-    if (index < 0 || new Set(prompts).size !== prompts.length) {
+    // Native order is an unexposed sequence; creation time stands in for it across message types.
+    const prompts = history.toSorted((left, right) =>
+      DateTime.Order(right.time.created, left.time.created),
+    );
+    const ids = prompts.map((message) => String(message.id));
+    const index = ids.indexOf(messageId);
+    if (index < 0 || new Set(ids).size !== ids.length) {
       return yield* new ProviderAdapter.ProviderAdapterProtocolError({
         driver,
         detail: "The confirmed OpenCode fork boundary is absent or ambiguous in native history.",
       });
     }
-    if (command === undefined) return index === 0 ? null : prompts[index - 1]!;
-    // A slash command's cut is the first message after its cursor.
+    const next = index === 0 ? undefined : prompts[index - 1]!;
+    if (command === undefined) return next === undefined ? null : String(next.id);
+    // The command's cursor dates from its dispatch, so a wake or external prompt
+    // after the selected turn can precede the first message after that cursor.
     const page = yield* client.message.list({
       sessionID: Session.ID.make(sessionId),
       ...(command.cursor ? { cursor: command.cursor } : { order: "asc" }),
       limit: 1,
     });
-    return page.data[0]?.id ?? null;
+    const first = page.data[0];
+    const unordered = new ProviderAdapter.ProviderAdapterProtocolError({
+      driver,
+      detail: "The OpenCode slash command does not demonstrably follow the fork boundary.",
+    });
+    const selectedTime = prompts[index]!.time.created;
+    const nextTime = next?.time.created;
+    const older = prompts[index + 1];
+    if (
+      first === undefined ||
+      (nextTime !== undefined && DateTime.Order(nextTime, selectedTime) === 0) ||
+      (older !== undefined && DateTime.Order(older.time.created, selectedTime) === 0)
+    ) {
+      return yield* unordered;
+    }
+    const position = ids.indexOf(String(first.id));
+    // When the cursor found a prompt, use the copy already present in history.
+    const firstTime = position >= 0 ? prompts[position]!.time.created : first.time.created;
+    if (DateTime.Order(firstTime, selectedTime) <= 0) return yield* unordered;
+    if (next === undefined) return String(first.id);
+    const order = DateTime.Order(firstTime, next.time.created);
+    if (order < 0) return String(first.id);
+    const later = prompts[index - 2];
+    if (later !== undefined && DateTime.Order(later.time.created, next.time.created) === 0) {
+      return yield* unordered;
+    }
+    if (String(first.id) === String(next.id)) return String(next.id);
+    if (order === 0) return yield* unordered;
+    return String(next.id);
   });
 
   return { markTurnAccepted, confirmPromptBoundary, forkBoundaryAfter };

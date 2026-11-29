@@ -1577,32 +1577,35 @@ describe("rendered Markdown relative images", () => {
 });
 
 describe("rendered Markdown image refresh", () => {
-  it("re-mints embedded workspace images when workspace files refresh", async () => {
-    using _settings = setup();
-    localStorage.setItem("t3code.fileExplorerOpen", "true");
-    state.assetUrl = {
-      _tag: "Success",
-      url: "/apple-touch-icon.png",
-      expiresAt: Number.MAX_SAFE_INTEGER,
-    };
-    await using screen = await render(
-      markdownPreview(false, "![diagram](diagram.png)\n", "notes.mdx"),
-    );
-    const image = () => screen.container.querySelector<HTMLImageElement>('img[alt="diagram"]');
-    await vi.waitFor(() => expect(image()?.naturalWidth).toBe(180));
-    state.assetRenewed = {
-      _tag: "Success",
-      url: "/icon-512x512.png",
-      expiresAt: Number.MAX_SAFE_INTEGER,
-    };
+  it.each([false, true])(
+    "re-mints embedded workspace images when files refresh (read-only=%s)",
+    async (readOnly) => {
+      using _settings = setup();
+      localStorage.setItem("t3code.fileExplorerOpen", "true");
+      state.assetUrl = {
+        _tag: "Success",
+        url: "/apple-touch-icon.png",
+        expiresAt: Number.MAX_SAFE_INTEGER,
+      };
+      const preview = markdownPreview(false, "![diagram](diagram.png)\n", "notes.mdx");
+      state.file = { ...state.file!, readOnly };
+      await using screen = await render(preview);
+      const image = () => screen.container.querySelector<HTMLImageElement>('img[alt="diagram"]');
+      await vi.waitFor(() => expect(image()?.naturalWidth).toBe(180));
+      state.assetRenewed = {
+        _tag: "Success",
+        url: "/icon-512x512.png",
+        expiresAt: Number.MAX_SAFE_INTEGER,
+      };
 
-    await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
+      await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
 
-    await vi.waitFor(() => {
-      expect(image()?.src).toContain("/icon-512x512.png");
-      expect(image()?.naturalWidth).toBe(512);
-    });
-  });
+      await vi.waitFor(() => {
+        expect(image()?.src).toContain("/icon-512x512.png");
+        expect(image()?.naturalWidth).toBe(512);
+      });
+    },
+  );
 });
 
 describe("large rendered Markdown image refresh", () => {

@@ -3250,7 +3250,10 @@ function FilePreviewPanelContent({
                     ? {}
                     : { publicationAttention: queriedFile.authoritativeData.publicationAttention })}
                   truncated={file.data.truncated}
-                  workspaceMutationId={workspaceMutationId}
+                  workspaceMutationId={withRefreshRevision(
+                    workspaceMutationId,
+                    fileRefreshRevision,
+                  )}
                   readOnly
                   onPendingChange={handlePendingChange}
                   onSaveFailure={handleSaveFailure}

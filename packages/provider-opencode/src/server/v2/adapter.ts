@@ -5881,7 +5881,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
               detail: `OpenCode fork boundary turn ${forkInput.providerTurnId} was not found`,
             });
           }
-          // The cut comes from the next retained turn: a slash command cuts at its cursor.
+          // A next slash command bounds the cut at its cursor unless a native prompt comes first.
           const next =
             selected === undefined
               ? undefined
