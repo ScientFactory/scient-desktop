@@ -418,15 +418,21 @@ export const signInDetectionScript = String.raw`(() => {
   const invisibleAnchors = Array.from(document.querySelectorAll("iframe")).filter(frame =>
     /^https:\/\/(www\.)?(google\.com|recaptcha\.net)\/recaptcha\/(api2|enterprise)\/anchor\?(.*&)?size=invisible(&|$)/i.test(frame.getAttribute("src") ?? ""));
   const invisibleKeys = new Set(invisibleAnchors.map(frame => new URL(frame.src).searchParams.get("k")).filter(Boolean));
-  // The badge is decoration while it holds no frame but an invisible anchor and no field.
+  // The badge is decoration while it shows no text and nothing but invisible anchors.
   const badgeDecoration = (element) => {
     const badge = element.closest(".grecaptcha-badge");
-    return badge !== null &&
-      !Array.from(badge.querySelectorAll("iframe")).some(frame => !invisibleAnchors.includes(frame) && sized(frame)) &&
-      !Array.from(badge.querySelectorAll("input, select, textarea")).some(visible);
+    return badge !== null && !(badge.innerText ?? "").trim() &&
+      !Array.from(badge.querySelectorAll("iframe, img, canvas, svg, video, button, input, select, textarea, a, [role=button]"))
+        .some(inner => !invisibleAnchors.includes(inner) && visible(inner));
   };
-  const captchaBoxes = Array.from(document.querySelectorAll('[class*=captcha i], [id*=captcha i]')).filter(box => !badgeDecoration(box) &&
-    !(box.form && box.type === "submit" && invisibleKeys.has(box.getAttribute("data-sitekey"))) &&
+  // The bound submit: its form's one submit with an invisible anchor's key, not named as a check.
+  const boundSubmit = (box) => {
+    const key = box.getAttribute("data-sitekey");
+    return Boolean(box.form) && box.type === "submit" && invisibleKeys.has(key) &&
+      Array.from(box.form.elements).filter(other => other.type === "submit" && other.getAttribute("data-sitekey") === key).length === 1 &&
+      !/robot|human|verif|captcha|challenge|puzzle/i.test([box.innerText, box.value, box.getAttribute("aria-label"), box.title].join(" "));
+  };
+  const captchaBoxes = Array.from(document.querySelectorAll('[class*=captcha i], [id*=captcha i]')).filter(box => !badgeDecoration(box) && !boundSubmit(box) &&
     !(/^(this (site|page|form) is )?protected by (re|h)?captcha( and (the google|its) privacy policy and terms of service apply)?\.?$/i.test((box.innerText ?? "").trim().replace(/\s+/g, " ")) &&
       !Array.from(box.querySelectorAll("input, select, textarea")).some(visible) &&
       !Array.from(box.querySelectorAll("iframe, img, canvas, svg, button")).some(sized)));

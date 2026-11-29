@@ -164,15 +164,28 @@ it("asks no one to solve an invisible reCAPTCHA, only one the page shows", async
     await checked(
       `<div class="g-recaptcha" data-badge="inline" data-size="invisible">${image}<input type="text" name="answer"></div>`,
     );
-    // Only the submit an invisible anchor's key binds is excused; another sitekey button is a check,
-    // typed as a button or left to submit.
-    const robot = (type: string) =>
+    // Only the form's one submit an invisible anchor's key binds is excused; another sitekey
+    // button is a check, typed as a button or left to submit, with its own key or the same one.
+    const robot = (attributes: string, before = false) => {
+      const check = `<button ${attributes} class="captcha-check">I am not a robot</button>`;
+      return form.replace(submit, before ? check + submit : submit + check) + badge;
+    };
+    await checked("", robot('type="button" data-sitekey="other"'));
+    await checked("", robot('data-sitekey="other"'));
+    await checked("", robot('data-sitekey="key"', true));
+    await checked(
+      "",
       form.replace(
         submit,
-        `${submit}<button ${type} class="captcha-check" data-sitekey="other">I am not a robot</button>`,
-      ) + badge;
-    await checked("", robot('type="button"'));
-    await checked("", robot(""));
+        '<button class="captcha-check" data-sitekey="key">I am not a robot</button>',
+      ) + badge,
+    );
+    // A verification control shown in the badge is the person's, with or without the anchor.
+    const robotButton = '<button type="button">I am not a robot</button>';
+    await checked(`<div class="grecaptcha-badge">${robotButton}</div>`);
+    await checked(
+      `<div class="grecaptcha-badge">${robotButton}<iframe title="reCAPTCHA" width="256" height="60" src="https://www.google.com/recaptcha/api2/anchor?ar=1&k=key&size=invisible"></iframe></div>`,
+    );
     // A logo beside the submit the invisible check is bound to is no challenge.
     answer.body = form.replace(submit, image + submit) + badge;
     await page.goto("https://idp.example.ac.il/login");
