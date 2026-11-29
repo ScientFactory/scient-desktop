@@ -1,7 +1,8 @@
 import "~/index.css";
 
 import { createMemoryHistory } from "@tanstack/react-router";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import type { Editor } from "@tiptap/core";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
@@ -9,6 +10,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
+import { useComposerDraftStore } from "~/composerDraftStore";
 // Loaded here so its slow first transform stays out of the test's timeout.
 import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
@@ -132,7 +134,8 @@ it("keeps a message that nothing can answer, until it is cleared", async () => {
   await expect.element(page.getByRole("button", { name: "Connect models" })).toBeVisible();
 
   // It belongs to that message: a new one starts without it.
-  await userEvent.fill(editor, "");
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
+  await expect.element(editor).not.toHaveTextContent("Plan the assay");
   await expect.element(note).not.toBeInTheDocument();
   await userEvent.keyboard("Another");
   await expect.element(editor).toHaveTextContent("Another");
@@ -276,6 +279,52 @@ it("still runs a command that needs no model", async () => {
   await expect.element(editor).not.toHaveTextContent("/clear");
   await expect.element(note).not.toBeInTheDocument();
   expect(sentMessages()).toEqual([]);
+});
+
+it("keeps a command with an image, which goes to a model", async () => {
+  const providers = [EMPTY_SCIENT, CODEX_PROVIDER];
+  await using _app = await openThread("setup-image", "scient", "", providers);
+  const target = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("setup-image"));
+  const file = new File(["gel"], "gel.png", { type: "image/png" });
+  useComposerDraftStore.getState().addImages(target, [
+    {
+      type: "image",
+      id: "gel",
+      name: file.name,
+      mimeType: file.type,
+      sizeBytes: file.size,
+      previewUrl: "data:image/png;base64,",
+      file,
+    },
+  ]);
+  await userEvent.click(editor);
+  await userEvent.keyboard("/clear ");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(note).toBeVisible();
+  await expect.element(editor).toHaveTextContent("/clear");
+  expect(sentMessages()).toEqual([]);
+});
+
+it("does not carry over to a message written while its card is open", async () => {
+  const providers = [EMPTY_SCIENT, CODEX_PROVIDER];
+  await using _app = await openThread("setup-replaced", "scient", "", providers);
+  await userEvent.click(editor);
+  await userEvent.keyboard("Plan the assay{Enter}");
+  const signIn = page.getByRole("button", { name: "Sign in to Scient" });
+  await signIn.click();
+  const card = page.getByRole("dialog");
+  await expect.element(card.getByText("OpenAI")).toBeVisible();
+
+  // The card blocks typing, but dictation can still add text.
+  const element = editor.element() as HTMLElement & { readonly editor: Editor };
+  element.editor.commands.clearContent(true);
+  await expect.element(element).not.toHaveTextContent("Plan the assay");
+  element.editor.commands.insertContent("Another message");
+  await expect.element(element).toHaveTextContent("Another message");
+  await expect.element(card).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(card).not.toBeInTheDocument();
+  await expect.element(note).not.toBeInTheDocument();
 });
 
 it("does not stop a message to a thread that is running", async () => {

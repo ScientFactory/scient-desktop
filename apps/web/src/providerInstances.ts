@@ -295,15 +295,18 @@ export function resolveSelectableProviderInstance(
 }
 
 // SCIENT-FORK:START — an automatic choice goes to a provider that can answer, Scient first.
-/** Ready, with a model the picker offers, or the default its driver starts with. */
-function canProviderInstanceAnswer(entry: ProviderInstanceEntry): boolean {
-  if (!isProviderInstancePickerReady(entry)) return false;
+/** A model the picker offers, or the default its driver starts with. */
+function resolveVisibleAutomaticModel(entry: ProviderInstanceEntry): string | undefined {
   const models = entry.models.filter(
     (model) => model.isCustom || !entry.hiddenModels?.includes(model.slug),
   );
   // A driver's own default only stands in for a list it does not report.
-  if (models.length === 0 && entry.models.length > 0) return false;
-  return resolveAutomaticModel(entry.driverKind, models) !== undefined;
+  if (models.length === 0 && entry.models.length > 0) return undefined;
+  return resolveAutomaticModel(entry.driverKind, models);
+}
+
+function canProviderInstanceAnswer(entry: ProviderInstanceEntry): boolean {
+  return isProviderInstancePickerReady(entry) && resolveVisibleAutomaticModel(entry) !== undefined;
 }
 
 /**
@@ -343,6 +346,11 @@ export function resolveProjectDefaultProviderModelSelection(
       undefined,
     ) ??
     resolveSelectableProviderInstanceEntry(entries, undefined);
-  const model = entry ? getDefaultProviderInstanceModel(providers, entry.instanceId) : undefined;
+  // SCIENT-FORK:START — a visible model first, as the provider choice counts them.
+  const model = entry
+    ? (resolveVisibleAutomaticModel(entry) ??
+      getDefaultProviderInstanceModel(providers, entry.instanceId))
+    : undefined;
+  // SCIENT-FORK:END
   return entry && model ? { instanceId: entry.instanceId, model } : null;
 }

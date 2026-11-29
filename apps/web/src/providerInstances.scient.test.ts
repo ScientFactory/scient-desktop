@@ -175,6 +175,23 @@ describe("the automatic provider for a new chat", () => {
     expect(projectDefault([custom, codex()], hidden)?.instanceId).toBe("scient");
   });
 
+  it("uses a model that is not hidden", () => {
+    const hidden = {
+      providerInstances: {},
+      projectSettingsOverrides: {},
+      providerModelPreferences: { scient: { hiddenModels: ["local/first"], modelOrder: [] } },
+    } as never;
+    const ready = scient({
+      status: "ready",
+      models: [model("local/first"), model("local/second")],
+    });
+    expect(projectDefault([ready, codex()])?.model).toBe("local/first");
+    expect(projectDefault([ready, codex()], hidden)).toEqual({
+      instanceId: "scient",
+      model: "local/second",
+    });
+  });
+
   it("skips an agent that only lists models hidden by default", () => {
     const onlyOld = scient({ status: "ready", models: [model("anthropic/claude-opus-4-5")] });
     expect(automatic([onlyOld, codex()])).toBe("codex");

@@ -83,16 +83,20 @@ describe("a message that cannot be answered", () => {
 });
 
 describe("a command that needs no model", () => {
-  it.each([
-    "/usage-limits",
-    "/clear ",
-    "/fork",
-    "/feedback",
-    "/feedback I cannot connect a model",
-    "/feedback-openai slow",
-  ])("runs %j", (prompt) => {
-    expect(runsWithoutModel(prompt)).toBe(true);
-  });
+  const draft = {
+    codexFeedback: false,
+    freshSession: true,
+    holdsOnlyText: true,
+    scientFeedback: true,
+    usageLimits: true,
+  };
+
+  it.each(["/usage-limits", "/clear ", "/fork", "/feedback", "/feedback I cannot connect a model"])(
+    "runs %j",
+    (prompt) => {
+      expect(runsWithoutModel(prompt, draft)).toBe(true);
+    },
+  );
 
   it.each([
     "",
@@ -102,6 +106,27 @@ describe("a command that needs no model", () => {
     "/clear the table",
     "/feedbacks",
   ])("leaves %j to a model", (prompt) => {
-    expect(runsWithoutModel(prompt)).toBe(false);
+    expect(runsWithoutModel(prompt, draft)).toBe(false);
+  });
+
+  it("leaves a command with anything attached to a model, except Scient's feedback", () => {
+    const attached = { ...draft, codexFeedback: true, holdsOnlyText: false };
+    for (const prompt of ["/usage-limits", "/clear", "/fork", "/feedback-openai slow"]) {
+      expect(runsWithoutModel(prompt, attached)).toBe(false);
+    }
+    expect(runsWithoutModel("/feedback slow", attached)).toBe(true);
+  });
+
+  it("leaves a command that is not offered here to a model", () => {
+    expect(runsWithoutModel("/usage-limits", { ...draft, usageLimits: false })).toBe(false);
+    expect(runsWithoutModel("/clear", { ...draft, freshSession: false })).toBe(false);
+    expect(runsWithoutModel("/feedback-openai slow", draft)).toBe(false);
+    expect(runsWithoutModel("/feedback-openai slow", { ...draft, codexFeedback: true })).toBe(true);
+  });
+
+  it("without Scient's feedback, leaves /feedback to Codex or a model", () => {
+    const browser = { ...draft, scientFeedback: false };
+    expect(runsWithoutModel("/feedback slow", browser)).toBe(false);
+    expect(runsWithoutModel("/feedback slow", { ...browser, codexFeedback: true })).toBe(true);
   });
 });

@@ -26,6 +26,7 @@ import {
 import { applyVoiceTranscript } from "../../scient/voice/voiceComposerInsert.ts";
 import { useScientVoiceDraftOrigin } from "../../scient/voice/voiceDraftOrigin.ts";
 // SCIENT-FORK:START — model setup when a message needs it.
+import { feedbackAvailable } from "../../scient/feedback/FeedbackDialog.tsx";
 import { ComposerModelSetupNote } from "../../scient/providerConnection/ComposerModelSetupNote.tsx";
 import { useModelPickerOverlay } from "../../scient/providerConnection/ModelPickerOverlayContext.ts";
 import {
@@ -1599,7 +1600,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     needsModelSetupToSend && hasMessageToSend && modelSetupAttempt === modelSetupAttemptKey;
   // Signing in changes the provider before it finishes, so an open card keeps the note.
   const showModelSetupNote = modelSetupDue || modelSetupOverlay.instanceId !== null;
-  if (modelSetupAttempt !== null && !showModelSetupNote) setModelSetupAttempt(null);
+  if (
+    modelSetupAttempt !== null &&
+    (!showModelSetupNote || !hasMessageToSend || modelSetupAttempt !== modelSetupAttemptKey)
+  )
+    setModelSetupAttempt(null);
   const setModelSetupCard = useStableCallback((instanceId: ProviderInstanceId | null) => {
     modelSetupOverlay.setInstanceId(instanceId);
     // The note goes as its card closes, so focus returns to the message it was about.
@@ -2611,7 +2616,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       // With no provider, or one whose Send is off, these commands could not run either.
       (noProviderAvailable ||
         providerSendBlockReason !== null ||
-        !runsWithoutModel(promptRef.current)) &&
+        !runsWithoutModel(promptRef.current, {
+          holdsOnlyText:
+            !composerDraftHasUserContent({ ...composerDraft, prompt: "" }) &&
+            countPreparingComposerImages(attachmentTargetKey) === 0,
+          usageLimits: props.onUsageLimitsCommand !== undefined,
+          freshSession: props.onFreshSession !== undefined,
+          codexFeedback: selectedProvider === "codex",
+          scientFeedback: feedbackAvailable(),
+        })) &&
       readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
     ) {
       event?.preventDefault();

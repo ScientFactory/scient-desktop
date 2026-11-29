@@ -1,4 +1,5 @@
 import type { ServerProvider } from "@t3tools/contracts";
+import { parseCodexFeedbackCommand } from "@t3tools/client-runtime/state/threads";
 import { isClearComposerCommand } from "@t3tools/shared/composerTrigger";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 
@@ -50,13 +51,33 @@ export function canSignInFromManageCard(provider: ServerProvider): boolean {
     : (provider.connection?.methods.length ?? 0) > 0;
 }
 
-/** A command the app runs itself, so it works with no model. `/side` sends a message. */
-export function runsWithoutModel(prompt: string): boolean {
+/**
+ * A command the app runs itself, so it works with no model. These are the conditions a send
+ * uses (`useComposerSend`); otherwise the command is a message. `/side` always sends one.
+ */
+export function runsWithoutModel(
+  prompt: string,
+  draft: {
+    /** Nothing is attached, and it is not a reply. */
+    readonly holdsOnlyText: boolean;
+    readonly usageLimits: boolean;
+    readonly freshSession: boolean;
+    /** Codex is selected, so its own feedback command is offered. */
+    readonly codexFeedback: boolean;
+    /** Scient's feedback is offered, so `/feedback` is Scient's, not Codex's. */
+    readonly scientFeedback: boolean;
+  },
+): boolean {
+  // With anything attached, this asks to remove it and sends nothing.
+  if (draft.scientFeedback && parseScientFeedbackCommand(prompt) !== null) return true;
+  if (!draft.holdsOnlyText) return false;
+  const codexFeedback = draft.scientFeedback ? codexOpenAiFeedbackText(prompt) : prompt;
   return (
-    isUsageLimitsCommand(prompt) ||
-    isClearComposerCommand(prompt) ||
+    (draft.usageLimits && isUsageLimitsCommand(prompt)) ||
+    (draft.freshSession && isClearComposerCommand(prompt)) ||
     isStandaloneForkSlashCommand(prompt) ||
-    parseScientFeedbackCommand(prompt) !== null ||
-    codexOpenAiFeedbackText(prompt) !== null
+    (draft.codexFeedback &&
+      codexFeedback !== null &&
+      parseCodexFeedbackCommand(codexFeedback) !== null)
   );
 }
