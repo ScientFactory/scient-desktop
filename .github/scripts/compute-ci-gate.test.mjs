@@ -93,6 +93,10 @@ NodeTest.test("known suite-specific inputs select only their consumer", () => {
     "apps/server/src/scient/compute/managed-python/pyproject.toml",
   ])
     NodeAssert.deepEqual(computeQualificationSuites([path]), managed, path);
+  NodeAssert.deepEqual(
+    computeQualificationSuites([".github/actions/setup-apt-mirrors/action.yml"]),
+    suites(true, false, false, "linux"),
+  );
 });
 
 NodeTest.test(

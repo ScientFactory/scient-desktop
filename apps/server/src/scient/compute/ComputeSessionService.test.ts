@@ -55,6 +55,7 @@ import {
 import {
   ComputeSessionService,
   DEFAULT_COMPUTE_SESSION_SERVICE_OPTIONS,
+  recordExecutionSource,
   type ComputeRuntimeBinding,
   layerWithRuntimeBindings,
   type ComputeSessionServiceOptions,
@@ -5267,4 +5268,39 @@ describe("compute session under load", () => {
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
+
+  it("evicts the oldest execution provenance entry once the default 256-entry window fills", () => {
+    let sources: NonNullable<ComputeDiagnosticContext["executionSources"]> = new Map();
+    const firstId = ComputeExecutionId.make("source-0");
+    for (let index = 0; index < 256; index += 1) {
+      sources = recordExecutionSource(sources, ComputeExecutionId.make(`source-${index}`), {
+        relativePath: "analysis.py",
+        startLine: index,
+        lineCount: 1,
+      });
+    }
+    expect(sources.size).toBe(256);
+    expect(sources.has(firstId)).toBe(true);
+
+    sources = recordExecutionSource(sources, ComputeExecutionId.make("source-256"), {
+      relativePath: "analysis.py",
+      startLine: 256,
+      lineCount: 1,
+    });
+    expect(sources.size).toBe(256);
+    expect(sources.has(firstId)).toBe(false);
+    expect(sources.has(ComputeExecutionId.make("source-1"))).toBe(true);
+    expect(sources.has(ComputeExecutionId.make("source-256"))).toBe(true);
+
+    for (const invalid of [Number.NaN, Number.POSITIVE_INFINITY, 1.5, -1]) {
+      expect(() =>
+        recordExecutionSource(
+          sources,
+          ComputeExecutionId.make("source-invalid"),
+          { relativePath: "analysis.py", startLine: 0, lineCount: 1 },
+          invalid,
+        ),
+      ).toThrow(RangeError);
+    }
+  });
 });

@@ -98,6 +98,7 @@ NodeTest.test(
       "scripts/lib/cli-external-packages.ts",
       "scripts/lib/resolve-catalog.ts",
       "patches/native.patch",
+      "apps/mobile/package.json",
       "pnpm-lock.yaml",
       ".github/workflows/remote-server-packaging.yml",
       ".github/workflows/ci.yml",
@@ -162,6 +163,7 @@ NodeTest.test(
       // Prove each side's contribution independently of the manifest paths in the full diff.
       NodeAssert.equal(gate("packages/old-worker/src/worker.ts"), true);
       NodeAssert.equal(gate("packages/new-worker/src/worker.ts"), true);
+      NodeAssert.equal(gate("apps/mobile/package.json"), true);
       NodeAssert.equal(gate("packages/unused/src/worker.ts"), false);
       NodeAssert.equal(
         gate("packages/unused/src/worker.ts", { base: "0".repeat(40), head, cwd }),

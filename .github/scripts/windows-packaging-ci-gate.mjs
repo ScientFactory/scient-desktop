@@ -274,6 +274,8 @@ const REMOTE_SERVER_INPUTS = new Set([
   "infra/task-cache/src/remoteCache.ts",
   ".github/scripts/ci-comparison-base.cjs",
   "apps/desktop/package.json",
+  // .pnpmfile.cjs reads apps/mobile/package.json during filtered pnpm install.
+  "apps/mobile/package.json",
   "apps/web/test/scientCpuThrottle.ts",
   "third-party-licenses.config.json",
   "apps/mobile/modules/t3-composer-editor/LICENSE",

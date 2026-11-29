@@ -308,6 +308,33 @@ export const DEFAULT_COMPUTE_SESSION_SERVICE_OPTIONS: ComputeSessionServiceOptio
   maximumSessionOutputBytes: 32 * 1024 * 1024,
 };
 
+const DEFAULT_MAXIMUM_EXECUTION_SOURCES = 256;
+
+type ExecutionSourceMap = NonNullable<ComputeDiagnosticContext["executionSources"]>;
+type ExecutionSourceEntry =
+  ExecutionSourceMap extends ReadonlyMap<string, infer Value> ? Value : never;
+
+export function recordExecutionSource(
+  previous: ExecutionSourceMap,
+  executionId: ComputeExecutionId,
+  entry: ExecutionSourceEntry,
+  limit = DEFAULT_MAXIMUM_EXECUTION_SOURCES,
+): ExecutionSourceMap {
+  if (!Number.isSafeInteger(limit) || limit < 0) {
+    throw new RangeError(
+      `maximumExecutionSources must be a non-negative safe integer, received ${String(limit)}.`,
+    );
+  }
+  const next = new Map(previous);
+  next.set(executionId, entry);
+  while (next.size > limit) {
+    const oldest = next.keys().next().value;
+    if (oldest === undefined) break;
+    next.delete(oldest);
+  }
+  return next;
+}
+
 type ComputeOperation = ComputeOperationError["operation"];
 type ComputeReason = ComputeOperationError["reason"];
 
@@ -617,6 +644,24 @@ const make = Effect.gen(function* () {
   const bindings = [...(yield* ComputeRuntimeBindings)];
   const options = yield* ComputeSessionServiceConfig;
   const maximumPending = options.maximumPendingExecutions ?? MAXIMUM_PENDING_COMPUTE_EXECUTIONS;
+  if (!Number.isSafeInteger(maximumPending) || maximumPending < 0) {
+    return yield* Effect.die(
+      new RangeError(
+        `maximumPendingExecutions must be a non-negative safe integer, received ${String(maximumPending)}.`,
+      ),
+    );
+  }
+  const maximumExecutionSources = options.maximumExecutionSources;
+  if (
+    maximumExecutionSources !== undefined &&
+    (!Number.isSafeInteger(maximumExecutionSources) || maximumExecutionSources < 0)
+  ) {
+    return yield* Effect.die(
+      new RangeError(
+        `maximumExecutionSources must be a non-negative safe integer, received ${String(maximumExecutionSources)}.`,
+      ),
+    );
+  }
   const hostEnvironment = yield* HostProcess.Environment;
   const startupSlots = yield* Semaphore.make(
     positiveHostLimit(
@@ -2176,19 +2221,20 @@ const make = Effect.gen(function* () {
     yield* syncQueueCounters(operation, live, !batchCell);
     if (execution.request.source._tag === "document") {
       const source = execution.request.source;
-      yield* Ref.update(live.executionSourcesRef, (previous) => {
-        const next = new Map(previous);
-        next.set(executionId, {
-          relativePath: source.path,
-          startLine: source.range?.startLine ?? 0,
-          lineCount: execution.request.code.split("\n").length,
-        });
-        // Keep provenance after completion, not the full submitted code. Old
-        // functions can still fail; evicted entries must produce no guessed link.
-        if (next.size > (options.maximumExecutionSources ?? 256))
-          next.delete(next.keys().next().value!);
-        return next;
-      });
+      // Keep provenance after completion, not the full submitted code. Old
+      // functions can still fail; evicted entries must produce no guessed link.
+      yield* Ref.update(live.executionSourcesRef, (previous) =>
+        recordExecutionSource(
+          previous,
+          executionId,
+          {
+            relativePath: source.path,
+            startLine: source.range?.startLine ?? 0,
+            lineCount: execution.request.code.split("\n").length,
+          },
+          maximumExecutionSources,
+        ),
+      );
     }
     return {
       executionId,

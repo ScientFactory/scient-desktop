@@ -158,6 +158,8 @@ export function computeQualificationSuites(paths, context = null) {
       realKernel = true;
       managedPython = true;
       allPlatforms = true;
+    } else if (path.startsWith(".github/actions/setup-apt-mirrors/")) {
+      realKernel = true;
     } else if (broadExact.has(path) || broadPrefixes.some((prefix) => path.startsWith(prefix))) {
       realKernel = true;
       managedPython = true;

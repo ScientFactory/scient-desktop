@@ -221,6 +221,9 @@ export default mergeConfig(
       // SCIENT-FORK:END
       setupFiles: [
         "./src/testUtils/gitConfig.setup.ts",
+        // SCIENT-FORK:START — deduplicate repeated gitConfig.setup.ts env appends in isolate:false workers.
+        "./src/testUtils/gitConfig.scient.setup.ts",
+        // SCIENT-FORK:END
         "./src/testUtils/managedServiceEnv.setup.ts",
         // SCIENT-FORK:START — Git cannot reach the source checkout from a test.
         "./src/testUtils/checkoutIsolation.setup.ts",

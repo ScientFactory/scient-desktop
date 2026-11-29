@@ -62,6 +62,13 @@ export function admitComputeExecution(
   executionId: ComputeExecutionId,
   limit = MAXIMUM_PENDING_COMPUTE_EXECUTIONS,
 ): Effect.Effect<{ state: ComputeQueueState; position: number }, ComputeQueueFullError> {
+  if (!Number.isSafeInteger(limit) || limit < 0) {
+    return Effect.die(
+      new RangeError(
+        `Compute queue limit must be a non-negative safe integer, received ${String(limit)}.`,
+      ),
+    );
+  }
   const existing = computeQueuePositionOf(state, executionId);
   if (existing !== null) return Effect.succeed({ state, position: existing });
   if (state.pending.length >= limit) {
