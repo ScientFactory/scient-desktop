@@ -4231,6 +4231,9 @@ function ChatViewContent(props: ChatViewProps) {
             panelTabId={
               rightPanelOpen &&
               rightPanelContentShown &&
+              // PreviewPanel's own condition: without these it shows a message, not the page.
+              canOperatePreview &&
+              browserAvailable &&
               renderedRightPanelSurface?.kind === "preview"
                 ? renderedRightPanelSurface.resourceId
                 : null

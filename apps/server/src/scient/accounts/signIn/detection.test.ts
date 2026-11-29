@@ -150,6 +150,11 @@ it("asks no one to solve an invisible reCAPTCHA, only one the page shows", async
       form + `<div>${image}<button type="button" class="captcha-reload">New image</button></div>`;
     await page.goto("https://idp.example.ac.il/login");
     expect(await page.evaluate(signInStopScript)).toEqual({ limited: false, captcha: true });
+    // A logo beside the submit named after the invisible check is no challenge.
+    answer.body = form.replace('<form method="post">', `<form method="post">${image}`) + badge;
+    await page.goto("https://idp.example.ac.il/login");
+    expect(decodeDetection(await page.evaluate(signInDetectionScript)).challenge).toBeNull();
+    expect(await page.evaluate(signInStopScript)).toEqual({ limited: false, captcha: false });
   } finally {
     await browser.close();
   }

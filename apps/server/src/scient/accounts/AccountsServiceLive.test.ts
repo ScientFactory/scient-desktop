@@ -4935,6 +4935,45 @@ describe("AccountsService and Main", () => {
     }),
   );
 
+  it.effect("keeps a login's proven earlier password offered once it is given its username", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const { accountId } = yield* service.save({
+        name: "Unnamed login",
+        details: { kind: "website", sites: ["idp.example.edu"] },
+        secrets: { password: { type: "scient", value: "working-A" } },
+      });
+      yield* service.recordUse(
+        {
+          target: { type: "account", accountId },
+          action: "sign-in",
+          signInOutcome: "signed-in",
+          outcome: "ok",
+          savedPasswordUsed: true,
+        },
+        undefined,
+        true,
+      );
+      yield* service.keepTyped(accountId, {
+        username: "person@example.edu",
+        password: Redacted.make("typed-B"),
+      });
+      expect(yield* earlierPasswords(service, accountId)).toEqual(["working-A"]);
+      const row = (yield* service.snapshot).accounts.find(
+        (entry) => entry.accountId === accountId,
+      )!;
+      const [earlier] = row.secrets.password!.history!;
+      expect(earlier!.provenAt).toBeDefined();
+      yield* service.usePassword(accountId, earlier!.version);
+      expect(
+        secretEquals(
+          (yield* service.resolveSecrets(accountId, ["password"])).password,
+          "working-A",
+        ),
+      ).toBe(true);
+    }),
+  );
+
   it.effect("verifies a kept password only when Scient signs in with it", () =>
     Effect.gen(function* () {
       const { service } = yield* makeHarness();

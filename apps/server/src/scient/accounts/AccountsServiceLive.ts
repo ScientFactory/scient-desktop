@@ -4299,6 +4299,14 @@ export const layer = Layer.effect(
           found && accountId === named && row.summary.details.kind === "website"
             ? namedAs(found, row.summary.details.username)
             : found;
+        // Named by this write and nothing else: its earlier passwords are the named login's too.
+        if (found && old && old !== found && identityOf(old.summary) === identityOf(row.summary)) {
+          const unnamed = identityOf(found.summary);
+          const identity = identityOf(row.summary);
+          versions = versions.map((entry) =>
+            entry.identity === unnamed ? { ...entry, identity } : entry,
+          );
+        }
         const current = row.values["password"];
         const previous = row.previous?.password;
         const moved = old?.values["password"] !== current || old?.previous?.password !== previous;

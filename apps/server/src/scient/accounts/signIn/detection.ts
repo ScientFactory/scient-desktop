@@ -425,8 +425,11 @@ export const signInDetectionScript = String.raw`(() => {
     /captcha|turnstile|challenge/i.test([frame.getAttribute("src"), frame.title, frame.name].join(" ")) ||
     captchaBoxes.some(box => box.contains(frame))));
   const captchaContent = captchaBoxes.some(box => visible(box) && (box.matches("a, button, input, [role=button], [role=link]")
-    // A control (refresh, answer, submit) counts only beside the challenge it serves.
-    ? box.parentElement !== null && shows(box.parentElement, "iframe, img, canvas", box)
+    // A control counts only as the answer or refresh of an image beside it, never as a submit.
+    ? (box.matches("input:not([type=submit], [type=button], [type=image])") ||
+        /refresh|reload|new (image|code|one)|another|change|↻|⟳|🔄/i.test([box.innerText, box.id, box.className, box.title, box.getAttribute("aria-label")].join(" ")) ||
+        (box.tagName !== "INPUT" && !(box.innerText ?? "").trim())) &&
+      box.parentElement !== null && shows(box.parentElement, "iframe, img, canvas", box)
     : shows(box, "iframe, img, canvas, svg, input, button") ||
       (box.innerText ?? "").replace(/[^.]*\bprotected by (re|h)?captcha\b[^.]*\.?/gi, "").trim() !== ""));
   const captcha = captchaFrame || captchaContent;
