@@ -32,6 +32,7 @@ const { values, positionals } = NodeUtil.parseArgs({
     "group-size": { type: "string", default: "1" },
     concurrency: { type: "string", default: "1" },
     shard: { type: "string" },
+    package: { type: "string" },
     "verify-hits": { type: "string", default: "0" },
     uncached: { type: "string", multiple: true, default: [] },
     help: { type: "boolean", short: "h" },
@@ -39,7 +40,7 @@ const { values, positionals } = NodeUtil.parseArgs({
 });
 if (values.help) {
   console.log(
-    "vp run test:cached [--group-size 1] [--concurrency 1] [--shard index/count] [--uncached file] [test files or directories]",
+    "vp run test:cached [--group-size 1] [--concurrency 1] [--shard index/count | --package dir] [--uncached file] [test files or directories]",
   );
   process.exit(0);
 }
@@ -54,15 +55,64 @@ if (![groupSize, concurrency].every((value) => Number.isSafeInteger(value) && va
 if (values.shard && positionals.length !== 1) {
   throw new Error("Sharding requires exactly one test project directory");
 }
-const candidates = values.shard
-  ? (await shardedTestFiles(NodePath.resolve(positionals[0]!), values.shard)).map((file) =>
-      toPosix(NodePath.relative(root, file)),
-    )
-  : NodeChildProcess.execFileSync(
-      "git",
-      ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-      { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
-    ).split("\0");
+// SCIENT-FORK:START — discover package suites with their own CLI options and configuration.
+function discoverPackageTests(dir: string): string[] {
+  if (NodePath.isAbsolute(dir) || dir.split(/[\\/]/).includes(".."))
+    throw new Error("Expected a package directory inside the checkout");
+  const cwd = NodePath.resolve(root, dir);
+  const manifest = JSON.parse(NodeFS.readFileSync(NodePath.join(cwd, "package.json"), "utf8")) as {
+    name: string;
+    scripts: { test: string };
+  };
+  // Only plain Vitest commands can be split into discovery arguments without a shell.
+  if (/^vp test run(?: [\w./=:-]+)*$/.test(manifest.scripts.test)) {
+    using temp = NodeFS.mkdtempDisposableSync(NodePath.join(NodeOS.tmpdir(), "cached-test-list-"));
+    const output = NodePath.join(temp.path, "files.json");
+    const [cmd, args] = resolveVpCommand([
+      "test",
+      "list",
+      ...manifest.scripts.test.split(" ").slice(3),
+      "--filesOnly",
+      `--json=${output}`,
+    ]);
+    const listed = NodeChildProcess.spawnSync(cmd, args, { cwd, stdio: "inherit" });
+    if (listed.error) throw listed.error;
+    if (listed.status === 0 && NodeFS.existsSync(output)) {
+      const entries: Array<{ file: string }> = JSON.parse(NodeFS.readFileSync(output, "utf8"));
+      const files = entries.map(({ file }) => toPosix(NodePath.relative(root, file)));
+      if (
+        files.length &&
+        files.every(
+          (file) =>
+            /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file) &&
+            !file.startsWith("../") &&
+            !NodePath.isAbsolute(file),
+        )
+      )
+        return files;
+    }
+  }
+  // In particular, the package command owns its passWithNoTests policy.
+  const [cmd, args] = resolveVpCommand(["run", "--filter", manifest.name, "test"]);
+  const result = NodeChildProcess.spawnSync(cmd, args, { cwd: root, stdio: "inherit" });
+  if (result.error) throw result.error;
+  process.exit(result.status ?? 1);
+}
+if (values.package && (values.shard || positionals.length))
+  throw new Error("--package cannot be combined with a shard or positional filters");
+const packageTests = values.package ? discoverPackageTests(values.package) : undefined;
+// SCIENT-FORK:END
+const candidates =
+  packageTests ??
+  (values.shard
+    ? (await shardedTestFiles(NodePath.resolve(positionals[0]!), values.shard)).map((file) =>
+        toPosix(NodePath.relative(root, file)),
+      )
+    : NodeChildProcess.execFileSync(
+        "git",
+        ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+      ).split("\0"));
 const filters = positionals.map((path) => toPosix(NodePath.relative(root, NodePath.resolve(path))));
 const isSelectable = (file: string) =>
   /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file) &&
@@ -74,7 +124,7 @@ if (values.shard) {
   if (rejected.length)
     throw new Error(`Discovered tests cannot be selected: ${rejected.join(", ")}`);
 }
-const files = [...new Set(candidates)].filter(isSelectable);
+const files = [...new Set(packageTests ?? candidates.filter(isSelectable))];
 if (files.length === 0) {
   console.error("No test files matched");
   process.exit(values.shard ? 0 : 1);
@@ -89,6 +139,7 @@ const run = NodeCrypto.randomBytes(16).toString("hex");
 const DEFAULT_UNCACHED_TESTS = [
   "scripts/lib/cached-tests.test.ts",
   "scripts/lib/cached-tests.scient.test.ts",
+  "scripts/test-affected.test.ts",
 ];
 const requestDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cached-tests-"));
 const requestFile = NodePath.join(requestDir, "request.json");
@@ -98,6 +149,7 @@ NodeFS.writeFileSync(
     run,
     files,
     groupSize,
+    packageDir: values.package,
     uncached: [
       ...new Set([
         ...DEFAULT_UNCACHED_TESTS.filter((file) => files.includes(file)),

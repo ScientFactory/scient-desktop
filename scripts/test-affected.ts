@@ -181,11 +181,9 @@ export function planAffectedTests({
   readonly forceAll?: boolean | undefined;
 }): AffectedTestPlan {
   const context = base && head ? { base, head, cwd: root, packages } : null;
-  const { affected, outputs } = decide(forceAll ? null : [...files], packages, forceAll, context);
-  const byName = new Map(packages.map((pkg) => [pkg.name, pkg]));
-  const testable = affected
-    .map((name) => byName.get(name))
-    .filter((pkg): pkg is WorkspacePackage => pkg !== undefined && pkg.hasTest)
+  const { affected, outputs } = decide([...files], packages, false, context);
+  const testable = packages
+    .filter((pkg) => pkg.hasTest && (forceAll || affected.includes(pkg.name)))
     .sort((a, b) => a.name.localeCompare(b.name));
   const allTestableCount = packages.filter((pkg) => pkg.hasTest).length;
   const full = forceAll || (files.length > 0 && testable.length === allTestableCount);
@@ -221,21 +219,44 @@ function git(cwd: string, args: ReadonlyArray<string>): string {
   });
 }
 
-export function resolveHeadForScopedDiffs(root: string): string | undefined {
-  // The CI gates read these blobs and enumerate workspace package manifests at each revision.
-  const dirty = git(root, [
-    "status",
-    "--porcelain=v1",
-    "-z",
-    "--untracked-files=all",
-    "--no-renames",
-    "--",
-    ":(glob)**/package.json",
-    "pnpm-lock.yaml",
-    "pnpm-workspace.yaml",
-    "apps/server/vite.config.ts",
-  ]);
-  return dirty ? undefined : git(root, ["rev-parse", "HEAD"]).trim();
+function isScopedInput(path: string): boolean {
+  return (
+    NodePath.posix.basename(path) === "package.json" ||
+    ["pnpm-lock.yaml", "pnpm-workspace.yaml", "apps/server/vite.config.ts"].includes(path)
+  );
+}
+
+export function scopedGitInputs(root: string) {
+  // Porcelain -z uses slash-separated paths and puts a rename/copy source in the next field.
+  const status = git(root, ["status", "--porcelain=v1", "-z", "-uall"]).split("\0");
+  let dirty = false;
+  for (let i = 0; i < status.length; i++) {
+    const entry = status[i]!;
+    if (isScopedInput(entry.slice(3))) dirty = true;
+    if (/[RC]/.test(entry.slice(0, 2)) && isScopedInput(status[++i]!)) dirty = true;
+  }
+  const hiddenChanges: string[] = [];
+  let flagged = false;
+  for (const entry of git(root, ["ls-files", "-v", "--stage", "-z"]).split("\0")) {
+    if (!/^[a-zS] /.test(entry)) continue;
+    const tab = entry.indexOf("\t");
+    const path = entry.slice(tab + 1);
+    if (!isScopedInput(path)) continue;
+    flagged = true;
+    const [, mode, blob] = entry.slice(0, tab).split(" ");
+    const stat = NodeFS.lstatSync(NodePath.join(root, path), { throwIfNoEntry: false });
+    if (
+      !stat?.isFile() ||
+      !mode?.startsWith("100") ||
+      git(root, ["hash-object", "--", path]).trim() !== blob
+    ) {
+      hiddenChanges.push(path);
+    }
+  }
+  return {
+    head: dirty || flagged ? undefined : git(root, ["rev-parse", "HEAD"]).trim(),
+    hiddenChanges,
+  };
 }
 
 function countTestFiles(root: string, dir: string): number {
@@ -332,7 +353,7 @@ function runCommand(command: string, args: ReadonlyArray<string>, cwd: string): 
   return result.status ?? 1;
 }
 
-export function cachedTestArgs(dirs: ReadonlyArray<string>, workers: number, groupSize = "4") {
+export function cachedTestArgs(workers: number, groupSize = "4") {
   const size = Number(groupSize);
   if (!Number.isSafeInteger(size) || size < 1)
     throw new Error("--group-size must be a positive integer");
@@ -342,7 +363,7 @@ export function cachedTestArgs(dirs: ReadonlyArray<string>, workers: number, gro
     String(workers),
     "--group-size",
     String(size),
-    ...dirs,
+    "--package",
   ];
 }
 
@@ -390,7 +411,8 @@ function main(): void {
   const untracked = git(root, ["ls-files", "--others", "--exclude-standard", "-z"])
     .split("\0")
     .filter(Boolean);
-  const files = [...new Set([...changed, ...untracked])].sort();
+  const { head, hiddenChanges } = scopedGitInputs(root);
+  const files = [...new Set([...changed, ...untracked, ...hiddenChanges])].sort();
 
   const packages = readWorkspace();
   const plan = planAffectedTests({
@@ -398,7 +420,7 @@ function main(): void {
     packages,
     root,
     base,
-    head: resolveHeadForScopedDiffs(root),
+    head,
     forceAll: Boolean(values.all),
   });
 
@@ -439,15 +461,9 @@ function main(): void {
 
   // Mobile's nested module manifests would run their tests outside the mobile Vitest projects.
   const cached = useCache ? runnable.filter((pkg) => pkg.dir !== "apps/mobile") : [];
-  // The desktop Vitest project also owns tests outside apps/desktop.
-  const dirs = cached.flatMap((pkg) =>
-    pkg.dir === "apps/desktop" ? [pkg.dir, "native/kde-snap-shot"] : [pkg.dir],
-  );
-  const cachedArgs = useCache
-    ? cachedTestArgs(dirs, serverWorkers, values["group-size"])
-    : undefined;
+  const cacheArgs = useCache ? cachedTestArgs(serverWorkers, values["group-size"]) : [];
   if (plan.nodeTests.length) run("node", ["--test", ...plan.nodeTests]);
-  if (cachedArgs && dirs.length) run("node", cachedArgs);
+  for (const pkg of cached) run("node", [...cacheArgs, pkg.dir]);
   const regular = runnable.filter((pkg) => !cached.includes(pkg));
   const nonServer = regular.filter((pkg) => pkg.name !== "t3");
   if (nonServer.length) {

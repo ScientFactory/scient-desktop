@@ -9,7 +9,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   cachedTestArgs,
   planAffectedTests,
-  resolveHeadForScopedDiffs,
+  scopedGitInputs,
   selectNodeTests,
   type WorkspacePackage,
 } from "./test-affected.ts";
@@ -23,13 +23,12 @@ const root = NodePath.resolve(import.meta.dirname, "..");
 const packages = readWorkspace();
 
 describe("test:affected planning", () => {
-  it("batches the same package selection and respects explicit group sizes", () => {
-    const dirs = ["apps/server", "packages/shared"];
+  it("respects the default and explicit cache group sizes", () => {
     const args = ["scripts/test-cached.ts", "--concurrency", "2", "--group-size"];
-    expect(cachedTestArgs(dirs, 2)).toEqual([...args, "4", ...dirs]);
-    expect(cachedTestArgs(dirs, 2, "1")).toEqual([...args, "1", ...dirs]);
+    expect(cachedTestArgs(2)).toEqual([...args, "4", "--package"]);
+    expect(cachedTestArgs(2, "1")).toEqual([...args, "1", "--package"]);
     for (const size of ["0", "-1", "1.5", "x"])
-      expect(() => cachedTestArgs(dirs, 2, size)).toThrow("--group-size");
+      expect(() => cachedTestArgs(2, size)).toThrow("--group-size");
   });
 
   it("selects only the owning package and its workspace dependents for scoped changes", () => {
@@ -129,7 +128,7 @@ describe("test:affected planning", () => {
   });
 });
 
-function cliFixture() {
+function cliFixture(realCache = false) {
   const temp = NodeFS.mkdtempDisposableSync(NodePath.join(NodeOS.tmpdir(), "test-affected-"));
   const write = (path: string, text: string) => {
     const file = NodePath.join(temp.path, path);
@@ -149,13 +148,21 @@ function cliFixture() {
     const { status, stdout, stderr, error } = NodeChildProcess.spawnSync(
       process.execPath,
       ["scripts/test-affected.ts", ref, "--server-workers", "1", ...flags],
-      { cwd: temp.path, encoding: "utf8" },
+      {
+        cwd: temp.path,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          VITE_CACHE_PATH: NodePath.join(temp.path, "node_modules-cache"),
+          VP_REMOTE_CACHE: "off",
+        },
+      },
     );
     if (error) throw error;
     return { status, output: stdout + stderr };
   };
   try {
-    write(".gitignore", "node_modules\n");
+    write(".gitignore", "node_modules\nnode_modules-cache\n");
     write("package.json", '{"type":"module","scripts":{}}');
     write("pnpm-workspace.yaml", "packages:\n  - apps/*\n");
     for (const [dir, name] of [
@@ -189,6 +196,31 @@ function cliFixture() {
       },
     );
     write(".github/scripts/probe.test.mjs", 'console.log("NODE PROBE RAN")');
+    if (realCache) {
+      NodeFS.symlinkSync(
+        NodePath.join(root, "node_modules"),
+        NodePath.join(temp.path, "node_modules"),
+        "junction",
+      );
+      for (const file of ["test-cached.ts", "lib/cached-tests.ts", "lib/sharded-tests.ts"]) {
+        const target = NodePath.join(temp.path, "scripts", file);
+        NodeFS.mkdirSync(NodePath.dirname(target), { recursive: true });
+        NodeFS.copyFileSync(NodePath.join(root, "scripts", file), target);
+      }
+      write(
+        "vite.config.ts",
+        'import {cachedTestTasks,readCachedTestRequest} from "./scripts/lib/cached-tests.ts"; export default {run:{tasks:cachedTestTasks(readCachedTestRequest(undefined,process.env.T3_CACHED_TESTS_FILE),import.meta.dirname)}};',
+      );
+      write("pnpm-workspace.yaml", "packages:\n  - apps/*\n  - infra/*\n");
+      for (const dir of ["apps/marketing", "infra/scient-feedback"]) {
+        NodeFS.mkdirSync(NodePath.join(temp.path, dir), { recursive: true });
+        NodeFS.copyFileSync(
+          NodePath.join(root, dir, "package.json"),
+          NodePath.join(temp.path, dir, "package.json"),
+        );
+        write(`${dir}/only.test.ts`, 'import {test} from "vite-plus/test"; test("passes",()=>{});');
+      }
+    }
     git("init", "--quiet");
     git("config", "user.name", "Test");
     git("config", "user.email", "test@example.invalid");
@@ -216,7 +248,7 @@ describe("test:affected CLI", () => {
     const held = repo.run("HEAD", "--cached");
     expect(held.output).toContain("NODE PROBE RAN");
     expect(held.output.split("\n").filter((line) => line.startsWith("EXECUTED "))).toEqual([
-      "EXECUTED --concurrency 1 --group-size 4 apps/desktop native/kde-snap-shot",
+      "EXECUTED --concurrency 1 --group-size 4 --package apps/desktop",
     ]);
     expect(held.output).toMatch(/@t3tools\/web \(2 test files\)/);
     expect(held.output).toContain("vp run check:changed HEAD");
@@ -224,7 +256,7 @@ describe("test:affected CLI", () => {
     const dry = repo.run("HEAD", "--dry-run");
     expect(dry.status).toBe(0);
     expect(dry.output).toContain(
-      "node scripts/test-cached.ts --concurrency 1 --group-size 4 apps/desktop native/kde-snap-shot",
+      "node scripts/test-cached.ts --concurrency 1 --group-size 4 --package apps/desktop",
     );
     expect(dry.output).toContain("node --test .github/scripts/probe.test.mjs");
     expect(dry.output).toContain("CI gates:");
@@ -232,12 +264,10 @@ describe("test:affected CLI", () => {
     expect(dry.output).not.toContain("NODE PROBE RAN");
     const included = repo.run("HEAD", "--include-heavy");
     expect(included.status).toBe(0);
-    expect(included.output).toContain(
-      "EXECUTED --concurrency 1 --group-size 4 apps/desktop native/kde-snap-shot apps/web",
-    );
+    expect(included.output).toContain("EXECUTED --concurrency 1 --group-size 4 --package apps/web");
     const all = repo.run("HEAD", "--all", "--dry-run");
     expect(all.status).toBe(0);
-    expect(all.output).toContain("apps/web apps/server");
+    expect(all.output).toContain("--package apps/server");
     expect(all.output).toContain("--filter @t3tools/mobile test");
     for (const flag of ["--no-cached", "--uncached"]) {
       const uncached = repo.run("HEAD", flag, "--dry-run");
@@ -247,6 +277,68 @@ describe("test:affected CLI", () => {
       expect(uncached.output).not.toContain("scripts/test-cached.ts");
     }
   });
+
+  it("preserves empty-package failures when another package passes", () => {
+    using repo = cliFixture(true);
+    repo.write("apps/marketing/change.ts", "");
+    NodeFS.unlinkSync(NodePath.join(repo.path, "infra/scient-feedback/only.test.ts"));
+    const result = repo.run("HEAD");
+    expect(result.output).toContain("No test files found");
+    expect(result.status).toBe(1);
+  });
+
+  it("executes failing package tests hidden by Git's local exclude file", () => {
+    using repo = cliFixture(true);
+    repo.write("apps/marketing/change.ts", "");
+    repo.write(
+      "apps/marketing/vite.config.ts",
+      'export default {test:{exclude:["masked.test.ts"]}};',
+    );
+    repo.write("apps/marketing/masked.test.ts", 'throw new Error("excluded by Vitest")');
+    repo.write(".git/info/exclude", "ignored.test.ts\n");
+    repo.write(
+      "apps/marketing/ignored.test.ts",
+      'import {test} from "vite-plus/test"; test("ignored by git",()=>{throw new Error("local exclude probe")});',
+    );
+    const result = repo.run("HEAD");
+    expect(result.output).toContain("local exclude probe");
+    expect(result.output).not.toContain("excluded by Vitest");
+    expect(result.status).toBe(1);
+  });
+
+  it("forces all suites on an empty diff while reporting only core CI lanes", () => {
+    using repo = cliFixture();
+    const all = repo.run("HEAD", "--all", "--dry-run");
+    expect(all.status).toBe(0);
+    expect(all.output).toContain("0 changed file(s)");
+    expect(all.output).toContain("Packages (4)");
+    expect(all.output).toContain("node --test .github/scripts/probe.test.mjs");
+    expect(all.output).toContain("CI gates: none (core lanes only)");
+  });
+
+  it.each(["literal pathspecs", "assume-unchanged", "skip-worktree"])(
+    "includes the dirty root manifest with %s",
+    (mode) => {
+      using repo = cliFixture();
+      if (mode !== "literal pathspecs") repo.git("update-index", `--${mode}`, "package.json");
+      repo.write("package.json", '{"type":"module","scripts":{"lint:mobile":"changed"}}');
+      if (mode !== "literal pathspecs") expect(scopedGitInputs(repo.path).head).toBeUndefined();
+      const result = NodeChildProcess.spawnSync(
+        process.execPath,
+        ["scripts/test-affected.ts", "HEAD", "--dry-run"],
+        {
+          cwd: repo.path,
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            ...(mode === "literal pathspecs" ? { GIT_LITERAL_PATHSPECS: "1" } : {}),
+          },
+        },
+      );
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toContain("mobile_native");
+    },
+  );
 
   it("retains scoped comparisons for unrelated dirt and fails closed for dirty Git inputs", () => {
     using repo = cliFixture();
@@ -282,7 +374,7 @@ describe("test:affected CLI", () => {
       const file = NodePath.join(repo.path, path);
       const original = NodeFS.existsSync(file) ? NodeFS.readFileSync(file, "utf8") : undefined;
       repo.write(path, (original ?? "") + "\n");
-      expect(resolveHeadForScopedDiffs(repo.path), path).toBeUndefined();
+      expect(scopedGitInputs(repo.path).head, path).toBeUndefined();
       if (original === undefined) NodeFS.unlinkSync(file);
       else repo.write(path, original);
     }

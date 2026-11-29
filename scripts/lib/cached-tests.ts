@@ -1,10 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off - Vite loads this before dependency installation and service initialization.
-import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import * as NodeURL from "node:url";
 
 interface CachedTestTask {
   command: string;
@@ -105,12 +103,28 @@ export function cachedTestTasks(
   }
   const tasks: Record<string, CachedTestTask> = {};
   const sorted = [...new Set(files)].sort();
-  const packages = new Map<string, Array<string>>();
-  for (const file of sorted) {
+  // SCIENT-FORK:START — a package's configured suite can include files outside its directory.
+  const packageDir = "packageDir" in request ? request.packageDir : undefined;
+  if (
+    packageDir !== undefined &&
+    (typeof packageDir !== "string" ||
+      NodePath.isAbsolute(packageDir) ||
+      packageDir.split(/[\\/]/).includes(".."))
+  ) {
+    throw new Error("Invalid cached test package directory");
+  }
+  // SCIENT-FORK:END
+  const owningDirectory = (file: string) => {
+    if (packageDir !== undefined) return NodePath.resolve(root, packageDir);
     let directory = NodePath.dirname(NodePath.join(root, file));
     while (directory !== root && !NodeFS.existsSync(NodePath.join(directory, "package.json"))) {
       directory = NodePath.dirname(directory);
     }
+    return directory;
+  };
+  const packages = new Map<string, Array<string>>();
+  for (const file of sorted) {
+    const directory = owningDirectory(file);
     const entries = packages.get(directory) ?? [];
     entries.push(file);
     packages.set(directory, entries);
@@ -173,40 +187,52 @@ export function cachedTestTasks(
   };
 }
 
-// Vitest's filename filters can match only part of the selection and still exit successfully.
+// SCIENT-FORK:START — select exact Vitest specifications and verify the files reported.
+export function verifyExecutedFiles(files: string[], testResults: Array<{ name: string }>): void {
+  const expected = new Set(files.map((file) => NodePath.resolve(file)));
+  const executed = new Set(testResults.map(({ name }) => NodePath.resolve(name)));
+  const missing = files.filter((file) => !executed.has(NodePath.resolve(file)));
+  if (missing.length) throw new Error(`Vitest did not run selected files: ${missing.join(", ")}`);
+  const unexpected = [...executed].filter((file) => !expected.has(file));
+  if (unexpected.length) throw new Error(`Vitest ran unexpected files: ${unexpected.join(", ")}`);
+}
+
 if (import.meta.main) {
   const args = process.argv.slice(2);
   const separator = args.indexOf("--");
   if (separator < 0 || separator === args.length - 1)
     throw new Error("Missing cached test selection");
   const files = args.slice(separator + 1);
-  const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "cached-test-results-"));
+  using directory = NodeFS.mkdtempDisposableSync(
+    NodePath.join(NodeOS.tmpdir(), "cached-test-results-"),
+  );
+  const report = NodePath.join(directory.path, "results.json");
+  const { createVitest, parseCLI } = await import("vite-plus/test/node");
+  const { options } = parseCLI([
+    "vitest",
+    ...args.slice(1, separator),
+    "--reporter=default",
+    "--reporter=json",
+    `--outputFile.json=${report}`,
+  ]);
+  process.env.TEST = "true";
+  process.env.VITEST = "true";
+  process.env.NODE_ENV ??= "test";
+  const context = await createVitest({ ...options, watch: false });
   try {
-    const report = NodePath.join(directory, "results.json");
-    const result = NodeChildProcess.spawnSync(
-      process.execPath,
-      [
-        NodeURL.fileURLToPath(import.meta.resolve("vite-plus/bin")),
-        ...args.slice(0, separator),
-        "--reporter=default",
-        "--reporter=json",
-        `--outputFile.json=${report}`,
-        ...files,
-      ],
-      { stdio: "inherit" },
+    await context.standalone();
+    const specs = files.flatMap((file) =>
+      context.getModuleSpecifications(NodePath.resolve(file).split(NodePath.sep).join("/")),
     );
-    if (result.error) throw result.error;
-    process.exitCode = result.status ?? 1;
-    if (result.status === 0) {
+    await context.runTestSpecifications(specs);
+    if (!process.exitCode) {
       const { testResults }: { testResults: Array<{ name: string }> } = JSON.parse(
         NodeFS.readFileSync(report, "utf8"),
       );
-      const executed = new Set(testResults.map(({ name }) => NodePath.resolve(name)));
-      const missing = files.filter((file) => !executed.has(NodePath.resolve(file)));
-      if (missing.length)
-        throw new Error(`Vitest did not run selected files: ${missing.join(", ")}`);
+      verifyExecutedFiles(files, testResults);
     }
   } finally {
-    NodeFS.rmSync(directory, { recursive: true, force: true });
+    await context.close();
   }
 }
+// SCIENT-FORK:END
