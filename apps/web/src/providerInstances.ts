@@ -12,7 +12,10 @@ import {
   type ServerSettings,
   type ServerProviderState,
 } from "@t3tools/contracts";
-import { resolveAutomaticModel } from "@t3tools/shared/model";
+import {
+  getDefaultHiddenAgentModels, // SCIENT-FORK
+  resolveAutomaticModel,
+} from "@t3tools/shared/model";
 import {
   normalizeProviderAccentColor,
   resolveProviderInstanceDisplayName,
@@ -42,6 +45,8 @@ export interface ProviderInstanceEntry {
   readonly isAvailable: boolean;
   readonly snapshot: ServerProvider;
   readonly models: ReadonlyArray<ServerProviderModel>;
+  // SCIENT-FORK: models the picker leaves out, so an automatic choice does not count them.
+  readonly hiddenModels?: ReadonlyArray<string> | undefined;
 }
 
 /** Status dots share one corner per user, so a badge on one row can't move only that row's dot. */
@@ -190,15 +195,32 @@ function applyProviderInstanceBranding(
 /** Picker order: each driver's default instance first, then its custom instances. */
 export function providerInstanceEntriesFor(
   providers: ReadonlyArray<ServerProvider>,
-  settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">,
+  settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides"> &
+    // SCIENT-FORK: which models are hidden.
+    Partial<Pick<ServerSettings, "providerModelPreferences">>,
   projectId: ProjectId | null,
 ): ReadonlyArray<ProviderInstanceEntry> {
   return pipe(
     deriveProviderInstanceEntries(providers),
     (entries) => applyProviderInstanceSettings(entries, settings, projectId),
+    (entries) => withHiddenModels(entries, settings.providerModelPreferences), // SCIENT-FORK
     sortProviderInstanceEntries,
   );
 }
+
+// SCIENT-FORK:START — the models the picker leaves out: the saved ones, or an agent's defaults.
+function withHiddenModels(
+  entries: ReadonlyArray<ProviderInstanceEntry>,
+  preferences: ServerSettings["providerModelPreferences"] | undefined,
+): ReadonlyArray<ProviderInstanceEntry> {
+  return entries.map((entry) => {
+    const hiddenModels =
+      preferences?.[entry.instanceId]?.hiddenModels ??
+      getDefaultHiddenAgentModels(entry.driverKind, entry.models);
+    return hiddenModels.length === 0 ? entry : { ...entry, hiddenModels };
+  });
+}
+// SCIENT-FORK:END
 
 function sortProviderInstanceEntries(
   entries: ReadonlyArray<ProviderInstanceEntry>,
@@ -272,6 +294,29 @@ export function resolveSelectableProviderInstance(
   return resolveSelectableProviderInstanceEntry(entries, instanceId)?.instanceId;
 }
 
+// SCIENT-FORK:START — an automatic choice goes to a provider that can answer, Scient first.
+/** Ready, with a model the picker offers, or the default its driver starts with. */
+function canProviderInstanceAnswer(entry: ProviderInstanceEntry): boolean {
+  if (!isProviderInstancePickerReady(entry)) return false;
+  const models = entry.models.filter(
+    (model) => model.isCustom || !entry.hiddenModels?.includes(model.slug),
+  );
+  // A driver's own default only stands in for a list it does not report.
+  if (models.length === 0 && entry.models.length > 0) return false;
+  return resolveAutomaticModel(entry.driverKind, models) !== undefined;
+}
+
+/**
+ * The first provider, in display order, that can answer. Undefined when none can, so the
+ * caller's own fallback picks where to set one up.
+ */
+export function resolveAutomaticProviderInstanceEntry(
+  entries: ReadonlyArray<ProviderInstanceEntry>,
+): ProviderInstanceEntry | undefined {
+  return entries.find(canProviderInstanceAnswer);
+}
+// SCIENT-FORK:END
+
 export function resolveDefaultProviderModelSelection(
   providers: ReadonlyArray<ServerProvider>,
   selection: ModelSelection | null | undefined,
@@ -291,10 +336,13 @@ export function resolveProjectDefaultProviderModelSelection(
   const entries = providerInstanceEntriesFor(providers, settings, projectId);
   // Matches resolveComposerProviderSelection: the first driver group wins before any other.
   const entry =
+    // SCIENT-FORK: a provider that can answer wins first.
+    resolveAutomaticProviderInstanceEntry(entries) ??
     resolveSelectableProviderInstanceEntry(
       entries.filter((candidate) => candidate.driverKind === entries[0]?.driverKind),
       undefined,
-    ) ?? resolveSelectableProviderInstanceEntry(entries, undefined);
+    ) ??
+    resolveSelectableProviderInstanceEntry(entries, undefined);
   const model = entry ? getDefaultProviderInstanceModel(providers, entry.instanceId) : undefined;
   return entry && model ? { instanceId: entry.instanceId, model } : null;
 }

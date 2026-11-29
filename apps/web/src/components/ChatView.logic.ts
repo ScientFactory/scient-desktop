@@ -118,6 +118,7 @@ import type { DesktopPreviewOverlay } from "../previewStateStore";
 import type { RightPanelSurface } from "../rightPanelStore";
 import {
   NO_PROVIDER_MODEL_SELECTION,
+  resolveAutomaticProviderInstanceEntry, // SCIENT-FORK
   resolveSelectableProviderInstanceEntry,
   type ProviderInstanceEntry,
 } from "../providerInstances";
@@ -573,6 +574,11 @@ export function resolveComposerProviderSelection(input: {
         ),
       )
       .find((entry) => entry !== undefined) ??
+    // SCIENT-FORK:START — with nothing chosen and no started thread, a provider that can answer wins.
+    (requestedInstanceId === undefined && input.lockedProvider === null
+      ? resolveAutomaticProviderInstanceEntry(compatibleEntries)
+      : undefined) ??
+    // SCIENT-FORK:END
     resolveSelectableProviderInstanceEntry(
       compatibleEntries.filter((entry) => entry.driverKind === requestedDriverKind),
       undefined,
