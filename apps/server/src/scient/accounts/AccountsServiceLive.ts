@@ -732,6 +732,27 @@ export const layer = Layer.effect(
       row.summary.details.kind === "website" && !row.summary.details.username && username
         ? { ...row, summary: { ...row.summary, details: { ...row.summary.details, username } } }
         : row;
+    type Renamed = { readonly accountId: AccountId; readonly from: string; readonly to: string };
+    /** A receipt's copy of a login named since (`namedAs`) is that login's, named. */
+    const renamedCopy = <
+      Copy extends { readonly accountId: string; readonly identity?: string | undefined },
+    >(
+      renamed: Renamed,
+      copy: Copy,
+    ): Copy =>
+      copy.accountId === renamed.accountId && copy.identity === renamed.from
+        ? { ...copy, identity: renamed.to }
+        : copy;
+    /** The password Undos held now, after a write that named a login (`renamed`). */
+    const renameReceipts = (renamed: Renamed | undefined) => {
+      if (!renamed) return;
+      for (const [undoId, entry] of passwordUndos)
+        if (entry.field === undefined)
+          passwordUndos.set(undoId, {
+            ...entry,
+            copies: entry.copies.map((copy) => renamedCopy(renamed, copy)),
+          });
+    };
     /** A login's other copies, each with its password ref and which login it is, as now. */
     const copyRefsOf = (accountId: AccountId) =>
       loginCopies(
@@ -1421,7 +1442,7 @@ export const layer = Layer.effect(
       // Every path that records a sign-in passes here, in the same locked write.
       const at = yield* now;
       // Every password a login held stays in its history, in the same write as the new one.
-      const { state: historied } = withPasswordHistory(
+      const { state: historied, renamed } = withPasswordHistory(
         state,
         withProfileVersions(
           state,
@@ -1495,6 +1516,7 @@ export const layer = Layer.effect(
       if (!usageOnly) bindingRevision++;
       if (batch) {
         state = next;
+        renameReceipts(renamed);
         batch.dirty = true;
         return;
       }
@@ -1506,6 +1528,7 @@ export const layer = Layer.effect(
         ),
       );
       state = next;
+      renameReceipts(renamed);
       // A restored slot goes with the last row naming its escrow; the escrow itself, with the sweep.
       for (const escrow of escrowsGone)
         yield* (
@@ -4288,6 +4311,8 @@ export const layer = Layer.effect(
         (after.passwordHistory ?? []).map((history) => [history.accountId, history.versions]),
       );
       const cleared = new Set<string>();
+      /** The login this write named (`namedAs`): what was its as unnamed is its as named. */
+      let renamed: Renamed | undefined;
       const passwordHistory: PasswordHistory[] = [];
       const accounts: StoredAccount[] = [];
       for (const row of after.accounts) {
@@ -4301,10 +4326,10 @@ export const layer = Layer.effect(
             : found;
         // Named by this write and nothing else: its earlier passwords are the named login's too.
         if (found && old && old !== found && identityOf(old.summary) === identityOf(row.summary)) {
-          const unnamed = identityOf(found.summary);
-          const identity = identityOf(row.summary);
+          renamed = { accountId, from: identityOf(found.summary), to: identityOf(row.summary) };
+          const { from, to } = renamed;
           versions = versions.map((entry) =>
-            entry.identity === unnamed ? { ...entry, identity } : entry,
+            entry.identity === from ? { ...entry, identity: to } : entry,
           );
         }
         const current = row.values["password"];
@@ -4392,16 +4417,33 @@ export const layer = Layer.effect(
         }
         if (versions.length) passwordHistory.push({ accountId, versions });
       }
-      const removedVersions = after.removedVersions?.filter(
-        (entry) => !cleared.has(entry.accountId),
+      const rename = renamed;
+      const removedVersions = after.removedVersions?.flatMap((entry) =>
+        cleared.has(entry.accountId)
+          ? []
+          : [
+              rename &&
+              entry.accountId === rename.accountId &&
+              entry.version.identity === rename.from
+                ? { ...entry, version: { ...entry.version, identity: rename.to } }
+                : entry,
+            ],
       );
+      const passwordUndos = rename
+        ? after.passwordUndos?.map((entry) => ({
+            ...entry,
+            copies: entry.copies.map((copy) => renamedCopy(rename, copy)),
+          }))
+        : after.passwordUndos;
       return {
         state: {
           ...after,
           accounts,
           passwordHistory,
           ...(removedVersions ? { removedVersions } : {}),
+          ...(passwordUndos ? { passwordUndos } : {}),
         },
+        renamed,
       };
     };
     /** The login's history with `versions`, for a commit. */

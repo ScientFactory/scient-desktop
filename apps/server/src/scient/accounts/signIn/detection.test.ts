@@ -115,8 +115,10 @@ it("asks no one to solve an invisible reCAPTCHA, only one the page shows", async
     // protected by reCAPTCHA, and the band said "Solve the check." with nothing to solve.
     const badge =
       '<div class="grecaptcha-badge" style="width:256px;height:60px;position:fixed;bottom:14px;right:0"><div class="grecaptcha-logo"><iframe title="reCAPTCHA" width="256" height="60" src="https://www.google.com/recaptcha/api2/anchor?ar=1&k=key&size=invisible&badge=bottomright"></iframe></div></div>';
+    const submit =
+      '<button type="submit" id="hujicc-captcha-btn-password" class="btn btn-primary hujicc-captcha-btn" data-sitekey="key">Enter</button>';
     const form =
-      '<form method="post"><input type="text" id="hujicc-username" name="username" autocomplete="username"><input type="password" id="hujicc-password-input" name="password" autocomplete="current-password"><button type="submit" id="hujicc-captcha-btn-password" class="btn btn-primary hujicc-captcha-btn" data-sitekey="key">Enter</button></form>' +
+      `<form method="post"><input type="text" id="hujicc-username" name="username" autocomplete="username"><input type="password" id="hujicc-password-input" name="password" autocomplete="current-password">${submit}</form>` +
       '<p class="text-center hujicc-recaptcha-disclosure">This site is protected by reCAPTCHA and the Google <a href="https://policies.google.com/privacy">Privacy Policy</a> and <a href="https://policies.google.com/terms">Terms of Service</a> apply.</p>';
     answer.body = form + badge;
     await page.goto("https://idp.example.ac.il/login");
@@ -150,11 +152,18 @@ it("asks no one to solve an invisible reCAPTCHA, only one the page shows", async
       form + `<div>${image}<button type="button" class="captcha-reload">New image</button></div>`;
     await page.goto("https://idp.example.ac.il/login");
     expect(await page.evaluate(signInStopScript)).toEqual({ limited: false, captcha: true });
-    // A logo beside the submit named after the invisible check is no challenge.
-    answer.body = form.replace('<form method="post">', `<form method="post">${image}`) + badge;
-    await page.goto("https://idp.example.ac.il/login");
-    expect(decodeDetection(await page.evaluate(signInDetectionScript)).challenge).toBeNull();
-    expect(await page.evaluate(signInStopScript)).toEqual({ limited: false, captcha: false });
+    // A logo beside a submit named after the invisible check is no challenge, whatever the submit says.
+    for (const button of [
+      submit,
+      '<button class="captcha-btn">Change password</button>',
+      '<button class="captcha-btn">Send another code</button>',
+      '<button class="captcha-btn" aria-label="Sign in"><svg width="24" height="24"></svg></button>',
+    ]) {
+      answer.body = form.replace(submit, image + button) + badge;
+      await page.goto("https://idp.example.ac.il/login");
+      expect(decodeDetection(await page.evaluate(signInDetectionScript)).challenge).toBeNull();
+      expect(await page.evaluate(signInStopScript)).toEqual({ limited: false, captcha: false });
+    }
   } finally {
     await browser.close();
   }
