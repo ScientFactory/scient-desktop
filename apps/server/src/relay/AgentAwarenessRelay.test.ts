@@ -26,8 +26,10 @@ import {
   verifyRelayJwt,
 } from "@t3tools/shared/relayJwt";
 
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -1585,13 +1587,38 @@ it.effect("publishes the notice rows standing again after a relink", () =>
   }),
 );
 
+// Signal only after the underlying test clock has registered the timer.
+function observeSleep(
+  clock: Clock.Clock,
+  delayMs: number,
+  registered: Deferred.Deferred<void>,
+): Clock.Clock {
+  return {
+    ...clock,
+    sleep: (duration) =>
+      Duration.toMillis(duration) === delayMs
+        ? clock.sleep(duration).pipe(
+            Effect.forkChild({ startImmediately: true }),
+            Effect.tap(() => Deferred.succeed(registered, undefined)),
+            Effect.flatMap(Fiber.join),
+          )
+        : clock.sleep(duration),
+  };
+}
+
 it.effect("retries a notice on its own queue, while the chats' queue is held up", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse(NOW));
     const notice = { noticeId: "n5", accountId: "acc_gov", text: "gov.il: x", at: NOW };
+    const chatReading = yield* Deferred.make<void>();
+    const retryScheduled = yield* Deferred.make<void>();
+    const delivered = yield* Deferred.make<void>();
     const { relay, publications } = yield* makeTestRelay({
       // A chat whose read never ends holds the ordinary queue.
-      readShell: (threadId) => (threadId === THREAD_ID ? Effect.never : Effect.succeed(null)),
+      readShell: (threadId) =>
+        threadId === THREAD_ID
+          ? Deferred.succeed(chatReading, undefined).pipe(Effect.andThen(Effect.never))
+          : Effect.succeed(null),
       // The notice's first try fails.
       respond: (attempt) =>
         attempt === 1
@@ -1600,19 +1627,21 @@ it.effect("retries a notice on its own queue, while the chats' queue is held up"
       accounts: {
         snapshot: Effect.succeed({ approvals: [], handoffs: [], needsYou: [] }),
         changes: Stream.fromEffect(
-          Effect.succeed({ approvals: [], handoffs: [], needsYou: [], codeNotices: [notice] }).pipe(
-            Effect.delay("1 millis"),
+          Deferred.await(chatReading).pipe(
+            Effect.as({ approvals: [], handoffs: [], needsYou: [], codeNotices: [notice] }),
           ),
         ),
-        codeNoticeDelivered: () => Effect.void,
+        codeNoticeDelivered: () => Deferred.succeed(delivered, undefined).pipe(Effect.asVoid),
       } as unknown as AccountsService["Service"],
-    });
+    }).pipe(
+      Effect.updateService(Clock.Clock, (clock) => observeSleep(clock, 1_000, retryScheduled)),
+    );
     yield* relay.publishThread(THREAD_ID).pipe(Effect.forkChild);
-    yield* Effect.repeat(Effect.yieldNow, { times: 10 });
-    yield* TestClock.adjust("1 millis");
-    yield* Effect.repeat(Effect.yieldNow, { times: 10 });
+    // The 503 must have scheduled the retry before advancing its clock.
+    yield* Deferred.await(retryScheduled);
+    assert.lengthOf(publications, 1);
     yield* TestClock.adjust("1 second");
-    yield* Effect.repeat(Effect.yieldNow, { times: 20 });
+    yield* Deferred.await(delivered);
     const rows = publications.filter(
       (entry) => entry.state?.threadId === "scient-accounts-notice-n5",
     );
@@ -1630,10 +1659,16 @@ it.effect("republishes the notice rows on a relink while the chats' catch-up is 
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse(NOW));
     const notice = { noticeId: "n6", accountId: "acc_gov", text: "gov.il: x", at: NOW };
+    const catchUpScheduled = yield* Deferred.make<void>();
+    const chatReading = yield* Deferred.make<void>();
+    const acknowledged = yield* Queue.unbounded<void>();
     const { relay, secrets, publications } = yield* makeTestRelay({
       // The chat the catch-up publishes never finishes reading, so that catch-up never ends.
       catchUpThreads: [shell()],
-      readShell: (threadId) => (threadId === THREAD_ID ? Effect.never : Effect.succeed(null)),
+      readShell: (threadId) =>
+        threadId === THREAD_ID
+          ? Deferred.succeed(chatReading, undefined).pipe(Effect.andThen(Effect.never))
+          : Effect.succeed(null),
       accounts: {
         snapshot: Effect.succeed({
           approvals: [],
@@ -1642,19 +1677,25 @@ it.effect("republishes the notice rows on a relink while the chats' catch-up is 
           codeNotices: [notice],
         }),
         changes: Stream.empty,
-        codeNoticeDelivered: () => Effect.void,
+        codeNoticeDelivered: () => Queue.offer(acknowledged, undefined).pipe(Effect.asVoid),
       } as unknown as AccountsService["Service"],
     });
-    yield* relay.start();
+    yield* Queue.take(acknowledged);
+    yield* relay.drain;
+    yield* relay
+      .start()
+      .pipe(
+        Effect.updateService(Clock.Clock, (clock) => observeSleep(clock, 1_000, catchUpScheduled)),
+      );
+    yield* Deferred.await(catchUpScheduled);
     yield* TestClock.adjust("1 second");
-    yield* settle;
+    yield* Deferred.await(chatReading);
     yield* secrets.set(
       RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
       new TextEncoder().encode("credential-2"),
     );
     yield* relay.requestCatchUp();
-    yield* TestClock.adjust("1 second");
-    yield* settle;
+    yield* Queue.take(acknowledged);
     const rows = publications.filter(
       (entry) => entry.state?.threadId === "scient-accounts-notice-n6",
     );
@@ -1860,6 +1901,7 @@ it.effect("changes the link only after a notice acknowledgement's durable write"
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse(NOW));
     const notice = { noticeId: "n11", accountId: "acc_gov", text: "gov.il: x", at: NOW };
+    const checked = yield* Deferred.make<void>();
     const writing = yield* Deferred.make<void>();
     /** What happened, in order: Accounts' check, its write landing, and the link change. */
     const events: string[] = [];
@@ -1878,13 +1920,14 @@ it.effect("changes the link only after a notice acknowledgement's durable write"
           Effect.suspend(() => {
             if (current?.() === false) return Effect.sync(() => void events.push("refused"));
             events.push("checked");
-            return Deferred.await(writing).pipe(
+            return Deferred.succeed(checked, undefined).pipe(
+              Effect.andThen(Deferred.await(writing)),
               Effect.andThen(Effect.sync(() => void events.push("written"))),
             );
           }),
       } as unknown as AccountsService["Service"],
     });
-    yield* settle;
+    yield* Deferred.await(checked);
     assert.deepEqual(events, ["checked"]);
     // The link changes while the acknowledgement is being written.
     const relinking = yield* relay
@@ -1893,8 +1936,7 @@ it.effect("changes the link only after a notice acknowledgement's durable write"
           .set(RELAY_ENVIRONMENT_CREDENTIAL_SECRET, new TextEncoder().encode("credential-2"))
           .pipe(Effect.andThen(Effect.sync(() => void events.push("relinked")))),
       )
-      .pipe(Effect.forkChild);
-    yield* settle;
+      .pipe(Effect.forkChild({ startImmediately: true }));
     // regression: the old acknowledgement's write landed after the relink, and survived it.
     assert.deepEqual(events, ["checked"]);
     yield* Deferred.succeed(writing, undefined);
@@ -1902,7 +1944,6 @@ it.effect("changes the link only after a notice acknowledgement's durable write"
     assert.deepEqual(events, ["checked", "written", "relinked"]);
     // The new link gets the row again, and its acknowledgement is its own.
     yield* relay.requestCatchUp();
-    yield* settle;
     yield* relay.drain;
     const rows = publications.filter(
       (entry) => entry.state?.threadId === "scient-accounts-notice-n11",
