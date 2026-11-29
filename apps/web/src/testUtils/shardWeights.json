@@ -1207,7 +1207,6 @@
   "src/scient/latex/visualDocumentJson.test.ts": 0.01,
   "src/scient/latex/visualDrafts.browser.test.ts": 0.21,
   "src/scient/latex/visualEditAnalytics.test.ts": 0.061,
-  "src/scient/latex/visualProcessing.browser.test.ts": 0.383,
   "src/scient/latex/visualProcessingState.test.ts": 0.053,
   "src/scient/latex/visualProjectionCache.test.ts": 0.044,
   "src/scient/latex/visualRecovery.browser.test.ts": 1.708,

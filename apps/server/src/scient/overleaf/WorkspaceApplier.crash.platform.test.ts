@@ -26,20 +26,33 @@ describe.skipIf(!hasPrivateFoldersAndIdentity)("WorkspaceApplier after real proc
   );
 
   // Nothing was visible yet: the group's changed file must stop the staged write.
-  it.live.each(["intent", "prepared"] as const)(
-    "publishes nothing into a group changed after a crash at %s",
-    (point) =>
-      fixture(async (h) => {
+  it.live.each(
+    (["intent", "prepared"] as const).flatMap((point) =>
+      (["before restart", "during the resumed write"] as const).map((when) => ({ point, when })),
+    ),
+  )("publishes nothing into a group changed $when after a crash at $point", ({ point, when }) => {
+    let guard: string;
+    const changeGuard = () => NodeFSP.writeFile(guard, "later");
+    return fixture(
+      async (h) => {
+        guard = NodePath.join(h.cwd, "guard.tex");
         await crashAt(h, point);
-        await NodeFSP.writeFile(NodePath.join(h.cwd, "guard.tex"), "later");
+        if (when === "before restart") await changeGuard();
         await h.restart();
         const result = await h.apply("crash");
-        expect(result.interrupted).toEqual([]);
-        expect([...result.base]).toEqual(Object.entries(revisions(edit.captured)));
         expect(await read(h.cwd, "a.tex")).toBe("base");
         expect(await read(h.cwd, "guard.tex")).toBe("later");
-      }),
-  );
+        expect(result.interrupted).toEqual([]);
+        expect([...result.base]).toEqual(Object.entries(revisions(edit.captured)));
+      },
+      {},
+      {
+        at: async (step) => {
+          if (when === "during the resumed write" && step === "prepared") await changeGuard();
+        },
+      },
+    );
+  });
 
   // Already visible: the group is reported, the base stays, and the later edit survives.
   it.live("reports a group changed after a crash once the new file was visible", () =>

@@ -1,7 +1,22 @@
 import { expect, it } from "vite-plus/test";
 import { loadNativeSpeechModel } from "../speech/native.ts";
-import { openLocalEngine } from "./local.ts";
+import { openSharedLocalEngine } from "./local.ts";
 import { frameSize, scoreSpeech } from "./windows.ts";
+
+async function fixtureEngine(resources: AsyncDisposableStack, fixture: string, language: string) {
+  const signal = new AbortController().signal;
+  const worker = await loadNativeSpeechModel("fixture", signal, fixture, "cpu", true);
+  resources.defer(() => worker.dispose());
+  const engine = await openSharedLocalEngine(
+    { withRecordingWindow: (_path, _acceleration, attempt, use) => use(worker, attempt) },
+    "fixture",
+    language,
+    signal,
+    "cpu",
+  );
+  resources.defer(() => engine.close());
+  return engine;
+}
 
 it("pads a short tail, retries short input and uses the advertised language and source bounds", async () => {
   const fixture =
@@ -16,21 +31,11 @@ it("pads a short tail, retries short input and uses the advertised language and 
       },
     }) };
   `);
-  const engine = await openLocalEngine(
-    "fixture",
-    "de",
-    new AbortController().signal,
-    "cpu",
-    (path, signal, _module, acceleration, graceful) =>
-      loadNativeSpeechModel(path, signal, fixture, acceleration, graceful),
-  );
-  try {
-    expect(await engine.recognize(new Float32Array(100), true)).toEqual([
-      { text: "de-DE", language: "de-DE", start: 0, end: 100 / 16_000 },
-    ]);
-  } finally {
-    await engine.close();
-  }
+  await using resources = new AsyncDisposableStack();
+  const engine = await fixtureEngine(resources, fixture, "de");
+  expect(await engine.recognize(new Float32Array(100), true)).toEqual([
+    { text: "de-DE", language: "de-DE", start: 0, end: 100 / 16_000 },
+  ]);
 });
 
 it("recovers structured repetition errors and flags irreducible spans", async () => {
@@ -46,23 +51,14 @@ it("recovers structured repetition errors and flags irreducible spans", async ()
       },
     }) };
   `);
-  const engine = await openLocalEngine(
-    "fixture",
-    "auto",
-    new AbortController().signal,
-    "cpu",
-    (path, signal) => loadNativeSpeechModel(path, signal, fixture, "cpu", true),
-  );
-  try {
-    const pcm = new Float32Array(8000);
-    pcm[4000] = 1;
-    expect(await engine.recognize(pcm, false)).toEqual([
-      { text: "", start: 0, end: 0.25, needsReview: true },
-      { text: "recovered", start: 0.25, end: 0.5, language: "und" },
-    ]);
-  } finally {
-    await engine.close();
-  }
+  await using resources = new AsyncDisposableStack();
+  const engine = await fixtureEngine(resources, fixture, "auto");
+  const pcm = new Float32Array(8000);
+  pcm[4000] = 1;
+  expect(await engine.recognize(pcm, false)).toEqual([
+    { text: "", start: 0, end: 0.25, needsReview: true },
+    { text: "recovered", start: 0.25, end: 0.5, language: "und" },
+  ]);
 });
 
 it("scores VAD batches in the worker and rejects clicks while preserving speech across batches", async () => {
@@ -120,27 +116,18 @@ it("uses the native tokenizer to cap Whisper prompts and clears hints on a split
       }),
     }) };
   `);
-  const engine = await openLocalEngine(
-    "fixture",
-    "auto",
-    new AbortController().signal,
-    "cpu",
-    (path, signal) => loadNativeSpeechModel(path, signal, fixture, "cpu", true),
-  );
-  try {
-    const pcm = new Float32Array(8_000);
-    const relevant = "ا".repeat(40);
-    const terms = [relevant, "too long to fit"];
-    expect(await engine.recognize(pcm, false, { terms })).toMatchObject([{ text: relevant }]);
-    const notes = Array.from({ length: 20 }, () => "notes").join(" ");
-    expect(await engine.recognize(pcm, false, { prompt: notes })).toMatchObject([
-      { text: Array.from({ length: 8 }, () => "notes").join(" ") },
-    ]);
-    expect(await engine.recognize(pcm, true, { terms, prompt: notes })).toMatchObject([
-      { text: "no prompt" },
-      { text: "no prompt" },
-    ]);
-  } finally {
-    await engine.close();
-  }
+  await using resources = new AsyncDisposableStack();
+  const engine = await fixtureEngine(resources, fixture, "auto");
+  const pcm = new Float32Array(8_000);
+  const relevant = "ا".repeat(40);
+  const terms = [relevant, "too long to fit"];
+  expect(await engine.recognize(pcm, false, { terms })).toMatchObject([{ text: relevant }]);
+  const notes = Array.from({ length: 20 }, () => "notes").join(" ");
+  expect(await engine.recognize(pcm, false, { prompt: notes })).toMatchObject([
+    { text: Array.from({ length: 8 }, () => "notes").join(" ") },
+  ]);
+  expect(await engine.recognize(pcm, true, { terms, prompt: notes })).toMatchObject([
+    { text: "no prompt" },
+    { text: "no prompt" },
+  ]);
 });

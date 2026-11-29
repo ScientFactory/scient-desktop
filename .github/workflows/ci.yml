@@ -102,6 +102,8 @@ jobs:
       managed_python: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.compute.outputs.managed_python }}
       python_product: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.compute.outputs.python_product }}
       compute_platforms: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'all' || steps.compute.outputs.platforms }}
+      intel_tier: ${{ steps.compute.outputs.intel_tier }}
+      windows_tier: ${{ steps.packaging.outputs.tier }}
       windows_changed: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.packaging.outputs.changed }}
       remote_server_changed: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.packaging.outputs.remote_server_changed }}
       linux_changed: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.packaging.outputs.linux_changed }}
@@ -200,6 +202,8 @@ jobs:
 
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: "true"
 
       # SCIENT-FORK:START — exercise the fork gates and reporting contracts.
       - name: Test CI selection and workflow coverage
@@ -278,6 +282,8 @@ jobs:
 
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: "false"
 
       # electron's install.js (run by ensure:electron) reads this cache before it
       # downloads from GitHub. The key changes only with the Electron version.
@@ -317,8 +323,7 @@ jobs:
 
   test:
     # SCIENT-FORK:START — six runners. Part 1 keeps the required `Test` name and runs every
-    # package the other parts don't name, so a new package always runs. Desktop, the lint-rule
-    # plugin and each half of mobile run alone: together they set this lane's longest runner.
+    # package the other parts don't name, so a new package always runs.
     name: ${{ matrix.part == 1 && 'Test' || format('Test {0}', matrix.part) }}
     # SCIENT-FORK:END
     needs: [queue_ci, changes]
@@ -336,7 +341,7 @@ jobs:
               --filter '!@t3tools/mobile' --filter '!@t3tools/oxlint-plugin-t3code'
               --filter '!@t3tools/client-runtime' --filter '!@t3tools/scripts'
               --filter '!@scientfactory/provider-runtime' --filter '!@t3tools/shared'
-              --filter '!@t3tools/desktop'
+              --filter '!@t3tools/desktop' --filter '!@t3tools/ssh'
           - part: 2
             packages: --filter @t3tools/mobile
             args: --shard 1/2
@@ -348,7 +353,7 @@ jobs:
             packages: --filter @t3tools/mobile
             args: --shard 2/2
           - part: 5
-            packages: --filter @t3tools/oxlint-plugin-t3code
+            packages: --filter @t3tools/oxlint-plugin-t3code --filter @t3tools/ssh
           - part: 6
             packages: --filter @t3tools/desktop
     # SCIENT-FORK:END
@@ -419,6 +424,8 @@ jobs:
 
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: "false"
 
       # electron's install.js (run by ensure:electron) reads this cache before it
       # downloads from GitHub. The key changes only with the Electron version.
@@ -512,6 +519,8 @@ jobs:
 
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: "false"
 
       # The browser project runs React tests in headless Chromium. Same cache key as
       # test_server, so both jobs share one downloaded browser.
@@ -643,6 +652,8 @@ jobs:
 
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: "false"
 
       # No Electron setup here: `t3` (apps/server) has no Electron dependency
       # and none of its tests touch the runtime. Only the non-server `test`
@@ -913,6 +924,8 @@ jobs:
 
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: "false"
 
       - name: Exercise release-only workflow steps
         run: |
@@ -1104,6 +1117,34 @@ jobs:
       - name: Refresh the Linux store
         if: steps.exact_store.outcome != 'success' || steps.exact_store.outputs.cache-hit != 'true' || steps.exact_verified.outcome != 'success' || steps.exact_verified.outputs.cache-hit != 'true'
         uses: ./.github/actions/setup-ci-deps
+      - name: Look up the Windows resource monitor
+        id: windows_monitor
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          lookup-only: true
+          enableCrossOsArchive: true
+          path: native/resource-monitor/target/x86_64-pc-windows-msvc/release/scient-resource-monitor.exe
+          key: resource-monitor-x86_64-pc-windows-msvc-${{ hashFiles('.cargo/config.toml', 'native/resource-monitor/Cargo.lock', 'native/resource-monitor/Cargo.toml', 'native/resource-monitor/build.rs', 'native/resource-monitor/src/**') }}
+      - name: Install the Windows target
+        if: steps.windows_monitor.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: Install pinned Windows cross compiler
+        if: steps.windows_monitor.outputs.cache-hit != 'true'
+        uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283
+        with:
+          tool: cargo-xwin@0.23.1
+      - name: Build the Windows resource monitor
+        if: steps.windows_monitor.outputs.cache-hit != 'true'
+        run: cargo xwin build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target x86_64-pc-windows-msvc
+      - name: Save the Windows resource monitor
+        if: steps.windows_monitor.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          enableCrossOsArchive: true
+          path: native/resource-monitor/target/x86_64-pc-windows-msvc/release/scient-resource-monitor.exe
+          key: ${{ steps.windows_monitor.outputs.cache-primary-key }}
   # SCIENT-FORK:END
 
   # SCIENT-FORK:START — native qualification stays under the same required gate.
@@ -1112,6 +1153,7 @@ jobs:
     if: ${{ !cancelled() && needs.queue_ci.outputs.reused != 'true' && needs.changes.outputs.compute_changed != 'false' }}
     uses: ./.github/workflows/scient-compute-python-kernel.yml
     with:
+      intel_tier: ${{ needs.changes.outputs.intel_tier == 'pairwise' && 'pairwise' || 'full' }}
       real_kernel: ${{ needs.changes.outputs.real_kernel != 'false' }}
       managed_python: ${{ needs.changes.outputs.managed_python != 'false' }}
       python_product: ${{ needs.changes.outputs.python_product != 'false' }}
@@ -1129,6 +1171,7 @@ jobs:
     uses: ./.github/workflows/windows-packaging.yml
     # SCIENT-FORK:START — the full WSL installer, which releases do not ship, only nightly and by hand.
     with:
+      tier: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.changes.outputs.windows_tier == 'pr' && 'pr' || 'full' }}
       wsl: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     # SCIENT-FORK:END
 

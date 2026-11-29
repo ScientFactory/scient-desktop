@@ -134,10 +134,4 @@ export async function expandSavedViewGlobs(
   return chunks.length === 0 ? sql : chunks.join("") + sql.slice(end);
 }
 
-/** Compatibility helper for callers that expand view file patterns. */
-export function savedViewSources(sql: string): ReadonlyArray<string> {
-  const { files, globs } = savedViewReferences(sql);
-  return [...files, ...globs];
-}
-
 export const isSavedDataView = (path: string) => path.toLowerCase().endsWith(".sql");

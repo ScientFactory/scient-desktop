@@ -75,6 +75,7 @@ const WINDOWS_SCRIPT_PREFIXES = [
   "scripts/lib/",
   "scripts/scient/",
   "scripts/qualify-windows-",
+  "scripts/qualify-desktop-update",
   "scripts/qualify-wsl-runtime.mjs",
   "scripts/scient-wsl-qualification.mjs",
   "scripts/write-scient-wsl-install-script.mjs",
@@ -89,10 +90,46 @@ const WINDOWS_SCRIPT_PREFIXES = [
   "scripts/package.json",
 ];
 
+// Shared workspace modules in the desktop builder's import graph.
+const WINDOWS_BUILDER_INPUTS = new Set([
+  "packages/shared/src/HostProcess.ts",
+  "packages/shared/src/logging.ts",
+  "packages/shared/src/observability.ts",
+  "packages/shared/src/relayAuth.ts",
+  "packages/shared/src/schemaJson.ts",
+  "packages/shared/src/schemaYaml.ts",
+  "packages/shared/src/scientDesktopIdentity.ts",
+  "packages/shared/src/semver.ts",
+  "packages/shared/src/shell.ts",
+]);
+
+// Only ordinary packaged source qualifies for the shorter proof. Build inputs, copied trees
+// and unfamiliar paths keep the full installer fixtures when they accompany a runtime edit.
+export function windowsPackagingTier(paths) {
+  for (const path of paths) {
+    if (path.startsWith(".github/") || WINDOWS_BUILDER_INPUTS.has(path)) return "full";
+    if (cannotAffectPackaging(path)) continue;
+    if (
+      !/^(?:apps\/(?:web|server|desktop)|packages\/[^/]+)\/src\/.+\.(?:[cm]?[jt]sx?|css)$/.test(
+        path,
+      ) ||
+      /(?:install|updat|permission|security|acl|junction|reparse|file.?exchange|publication|native|helper|build|stag(?:e|ing)|packag(?:ing|ed)|release|resource.?monitor|win32|windows|wsl)/i.test(
+        path,
+      ) ||
+      /^apps\/desktop\/src\/(?:app\/|settings\/|linuxSecretStorage\.)/.test(path)
+    )
+      return "full";
+  }
+  return "pr";
+}
+
 export function needsWindowsPackaging(paths, context = null) {
   const exact = new Set([
     ".github/workflows/ci.yml",
     ".github/workflows/windows-packaging.yml",
+    ".cargo/config.toml",
+    ".github/scripts/ci-comparison-base.cjs",
+    ".github/scripts/resource-monitor-smoke.mjs",
     ".github/workflows/release.yml",
     ".github/scripts/windows-packaging-ci-gate.mjs",
     ".github/scripts/windows-packaging-ci-gate.test.mjs",
@@ -287,12 +324,13 @@ function detectChanges() {
     const context = { base, head };
     return {
       changed: needsWindowsPackaging(paths, context),
+      tier: event.pull_request || event.merge_group ? windowsPackagingTier(paths) : "full",
       remote_server_changed: needsRemoteServerPackaging(paths, context),
       linux_changed: needsLinuxPackaging(paths, context),
     };
   } catch {
     console.warn("Could not establish the changed paths; running desktop packaging qualification.");
-    return { changed: true, remote_server_changed: true, linux_changed: true };
+    return { changed: true, tier: "full", remote_server_changed: true, linux_changed: true };
   }
 }
 
@@ -301,7 +339,7 @@ if (process.argv[1] && import.meta.url === NodeURL.pathToFileURL(process.argv[1]
     const result = detectChanges();
     NodeFS.appendFileSync(
       process.env.GITHUB_OUTPUT,
-      `changed=${result.changed}\nremote_server_changed=${result.remote_server_changed}\nlinux_changed=${result.linux_changed}\n`,
+      `changed=${result.changed}\nremote_server_changed=${result.remote_server_changed}\nlinux_changed=${result.linux_changed}\ntier=${result.tier}\n`,
     );
     console.log("Desktop packaging required:", result);
   } else if (process.argv[2] === "check") {

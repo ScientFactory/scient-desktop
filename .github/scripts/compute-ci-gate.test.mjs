@@ -7,7 +7,8 @@ import * as NodeURL from "node:url";
 import * as NodeTest from "node:test";
 import {
   computeQualificationSuites,
-  needsComputeQualification,
+  intelToolkitTier,
+  toolkitTransitions,
   testGatePasses,
 } from "./compute-ci-gate.mjs";
 
@@ -23,6 +24,58 @@ const managed = suites(false, true, false, "all");
 const both = suites(true, true, false, "all");
 const linux = suites(true, true, false, "linux");
 const product = "apps/server/src/scient/compute/ComputeProduct.integration.test.ts";
+
+NodeTest.test(
+  "both managed sequences flip one toolkit at a time, retain all-on and end at base",
+  () => {
+    const full = toolkitTransitions();
+    NodeAssert.deepEqual(new Set(full), new Set([0, 1, 2, 3, 4, 5, 6, 7]));
+    const pairwise = toolkitTransitions("pairwise");
+    NodeAssert.throws(() => toolkitTransitions("unknown"), /Unknown managed toolkit tier/);
+    for (const [sequence, length] of [
+      [full, 8],
+      [pairwise, 6],
+    ]) {
+      NodeAssert.equal(sequence.length, length);
+      NodeAssert.ok(sequence.includes(7));
+      NodeAssert.equal(sequence.at(-1), 0);
+      let previous = 0;
+      for (const mask of sequence) {
+        NodeAssert.ok([1, 2, 4].includes(previous ^ mask), `transition ${previous} -> ${mask}`);
+        previous = mask;
+      }
+      for (const pair of [3, 5, 6]) {
+        NodeAssert.equal(new Set(sequence.map((mask) => mask & pair)).size, 4, `pair ${pair}`);
+      }
+    }
+    NodeAssert.deepEqual(pairwise, [1, 3, 7, 6, 4, 0]);
+  },
+);
+
+NodeTest.test("a managed input promotes the entire Intel diff to full", () => {
+  const runtime = "apps/server/src/scient/compute/PythonComputeRuntime.ts";
+  NodeAssert.equal(intelToolkitTier([runtime]), "pairwise");
+  for (const path of [
+    "managed-python/bridge-host/uv.lock",
+    "managed-python/bundled-recipes.json",
+    "ComputeRecipeSource.ts",
+    "ManagedPythonProvisioner.ts",
+    "ManagedPythonProduct.bench.ts",
+    "PythonToolkitCatalog.ts",
+  ])
+    NodeAssert.equal(
+      intelToolkitTier([runtime, `apps/server/src/scient/compute/${path}`]),
+      "full",
+      path,
+    );
+  for (const path of [
+    "apps/server/scripts/compute-recipes.ts",
+    ".github/workflows/scient-compute-recipes.yml",
+  ]) {
+    NodeAssert.equal(intelToolkitTier([path]), "full", path);
+    NodeAssert.equal(computeQualificationSuites([path]).managedPython, true, path);
+  }
+});
 
 NodeTest.test("known suite-specific inputs select only their consumer", () => {
   for (const path of [
@@ -49,7 +102,6 @@ NodeTest.test(
       computeQualificationSuites([product]),
       suites(false, false, true, "linux"),
     );
-    NodeAssert.equal(needsComputeQualification([product]), true);
     for (const path of [
       "apps/server/src/scient/data/DataViews.ts",
       "apps/server/src/scient/data/DataViews.live.test.ts",
@@ -57,9 +109,9 @@ NodeTest.test(
     ]) {
       NodeAssert.deepEqual(computeQualificationSuites([path]), suites(false, false, true, "linux"));
     }
-    NodeAssert.equal(
-      needsComputeQualification(["apps/server/src/scient/data/DataViews.scale.live.test.ts"]),
-      false,
+    NodeAssert.deepEqual(
+      computeQualificationSuites(["apps/server/src/scient/data/DataViews.scale.live.test.ts"]),
+      neither,
     );
     NodeAssert.deepEqual(
       computeQualificationSuites(["apps/server/src/scient/compute/managed-python/uv.lock"]),
@@ -87,6 +139,11 @@ NodeTest.test("Compute's own code and how it runs select both suites on every pl
     "apps/server/src/scient/compute/bridge/scient_compute_bridge.py",
     "apps/server/src/scient/execution/LocalOwnedProcess.ts",
     "apps/server/src/atomicWrite.ts",
+    "apps/server/src/localEndpoints/OwnedLocalEndpointRegistry.ts",
+    "packages/scient-compute/src/service.ts",
+    "packages/contracts/src/scientCompute.ts",
+    ".github/scripts/compute-ci-gate.mjs",
+    ".github/scripts/compute-ci-gate.test.mjs",
     "apps/server/vite.config.ts",
     "packages/scient-execution/src/index.ts",
     "packages/scient-project-init/src/index.ts",
@@ -167,35 +224,8 @@ NodeTest.test("selection is a union: adding files never removes required coverag
   NodeAssert.deepEqual(computeQualificationSuites([]), neither);
 });
 
-NodeTest.test(
-  "native inputs, lifecycle dependencies and the gate itself trigger qualification",
-  () => {
-    for (const path of [
-      "apps/server/src/scient/compute/PythonKernel.integration.test.ts",
-      "apps/server/src/scient/execution/LocalOwnedProcess.ts",
-      "apps/server/src/atomicWrite.ts",
-      "apps/server/src/preview/PortScannerPythonCompute.integration.test.ts",
-      "apps/server/src/localEndpoints/OwnedLocalEndpointRegistry.ts",
-      "apps/server/scripts/compute-recipes.ts",
-      "packages/scient-compute/src/service.ts",
-      "packages/contracts/src/scientCompute.ts",
-      "pnpm-lock.yaml",
-      "pnpm-workspace.yaml",
-      "package.json",
-      "apps/server/package.json",
-      "apps/server/vite.config.ts",
-      ".github/workflows/ci.yml",
-      ".github/workflows/scient-compute-python-kernel.yml",
-      ".github/scripts/compute-ci-gate.mjs",
-      ".github/scripts/compute-ci-gate.test.mjs",
-    ])
-      NodeAssert.equal(needsComputeQualification([path]), true, path);
-  },
-);
-
-NodeTest.test("unrelated changes and empty diffs do not schedule native kernels", () => {
-  NodeAssert.equal(needsComputeQualification([]), false);
-  NodeAssert.equal(needsComputeQualification(["README.md", "apps/web/src/App.tsx"]), false);
+NodeTest.test("unrelated changes do not schedule native kernels", () => {
+  NodeAssert.deepEqual(computeQualificationSuites(["README.md", "apps/web/src/App.tsx"]), neither);
 });
 
 NodeTest.test("all result combinations reject failures, cancellations and unexpected skips", () => {
@@ -257,6 +287,7 @@ NodeTest.test("detector handles PRs, pushes, deletions/renames and unresolved co
       real_kernel: "false",
       managed_python: "false",
       python_product: "false",
+      intel_tier: "full",
       platforms: "none",
     });
     NodeFS.renameSync(
@@ -271,11 +302,19 @@ NodeTest.test("detector handles PRs, pushes, deletions/renames and unresolved co
       real_kernel: "true",
       managed_python: "true",
       python_product: "false",
+      intel_tier: "full",
       platforms: "all",
     };
     // A comparison that can't be resolved runs everything, the product case included.
     const failOpen = { ...all, python_product: "true" };
-    NodeAssert.deepEqual(detect({ pull_request: { base: { sha: base } } }, head), all);
+    NodeAssert.deepEqual(detect({ pull_request: { base: { sha: base } } }, head), {
+      ...all,
+      intel_tier: "pairwise",
+    });
+    NodeAssert.deepEqual(detect({ merge_group: { base_sha: base } }, head), {
+      ...all,
+      intel_tier: "pairwise",
+    });
     NodeAssert.deepEqual(detect({ before: base }, head), all);
     NodeAssert.deepEqual(detect({ before: "0".repeat(40) }, head), failOpen);
     NodeAssert.deepEqual(detect({}, head), failOpen);
@@ -293,10 +332,14 @@ NodeTest.test("detector handles PRs, pushes, deletions/renames and unresolved co
       real_kernel: "true",
       managed_python: "false",
       python_product: "false",
+      intel_tier: "full",
       platforms: "all",
     };
     NodeAssert.deepEqual(detect({ before: head }, scannerHead), scanner);
-    NodeAssert.deepEqual(detect({ pull_request: { base: { sha: head } } }, scannerHead), scanner);
+    NodeAssert.deepEqual(detect({ pull_request: { base: { sha: head } } }, scannerHead), {
+      ...scanner,
+      intel_tier: "pairwise",
+    });
     NodeFS.mkdirSync(NodePath.join(directory, "apps/server/src/scient/compute/managed-python"), {
       recursive: true,
     });
@@ -312,6 +355,7 @@ NodeTest.test("detector handles PRs, pushes, deletions/renames and unresolved co
       real_kernel: "false",
       managed_python: "true",
       python_product: "true",
+      intel_tier: "full",
       platforms: "all",
     };
     NodeAssert.deepEqual(detect({ before: scannerHead }, recipeHead), recipe);

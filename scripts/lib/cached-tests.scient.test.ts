@@ -23,6 +23,45 @@ describe("readCachedTestRequest (T3_CACHED_TESTS_FILE)", () => {
     }
   });
 
+  it("groups by package, isolates files, and runs each forced miss alone", () => {
+    const files = [
+      "apps/server/a.test.ts",
+      "apps/server/b.test.ts",
+      "apps/server/c.test.ts",
+      "apps/web/a.test.ts",
+    ];
+    const tasks = Object.values(
+      cachedTestTasks(
+        JSON.stringify({
+          run: "batch",
+          files,
+          uncached: [files[1]],
+          groupSize: 4,
+        }),
+      ),
+    ).filter((task) => task.cwd);
+    expect(tasks).toHaveLength(3);
+    expect(tasks).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          cwd: NodePath.join("apps", "server"),
+          command: expect.stringContaining("--isolate --maxWorkers=1 -- 'a.test.ts' 'c.test.ts'"),
+          cache: expect.any(Object),
+        }),
+        expect.objectContaining({
+          cwd: NodePath.join("apps", "server"),
+          command: expect.stringMatching(/ 'b\.test\.ts'$/),
+          cache: false,
+        }),
+        expect.objectContaining({
+          cwd: NodePath.join("apps", "web"),
+          command: expect.stringMatching(/ 'a\.test\.ts'$/),
+          cache: expect.any(Object),
+        }),
+      ]),
+    );
+  });
+
   it("handles selections larger than Linux MAX_ARG_STRLEN (128 KiB) via file transport", async () => {
     const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "cached-tests-big-"));
     try {
@@ -42,19 +81,20 @@ describe("readCachedTestRequest (T3_CACHED_TESTS_FILE)", () => {
     }
   });
 
-  it("reuses cached results across runs when launched with T3_CACHED_TESTS_FILE", async () => {
+  it("reuses a complete file-backed batch and rejects a batch missing a selected file", async () => {
     const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "cached-tests-sub-"));
     const requestDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "cached-tests-req-"));
     const root = NodePath.resolve(import.meta.dirname, "../..");
     let runId = 0;
-    const run = async (files = ["a.test.ts"]) => {
+    const files = ["clock.test.ts", "issueLinks.test.ts"];
+    const run = async () => {
       runId += 1;
       const requestFile = NodePath.join(requestDir, `request-${runId}.json`);
       await NodeFSP.writeFile(
         requestFile,
-        JSON.stringify({ run: String(runId), files, groupSize: 1, uncached: [] }),
+        JSON.stringify({ run: String(runId), files, groupSize: 4, uncached: [] }),
       );
-      return await new Promise<number | null>((resolve, reject) => {
+      return await new Promise<{ status: number | null; output: string }>((resolve, reject) => {
         const childEnv: NodeJS.ProcessEnv = {
           ...process.env,
           NODE_OPTIONS: "",
@@ -71,11 +111,16 @@ describe("readCachedTestRequest (T3_CACHED_TESTS_FILE)", () => {
           {
             cwd: directory,
             env: childEnv,
-            stdio: "ignore",
+            stdio: ["ignore", "pipe", "pipe"],
           },
         );
+        const output: Buffer[] = [];
+        child.stdout.on("data", (chunk: Buffer) => output.push(chunk));
+        child.stderr.on("data", (chunk: Buffer) => output.push(chunk));
         child.once("error", reject);
-        child.once("close", resolve);
+        child.once("close", (status) =>
+          resolve({ status, output: Buffer.concat(output).toString() }),
+        );
       });
     };
     try {
@@ -86,20 +131,29 @@ describe("readCachedTestRequest (T3_CACHED_TESTS_FILE)", () => {
         "dir",
       );
       await NodeFSP.writeFile(NodePath.join(directory, "package.json"), '{"type":"module"}');
-      await NodeFSP.writeFile(
-        NodePath.join(directory, "vite.config.ts"),
-        `import {cachedTestTasks,readCachedTestRequest} from ${JSON.stringify(NodeURL.pathToFileURL(NodePath.join(root, "scripts/lib/cached-tests.ts")).href)}; export default {run:{tasks:cachedTestTasks(readCachedTestRequest(process.env.T3_CACHED_TESTS, process.env.T3_CACHED_TESTS_FILE), import.meta.dirname)},test:{include:["*.test.ts"]}};`,
-      );
-      await NodeFSP.writeFile(
-        NodePath.join(directory, "a.test.ts"),
-        'import {test,expect} from "vite-plus/test"; test("ok",()=>expect(1).toBe(1));',
-      );
-      expect(await run()).toBe(0);
-      expect(await run()).toBe(0);
+      const configPath = NodePath.join(directory, "vite.config.ts");
+      const configure = (exclude: string[]) =>
+        NodeFSP.writeFile(
+          configPath,
+          `import {cachedTestTasks,readCachedTestRequest} from ${JSON.stringify(NodeURL.pathToFileURL(NodePath.join(root, "scripts/lib/cached-tests.ts")).href)}; export default {run:{tasks:cachedTestTasks(readCachedTestRequest(process.env.T3_CACHED_TESTS, process.env.T3_CACHED_TESTS_FILE), import.meta.dirname)},test:{include:["*.test.ts"],exclude:${JSON.stringify(exclude)}}};`,
+        );
+      await configure([]);
+      for (const file of files)
+        await NodeFSP.writeFile(
+          NodePath.join(directory, file),
+          'import {test,expect} from "vite-plus/test"; test("ok",()=>expect(1).toBe(1));',
+        );
+      expect(await run()).toMatchObject({ status: 0 });
+      expect(await run()).toMatchObject({ status: 0 });
       const hits = readRunSummary(NodePath.join(directory, "cache"), String(runId))!.tasks.filter(
         (task) => task.result.CacheHit,
       ).length;
       expect(hits).toBe(1);
+      await configure(["clock.test.ts"]);
+      expect(await run()).toMatchObject({
+        status: 1,
+        output: expect.stringContaining("Vitest did not run selected files: clock.test.ts"),
+      });
     } finally {
       await NodeFSP.rm(directory, { recursive: true, force: true });
       await NodeFSP.rm(requestDir, { recursive: true, force: true });

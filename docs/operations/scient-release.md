@@ -102,18 +102,19 @@ the stable scheduler and production gate.
   backend never exits normally, so it flushes the compile cache after startup even
   when prepared bytecode was used; otherwise modules outside the prepared set
   would compile on every launch.
-- CI calls Windows Packaging for changes affecting packaged code on pull
-  requests, merge groups, and main. Successful qualification is part of the
-  required `Check` gate; an unresolved diff runs qualification, and
-  a failed detector or an unqualified skip fails the gate. It builds the slim
-  installer releases ship and runs the release payload validator and verifier,
-  packaged terminal/Cursor native probes, an install/upgrade from the
-  checksum-pinned 0.6.21 installer (full, like every release through 0.6.34)
-  that must leave no WSL runtime behind, installs into fresh, shared and linked
-  folders, and a fresh install's launch smoke and bytecode check, without signing
-  secrets or publication authority. 0.6.21 downloads, verifies and installs in the
-  background while the candidate builds; the candidate then installs over it. Release Smoke uses synthetic artifacts and
-  remains a separate workflow/manifest check.
+- On pull requests and merge groups, CI selects Windows Packaging from the same immutable
+  diff. Both installer tiers build the slim NSIS installer, run the release verifier, execute
+  the packaged resource monitor and terminal/Cursor helpers, check unpacked server bytecode,
+  install into a fresh folder, launch the app, check installed bytecode and upload the installer.
+  The packaged monitor runs even on a native cache hit.
+- Installer, updater, ACL, native helper, staging, qualification and release dependency changes
+  select the full installer proof. Unresolved diffs, fresh main, nightly and manual runs also
+  select full. This adds an upgrade from the checksum-pinned 0.6.21 installer, checks that the
+  upgrade removes its WSL payload and protects the original folder, and exercises uninstall,
+  shared folders and junctions. PRs with only ordinary packaged source changes skip these fixtures.
+- Release verification exercises the full proof against the exact release installer before
+  reporting its SHA-256 to assembly. It runs even when main reused a queue receipt. The release
+  still requires successful CI for the exact source under the existing preflight rules.
 - Linux Packaging builds an unsigned x64 AppImage on Ubuntu for desktop,
   native, assembly, or dependency changes. Ordinary renderer/server source
   edits alone do not select it. Unknown diffs run qualification; failure,

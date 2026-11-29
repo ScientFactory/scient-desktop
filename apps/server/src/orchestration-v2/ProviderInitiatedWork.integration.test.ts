@@ -93,7 +93,7 @@ const withInitiatedWork = <A, E, R>(
   run: (h: {
     orchestrator: OrchestratorV2["Service"];
     workspaceA: string;
-    workspaceB: string;
+    otherWorkspace: ReturnType<typeof checkpointWorkspace>;
     relocateProject: (cwd: string) => Effect.Effect<void, ProjectStore.ProjectStoreV2Error>;
     emitWork: (workId: string, overrides?: WorkOverrides) => Effect.Effect<void>;
     clearStoppedWork: (workId: string) => Effect.Effect<void>;
@@ -126,7 +126,7 @@ const withInitiatedWork = <A, E, R>(
       const cwd = yield* checkpointWorkspace("provider-initiated-work", {
         "native-answer.txt": "Initial A\n",
       });
-      const workspaceB = yield* checkpointWorkspace("provider-initiated-other", {
+      const otherWorkspace = checkpointWorkspace("provider-initiated-other", {
         "native-answer.txt": "Initial B\n",
       });
       const fs = yield* FileSystem.FileSystem;
@@ -525,7 +525,7 @@ const withInitiatedWork = <A, E, R>(
         return yield* run({
           orchestrator,
           workspaceA: cwd,
-          workspaceB,
+          otherWorkspace,
           relocateProject,
           emitWork: (id, override) => emitWork(id, override),
           clearStoppedWork: clearBufferedWork,
@@ -774,7 +774,7 @@ it.live(
         markNativeRunning,
         waitFor,
         workspaceA,
-        workspaceB,
+        otherWorkspace,
         relocateProject,
       }) =>
         Effect.gen(function* () {
@@ -787,6 +787,7 @@ it.live(
           const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
           const git = (cwd: string, args: ReadonlyArray<string>) =>
             spawner.string(ChildProcess.make("git", args, { cwd }));
+          const workspaceB = yield* otherWorkspace;
           const otherRefs = yield* git(workspaceB, ["for-each-ref"]);
           const otherObjects = yield* git(workspaceB, ["count-objects", "-v"]);
           const otherIndex = yield* fs.readFile(`${workspaceB}/.git/index`);
@@ -957,14 +958,14 @@ it.live("refuses unknown captured cwd without assigning the relocated project wo
       takeDropped,
       prompts,
       relocateProject,
-      workspaceB,
+      otherWorkspace,
       loads,
       closes,
     }) =>
       Effect.gen(function* () {
         const before = yield* orchestrator.getThreadProjection(threadId);
         const initialLoads = loads();
-        yield* relocateProject(workspaceB);
+        yield* relocateProject(yield* otherWorkspace);
         const observed = yield* Queue.unbounded<void>();
         const refusals: string[] = [];
         yield* emitWork("unknown-workspace", {
@@ -1005,7 +1006,7 @@ it.live.each(["fork", "merge_back"] as const)(
         emitWork,
         waitFor,
         workspaceA,
-        workspaceB,
+        otherWorkspace,
         relocateProject,
         prompts,
         adopted,
@@ -1044,7 +1045,7 @@ it.live.each(["fork", "merge_back"] as const)(
               },
             ],
           });
-          yield* relocateProject(workspaceB);
+          yield* relocateProject(yield* otherWorkspace);
           yield* emitWork(`captured-transfer:${type}`);
           const admitted = yield* waitFor((p) => p.runs.length === 2);
           const root = admitted.nodes.find((node) => node.id === admitted.runs[1]!.rootNodeId)!;

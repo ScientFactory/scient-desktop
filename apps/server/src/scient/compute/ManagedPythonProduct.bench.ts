@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- this opt-in qualification provisions real pinned artifacts.
+import * as NodeModule from "node:module";
 import * as NodeProcess from "node:process";
 
 import { initializeScientProject } from "@scientfactory/project-init";
@@ -42,7 +43,12 @@ import { ComputeRecipeNetwork } from "./ComputeRecipeSource.ts";
 import { managedPythonFileCheck } from "./ManagedPythonScientificChecks.ts";
 import { layerKnownWorkspacesAllowAll } from "../workspace/knownWorkspaces.testkit.ts";
 
+const { toolkitTransitions } = NodeModule.createRequire(import.meta.url)(
+  "../../../../../.github/scripts/compute-ci-gate.mjs",
+) as { toolkitTransitions: (tier?: string) => number[] };
+
 const ENABLED = NodeProcess.env.SCIENT_TEST_MANAGED_PYTHON === "1";
+const TOOLKIT_TIER = NodeProcess.env.SCIENT_TOOLKIT_TIER;
 const PYTHON = ComputeLanguageId.make("python");
 const encodeDiagnostics = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -266,16 +272,14 @@ describe.runIf(ENABLED)("Scient-managed Python product", () => {
               ),
             ).toBe(true);
 
-            // Gray-code order covers every combination and changes one optional
-            // Toolkit at a time, ending back at base. The original kernel stays
-            // alive throughout to exercise generation ownership during removal.
+            // Both sequences change one toolkit at a time and return to base with the original kernel alive.
             const optional = [
               "python-large-data",
               "python-image-analysis",
               "python-bioinformatics",
             ];
             let retainedToolkitSession: typeof session | undefined;
-            for (const mask of [1, 3, 2, 6, 7, 5, 4, 0]) {
+            for (const mask of toolkitTransitions(TOOLKIT_TIER)) {
               const toolkitIds = [
                 ComputeToolkitId.make("python-data-and-figures"),
                 ...optional.flatMap((id, index) =>

@@ -80,6 +80,8 @@ export function computeQualificationSuites(paths, context = null) {
     ".pnpmfile.cjs",
     "apps/server/src/atomicWrite.ts",
     "apps/server/scripts/compute-recipes.ts",
+    "apps/server/scripts/publish-compute-recipe.ts",
+    ".github/workflows/scient-compute-recipes.yml",
     // The run table's live test runs in real_languages; these are what it exercises.
     "apps/server/src/scient/analysis/RunTableAdapter.ts",
     "apps/server/src/scient/analysis/RunTableAdapter.live.test.ts",
@@ -170,9 +172,20 @@ export function computeQualificationSuites(paths, context = null) {
   };
 }
 
-export function needsComputeQualification(paths, context = null) {
-  const suites = computeQualificationSuites(paths, context);
-  return suites.realKernel || suites.managedPython || suites.pythonProduct;
+export function intelToolkitTier(paths) {
+  return paths.some((path) =>
+    /(?:managed-python\/|ManagedPython|PythonToolkit|ComputeRecipe|compute-recipe|compute-ci-gate|scient-compute-python-kernel|\.bench\.ts$)/i.test(
+      path,
+    ),
+  )
+    ? "full"
+    : "pairwise";
+}
+
+export function toolkitTransitions(tier = "full") {
+  if (tier === "full") return [1, 3, 2, 6, 7, 5, 4, 0];
+  if (tier === "pairwise") return [1, 3, 7, 6, 4, 0];
+  throw new Error(`Unknown managed toolkit tier: ${tier}`);
 }
 
 export function testGatePasses({ workspace, detection, changed, native }) {
@@ -202,10 +215,19 @@ function detectChanges() {
     )
       .split("\0")
       .filter(Boolean);
-    return computeQualificationSuites(paths, { base, head });
+    return {
+      ...computeQualificationSuites(paths, { base, head }),
+      intelTier: event.pull_request || event.merge_group ? intelToolkitTier(paths) : "full",
+    };
   } catch {
     console.warn("Could not establish the changed paths; running Compute qualification.");
-    return { realKernel: true, managedPython: true, pythonProduct: true, platforms: "all" };
+    return {
+      realKernel: true,
+      managedPython: true,
+      pythonProduct: true,
+      platforms: "all",
+      intelTier: "full",
+    };
   }
 }
 
@@ -215,7 +237,7 @@ if (process.argv[1] && import.meta.url === NodeURL.pathToFileURL(process.argv[1]
     const changed = suites.realKernel || suites.managedPython || suites.pythonProduct;
     NodeFS.appendFileSync(
       process.env.GITHUB_OUTPUT,
-      `changed=${changed}\nreal_kernel=${suites.realKernel}\nmanaged_python=${suites.managedPython}\npython_product=${suites.pythonProduct}\nplatforms=${suites.platforms}\n`,
+      `changed=${changed}\nreal_kernel=${suites.realKernel}\nmanaged_python=${suites.managedPython}\npython_product=${suites.pythonProduct}\nplatforms=${suites.platforms}\nintel_tier=${suites.intelTier}\n`,
     );
     console.log("Compute qualification:", suites);
   } else if (process.argv[2] === "check") {

@@ -6,6 +6,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import { afterEach, assert, describe, expect, it } from "vite-plus/test";
 
+import { runReadySmoke } from "./smoke-child-ready.testkit.mjs";
 import { runDesktopSmoke, runDesktopSmokeWithOutputFiles } from "./smoke-test.mjs";
 
 const isWindows = Context.get(Context.empty(), HostProcess.Platform) === "win32";
@@ -54,30 +55,34 @@ describe("runDesktopSmokeWithOutputFiles", () => {
     async () => {
       const piped = makeFixture();
       const pipedPidFile = NodePath.join(piped.root, "helper.pid");
-      const withPipes = await runDesktopSmoke({
-        executable: process.execPath,
-        args: ["-e", appWithLingeringHelper(pipedPidFile)],
-        cwd: piped.root,
-        env: piped.env,
-        survivalMs: 1_000,
-        shutdownGraceMs: 1_000,
-      });
+      const withPipes = await runReadySmoke(
+        runDesktopSmoke,
+        {
+          executable: process.execPath,
+          cwd: piped.root,
+          env: piped.env,
+          shutdownGraceMs: 1_000,
+        },
+        appWithLingeringHelper(pipedPidFile),
+      );
       remember(pipedPidFile);
       assert.equal(withPipes.passed, false, "pipes wait for the helper");
       assert.equal(withPipes.drainageTimedOut, true);
 
       const filed = makeFixture();
       const filedPidFile = NodePath.join(filed.root, "helper.pid");
-      const withFiles = await runDesktopSmokeWithOutputFiles({
-        executable: process.execPath,
-        args: ["-e", appWithLingeringHelper(filedPidFile)],
-        cwd: filed.root,
-        env: filed.env,
-        outputDirectory: NodePath.join(filed.root, "output"),
-        survivalMs: 1_000,
-        shutdownGraceMs: 1_000,
-        settleMs: 200,
-      });
+      const withFiles = await runReadySmoke(
+        runDesktopSmokeWithOutputFiles,
+        {
+          executable: process.execPath,
+          cwd: filed.root,
+          env: filed.env,
+          outputDirectory: NodePath.join(filed.root, "output"),
+          shutdownGraceMs: 1_000,
+          settleMs: 0,
+        },
+        appWithLingeringHelper(filedPidFile),
+      );
       remember(filedPidFile);
       assert.equal(withFiles.passed, true);
       assert.equal(withFiles.shutdownRequested, true);
@@ -86,30 +91,30 @@ describe("runDesktopSmokeWithOutputFiles", () => {
     },
   );
 
-  // The app writes the late output from its SIGTERM handler, which Windows never runs.
+  // The app exits from its SIGTERM handler, which Windows never runs.
   it.skipIf(isWindows)("still rejects fatal output written after the exit", async () => {
     const fixture = makeFixture();
-    const result = await runDesktopSmokeWithOutputFiles({
-      executable: process.execPath,
-      args: [
-        "-e",
-        `
-        const { spawn } = require("node:child_process");
-        setInterval(() => {}, 1000);
-        process.on("SIGTERM", () => {
-          spawn(process.execPath, ["-e", "setTimeout(() => process.stderr.write('Uncaught TypeError: late'), 100)"],
-            { stdio: ["ignore", "inherit", "inherit"] });
-          process.exit(0);
-        });
-      `,
-      ],
-      cwd: fixture.root,
-      env: fixture.env,
-      outputDirectory: NodePath.join(fixture.root, "output"),
-      survivalMs: 1_000,
-      shutdownGraceMs: 1_000,
-      settleMs: 1_000,
-    });
+    const helper = `
+      process.on("disconnect", () => setTimeout(() => process.stderr.write("Uncaught TypeError: late", () => process.exit(0)), 50));
+      process.send("ready");
+    `;
+    const result = await runReadySmoke(
+      runDesktopSmokeWithOutputFiles,
+      {
+        executable: process.execPath,
+        cwd: fixture.root,
+        env: fixture.env,
+        outputDirectory: NodePath.join(fixture.root, "output"),
+        shutdownGraceMs: 1_000,
+        settleMs: 500,
+      },
+      `
+      const { spawn } = require("node:child_process");
+      const helper = spawn(process.execPath, ["-e", ${JSON.stringify(helper)}], { stdio: ["ignore", "inherit", "inherit", "ipc"] });
+      const ready = new Promise(resolve => helper.once("message", resolve));
+      process.on("SIGTERM", () => ready.then(() => process.exit(0)));
+    `,
+    );
     assert.equal(result.passed, false);
     assert.deepEqual(result.failures, ["Uncaught TypeError"]);
   });
@@ -129,11 +134,28 @@ describe("runDesktopSmokeWithOutputFiles", () => {
     };
     let result;
     try {
-      result = await runDesktopSmokeWithOutputFiles({
-        executable: process.execPath,
-        args: [
-          "-e",
-          `
+      result = await runReadySmoke(
+        runDesktopSmokeWithOutputFiles,
+        {
+          executable: process.execPath,
+          cwd: fixture.root,
+          env: fixture.env,
+          outputDirectory: NodePath.join(fixture.root, "output"),
+          shutdownGraceMs: 1_000,
+          settleMs: 0,
+          // Like the Windows qualification: wait until the app's processes are gone.
+          beforeScan: async () => {
+            const helper = Number(NodeFS.readFileSync(pidFile, "utf8"));
+            assert.isTrue(alive(helper), "the helper outlives the app");
+            assert.notInclude(
+              NodeFS.readFileSync(NodePath.join(fixture.root, "output", "stderr.log"), "utf8"),
+              "Uncaught",
+            );
+            NodeFS.writeFileSync(releaseFile, "");
+            await expect.poll(() => alive(helper), { timeout: 5_000 }).toBe(false);
+          },
+        },
+        `
           const { spawn } = require("node:child_process");
           const helper = spawn(process.execPath, ["-e", ${JSON.stringify(
             `const started = Date.now();
@@ -148,25 +170,7 @@ describe("runDesktopSmokeWithOutputFiles", () => {
           require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(helper.pid));
           setInterval(() => {}, 1000);
         `,
-        ],
-        cwd: fixture.root,
-        env: fixture.env,
-        outputDirectory: NodePath.join(fixture.root, "output"),
-        survivalMs: 300,
-        shutdownGraceMs: 1_000,
-        settleMs: 0,
-        // Like the Windows qualification: wait until the app's processes are gone.
-        beforeScan: async () => {
-          const helper = Number(NodeFS.readFileSync(pidFile, "utf8"));
-          assert.isTrue(alive(helper), "the helper outlives the app");
-          assert.notInclude(
-            NodeFS.readFileSync(NodePath.join(fixture.root, "output", "stderr.log"), "utf8"),
-            "Uncaught",
-          );
-          NodeFS.writeFileSync(releaseFile, "");
-          await expect.poll(() => alive(helper), { timeout: 5_000 }).toBe(false);
-        },
-      });
+      );
     } finally {
       // Even when the runner never calls beforeScan, the helper is stopped after the test.
       remember(pidFile);
@@ -179,19 +183,21 @@ describe("runDesktopSmokeWithOutputFiles", () => {
     const fixture = makeFixture();
     let error;
     try {
-      await runDesktopSmokeWithOutputFiles({
-        executable: process.execPath,
-        args: ["-e", "setInterval(() => {}, 1000);"],
-        cwd: fixture.root,
-        env: fixture.env,
-        outputDirectory: NodePath.join(fixture.root, "output"),
-        survivalMs: 300,
-        shutdownGraceMs: 1_000,
-        settleMs: 0,
-        beforeScan: async () => {
-          throw new Error("process listing failed");
+      await runReadySmoke(
+        runDesktopSmokeWithOutputFiles,
+        {
+          executable: process.execPath,
+          cwd: fixture.root,
+          env: fixture.env,
+          outputDirectory: NodePath.join(fixture.root, "output"),
+          shutdownGraceMs: 1_000,
+          settleMs: 0,
+          beforeScan: async () => {
+            throw new Error("process listing failed");
+          },
         },
-      });
+        "setInterval(() => {}, 1000);",
+      );
     } catch (caught) {
       error = caught;
     }
@@ -200,16 +206,18 @@ describe("runDesktopSmokeWithOutputFiles", () => {
 
   it.skipIf(isWindows)("still rejects an app that needs a forced kill", async () => {
     const fixture = makeFixture();
-    const result = await runDesktopSmokeWithOutputFiles({
-      executable: process.execPath,
-      args: ["-e", `setInterval(() => {}, 1000); process.on("SIGTERM", () => {});`],
-      cwd: fixture.root,
-      env: fixture.env,
-      outputDirectory: NodePath.join(fixture.root, "output"),
-      survivalMs: 1_000,
-      shutdownGraceMs: 1_000,
-      settleMs: 100,
-    });
+    const result = await runReadySmoke(
+      runDesktopSmokeWithOutputFiles,
+      {
+        executable: process.execPath,
+        cwd: fixture.root,
+        env: fixture.env,
+        outputDirectory: NodePath.join(fixture.root, "output"),
+        shutdownGraceMs: 1_000,
+        settleMs: 0,
+      },
+      `setInterval(() => {}, 1000); process.on("SIGTERM", () => {});`,
+    );
     assert.equal(result.passed, false);
     assert.equal(result.forcedKill, true);
   });

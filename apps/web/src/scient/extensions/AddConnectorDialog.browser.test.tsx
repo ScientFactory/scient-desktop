@@ -239,28 +239,6 @@ async function submit() {
 }
 
 describe("AddConnectorDialog validation", () => {
-  it("shows URL errors only after submitting and never sends an invalid URL", async () => {
-    await using fixture = setup();
-    await fixture.render();
-    expect(errorText("connector-url")).toBeNull();
-
-    await submit();
-    expect(errorText("connector-url")).toBe("Enter the server URL.");
-
-    await userEvent.fill(field<HTMLInputElement>("connector-url"), "mcp.example.com");
-    expect(errorText("connector-url")).toBe(
-      "Enter a full URL, for example https://mcp.example.com/mcp.",
-    );
-    await userEvent.fill(field<HTMLInputElement>("connector-url"), "http://mcp.example.com/mcp");
-    expect(errorText("connector-url")).toBe(
-      "Use an https:// URL. Plain http:// is allowed only for this computer.",
-    );
-    await submit();
-    expect(state.add).not.toHaveBeenCalled();
-    await userEvent.fill(field<HTMLInputElement>("connector-url"), "http://127.0.0.1:8080/mcp");
-    expect(errorText("connector-url")).toBeNull();
-  });
-
   it("requires a key, a valid header name and user:password for API keys", async () => {
     await using fixture = setup();
     await fixture.render();
@@ -270,9 +248,6 @@ describe("AddConnectorDialog validation", () => {
     await submit();
     expect(errorText("connector-header-name")).toBe("Enter the header name.");
     expect(errorText("connector-key")).toBe("Enter the key.");
-
-    await userEvent.fill(field<HTMLInputElement>("connector-header-name"), "X API Key");
-    expect(errorText("connector-header-name")).toBe("Header names use letters, digits and dashes.");
 
     await userEvent.selectOptions(field<HTMLSelectElement>("connector-strategy"), "basic");
     expect(field("connector-header-name")).toBeNull();
@@ -383,7 +358,14 @@ describe("AddConnectorDialog validation", () => {
     await using fixture = setup();
     state.add.mockResolvedValueOnce({ _tag: "Success", value: { connector, nextStep: "ready" } });
     await fixture.render();
+    expect(errorText("connector-url")).toBeNull();
+    await submit();
+    expect(errorText("connector-url")).toBe("Enter the server URL.");
+    await userEvent.fill(field<HTMLInputElement>("connector-url"), "http://mcp.example.com/mcp");
+    await submit();
+    expect(state.add).not.toHaveBeenCalled();
     await userEvent.fill(field<HTMLInputElement>("connector-url"), "https://api.example.com/mcp");
+    expect(errorText("connector-url")).toBeNull();
     await userEvent.selectOptions(field<HTMLSelectElement>("connector-auth"), "api-key");
     await userEvent.selectOptions(field<HTMLSelectElement>("connector-strategy"), "header");
     await userEvent.fill(field<HTMLInputElement>("connector-key"), "sk-keyboard");

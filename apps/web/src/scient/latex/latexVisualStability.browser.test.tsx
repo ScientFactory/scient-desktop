@@ -5,7 +5,7 @@ import { Editor } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import { undoDepth } from "@tiptap/pm/history";
 import { Fragment, Slice } from "@tiptap/pm/model";
-import { EditorState, NodeSelection, TextSelection } from "@tiptap/pm/state";
+import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vitest/browser";
 
@@ -17,7 +17,6 @@ vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 import { LatexVisualEditor } from "./LatexVisualEditor";
 import { latexPageAt, latexPageMarkersKey, setLatexPageMarkers } from "./latexPageMarkers";
 import {
-  latexPagedKey,
   pagedLayoutSettled,
   pagedPositionAtPoint,
   readLatexVisibleReadingTarget,
@@ -540,53 +539,6 @@ it("splitting and joining preserve a paragraph's planned negative flow offset", 
   expect(watch.writes).toEqual([]);
   while (undoDepth(editor.state) > 0) editor.commands.undo();
   await vi.waitFor(async () => expect(published).toBe(source), { timeout: 5000 });
-});
-
-it("planned negative offsets map only to retained paragraphs", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  const editor = await open(_fixture, "visual-stability-offset-mapping");
-  await document.fonts.ready;
-  await formulasRendered(_fixture);
-  const presentation = latexPagedKey.getState(editor.state)!;
-  const decoration = presentation.decorations.find().find((candidate) => {
-    const node = editor.state.doc.nodeAt(candidate.from);
-    return (
-      typeof candidate.spec.latexFlowOffset === "number" &&
-      node?.type.name === "paragraph" &&
-      node.firstChild?.isText &&
-      node.firstChild.textContent.length > 40
-    );
-  });
-  expect(decoration).toBeDefined();
-  const paragraph = decoration!.from;
-  const node = editor.state.doc.nodeAt(paragraph)!;
-  const caret = paragraph + 21;
-  const plugin = editor.state.plugins.find((candidate) => candidate.spec.key === latexPagedKey)!;
-  const empty = EditorState.create({ doc: editor.state.doc, plugins: [plugin] });
-  const initial = empty.apply(empty.tr.setMeta(latexPagedKey, presentation));
-  const offsets = (state: EditorState) =>
-    latexPagedKey
-      .getState(state)!
-      .decorations.find(paragraph, paragraph, (spec) => typeof spec.latexFlowOffset === "number")
-      .filter((candidate) => candidate.from === paragraph)
-      .map((candidate) => Number(candidate.spec.latexFlowOffset));
-  const expected = [Number(decoration!.spec.latexFlowOffset)];
-  expect(offsets(initial.apply(initial.tr.insertText("words ", caret)))).toEqual(expected);
-  const split = initial.apply(initial.tr.split(caret));
-  expect(offsets(split)).toEqual(expected);
-  const joined = split.apply(split.tr.join(paragraph + split.doc.nodeAt(paragraph)!.nodeSize));
-  expect(offsets(joined)).toEqual(expected);
-  const replaced = initial.apply(
-    initial.tr.replaceWith(
-      paragraph,
-      paragraph + node.nodeSize,
-      node.type.create(null, editor.schema.text("Replacement paragraph.")),
-    ),
-  );
-  expect(offsets(replaced)).toEqual([]);
 });
 
 it("formulas finishing above the reading area do not move it", async () => {

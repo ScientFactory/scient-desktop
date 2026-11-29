@@ -36,6 +36,21 @@ import {
 const decodeReview = Schema.decodeUnknownEffect(ScientOverleafReview);
 
 describe.skipIf(!hasPrivateFoldersAndIdentity)("OverleafSync", () => {
+  it.live("keeps collaborator pushes private to each copied Overleaf project", () =>
+    run(
+      Effect.gen(function* () {
+        const left = yield* world();
+        const right = yield* world();
+        yield* left.collaborate(PROJECT, { "main.tex": "left" });
+        yield* right.collaborate(PROJECT, { "main.tex": "right" });
+        expect(yield* left.overleafNow(PROJECT)).toEqual({ "main.tex": "left" });
+        expect(yield* right.overleafNow(PROJECT)).toEqual({ "main.tex": "right" });
+        const fresh = yield* world();
+        expect(yield* fresh.overleafNow(PROJECT)).toEqual({ "main.tex": "from Overleaf" });
+      }),
+    ),
+  );
+
   it.live(
     "brings a project in as a new folder, then the first sync fills it and sends nothing",
     () =>

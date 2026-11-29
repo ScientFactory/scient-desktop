@@ -1,3 +1,4 @@
+import { DocumentPersistenceCoordinator } from "@scientfactory/scient-document";
 import * as localApi from "~/localApi";
 
 import {
@@ -8,7 +9,7 @@ import {
 } from "../../../test/render";
 
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { MarkdownPersistenceCoordinator } from "@scientfactory/scient-markdown";
+import { reconcileMarkdown } from "@scientfactory/scient-markdown";
 import { Children, isValidElement, StrictMode, type ReactNode } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -165,7 +166,8 @@ describe("ScientMarkdownFileSurface", () => {
   }
 
   async function mount(_fixture: _Fixture, relativePath = "notes/current.md") {
-    const coordinator = new MarkdownPersistenceCoordinator({
+    const coordinator = new DocumentPersistenceCoordinator({
+      reconcile: reconcileMarkdown,
       source: "Body",
       revision: "r0",
       write: async () => ({ revision: "r1" }),

@@ -775,9 +775,19 @@ describe("OverleafReviewPanel", () => {
 
     it("keeps sending the decisions when a sync stops at a conflict", async () => {
       await using _screen = await readNewFiles();
-      await page.getByRole("button", { name: "Keep only here: figures/plot.pdf" }).click();
+      const files = page.getByRole("region", { name: "New files" });
+      await expect.element(files.getByText("Build output")).toBeVisible();
+      await expect.element(files.getByText("Over Overleaf's 50 MB limit")).toBeVisible();
+      await expect
+        .element(page.getByRole("button", { name: "Send this file: data/raw.bin" }))
+        .not.toBeInTheDocument();
       await page.getByRole("button", { name: "Send this file: main.aux" }).click();
-      await page.getByRole("button", { name: "Send this file: notes.md" }).click();
+      await page
+        .getByRole("region", { name: "Kept only here" })
+        .getByRole("button", { name: "Send this file: notes.md" })
+        .click();
+      await expect.element(page.getByText("2 will be sent at the next sync")).toBeVisible();
+      await page.getByRole("button", { name: "Keep only here: figures/plot.pdf" }).click();
       // The sync stops at a conflict; its review already carries the decisions: the kept file
       // is left out, the skipped one is selected, the kept-only one is read like a new file.
       client.syncOverleaf.mockResolvedValueOnce({
@@ -812,6 +822,10 @@ describe("OverleafReviewPanel", () => {
           .element(page.getByRole("button", { name }))
           .toHaveAttribute("aria-pressed", "true");
 
+      client.syncOverleaf.mockResolvedValueOnce({
+        ...applied,
+        review: review({ needsDecision: false, conflicts: [], localOnly: ["notes.md"] }),
+      });
       await page
         .getByRole("group", { name: "Settle main.tex" })
         .getByRole("button", { name: "Keep mine" })
@@ -822,12 +836,22 @@ describe("OverleafReviewPanel", () => {
       expect(client.syncOverleaf.mock.calls[1]![1]).toMatchObject({
         files: { keepOnlyHere: ["figures/plot.pdf"], send: ["main.aux", "notes.md"] },
       });
+      // Applied: the decisions are spent.
+      await expect
+        .element(page.getByRole("button", { name: "Send this file: notes.md" }))
+        .toHaveAttribute("aria-pressed", "false");
     });
 
     it("keeps decisions when the tab closes and opens again, until a sync applies", async () => {
       {
         await using _screen = await readNewFiles();
-        await page.getByRole("button", { name: "Keep only here: figures/plot.pdf" }).click();
+        const keep = page.getByRole("button", { name: "Keep only here: figures/plot.pdf" });
+        await keep.click();
+        await expect.element(keep).toHaveAttribute("aria-pressed", "true");
+        await expect.element(page.getByText("0 will be sent at the next sync")).toBeVisible();
+        await keep.click();
+        await expect.element(page.getByText("1 will be sent", { exact: true })).toBeVisible();
+        await keep.click();
       }
       // Opening a file replaced the tab; it comes back with the decision.
       await using _again = await render(panel());
@@ -838,36 +862,16 @@ describe("OverleafReviewPanel", () => {
       client.syncOverleaf.mockResolvedValue(applied);
       await page.getByRole("button", { name: "Sync", exact: true }).click();
       await expect.poll(() => client.syncOverleaf.mock.calls.length).toBe(1);
-      expect(client.syncOverleaf.mock.calls[0]![1]).toMatchObject({
-        files: { keepOnlyHere: ["figures/plot.pdf"] },
-      });
-      // Applied: the decisions are spent.
-      await expect
-        .poll(() => readOverleafWorkspace(environmentId, "/work/project").fileDecisions.get("c1"))
-        .toBeUndefined();
-    });
-
-    it("keeps a new file only here at the next sync", async () => {
-      await using _screen = await readNewFiles();
-      const keep = page.getByRole("button", {
-        name: "Keep only here: figures/plot.pdf",
-      });
-      await keep.click();
-      await expect.element(keep).toHaveAttribute("aria-pressed", "true");
-      await expect.element(page.getByText("0 will be sent at the next sync")).toBeVisible();
-      // Pressing it again takes the decision back.
-      await keep.click();
-      await expect.element(page.getByText("1 will be sent", { exact: true })).toBeVisible();
-      await keep.click();
-
-      await page.getByRole("button", { name: "Sync", exact: true }).click();
-      await expect.poll(() => client.syncOverleaf.mock.calls.length).toBe(1);
       expect(client.syncOverleaf).toHaveBeenCalledWith(environmentId, {
         workspaceRoot: "/work/project",
         connectionId: "c1",
         requestId: "request-1",
         files: { keepOnlyHere: ["figures/plot.pdf"] },
       });
+      // Applied: the decisions are spent.
+      await expect
+        .poll(() => readOverleafWorkspace(environmentId, "/work/project").fileDecisions.get("c1"))
+        .toBeUndefined();
     });
 
     it("holds decisions while a sync runs", async () => {
@@ -888,36 +892,6 @@ describe("OverleafReviewPanel", () => {
         .toBeDisabled();
       finish({ _tag: "cancelled", stage: "before-apply", retried: false, settled: null });
       await expect.element(keep).toBeEnabled();
-    });
-
-    it("sends a skipped file and one kept only here, but never one over Overleaf's limit", async () => {
-      await using _screen = await readNewFiles();
-      const files = page.getByRole("region", { name: "New files" });
-      await expect.element(files.getByText("Build output")).toBeVisible();
-      await expect.element(files.getByText("Over Overleaf's 50 MB limit")).toBeVisible();
-      await expect
-        .element(page.getByRole("button", { name: "Send this file: data/raw.bin" }))
-        .not.toBeInTheDocument();
-      await page.getByRole("button", { name: "Send this file: main.aux" }).click();
-      await page
-        .getByRole("region", { name: "Kept only here" })
-        .getByRole("button", { name: "Send this file: notes.md" })
-        .click();
-      await expect.element(page.getByText("2 will be sent at the next sync")).toBeVisible();
-
-      client.syncOverleaf.mockResolvedValue({
-        ...applied,
-        review: review({ needsDecision: false, conflicts: [], localOnly: ["notes.md"] }),
-      });
-      await page.getByRole("button", { name: "Sync", exact: true }).click();
-      await expect.poll(() => client.syncOverleaf.mock.calls.length).toBe(1);
-      expect(client.syncOverleaf.mock.calls[0]![1]).toMatchObject({
-        files: { send: ["main.aux", "notes.md"] },
-      });
-      // Applied: the decisions are spent.
-      await expect
-        .element(page.getByRole("button", { name: "Send this file: notes.md" }))
-        .toHaveAttribute("aria-pressed", "false");
     });
   });
 

@@ -597,6 +597,23 @@ describe("CI workflow decisions", () => {
     expect(Object.keys(workflow.jobs).filter((id) => id.includes("performance"))).toEqual([]);
   });
 
+  it("reserves the full pnpm store upload for Lint on fresh runs", () => {
+    const writers: string[] = [];
+    for (const [id, job] of Object.entries(workflow.jobs)) {
+      if (id === "main_caches") continue;
+      for (const step of job.steps ?? []) {
+        if (step.uses !== "./.github/actions/setup-ci-deps") continue;
+        const inputs = (step as { with?: Record<string, string> }).with;
+        if (inputs?.install === "false" || inputs?.["install-args"]) continue;
+        if (inputs?.["save-pnpm-store"] !== "false") writers.push(id);
+      }
+    }
+    expect(writers).toEqual(["lint"]);
+    expect(workflow.jobs.lint!.steps).toContainEqual(
+      expect.objectContaining({ with: { "save-pnpm-store": "true" } }),
+    );
+  });
+
   it("refreshes main's store only when its exact store or verification is missing", () => {
     type Step = {
       name?: string;
@@ -700,6 +717,7 @@ describe("CI workflow decisions", () => {
         include: Array<{ part: number; packages: string; args?: string }>;
       }
     ).include;
+    expect(parts.find((part) => part.part === 5)!.packages).toContain("--filter @t3tools/ssh");
     expect(parts.map((part) => part.part)).toEqual([1, 2, 3, 4, 5, 6]);
     const filters = (packages: string) =>
       [...packages.matchAll(/--filter '?([^' ]+)'?/g)].map((match) => match[1]!);

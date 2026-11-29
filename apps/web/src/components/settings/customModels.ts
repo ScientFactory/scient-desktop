@@ -104,17 +104,6 @@ export function modelConnectionStatusLabel(
   }
 }
 
-export function modelConnectionStatus(
-  provider:
-    | Pick<ServerProvider, "enabled" | "installed" | "probePending" | "status" | "auth">
-    | undefined,
-  assessment: ModelConnectionReadiness | undefined,
-  resolve: MessageResolver = m,
-): string | undefined {
-  const kind = modelConnectionStatusKind(provider, assessment);
-  return kind === undefined ? undefined : modelConnectionStatusLabel(kind, resolve);
-}
-
 export const CUSTOM_MODEL_PRESETS: ReadonlyArray<{
   id: string;
   name: string;

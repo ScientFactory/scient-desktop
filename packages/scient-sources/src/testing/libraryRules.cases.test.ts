@@ -65,6 +65,37 @@ const mergedThenUndone: ReadonlyArray<Step> = [
 ];
 
 describe("sequences the random driver found", () => {
+  it("accepts a PDF named only by a kept revision and reports it when that history is gone", () =>
+    inLibrary(async (scenario, root) => {
+      const added = await runSteps(scenario, EMPTY_MODEL, [
+        { op: "add", label: "w1", pdf: true },
+        { op: "add", label: "w3", pdf: false },
+      ]);
+      const hash = added.works[0]!.pdfs[0]!.sha256;
+      const model = await runSteps(scenario, added, [
+        { op: "merge", survivor: "w3", loser: "w1" },
+        { op: "undoMerge", loser: "w1" },
+        { op: "trash", work: "w1" },
+        { op: "deleteForGood", work: "w1" },
+      ]);
+      // Put back the collected PDF. Only the survivor's revision from before Undo names it.
+      const prefix = NodePath.join(scenario.libraryRoot, "files", "sha256", hash.slice(0, 2));
+      await NodeFSP.mkdir(prefix, { recursive: true });
+      await NodeFSP.copyFile(
+        NodePath.join(scenario.inbox, "w1.pdf"),
+        NodePath.join(prefix, `${hash}.pdf`),
+      );
+      const check = () => checkLibraryRules(scenario, [model], { noUnreferencedPdfs: true });
+      expect((await check()).violations).toEqual([]);
+      await NodeFSP.rename(
+        NodePath.join(scenario.libraryRoot, "history", added.works[1]!.sourceId),
+        NodePath.join(root, "saved-history"),
+      );
+      expect((await check()).violations).toEqual([
+        `Rule 3: the PDF ${hash}.pdf is kept although no source names it.`,
+      ]);
+    }));
+
   // The saved copy still described the survivor, and resolution matched the key to it; after a
   // refresh it must describe the removed paper again.
   it("a key does not start citing the paper its own was unmerged from, before or after a refresh", () =>

@@ -1,7 +1,10 @@
 // @effect-diagnostics nodeBuiltinImport:off - Vite loads this before dependency installation and service initialization.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 
 interface CachedTestTask {
   command: string;
@@ -136,11 +139,18 @@ export function cachedTestTasks(
       groups.push(cacheable.slice(index, index + request.groupSize));
     }
     groups.push(...entries.filter((file) => uncached.includes(file)).map((file) => [file]));
+    const quoteRelativePath = (path: string) => {
+      const relative = NodePath.relative(directory, path).split(NodePath.sep).join("/");
+      return `'${relative.replaceAll("'", "'\"'\"'")}'`;
+    };
+    const runner = quoteRelativePath(NodePath.join(import.meta.dirname, "cached-tests.ts"));
     for (const group of groups) {
       const key = NodeCrypto.createHash("sha256").update(group.join("\0")).digest("hex");
+      const workerOptions = group.length > 1 ? " --isolate --maxWorkers=1" : "";
+      const paths = group.map((file) => quoteRelativePath(NodePath.join(root, file))).join(" ");
       tasks[`test-cache:${key}`] = {
         dependsOn: [runTask],
-        command: `${command} ${group.map((file) => `'${NodePath.relative(directory, NodePath.join(root, file)).replaceAll("'", "'\"'\"'")}'`).join(" ")}`,
+        command: `node ${runner} ${command.slice("vp ".length)}${workerOptions} -- ${paths}`,
         ...(directory === root ? {} : { cwd: NodePath.relative(root, directory) }),
         cache: uncached.includes(group[0]!)
           ? false
@@ -161,4 +171,42 @@ export function cachedTestTasks(
     [runTask]: { command: runCommand(request.run), cache: false },
     "test-cache": { command: 'node -e ""', dependsOn: Object.keys(tasks), cache: false },
   };
+}
+
+// Vitest's filename filters can match only part of the selection and still exit successfully.
+if (import.meta.main) {
+  const args = process.argv.slice(2);
+  const separator = args.indexOf("--");
+  if (separator < 0 || separator === args.length - 1)
+    throw new Error("Missing cached test selection");
+  const files = args.slice(separator + 1);
+  const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "cached-test-results-"));
+  try {
+    const report = NodePath.join(directory, "results.json");
+    const result = NodeChildProcess.spawnSync(
+      process.execPath,
+      [
+        NodeURL.fileURLToPath(import.meta.resolve("vite-plus/bin")),
+        ...args.slice(0, separator),
+        "--reporter=default",
+        "--reporter=json",
+        `--outputFile.json=${report}`,
+        ...files,
+      ],
+      { stdio: "inherit" },
+    );
+    if (result.error) throw result.error;
+    process.exitCode = result.status ?? 1;
+    if (result.status === 0) {
+      const { testResults }: { testResults: Array<{ name: string }> } = JSON.parse(
+        NodeFS.readFileSync(report, "utf8"),
+      );
+      const executed = new Set(testResults.map(({ name }) => NodePath.resolve(name)));
+      const missing = files.filter((file) => !executed.has(NodePath.resolve(file)));
+      if (missing.length)
+        throw new Error(`Vitest did not run selected files: ${missing.join(", ")}`);
+    }
+  } finally {
+    NodeFS.rmSync(directory, { recursive: true, force: true });
+  }
 }

@@ -29,6 +29,7 @@ import { ServerConfig } from "../config.ts";
 import { createAttachmentId, resolveAttachmentPath } from "../attachmentStore.ts";
 import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";
+import * as TestClock from "effect/testing/TestClock";
 import { EventSinkV2, EventSinkWriteError } from "./EventSink.ts";
 import { CommandReceiptStoreV2 } from "./CommandReceiptStore.ts";
 import { EffectOutboxV2 } from "./EffectOutbox.ts";
@@ -2958,7 +2959,36 @@ it.live("a real checkpoint capture failure settles the native answer and drains 
   ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.live(
+const drainCaptureRetries = Effect.fn("test.drainCaptureRetries")(function* (
+  runId: RunId,
+  attempts: number,
+) {
+  const worker = yield* OrchestrationEffectWorkerV2;
+  const outbox = yield* EffectOutboxV2;
+  const capture = outbox
+    .get(`effect:checkpoint.capture:${runId}`)
+    .pipe(Effect.map(Option.getOrThrow));
+  yield* worker.drain();
+  for (let attempt = 1; attempt < attempts; attempt++) {
+    const row = yield* capture;
+    assert.equal(row.attemptCount, attempt);
+    assert.equal(row.status, "pending");
+    const deadline = Date.parse(row.availableAt);
+    assert.isAbove(deadline, yield* Clock.currentTimeMillis);
+    yield* TestClock.setTime(deadline - 1);
+    yield* worker.drain();
+    assert.deepEqual(yield* capture, row);
+    yield* TestClock.setTime(deadline);
+    yield* worker.drain();
+  }
+  const settled = yield* capture;
+  assert.equal(settled.attemptCount, attempts);
+  assert.equal(settled.status, "succeeded");
+  // Queue promotion can enqueue its start after the final capture drain returns.
+  yield* runDaemonWithOptions().pipe(Effect.forkScoped);
+});
+
+it.effect(
   "a checkpoint capture that fails on every attempt completes the answered run and drains the queue",
   () =>
     withNativeQueue(
@@ -2966,18 +2996,23 @@ it.live(
       ({ orchestrator, threadId, takeOffer, offers, waitFor }) =>
         Effect.gen(function* () {
           yield* send(orchestrator, threadId, "foreground");
+          yield* (yield* OrchestrationEffectWorkerV2).drain();
           const foreground = yield* takeOffer;
           yield* send(orchestrator, threadId, "first", true);
           yield* foreground.answer("Answer before an uncapturable checkpoint");
           yield* foreground.settle("completed");
           // Every capture attempt fails before Git runs; the worker retries, then gives up.
-          const next = yield* takeOffer.pipe(Effect.option);
+          yield* waitFor((projection) =>
+            projection.runs.some(
+              (run) => run.id === foreground.input.runId && run.status === "completed",
+            ),
+          );
+          yield* drainCaptureRetries(foreground.input.runId, 5);
+          const next = yield* takeOffer;
           const after = yield* orchestrator.getThreadProjection(threadId);
           const run = after.runs.find((candidate) => candidate.id === foreground.input.runId);
           assert.equal(run?.status, "completed");
-          assert.isTrue(Option.isSome(next));
-          if (Option.isNone(next)) return;
-          assert.equal(next.value.input.message.text, "first");
+          assert.equal(next.input.message.text, "first");
           const checkpoint = after.checkpoints.find((row) => row.id === run?.checkpointId);
           assert.equal(checkpoint?.status, "error");
           assert.deepEqual(checkpoint?.files, []);
@@ -2991,13 +3026,14 @@ it.live(
             )?.text,
             "Answer before an uncapturable checkpoint",
           );
-          yield* next.value.settle("completed");
+          yield* next.settle("completed");
           yield* waitFor((projection) =>
             projection.runs.every((candidate) => candidate.status === "completed"),
           );
           assert.deepEqual(offers, ["foreground", "first"]);
         }),
       {
+        runEffectWorker: false,
         // The stored workspace no longer matches the checkpoint scope's identity,
         // a precondition the capture checks before it touches Git.
         wrapProjectionStore: (store) => ({
@@ -3018,7 +3054,7 @@ it.live(
     ),
 );
 
-it.live.each(
+it.effect.each(
   (["read", "commit"] as const).map((failing) => ({
     caseTitle: `a transient ${failing} failure while settling an uncapturable checkpoint still completes the run once`,
     failing,
@@ -3038,18 +3074,23 @@ it.live.each(
     ({ orchestrator, threadId, takeOffer, offers, waitFor }) =>
       Effect.gen(function* () {
         yield* send(orchestrator, threadId, "foreground");
+        yield* (yield* OrchestrationEffectWorkerV2).drain();
         const foreground = yield* takeOffer;
         yield* send(orchestrator, threadId, "first", true);
         yield* foreground.answer("Answer kept through a busy database");
         yield* foreground.settle("completed");
-        const next = yield* takeOffer.pipe(Effect.option);
+        yield* waitFor((projection) =>
+          projection.runs.some(
+            (run) => run.id === foreground.input.runId && run.status === "completed",
+          ),
+        );
+        yield* drainCaptureRetries(foreground.input.runId, 6);
+        const next = yield* takeOffer;
         const after = yield* orchestrator.getThreadProjection(threadId);
         const run = after.runs.find((candidate) => candidate.id === foreground.input.runId);
         assert.isTrue(failedOnce);
         assert.equal(run?.status, "completed");
-        assert.isTrue(Option.isSome(next));
-        if (Option.isNone(next)) return;
-        assert.equal(next.value.input.message.text, "first");
+        assert.equal(next.input.message.text, "first");
         assert.equal(
           after.checkpoints.find((row) => row.id === run?.checkpointId)?.status,
           "error",
@@ -3076,13 +3117,14 @@ it.live.each(
           ).length,
           1,
         );
-        yield* next.value.settle("completed");
+        yield* next.settle("completed");
         yield* waitFor((projection) =>
           projection.runs.every((candidate) => candidate.status === "completed"),
         );
         assert.deepEqual(offers, ["foreground", "first"]);
       }),
     {
+      runEffectWorker: false,
       wrapProjectionStore: (store) => ({
         ...store,
         getCheckpointCaptureContext: (threadId, target) =>

@@ -2,18 +2,24 @@
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import { describe, expect, it } from "@effect/vitest";
 import * as YAML from "yaml";
 
 const require = NodeModule.createRequire(import.meta.url);
 const root = NodePath.resolve(import.meta.dirname, "..");
 
-const { needsLinuxPackaging, needsRemoteServerPackaging, needsWindowsPackaging } =
-  require("../.github/scripts/windows-packaging-ci-gate.mjs") as {
-    needsWindowsPackaging: (paths: ReadonlyArray<string>) => boolean;
-    needsRemoteServerPackaging: (paths: ReadonlyArray<string>) => boolean;
-    needsLinuxPackaging: (paths: ReadonlyArray<string>) => boolean;
-  };
+const {
+  needsLinuxPackaging,
+  needsRemoteServerPackaging,
+  needsWindowsPackaging,
+  windowsPackagingTier,
+} = require("../.github/scripts/windows-packaging-ci-gate.mjs") as {
+  windowsPackagingTier: (paths: ReadonlyArray<string>) => "pr" | "full";
+  needsWindowsPackaging: (paths: ReadonlyArray<string>) => boolean;
+  needsRemoteServerPackaging: (paths: ReadonlyArray<string>) => boolean;
+  needsLinuxPackaging: (paths: ReadonlyArray<string>) => boolean;
+};
 const { needsWindowsOverleaf } = require("../.github/scripts/overleaf-windows-ci-gate.mjs") as {
   needsWindowsOverleaf: (paths: ReadonlyArray<string>) => boolean;
 };
@@ -131,6 +137,7 @@ describe("CI gate static soundness", () => {
       const transitive = collectTransitiveLocalImports(entryScripts);
       for (const file of transitive) {
         expect(gate([file]), `${workflowPath} -> ${file}`).toBe(true);
+        if (gate === needsWindowsPackaging) expect(windowsPackagingTier([file]), file).toBe("full");
       }
       for (const actionFile of extractWorkflowLocalActions(workflowPath)) {
         expect(gate([actionFile]), `${workflowPath} -> ${actionFile}`).toBe(true);
@@ -154,6 +161,21 @@ describe("CI gate static soundness", () => {
       expect(needsLinuxPackaging([file]), file).toBe(true);
     }
 
+    // Workspace exports used by the desktop builder and its staging scripts.
+    const workspaceInputs = new Set<string>();
+    for (const file of collectTransitiveLocalImports(["scripts/build-desktop-artifact.ts"])) {
+      for (const match of readRepoFile(file).matchAll(
+        /from\s*["']((?:@t3tools|@scientfactory)\/[^"']+)["']/g,
+      )) {
+        const resolved = NodeURL.fileURLToPath(import.meta.resolve(match[1]!));
+        workspaceInputs.add(NodePath.relative(root, resolved).split(NodePath.sep).join("/"));
+      }
+    }
+    expect(workspaceInputs).toContain("packages/shared/src/scientDesktopIdentity.ts");
+    for (const file of collectTransitiveLocalImports([...workspaceInputs])) {
+      expect(windowsPackagingTier([file]), file).toBe("full");
+    }
+
     // Electron Builder afterPack / afterSign / sign hooks and their transitive imports.
     const hooks = extractDesktopBuilderHooks();
     expect(hooks.shared).toContain("scripts/prepare-server-compile-cache.cjs");
@@ -161,6 +183,7 @@ describe("CI gate static soundness", () => {
     expect(hooks.win).toContain("scripts/publication-after-sign.ts");
     for (const file of collectTransitiveLocalImports([...hooks.shared, ...hooks.win])) {
       expect(needsWindowsPackaging([file]), `windows hook -> ${file}`).toBe(true);
+      expect(windowsPackagingTier([file]), file).toBe("full");
     }
     for (const file of collectTransitiveLocalImports([...hooks.shared, ...hooks.linux])) {
       expect(needsLinuxPackaging([file]), `linux hook -> ${file}`).toBe(true);

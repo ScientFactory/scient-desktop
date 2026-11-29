@@ -608,6 +608,16 @@ test("the witness jobs and steps exist under these names", () => {
     path.join(ROOT, ".github/workflows/windows-packaging.yml"),
     "utf8",
   );
+  const ci = fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8");
+  assert.ok(
+    ci.includes(
+      "wsl: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}",
+    ),
+  );
+  assert.match(
+    workflow,
+    /qualify_wsl_runtime:[\s\S]*?if: \$\{\{ !cancelled\(\) && inputs\.wsl \}\}/,
+  );
   for (const { job: name, payload, witness, step: s } of WITNESSES) {
     for (const each of [name, witness])
       assert.ok(workflow.includes(`name: ${each.split(" / ").slice(1).join(" / ")}`), each);

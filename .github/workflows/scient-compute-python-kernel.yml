@@ -14,6 +14,10 @@ name: Scient Compute Python Kernel
 on:
   workflow_call:
     inputs:
+      intel_tier:
+        description: Toolkit coverage on the Intel Mac
+        type: string
+        default: full
       real_kernel:
         type: boolean
         default: true
@@ -121,11 +125,12 @@ jobs:
           SCIENT_TEST_MANAGED_PYTHON: "1"
           MPLBACKEND: Agg
         run: vp test run src/scient/compute/ComputeRecipe.live.test.ts --maxWorkers=1
-      - name: Qualify base, every toolkit combination, and retained kernels
+      - name: Qualify toolkit transitions and retained kernels
         working-directory: apps/server
         env:
           SCIENT_TEST_MANAGED_PYTHON: "1"
           MPLBACKEND: Agg
+          SCIENT_TOOLKIT_TIER: ${{ matrix.runner == 'macos-15-intel' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && inputs.intel_tier == 'pairwise' && 'pairwise' || 'full' }}
         run: vp test bench --run src/scient/compute/ManagedPythonProduct.bench.ts --maxWorkers=1
 
   managed_recipes:
@@ -654,13 +659,14 @@ jobs:
           SCIENT_TEST_MANAGED_PYTHON: "1"
           MPLBACKEND: Agg
         run: vp test run src/scient/compute/ComputeRecipe.live.test.ts --maxWorkers=1
-      - name: Qualify base, every toolkit combination, and retained kernels
+      - name: Qualify toolkit transitions and retained kernels
         id: managed-bench
         if: ${{ !cancelled() && steps.managed.outcome == 'success' }}
         working-directory: apps/server
         env:
           SCIENT_TEST_MANAGED_PYTHON: "1"
           MPLBACKEND: Agg
+          SCIENT_TOOLKIT_TIER: ${{ matrix.runner == 'macos-15-intel' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && inputs.intel_tier == 'pairwise' && 'pairwise' || 'full' }}
         run: vp test bench --run src/scient/compute/ManagedPythonProduct.bench.ts --maxWorkers=1
       # The seal rewrote recipe metadata in the checkout; the end step restores it. Real Python
       # reuses the plain 3.12 the people role saved, so the end checks it unchanged here too.

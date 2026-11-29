@@ -10,6 +10,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import { afterEach, assert, describe, it } from "vite-plus/test";
 
+import { runReadySmoke } from "./smoke-child-ready.testkit.mjs";
 import { runDesktopSmoke } from "./smoke-test.mjs";
 
 const roots = [];
@@ -24,17 +25,18 @@ function makeFixture() {
   };
 }
 
-async function runChild(source, deadlines = {}) {
+async function runChild(source, waitForReadiness = true) {
   const fixture = makeFixture();
-  const result = await runDesktopSmoke({
+  const options = {
     executable: process.execPath,
-    args: ["-e", source],
     cwd: fixture.root,
     env: fixture.env,
     survivalMs: 1_000,
     shutdownGraceMs: 1_000,
-    ...deadlines,
-  });
+  };
+  const result = waitForReadiness
+    ? await runReadySmoke(runDesktopSmoke, options, source)
+    : await runDesktopSmoke({ ...options, args: ["-e", source] });
   if (result.pid !== undefined) assert.throws(() => process.kill(result.pid, 0), /ESRCH/);
   return result;
 }
@@ -53,6 +55,7 @@ describe("actual desktop smoke child lifecycle", () => {
   )("$caseTitle", async ({ code }) => {
     const result = await runChild(
       `process.stdout.write("ordinary early output"); process.exitCode = ${code};`,
+      false,
     );
     assert.equal(result.passed, false);
     assert.equal(result.code, code);
@@ -264,13 +267,16 @@ describe("actual desktop smoke child lifecycle", () => {
           // the successful test's ordering or incomplete-drainage proof.
           socket.setTimeout(5_000, () => descendant.kill("SIGKILL"));
         `;
-        pending = runChild(`
+        pending = runChild(
+          `
           const { spawn } = require("node:child_process");
           const supervisor = spawn(process.execPath, ["-e", ${JSON.stringify(supervisor)}], {
             stdio: ["ignore", "inherit", "inherit", "ipc"]
           });
           supervisor.once("message", () => process.exit(7));
-        `);
+        `,
+          false,
+        );
         await connected;
         const receipt = await ready.promise;
         assert.isNotNull(receipt);

@@ -19,6 +19,7 @@ describe("Compute CI suite selection", () => {
             managed_python: { type: "boolean", default: true },
             python_product: { type: "boolean", default: false },
             platforms: { type: "string", default: "all" },
+            intel_tier: { type: "string", default: "full" },
           },
         },
         workflow_dispatch: {
@@ -40,6 +41,7 @@ describe("Compute CI suite selection", () => {
       jobs: {
         changes: {
           outputs: {
+            intel_tier: "${{ steps.compute.outputs.intel_tier }}",
             compute_changed:
               "${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.compute.outputs.changed }}",
             real_kernel:
@@ -430,6 +432,43 @@ describe("Compute CI suite selection", () => {
     });
   });
 
+  it("shortens only an opted-in Intel PR or queue benchmark", () => {
+    const caller = workflow("ci.yml") as {
+      jobs: { compute_native: { with: { intel_tier: string } } };
+    };
+    const input = caller.jobs.compute_native.with.intel_tier;
+    const bench = jobs.macos!.steps.find((step) => step.id === "managed-bench")!;
+    const setting = bench.env!.SCIENT_TOOLKIT_TIER!;
+    for (const runner of all) {
+      for (const event of [
+        "pull_request",
+        "merge_group",
+        "schedule",
+        "push",
+        "workflow_dispatch",
+      ]) {
+        for (const detected of ["pairwise", "full", ""]) {
+          const tier = evaluate(input, {
+            needs: { changes: { outputs: { intel_tier: detected } } },
+          });
+          expect(
+            evaluate(setting, {
+              matrix: { runner },
+              github: { event_name: event },
+              inputs: { intel_tier: tier },
+            }),
+          ).toBe(
+            runner === "macos-15-intel" &&
+              ["pull_request", "merge_group"].includes(event) &&
+              detected === "pairwise"
+              ? "pairwise"
+              : "full",
+          );
+        }
+      }
+    }
+  });
+
   it("qualifies recipes and the opted-in managed product in their respective lanes", () => {
     expect(workflow("scient-compute-python-kernel.yml")).toMatchObject({
       jobs: {
@@ -443,9 +482,9 @@ describe("Compute CI suite selection", () => {
               run: "vp test run src/scient/compute/ComputeRecipe.live.test.ts --maxWorkers=1",
             }),
             expect.objectContaining({
-              name: "Qualify base, every toolkit combination, and retained kernels",
+              name: "Qualify toolkit transitions and retained kernels",
               "working-directory": "apps/server",
-              env: { SCIENT_TEST_MANAGED_PYTHON: "1", MPLBACKEND: "Agg" },
+              env: expect.objectContaining({ SCIENT_TEST_MANAGED_PYTHON: "1", MPLBACKEND: "Agg" }),
               run: "vp test bench --run src/scient/compute/ManagedPythonProduct.bench.ts --maxWorkers=1",
             }),
           ]),

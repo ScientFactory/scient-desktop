@@ -2881,10 +2881,28 @@ describe("compute session startup", () => {
         Effect.gen(function* () {
           const first = yield* start.pipe(Effect.forkChild);
           yield* Deferred.await(entered);
-          const second = yield* start.pipe(Effect.forkChild);
-          yield* Effect.yieldNow;
+          const service = yield* ComputeSessionService;
+          const compared = yield* Deferred.make<void>();
+          // Admission compares the duplicate's requested executable with the reservation under the start lock.
+          const second = yield* service
+            .startSession({
+              ...startInput(),
+              get requestedExecutable() {
+                Deferred.doneUnsafe(compared, Effect.void);
+                return undefined;
+              },
+            })
+            .pipe(Effect.forkChild);
+          yield* Effect.raceFirst(
+            Deferred.await(compared),
+            Fiber.join(second).pipe(
+              Effect.andThen(Effect.die("Duplicate returned before discovery finished")),
+            ),
+          );
           yield* Deferred.succeed(release, undefined);
-          expect((yield* Fiber.join(first)).sessionId).toBe((yield* Fiber.join(second)).sessionId);
+          const ready = yield* Fiber.join(first);
+          expect(ready.status).toBe("ready");
+          expect(yield* Fiber.join(second)).toEqual(ready);
           expect(test.opened()).toEqual([SESSION_ID]);
         }),
       );

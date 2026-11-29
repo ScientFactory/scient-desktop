@@ -1,11 +1,10 @@
-import {
-  DocumentPersistenceCoordinator,
-  type DocumentExternalUpdate,
-  type DocumentPersistenceOptions,
-  type PrepareDocumentExternalUpdate,
+import type {
+  DocumentExternalUpdate,
+  DocumentPersistenceOptions,
+  PrepareDocumentExternalUpdate,
 } from "@scientfactory/scient-document";
 
-import { reconcileMarkdown, type MarkdownReconciliation } from "./reconciliation.ts";
+import type { MarkdownReconciliation } from "./reconciliation.ts";
 
 export type {
   DocumentAuthorizedCurrentReview as MarkdownAuthorizedCurrentReview,
@@ -20,10 +19,3 @@ export type MarkdownPersistenceOptions = Omit<
   DocumentPersistenceOptions<MarkdownReconciliation>,
   "reconcile"
 >;
-
-/** The document persistence coordinator with Markdown's block-level reconciliation. */
-export class MarkdownPersistenceCoordinator extends DocumentPersistenceCoordinator<MarkdownReconciliation> {
-  constructor(options: MarkdownPersistenceOptions) {
-    super({ ...options, reconcile: reconcileMarkdown });
-  }
-}

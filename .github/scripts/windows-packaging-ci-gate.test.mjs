@@ -9,9 +9,39 @@ import {
   needsLinuxPackaging,
   needsRemoteServerPackaging,
   needsWindowsPackaging,
+  windowsPackagingTier,
 } from "./windows-packaging-ci-gate.mjs";
 
 const script = NodeURL.fileURLToPath(new URL("./windows-packaging-ci-gate.mjs", import.meta.url));
+
+NodeTest.test("only ordinary packaged source receives the PR installer proof", () => {
+  const ordinary = [
+    "apps/web/src/App.tsx",
+    "apps/server/src/git/GitManager.ts",
+    "packages/shared/src/format.ts",
+    "docs/ci.md",
+  ];
+  NodeAssert.equal(windowsPackagingTier(ordinary), "pr");
+  for (const input of [
+    "apps/desktop/resources/installer.nsh",
+    "apps/desktop/src/electron/ElectronUpdater.ts",
+    "packages/shared/src/scientDesktopIdentity.ts",
+    "packages/shared/src/windowsSecurityDescriptor.ts",
+    "native/resource-monitor/build.rs",
+    ".cargo/config.toml",
+    "scripts/stage-synctex-runtime.ts",
+    "scripts/build-desktop-artifact.ts",
+    "apps/desktop/package.json",
+    "pnpm-lock.yaml",
+    "scripts/qualify-windows-packaged-runtime.mjs",
+    ".github/scripts/resource-monitor-smoke.mjs",
+    ".github/scripts/windows-packaging-ci-gate.test.mjs",
+    "apps/server/some-future-build-input",
+  ]) {
+    NodeAssert.equal(needsWindowsPackaging([input]), true, input);
+    NodeAssert.equal(windowsPackagingTier([...ordinary, input]), "full", input);
+  }
+});
 
 NodeTest.test(
   "runtime, dependency, packaging and gate changes require Windows qualification",
@@ -232,7 +262,7 @@ NodeTest.test("unknown diff bounds run packaging instead of silently skipping it
     NodeAssert.equal(result.status, 0, result.stderr);
     NodeAssert.equal(
       NodeFS.readFileSync(output, "utf8"),
-      "changed=true\nremote_server_changed=true\nlinux_changed=true\n",
+      "changed=true\nremote_server_changed=true\nlinux_changed=true\ntier=full\n",
     );
   } finally {
     NodeFS.rmSync(root, { recursive: true, force: true });
@@ -299,13 +329,13 @@ NodeTest.test(
       git("init", "--quiet");
       git("config", "user.name", "Qualification fixture");
       git("config", "user.email", "fixture@example.invalid");
-      NodeFS.mkdirSync(NodePath.join(root, "apps/server"), { recursive: true });
-      NodeFS.writeFileSync(NodePath.join(root, "apps/server/runtime.txt"), "runtime fixture");
+      NodeFS.mkdirSync(NodePath.join(root, "apps/server/src"), { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(root, "apps/server/src/runtime.ts"), "runtime fixture");
       git("add", ".");
       git("commit", "--quiet", "-m", "fixture base");
       const base = git("rev-parse", "HEAD");
       NodeFS.mkdirSync(NodePath.join(root, "docs"));
-      git("mv", "apps/server/runtime.txt", "docs/removed-runtime.txt");
+      git("mv", "apps/server/src/runtime.ts", "docs/removed-runtime.md");
       git("commit", "--quiet", "-m", "move runtime input");
       const head = git("rev-parse", "HEAD");
       for (const [index, payload] of [
@@ -329,7 +359,7 @@ NodeTest.test(
         NodeAssert.equal(result.status, 0, result.stderr);
         NodeAssert.equal(
           NodeFS.readFileSync(output, "utf8"),
-          "changed=true\nremote_server_changed=true\nlinux_changed=false\n",
+          `changed=true\nremote_server_changed=true\nlinux_changed=false\ntier=${payload.before ? "full" : "pr"}\n`,
         );
       }
     } finally {

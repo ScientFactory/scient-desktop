@@ -111,6 +111,17 @@ export async function checkLibraryRules(
   const interrupted = models.length > 1;
   let leftoverTemporaryFiles = 0;
 
+  const inspection = await inspectScientLibrarySources(library);
+  const live = new Map(inspection.records.map((record) => [record.sourceId, record]));
+  const trash = new Map<string, ScientSourceTrashEntry>(
+    (await readScientSourceTrashEntries(library)).map((entry) => [entry.sourceId, entry]),
+  );
+
+  const historyHashes = new Set<string>();
+  const pdfNames: string[] = [];
+  const historyPrefix = NodePath.join(scenario.libraryRoot, "history") + NodePath.sep;
+  const filesPrefix = NodePath.join(scenario.libraryRoot, "files") + NodePath.sep;
+
   // Rule 1: plain, readable files.
   const roots = [
     scenario.libraryRoot,
@@ -120,6 +131,8 @@ export async function checkLibraryRules(
     await walk(root, async (path, kind) => {
       const name = NodePath.basename(path);
       const shown = NodePath.relative(scenario.root, path);
+      if (options.noUnreferencedPdfs && name.endsWith(".pdf") && path.startsWith(filesPrefix))
+        pdfNames.push(name);
       if (kind === "link") {
         violations.push(`Rule 1: ${shown} is a link.`);
         return;
@@ -130,21 +143,21 @@ export async function checkLibraryRules(
       }
       if (!name.endsWith(".json") || LOCK_FILES.has(name)) return;
       try {
-        JSON.parse(await NodeFSP.readFile(path, "utf8"));
+        const parsed = JSON.parse(await NodeFSP.readFile(path, "utf8")) as ScientSourceRecord;
+        if (options.noUnreferencedPdfs && path.startsWith(historyPrefix)) {
+          const [sourceId] = path.slice(historyPrefix.length).split(NodePath.sep, 1);
+          if (sourceId && (live.has(sourceId) || trash.has(sourceId)))
+            for (const attachment of parsed.attachments) historyHashes.add(attachment.sha256);
+        }
       } catch {
         violations.push(`Rule 1: ${shown} is not readable JSON.`);
       }
     });
   }
-  const inspection = await inspectScientLibrarySources(library);
   for (const issue of inspection.unreadableRecords ?? []) {
     violations.push(`Rule 1: ${issue.path}: ${issue.message}`);
   }
 
-  const live = new Map(inspection.records.map((record) => [record.sourceId, record]));
-  const trash = new Map<string, ScientSourceTrashEntry>(
-    (await readScientSourceTrashEntries(library)).map((entry) => [entry.sourceId, entry]),
-  );
   const deleted = new Set(
     (await readScientSourceTombstones(library)).map((entry) => entry.sourceId),
   );
@@ -232,28 +245,18 @@ export async function checkLibraryRules(
     }
   }
 
-  // Rule 3, the other way: a PDF no live or trashed source names, now or in a kept revision, is
-  // gone (delete for good). Deleting one source keeps a PDF another source's history names, so
-  // reverting that source can still bring it back.
+  // Rule 3, the other way: a retained PDF must occur in a surviving source or its history.
   if (settled && options.noUnreferencedPdfs) {
     const named = new Set(
       settled.works
         .filter((work) => work.state !== "deleted")
         .flatMap((work) => work.pdfs.map((pdf) => pdf.sha256)),
     );
-    for (const sourceId of [...live.keys(), ...trash.keys()]) {
-      await walk(NodePath.join(scenario.libraryRoot, "history", sourceId), async (path) => {
-        if (!path.endsWith(".json")) return;
-        const revision = JSON.parse(await NodeFSP.readFile(path, "utf8")) as ScientSourceRecord;
-        for (const attachment of revision.attachments) named.add(attachment.sha256);
-      });
-    }
-    await walk(NodePath.join(scenario.libraryRoot, "files"), async (path) => {
-      const name = NodePath.basename(path);
-      if (name.endsWith(".pdf") && !named.has(name.slice(0, -".pdf".length))) {
+    for (const name of pdfNames) {
+      const hash = name.slice(0, -".pdf".length);
+      if (!named.has(hash) && !historyHashes.has(hash))
         violations.push(`Rule 3: the PDF ${name} is kept although no source names it.`);
-      }
-    });
+    }
   }
 
   // Rule 2 and rule 6 (project notes): every project key cites what a model says it cites.

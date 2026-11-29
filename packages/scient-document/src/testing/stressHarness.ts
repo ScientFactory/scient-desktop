@@ -229,8 +229,7 @@ export async function runStressScenario<R extends DocumentReconciliation>(
     else useDisk();
   };
 
-  const settle = async () => {
-    for (let index = 0; index < 6; index += 1) await Promise.resolve();
+  const checkRefusedMerge = () => {
     // A declined merge leaves unsaved edits exactly as they were.
     if (refusedOver !== null && snapshot().draftSource !== refusedOver)
       violation("a merge the view declined was applied anyway");
@@ -248,12 +247,7 @@ export async function runStressScenario<R extends DocumentReconciliation>(
     if (problem) violation(`${where}: ${problem}`);
   };
 
-  const completeOldest = (failures: boolean) => {
-    const operation = pending.shift();
-    if (!operation) return;
-    if (operation.owner !== current.owner) {
-      violation("an operation from a retired coordinator was still in flight");
-    }
+  const respond = (operation: Pending, failures: boolean) => {
     if (operation.kind === "read") {
       const roll = failures ? next() : 1;
       if (roll < 0.08) operation.reject("transient");
@@ -305,6 +299,25 @@ export async function runStressScenario<R extends DocumentReconciliation>(
     operation.resolve({ revision: disk.revision });
   };
 
+  const completeOldest = async (failures: boolean) => {
+    const operation = pending.shift();
+    if (!operation) return;
+    if (operation.owner !== current.owner) {
+      violation("an operation from a retired coordinator was still in flight");
+      respond(operation, failures);
+      return;
+    }
+    // Deliver one I/O result and wait until the coordinator publishes its response to it.
+    const published = Promise.withResolvers<void>();
+    const unsubscribe = current.coordinator.subscribe(published.resolve);
+    try {
+      respond(operation, failures);
+      await published.promise;
+    } finally {
+      unsubscribe();
+    }
+  };
+
   const localEdit = () => {
     const before = snapshot();
     counter += 1;
@@ -350,7 +363,7 @@ export async function runStressScenario<R extends DocumentReconciliation>(
       const gap = Math.floor(next() * 30);
       elapsed += gap;
       await scenario.advanceTime(gap);
-      await settle();
+      checkRefusedMerge();
     }
     const state = snapshot();
     const explained =
@@ -404,10 +417,10 @@ export async function runStressScenario<R extends DocumentReconciliation>(
       stats.disconnects += 1;
       return;
     }
-    await settle();
+    checkRefusedMerge();
     const quiet = pending.length === 0;
     await scenario.advanceTime(DEBOUNCE_MS + MAX_WAIT_MS);
-    await settle();
+    checkRefusedMerge();
     const state = snapshot();
     if (
       quiet &&
@@ -434,7 +447,7 @@ export async function runStressScenario<R extends DocumentReconciliation>(
     const roll = next();
     if (roll < 0.24) localEdit();
     else if (roll < 0.36) agentEdit();
-    else if (roll < 0.62) completeOldest(true);
+    else if (roll < 0.62) await completeOldest(true);
     else if (roll < 0.72) await scenario.advanceTime(Math.floor(next() * 120));
     else if (roll < 0.76) void current.coordinator.flushNow();
     else if (roll < 0.8) await burst();
@@ -446,7 +459,7 @@ export async function runStressScenario<R extends DocumentReconciliation>(
       void current.coordinator.reviewUnchangedRefusal(disk.revision);
     else if (snapshot().error !== null) void current.coordinator.retry();
     else if (roll < 0.95) current.coordinator.setConnected(true);
-    await settle();
+    checkRefusedMerge();
     observe();
   }
 
@@ -463,11 +476,11 @@ export async function runStressScenario<R extends DocumentReconciliation>(
     if (snapshot().attention !== null && snapshot().publicationOutcome === "unchanged")
       void current.coordinator.reviewUnchangedRefusal(disk.revision);
     while (pending.length > 0) {
-      completeOldest(false);
-      await settle();
+      await completeOldest(false);
+      checkRefusedMerge();
     }
     await scenario.advanceTime(1_000);
-    await settle();
+    checkRefusedMerge();
     observe();
     const state = snapshot();
     if (state.conflict !== null) {

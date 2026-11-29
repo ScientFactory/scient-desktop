@@ -35,9 +35,12 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   package always runs; `Test 3` runs client-runtime, scripts, provider-runtime and shared;
   `Test 2` and `Test 4` run halves of mobile (`--shard 1/2`, `2/2`), and whichever half has the
   React Compiler sweep, mobile's longest file, starts it first; `Test 5` runs the oxlint
-  plugin; and `Test 6` runs desktop with its Electron runtime, browser secret helper libraries and
+  plugin and SSH; and `Test 6` runs desktop with its Electron runtime, browser secret helper libraries and
   export smokes. The 20-minute job ceiling is wider than upstream's 10 because Scient's suite is
   roughly three times larger on a runner with half the vCPUs.
+- Locally, `test:affected --cached` groups up to four files from the same package per Vitest
+  invocation. `--group-size 1` selects individual cache entries. Batched files use isolated
+  workers, and forced-uncached files still run alone.
 - **Test Web**: twelve shards of `vp run --filter @t3tools/web test --shard N/12`, each on its own
   runner, covering both unit tests and `*.browser.test.{ts,tsx}` in headless Chromium. This keeps
   the large web suite from competing with other workspace packages. The last shard first builds
@@ -67,9 +70,12 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
 - **Dependency caches**: `.github/actions/setup-ci-deps` restores the pnpm store and lockfile
   verification record. Merge-queue runs never save them: a `gh-readonly-queue/...` ref's caches
   serve only reruns of that entry, and their ~1 GB stores would evict main's within the 10 GB limit.
-  A reused main push saves main's store in `Main dependency store`, which first looks up the
+  Lint writes the full Linux store on fresh CI runs. Build, Release Smoke, package, web and server
+  test jobs restore it. A reused main push saves main's store in `Main dependency store`, which first looks up the
   exact store and verification record without downloading them and refreshes only when one is
-  missing. `Test` and `Test 6` install build-essential only when the image's `cc` cannot build
+  missing. The same job looks up the Windows resource monitor by Cargo inputs (including
+  `build.rs`) and cross-compiles it on a miss for Windows qualification and release.
+  `Test` and `Test 6` install build-essential only when the image's `cc` cannot build
   and run a pthread program (`.github/scripts/pthread-cc.sh`), then require that it can.
 - **Rust**: `cargo fmt --check` and `cargo test --locked` for the native resource monitor, split
   out of Check and Test so neither lane pays a ~7-9s Rust toolchain install for checks that take
@@ -252,6 +258,12 @@ The required `Check` gate includes applicable native Compute suites, selected by
 Both suites stay enabled on every platform by default for reusable callers and manual dispatch,
 which can also select either suite. The nightly run, and any main push that cannot reuse queue
 qualification, runs both on all four computers.
+
+On Intel Mac PR and merge-group runs, routine Compute changes exercise six single-toolkit
+transitions. Every pair of toolkits visits all four on/off combinations, and the all-on
+kernel must still work after the environment returns to base. Managed lock, recipe,
+provisioner and benchmark changes keep the eight-transition sequence. The other computers,
+fresh main, nightly, manual and recipe promotion runs use all eight.
 
 Mac runner slots are the scarcest (15 macOS jobs at a time, shared by every repository in the
 organization), so a full run uses three of them. `Compute on Mac / macos-15` runs real R and
