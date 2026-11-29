@@ -5,6 +5,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { T3_HOME } from "../e2e.config.ts";
+import { SCENARIO_STATE_DIR } from "./start-app.ts";
 import { runPromise, test, WEB } from "./t3.ts";
 
 // Windows Volta 2 writes `bin/<tool>` scripts that run `volta run`, not links to `volta-shim`.
@@ -39,7 +40,7 @@ const installVoltaOpenCode = Effect.gen(function* () {
   // The scenario home's `bin` is on the server's PATH.
   yield* executable(path.join(T3_HOME, "bin", "volta"), FAKE_VOLTA);
 
-  const settingsPath = path.join(T3_HOME, "userdata", "settings.json");
+  const settingsPath = path.join(T3_HOME, SCENARIO_STATE_DIR, "settings.json");
   const settings = yield* decodeSettings(yield* fs.readFileString(settingsPath));
   const opencode = { driver: "opencode", enabled: true, config: { binaryPath: shim } };
   yield* fs.writeFileString(

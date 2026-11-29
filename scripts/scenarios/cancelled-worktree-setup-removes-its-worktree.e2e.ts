@@ -4,9 +4,9 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
-import { APP_DIR, T3_HOME } from "../e2e.config.ts";
+import { T3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { runPromise, test, WEB } from "./t3.ts";
+import { makeState, runPromise, test, WEB } from "./t3.ts";
 
 const decodeLaunched = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ threadId: Schema.String })),
@@ -54,10 +54,8 @@ test(
       }),
     );
     const started = await runPromise(
-      run(
-        process.execPath,
-        [
-          "apps/server/src/bin.ts",
+      makeState(T3_HOME)
+        .cli([
           "thread",
           "start",
           project,
@@ -69,11 +67,8 @@ test(
           "--model",
           "showcase",
           "--json",
-          "--base-dir",
-          T3_HOME,
-        ],
-        { cwd: APP_DIR, env: { PATH: process.env.PATH, HOME: process.env.HOME } },
-      ).pipe(Effect.flatMap(({ stdout }) => decodeLaunched(stdout))),
+        ])
+        .pipe(Effect.flatMap(({ stdout }) => decodeLaunched(stdout))),
     );
 
     await connected.promise;

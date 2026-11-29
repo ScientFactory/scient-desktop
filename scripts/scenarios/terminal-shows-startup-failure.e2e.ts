@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 
 import { APP_DIR, T3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
+import { SCENARIO_STATE_DIR } from "./start-app.ts";
 import { runPromise, test, WEB } from "./t3.ts";
 
 const decodeRuntime = Schema.decodeUnknownEffect(
@@ -18,10 +19,8 @@ const decodeRuntime = Schema.decodeUnknownEffect(
 const scenarioServerPid = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const runtime = yield* Effect.firstSuccessOf(
-    ["userdata", "dev"].map((dir) =>
-      fs.readFileString(path.join(T3_HOME, dir, "server-runtime.json")),
-    ),
+  const runtime = yield* fs.readFileString(
+    path.join(T3_HOME, SCENARIO_STATE_DIR, "server-runtime.json"),
   );
   const { pid } = yield* decodeRuntime(runtime);
   const cwd = yield* fs.readLink(`/proc/${pid}/cwd`);
