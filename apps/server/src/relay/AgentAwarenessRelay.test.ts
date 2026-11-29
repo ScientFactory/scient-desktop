@@ -193,7 +193,10 @@ describe("startup agent activity", () => {
 const makeTestRelay = Effect.fnUntraced(function* (
   options: {
     // SCIENT-FORK:START — Scient Accounts: a relay answer can be held, as a slow relay holds it.
-    readonly respond?: (attempt: number) => Response | Promise<Response>;
+    readonly respond?: (
+      attempt: number,
+      state: RelayAgentActivityState | null,
+    ) => Response | Promise<Response> | undefined;
     // SCIENT-FORK:END
     readonly failSecretRead?: (name: string) => boolean;
     readonly linked?: boolean;
@@ -334,7 +337,8 @@ const makeTestRelay = Effect.fnUntraced(function* (
       });
       try {
         return Promise.resolve(
-          options.respond?.(publications.length) ?? Response.json({ ok: true, deliveries: [] }),
+          options.respond?.(publications.length, payload.state) ??
+            Response.json({ ok: true, deliveries: [] }),
         );
       } catch (error) {
         return Promise.reject(error);
@@ -1368,8 +1372,13 @@ it.effect("catches up after startup without polling after success", () =>
 it.effect("pushes a background sign-in's notice, which has no chat, as needing approval", () =>
   Effect.gen(function* () {
     const renewal = ThreadId.make("scient-accounts-renewal");
+    const sent = yield* Deferred.make<void>();
     const { relay, publications } = yield* makeTestRelay({
       readShell: (threadId) => (threadId === renewal ? Effect.succeed(null) : Effect.never),
+      respond: () => {
+        Deferred.doneUnsafe(sent, Effect.void);
+        return undefined;
+      },
       accounts: {
         snapshot: Effect.succeed({ approvals: [], handoffs: [], needsYou: [] }),
         changes: Stream.make({
@@ -1387,8 +1396,7 @@ it.effect("pushes a background sign-in's notice, which has no chat, as needing a
         }),
       } as unknown as AccountsService["Service"],
     });
-    // The Accounts change reaches the relay's queue, then the queue publishes.
-    yield* Effect.yieldNow;
+    yield* Deferred.await(sent);
     yield* relay.drain;
     // regression: a thread with no shell published nothing, so a locked phone saw only the SMS.
     const pushed = publications.find((entry) => entry.state?.threadId === renewal);
@@ -1403,6 +1411,7 @@ it.effect(
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse(NOW));
       const delivered: string[] = [];
+      const acknowledged = yield* Deferred.make<void>();
       const text = "gov.il: That code is Scient signing in to gov.il";
       const { relay, publications } = yield* makeTestRelay({
         readShell: () => Effect.succeed(null),
@@ -1426,10 +1435,13 @@ it.effect(
             ],
           }),
           codeNoticeDelivered: (noticeId: string) =>
-            Effect.sync(() => void delivered.push(noticeId)),
+            Effect.sync(() => void delivered.push(noticeId)).pipe(
+              Effect.andThen(Deferred.succeed(acknowledged, undefined)),
+              Effect.asVoid,
+            ),
         } as unknown as AccountsService["Service"],
       });
-      yield* Effect.repeat(Effect.yieldNow, { times: 10 });
+      yield* Deferred.await(acknowledged);
       yield* relay.drain;
       const notice = publications.filter(
         (entry) => entry.state?.threadId === "scient-accounts-notice-n1",
@@ -1450,7 +1462,11 @@ it.effect(
   () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse(NOW));
-      const cleared: string[] = [];
+      const cleared = yield* Queue.unbounded<string>();
+      const settledApplied = yield* Deferred.make<void>();
+      const outcomeSent = yield* Deferred.make<void>();
+      const expiryScheduled = yield* Deferred.make<void>();
+      const confirmations = yield* Queue.unbounded<void>();
       const text = "gov.il: That code is Scient signing in to gov.il";
       const notice = { noticeId: "n2", accountId: "acc_gov", text, at: NOW };
       const settled = {
@@ -1461,6 +1477,12 @@ it.effect(
       };
       const { relay, publications } = yield* makeTestRelay({
         readShell: () => Effect.succeed(null),
+        respond: (_attempt, state) => {
+          if (state?.threadId === "scient-accounts-notice-n2-done") {
+            Deferred.doneUnsafe(outcomeSent, Effect.void);
+          }
+          return undefined;
+        },
         accounts: {
           snapshot: Effect.succeed({
             approvals: [],
@@ -1473,21 +1495,25 @@ it.effect(
             handoffs: [],
             needsYou: [],
             codeNotices: [settled],
-          }),
+          }).pipe(Stream.ensuring(Deferred.succeed(settledApplied, undefined).pipe(Effect.asVoid))),
           codeNoticeDelivered: () => Effect.void,
           codeNoticeCleared: (noticeId: string, row: string) =>
-            Effect.sync(() => void cleared.push(`${noticeId}:${row}`)),
+            Queue.offer(cleared, `${noticeId}:${row}`).pipe(Effect.asVoid),
         } as unknown as AccountsService["Service"],
-      });
-      yield* Effect.repeat(Effect.yieldNow, { times: 10 });
+      }).pipe(
+        Effect.updateService(Clock.Clock, (clock) =>
+          observeSleeps(clock, {
+            5_000: Queue.offer(confirmations, undefined),
+            [30 * 60_000]: Deferred.succeed(expiryScheduled, undefined),
+          }),
+        ),
+      );
+      yield* Deferred.await(settledApplied);
+      yield* Deferred.await(expiryScheduled);
+      yield* Queue.take(confirmations);
       yield* TestClock.adjust("5 seconds");
+      yield* Deferred.await(outcomeSent);
       yield* relay.drain;
-      const rows = (threadId: string) =>
-        publications.filter(
-          (entry) =>
-            entry.state?.threadId === threadId ||
-            (entry.state === null && entry.url.includes(threadId)),
-        );
       // regression: the outcome replaced the notice's waiting phase, so a queued push was dropped.
       const noticeRows = publications.filter(
         (entry) => entry.state?.threadId === "scient-accounts-notice-n2",
@@ -1506,23 +1532,28 @@ it.effect(
       assert.equal(outcome?.state?.silent, true);
       assert.equal(outcome?.state?.updatedAt, "2026-09-04T12:00:03.000Z");
       // Its time is up: both rows go, then Accounts lets the notice go.
-      yield* TestClock.adjust("30 minutes");
-      yield* Effect.repeat(Effect.yieldNow, { times: 10 });
+      yield* TestClock.adjust(30 * 60_000 - 5_000);
+      yield* Queue.take(confirmations);
+      yield* Queue.take(confirmations);
       yield* TestClock.adjust("5 seconds");
+      const clearedRows = [yield* Queue.take(cleared), yield* Queue.take(cleared)];
       yield* relay.drain;
-      assert.isAtLeast(
-        rows("scient-accounts-notice-n2").filter((entry) => entry.state === null).length,
-        1,
+      assert.isTrue(
+        publications.some(
+          (entry) =>
+            entry.state === null && entry.url.endsWith("/scient-accounts-notice-n2/agent-activity"),
+        ),
       );
       // regression: only the notice row was acknowledged, so its outcome row's id could be lost.
-      assert.deepEqual([...new Set(cleared)].toSorted(), ["n2:notice", "n2:settled"]);
+      assert.deepEqual(clearedRows.toSorted(), ["n2:notice", "n2:settled"]);
     }),
 );
 
 it.effect("after a restart, retires a notice whose time ran out while it was down", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse(NOW) + 60 * 60 * 1000);
-    const cleared: string[] = [];
+    const cleared = yield* Queue.unbounded<string>();
+    const confirmations = yield* Queue.unbounded<void>();
     const old = {
       noticeId: "n3",
       accountId: "acc_gov",
@@ -1530,21 +1561,28 @@ it.effect("after a restart, retires a notice whose time ran out while it was dow
       at: NOW,
       delivered: true,
     };
-    const { relay } = yield* makeTestRelay({
+    yield* makeTestRelay({
       readShell: () => Effect.succeed(null),
       accounts: {
         snapshot: Effect.succeed({ approvals: [], handoffs: [], needsYou: [], codeNotices: [old] }),
         changes: Stream.empty,
         codeNoticeDelivered: () => Effect.void,
         codeNoticeCleared: (noticeId: string, row: string) =>
-          Effect.sync(() => void cleared.push(`${noticeId}:${row}`)),
+          Queue.offer(cleared, `${noticeId}:${row}`).pipe(Effect.asVoid),
       } as unknown as AccountsService["Service"],
-    });
-    yield* Effect.repeat(Effect.yieldNow, { times: 10 });
+    }).pipe(
+      Effect.updateService(Clock.Clock, (clock) =>
+        observeSleeps(clock, { 5_000: Queue.offer(confirmations, undefined) }),
+      ),
+    );
+    yield* Queue.take(confirmations);
+    yield* Queue.take(confirmations);
     yield* TestClock.adjust("5 seconds");
-    yield* relay.drain;
     // regression: a row published before the restart stood on the phone until it expired there.
-    assert.include(cleared, "n3:notice");
+    assert.deepEqual([yield* Queue.take(cleared), yield* Queue.take(cleared)].toSorted(), [
+      "n3:notice",
+      "n3:settled",
+    ]);
   }),
 );
 
@@ -1552,6 +1590,8 @@ it.effect("publishes the notice rows standing again after a relink", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse(NOW));
     const notice = { noticeId: "n4", accountId: "acc_gov", text: "gov.il: x", at: NOW };
+    const acknowledged = yield* Queue.unbounded<void>();
+    const catchUpScheduled = yield* Deferred.make<void>();
     const { relay, secrets, publications } = yield* makeTestRelay({
       readShell: () => Effect.succeed(null),
       accounts: {
@@ -1562,19 +1602,26 @@ it.effect("publishes the notice rows standing again after a relink", () =>
           codeNotices: [notice],
         }),
         changes: Stream.empty,
-        codeNoticeDelivered: () => Effect.void,
+        codeNoticeDelivered: () => Queue.offer(acknowledged, undefined).pipe(Effect.asVoid),
       } as unknown as AccountsService["Service"],
     });
-    yield* Effect.repeat(Effect.yieldNow, { times: 10 });
+    yield* Queue.take(acknowledged);
     yield* relay.drain;
     yield* secrets.set(
       RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
       new TextEncoder().encode("credential-2"),
     );
     // The link's own catch-up, as after a relink.
-    yield* relay.start();
+    yield* relay
+      .start()
+      .pipe(
+        Effect.updateService(Clock.Clock, (clock) =>
+          observeSleeps(clock, { 1_000: Deferred.succeed(catchUpScheduled, undefined) }),
+        ),
+      );
+    yield* Deferred.await(catchUpScheduled);
     yield* TestClock.adjust("1 second");
-    yield* Effect.repeat(Effect.yieldNow, { times: 10 });
+    yield* Queue.take(acknowledged);
     yield* relay.drain;
     const rows = publications.filter(
       (entry) => entry.state?.threadId === "scient-accounts-notice-n4",
@@ -1588,21 +1635,23 @@ it.effect("publishes the notice rows standing again after a relink", () =>
 );
 
 // Signal only after the underlying test clock has registered the timer.
-function observeSleep(
+function observeSleeps(
   clock: Clock.Clock,
-  delayMs: number,
-  registered: Deferred.Deferred<void>,
+  signals: Readonly<Partial<Record<number, Effect.Effect<unknown>>>>,
 ): Clock.Clock {
   return {
     ...clock,
-    sleep: (duration) =>
-      Duration.toMillis(duration) === delayMs
-        ? clock.sleep(duration).pipe(
+    sleep: (duration) => {
+      const signal = signals[Duration.toMillis(duration)];
+      const sleep = clock.sleep(duration);
+      return signal === undefined
+        ? sleep
+        : sleep.pipe(
             Effect.forkChild({ startImmediately: true }),
-            Effect.tap(() => Deferred.succeed(registered, undefined)),
+            Effect.tap(signal),
             Effect.flatMap(Fiber.join),
-          )
-        : clock.sleep(duration),
+          );
+    },
   };
 }
 
@@ -1634,7 +1683,9 @@ it.effect("retries a notice on its own queue, while the chats' queue is held up"
         codeNoticeDelivered: () => Deferred.succeed(delivered, undefined).pipe(Effect.asVoid),
       } as unknown as AccountsService["Service"],
     }).pipe(
-      Effect.updateService(Clock.Clock, (clock) => observeSleep(clock, 1_000, retryScheduled)),
+      Effect.updateService(Clock.Clock, (clock) =>
+        observeSleeps(clock, { 1_000: Deferred.succeed(retryScheduled, undefined) }),
+      ),
     );
     yield* relay.publishThread(THREAD_ID).pipe(Effect.forkChild);
     // The 503 must have scheduled the retry before advancing its clock.
@@ -1649,11 +1700,19 @@ it.effect("retries a notice on its own queue, while the chats' queue is held up"
     assert.equal(rows.length, 2);
   }),
 );
-/** Lets promises (a held relay answer) and the fibers waiting on them run, with no clock. */
-const settle = Effect.repeat(
-  Effect.promise(() => Promise.resolve()).pipe(Effect.andThen(Effect.yieldNow)),
-  { times: 200 },
-);
+const holdFirstResponse = Effect.gen(function* () {
+  const sent = yield* Deferred.make<void>();
+  const response = Promise.withResolvers<Response>();
+  return {
+    sent: Deferred.await(sent),
+    release: Effect.sync(() => response.resolve(Response.json({ ok: true, deliveries: [] }))),
+    respond: (attempt: number) => {
+      if (attempt !== 1) return undefined;
+      Deferred.doneUnsafe(sent, Effect.void);
+      return response.promise;
+    },
+  };
+});
 
 it.effect("republishes the notice rows on a relink while the chats' catch-up is held", () =>
   Effect.gen(function* () {
@@ -1685,7 +1744,9 @@ it.effect("republishes the notice rows on a relink while the chats' catch-up is 
     yield* relay
       .start()
       .pipe(
-        Effect.updateService(Clock.Clock, (clock) => observeSleep(clock, 1_000, catchUpScheduled)),
+        Effect.updateService(Clock.Clock, (clock) =>
+          observeSleeps(clock, { 1_000: Deferred.succeed(catchUpScheduled, undefined) }),
+        ),
       );
     yield* Deferred.await(catchUpScheduled);
     yield* TestClock.adjust("1 second");
@@ -1712,12 +1773,12 @@ it.effect("doesn't let a notice's answer from the old relay stand for the new on
     yield* TestClock.setTime(Date.parse(NOW));
     const notice = { noticeId: "n7", accountId: "acc_gov", text: "gov.il: x", at: NOW };
     const delivered: string[] = [];
-    let release: (response: Response) => void = () => {};
-    const held = new Promise<Response>((resolve) => (release = resolve));
+    const acknowledged = yield* Deferred.make<void>();
+    const oldRelay = yield* holdFirstResponse;
     const { relay, secrets, publications } = yield* makeTestRelay({
       readShell: () => Effect.succeed(null),
       // The old relay takes its time over the notice row's first publish.
-      respond: (attempt) => (attempt === 1 ? held : Response.json({ ok: true, deliveries: [] })),
+      respond: oldRelay.respond,
       accounts: {
         snapshot: Effect.succeed({
           approvals: [],
@@ -1726,10 +1787,14 @@ it.effect("doesn't let a notice's answer from the old relay stand for the new on
           codeNotices: [notice],
         }),
         changes: Stream.empty,
-        codeNoticeDelivered: (noticeId: string) => Effect.sync(() => void delivered.push(noticeId)),
+        codeNoticeDelivered: (noticeId: string) =>
+          Effect.sync(() => void delivered.push(noticeId)).pipe(
+            Effect.andThen(Deferred.succeed(acknowledged, undefined)),
+            Effect.asVoid,
+          ),
       } as unknown as AccountsService["Service"],
     });
-    yield* settle;
+    yield* oldRelay.sent;
     assert.equal(publications.length, 1);
     // Relinked meanwhile: the chats' next publish moves to the new relay.
     yield* secrets.set(
@@ -1738,10 +1803,9 @@ it.effect("doesn't let a notice's answer from the old relay stand for the new on
     );
     yield* relay.publishThread(THREAD_ID);
     // Then the old relay's answer comes, and the link's catch-up runs.
-    release(Response.json({ ok: true, deliveries: [] }));
-    yield* settle;
+    yield* oldRelay.release;
     yield* relay.requestCatchUp();
-    yield* settle;
+    yield* Deferred.await(acknowledged);
     yield* relay.drain;
     const rows = publications.filter(
       (entry) => entry.state?.threadId === "scient-accounts-notice-n7",
@@ -1761,11 +1825,11 @@ it.effect("acknowledges nothing for an old relay's answer that comes after the n
     const notice = { noticeId: "n8", accountId: "acc_gov", text: "gov.il: x", at: NOW };
     /** How many publishes had gone out at each acknowledgement. */
     const delivered: number[] = [];
-    let release: (response: Response) => void = () => {};
-    const held = new Promise<Response>((resolve) => (release = resolve));
+    const acknowledged = yield* Deferred.make<void>();
+    const oldRelay = yield* holdFirstResponse;
     const { relay, secrets, publications } = yield* makeTestRelay({
       readShell: () => Effect.succeed(null),
-      respond: (attempt) => (attempt === 1 ? held : Response.json({ ok: true, deliveries: [] })),
+      respond: oldRelay.respond,
       accounts: {
         snapshot: Effect.succeed({
           approvals: [],
@@ -1774,18 +1838,22 @@ it.effect("acknowledges nothing for an old relay's answer that comes after the n
           codeNotices: [notice],
         }),
         changes: Stream.empty,
-        codeNoticeDelivered: () => Effect.sync(() => void delivered.push(publications.length)),
+        codeNoticeDelivered: () =>
+          Effect.sync(() => void delivered.push(publications.length)).pipe(
+            Effect.andThen(Deferred.succeed(acknowledged, undefined)),
+            Effect.asVoid,
+          ),
       } as unknown as AccountsService["Service"],
     });
-    yield* settle;
+    yield* oldRelay.sent;
     // The new link is committed while the old relay still holds the notice row's publish.
     yield* secrets.set(
       RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
       new TextEncoder().encode("credential-2"),
     );
     yield* relay.requestCatchUp();
-    release(Response.json({ ok: true, deliveries: [] }));
-    yield* settle;
+    yield* oldRelay.release;
+    yield* Deferred.await(acknowledged);
     yield* relay.drain;
     const rows = publications.filter(
       (entry) => entry.state?.threadId === "scient-accounts-notice-n8",
@@ -1803,6 +1871,7 @@ it.effect("lets no new link land while Accounts acknowledges a notice, and still
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse(NOW));
     const notice = { noticeId: "n9", accountId: "acc_gov", text: "gov.il: x", at: NOW };
+    const writeStarted = yield* Deferred.make<void>();
     const acknowledging = yield* Deferred.make<void>();
     let acknowledgements = 0;
     const { relay, secrets, publications } = yield* makeTestRelay({
@@ -1817,21 +1886,22 @@ it.effect("lets no new link land while Accounts acknowledges a notice, and still
         changes: Stream.empty,
         // The first acknowledgement takes its time.
         codeNoticeDelivered: () =>
-          ++acknowledgements === 1 ? Deferred.await(acknowledging) : Effect.void,
+          ++acknowledgements === 1
+            ? Deferred.succeed(writeStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(acknowledging)),
+              )
+            : Effect.void,
       } as unknown as AccountsService["Service"],
     });
-    yield* settle;
-    // Relinked meanwhile; the chats' next publish reads the new link only once Accounts is done.
+    yield* Deferred.await(writeStarted);
+    // With the old acknowledgement held, a chat's publish observes the new credential.
     yield* secrets.set(
       RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
       new TextEncoder().encode("credential-2"),
     );
-    const chats = yield* relay.publishThread(THREAD_ID).pipe(Effect.forkChild);
-    yield* settle;
+    yield* relay.publishThread(THREAD_ID);
     yield* Deferred.succeed(acknowledging, undefined);
-    yield* Fiber.join(chats);
     yield* relay.requestCatchUp();
-    yield* settle;
     yield* relay.drain;
     const rows = publications.filter(
       (entry) => entry.state?.threadId === "scient-accounts-notice-n9",
@@ -1847,15 +1917,20 @@ it.effect("commits no acknowledgement from the old relay once the link changed u
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse(NOW));
     const notice = { noticeId: "n10", accountId: "acc_gov", text: "gov.il: x", at: NOW };
+    const linkWriting = yield* Deferred.make<void>();
     const linkWritten = yield* Deferred.make<void>();
+    const resent = yield* Deferred.make<void>();
+    const deadlines = yield* Queue.unbounded<void>();
     /** Acknowledgements Accounts wrote. */
     const committed: string[] = [];
-    let release: (response: Response) => void = () => {};
-    const held = new Promise<Response>((resolve) => (release = resolve));
+    const oldRelay = yield* holdFirstResponse;
     const { relay, secrets, publications } = yield* makeTestRelay({
       readShell: () => Effect.succeed(null),
       // The old relay takes the row, slowly; the new one refuses it for now.
-      respond: (attempt) => (attempt === 1 ? held : new Response("unavailable", { status: 503 })),
+      respond: (attempt) => {
+        if (attempt === 2) Deferred.doneUnsafe(resent, Effect.void);
+        return oldRelay.respond(attempt) ?? new Response("unavailable", { status: 503 });
+      },
       accounts: {
         snapshot: Effect.succeed({
           approvals: [],
@@ -1868,27 +1943,37 @@ it.effect("commits no acknowledgement from the old relay once the link changed u
         codeNoticeDelivered: (noticeId: string, current?: () => boolean) =>
           Effect.sync(() => void (current?.() !== false && committed.push(noticeId))),
       } as unknown as AccountsService["Service"],
-    });
-    yield* settle;
+    }).pipe(
+      Effect.updateService(Clock.Clock, (clock) =>
+        observeSleeps(clock, { 10_000: Queue.offer(deadlines, undefined) }),
+      ),
+    );
+    yield* oldRelay.sent;
+    yield* Queue.take(deadlines);
     assert.equal(publications.length, 1);
     // The new link is being written when the old relay's answer comes.
     const relinking = yield* relay
       .replacingLink(
         secrets
           .set(RELAY_ENVIRONMENT_CREDENTIAL_SECRET, new TextEncoder().encode("credential-2"))
-          .pipe(Effect.andThen(Deferred.await(linkWritten))),
+          .pipe(
+            Effect.andThen(Deferred.succeed(linkWriting, undefined)),
+            Effect.andThen(Deferred.await(linkWritten)),
+          ),
       )
       .pipe(Effect.forkChild);
-    yield* settle;
-    release(Response.json({ ok: true, deliveries: [] }));
-    yield* settle;
+    yield* Deferred.await(linkWriting);
+    yield* oldRelay.release;
+    // The first deadline was the HTTP request. The second is the blocked acknowledgement.
+    yield* Queue.take(deadlines);
     yield* Deferred.succeed(linkWritten, undefined);
     yield* Fiber.join(relinking);
-    const rowsOf = () =>
-      publications.filter((entry) => entry.state?.threadId === "scient-accounts-notice-n10");
     // The acknowledgement runs off the queue: wait for the row's publish on the new link.
-    for (let tries = 0; tries < 50 && rowsOf().length < 2; tries++) yield* settle;
-    const rows = rowsOf();
+    yield* Deferred.await(resent);
+    yield* relay.drain;
+    const rows = publications.filter(
+      (entry) => entry.state?.threadId === "scient-accounts-notice-n10",
+    );
     assert.deepEqual(
       rows.map((entry) => entry.authorization),
       ["Bearer credential-1", "Bearer credential-2"],
@@ -1960,6 +2045,7 @@ it.effect("never pairs a link read before a relink with the generation after it"
     const notice = { noticeId: "n12", accountId: "acc_gov", text: "gov.il: x", at: NOW };
     const reading = yield* Deferred.make<void>();
     const answer = yield* Deferred.make<void>();
+    const written = yield* Deferred.make<void>();
     let held = false;
     /** The credential each acknowledgement was for: the newest publish's when Accounts wrote it. */
     const acknowledged: Array<string | null> = [];
@@ -1988,7 +2074,7 @@ it.effect("never pairs a link read before a relink with the generation after it"
                 current?.() !== false &&
                 acknowledged.push(publications.at(-1)?.authorization ?? null)
               ),
-          ),
+          ).pipe(Effect.andThen(Deferred.succeed(written, undefined)), Effect.asVoid),
       } as unknown as AccountsService["Service"],
     });
     yield* Deferred.await(reading);
@@ -1996,11 +2082,11 @@ it.effect("never pairs a link read before a relink with the generation after it"
       .replacingLink(
         secrets.set(RELAY_ENVIRONMENT_CREDENTIAL_SECRET, new TextEncoder().encode("credential-2")),
       )
-      .pipe(Effect.forkChild);
-    yield* settle;
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    assert.isUndefined(relinking.pollUnsafe());
     yield* Deferred.succeed(answer, undefined);
     yield* Fiber.join(relinking);
-    yield* settle;
+    yield* Deferred.await(written);
     yield* relay.drain;
     // regression: the old credential, read across the relink, got the new generation, so its
     // answer acknowledged the notice for the new link.
@@ -2012,6 +2098,8 @@ it.effect("lets a stuck acknowledgement hold neither the next notice nor a chat"
     yield* TestClock.setTime(Date.parse(NOW));
     const stuck = { noticeId: "n13", accountId: "acc_gov", text: "gov.il: x", at: NOW };
     const next = { noticeId: "n14", accountId: "acc_gov", text: "gov.il: y", at: NOW };
+    const firstAcknowledgement = yield* Deferred.make<void>();
+    const nextAcknowledgement = yield* Deferred.make<void>();
     const { relay, publications } = yield* makeTestRelay({
       accounts: {
         snapshot: Effect.succeed({
@@ -2023,13 +2111,15 @@ it.effect("lets a stuck acknowledgement hold neither the next notice nor a chat"
         changes: Stream.empty,
         // Accounts never finishes the first acknowledgement.
         codeNoticeDelivered: (noticeId: string) =>
-          noticeId === "n13" ? Effect.never : Effect.void,
+          noticeId === "n13"
+            ? Deferred.succeed(firstAcknowledgement, undefined).pipe(Effect.andThen(Effect.never))
+            : Deferred.succeed(nextAcknowledgement, undefined).pipe(Effect.asVoid),
       } as unknown as AccountsService["Service"],
     });
-    yield* settle;
+    yield* Deferred.await(firstAcknowledgement);
     // A chat's publish finishes, though the first acknowledgement never does.
     yield* relay.publishThread(THREAD_ID);
-    yield* settle;
+    yield* Deferred.await(nextAcknowledgement);
     // regression: the notice queue and every link read waited on the stuck acknowledgement.
     assert.isTrue(
       publications.some((entry) => entry.state?.threadId === "scient-accounts-notice-n14"),
@@ -2041,8 +2131,16 @@ it.effect("lets a waiting link change go before link reads that come after it", 
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse(NOW));
     const notice = { noticeId: "n15", accountId: "acc_gov", text: "gov.il: x", at: NOW };
+    const writeStarted = yield* Deferred.make<void>();
     const writing = yield* Deferred.make<void>();
+    const relinkWaiting = yield* Deferred.make<void>();
+    const chatReady = yield* Deferred.make<void>();
+    let watchChat = false;
     const { relay, secrets, publications } = yield* makeTestRelay({
+      beforeSecretReturns: (name) =>
+        watchChat && name === PUBLISH_AGENT_ACTIVITY_SECRET
+          ? Effect.sleep("1 millis")
+          : Effect.void,
       accounts: {
         snapshot: Effect.succeed({
           approvals: [],
@@ -2052,19 +2150,33 @@ it.effect("lets a waiting link change go before link reads that come after it", 
         }),
         changes: Stream.empty,
         // Accounts takes its time over the acknowledgement.
-        codeNoticeDelivered: () => Deferred.await(writing),
+        codeNoticeDelivered: () =>
+          Deferred.succeed(writeStarted, undefined).pipe(Effect.andThen(Deferred.await(writing))),
       } as unknown as AccountsService["Service"],
-    });
-    yield* settle;
+    }).pipe(
+      Effect.updateService(Clock.Clock, (clock) =>
+        observeSleeps(clock, { 1: Deferred.succeed(chatReady, undefined) }),
+      ),
+    );
+    yield* Deferred.await(writeStarted);
+    yield* relay.drain;
     const relinking = yield* relay
       .replacingLink(
         secrets.set(RELAY_ENVIRONMENT_CREDENTIAL_SECRET, new TextEncoder().encode("credential-2")),
       )
-      .pipe(Effect.forkChild);
-    yield* settle;
+      .pipe(
+        Effect.updateService(Clock.Clock, (clock) =>
+          observeSleeps(clock, { 15_000: Deferred.succeed(relinkWaiting, undefined) }),
+        ),
+        Effect.forkChild,
+      );
+    yield* Deferred.await(relinkWaiting);
     // A chat's publish reads the link while the change waits for the acknowledgement.
+    watchChat = true;
     const chats = yield* relay.publishThread(THREAD_ID).pipe(Effect.forkChild);
-    yield* settle;
+    yield* Deferred.await(chatReady);
+    // Run the ready reader to its next suspension before releasing the write.
+    yield* TestClock.adjust("1 millis");
     yield* Deferred.succeed(writing, undefined);
     yield* Fiber.join(relinking);
     yield* Fiber.join(chats);
@@ -2082,7 +2194,9 @@ it.effect("changes the link anyway once an acknowledgement is stuck past the bou
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse(NOW));
     const notice = { noticeId: "n16", accountId: "acc_gov", text: "gov.il: x", at: NOW };
+    const writeStarted = yield* Deferred.make<void>();
     const writeEnds = yield* Deferred.make<void>();
+    const relinkWaiting = yield* Deferred.make<void>();
     const { relay, secrets } = yield* makeTestRelay({
       readShell: () => Effect.succeed(null),
       accounts: {
@@ -2094,26 +2208,39 @@ it.effect("changes the link anyway once an acknowledgement is stuck past the bou
         }),
         changes: Stream.empty,
         // Accounts' write can't be interrupted, and doesn't end while the link changes.
-        codeNoticeDelivered: () => Effect.uninterruptible(Deferred.await(writeEnds)),
+        codeNoticeDelivered: () =>
+          Deferred.succeed(writeStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(writeEnds)),
+            Effect.uninterruptible,
+          ),
       } as unknown as AccountsService["Service"],
     });
-    yield* settle;
-    const relinking = yield* relay
-      .replacingLink(
-        secrets.set(RELAY_ENVIRONMENT_CREDENTIAL_SECRET, new TextEncoder().encode("credential-2")),
-      )
-      .pipe(Effect.forkChild);
-    yield* settle;
-    // regression: the change waited on Accounts' write for ever.
-    yield* TestClock.adjust("16 seconds");
-    yield* Fiber.join(relinking);
-    assert.equal(
-      new TextDecoder().decode(
-        Option.getOrThrow(yield* secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET)),
-      ),
-      "credential-2",
-    );
-    yield* Deferred.succeed(writeEnds, undefined);
+    yield* Effect.gen(function* () {
+      yield* Deferred.await(writeStarted);
+      const relinking = yield* relay
+        .replacingLink(
+          secrets.set(
+            RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+            new TextEncoder().encode("credential-2"),
+          ),
+        )
+        .pipe(
+          Effect.updateService(Clock.Clock, (clock) =>
+            observeSleeps(clock, { 15_000: Deferred.succeed(relinkWaiting, undefined) }),
+          ),
+          Effect.forkChild,
+        );
+      yield* Deferred.await(relinkWaiting);
+      // regression: the change waited on Accounts' write for ever.
+      yield* TestClock.adjust("15 seconds");
+      yield* Fiber.join(relinking);
+      assert.equal(
+        new TextDecoder().decode(
+          Option.getOrThrow(yield* secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET)),
+        ),
+        "credential-2",
+      );
+    }).pipe(Effect.ensuring(Deferred.succeed(writeEnds, undefined)));
   }),
 );
 
@@ -2121,8 +2248,9 @@ it.effect("retries an acknowledgement Accounts couldn't write until it lands", (
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse(NOW));
     const notice = { noticeId: "n17", accountId: "acc_gov", text: "gov.il: x", at: NOW };
+    const firstRetryScheduled = yield* Deferred.make<void>();
+    const written = yield* Deferred.make<void>();
     let tries = 0;
-    let landed = false;
     const { relay } = yield* makeTestRelay({
       readShell: () => Effect.succeed(null),
       accounts: {
@@ -2137,17 +2265,18 @@ it.effect("retries an acknowledgement Accounts couldn't write until it lands", (
         codeNoticeDelivered: () =>
           ++tries <= 6
             ? Effect.fail(new AccountsError({ reason: "unavailable", message: "Synthetic: disk." }))
-            : Effect.sync(() => void (landed = true)),
+            : Deferred.succeed(written, undefined).pipe(Effect.asVoid),
       } as unknown as AccountsService["Service"],
-    });
-    yield* settle;
-    for (let minute = 0; minute < 40; minute++) {
-      yield* TestClock.adjust("1 minute");
-      yield* settle;
-    }
+    }).pipe(
+      Effect.updateService(Clock.Clock, (clock) =>
+        observeSleeps(clock, { 1_000: Deferred.succeed(firstRetryScheduled, undefined) }),
+      ),
+    );
+    yield* Deferred.await(firstRetryScheduled);
+    yield* TestClock.adjust("23 minutes");
+    yield* Deferred.await(written);
     // regression: write failures were swallowed as done, and the retries ran out.
     assert.equal(tries, 7);
-    assert.isTrue(landed);
     yield* relay.drain;
   }),
 );
