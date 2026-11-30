@@ -141,17 +141,34 @@ export async function deleteLiteratureWatch(
   });
 }
 
-/** The open run if it is recent and searched what the watch searches now, else null. */
+/**
+ * Whether a run was planned from the watch as it stands (same revision, same newest briefing) by
+ * a build that keeps owed days; anything else starts over rather than publish wrong coverage.
+ */
+const current = (run: LiteratureWatchRun, watch: LiteratureWatch) =>
+  (run.revision ?? 0) === (watch.revision ?? 0) &&
+  run.basedOn === watch.briefings[0]?.briefingId &&
+  run.services.every((service) => service.planned !== undefined);
+
+// @effect-diagnostics-next-line extendsNativeError:off - The source stores are Promise-based; callers catch native errors.
+export class LiteratureWatchStaleRunError extends Error {
+  constructor() {
+    super("That run is no longer open; the watch changed while it searched. Start a new run.");
+  }
+}
+
+/** The open run if it is recent and was planned from the watch as it stands, else null. */
 export async function resumableLiteratureWatchRun(
   library: ScientLibraryLocation,
   watchId: string,
   now: Date,
 ): Promise<LiteratureWatchRun | null> {
   const open = await readLiteratureWatchRun(library, watchId);
-  if (!open || now.getTime() - Date.parse(open.startedAt) >= RUN_REUSE_MS) return null;
-  // A run left from before an edit (say, by a crash before its removal) cannot publish.
-  const watch = await readLiteratureWatch(library, watchId);
-  return (open.revision ?? 0) === (watch.revision ?? 0) ? open : null;
+  if (!open) return null;
+  const age = now.getTime() - Date.parse(open.startedAt);
+  if (!Number.isFinite(age) || age < 0 || age >= RUN_REUSE_MS) return null;
+  // A run left from before an edit or another run's briefing (say, by a crash) cannot publish.
+  return current(open, await readLiteratureWatch(library, watchId)) ? open : null;
 }
 
 /** Saves a fetched run unless another start saved one first; returns the run that stands. */
@@ -161,11 +178,8 @@ export async function claimLiteratureWatchRun(
   now: Date,
 ): Promise<LiteratureWatchRun> {
   return withScientLibraryLock(library.root, async () => {
-    const watch = await readLiteratureWatch(library, run.watchId);
-    if ((run.revision ?? 0) !== (watch.revision ?? 0)) {
-      throw new Error(
-        "That run is no longer open; the watch changed while it searched. Start a new run.",
-      );
+    if (!current(run, await readLiteratureWatch(library, run.watchId))) {
+      throw new LiteratureWatchStaleRunError();
     }
     const standing = await resumableLiteratureWatchRun(library, run.watchId, now);
     if (standing) return standing;

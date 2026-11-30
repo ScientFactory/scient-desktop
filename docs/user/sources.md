@@ -1514,10 +1514,13 @@ abstract, or only the title). **Keep** adds the paper to your Library and
 **Dismiss** sets it aside; to steer later runs, say in a chat what you want more
 or less of. The line under a briefing names each service with the days it
 searched, and how many papers were read.
-"Nothing new this time" means every service answered and every title was read.
-When a service did not answer, or a run could not read every title, the
-briefing says so at the top and the next run searches those days again; for a
-service that did not answer, **Run now** tries at once.
+"Nothing new this time" means every service answered, every day was read and
+every title was screened. Otherwise the briefing says so at the top: a service
+that did not answer, days not read yet (a run reads up to 4,000 papers per
+service, so a very broad watch catches up over several runs), or a single day
+with too many papers to read, which is read only after you narrow that
+service's search. Days not read are kept until a run reads them; **Run now**
+tries at once.
 
 If a run ends without a briefing, the watch says so and offers **Run now**. To
 change what a watch follows or what it tells you about each paper, ask in a

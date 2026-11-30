@@ -57,10 +57,15 @@ export const LiteratureWatchCandidate = Schema.Struct({
 export type LiteratureWatchCandidate = typeof LiteratureWatchCandidate.Type;
 export type LiteratureWatchFound = Omit<LiteratureWatchCandidate, "candidateId">;
 
+/** Days from `from` to `to`, both included, in UTC. */
+export const LiteratureWatchDaySpan = Schema.Struct({ from: Day, to: Day });
+export type LiteratureWatchDaySpan = typeof LiteratureWatchDaySpan.Type;
+const DaySpans = Schema.Array(LiteratureWatchDaySpan);
+
 /**
- * `partial`: the service held more than one run reads. `coveredTo` is then the last day read in
- * full, which the watch moves to, so the next run goes on from there. OpenAlex reads its newest
- * days first and rescans its last month every run, so for it `coveredTo` is the window's end.
+ * One service in one run: `from`–`to` is its own window, `planned` adds days earlier runs owed.
+ * `partial`: some planned days were not read (no room or time) or are `blocked`. `failed`: it
+ * stopped answering. In a briefing, `waiting` and `blocked` are what it still owed afterwards.
  */
 export const LiteratureWatchServiceRun = Schema.Struct({
   service: LiteratureWatchService,
@@ -69,8 +74,14 @@ export const LiteratureWatchServiceRun = Schema.Struct({
   status: Schema.Literals(["complete", "partial", "failed"]),
   found: Count,
   total: Schema.optionalKey(Count),
-  coveredTo: Schema.optionalKey(Day),
   error: Schema.optionalKey(Line),
+  planned: Schema.optionalKey(DaySpans),
+  read: Schema.optionalKey(DaySpans),
+  blocked: Schema.optionalKey(DaySpans),
+  waiting: Schema.optionalKey(DaySpans),
+  retrySpanDays: Schema.optionalKey(Count),
+  /** This run read the days earlier runs left before its own window. */
+  retryFirst: Schema.optionalKey(Schema.Literal(true)),
 });
 export type LiteratureWatchServiceRun = typeof LiteratureWatchServiceRun.Type;
 
@@ -87,6 +98,11 @@ export const LiteratureWatchRun = Schema.Struct({
   delivered: Count,
   /** The watch's `revision` the run searched with; a run from before an edit cannot publish. */
   revision: Schema.optionalKey(Count),
+  /**
+   * The newest briefing when the run was planned. A run planned before another one published
+   * owes days that run already settled, so it can neither be resumed nor publish.
+   */
+  basedOn: Schema.optionalKey(NonEmptyString),
 });
 export type LiteratureWatchRun = typeof LiteratureWatchRun.Type;
 
@@ -149,6 +165,19 @@ export const LiteratureWatchDefinition = Schema.Struct({
 });
 export type LiteratureWatchDefinition = typeof LiteratureWatchDefinition.Type;
 
+/** One service's days still owed, as sorted, merged spans. */
+export const LiteratureWatchUnread = Schema.Struct({
+  /** Days a run planned but could not read: no room, no time, or the service failed. */
+  pending: DaySpans,
+  /** Days with more papers than one run can read; read again only after the query changes. */
+  blocked: DaySpans,
+  /** A timed-out span is retried in smaller pieces. */
+  retrySpanDays: Schema.optionalKey(Count),
+  /** The next run reads pending days before its own window; runs take turns while days wait. */
+  retryFirst: Schema.optionalKey(Schema.Literal(true)),
+});
+export type LiteratureWatchUnread = typeof LiteratureWatchUnread.Type;
+
 export const LiteratureWatch = Schema.Struct({
   formatVersion: Schema.Literal(1),
   watchId: NonEmptyString,
@@ -158,18 +187,21 @@ export const LiteratureWatch = Schema.Struct({
   revision: Schema.optionalKey(Count),
   /** The thread settings its scheduled runs use, in the server's own contract shape. */
   runner: Schema.optionalKey(Schema.Unknown),
-  /** Per service, the last day a run searched completely; the next run starts there. */
+  /**
+   * Per service, the newest day a published run set out to search. Days it did not read are in
+   * `unread`, so the next run starts here (less the overlap) without losing any.
+   */
   covered: Schema.Struct({
     pubmed: Schema.optionalKey(Day),
     openalex: Schema.optionalKey(Day),
     arxiv: Schema.optionalKey(Day),
   }),
-  /** Per service, where a run that ran out of room left off; the next starts there, no overlap. */
-  resumeAt: Schema.optionalKey(
+  /** Per service, the days still owed: waiting for a later run, or blocked until the query changes. */
+  unread: Schema.optionalKey(
     Schema.Struct({
-      pubmed: Schema.optionalKey(Day),
-      openalex: Schema.optionalKey(Day),
-      arxiv: Schema.optionalKey(Day),
+      pubmed: Schema.optionalKey(LiteratureWatchUnread),
+      openalex: Schema.optionalKey(LiteratureWatchUnread),
+      arxiv: Schema.optionalKey(LiteratureWatchUnread),
     }),
   ),
   seen: Schema.Array(LiteratureWatchSeen),
@@ -235,29 +267,136 @@ function daysBefore(day: string, days: number): string {
   return literatureWatchDay(new Date(Date.parse(`${day}T00:00:00Z`) - days * 86_400_000));
 }
 
-/** The days a run searches one service, inclusive. */
+const DAY_MS = 86_400_000;
+const dayIndex = (day: string) => Date.parse(`${day}T00:00:00Z`) / DAY_MS;
+
+/** Sorted spans with overlapping and touching ones joined. */
+export function literatureWatchSpans(
+  spans: ReadonlyArray<LiteratureWatchDaySpan>,
+): ReadonlyArray<LiteratureWatchDaySpan> {
+  const joined: LiteratureWatchDaySpan[] = [];
+  for (const span of spans.toSorted((left, right) => left.from.localeCompare(right.from))) {
+    const last = joined.at(-1);
+    if (last && dayIndex(span.from) <= dayIndex(last.to) + 1) {
+      if (span.to > last.to) joined[joined.length - 1] = { from: last.from, to: span.to };
+    } else joined.push({ from: span.from, to: span.to });
+  }
+  return joined;
+}
+
+/** The days of `spans` that are in none of `removed`. */
+export function literatureWatchSpansWithout(
+  spans: ReadonlyArray<LiteratureWatchDaySpan>,
+  removed: ReadonlyArray<LiteratureWatchDaySpan>,
+): ReadonlyArray<LiteratureWatchDaySpan> {
+  let rest = literatureWatchSpans(spans);
+  for (const cut of literatureWatchSpans(removed)) {
+    rest = rest.flatMap((span) => {
+      if (cut.to < span.from || cut.from > span.to) return [span];
+      return [
+        ...(cut.from > span.from ? [{ from: span.from, to: daysBefore(cut.from, 1) }] : []),
+        ...(cut.to < span.to ? [{ from: daysBefore(cut.to, -1), to: span.to }] : []),
+      ];
+    });
+  }
+  return rest;
+}
+
+export const literatureWatchSpanDays = (spans: ReadonlyArray<LiteratureWatchDaySpan>) =>
+  spans.reduce((sum, span) => sum + dayIndex(span.to) - dayIndex(span.from) + 1, 0);
+
+/** A service keeps at most this many spans of owed days in its watch file. */
+const KEPT_UNREAD_SPANS = 128;
+
+/**
+ * Past the limit, the two spans nearest each other join. That only adds days already read, which a
+ * later run reads again, so no owed day is ever dropped. Blocked days are kept exact: joining them
+ * would block the days between.
+ */
+function boundedSpans(spans: ReadonlyArray<LiteratureWatchDaySpan>) {
+  const bounded = [...literatureWatchSpans(spans)];
+  while (bounded.length > KEPT_UNREAD_SPANS) {
+    let nearest = 0;
+    for (let index = 1; index < bounded.length - 1; index += 1) {
+      const gap = dayIndex(bounded[index + 1]!.from) - dayIndex(bounded[index]!.to);
+      if (gap < dayIndex(bounded[nearest + 1]!.from) - dayIndex(bounded[nearest]!.to)) {
+        nearest = index;
+      }
+    }
+    bounded.splice(nearest, 2, { from: bounded[nearest]!.from, to: bounded[nearest + 1]!.to });
+  }
+  return bounded;
+}
+
+/** The regular days a run searches one service, inclusive. */
 export function literatureWatchWindow(
-  watch: Pick<LiteratureWatch, "covered" | "createdAt" | "resumeAt">,
+  watch: Pick<LiteratureWatch, "covered" | "createdAt">,
   service: LiteratureWatchService,
   now: Date,
-): { readonly from: string; readonly to: string } {
+): LiteratureWatchDaySpan {
   const to = literatureWatchDay(now);
-  // Until a service answers once, every run reaches back to the month before the watch began.
+  // A new service reaches back to the month before the watch began.
   const first = daysBefore(
     [to, watch.createdAt.slice(0, 10)].toSorted()[0]!,
     LITERATURE_WATCH_FIRST_DAYS,
   );
-  // OpenAlex dates are publication dates, which late indexing fills in behind, so it always rescans.
-  const resumeAt = service === "openalex" ? undefined : watch.resumeAt?.[service];
-  if (resumeAt) return { from: resumeAt > to ? to : resumeAt, to };
   const covered = watch.covered[service];
-  const resume = covered ? daysBefore(covered, OVERLAP_DAYS) : first;
-  // After a long closure the gap reaches past the usual rescan, so it starts at the gap instead.
-  const from =
-    service === "openalex"
-      ? [resume, daysBefore(to, LITERATURE_WATCH_OPENALEX_DAYS)].toSorted()[0]!
-      : resume;
-  return { from: from > to ? to : from, to };
+  if (!covered) return { from: first, to };
+  // OpenAlex dates are publication dates, which late indexing fills in behind, so it rescans a
+  // month back from the last published run's day: a run that never published moves nothing.
+  const back = service === "openalex" ? LITERATURE_WATCH_OPENALEX_DAYS : OVERLAP_DAYS;
+  return { from: daysBefore([covered, to].toSorted()[0]!, back), to };
+}
+
+/** A span to search and whether it belongs to the run's own window or to days owed from before. */
+export interface LiteratureWatchPlannedSpan extends LiteratureWatchDaySpan {
+  readonly lane: "regular" | "retry";
+}
+
+/** What a run searches for one service. */
+export interface LiteratureWatchRunPlan {
+  /** The run's own window, as its briefing names it. */
+  readonly window: LiteratureWatchDaySpan;
+  /** Every span to search, in order. */
+  readonly spans: ReadonlyArray<LiteratureWatchPlannedSpan>;
+  /** Days owed from earlier runs go before the window this time. */
+  readonly retryFirst: boolean;
+  readonly blocked?: ReadonlyArray<LiteratureWatchDaySpan>;
+  readonly retrySpanDays?: number;
+}
+
+/**
+ * What a run searches for one service: every owed day up to today, oldest first, and its window
+ * less those and blocked days. While days wait, runs take turns at which lane goes first, so a
+ * watch too busy for one run neither starves its new days nor its old ones.
+ */
+export function literatureWatchPlan(
+  watch: Pick<LiteratureWatch, "covered" | "createdAt" | "unread">,
+  service: LiteratureWatchService,
+  now: Date,
+): LiteratureWatchRunPlan {
+  const window = literatureWatchWindow(watch, service, now);
+  const unread = watch.unread?.[service];
+  const blocked = unread?.blocked ?? [];
+  // Days owed after today (a clock set back) wait until today reaches them.
+  const retry = literatureWatchSpansWithout(unread?.pending ?? [], [
+    ...blocked,
+    { from: daysBefore(window.to, -1), to: "9999-12-31" },
+  ]).map((span) => ({ ...span, lane: "retry" as const }));
+  const regular = literatureWatchSpansWithout([window], [...blocked, ...retry]).map((span) => ({
+    ...span,
+    lane: "regular" as const,
+  }));
+  // OpenAlex reads its window newest first, so a full month leaves its oldest days owed.
+  if (service === "openalex") regular.reverse();
+  const retryFirst = unread?.retryFirst === true && retry.length > 0;
+  return {
+    window,
+    spans: retryFirst ? [...retry, ...regular] : [...regular, ...retry],
+    retryFirst,
+    ...(blocked.length > 0 ? { blocked } : {}),
+    ...(unread?.retrySpanDays ? { retrySpanDays: unread.retrySpanDays } : {}),
+  };
 }
 
 function titleKey(title: string): string | null {
@@ -284,7 +423,7 @@ function literatureWatchKeys(found: Pick<LiteratureWatchFound, "ids" | "title">)
 
 const isTitleKey = (key: string) => key.startsWith("title:");
 
-const PAPER_SCHEMES = ["doi:", "pmid:", "arxiv:"];
+const PAPER_SCHEMES = ["doi:", "pmid:", "arxiv:", "openalex:"];
 
 /**
  * Both sides carry an identifier of one scheme and share none of it: two papers with one title,
@@ -341,8 +480,12 @@ export function literatureWatchCandidates(
   for (const record of found) {
     const keys = literatureWatchKeys(record);
     const index = keys
-      .map((key) => byKey.get(key))
-      .find((at) => at !== undefined && !conflicting(keys, literatureWatchKeys(merged[at]!)));
+      .map((key) => ({ key, at: byKey.get(key) }))
+      .find(
+        ({ key, at }) =>
+          at !== undefined &&
+          (!isTitleKey(key) || !conflicting(keys, literatureWatchKeys(merged[at]!))),
+      )?.at;
     if (index === undefined) {
       merged.push(record);
       for (const key of keys) byKey.set(key, merged.length - 1);
@@ -369,9 +512,10 @@ export interface LiteratureWatchPick {
 export class LiteratureWatchPublishError extends Error {}
 
 /**
- * Freezes a run into a briefing: the picks in order, every candidate recorded as judged, and each
- * service that answered moved on to the run's last day. A failed service keeps its old day, so the
- * next run searches its gap again.
+ * Freezes a run into a briefing: the picks in order, every handed-out candidate recorded as
+ * judged, and each service's owed days settled. A service moves on to the end of its window
+ * whatever happened; every planned day it did not read stays owed, so no day is lost. Days count
+ * as read only once every title was handed out.
  */
 export function publishLiteratureWatchRun(
   watch: LiteratureWatch,
@@ -385,6 +529,17 @@ export function publishLiteratureWatchRun(
   if ((run.revision ?? 0) !== (watch.revision ?? 0)) {
     throw new LiteratureWatchPublishError(
       "The watch changed since this run began; start a new run.",
+    );
+  }
+  if (run.basedOn !== watch.briefings[0]?.briefingId) {
+    throw new LiteratureWatchPublishError(
+      "Another run published while this one searched; start a new run.",
+    );
+  }
+  const today = literatureWatchDay(now);
+  if (run.startedAt.slice(0, 10) > today || run.services.some(({ to }) => to > today)) {
+    throw new LiteratureWatchPublishError(
+      "This run was planned for a later date; start a new run.",
     );
   }
   if (input.picks.length > LITERATURE_WATCH_MAX_ITEMS) {
@@ -415,36 +570,58 @@ export function publishLiteratureWatchRun(
   const screened = run.candidates.slice(0, run.delivered);
   const unscreened = run.candidates.length - screened.length;
   const covered = { ...watch.covered };
-  const resumeAt = { ...watch.resumeAt };
-  if (unscreened === 0) {
-    for (const { service, status, from, to, coveredTo } of run.services) {
-      // A partial service that reached its last day only skipped days too full to read.
-      if (status === "complete" || coveredTo === to) {
-        covered[service] = to;
-        delete resumeAt[service];
-      } else if (status === "partial") {
-        // A run that ran out of room within days already covered must still move on.
-        const reached = [covered[service], coveredTo].filter(Boolean).toSorted().at(-1);
-        if (reached) covered[service] = reached;
-        resumeAt[service] = reached ? daysBefore(reached, -1) : from;
-      }
-    }
-  }
+  const unread = { ...watch.unread };
+  const services = run.services.map((outcome): LiteratureWatchServiceRun => {
+    const { service, to, planned } = outcome;
+    // A run from before owed days were kept read with other bounds; it starts over instead.
+    if (!planned)
+      throw new LiteratureWatchPublishError("This run is out of date; start a new run.");
+    // Days count as read, and as too full to read, only once every title was handed out.
+    const read = unscreened > 0 ? [] : (outcome.read ?? []);
+    const before = unread[service];
+    const blocked = literatureWatchSpans([
+      ...(before?.blocked ?? []),
+      ...(unscreened > 0 ? [] : (outcome.blocked ?? [])),
+    ]);
+    const pending = boundedSpans(
+      literatureWatchSpansWithout([...(before?.pending ?? []), ...planned], [...read, ...blocked]),
+    );
+    const previousDay = covered[service];
+    covered[service] = previousDay && previousDay <= today && previousDay > to ? previousDay : to;
+    const retrySpanDays = outcome.retrySpanDays ?? before?.retrySpanDays;
+    if (pending.length === 0 && blocked.length === 0) delete unread[service];
+    else
+      unread[service] = {
+        pending,
+        blocked,
+        ...(pending.length > 0 && retrySpanDays ? { retrySpanDays } : {}),
+        // While days wait, the next run lets the other lane go first.
+        ...(pending.length > 0 && outcome.retryFirst !== true ? { retryFirst: true as const } : {}),
+      };
+    // The briefing names what the service still owes now, not what this run alone found.
+    const { blocked: _found, waiting: _waiting, retrySpanDays: _retrySpanDays, ...rest } = outcome;
+    const waiting = literatureWatchSpansWithout(pending, blocked);
+    return {
+      ...rest,
+      ...(waiting.length > 0 ? { waiting } : {}),
+      ...(blocked.length > 0 ? { blocked } : {}),
+    };
+  });
   const summary = input.summary?.trim();
   const briefing: LiteratureWatchBriefing = {
     briefingId: run.runId,
     publishedAt: now.toISOString(),
-    services: run.services,
+    services,
     screened: screened.length,
     ...(unscreened > 0 ? { unscreened } : {}),
     ...(summary ? { summary } : {}),
     items,
   };
-  const { resumeAt: _resumeAt, ...rest } = watch;
+  const { unread: _unread, ...rest } = watch;
   return withinWatchFileLimit({
     ...rest,
     covered,
-    ...(Object.keys(resumeAt).length > 0 ? { resumeAt } : {}),
+    ...(Object.keys(unread).length > 0 ? { unread } : {}),
     seen: [
       ...watch.seen,
       ...screened.map((candidate): LiteratureWatchSeen => ({
@@ -459,19 +636,35 @@ export function publishLiteratureWatchRun(
 }
 
 /**
- * After the topic changes, the last month is read again and papers earlier runs passed over are
- * judged anew; papers already shown, and what the person did with them, stay.
+ * After the topic or a query changes, the last month is read again and papers earlier runs passed
+ * over are judged anew; papers already shown, and what the person did with them, stay. Days too
+ * full to read are tried again under the new query; a service left out forgets its days.
  */
 export function retuneLiteratureWatch(watch: LiteratureWatch, now: Date): LiteratureWatch {
   const today = literatureWatchDay(now);
   const back = daysBefore(today, LITERATURE_WATCH_FIRST_DAYS - OVERLAP_DAYS);
-  const covered = { ...watch.covered };
+  const covered: Partial<Record<LiteratureWatchService, string>> = {};
+  const unread: Partial<Record<LiteratureWatchService, LiteratureWatchUnread>> = {};
   for (const service of LITERATURE_WATCH_SERVICES) {
-    const day = covered[service];
-    if (day && day > back) covered[service] = back;
+    if (!watch.queries[service]) continue;
+    const day = watch.covered[service];
+    if (day) covered[service] = day > back ? back : day;
+    const owed = watch.unread?.[service];
+    if (owed && (owed.pending.length > 0 || owed.blocked.length > 0)) {
+      unread[service] = {
+        pending: boundedSpans([...owed.pending, ...owed.blocked]),
+        blocked: [],
+        ...(owed.retryFirst ? { retryFirst: true as const } : {}),
+      };
+    }
   }
-  const { resumeAt: _resumeAt, ...rest } = watch;
-  return { ...rest, covered, seen: watch.seen.filter((entry) => entry.fate === "shown") };
+  const { unread: _unread, ...rest } = watch;
+  return {
+    ...rest,
+    covered,
+    ...(Object.keys(unread).length > 0 ? { unread } : {}),
+    seen: watch.seen.filter((entry) => entry.fate === "shown"),
+  };
 }
 
 /** Sets or clears what the person did with one item; the briefing itself does not change. */

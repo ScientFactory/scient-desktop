@@ -3783,27 +3783,35 @@ operations and the schedule; `mcp/toolkits/literatureWatch/` exposes them as
 how to set one up and run it. The Library reads and changes watches over the
 `literatureWatches`, `literatureWatch` and `literatureWatchChange` routes.
 
-- Scient owns coverage; the agent only judges. `covered[service]` is the last
-  day a run searched that service completely. A run searches from two days
-  before it (records land late in PubMed's creation date and arXiv's submission
-  date); until a service first answers, from 30 days before the watch began.
-  OpenAlex filters only by publication date without a paid plan, so it always
-  reads the last 30 days, or from the gap after a longer closure, and the seen
-  ledger drops what was judged.
+- Scient owns coverage; the agent only judges. `covered[service]` is the
+  newest day a published run set out to search; `unread[service]` holds, as
+  merged UTC day spans, the days still owed: `pending` (no room, no time, a
+  failed or short answer, or titles not all handed out) and `blocked` (a day
+  with more than 4,000 records or 18 MiB). A run's regular window starts two
+  days before `covered` (records land late in PubMed's creation date and
+  arXiv's submission date). The first run starts 30 days before the watch
+  began. OpenAlex filters by publication date, so it reaches back 30 days
+  from the last published run to catch late indexing and gaps after a closure.
+- Every owed day through today is retried oldest first. The regular search
+  skips owed and blocked days. Runs alternate which group gets the budget
+  first while both have work. The pending list compacts to 128 spans by
+  joining the nearest ranges, which can reread the dates in between.
+  Blocked ranges include only verified oversized days.
 - `seen` holds every work a run judged, by all its identity keys (DOI, PMID,
   arXiv, OpenAlex, normalized title), so no later run shows it again. Records
   merge, and match `seen`, on any shared key, except a title shared by records
-  whose DOIs, PMIDs or arXiv IDs differ.
+  whose DOIs, PMIDs, arXiv IDs or OpenAlex IDs differ.
 - A run hands out titles in pages, in order; only handed-out candidates are
-  recorded and only when all were handed out do the services' days move. A
-  failed service keeps its day; so does one that answers with fewer records
-  than it counted (a short EFetch, an arXiv error entry or short page). A
-  window holding more than one search returns (2,000) is split by days,
-  earliest first; past 4,000 records or 18 MiB a service is `partial` and
-  moves only to `coveredTo`, the last day it read in full, which keeps three
-  services under the run file's 64 MiB. OpenAlex, which rescans its last 30
-  days every run, splits newest first and moves to the window's end, so a full
-  month leaves out its oldest days.
+  recorded, and a day counts as read only when it was fetched in full and every
+  title was handed out. A service that answers with fewer records than it
+  counted, other PMIDs than asked, or the same ID on two pages fails; the days
+  it read before that still count. A span holding more than one search returns
+  (2,000) is split by days; one day may hold up to 4,000. A day that needs more
+  room than the run has left waits. The three-minute service budget includes
+  time waiting to send requests. A multi-day range that times out is retried
+  in smaller pieces. arXiv is asked through the next midnight to include the
+  day's last minute, and a record stamped at midnight belongs to the next day.
+  OpenAlex reads its regular window newest first.
 - Abstracts reach the agent cut to 3,000 characters, marked `abstractCut`, so a
   detail missing from a cut abstract is "not in the excerpt", not "not stated";
   arXiv comments come separately as `comment`. A watch needs a query for at
@@ -3811,8 +3819,10 @@ how to set one up and run it. The Library reads and changes watches over the
 - A run is claimed under the lock (a second start resumes it) and resumed for
   24 hours; a run file that cannot be read counts as none. Changing what a
   watch searches for raises its `revision` and removes the open run under the
-  same lock; a run from an older revision can neither be claimed nor publish.
-  The change also rereads the last month and drops `passed` entries from
+  same lock; a run from an older revision, or planned before another run's
+  briefing (`basedOn`), can neither be claimed, resumed nor publish.
+  The change also rereads the last month, makes blocked days pending again and
+  drops `passed` entries from
   `seen`. Publishing is idempotent by run ID and validates the file first.
 - Each watch has the scheduled task `scheduled-task:<watchId>` (interval,
   `fresh_session`), written from the watch with the project and thread settings

@@ -8,13 +8,14 @@ import {
   type LiteratureWatchPick,
   type LiteratureWatchRun,
   literatureWatchCandidates,
-  literatureWatchWindow,
+  literatureWatchPlan,
   publishLiteratureWatchRun,
 } from "@scientfactory/scient-sources";
 import {
   changeLiteratureWatchRun,
   claimLiteratureWatchRun,
   finishLiteratureWatchRun,
+  LiteratureWatchStaleRunError,
   readLiteratureWatch,
   resumableLiteratureWatchRun,
 } from "@scientfactory/scient-sources/literature-watch-store";
@@ -29,8 +30,24 @@ const isCandidate = Schema.is(LiteratureWatchCandidate);
 // @effect-diagnostics-next-line extendsNativeError:off - The watch store is Promise-based; handlers catch native errors.
 export class LiteratureWatchRunError extends Error {}
 
-/** Resumes the watch's open run, or fetches every service's window into a new one. */
+/**
+ * Resumes the watch's open run, or searches every service's planned days into a new one. When
+ * another run published while this one searched, its plan is out of date: it plans again, once.
+ */
 export async function startLiteratureWatchRun(
+  library: ScientLibraryLocation,
+  watchId: string,
+  options: WatchSearchOptions & { readonly now: Date },
+): Promise<LiteratureWatchRun> {
+  try {
+    return await searchLiteratureWatchRun(library, watchId, options);
+  } catch (error) {
+    if (!(error instanceof LiteratureWatchStaleRunError)) throw error;
+    return searchLiteratureWatchRun(library, watchId, options);
+  }
+}
+
+async function searchLiteratureWatchRun(
   library: ScientLibraryLocation,
   watchId: string,
   options: WatchSearchOptions & { readonly now: Date },
@@ -46,7 +63,7 @@ export async function startLiteratureWatchRun(
             searchWatchService(
               service,
               query,
-              literatureWatchWindow(watch, service, options.now),
+              literatureWatchPlan(watch, service, options.now),
               options,
             ),
           ]
@@ -69,6 +86,7 @@ export async function startLiteratureWatchRun(
     candidates,
     delivered: 0,
     revision: watch.revision ?? 0,
+    ...(watch.briefings[0] ? { basedOn: watch.briefings[0].briefingId } : {}),
   };
   return claimLiteratureWatchRun(library, run, options.now);
 }

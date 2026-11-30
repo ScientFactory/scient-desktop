@@ -1,8 +1,11 @@
 import { T, useGT } from "gt-react";
-import type {
-  LiteratureWatchBriefing,
-  LiteratureWatchItem,
-  LiteratureWatchService,
+import {
+  type LiteratureWatchBriefing,
+  type LiteratureWatchDaySpan,
+  type LiteratureWatchItem,
+  type LiteratureWatchService,
+  type LiteratureWatchServiceRun,
+  literatureWatchSpanDays,
 } from "@scientfactory/scient-sources";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
@@ -195,25 +198,68 @@ function Briefing(props: {
   const { briefing } = props;
   const featured = briefing.items.slice(0, FEATURED);
   const more = briefing.items.slice(FEATURED);
-  const incomplete = briefing.services.filter((service) => service.status !== "complete");
   const unscreened = briefing.unscreened ?? 0;
+  const owes = (service: LiteratureWatchServiceRun) =>
+    (service.waiting?.length ?? 0) > 0 || (service.blocked?.length ?? 0) > 0;
+  const incomplete = briefing.services.filter(
+    (service) => service.status !== "complete" || owes(service),
+  );
   // A briefing from an older watch can list no services: nothing was searched.
   const searched = briefing.services.length > 0;
-  // "Nothing new" only after every service answered in full and every title was read.
+  // "Nothing new" only after every service read every day it set out to and every title was read.
   const complete = searched && incomplete.length === 0 && unscreened === 0;
-  const coverage = (service: LiteratureWatchBriefing["services"][number]) => {
+  const spans = (list: ReadonlyArray<LiteratureWatchDaySpan>) =>
+    [
+      ...list
+        .slice(0, 3)
+        .map((span) =>
+          span.from === span.to ? day(span.from) : `${day(span.from)}–${day(span.to)}`,
+        ),
+      ...(list.length > 3 ? ["…"] : []),
+    ].join(", ");
+  const problems = (service: LiteratureWatchServiceRun) => {
     const name = SERVICE_NAMES[service.service];
-    const covered = service.status === "complete" ? service.to : service.coveredTo;
-    if (service.status === "failed") {
-      return gt("{service} not searched ({from}–{to})", {
-        service: name,
-        from: day(service.from),
-        to: day(service.to),
-      });
+    const lines: string[] = [];
+    if (service.status === "failed") lines.push(gt("Couldn't check {service}.", { service: name }));
+    if (service.waiting?.length) {
+      lines.push(
+        gt(
+          "{count, plural, =1 {{service}: 1 day not read yet ({days}). Later runs will retry.} other {{service}: {count} days not read yet ({days}). Later runs will retry.}}",
+          {
+            service: name,
+            count: literatureWatchSpanDays(service.waiting),
+            days: spans(service.waiting),
+          },
+        ),
+      );
+    } else if (service.status === "partial" && !service.planned) {
+      // A briefing from before owed days were kept knows only that some were not read.
+      lines.push(gt("{service}: not every day was read.", { service: name }));
     }
-    return covered
-      ? gt("{service} {from}–{to}", { service: name, from: day(service.from), to: day(covered) })
-      : gt("{service} no days covered ({from}–{to})", {
+    if (service.blocked?.length) {
+      lines.push(
+        gt(
+          "{service}: too many papers on {days} to read in one run. Narrow the {service} query to read them.",
+          {
+            service: name,
+            days: spans(service.blocked),
+          },
+        ),
+      );
+    }
+    return lines;
+  };
+  // The days each service read; the lines above name the days it still owes.
+  const coverage = (service: LiteratureWatchServiceRun) => {
+    const name = SERVICE_NAMES[service.service];
+    const read =
+      service.read ??
+      (!service.planned && service.status === "complete"
+        ? [{ from: service.from, to: service.to }]
+        : []);
+    return read.length > 0
+      ? gt("{service} {days}", { service: name, days: spans(read) })
+      : gt("{service} planned {from}–{to}", {
           service: name,
           from: day(service.from),
           to: day(service.to),
@@ -234,26 +280,19 @@ function Briefing(props: {
     <section className="space-y-2">
       {complete || !searched ? null : (
         <div className="space-y-1 text-sm text-warning-foreground">
-          {incomplete.map((service) => (
-            <p key={service.service}>
-              {service.status === "failed"
-                ? gt("Couldn't check {service}. The next run searches these days again.", {
-                    service: SERVICE_NAMES[service.service],
-                  })
-                : gt("{service} had more than one run reads; narrow the watch.", {
-                    service: SERVICE_NAMES[service.service],
-                  })}
-            </p>
-          ))}
+          {incomplete.flatMap((service) =>
+            problems(service).map((line) => <p key={`${service.service}:${line}`}>{line}</p>),
+          )}
           {unscreened > 0 ? (
             <p>
               {gt(
-                "{count, plural, =1 {Search incomplete: 1 title was not read. The next run reads it again.} other {Search incomplete: {count} titles were not read. The next run reads them again.}}",
+                "{count, plural, =1 {Search incomplete: 1 title was not read. Later runs will retry.} other {Search incomplete: {count} titles were not read. Later runs will retry.}}",
                 { count: unscreened },
               )}
             </p>
           ) : null}
-          {props.onRunNow && incomplete.some((service) => service.status === "failed") ? (
+          {props.onRunNow &&
+          incomplete.some((service) => service.status === "failed" || service.waiting?.length) ? (
             <Button size="xs" variant="outline" onClick={props.onRunNow}>
               <T>Run now</T>
             </Button>

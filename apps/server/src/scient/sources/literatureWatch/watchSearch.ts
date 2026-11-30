@@ -1,7 +1,11 @@
-// @effect-diagnostics globalDate:off -- Service windows are plain ISO days.
+// @effect-diagnostics globalDate:off globalTimers:off -- ISO service windows and bounded Promise-based HTTP.
 import {
   isWellFormedDoi,
+  literatureWatchSpans,
+  literatureWatchSpansWithout,
   type LiteratureWatchFound,
+  type LiteratureWatchPlannedSpan,
+  type LiteratureWatchRunPlan,
   type LiteratureWatchService,
   type LiteratureWatchServiceRun,
 } from "@scientfactory/scient-sources";
@@ -13,7 +17,7 @@ import { METADATA_USER_AGENT, type MetadataRequest } from "../metadataHttp.ts";
 import { createSerialRequestLane, runWithNcbiRequestLimit } from "../NcbiRequestLane.ts";
 import type { RequestPace, ResearchKeys } from "../SourceIdentifierResolver.ts";
 
-/** A run reads at most this many records from one service; more marks the service partial. */
+/** A multi-day search splits at this count before fetching records. */
 const WATCH_SERVICE_CAP = 2_000;
 const PUBMED_FETCH_CHUNK = 200;
 const OPENALEX_PAGE = 100;
@@ -35,7 +39,22 @@ export interface WatchSearchOptions {
   readonly keys: ResearchKeys;
   /** Replaces each service's request spacing, so tests do not wait on it. */
   readonly pace?: RequestPace;
+  /** Replaces the clock the service's deadline is read from, so tests can run past it. */
+  readonly clock?: () => number;
 }
+
+interface SearchOptions extends WatchSearchOptions {
+  /** When the service must stop, in the clock's milliseconds. */
+  readonly deadline: number;
+  readonly clock: () => number;
+}
+
+/** The service ran out of time; the days it did not reach wait for the next run. */
+// @effect-diagnostics-next-line extendsNativeError:off - The searches are Promise-based; the service loop catches it.
+class WatchDeadlineError extends Error {}
+
+// @effect-diagnostics-next-line extendsNativeError:off -- The searches are Promise-based.
+class WatchResponseError extends Error {}
 
 export interface WatchSearchResult {
   readonly run: LiteratureWatchServiceRun;
@@ -82,9 +101,9 @@ function record(
     readonly abstract?: string | undefined;
     readonly comment?: string | null | undefined;
   },
-): ReadonlyArray<LiteratureWatchFound> {
+): LiteratureWatchFound {
   const heading = clean(title)?.slice(0, 2_000).trim();
-  if (!heading) return [];
+  if (!heading) throw new WatchResponseError("The service returned a record without a title.");
   const authors = texts(rest.authors);
   const fullAbstract = clean(rest.abstract);
   const abstract = fullAbstract?.slice(0, MAX_ABSTRACT).trim();
@@ -97,42 +116,62 @@ function record(
       return id ? [[scheme, id]] : [];
     }),
   );
-  return [
-    {
-      title: heading,
-      authors: authors.slice(0, MAX_AUTHORS),
-      authorCount: authors.length,
-      ids,
-      services: rest.services,
-      ...(abstract ? { abstract } : {}),
-      ...(abstract && fullAbstract!.length > MAX_ABSTRACT ? { abstractCut: true as const } : {}),
-      ...(comment ? { comment } : {}),
-      ...(venue ? { venue } : {}),
-      ...(rest.published && /^\d{4}-\d{2}-\d{2}$/u.test(rest.published)
-        ? { published: rest.published }
-        : {}),
-      ...(kinds.length ? { kinds } : {}),
-    },
-  ];
+  return {
+    title: heading,
+    authors: authors.slice(0, MAX_AUTHORS),
+    authorCount: authors.length,
+    ids,
+    services: rest.services,
+    ...(abstract ? { abstract } : {}),
+    ...(abstract && fullAbstract!.length > MAX_ABSTRACT ? { abstractCut: true as const } : {}),
+    ...(comment ? { comment } : {}),
+    ...(venue ? { venue } : {}),
+    ...(rest.published && /^\d{4}-\d{2}-\d{2}$/u.test(rest.published)
+      ? { published: rest.published }
+      : {}),
+    ...(kinds.length ? { kinds } : {}),
+  };
 }
 
 async function getOk(
-  options: WatchSearchOptions,
+  options: SearchOptions,
   lane: RequestPace,
   url: URL,
   accept: string,
 ): Promise<string> {
-  const response = await (options.pace ?? lane)(() =>
-    options.request(
-      url,
-      { Accept: accept, "User-Agent": METADATA_USER_AGENT },
-      { maxBytes: MAX_RESPONSE_BYTES, deadlineMs: RESPONSE_DEADLINE_MS },
-    ),
+  const left = () => {
+    const remaining = options.deadline - options.clock();
+    if (remaining <= 0) throw new WatchDeadlineError("Out of time.");
+    return remaining;
+  };
+  const timeout = Promise.withResolvers<never>();
+  const timer = setTimeout(
+    () => timeout.reject(new WatchDeadlineError("Out of time.")),
+    Math.ceil(left()),
   );
-  if (response.status < 200 || response.status >= 300) {
-    throw new Error(`HTTP ${response.status}`);
+  timer.unref();
+  try {
+    const response = await Promise.race([
+      timeout.promise,
+      (options.pace ?? lane)(() =>
+        options.request(
+          url,
+          { Accept: accept, "User-Agent": METADATA_USER_AGENT },
+          {
+            maxBytes: MAX_RESPONSE_BYTES,
+            deadlineMs: Math.ceil(Math.min(RESPONSE_DEADLINE_MS, left())),
+          },
+        ),
+      ),
+    ]);
+    left();
+    if (response.status < 200 || response.status >= 300) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    return response.body;
+  } finally {
+    clearTimeout(timer);
   }
-  return response.body;
 }
 
 const pubmedParser = new XMLParser({
@@ -179,13 +218,26 @@ function pubmedDate(article: Node): string | undefined {
   return `${year}-${two(month || 1)}-${two(day || 1)}`;
 }
 
-/** A short answer fails the service, so the next run searches those days again. */
-function parsePubmed(xml: string, asked: number): ReadonlyArray<LiteratureWatchFound> {
+/**
+ * Exactly the PMIDs asked for must come back, once each; books count but a watch does not show
+ * them. Any other answer fails the service, so those days are searched again.
+ */
+function parsePubmed(
+  xml: string,
+  asked: ReadonlyArray<string>,
+): ReadonlyArray<LiteratureWatchFound> {
   const set = node(node(pubmedParser.parse(xml))["PubmedArticleSet"]);
   const articles = nodes(set["PubmedArticle"]);
-  const answered = articles.length + nodes(set["PubmedBookArticle"]).length;
-  if (answered < asked) throw new Error(`PubMed sent ${answered} of ${asked} records.`);
-  return articles.flatMap((entry) => {
+  const answered = [
+    ...articles.map((entry) => text(node(entry["MedlineCitation"])["PMID"])),
+    ...nodes(set["PubmedBookArticle"]).map((entry) => text(node(entry["BookDocument"])["PMID"])),
+  ];
+  const wanted = new Set(asked);
+  const matched = new Set(answered.filter((pmid) => pmid !== undefined && wanted.has(pmid)));
+  if (answered.length !== asked.length || matched.size !== asked.length) {
+    throw new WatchResponseError(`PubMed sent ${matched.size} of ${asked.length} records.`);
+  }
+  return articles.map((entry) => {
     const citation = node(entry["MedlineCitation"]);
     const article = node(citation["Article"]);
     const ids = nodes(node(node(entry["PubmedData"])["ArticleIdList"])["ArticleId"]);
@@ -223,7 +275,7 @@ function parsePubmed(xml: string, asked: number): ReadonlyArray<LiteratureWatchF
   });
 }
 
-async function searchPubmed(query: string, window: Window, options: WatchSearchOptions) {
+async function searchPubmed(query: string, window: Window, limit: number, options: SearchOptions) {
   const base = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/";
   const parameters = (values: Record<string, string>) =>
     new URLSearchParams({
@@ -243,7 +295,7 @@ async function searchPubmed(query: string, window: Window, options: WatchSearchO
           mindate: window.from.replaceAll("-", "/"),
           maxdate: window.to.replaceAll("-", "/"),
           retmode: "json",
-          retmax: String(WATCH_SERVICE_CAP),
+          retmax: String(limit),
         })}`,
       ),
       "application/json",
@@ -251,10 +303,19 @@ async function searchPubmed(query: string, window: Window, options: WatchSearchO
   ) as { esearchresult?: { count?: string; idlist?: ReadonlyArray<string>; ERROR?: string } };
   const result = search.esearchresult;
   if (!result || result.ERROR) throw new Error(result?.ERROR ?? "PubMed did not answer.");
-  const count = Number.parseInt(result.count ?? "0", 10);
-  if (count > WATCH_SERVICE_CAP) return { found: [], total: count, capped: true };
+  const count = Number(result.count);
+  if (!/^\d+$/u.test(result.count ?? "") || !Number.isSafeInteger(count)) {
+    throw new WatchResponseError("PubMed sent no count.");
+  }
+  if (count > limit) return { found: [], total: count, capped: true };
   const pmids = result.idlist ?? [];
-  if (pmids.length < count) throw new Error(`PubMed listed ${pmids.length} of ${count} records.`);
+  if (!Array.isArray(pmids) || pmids.some((id) => typeof id !== "string" || !/^\d+$/u.test(id))) {
+    throw new WatchResponseError("PubMed sent an invalid record ID.");
+  }
+  const unique = new Set(pmids).size;
+  if (pmids.length !== count || unique !== count) {
+    throw new WatchResponseError(`PubMed listed ${unique} of ${count} records.`);
+  }
   const found: LiteratureWatchFound[] = [];
   for (let start = 0; start < pmids.length; start += PUBMED_FETCH_CHUNK) {
     const chunk = pmids.slice(start, start + PUBMED_FETCH_CHUNK);
@@ -264,9 +325,9 @@ async function searchPubmed(query: string, window: Window, options: WatchSearchO
       new URL(`${base}efetch.fcgi?${parameters({ id: chunk.join(","), retmode: "xml" })}`),
       "application/xml",
     );
-    found.push(...parsePubmed(xml, chunk.length));
+    found.push(...parsePubmed(xml, chunk));
   }
-  return { found, total: count || found.length, capped: false };
+  return { found, total: count, capped: false };
 }
 
 interface OpenAlexWork {
@@ -296,7 +357,7 @@ function openAlexAbstract(index: OpenAlexWork["abstract_inverted_index"]): strin
   );
 }
 
-function openAlexRecord(work: OpenAlexWork): ReadonlyArray<LiteratureWatchFound> {
+function openAlexRecord(work: OpenAlexWork): LiteratureWatchFound {
   const doi = work.doi?.replace(/^https?:\/\/doi\.org\//iu, "").toLowerCase();
   const pmid = work.ids?.pmid?.replace(/^.*\//u, "");
   const openalex = work.id?.replace(/^.*\//u, "");
@@ -316,11 +377,17 @@ function openAlexRecord(work: OpenAlexWork): ReadonlyArray<LiteratureWatchFound>
   });
 }
 
-async function searchOpenAlex(query: string, window: Window, options: WatchSearchOptions) {
+async function searchOpenAlex(
+  query: string,
+  window: Window,
+  limit: number,
+  options: SearchOptions,
+) {
   const found: LiteratureWatchFound[] = [];
-  let total = 0;
+  const ids = new Set<string>();
+  let total: number | undefined;
   // Without a key OpenAlex refuses cursor paging; page numbers reach the first 10,000 results.
-  for (let page = 1; found.length < WATCH_SERVICE_CAP; page += 1) {
+  for (let page = 1; ; page += 1) {
     const url = new URL("https://api.openalex.org/works");
     url.searchParams.set(
       "filter",
@@ -338,27 +405,59 @@ async function searchOpenAlex(query: string, window: Window, options: WatchSearc
     const body = JSON.parse(
       await getOk(options, runWithOpenAlexSearchLimit, url, "application/json"),
     ) as { meta?: { count?: number }; results?: ReadonlyArray<OpenAlexWork> };
-    if (typeof body.meta?.count !== "number" || !Array.isArray(body.results)) {
-      throw new Error("OpenAlex sent an unexpected answer.");
+    const count = body.meta?.count;
+    if (
+      typeof count !== "number" ||
+      !Number.isSafeInteger(count) ||
+      count < 0 ||
+      !Array.isArray(body.results)
+    ) {
+      throw new WatchResponseError("OpenAlex sent an unexpected answer.");
     }
-    total = body.meta.count;
-    if (total > WATCH_SERVICE_CAP) return { found: [], total, capped: true };
+    // A count or record moving between pages could push a record off them unseen.
+    if (total !== undefined && count !== total) {
+      throw new WatchResponseError("OpenAlex's results changed while reading.");
+    }
+    total = count;
+    if (total > limit) return { found: [], total, capped: true };
     const results = body.results;
-    found.push(...results.flatMap(openAlexRecord));
-    const read = (page - 1) * OPENALEX_PAGE + results.length;
-    if (results.length < OPENALEX_PAGE && read < total) {
-      throw new Error(`OpenAlex sent ${read} of ${total} records.`);
+    const expected = Math.min(OPENALEX_PAGE, total - (page - 1) * OPENALEX_PAGE);
+    if (results.length !== expected) {
+      throw new WatchResponseError(
+        `OpenAlex sent ${results.length} of ${expected} records on a page.`,
+      );
     }
-    if (results.length < OPENALEX_PAGE || page * OPENALEX_PAGE >= total) break;
+    for (const work of results) {
+      if (
+        typeof work?.id !== "string" ||
+        !/^https?:\/\/openalex\.org\/W\d+$/u.test(work.id) ||
+        ids.has(work.id)
+      )
+        throw new WatchResponseError("OpenAlex's results changed while reading.");
+      ids.add(work.id);
+    }
+    try {
+      found.push(...results.map(openAlexRecord));
+    } catch (cause) {
+      if (cause instanceof WatchResponseError) throw cause;
+      throw new WatchResponseError("OpenAlex returned a malformed record.", { cause });
+    }
+    if (page * OPENALEX_PAGE >= total) break;
   }
   return { found, total, capped: false };
 }
 
-async function searchArxiv(query: string, window: Window, options: WatchSearchOptions) {
-  const range = `submittedDate:[${window.from.replaceAll("-", "")}0000 TO ${window.to.replaceAll("-", "")}2359]`;
+async function searchArxiv(query: string, window: Window, limit: number, options: SearchOptions) {
+  // arXiv's bounds are minutes, and a paper submitted within the last one falls outside a 23:59
+  // bound; the next midnight takes it, and a paper submitted exactly then is left to its own day.
+  const end = dayOffset(window.to, 1);
+  const range = `submittedDate:[${window.from.replaceAll("-", "")}0000 TO ${end.replaceAll("-", "")}0000]`;
   const found: LiteratureWatchFound[] = [];
-  let total = 0;
-  for (let start = 0; start < WATCH_SERVICE_CAP; start += ARXIV_PAGE) {
+  const ids = new Set<string>();
+  let total: number | undefined;
+  const startOfSpan = Date.parse(`${window.from}T00:00:00Z`);
+  const endOfSpan = Date.parse(`${end}T00:00:00Z`);
+  for (let start = 0; ; start += ARXIV_PAGE) {
     const parameters = new URLSearchParams({
       search_query: `(${query}) AND ${range}`,
       start: String(start),
@@ -374,124 +473,160 @@ async function searchArxiv(query: string, window: Window, options: WatchSearchOp
     const error =
       /<id>\s*https?:\/\/arxiv\.org\/api\/errors[^<]*<\/id>[\s\S]*?<summary>([^<]*)</u.exec(xml);
     if (error) throw new Error(`arXiv: ${error[1]!.trim() || "the query was refused."}`);
-    const counted = /<opensearch:totalResults[^>]*>(\d+)</u.exec(xml)?.[1];
-    if (counted === undefined) throw new Error("arXiv sent an unexpected answer.");
-    total = Number.parseInt(counted, 10);
-    if (total > WATCH_SERVICE_CAP) return { found: [], total, capped: true };
+    const count = Number(/<opensearch:totalResults[^>]*>\s*(\d+)\s*</u.exec(xml)?.[1]);
+    if (!Number.isSafeInteger(count))
+      throw new WatchResponseError("arXiv sent an unexpected answer.");
+    if (total !== undefined && count !== total) {
+      throw new WatchResponseError("arXiv's results changed while reading.");
+    }
+    total = count;
+    if (total > limit && window.from !== window.to) return { found: [], total, capped: true };
     const entries = parseArxivFeed(xml);
-    found.push(
-      ...entries.flatMap((entry) =>
+    const expected = Math.min(ARXIV_PAGE, total - start);
+    if (entries.length !== expected) {
+      throw new WatchResponseError(`arXiv sent ${start + entries.length} of ${total} records.`);
+    }
+    for (const entry of entries) {
+      if (ids.has(entry.id)) throw new WatchResponseError("arXiv's results changed while reading.");
+      ids.add(entry.id);
+      const submitted = entry.published ? Date.parse(entry.published) : Number.NaN;
+      if (submitted === endOfSpan) continue;
+      if (!(submitted >= startOfSpan && submitted < endOfSpan)) {
+        throw new WatchResponseError("arXiv returned a record outside the search dates.");
+      }
+      found.push(
         record(entry.title ?? undefined, {
           abstract: entry.summary ?? undefined,
           comment: entry.comment,
           authors: entry.authors,
           venue: "arXiv",
-          ...(entry.published ? { published: entry.published.slice(0, 10) } : {}),
+          published: new Date(submitted).toISOString().slice(0, 10),
           ids: { arxiv: entry.id, ...(entry.doi ? { doi: entry.doi.toLowerCase() } : {}) },
           services: ["arxiv"],
           kinds: entry.categories.map((category) => category.id).slice(0, 12),
         }),
-      ),
-    );
-    if (entries.length < ARXIV_PAGE && start + entries.length < total) {
-      throw new Error(`arXiv sent ${start + entries.length} of ${total} records.`);
+      );
     }
-    if (entries.length < ARXIV_PAGE || start + ARXIV_PAGE >= total) break;
+    if (found.length > limit) return { found: [], total: found.length, capped: true };
+    if (start + ARXIV_PAGE >= total) break;
   }
-  return { found, total, capped: false };
+  return { found, total: found.length, capped: false };
 }
 
 const SEARCHES = { pubmed: searchPubmed, openalex: searchOpenAlex, arxiv: searchArxiv };
 
-/** A run reads at most this many records from one service across its windows. */
+/** A run reads at most this many records from one service, and up to this many from one day. */
 const RUN_SERVICE_CAP = 4_000;
 /**
  * And at most this many bytes of them, so three services' long abstracts in Chinese or Japanese
  * still fit the store's 64 MiB run file; the days left over wait for the next run.
  */
 const RUN_SERVICE_BYTES = 18 * 1024 * 1024;
+/** A service slower than this leaves the days it has not reached for the next run. */
+const RUN_SERVICE_DEADLINE_MS = 3 * 60_000;
 const DAY_MS = 86_400_000;
 const dayOffset = (day: string, days: number) =>
   new Date(Date.parse(`${day}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
 
 /**
- * One service's window, never thrown. A window holding more than one search returns is split by
- * days, earliest first; past the run's cap, `coveredTo` names the last day read in full. OpenAlex,
- * which rescans its last month every run, goes newest first so the days left out are the oldest.
+ * One service's planned days, never thrown. A span holding more than one search returns is split
+ * by days; one day may hold up to a whole run's records. Days read in full go in `read`; a day
+ * holding more than an empty run can read goes in `blocked`; whatever the run had no room or time
+ * for, or did not reach before the service failed, is neither, and waits for the next run.
  */
 export async function searchWatchService(
   service: LiteratureWatchService,
   query: string,
-  window: Window,
+  plan: LiteratureWatchRunPlan,
   options: WatchSearchOptions,
 ): Promise<WatchSearchResult> {
+  const clock = options.clock ?? (() => performance.now());
+  const search = { ...options, clock, deadline: clock() + RUN_SERVICE_DEADLINE_MS };
   const found: LiteratureWatchFound[] = [];
+  const read: Window[] = [];
+  const blocked: Window[] = [...(plan.blocked ?? [])];
+  // Room is counted in the service's own records, which may be more than the titles kept.
+  let records = 0;
   let bytes = 0;
-  let total = 0;
-  const pending: Window[] = [window];
-  const newestFirst = service === "openalex";
-  let skipped = false;
-  try {
-    while (pending.length > 0) {
-      const span = pending.shift()!;
-      const result = await SEARCHES[service](query, span, options);
+  let error: string | undefined;
+  let retrySpanDays: number | undefined;
+  const queue = [...plan.spans];
+  const split = (span: LiteratureWatchPlannedSpan, firstDays: number, newestFirst: boolean) => {
+    const secondStart = dayOffset(span.from, firstDays);
+    const earlier = { ...span, to: dayOffset(secondStart, -1) };
+    const later = { ...span, from: secondStart };
+    queue.unshift(...(newestFirst ? [later, earlier] : [earlier, later]));
+  };
+  while (queue.length > 0 && records < RUN_SERVICE_CAP && clock() < search.deadline) {
+    const span = queue.shift()!;
+    const dayCount = (Date.parse(span.to) - Date.parse(span.from)) / DAY_MS + 1;
+    if (span.lane === "retry" && plan.retrySpanDays && dayCount > plan.retrySpanDays) {
+      split(span, plan.retrySpanDays, false);
+      continue;
+    }
+    const halfDays = Math.ceil(dayCount / 2);
+    const newestFirst = service === "openalex" && span.lane === "regular";
+    const oneDay = span.from === span.to;
+    try {
+      const result = await SEARCHES[service](
+        query,
+        span,
+        Math.min(oneDay ? RUN_SERVICE_CAP : WATCH_SERVICE_CAP, RUN_SERVICE_CAP - records),
+        search,
+      );
       const resultBytes = result.found.reduce(
         (sum, item) => sum + Buffer.byteLength(JSON.stringify(item, null, 2)),
         0,
       );
-      const tooMuch = result.capped || resultBytes > RUN_SERVICE_BYTES;
-      if (tooMuch && span.from < span.to) {
-        const days = (Date.parse(span.to) - Date.parse(span.from)) / DAY_MS;
-        const middle = dayOffset(span.from, Math.floor(days / 2));
-        const earlier = { from: span.from, to: middle };
-        const later = { from: dayOffset(middle, 1), to: span.to };
-        pending.unshift(...(newestFirst ? [later, earlier] : [earlier, later]));
-        continue;
-      }
-      if (tooMuch) {
-        // One day alone holds more than a run takes: it is skipped, and the briefing says so,
-        // rather than stopping every later day behind it.
-        skipped = true;
-        total += result.total;
-        continue;
-      }
-      if (
-        found.length + result.found.length > RUN_SERVICE_CAP ||
-        bytes + resultBytes > RUN_SERVICE_BYTES
-      ) {
-        const coveredTo = newestFirst ? window.to : dayOffset(span.from, -1);
-        return {
-          run: {
-            service,
-            ...window,
-            status: "partial",
-            found: found.length,
-            total: total + result.total,
-            ...(coveredTo >= window.from ? { coveredTo } : {}),
-          },
-          found,
-        };
+      if (result.capped || bytes + resultBytes > RUN_SERVICE_BYTES) {
+        if (!oneDay) {
+          split(span, halfDays, newestFirst);
+          continue;
+        }
+        // Days that only exceed the remaining room can fit a later run.
+        if ((result.capped && result.total > RUN_SERVICE_CAP) || resultBytes > RUN_SERVICE_BYTES) {
+          blocked.push(span);
+          continue;
+        }
+        break;
       }
       found.push(...result.found);
+      read.push(span);
+      records += result.total;
       bytes += resultBytes;
-      total += result.total;
+    } catch (cause) {
+      if (cause instanceof WatchDeadlineError || clock() >= search.deadline) {
+        if (!oneDay) retrySpanDays = halfDays;
+        break;
+      }
+      if (cause instanceof WatchResponseError && !oneDay) {
+        split(span, halfDays, newestFirst);
+        continue;
+      }
+      error ??=
+        (cause instanceof Error ? cause.message.trim() : "").slice(0, 300).trimEnd() ||
+        "The service did not answer.";
+      if (!(cause instanceof WatchResponseError)) break;
     }
-    return {
-      run: {
-        service,
-        ...window,
-        status: skipped ? "partial" : "complete",
-        found: found.length,
-        total,
-        ...(skipped ? { coveredTo: window.to } : {}),
-      },
-      found,
-    };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "The service did not answer.";
-    return {
-      run: { service, ...window, status: "failed", found: 0, error: message.slice(0, 300) },
-      found: [],
-    };
   }
+  const planned = literatureWatchSpans(plan.spans);
+  const left = literatureWatchSpansWithout(planned, [...read, ...blocked]);
+  const complete = !error && left.length === 0 && blocked.length === 0;
+  return {
+    run: {
+      service,
+      ...plan.window,
+      status: error ? "failed" : complete ? "complete" : "partial",
+      found: found.length,
+      // Only a service that read every planned day knows how many records they held.
+      ...(complete ? { total: records } : {}),
+      ...(error ? { error } : {}),
+      ...(retrySpanDays === undefined ? {} : { retrySpanDays }),
+      planned,
+      read: literatureWatchSpans(read),
+      ...(blocked.length > 0 ? { blocked: literatureWatchSpans(blocked) } : {}),
+      ...(plan.retryFirst ? { retryFirst: true as const } : {}),
+    },
+    found,
+  };
 }

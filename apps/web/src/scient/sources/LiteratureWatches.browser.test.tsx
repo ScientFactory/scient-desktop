@@ -148,9 +148,7 @@ describe("Watches", () => {
     mocks.changeLiteratureWatch.mockResolvedValue({});
     await using screen = await render(<Harness />);
     await userEvent.click(screen.getByText("Hippocampal replay"));
-    await expect
-      .element(screen.getByText("Couldn't check PubMed. The next run searches these days again."))
-      .toBeVisible();
+    await expect.element(screen.getByText("Couldn't check PubMed.")).toBeVisible();
     await expect.element(screen.getByText("No matches in what was searched.")).toBeVisible();
     await expect.element(screen.getByText("Nothing new this time.")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Run now" }));
@@ -172,7 +170,7 @@ describe("Watches", () => {
     await expect.element(screen.getByRole("button", { name: "Run now" })).not.toBeInTheDocument();
   });
 
-  it("labels each service with the days it searched", async () => {
+  it("labels each service with its days and names the days it still owes", async () => {
     const nov = (date: number) =>
       new Date(Date.UTC(2026, 10, date)).toLocaleDateString(undefined, {
         month: "short",
@@ -189,27 +187,56 @@ describe("Watches", () => {
           status: "failed",
           found: 0,
           error: "HTTP 503",
+          planned: [{ from: "2026-10-01", to: "2026-10-02" }, day],
+          read: [{ from: "2026-11-01", to: "2026-11-12" }],
+          waiting: [
+            { from: "2026-10-01", to: "2026-10-02" },
+            { from: "2026-11-13", to: "2026-11-30" },
+          ],
         },
-        { service: "openalex", from: "2026-11-20", to: "2026-11-30", status: "complete", found: 0 },
+        { service: "openalex", from: "2026-11-20", to: "2026-11-30", status: "partial", found: 0 },
         {
           service: "arxiv",
           from: "2026-11-01",
           to: "2026-11-30",
           status: "partial",
           found: 0,
-          coveredTo: "2026-11-12",
+          read: [{ from: "2026-11-01", to: "2026-11-04" }],
+          waiting: [{ from: "2026-11-13", to: "2026-11-30" }],
+          blocked: [{ from: "2026-11-05", to: "2026-11-05" }],
         },
       ]),
     );
+    mocks.changeLiteratureWatch.mockResolvedValue({});
     await using screen = await render(<Harness />);
     await userEvent.click(screen.getByText("Hippocampal replay"));
     await expect
       .element(
         screen.getByText(
-          `PubMed not searched (${nov(1)}–${nov(30)}), OpenAlex ${nov(20)}–${nov(30)}, arXiv ${nov(1)}–${nov(12)} · 0 screened`,
+          `PubMed ${nov(1)}–${nov(12)}, OpenAlex planned ${nov(20)}–${nov(30)}, arXiv ${nov(1)}–${nov(4)} · 0 screened`,
         ),
       )
       .toBeVisible();
+    await expect.element(screen.getByText("OpenAlex: not every day was read.")).toBeVisible();
+    await expect
+      .element(screen.getByText(/PubMed: 20 days not read yet.*Later runs will retry/))
+      .toBeVisible();
+    await expect
+      .element(
+        screen.getByText(
+          `arXiv: 18 days not read yet (${nov(13)}–${nov(30)}). Later runs will retry.`,
+        ),
+      )
+      .toBeVisible();
+    await expect
+      .element(
+        screen.getByText(
+          `arXiv: too many papers on ${nov(5)} to read in one run. Narrow the arXiv query to read them.`,
+        ),
+      )
+      .toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Run now" })).toBeVisible();
+    expect(screen.getByText("Nothing new this time.").query()).toBeNull();
   });
 
   it("does not call a briefing that searched no service nothing new", async () => {
