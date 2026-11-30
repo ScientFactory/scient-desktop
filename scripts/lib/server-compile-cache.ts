@@ -6,6 +6,9 @@ import * as NodeModule from "node:module";
 import * as NodeV8 from "node:v8";
 import * as NodeZlib from "node:zlib";
 import * as NodeURL from "node:url";
+// SCIENT-FORK:START — use the same file budget as payload validation.
+import { WINDOWS_SERVER_COMPILE_CACHE_FILE_LIMIT } from "./windows-payload.ts";
+// SCIENT-FORK:END
 
 export const runtimeIdentity = () =>
   [
@@ -164,14 +167,20 @@ export async function generatePreparedServerCache(resourcesInput: string): Promi
   await import(NodeURL.pathToFileURL(NodePath.join(dist, server)).href);
   NodeModule.flushCompileCache();
   const active = NodeModule.getCompileCacheDir()!;
-  const entries = files
-    .filter((file) => file.endsWith(".mjs"))
-    .flatMap((file) => {
-      const key = cacheKey(active, NodePath.join(dist, file));
-      if (!NodeFS.existsSync(NodePath.join(active, key))) return [];
-      NodeFS.copyFileSync(NodePath.join(active, key), NodePath.join(prepared, key));
-      return [{ module: `${archive}/apps/server/dist/${file}`, file: key }];
-    });
+  // SCIENT-FORK:START — reserve one Windows payload file for manifest.json.
+  const isWindows = process.platform === "win32";
+  const candidates = isWindows ? new Set([cli, server, ...files.toSorted()]) : files;
+  const entries: Array<{ module: string; file: string }> = [];
+  for (const file of candidates) {
+    if (!file.endsWith(".mjs")) continue;
+    const key = cacheKey(active, NodePath.join(dist, file));
+    const source = NodePath.join(active, key);
+    if (!NodeFS.existsSync(source)) continue;
+    NodeFS.copyFileSync(source, NodePath.join(prepared, key));
+    entries.push({ module: `${archive}/apps/server/dist/${file}`, file: key });
+    if (isWindows && entries.length === WINDOWS_SERVER_COMPILE_CACHE_FILE_LIMIT - 1) break;
+  }
+  // SCIENT-FORK:END
   if (![cli, server].every((file) => entries.some((entry) => entry.module.endsWith(`/${file}`))))
     throw new Error("Packaged engine cache key format is unsupported");
   NodeFS.writeFileSync(
