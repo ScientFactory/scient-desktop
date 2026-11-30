@@ -102,8 +102,8 @@ function ThreadHandoffDialog({
           </DialogTitle>
           <DialogDescription>
             <T>
-              The thread moves with its conversation and its code, including commits you have not
-              pushed and uncommitted changes. This copy becomes read-only.
+              The conversation moves, along with changes and unpushed commits from its Git checkout.
+              Files outside Git stay here. This copy becomes read-only.
             </T>
           </DialogDescription>
         </DialogHeader>

@@ -216,7 +216,7 @@ function PendingHandoffRequest(props: {
               : options.length === 0 && linkable.length === 0
                 ? gt("This machine has no linked machines.")
                 : gt(
-                    "It moves with its conversation and its code, uncommitted changes included. This copy becomes read-only.",
+                    "The conversation moves, along with changes and unpushed commits from its Git checkout. Files outside Git stay here. This copy becomes read-only.",
                   )}
         </Text>
       </View>

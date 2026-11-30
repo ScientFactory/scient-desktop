@@ -26,13 +26,13 @@ export interface HandoffPackage {
   readonly baseRemoteUrl: string | null;
 }
 
-/** `cwd` has no commit to hand off. */
+/** `cwd` is outside a Git checkout. */
 export class HandoffNotARepositoryError extends Schema.TaggedError<HandoffNotARepositoryError>()(
   "HandoffNotARepositoryError",
   { cwd: Schema.String },
 ) {
   override get message(): string {
-    return `${this.cwd} is not a git checkout with a commit.`;
+    return `${this.cwd} is not a Git checkout.`;
   }
 }
 
@@ -112,6 +112,8 @@ export class HandoffGit extends Context.Service<
     /** Packages `cwd`'s branch and working tree into a bundle in `outDir`. */
     readonly pack: (input: {
       readonly cwd: string;
+      // SCIENT-FORK: the registered project bounds what the thread may hand off.
+      readonly projectRoot?: string | undefined;
       readonly handoffId: string;
       readonly outDir: string;
     }) => Effect.Effect<HandoffPackage, HandoffGitError>;
@@ -246,10 +248,46 @@ const make = Effect.gen(function* () {
     }
   });
 
+  // SCIENT-FORK:START — preserve the workspace boundary and distinguish an unborn repository.
+  const checkoutRoot = (cwd: string) =>
+    git(cwd, ["rev-parse", "--show-toplevel"], { allowNonZeroExit: true }).pipe(
+      Effect.map((result) =>
+        result.exitCode === 0 ? result.stdout.replace(/\n$/u, "") : undefined,
+      ),
+    );
+
+  const isCheckoutRoot = (cwd: string, root: string) =>
+    fileSystem.realPath(cwd).pipe(
+      Effect.map((resolved) => path.relative(root, resolved) === ""),
+      Effect.mapError((cause) => new HandoffGitStepError({ step: "workspace root", cause })),
+    );
+  // SCIENT-FORK:END
+
   const pack: HandoffGit["Service"]["pack"] = Effect.fn("HandoffGit.pack")(function* (input) {
-    if (!(yield* ok(input.cwd, ["rev-parse", "--verify", "HEAD"]))) {
-      return yield* new HandoffNotARepositoryError({ cwd: input.cwd });
+    // SCIENT-FORK:START
+    const root = yield* checkoutRoot(input.cwd);
+    if (root === undefined) return yield* new HandoffNotARepositoryError({ cwd: input.cwd });
+    if (input.projectRoot !== undefined) {
+      const projectCheckout =
+        input.projectRoot === input.cwd ? root : yield* checkoutRoot(input.projectRoot);
+      if (
+        !(yield* isCheckoutRoot(input.cwd, root)) ||
+        (projectCheckout !== undefined &&
+          !(yield* isCheckoutRoot(input.projectRoot, projectCheckout)))
+      ) {
+        return yield* new HandoffGitStepError({
+          step: "workspace root",
+          detail: "A project inside a larger Git checkout cannot move to another machine.",
+        });
+      }
     }
+    if (!(yield* ok(input.cwd, ["rev-parse", "--verify", "HEAD"]))) {
+      return yield* new HandoffGitStepError({
+        step: "rev-parse",
+        detail: "Make the first Git commit before moving this thread.",
+      });
+    }
+    // SCIENT-FORK:END
     const tip = yield* out(input.cwd, ["rev-parse", "HEAD"]);
     yield* requirePortableTree(input.cwd, tip);
     const branchName = yield* git(input.cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"], {

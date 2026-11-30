@@ -201,8 +201,8 @@ function PendingHandoffRequest(props: {
         </h3>
         <p className="text-xs text-muted-foreground">
           <T>
-            It moves with its conversation and its code, uncommitted changes included. This copy
-            becomes read-only.
+            The conversation moves, along with changes and unpushed commits from its Git checkout.
+            Files outside Git stay here. This copy becomes read-only.
           </T>
         </p>
       </div>

@@ -58,6 +58,8 @@ import * as ServerSettings from "../../serverSettings.ts";
 import * as SourceControlRepositoryService from "../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
+// SCIENT-FORK: the source workspace's Git folders bound the handoff.
+import * as WorkspaceFolders from "../../workspace/WorkspaceFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "../PeerLinks.testkit.ts";
@@ -73,7 +75,7 @@ import * as PeerLinkRequests from "../PeerLinkRequests.ts";
 // its conversation and its git work, and only one copy stays live.
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
-const box = descriptorOf("environment-box", "Box");
+const box = descriptorOf("environment-box", "Box", { threadImport: true });
 const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
 
 const git = (cwd: string, args: ReadonlyArray<string>) =>
@@ -227,6 +229,8 @@ const serveBox = (
   boxRepo: string,
   stateDir: string,
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
+  // SCIENT-FORK: a linked machine may predate handoffs.
+  descriptor = box,
 ) =>
   Effect.gen(function* () {
     const core = yield* Layer.mergeAll(
@@ -281,7 +285,7 @@ const serveBox = (
       Layer.provide(layerUploads),
       Layer.provide(NodeCrypto.layer),
     );
-    const served = yield* servePeer(box, tools, ServerHttp.layerAttachmentUploadRoute).pipe(
+    const served = yield* servePeer(descriptor, tools, ServerHttp.layerAttachmentUploadRoute).pipe(
       Effect.provide(Layer.merge(layerCore, layerUploads)),
     );
     return {
@@ -297,6 +301,8 @@ const makeLaptop = (
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
   holdTurn?: Effect.Effect<void>,
   lostImportReplies?: Ref.Ref<number>,
+  // SCIENT-FORK: tracked clones in the source workspace.
+  folders: WorkspaceFolders.ThreadWorkspace["folders"] = [],
 ) =>
   Effect.gen(function* () {
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
@@ -345,6 +351,12 @@ const makeLaptop = (
             }),
           ).pipe(Layer.provide(PeerForwarding.layer));
     const layerHere = ThreadHandoff.layer.pipe(
+      // SCIENT-FORK: source workspace metadata is separate from the peer fixture.
+      Layer.provide(
+        Layer.mock(WorkspaceFolders.WorkspaceFolders)({
+          forThread: () => Effect.succeed({ folders, extraRoots: [] }),
+        }),
+      ),
       Layer.provideMerge(forwarding),
       Layer.provide(HandoffGit.layer),
       Layer.provide(
@@ -627,6 +639,77 @@ it.live("a thread still held to a limited link cannot be moved on until it is ad
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
+
+// SCIENT-FORK:START — a single-bundle handoff must honor the project boundary.
+it.live.each([
+  "additional repository",
+  "subfolder project",
+  "unborn repository",
+  "older peer",
+] as const)("keeps the source writable after refusing a move involving %s", (reason) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(
+        boxRepo,
+        path.join(root, "boundary-box-state"),
+        turns,
+        reason === "older peer" ? descriptorOf(box.environmentId, box.label) : box,
+      );
+      const source =
+        reason === "additional repository" || reason === "older peer"
+          ? laptopRepo
+          : reason === "subfolder project"
+            ? path.join(laptopRepo, "subproject")
+            : path.join(root, "unborn");
+      if (source !== laptopRepo) yield* fs.makeDirectory(source);
+      if (reason === "unborn repository") yield* git(source, ["init", "--quiet"]);
+      yield* fs.writeFileString(path.join(source, "uncommitted.md"), "Keep this work here.");
+      const folders =
+        reason === "additional repository"
+          ? [{ name: "Child checkout", path: boxRepo, isGitRepository: true }]
+          : [];
+      const a = yield* makeLaptop(source, turns, undefined, undefined, folders);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, source);
+      const failed = yield* a.handoff
+        .start({
+          threadId,
+          environmentId: box.environmentId,
+          projectId: ProjectId.make("project:box"),
+        })
+        .pipe(Effect.flip);
+      expect(failed.message).toContain(
+        reason === "additional repository"
+          ? "additional Git repositories"
+          : reason === "subfolder project"
+            ? "inside a larger Git checkout"
+            : reason === "unborn repository"
+              ? "first Git commit"
+              : "Update Scient on that machine",
+      );
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:after-boundary-refusal"),
+        threadId,
+        messageId: MessageId.make("message:after-boundary-refusal"),
+        text: "Keep going here.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      expect((yield* b.orchestrator.getShellSnapshot()).threads).toEqual([]);
+      expect(yield* fs.readFileString(path.join(source, "uncommitted.md"))).toBe(
+        "Keep this work here.",
+      );
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+// SCIENT-FORK:END
 
 it.live.each(["branch diverged", "worktree unavailable"] as const)(
   "a move refused because the %s releases the source thread",

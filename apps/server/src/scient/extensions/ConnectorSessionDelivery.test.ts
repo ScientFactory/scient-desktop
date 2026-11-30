@@ -171,16 +171,17 @@ describe("ConnectorSessionDelivery.make", () => {
   );
 
   it.effect(
-    "delivers Scient connectors beside unknown native names, but respects connected names and other drivers",
+    "delivers beside unknown Scient names and withholds collisions with connected or configured MCP servers",
     () =>
       Effect.gen(function* () {
         const agent = ProviderInstanceId.make("scient-work");
         const projectId = ProjectId.make("collision-project");
         const playwright = connector("playwright");
-        for (const [driver, status, delivered] of [
-          ["scient", "unknown", true],
-          ["scient", "connected", false],
-          ["codex", "unknown", false],
+        for (const [driver, status, delivered, settingsServerNames] of [
+          ["scient", "unknown", true, []],
+          ["scient", "connected", false, []],
+          ["codex", "unknown", false, []],
+          ["scient", "unknown", false, ["playwright"]],
         ] as const) {
           const provider: ServerProvider = {
             instanceId: agent,
@@ -211,6 +212,7 @@ describe("ConnectorSessionDelivery.make", () => {
             mcpInjection: true,
             projectId: Effect.succeed(projectId),
             provider: Effect.succeed(provider),
+            settingsServerNames,
             providerInstanceId: agent,
           });
           assert.deepEqual(

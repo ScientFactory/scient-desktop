@@ -11923,6 +11923,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
       }
       const next = command.handoff?.state ?? null;
+      // SCIENT-FORK:START — a Scient Cloud move already made this local copy read-only.
+      if (
+        (next === "pending" || (next === "departing" && current !== "departing")) &&
+        (yield* continuedElsewhere(command.threadId))
+      ) {
+        return yield* continuedElsewhereRefusal(command);
+      }
+      // SCIENT-FORK:END
       if (
         next === "departing" &&
         projection.runs.some((run) => isActiveRun(run) || run.status === "queued")
@@ -13071,7 +13079,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         wake === undefined ||
         unchanged ||
         projection.thread.archivedAt !== null ||
-        projection.thread.deletedAt !== null
+        projection.thread.deletedAt !== null ||
+        // SCIENT-FORK: answering an old card on the source does not wake the moved thread.
+        projection.thread.handoff?.state === "departing" ||
+        projection.thread.handoff?.state === "departed"
       ) {
         return;
       }

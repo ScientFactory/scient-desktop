@@ -1,8 +1,9 @@
 # MCP servers and skills
 
-Scient can add MCP servers to the agent sessions on an environment and hide skills from its
-agents. There's no settings page for this yet. Ask an agent to add a server: it asks you for any key
-in a private card, and Scient keeps the key in its secret store, never in settings.json. You can also edit
+Scient can add MCP servers to agent sessions on an environment and hide skills from its
+agents. Use [Extensions](./extensions.md) to connect a service with a managed connector. For MCP
+servers configured on this environment, ask an agent to add one. It asks for any key in a private
+card and stores it in Scient's secret store. You can also edit
 the environment's `<scient-home>/userdata/settings.json` (`~/.scient-next/userdata/settings.json` by default)
 yourself. Scient reads the file as soon as it's saved. Agent sessions get the change when they
 next start.
@@ -42,7 +43,8 @@ file stays there in plain text and reaches the server as written.
 Set `"enabled": false` on a server to switch it off without removing it. Scient reserves the names it uses for its own servers.
 
 These servers come on top of the ones each agent loads from its own config, which Scient never
-edits. Claude, Codex, Cursor, OpenCode and the ACP agents (such as Grok, Kiro and Antigravity) get
+edits. If an enabled server in these settings shares a name with an Extensions connector, the
+settings server gets that name for the session. Claude, Codex, Cursor, OpenCode and the ACP agents (such as Grok, Kiro and Antigravity) get
 them; an ACP agent that doesn't support URL servers gets only the command ones. OpenCode 1.x gets
 them only when Scient starts the OpenCode server, not on one set by URL. Muse Code and Pi aren't
 supported yet.

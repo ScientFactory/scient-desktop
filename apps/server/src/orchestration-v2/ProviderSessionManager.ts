@@ -985,7 +985,10 @@ export const layerWithOptions = (
           threadId,
           Effect.gen(function* () {
             // SCIENT-FORK:START Scient Extensions connector delivery
-            const planConnectors = (mcpInjection: boolean) =>
+            const planConnectors = (
+              mcpInjection: boolean,
+              settingsServerNames: ReadonlyArray<string> = [],
+            ) =>
               connectorDelivery.plan({
                 driver: adapter.driver,
                 mcpInjection,
@@ -1005,6 +1008,7 @@ export const layerWithOptions = (
                     providers.find((snapshot) => snapshot.instanceId === providerInstanceId),
                   ),
                 ),
+                settingsServerNames,
                 providerInstanceId,
               });
             // SCIENT-FORK:END
@@ -1068,7 +1072,10 @@ export const layerWithOptions = (
             // SCIENT-FORK:END
             // SCIENT-FORK:START Scient Extensions connector delivery
             // Other Scient grants are appended above, before connector delivery is planned.
-            let connectorPlan = yield* planConnectors(true);
+            let connectorPlan = yield* planConnectors(
+              true,
+              tools.servers.map(({ name }) => name),
+            );
             // Key-bearing native servers stay suppressed until Scient supplies them.
             const pluginKeyPolicies = Option.isSome(pluginKeyBindings)
               ? yield* preparePluginKeyStartup(

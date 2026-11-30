@@ -134,6 +134,7 @@ export const make = Effect.gen(function* () {
     readonly mcpInjection: boolean;
     readonly projectId: Effect.Effect<ProjectId | undefined>;
     readonly provider: Effect.Effect<ServerProvider | undefined>;
+    readonly settingsServerNames?: ReadonlyArray<string>;
     /** The session's agent: connectors given to other agents only are skipped. */
     readonly providerInstanceId?: ProviderInstanceId | undefined;
   }) {
@@ -152,14 +153,12 @@ export const make = Effect.gen(function* () {
     return planConnectorDelivery({
       resolution,
       support,
-      nativeServerNames:
-        nativeServers === undefined
-          ? undefined
-          : new Set(
-              nativeServers
-                .filter((server) => input.driver !== "scient" || server.status === "connected")
-                .map(({ name }) => name),
-            ),
+      nativeServerNames: new Set([
+        ...(input.settingsServerNames ?? []),
+        ...(nativeServers ?? [])
+          .filter((server) => input.driver !== "scient" || server.status === "connected")
+          .map(({ name }) => name),
+      ]),
     });
   });
 
