@@ -493,7 +493,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   let restartService = false;
   if (serviceInstalled && !serviceCurrent) {
     yield* Console.log(
-      "  A background service is installed for this T3 home. Restarting it interrupts anything running in it: agent turns, terminals, remote clients.",
+      "  A background service is installed for this Scient home. Restarting it interrupts anything running in it: agent turns, terminals, remote clients.",
     );
     if (input.assumeYes) {
       restartService = true;
@@ -641,9 +641,13 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     yield* Console.log(
       `  Background service still running ${running}. Run \`${restartCommand}\` when you are ready to switch it to ${targetVersion}.`,
     );
+  } else if (status.installed && status.installedBaseDir === undefined) {
+    yield* Console.log(
+      `  A background service definition was found, but its Scient home could not be determined, so it was left unchanged. Check ${status.unitPath}.`,
+    );
   } else if (status.installed && !servesThisHome) {
     yield* Console.log(
-      `  The background service serves ${status.installedBaseDir ?? "another T3 home"} and was left unchanged.`,
+      `  The background service serves ${status.installedBaseDir} and was left unchanged.`,
     );
   }
   if (foreground !== undefined) {

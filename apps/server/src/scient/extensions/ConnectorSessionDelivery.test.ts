@@ -1,9 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
   ConnectorId,
+  McpServerName,
   ProviderDriverKind,
   ProviderInstanceId,
   ProjectId,
+  type ResolvedMcpServer,
   type ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
@@ -107,6 +109,40 @@ describe("sameDeliveredConnectors", () => {
 });
 
 describe("ConnectorSessionDelivery.make", () => {
+  it.effect("reserves configured names only on adapters that use them directly", () =>
+    Effect.gen(function* () {
+      const settingsServer: ResolvedMcpServer = {
+        name: McpServerName.make("github"),
+        transport: { type: "stdio", command: "fixture", args: [], env: [] },
+      };
+      const delivery = yield* ConnectorSessionDelivery.make;
+      for (const [driver, reserves] of [
+        ["codex", true],
+        ["scient", false],
+      ] as const) {
+        const result = yield* delivery.plan({
+          driver: ProviderDriverKind.make(driver),
+          mcpInjection: true,
+          projectId: Effect.undefined,
+          provider: Effect.undefined,
+          settingsServers: [settingsServer],
+        });
+        assert.deepEqual(
+          result,
+          reserves
+            ? { delivered: [], skipped: [{ ...github, reason: "name-collision" }] }
+            : { delivered: [github], skipped: [] },
+        );
+      }
+    }).pipe(
+      Effect.provide(
+        Layer.mock(ConnectorRuntime)({
+          resolveDelivery: () => Effect.succeed({ eligible: [github], skipped: [] }),
+        }),
+      ),
+    ),
+  );
+
   const plan = (driver: string, mcpInjection = true) =>
     Effect.gen(function* () {
       const delivery = yield* ConnectorSessionDelivery.make;

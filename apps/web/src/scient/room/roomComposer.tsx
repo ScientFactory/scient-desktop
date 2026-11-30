@@ -1,3 +1,4 @@
+import { deadlineStore } from "@t3tools/client-runtime/clock";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -8,14 +9,14 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { msg } from "gt-react";
-import type { RefObject } from "react";
+import { useSyncExternalStore, type RefObject } from "react";
 
 import { prepareTurnAttachments } from "~/components/chat/chatViewSend";
 import { type ComposerThreadTarget, useComposerDraftStore } from "~/composerDraftStore";
-import { useNowMinute } from "~/hooks/useNowMinute";
+import { useDeadlinePassed } from "~/hooks/useDeadline";
 import { m } from "~/i18n/messages";
 import { randomUUID } from "~/lib/utils";
-import { useQuietThreadProjection } from "~/state/entities";
+import { readThreadProjection, useThreadRoomLatestExpiry } from "~/state/entities";
 import { useEnvironmentScope } from "~/state/session";
 import { threadEnvironment } from "~/state/threads";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
@@ -29,15 +30,15 @@ export function OwnerRoomAgentToggle({
 }: {
   readonly threadRef: ScopedThreadRef | null;
 }) {
-  const room = useQuietThreadProjection(threadRef)?.projection.thread.room ?? null;
+  const latestExpiresAt = useThreadRoomLatestExpiry(threadRef);
   const canOperate = useEnvironmentScope(
     threadRef?.environmentId ?? null,
     AuthOrchestrationOperateScope,
   );
   const key = threadRef === null ? "" : scopedThreadKey(threadRef);
   const on = useRoomDirectStore((state) => state.direct[key] === true);
-  const nowMs = Date.parse(`${useNowMinute()}Z`);
-  if (threadRef === null || !canOperate || !roomHasPeople(room, nowMs)) return null;
+  const expired = useDeadlinePassed(canOperate ? latestExpiresAt : null);
+  if (threadRef === null || !canOperate || latestExpiresAt === null || expired) return null;
   return (
     <RoomAgentToggle
       size="icon-sm"
@@ -47,10 +48,39 @@ export function OwnerRoomAgentToggle({
   );
 }
 
+function useRoomPostRecipient(threadRef: ScopedThreadRef | null) {
+  const latestExpiresAt = useThreadRoomLatestExpiry(threadRef);
+  const key = threadRef === null ? "" : scopedThreadKey(threadRef);
+  const direct = useRoomDirectStore((state) => state.direct[key] === true);
+  const deadline = direct ? null : latestExpiresAt;
+  const clock = deadlineStore(deadline);
+  const expired = useSyncExternalStore(clock.subscribe, clock.getSnapshot, clock.getSnapshot);
+  return {
+    appliesAtRender: deadline !== null && !expired,
+    appliesNow: () => {
+      clock.refresh();
+      return roomPostAppliesNow(threadRef);
+    },
+  };
+}
+
+/** Reactive counterpart to `roomPostAppliesNow` for composer buttons and setup note visibility. */
+export function useRoomPostsToPeople(threadRef: ScopedThreadRef | null): boolean {
+  return useRoomPostRecipient(threadRef).appliesAtRender;
+}
+
+/** Whether a plain send on this server thread currently goes to people in its room. */
+export function roomPostAppliesNow(threadRef: ScopedThreadRef | null): boolean {
+  if (threadRef === null) return false;
+  if (useRoomDirectStore.getState().direct[scopedThreadKey(threadRef)] === true) return false;
+  const room = readThreadProjection(threadRef)?.projection.thread.room ?? null;
+  return roomHasPeople(room, Date.now());
+}
+
 /**
  * In a thread with people in it, the composer's message is for them until someone sends it to
- * the agent, unless the owner turned on "straight to the agent". When `applies`, the send is
- * `post` and the normal send to the agent does not run.
+ * the agent, unless the owner turned on "straight to the agent". A plain message can post only while
+ * its rendered and current recipients both point to the room.
  */
 export function useRoomComposerPost(input: {
   readonly environmentId: EnvironmentId;
@@ -59,7 +89,8 @@ export function useRoomComposerPost(input: {
   readonly promptRef: RefObject<string>;
   readonly onError: (threadId: ThreadId, message: string) => void;
 }): {
-  readonly applies: () => boolean;
+  readonly appliesAtRender: boolean;
+  readonly appliesNow: () => boolean;
   /** `prompt` replaces the composer's text, for a post that waited and reads its saved draft. */
   readonly post: (options?: { readonly prompt?: string }) => Promise<void>;
 } {
@@ -70,11 +101,7 @@ export function useRoomComposerPost(input: {
     input.threadId === null
       ? null
       : { environmentId: input.environmentId, threadId: input.threadId };
-  const room = useQuietThreadProjection(threadRef)?.projection.thread.room ?? null;
-  const key = threadRef === null ? "" : scopedThreadKey(threadRef);
-  const direct = useRoomDirectStore((state) => state.direct[key] === true);
-  // Decided synchronously, so a send to the agent goes out with no extra wait.
-  const applies = () => input.threadId !== null && !direct && roomHasPeople(room, Date.now());
+  const recipient = useRoomPostRecipient(threadRef);
   const post = async (options?: { readonly prompt?: string }) => {
     if (input.threadId === null) return;
     const threadId = input.threadId;
@@ -148,5 +175,5 @@ export function useRoomComposerPost(input: {
       restore(error instanceof Error ? error.message : "Could not post the message.");
     }
   };
-  return { applies, post };
+  return { ...recipient, post };
 }

@@ -67,6 +67,8 @@ const helperFields = {
   activeProviderThreadId: "set",
   historyOrigin: "reset",
   linkOrigin: "inherited",
+  handoff: "reset",
+  toolOverrides: "reset",
   delegatedFrom: "reset",
   lineage: "set",
   forkedFrom: "set",

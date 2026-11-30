@@ -13,7 +13,7 @@ import {
   revertScientSource,
   readScientSourceZoteroSync,
   updateScientSourceMetadata,
-  updateScientSourceExternalReferences,
+  commitScientSourceZoteroSync,
   updateScientSourceNote,
   scientSourceStoreInternals,
   writeScientSourceZoteroSync,
@@ -1011,11 +1011,12 @@ describe("Zotero refresh", () => {
     expect((await readScientSourceZoteroSync(root, record.sourceId))?.note).toBe("Personal note");
     // As after merging in a group record and Sending to its item: the group link leads,
     // the legacy "0" link remains behind it.
-    const promoted = await updateScientSourceExternalReferences({
+    const promoted = await commitScientSourceZoteroSync({
       root,
       sourceId: record.sourceId,
-      expectedRevision: record.revision,
-      externalReferences: [
+      replacing: null,
+      change: { expected: { revision: record.revision } },
+      externalReferences: (current) => [
         {
           system: "zotero",
           libraryId: "groups/4321",
@@ -1023,7 +1024,7 @@ describe("Zotero refresh", () => {
           itemVersion: 3,
           rawItemType: "journalArticle",
         },
-        ...record.externalReferences,
+        ...current,
       ],
       actor: "user",
     });

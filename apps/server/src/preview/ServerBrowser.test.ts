@@ -56,6 +56,30 @@ import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as ServerBrowser from "./ServerBrowser.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 
+// SCIENT-FORK:START — Scient Accounts: the jar's quarantine, as the jar hands it over (round 6m).
+const quarantined: string[] = [];
+/** Each profile's own context, as the pool knows it (round 6o). */
+const profileContexts = new WeakMap<object, string>();
+let onContextMade: ((context: ReturnType<typeof makeContext>) => void) | null = null;
+/** A close waiting for a copy's hold on the profile (round 6s). */
+let closeWait: {
+  readonly entered: PromiseWithResolvers<void>;
+  readonly released: PromiseWithResolvers<void>;
+} | null = null;
+const jarQuarantine = vi.hoisted(() => ({ hold: undefined as (() => void) | undefined }));
+vi.mock("../scient/accounts/profileCookieJar.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../scient/accounts/profileCookieJar.ts")>()),
+  openProfileCookieJar: async (
+    _context: unknown,
+    _stopping: unknown,
+    _deadline: unknown,
+    quarantineProfile: () => void,
+  ) => {
+    jarQuarantine.hold = quarantineProfile;
+    return { jar: { quarantined: () => false }, close: async () => undefined };
+  },
+}));
+// SCIENT-FORK:END
 vi.mock("./ServerBrowserContexts.ts", () => ({
   presentAsChrome: async () => {},
   ServerBrowserContexts: class {
@@ -70,6 +94,8 @@ vi.mock("./ServerBrowserContexts.ts", () => ({
       contextEntered?.resolve();
       await contextGate?.promise;
       const context = makeContext(this.onClose);
+      if (isolationKey === undefined) profileContexts.set(context, profileId);
+      onContextMade?.(context);
       const setupFailure = pageSetupFailure;
       if (setupFailure) {
         context.newCDPSession = async () => {
@@ -94,6 +120,43 @@ vi.mock("./ServerBrowserContexts.ts", () => ({
     async close() {
       for (const context of contexts) await context.close();
     }
+    // SCIENT-FORK:START — Scient Accounts: a Clear closes a profile's context.
+    /** Closes the profile's shared context, as a Clear does before its next page opens. */
+    async closeProfile(profileId: string) {
+      // A fenced profile's close is refused, as the pool refuses it (round 6q).
+      if (quarantined.includes(profileId))
+        throw new Error("This profile is unavailable until the server restarts.");
+      // A copy's hold it waits for; fenced meanwhile, it is refused after the wait (6r, 6s).
+      if (closeWait) {
+        closeWait.entered.resolve();
+        await closeWait.released.promise;
+        if (quarantined.includes(profileId))
+          throw new Error("This profile is unavailable until the server restarts.");
+      }
+      for (const [index, request] of contextRequests.entries())
+        if (request.profileId === profileId && !request.isolated) await contexts[index]?.close();
+    }
+    /** A copy's hold on a profile's context (round 6m: what a quarantine starts from). */
+    readonly leases = {
+      lease: async (_profileId: string) => ({
+        context: {} as BrowserContext,
+        stopping: () => false,
+        release: async () => undefined,
+      }),
+    };
+    contextGeneration() {
+      return 0;
+    }
+    quarantineProfile(profileId: string) {
+      quarantined.push(profileId);
+    }
+    isQuarantined(profileId: string) {
+      return quarantined.includes(profileId);
+    }
+    profileOf(context: object) {
+      return profileContexts.get(context);
+    }
+    // SCIENT-FORK:END
   },
 }));
 
@@ -127,6 +190,9 @@ function makeSession(
       Promise.all(events.listeners(name).map((listener) => listener(...args))),
     detach: vi.fn(async () => {}),
     send: vi.fn(async (method: string, input?: unknown): Promise<Record<string, unknown>> => {
+      if (method === "Fetch.enable" && initialAuthChallenge) {
+        events.emit("Fetch.authRequired", initialAuthChallenge);
+      }
       if (method === "Page.getNavigationHistory") return { currentIndex: 0, entries: [{}] };
       if (method === "Page.getLayoutMetrics") return { cssVisualViewport: { pageX: 0, pageY: 0 } };
       if (method === "Page.captureScreenshot") {
@@ -418,6 +484,7 @@ let focusedFrame: ReturnType<typeof makeFrame> | null = null;
 let contextFailure: Error | null = null;
 let pageSetupFailure: Error | null = null;
 let initialNavigation: (() => Promise<void>) | null = null;
+let initialAuthChallenge: typeof basicChallenge | null = null;
 let desktopRendersNext = false;
 let desktopPageUrl = "about:blank";
 let desktopConnectionGate: PromiseWithResolvers<void> | null = null;
@@ -696,6 +763,9 @@ const openDesktopViewer = Effect.gen(function* () {
 
 beforeEach(() => {
   contexts.length = 0;
+  quarantined.length = 0;
+  onContextMade = null;
+  closeWait = null;
   encoderPageOverride = undefined;
   realContextOverride = undefined;
   encoderStreams.length = 0;
@@ -708,6 +778,7 @@ beforeEach(() => {
   contextFailure = null;
   pageSetupFailure = null;
   initialNavigation = null;
+  initialAuthChallenge = null;
   pageCopy = "";
   keyCopy = "";
   focusedFrame = null;
@@ -2276,6 +2347,119 @@ it.live("the owner can close a tab while an agent action waits on its dialog", (
   ).pipe(Effect.provide(layer)),
 );
 
+const basicChallenge = {
+  requestId: "auth-1",
+  frameId: "main",
+  resourceType: "Document",
+  request: { url: "http://localhost:18914/", method: "GET", headers: {} },
+  authChallenge: {
+    source: "Server",
+    origin: "http://localhost:18914",
+    scheme: "basic",
+    realm: "test",
+  },
+};
+
+it.effect("an HTTP Basic challenge asks for credentials and sends them to Chromium", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, browser, tabId } = yield* ready;
+      const page = contexts[0]!.page;
+      const session = contexts[0]!.sessions[0]!;
+      // Without handleAuthRequests, Chromium renders the 401 body and never asks.
+      expect(session.send).toHaveBeenCalledWith(
+        "Fetch.enable",
+        expect.objectContaining({ handleAuthRequests: true }),
+      );
+      const signedIn = Promise.withResolvers<void>();
+      yield* Effect.addFinalizer(() => Effect.sync(() => signedIn.resolve()));
+      // Chromium holds the navigation until the challenge is answered.
+      page.goto.mockImplementationOnce(async () => {
+        session.emit("Fetch.authRequired", basicChallenge);
+        await signedIn.promise;
+      });
+      yield* broker.invoke({
+        scope,
+        tabId,
+        operation: "navigate",
+        input: { url: "http://localhost:18914/" },
+      });
+      const pending = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "status",
+        input: {},
+      });
+      expect(pending.dialog).toMatchObject({
+        type: "auth",
+        message: "http://localhost:18914 asks you to sign in. It says: test",
+      });
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({ type: "takeControl" });
+      expect(pending.dialog?.authChallengeId).toBeTypeOf("string");
+      yield* viewer.input({ type: "dialog", accept: false, authChallengeId: "stale" });
+      expect(session.send).not.toHaveBeenCalledWith("Fetch.continueWithAuth", expect.anything());
+      yield* viewer.input({
+        type: "dialog",
+        accept: true,
+        authChallengeId: pending.dialog?.authChallengeId,
+        username: "tester",
+        password: "hunter2",
+      });
+      expect(session.send).toHaveBeenCalledWith("Fetch.continueWithAuth", {
+        requestId: "auth-1",
+        authChallengeResponse: {
+          response: "ProvideCredentials",
+          username: "tester",
+          password: "hunter2",
+        },
+      });
+      expect(yield* Queue.clear(viewer.output)).toContainEqual(
+        expect.objectContaining({ _tag: "control", dialog: null }),
+      );
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("an HTTP Basic challenge received during tab setup can be dismissed", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      initialAuthChallenge = basicChallenge;
+      const { broker, tabId } = yield* ready;
+      const session = contexts[0]!.sessions[0]!;
+      const pending = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "status",
+        input: {},
+      });
+      const authChallengeId = pending.dialog?.authChallengeId;
+      expect(authChallengeId).toBeTypeOf("string");
+      const accept = yield* broker
+        .invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation: "dialog",
+          input: { accept: true, authChallengeId },
+        })
+        .pipe(Effect.flip);
+      expect(accept).toMatchObject({ reason: "dialogPending" });
+      expect(session.send).not.toHaveBeenCalledWith("Fetch.continueWithAuth", expect.anything());
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "dialog",
+        input: { accept: false, authChallengeId },
+      });
+      expect(session.send).toHaveBeenCalledWith("Fetch.continueWithAuth", {
+        requestId: "auth-1",
+        authChallengeResponse: { response: "CancelAuth" },
+      });
+      expect(status.dialog).toBeNull();
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("closing an isolated tab closes its context only after the page closes", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -2559,6 +2743,346 @@ it.effect("a tab whose renderer crashes stays open instead of vanishing", () =>
     }),
   ).pipe(Effect.provide(layer)),
 );
+
+// SCIENT-FORK:START — Scient Accounts: a tab being set up during a Clear isn't left behind.
+it.effect("reopens a tab still being set up when a Clear rolls the profile over (round 6d)", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const browser = yield* ServerBrowser.ServerBrowser;
+      const broker = yield* Broker.PreviewAutomationBroker;
+      yield* browserHostReady;
+      const reportProfiles = yield* browser.profileReporter;
+      yield* reportProfiles({
+        profiles: [{ id: "profile-work", name: "Work", kind: "persistent" }],
+        defaultProfileId: "profile-work",
+      });
+      // The tab's page is still being made when the Clear comes.
+      contextGate = Promise.withResolvers<void>();
+      contextEntered = Promise.withResolvers<void>();
+      const opening = yield* broker
+        .invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { reuseExistingTab: false, show: false, profileId: "profile-work" },
+        })
+        .pipe(Effect.forkChild);
+      yield* Effect.promise(() => contextEntered!.promise);
+      const clearing = yield* browser.closeProfile!("profile-work").pipe(Effect.forkChild);
+      // The Clear goes as far as it can before the page is made.
+      for (let turn = 0; turn < 20; turn++) {
+        yield* Effect.yieldNow;
+        yield* Effect.promise(() => Promise.resolve());
+      }
+      contextGate.resolve();
+      const opened = yield* Fiber.join(opening);
+      yield* Fiber.join(clearing);
+      // regression: the rollover missed it, and it stayed on the profile's old data.
+      expect(contextRequests).toHaveLength(2);
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId: PreviewTabId.make(opened.tabId!),
+        operation: "status",
+        input: {},
+      });
+      expect(status.tabId).toBe(opened.tabId);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+// SCIENT-FORK:END
+
+// SCIENT-FORK:START — Scient Accounts: a quarantined profile's tabs leave Scient (round 6m).
+it.effect("drops a quarantined profile's tabs, so nothing of Scient writes there again", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const browser = yield* ServerBrowser.ServerBrowser;
+      const broker = yield* Broker.PreviewAutomationBroker;
+      yield* browserHostReady;
+      const reportProfiles = yield* browser.profileReporter;
+      yield* reportProfiles({
+        profiles: [{ id: "profile-work", name: "Work", kind: "persistent" }],
+        defaultProfileId: "profile-work",
+      });
+      const opened = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { reuseExistingTab: false, show: false, profileId: "profile-work" },
+      });
+      yield* Effect.scoped(browser.profileCookies!("profile-work"));
+      jarQuarantine.hold!();
+      expect(quarantined).toContain("profile-work");
+      // regression: its old tab stayed Scient's, and could still write to the held profile.
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId: PreviewTabId.make(opened.tabId!),
+        operation: "status",
+        input: {},
+      });
+      expect([status.available, status.tabId]).toEqual([true, null]);
+      const navigated = yield* broker
+        .invoke({
+          scope,
+          tabId: PreviewTabId.make(opened.tabId!),
+          operation: "navigate",
+          input: { url: "https://held.example/write", timeoutMs: 4_000 },
+        })
+        .pipe(Effect.exit);
+      expect(Exit.isFailure(navigated)).toBe(true);
+      expect(contexts[0]!.page.goto.mock.calls.map(([url]) => url)).not.toContain(
+        "https://held.example/write",
+      );
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+// SCIENT-FORK:END
+
+// SCIENT-FORK:START — Scient Accounts: a tab set up across a quarantine isn't published (6n).
+it.effect("never publishes a tab whose profile was held while its page was being made", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const browser = yield* ServerBrowser.ServerBrowser;
+      const broker = yield* Broker.PreviewAutomationBroker;
+      yield* browserHostReady;
+      const reportProfiles = yield* browser.profileReporter;
+      yield* reportProfiles({
+        profiles: [{ id: "profile-work", name: "Work", kind: "persistent" }],
+        defaultProfileId: "profile-work",
+      });
+      // The tab is admitted, and its context is still being made, when the profile is held.
+      contextGate = Promise.withResolvers<void>();
+      contextEntered = Promise.withResolvers<void>();
+      const opening = yield* broker
+        .invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { reuseExistingTab: false, show: false, profileId: "profile-work" },
+        })
+        .pipe(Effect.exit, Effect.forkChild);
+      yield* Effect.promise(() => contextEntered!.promise);
+      quarantined.push("profile-work");
+      contextGate.resolve();
+      const opened = yield* Fiber.join(opening);
+      // regression: it was published on the held profile's old context, after the tab sweep.
+      expect(opened._tag).toBe("Failure");
+      // Refused before its page was made (round 6o).
+      expect(contexts[0]!.page.close).not.toHaveBeenCalled();
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+// SCIENT-FORK:END
+
+// SCIENT-FORK:START — Scient Accounts: a popup from a held profile's page isn't adopted (6n).
+it.effect("closes a popup its held profile's old page opens, instead of adopting it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const browser = yield* ServerBrowser.ServerBrowser;
+      const broker = yield* Broker.PreviewAutomationBroker;
+      yield* browserHostReady;
+      const reportProfiles = yield* browser.profileReporter;
+      yield* reportProfiles({
+        profiles: [{ id: "profile-work", name: "Work", kind: "persistent" }],
+        defaultProfileId: "profile-work",
+      });
+      const opened = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { reuseExistingTab: false, show: false, profileId: "profile-work" },
+      });
+      const outcome = Promise.withResolvers<string>();
+      onManagerEventHandled = (event) =>
+        Effect.sync(() => {
+          if (event.type === "opened" && event.tabId !== opened.tabId) outcome.resolve("adopted");
+        });
+      const popup = makeContext();
+      // A popup opens in its opener's context.
+      popup.page.context = () => contexts[0]!;
+      const close = popup.page.close.getMockImplementation()!;
+      popup.page.close.mockImplementation(async (...args) => {
+        outcome.resolve("closed");
+        return close(...args);
+      });
+      // The profile is held; its hung browser's page still opens a popup.
+      quarantined.push("profile-work");
+      contexts[0]!.page.emit("popup", popup.page);
+      // regression: the popup was published as a tab on the held profile's context.
+      expect(yield* Effect.promise(() => outcome.promise)).toBe("closed");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+// SCIENT-FORK:END
+
+// SCIENT-FORK:START — Scient Accounts: no page is made in a profile held meanwhile (6o).
+it.effect("makes no page in a profile held while its context was being prepared", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const browser = yield* ServerBrowser.ServerBrowser;
+      const broker = yield* Broker.PreviewAutomationBroker;
+      yield* browserHostReady;
+      const reportProfiles = yield* browser.profileReporter;
+      yield* reportProfiles({
+        profiles: [{ id: "profile-work", name: "Work", kind: "persistent" }],
+        defaultProfileId: "profile-work",
+      });
+      const newPage = vi.fn();
+      // The hold lands while the context is being prepared for the tab.
+      onContextMade = (context) => {
+        const grant = context.grantPermissions;
+        context.grantPermissions = vi.fn(async (...args: Parameters<typeof grant>) => {
+          quarantined.push("profile-work");
+          return grant(...args);
+        });
+        const made = context.newPage;
+        context.newPage = async () => {
+          newPage();
+          return made();
+        };
+      };
+      const opened = yield* broker
+        .invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { reuseExistingTab: false, show: false, profileId: "profile-work" },
+        })
+        .pipe(Effect.exit);
+      expect(opened._tag).toBe("Failure");
+      // regression: a page was made, and could load and write, before the publication check.
+      expect(newPage).not.toHaveBeenCalled();
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("adopts a popup of a popup by the context it is in, not by its opener's tab", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      // The agent's tab is in its own context; the default profile is held.
+      quarantined.push("default");
+      const opener = contexts[0]!;
+      const opened = yield* Deferred.make<void>();
+      let popups = 0;
+      onManagerEventHandled = (event) =>
+        event.type === "opened" && event.tabId !== tabId && ++popups === 2
+          ? Deferred.succeed(opened, undefined).pipe(Effect.asVoid)
+          : Effect.void;
+      // Each popup is in the agent's context, not the profile's.
+      const first = makeContext();
+      opener.page.emit("popup", first.page);
+      // Its own popup, once the first is a tab.
+      yield* Effect.promise(() => vi.waitFor(() => expect(popups).toBe(1)));
+      const second = makeContext();
+      first.page.emit("popup", second.page);
+      // regression: the first popup's tab counted as the profile's, so its popup was refused.
+      yield* Deferred.await(opened);
+      expect(second.page.close).not.toHaveBeenCalled();
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "status",
+        input: {},
+      });
+      expect(status.tabs).toHaveLength(3);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+// SCIENT-FORK:END
+
+// SCIENT-FORK:START — Scient Accounts: a refused close fails, never succeeds (round 6r).
+it.effect("fails a fenced profile's close, so Accounts records it failed", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const browser = yield* ServerBrowser.ServerBrowser;
+      yield* browserHostReady;
+      quarantined.push("profile-work");
+      const closed = yield* browser.closeProfile!("profile-work").pipe(Effect.exit);
+      // regression: the refusal was swallowed, and the close reported success.
+      expect(Exit.isFailure(closed)).toBe(true);
+      expect(yield* browser.closeProfile!("profile-home").pipe(Effect.exit)).toEqual(Exit.void);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+// SCIENT-FORK:END
+
+// SCIENT-FORK:START — Scient Accounts: fenced during a Clear's wait, nothing ends the server (6s).
+it.effect("fails a Clear fenced while it waited, and handles every tab it was reopening", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const browser = yield* ServerBrowser.ServerBrowser;
+      const broker = yield* Broker.PreviewAutomationBroker;
+      yield* browserHostReady;
+      const reportProfiles = yield* browser.profileReporter;
+      yield* reportProfiles({
+        profiles: [{ id: "profile-work", name: "Work", kind: "persistent" }],
+        defaultProfileId: "profile-work",
+      });
+      const opened = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { reuseExistingTab: false, show: false, profileId: "profile-work" },
+      });
+      // The Clear's close waits for a copy's hold; its tab is queued to reopen after it.
+      closeWait = { entered: Promise.withResolvers(), released: Promise.withResolvers() };
+      const clearing = yield* browser.closeProfile!("profile-work").pipe(
+        Effect.exit,
+        Effect.forkChild,
+      );
+      yield* Effect.promise(() => closeWait!.entered.promise);
+      // The copy's write stalls and fences the profile, then its hold ends.
+      quarantined.push("profile-work");
+      closeWait.released.resolve();
+      const closed = yield* Fiber.join(clearing);
+      // The typed failure Accounts records as failed.
+      expect(Exit.isFailure(closed)).toBe(true);
+      expect(JSON.stringify(closed)).toContain("ProfileCookiesError");
+      // regression: the queued reopen was refused with no handler, and the backend exited.
+      // The tab can't open again in the fenced profile: asked for, it is refused, not crashed.
+      const status = yield* broker
+        .invoke<PreviewAutomationStatus>({
+          scope,
+          tabId: PreviewTabId.make(opened.tabId!),
+          operation: "status",
+          input: {},
+        })
+        .pipe(Effect.exit);
+      expect(Exit.isFailure(status)).toBe(true);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+// SCIENT-FORK:END
+
+// SCIENT-FORK:START — Scient Accounts: a Clear reopens server tabs in the new data (round 6c).
+it.effect("a Clear reopens the profile's tab in its new data, same tab and page (round 6c)", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const browser = yield* ServerBrowser.ServerBrowser;
+      const broker = yield* Broker.PreviewAutomationBroker;
+      yield* browserHostReady;
+      const reportProfiles = yield* browser.profileReporter;
+      yield* reportProfiles({
+        profiles: [{ id: "profile-work", name: "Work", kind: "persistent" }],
+        defaultProfileId: "profile-work",
+      });
+      const opened = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { reuseExistingTab: false, show: false, profileId: "profile-work" },
+      });
+      const tabId = PreviewTabId.make(opened.tabId!);
+      const url = "https://example.com/app";
+      contexts[0]!.page.commit(url);
+      yield* browser.closeProfile!("profile-work");
+      // Its tab is still there, on the page it was on, in a context opened after the Clear.
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "status",
+        input: {},
+      });
+      expect(status.tabId).toBe(tabId);
+      expect(contexts).toHaveLength(2);
+      expect(contexts[1]!.page.goto).toHaveBeenCalledWith(url, expect.anything());
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+// SCIENT-FORK:END
 
 it.effect("a tab opened to a file the browser cannot show reports the file to download", () =>
   Effect.scoped(
@@ -3208,6 +3732,49 @@ it.effect.each([false, true])(
     ).pipe(Effect.provide(layer)),
 );
 
+it.effect("a long emoji title is cut without splitting an emoji and watched as reported", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { tabId } = yield* ready;
+      const { page, sessions } = contexts[0]!;
+      const documentTitle = `a${"😀".repeat(300)}`;
+      page.title.mockImplementation(async () => documentTitle);
+      const send = sessions[0]!.send;
+      const respond = send.getMockImplementation()!;
+      const watched = Promise.withResolvers<string>();
+      send.mockImplementation((method, input) => {
+        const evaluate = input as { contextId?: number; expression?: string } | undefined;
+        if (method === "Runtime.evaluate" && evaluate?.contextId === 11) {
+          watched.resolve(evaluate.expression!);
+        }
+        return respond(method, input);
+      });
+      const manager = yield* Manager.PreviewManager;
+      const events = yield* manager.subscribeEvents;
+      yield* Effect.promise(() => page.goto("https://example.com/emoji"));
+      let event = yield* PubSub.take(events);
+      while (
+        event.type !== "navigated" ||
+        event.tabId !== tabId ||
+        event.snapshot.navStatus._tag !== "Success"
+      ) {
+        event = yield* PubSub.take(events);
+      }
+      const { title } = event.snapshot.navStatus;
+      expect(title).toBe(`a${"😀".repeat(255)}`);
+      expect(title.isWellFormed()).toBe(true);
+
+      const watch = yield* Effect.promise(() => watched.promise);
+      const changed = /const changed = \(\) => (.*);\n/.exec(watch)![1]!;
+      const titleChanged = new Function("document", `return ${changed};`) as (document: {
+        title: string;
+      }) => boolean;
+      expect(titleChanged({ title: documentTitle })).toBe(false);
+      expect(titleChanged({ title: "Other" })).toBe(true);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("a tab showing a data: page reports its URL without the content", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -3340,6 +3907,304 @@ it.effect("a page's file picker goes to the controller and takes its uploaded fi
       while (closed._tag !== "fileChooserClosed") closed = yield* Queue.take(viewer.output);
       expect(closed.id).toBe(offered.id);
       expect(yield* answer(offered.id)).toBe(false);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+/** A controlling viewer on a real Chromium page; `click` presses and releases at a point. */
+const realSelectPage = (html: string) =>
+  Effect.gen(function* () {
+    const chromiumBrowser = yield* Effect.acquireRelease(
+      Effect.promise(() => chromium.launch({ headless: true })),
+      (launched) => Effect.promise(() => launched.close()),
+    );
+    const context = yield* Effect.promise(() => chromiumBrowser.newContext());
+    realContextOverride = context;
+    const { browser, tabId } = yield* ready;
+    const page = context.pages()[0]!;
+    yield* Effect.promise(() => page.setContent(html));
+    const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+    yield* viewer.input({ type: "takeControl" });
+    yield* Queue.clear(viewer.output);
+    const click = (x: number, y: number, modifiers = 0) =>
+      Effect.gen(function* () {
+        const press = { type: "mouse", button: "left", x, y, clickCount: 1, modifiers };
+        yield* viewer.input({ ...press, action: "down", buttons: 1 });
+        yield* viewer.input({ ...press, action: "up", buttons: 0 });
+      });
+    const output = (tag: string) =>
+      Queue.clear(viewer.output).pipe(
+        Effect.map((items) => items.filter((item) => (item as { _tag: string })._tag === tag)),
+      ) as Effect.Effect<Array<{ _tag: string; id: string; options?: unknown }>>;
+    const evaluate = (expression: string) => Effect.promise(() => page.evaluate(expression));
+    return { page, viewer, click, output, evaluate };
+  });
+
+it.live("a click on a native select offers its options to the viewer and takes its choice", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      // Chromium draws the select popup outside the page, so the screencast never shows it.
+      const { viewer, click, output, evaluate } = yield* realSelectPage(
+        `<select style="position: absolute; left: 40px; top: 60px; width: 200px; height: 30px">
+          <option>One</option><option disabled>Two</option><option selected>Three</option>
+        </select>
+        <script>
+          for (const type of ["input", "change"])
+            document.querySelector("select").addEventListener(type, () => {
+              document.body.dataset.events = (document.body.dataset.events ?? "") + type + " ";
+            });
+        </script>`,
+      );
+      yield* click(140, 75);
+      const offers = yield* output("selectMenu");
+      expect(offers, "the viewer is offered the select's options").toEqual([
+        {
+          _tag: "selectMenu",
+          id: expect.any(String),
+          options: [
+            { label: "One", disabled: false },
+            { label: "Two", disabled: true },
+            { label: "Three", disabled: false },
+          ],
+          selectedIndex: 2,
+          x: 40,
+          y: 60,
+          width: 200,
+          height: 30,
+        },
+      ]);
+      expect(
+        yield* evaluate(`document.querySelector("select").matches(":open")`),
+        "the native picker stays closed",
+      ).toBe(false);
+      const chosen = () =>
+        evaluate(
+          `({ value: document.querySelector("select").value, events: document.body.dataset.events ?? "" })`,
+        );
+      yield* viewer.input({ type: "selectMenu", id: "unknown", index: 0 });
+      expect(yield* chosen()).toEqual({ value: "Three", events: "" });
+      yield* viewer.input({ type: "selectMenu", id: offers[0]!.id, index: 0 });
+      expect(yield* chosen()).toEqual({ value: "One", events: "input change " });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("a relayed select press reaches page handlers, and a page can keep its own press", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { page, viewer, click, output, evaluate } = yield* realSelectPage(
+        `<style>
+          select { position: absolute; left: 40px; width: 200px; height: 30px }
+          #custom, #custom::picker(select) { appearance: base-select }
+          #half { appearance: base-select }
+          iframe { position: absolute; left: 300px; top: 20px; width: 400px; height: 200px; border: 0 }
+        </style>
+        <select id="relayed" style="top: 20px"><option>One</option><option>Two</option></select>
+        <select id="readonly" style="top: 80px" onmousedown="return false">
+          <option>One</option><option>Two</option>
+        </select>
+        <select id="custom" style="top: 140px"><option>One</option><option>Two</option></select>
+        <select id="half" style="top: 200px"><option>One</option><option>Two</option></select>
+        <select id="shift" style="top: 260px" onmousedown="if (event.shiftKey) event.preventDefault()">
+          <option>One</option><option>Two</option>
+        </select>
+        <select id="lazy" style="top: 320px"
+          onclick="if (!this.dataset.loaded) { this.dataset.loaded = 1; this.innerHTML = '<option>Loaded</option><option>Later</option>'; }">
+          <option>Loading</option>
+        </select>
+        <select id="gone" style="top: 380px" onclick="this.remove()"><option>One</option></select>
+        <select id="stopped" style="top: 440px" onmousedown="event.stopPropagation()">
+          <option>One</option><option>Two</option>
+        </select>
+        <select id="stoppedCancelled" style="top: 500px"
+          onmousedown="event.preventDefault(); event.stopPropagation()">
+          <option>One</option>
+        </select>
+        <select id="stoppedThenCancelled" style="top: 560px"
+          onmousedown="event.stopPropagation(); event.preventDefault()">
+          <option>One</option>
+        </select>
+        <select id="stoppedImmediatelyThenCancelled" style="top: 620px"
+          onmousedown="event.stopImmediatePropagation(); event.preventDefault()">
+          <option>One</option>
+        </select>
+        <iframe srcdoc="<select style='position: absolute; left: 0; top: 0; width: 200px; height: 30px'><option>One</option></select>"></iframe>
+        <script>
+          for (const select of document.querySelectorAll("select"))
+            for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"])
+              select.addEventListener(type, (event) => {
+                select.dataset.events =
+                  (select.dataset.events ?? "") + type + (event.isTrusted ? "!" : "") + " ";
+              });
+        </script>`,
+      );
+      const events = (id: string) =>
+        evaluate(`({
+          events: document.getElementById("${id}").dataset.events,
+          value: document.getElementById("${id}").value,
+          open: document.getElementById("${id}").matches(":open"),
+        })`);
+
+      yield* click(140, 35);
+      expect(yield* output("selectMenu"), "a plain select is offered").toHaveLength(1);
+      expect(
+        yield* events("relayed"),
+        "the page sees the trusted press, never the native popup",
+      ).toEqual({
+        events: "pointerdown! mousedown! pointerup! mouseup! click! ",
+        value: "One",
+        open: false,
+      });
+
+      yield* click(140, 95);
+      expect(yield* output("selectMenu"), "a cancelled press offers nothing").toEqual([]);
+      expect(yield* events("readonly")).toEqual({
+        events: "pointerdown! mousedown! pointerup! mouseup! click! ",
+        value: "One",
+        open: false,
+      });
+
+      yield* click(140, 215);
+      expect(
+        yield* output("selectMenu"),
+        "a select without a customizable picker still opens a native one",
+      ).toHaveLength(1);
+
+      yield* click(140, 155);
+      expect(yield* output("selectMenu"), "a customizable select draws its own picker").toEqual([]);
+      expect(
+        ((yield* events("custom")) as { events: string }).events,
+        "the real press reaches it",
+      ).toContain("mousedown!");
+
+      yield* click(140, 275, 8);
+      expect(yield* output("selectMenu"), "the page sees the press's modifier keys").toEqual([]);
+
+      yield* click(140, 335);
+      const [lazy] = yield* output("selectMenu");
+      expect(lazy?.options, "options the page's click handler loads are offered").toEqual([
+        { label: "Loaded", disabled: false },
+        { label: "Later", disabled: false },
+      ]);
+      yield* viewer.input({ type: "selectMenu", id: lazy!.id, index: 1 });
+      expect(yield* evaluate(`document.getElementById("lazy").value`)).toBe("Later");
+
+      yield* click(140, 395);
+      expect(yield* output("selectMenu"), "a select its click removed offers nothing").toEqual([]);
+
+      yield* click(140, 455);
+      expect(yield* output("selectMenu"), "a press the page stops is still offered").toHaveLength(
+        1,
+      );
+      expect(((yield* events("stopped")) as { open: boolean }).open).toBe(false);
+
+      yield* click(140, 515);
+      expect(yield* output("selectMenu"), "a press cancelled before it stops").toEqual([]);
+
+      yield* click(140, 575);
+      expect(yield* output("selectMenu"), "a press cancelled after it stops").toEqual([]);
+
+      yield* click(140, 635);
+      expect(yield* output("selectMenu"), "a press cancelled after it stops immediately").toEqual(
+        [],
+      );
+
+      yield* click(340, 35);
+      expect(yield* output("selectMenu"), "a select in a frame keeps the real press").toEqual([]);
+
+      // A loaded page is activated by the server's title read, which Playwright evaluates with a
+      // gesture; about:blank skips that read, and content written without a gesture keeps it so.
+      yield* Effect.promise(() => page.goto("about:blank"));
+      const cdp = yield* Effect.promise(() => page.context().newCDPSession(page));
+      yield* Effect.promise(() =>
+        cdp.send("Runtime.evaluate", {
+          expression: `document.body.innerHTML = \`
+            <select style="position: absolute; left: 40px; top: 20px; width: 200px; height: 30px"
+              onmousedown="if (!event.isTrusted) return; event.preventDefault(); document.querySelector('input').showPicker()">
+              <option>Upload</option>
+            </select><input type="file">\``,
+        }),
+      );
+      yield* Queue.clear(viewer.output);
+      yield* click(140, 35);
+      let chooser = yield* Queue.take(viewer.output);
+      while (chooser._tag !== "fileChooser") chooser = yield* Queue.take(viewer.output);
+      expect(chooser._tag, "the press stays trusted and carries the viewer's user activation").toBe(
+        "fileChooser",
+      );
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("a select answer applies the option that was offered, wherever the page moved it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { viewer, click, output, evaluate } = yield* realSelectPage(
+        `<select style="position: absolute; left: 40px; top: 20px; width: 200px; height: 30px">
+          <option hidden>Pick</option><option>One</option><option selected>Two</option>
+          <option style="display: none">Gone</option><optgroup hidden><option>Ghost</option></optgroup>
+          <option>Three</option>
+        </select>`,
+      );
+      const value = () => evaluate(`document.querySelector("select").value`);
+
+      yield* click(140, 35);
+      const [offer] = yield* output("selectMenu");
+      expect(offer, "hidden options are not offered").toMatchObject({
+        options: [
+          { label: "One", disabled: false },
+          { label: "Two", disabled: false },
+          { label: "Three", disabled: false },
+        ],
+        selectedIndex: 1,
+      });
+      yield* evaluate(`(() => {
+        const select = document.querySelector("select");
+        for (const option of [...select.querySelectorAll(":scope > option")].reverse())
+          select.append(option);
+      })()`);
+      yield* viewer.input({ type: "selectMenu", id: offer!.id, index: 0 });
+      expect(yield* value(), "the offered option, not whatever is first now").toBe("One");
+
+      yield* click(140, 35);
+      const [second] = yield* output("selectMenu");
+      yield* evaluate(
+        `[...document.querySelectorAll("option")].find((option) => option.text === "Three").remove()`,
+      );
+      yield* viewer.input({ type: "selectMenu", id: second!.id, index: 2 });
+      expect(yield* value(), "a removed option applies nothing").toBe("One");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("navigating away or releasing control withdraws an offered select menu", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { page, viewer, click, output } = yield* realSelectPage(
+        `<select style="position: absolute; left: 40px; top: 20px; width: 200px; height: 30px">
+          <option>One</option><option>Two</option>
+        </select>`,
+      );
+      yield* click(140, 35);
+      const [offer] = yield* output("selectMenu");
+      yield* Effect.promise(() => page.goto("data:text/html,<p>Next page</p>"));
+      expect(yield* output("selectMenuClosed")).toEqual([
+        { _tag: "selectMenuClosed", id: offer!.id },
+      ]);
+
+      yield* Effect.promise(() =>
+        page.setContent(
+          `<select style="position: absolute; left: 40px; top: 20px; width: 200px; height: 30px">
+            <option>One</option></select>`,
+        ),
+      );
+      yield* Queue.clear(viewer.output);
+      yield* click(140, 35);
+      const [held] = yield* output("selectMenu");
+      yield* viewer.input({ type: "releaseControl" });
+      expect(yield* output("selectMenuClosed"), "releasing control withdraws its offer").toEqual([
+        { _tag: "selectMenuClosed", id: held!.id },
+      ]);
     }),
   ).pipe(Effect.provide(layer)),
 );
@@ -4589,6 +5454,39 @@ it.effect("preview_open reports a hidden desktop tab it reveals as visible", () 
 
       expect(opened.visible).toBe(true);
       expect(opened.tabs).toEqual([expect.objectContaining({ tabId, visible: true })]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("browser automation stays available without an open tab", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const emptyScope = {
+        ...scope,
+        threadId: ThreadId.make("empty-browser-thread"),
+      };
+      const empty = yield* broker.invoke<PreviewAutomationStatus>({
+        scope: emptyScope,
+        operation: "status",
+        input: {},
+      });
+      expect(empty).toMatchObject({ available: true, visible: false, tabId: null });
+      yield* broker.invoke({ scope, tabId, operation: "close", input: {} });
+      const closed = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "status",
+        input: {},
+      });
+      expect(closed).toMatchObject({ available: true, visible: false, tabId: null });
+      expect(contexts).toHaveLength(1);
+      const reopened = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { open: false },
+      });
+      expect(reopened.available).toBe(true);
+      expect(reopened.tabId).not.toBeNull();
     }),
   ).pipe(Effect.provide(layer)),
 );

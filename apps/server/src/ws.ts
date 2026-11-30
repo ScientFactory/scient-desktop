@@ -1,5 +1,6 @@
 import { TranscriptionJobs } from "./transcription/TranscriptionJobs.ts";
 import {
+  AgentToolsListError,
   GitCommandError,
   WsWorkspaceRpcGroup,
   WsConversationRpcGroup,
@@ -16,6 +17,7 @@ import {
   // SCIENT-FORK:END
 } from "@t3tools/contracts";
 import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
+import { pageSealKey } from "@t3tools/shared/scientPageSeal";
 import * as DocumentHostBroker from "./scient/documents/DocumentHostBroker.ts";
 
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
@@ -24,11 +26,13 @@ import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import { listAgentTools } from "./mcp/resolveAgentTools.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
+import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -400,6 +404,9 @@ import { BrowserHistory } from "./scient/browserHistory/BrowserHistory.ts";
 import { searchSuggestions } from "./scient/browserHistory/searchSuggestions.ts";
 import { FetchHttpClient } from "effect/http";
 // SCIENT-FORK:END
+// SCIENT-FORK:START — Scient WhatsApp link.
+import { WhatsAppService } from "./scient/whatsapp/WhatsAppService.ts";
+// SCIENT-FORK:END
 import * as ComputeSessionService from "./scient/compute/ComputeSessionService.ts";
 import * as ScientSkillManagement from "./scient/skills/ScientSkillManagement.ts";
 import { makeSkillRpcHandlers } from "./scient/skills/SkillRpcHandlers.ts";
@@ -409,6 +416,7 @@ import {
   accountsUserRunsForRpc,
   makeAccountsRpcHandlers,
 } from "./scient/accounts/AccountsRpcHandlers.ts";
+import { vouchedClientKind } from "./scient/accounts/clientLeases.ts";
 import { linkKeyForRpc } from "./scient/accounts/keyLinks.ts";
 import { restoreKeptKeysForRpc } from "./scient/accounts/keptAgentKeys.ts";
 import { makePlainKeys } from "./scient/accounts/plainKeys.ts";
@@ -1543,7 +1551,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       ) {
         return yield* fromSnapshot;
       }
-      const replay = toShellStream(Stream.fromIterable(replayed));
+      const replay = toShellStream(Stream.fromIterable(replayed.map(toShellApplicationEvent)));
       return composeShellStreamWithEnrichment({
         initial: initialEnrichmentItems({
           snapshot: loaded.snapshot,
@@ -1753,12 +1761,20 @@ export const layerWsRpc = (
       // SCIENT-FORK:START — Scient Accounts: share the server-lifetime account owner.
       const accounts = yield* accountsForRpc;
       const accountUserRuns = yield* accountsUserRunsForRpc;
-      const accountPlainKeys = yield* makePlainKeys(accounts);
+      const accountPlainKeys = yield* makePlainKeys(
+        accounts,
+        projectStore
+          .listShells()
+          .pipe(Effect.map((projects) => projects.map((project) => project.workspaceRoot))),
+      );
       const linkAccountKey = yield* linkKeyForRpc;
       const restoreKeptAgentKeys = yield* restoreKeptKeysForRpc;
       // SCIENT-FORK:END
       // SCIENT-FORK:START — Scient Browser: history.
       const browserHistory = yield* BrowserHistory;
+      // SCIENT-FORK:END
+      // SCIENT-FORK:START — Scient WhatsApp link.
+      const whatsapp = yield* WhatsAppService;
       // SCIENT-FORK:END
       // SCIENT-FORK:START — Scient extensions services.
       const extensionServices = {
@@ -1794,6 +1810,7 @@ export const layerWsRpc = (
       const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
       const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
       const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
+      const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
       const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
@@ -2715,60 +2732,60 @@ export const layerWsRpc = (
             Effect.andThen(
               startup
                 .enqueueCommand(
-                  threadLaunch
-                    .checkWorktreeBase({
-                      commandId: input.commandId,
-                      projectId: input.projectId,
-                      workspaceStrategy: input.workspaceStrategy,
-                    })
-                    .pipe(
-                      Effect.andThen(
-                        ThreadMessageIntake.launchThread({
-                          commandId: input.commandId,
-                          ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
-                          ...(input.reuseExistingThread === undefined
-                            ? {}
-                            : { reuseExistingThread: input.reuseExistingThread }),
-                          projectId: input.projectId,
-                          title: input.title,
-                          ...(input.generateTitle === undefined
-                            ? {}
-                            : { generateTitle: input.generateTitle }),
-                          modelSelection: input.modelSelection,
-                          runtimeMode: input.runtimeMode,
-                          interactionMode: input.interactionMode,
-                          workspaceStrategy: input.workspaceStrategy,
-                          ...(input.initialMessage === undefined
-                            ? {}
-                            : {
-                                initialMessage: {
-                                  ...(input.initialMessage.selectedScientSkillNames === undefined
-                                    ? {}
-                                    : {
-                                        selectedScientSkillNames:
-                                          input.initialMessage.selectedScientSkillNames,
-                                      }),
-                                  // SCIENT-FORK:START — retain the extracted draft's source plan.
-                                  ...(input.initialMessage.sourcePlanRef === undefined
-                                    ? {}
-                                    : { sourcePlanRef: input.initialMessage.sourcePlanRef }),
-                                  // SCIENT-FORK:END
-                                  ...(input.initialMessage.messageId === undefined
-                                    ? {}
-                                    : { messageId: input.initialMessage.messageId }),
-                                  text: input.initialMessage.text,
-                                  attachments: input.initialMessage.attachments,
-                                  ...(input.initialMessage.context === undefined
-                                    ? {}
-                                    : { context: input.initialMessage.context }),
-                                },
-                              }),
-                          createdBy: "user",
-                          creationSource: input.creationSource ?? "web",
-                        }),
-                      ),
-                      Effect.provide(intakeContext),
+                  threadLaunch.resolveClientWorkspaceStrategy(input).pipe(
+                    Effect.tap((workspaceStrategy) =>
+                      threadLaunch.checkWorktreeBase({
+                        commandId: input.commandId,
+                        projectId: input.projectId,
+                        workspaceStrategy,
+                      }),
                     ),
+                    Effect.flatMap((workspaceStrategy) =>
+                      ThreadMessageIntake.launchThread({
+                        commandId: input.commandId,
+                        ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
+                        ...(input.reuseExistingThread === undefined
+                          ? {}
+                          : { reuseExistingThread: input.reuseExistingThread }),
+                        projectId: input.projectId,
+                        title: input.title,
+                        ...(input.generateTitle === undefined
+                          ? {}
+                          : { generateTitle: input.generateTitle }),
+                        modelSelection: input.modelSelection,
+                        runtimeMode: input.runtimeMode,
+                        interactionMode: input.interactionMode,
+                        workspaceStrategy,
+                        ...(input.initialMessage === undefined
+                          ? {}
+                          : {
+                              initialMessage: {
+                                ...(input.initialMessage.selectedScientSkillNames === undefined
+                                  ? {}
+                                  : {
+                                      selectedScientSkillNames:
+                                        input.initialMessage.selectedScientSkillNames,
+                                    }),
+                                // SCIENT-FORK: retain the extracted draft's source plan.
+                                ...(input.initialMessage.sourcePlanRef === undefined
+                                  ? {}
+                                  : { sourcePlanRef: input.initialMessage.sourcePlanRef }),
+                                ...(input.initialMessage.messageId === undefined
+                                  ? {}
+                                  : { messageId: input.initialMessage.messageId }),
+                                text: input.initialMessage.text,
+                                attachments: input.initialMessage.attachments,
+                                ...(input.initialMessage.context === undefined
+                                  ? {}
+                                  : { context: input.initialMessage.context }),
+                              },
+                            }),
+                        createdBy: "user",
+                        creationSource: input.creationSource ?? "web",
+                      }),
+                    ),
+                    Effect.provide(intakeContext),
+                  ),
                 )
                 .pipe(
                   // A resumed launch is a retry of one already counted.
@@ -2887,13 +2904,31 @@ export const layerWsRpc = (
         [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,
         [WS_METHODS.workflowsGet]: (input) =>
           workflows.get(input.runId).pipe(Effect.mapError(toWorkflowRequestError)),
+        [WS_METHODS.workflowsAbout]: (input) =>
+          workflows.about(input).pipe(Effect.mapError(toWorkflowRequestError)),
         [WS_METHODS.workflowsAnswer]: (input) =>
-          workflows
-            .answer(input.runId, input.name, {
-              choice: input.choice,
-              ...(input.reason === undefined ? {} : { reason: input.reason }),
-            })
-            .pipe(Effect.mapError(toWorkflowRequestError)),
+          serverAuth.listClientSessions(currentSessionId).pipe(
+            Effect.map((sessions) =>
+              EnvironmentAuth.clientSessionLabel(
+                sessions.find((session) => session.current)?.client,
+              ),
+            ),
+            Effect.orElseSucceed(() => EnvironmentAuth.clientSessionLabel(undefined)),
+            // The label names it to others; the session tells its own client the answer is its own.
+            Effect.map((label) => ({ label, sessionId: currentSessionId })),
+            Effect.flatMap((answeredBy) =>
+              workflows.answer(
+                input.runId,
+                input.name,
+                {
+                  choice: input.choice,
+                  ...(input.reason === undefined ? {} : { reason: input.reason }),
+                },
+                answeredBy,
+              ),
+            ),
+            Effect.mapError(toWorkflowRequestError),
+          ),
         [WS_METHODS.workflowsResume]: (input) =>
           workflows.resume(input.runId).pipe(Effect.mapError(toWorkflowRequestError)),
         [WS_METHODS.workflowsCancel]: (input) =>
@@ -2999,6 +3034,14 @@ export const layerWsRpc = (
             "provider.instance_id": input.instanceId,
             "project.id": input.projectId,
           }).pipe(Effect.andThen(listAcpRegistryProviders(input))),
+        [WS_METHODS.serverGetProviderRuntimeModeLimits]: Effect.fnUntraced(function* (input) {
+          return {
+            limits: yield* providerRegistry.runtimeModeLimits({
+              instanceId: input.instanceId,
+              scanCwd: yield* projectService.workspaceScanDirectory(input.cwd),
+            }),
+          };
+        }),
         [WS_METHODS.serverSetAcpRegistryProvider]: (input) =>
           Effect.annotateCurrentSpan({
             "provider.instance_id": input.instanceId,
@@ -3086,6 +3129,16 @@ export const layerWsRpc = (
               // SCIENT-FORK: returns at once; the reload publishes when it finishes.
               yield* providerModelFreshness.refreshStale;
               yield* providerRegistry.refreshModelCatalog;
+              return { providers: [] };
+            }
+            if (input.limitsOnly === true) {
+              yield* Effect.all(
+                [
+                  input.instanceId === undefined ? usageLimitSources.refresh : Effect.void,
+                  providerRegistry.refreshUsageLimits(input.instanceId),
+                ],
+                { concurrency: "unbounded", discard: true },
+              );
               return { providers: [] };
             }
             if (input.refreshModels) {
@@ -3340,6 +3393,73 @@ export const layerWsRpc = (
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(peerLinkRequests.answer(input)),
           ),
+        [WS_METHODS.toolsList]: Effect.fnUntraced(function* (input) {
+          const thread =
+            input.threadId === undefined
+              ? undefined
+              : (yield* threadManagement.getThreadRecords(input.threadId, []).pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new AgentToolsListError({
+                        message: `Couldn't read thread ${input.threadId}.`,
+                        cause,
+                      }),
+                  ),
+                )).thread;
+          const projectId = thread?.projectId ?? input.projectId ?? null;
+          // Some providers (Claude) scan skills per folder: the thread's worktree or project root.
+          const cwd =
+            thread?.worktreePath ??
+            (projectId === null
+              ? undefined
+              : Option.getOrUndefined(
+                  Option.map(
+                    yield* projectService
+                      .getById(projectId)
+                      .pipe(Effect.orElseSucceed(() => Option.none())),
+                    (project) => project.workspaceRoot,
+                  ),
+                ));
+          if (cwd !== undefined) {
+            const scanCwd = yield* projectService.workspaceScanDirectory(cwd);
+            yield* Effect.forEach(
+              (yield* providerRegistry.getProviders).filter((provider) => provider.enabled),
+              (provider) =>
+                providerRegistry.refreshWorkspaceSnapshot({
+                  instanceId: provider.instanceId,
+                  cwd,
+                  scanCwd,
+                }),
+              { concurrency: "unbounded", discard: true },
+            );
+          }
+          return listAgentTools({
+            settings: yield* serverSettings.getSettings,
+            projectId,
+            overrides: thread?.toolOverrides,
+            providers: yield* providerRegistry.getProviders,
+            cwd,
+          });
+        }),
+        [WS_METHODS.threadHandoffOptions]: ({ threadId }) =>
+          Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": threadId }).pipe(
+            Effect.andThen(threadHandoff.options(threadId)),
+            Effect.map((options) => ({ options })),
+          ),
+        [WS_METHODS.threadHandoffStart]: (input) =>
+          Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+            Effect.andThen(threadHandoff.start(input)),
+          ),
+        [WS_METHODS.threadHandoffAdopt]: ({ threadId }) =>
+          Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": threadId }).pipe(
+            Effect.andThen(threadHandoff.adopt(threadId)),
+            Effect.as({}),
+          ),
+        [WS_METHODS.threadHandoffCancel]: (input) =>
+          Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+            Effect.andThen(threadHandoff.cancel(input)),
+            Effect.as({}),
+          ),
         [WS_METHODS.serverGetSettings]: (_input) =>
           Effect.map(serverSettings.getSettings, (settings) =>
             ServerSettings.redactServerSettingsForClient(settings, settingsClient),
@@ -3388,7 +3508,11 @@ export const layerWsRpc = (
               backgroundPolicy.reportClientActivity(
                 currentSessionId,
                 RpcClientId.make(metadata.client.id),
-                input,
+                // SCIENT-FORK: only this computer's desktop sign-in may claim the desktop.
+                {
+                  ...input,
+                  clientKind: vouchedClientKind(currentSession.subject, input.clientKind),
+                },
               ),
             ),
           ),
@@ -4208,6 +4332,13 @@ export const layerWsRpc = (
         [WS_METHODS.browserSearchSuggest]: (input) =>
           searchSuggestions(input).pipe(Effect.provide(FetchHttpClient.layer)),
         // SCIENT-FORK:END
+        // SCIENT-FORK:START — Scient WhatsApp link.
+        [WS_METHODS.whatsappStatus]: () => whatsapp.status,
+        [WS_METHODS.whatsappSubscribeStatus]: () => whatsapp.changes,
+        [WS_METHODS.whatsappStartLink]: () => whatsapp.startLink,
+        [WS_METHODS.whatsappCancelLink]: () => whatsapp.cancelLink,
+        [WS_METHODS.whatsappUnlink]: () => whatsapp.unlink,
+        // SCIENT-FORK:END
         [WS_METHODS.subscribePreviewEvents]: (_input) => previewManager.events,
       });
       const handlers5 = WsDeviceAndTelemetryRpcGroup.of({
@@ -4377,6 +4508,16 @@ export const layerWsRpc = (
                       })),
                     )
                   : Stream.empty;
+              const hostPressureUpdates =
+                input.hostPressure === true
+                  ? hostResources.pressure.pipe(
+                      Stream.map((payload) => ({
+                        version: 1 as const,
+                        type: "hostPressureUpdated" as const,
+                        payload,
+                      })),
+                    )
+                  : Stream.empty;
               const settingsUpdates = settingsChanges.pipe(
                 Stream.map((settings) =>
                   ServerSettings.redactServerSettingsForClient(settings, settingsClient),
@@ -4394,7 +4535,10 @@ export const layerWsRpc = (
                   providerStatuses,
                   Stream.merge(
                     settingsUpdates,
-                    Stream.merge(environmentThemeUpdates, usageLimitSourceUpdates),
+                    Stream.merge(
+                      environmentThemeUpdates,
+                      Stream.merge(usageLimitSourceUpdates, hostPressureUpdates),
+                    ),
                   ),
                 ),
               );
@@ -4560,10 +4704,22 @@ export const layerWsRpc = (
         WsAccountsRpcGroup.toLayer(
           makeAccountsRpcHandlers({
             accounts,
-            caller: { sessionId: currentSessionId, subject: currentSession.subject },
+            pageSealKey:
+              config.desktopPageSealSecret === undefined
+                ? undefined
+                : pageSealKey(config.desktopPageSealSecret),
+            caller: {
+              sessionId: currentSessionId,
+              subject: currentSession.subject,
+              client:
+                [clientAnalyticsProps.surface, clientAnalyticsProps.clientOs]
+                  .filter((part): part is string => typeof part === "string")
+                  .join(" · ") || "another client",
+            },
             observeRpcEffect,
             observeRpcStream,
             check: accountUserRuns.check,
+            tabShows: accountUserRuns.tabShows,
             paperForSource: accountUserRuns.paperForSource,
             papers: accountUserRuns.papers,
             plainKeys: accountPlainKeys,
@@ -4630,6 +4786,7 @@ export const layer = Layer.unwrap(
     const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
+    const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
       "GET",
@@ -4738,10 +4895,15 @@ export const layer = Layer.unwrap(
                   reviewGuides,
                 ),
               ),
-              Layer.provide(Layer.succeed(PeerLinks.PeerLinks, peerLinks)),
-              Layer.provide(Layer.succeed(PeerLinkRequests.PeerLinkRequests, peerLinkRequests)),
-              Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
-              Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.succeed(PeerLinks.PeerLinks, peerLinks),
+                  Layer.succeed(PeerLinkRequests.PeerLinkRequests, peerLinkRequests),
+                  Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay),
+                  Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing),
+                  Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff),
+                ),
+              ),
               Layer.provide(
                 SourceControlDiscovery.layer.pipe(
                   Layer.provide(

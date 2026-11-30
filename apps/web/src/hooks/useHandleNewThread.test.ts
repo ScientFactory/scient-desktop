@@ -3,12 +3,14 @@ import type { EnvironmentId, ProjectId, RuntimeMode } from "@t3tools/contracts";
 
 const testState = vi.hoisted(() => {
   // SCIENT-FORK:START — Scient ends a route visit's claims on the router's before-navigate event.
-  let beforeNavigate: () => void = () => undefined;
+  let beforeNavigate: (event: { readonly pathChanged: boolean }) => void = () => undefined;
   // SCIENT-FORK:END
   type ProjectFile = { readonly defaultThreadEnvMode?: "local" | "worktree" } | null;
   let completeProjectFileRead: (value: ProjectFile) => void = () => undefined;
   let projectFileRead = Promise.resolve<ProjectFile>(null);
   let draftSession = {
+    environmentId: "environment-ssh",
+    projectId: "project-remote",
     envMode: "local",
     worktreePath: null,
     branch: null as string | null,
@@ -36,7 +38,7 @@ const testState = vi.hoisted(() => {
       matches: [{ params: {} }],
     },
     // SCIENT-FORK:START
-    subscribe: (_event: string, listener: () => void) => {
+    subscribe: (_event: string, listener: (event: { readonly pathChanged: boolean }) => void) => {
       beforeNavigate = listener;
     },
     // SCIENT-FORK:END
@@ -73,7 +75,7 @@ const testState = vi.hoisted(() => {
   return {
     // SCIENT-FORK:START
     navigateAway: () => {
-      beforeNavigate();
+      beforeNavigate({ pathChanged: true });
       router.state.location.href = "/usage";
     },
     // SCIENT-FORK:END
@@ -86,6 +88,9 @@ const testState = vi.hoisted(() => {
     },
     pickBranch(branch: string) {
       draftSession = { ...draftSession, branch, environmentSelection: "manual" };
+    },
+    switchMachine() {
+      draftSession = { ...draftSession, environmentId: "environment-primary" };
     },
     draftStore,
     get projectFileRead() {
@@ -116,6 +121,8 @@ const testState = vi.hoisted(() => {
       storedDraft = nextStoredDraft;
       openDraftRoute = null;
       draftSession = {
+        environmentId: "environment-ssh",
+        projectId: "project-remote",
         envMode: "local",
         worktreePath: null,
         branch: null,
@@ -289,11 +296,8 @@ vi.mock("../components/ui/toast", () => ({ toastManager: { add: vi.fn() } }));
 // SCIENT-FORK:START
 import { readProject } from "../state/entities";
 // SCIENT-FORK:END
-import {
-  readPendingWorkspaceDefault,
-  resolveDefaultProjectRef,
-  useNewThreadHandler,
-} from "./useHandleNewThread";
+import { readPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
+import { resolveDefaultProjectRef, useNewThreadHandler } from "./useHandleNewThread";
 
 describe.each([
   ["new", null],
@@ -457,6 +461,24 @@ describe.each([
     expect(readPendingWorkspaceDefault(opened!.draftId)).toBeNull();
     testState.completeProjectFileRead({ defaultThreadEnvMode: "worktree" });
     await testState.projectFileRead;
+
+    expect(testState.draftStore.setDraftThreadContext).not.toHaveBeenCalled();
+  });
+
+  it("ignores the original project's workspace default after the draft moves machines", async () => {
+    testState.reset(draft, { envMode: null, startFromOrigin: false });
+    const opened = await useNewThreadHandler()({
+      environmentId: "environment-ssh",
+      projectId: "project-remote",
+    } as never);
+    testState.draftStore.setDraftThreadContext.mockClear();
+    const pendingDefault = readPendingWorkspaceDefault(opened!.draftId);
+    expect(pendingDefault).not.toBeNull();
+
+    testState.switchMachine();
+    expect(readPendingWorkspaceDefault(opened!.draftId)).toBeNull();
+    testState.completeProjectFileRead({ defaultThreadEnvMode: "worktree" });
+    await pendingDefault;
 
     expect(testState.draftStore.setDraftThreadContext).not.toHaveBeenCalled();
   });

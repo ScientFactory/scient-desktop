@@ -94,7 +94,7 @@ it("holds a measured viewport through repeated appended rows and completion", as
   await using _fixture = _createFixture(context);
   _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
 
-  let entries = Array.from({ length: 20 }, (_, i) => entry(i));
+  const entries = Array.from({ length: 20 }, (_, i) => entry(i));
   await render(_fixture, "geometry:stream", entries);
   await vi.waitFor(() => {
     expect(_fixture.listRef.current?.getScrollableNode()?.scrollTop ?? 0).toBeGreaterThan(0);
@@ -112,15 +112,25 @@ it("holds a measured viewport through repeated appended rows and completion", as
   const original = node.scrollTop;
   // The reader really is away from the end, reading at 300.
   expect(Math.abs(original - 300)).toBeLessThanOrEqual(1);
-  for (let i = 20; i < 45; i++) {
-    entries.push(entry(i));
-    await render(_fixture, "geometry:stream", entries, { isWorking: true });
+  const saved = readTimelinePosition("geometry:stream")!;
+  expect(saved.messageId).toBeDefined();
+  expect(saved.scrollOffset).toBeCloseTo(original, 0);
+  const grown = [...entries, ...Array.from({ length: 25 }, (_, i) => entry(20 + i))];
+  for (const rows of [grown.slice(0, 21), grown]) {
+    await render(_fixture, "geometry:stream", rows, { isWorking: true });
     await advanceClock(_fixture, 32);
     expect(Math.abs(node.scrollTop - original)).toBeLessThanOrEqual(1);
+    const state = _fixture.listRef.current!.getState();
+    expect(state.endBuffered).toBeLessThan(rows.length - 1);
   }
-  await render(_fixture, "geometry:stream", entries, { isWorking: false });
+  await render(_fixture, "geometry:stream", grown, { isWorking: false });
   await advanceClock(_fixture);
   expect(Math.abs(node.scrollTop - original)).toBeLessThanOrEqual(1);
+  expect(readTimelinePosition("geometry:stream")).toMatchObject({
+    rowId: saved.rowId,
+    messageId: saved.messageId,
+    offsetWithinRow: saved.offsetWithinRow,
+  });
 });
 
 it("restores the same message after switching threads with a saved at-end position", async (context) => {
@@ -329,14 +339,16 @@ it("does not follow a growing answer even when the reader starts at the bottom",
   });
   const node = _fixture.listRef.current!.getScrollableNode()!;
   const original = node.scrollTop;
-  for (let i = 0; i < 20; i++) {
-    await render(_fixture, "geometry:bottom-growth", [
-      ...entries,
-      ...Array.from({ length: i + 1 }, (_, n) => entry(n + 12)),
-    ]);
-    await advanceClock(_fixture, 32);
-    expect(Math.abs(node.scrollTop - original)).toBeLessThanOrEqual(1);
-  }
+  const grown = [...entries, ...Array.from({ length: 20 }, (_, i) => entry(12 + i))];
+  await render(_fixture, "geometry:bottom-growth", grown.slice(0, 13));
+  await advanceClock(_fixture, 32);
+  expect(Math.abs(node.scrollTop - original)).toBeLessThanOrEqual(1);
+  expect(_fixture.listRef.current!.getState().elementAtIndex(12)).toBeTruthy();
+  await render(_fixture, "geometry:bottom-growth", grown);
+  await advanceClock(_fixture, 32);
+  const state = _fixture.listRef.current!.getState();
+  expect(state.endBuffered).toBeLessThan(grown.length - 1);
+  expect(Math.abs(node.scrollTop - original)).toBeLessThanOrEqual(1);
 });
 
 it("waits for older history before restoring a saved reading message", async (context) => {
@@ -606,31 +618,28 @@ it("reveals a growing answer only until its start reaches the top margin", async
   });
   const node = _fixture.listRef.current!.getScrollableNode()!;
   const initial = node.scrollTop;
-  let answer = {
-    ...entry(20),
-    message: {
-      ...entry(20).message,
-      role: "assistant" as const,
-      streaming: true,
-      text: "Beginning of the answer.",
-    },
-  };
+  const answer = entry(20);
   const extra = { readingFollowPromptId: entries[9]!.message.id };
-  for (let chunk = 0; chunk < 20; chunk++) {
-    answer = {
-      id: answer.id,
-      kind: answer.kind,
-      createdAt: answer.createdAt,
-      message: {
-        ...answer.message,
-        text:
-          answer.message.text +
-          "\n\nA readable paragraph that grows below the beginning. ".repeat(2),
-      },
-    };
-    await render(_fixture, "geometry:bounded", [...entries, answer], extra);
-    await advanceClock(_fixture, 80);
-  }
+  const grow = (paragraphs: number, streaming = true) =>
+    render(
+      _fixture,
+      "geometry:bounded",
+      [
+        ...entries,
+        {
+          ...answer,
+          message: {
+            ...answer.message,
+            role: "assistant",
+            streaming,
+            text:
+              "Beginning of the answer." +
+              "\n\nA readable paragraph that grows below the beginning. ".repeat(paragraphs),
+          },
+        },
+      ],
+      extra,
+    );
   const answerTop = () => {
     const state = _fixture.listRef.current!.getState();
     const index = state.data.findIndex(
@@ -640,25 +649,21 @@ it("reveals a growing answer only until its start reaches the top margin", async
       state.elementAtIndex(index)!.getBoundingClientRect().top - node.getBoundingClientRect().top
     );
   };
-  // The same eased reveal; a slow runner needs more than the default second.
+  await grow(2);
   await vi.waitFor(() => {
-    expect(answerTop()).toBeLessThanOrEqual(25);
+    expect(node.scrollTop).toBeGreaterThan(initial);
+    expect(answerTop()).toBeGreaterThan(25);
   });
+  await grow(40);
+  await vi.waitFor(() => expect(answerTop()).toBeLessThanOrEqual(25));
   expect(answerTop()).toBeGreaterThanOrEqual(23);
-  expect(node.scrollTop).toBeGreaterThan(initial);
   const capped = node.scrollTop;
-  await render(
-    _fixture,
-    "geometry:bounded",
-    [
-      ...entries,
-      {
-        ...answer,
-        message: { ...answer.message, text: answer.message.text.repeat(3), streaming: false },
-      },
-    ],
-    extra,
-  );
+  await grow(120);
+  await advanceClock(_fixture, 192);
+  expect(Math.abs(node.scrollTop - capped)).toBeLessThanOrEqual(1);
+  expect(answerTop()).toBeGreaterThanOrEqual(23);
+  expect(answerTop()).toBeLessThanOrEqual(25);
+  await grow(120, false);
   await advanceClock(_fixture, 192);
   expect(Math.abs(node.scrollTop - capped)).toBeLessThanOrEqual(1);
 });

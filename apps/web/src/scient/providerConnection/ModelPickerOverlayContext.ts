@@ -2,12 +2,17 @@ import type { ProviderInstanceId } from "@t3tools/contracts";
 import { createContext, useId, useRef, useState, type RefObject } from "react";
 import { composerFloatingLayerProps } from "../../components/chat/composerEventScope";
 
-/** The picker retains its setup owner while an owned, portaled dialog has focus. */
-export const ModelPickerOverlayContext = createContext<{
+export interface ModelPickerOverlay {
   instanceId: ProviderInstanceId | null;
   pickerTriggerRef: RefObject<HTMLButtonElement | null>;
   setInstanceId: (instanceId: ProviderInstanceId | null) => void;
-} | null>(null);
+}
+
+/**
+ * The picker, and the composer's setup note, retain their setup owner while an owned,
+ * portaled dialog has focus.
+ */
+export const ModelPickerOverlayContext = createContext<ModelPickerOverlay | null>(null);
 
 /** Shared ownership for the regular model picker and the first-connection picker. */
 export function useModelPickerOverlay(composerOwned: boolean) {

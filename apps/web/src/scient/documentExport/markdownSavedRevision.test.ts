@@ -1,4 +1,5 @@
-import { MarkdownPersistenceCoordinator } from "@scientfactory/scient-markdown";
+import { DocumentPersistenceCoordinator } from "@scientfactory/scient-document";
+import { reconcileMarkdown } from "@scientfactory/scient-markdown";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { savedMarkdownRevision } from "./markdownSavedRevision";
@@ -7,7 +8,8 @@ const revision = `sha256:${"a".repeat(64)}`;
 const newerRevision = `sha256:${"b".repeat(64)}`;
 
 function persistence(initialRevision = revision) {
-  const coordinator = new MarkdownPersistenceCoordinator({
+  const coordinator = new DocumentPersistenceCoordinator({
+    reconcile: reconcileMarkdown,
     source: "Saved",
     revision: initialRevision,
     write: async () => ({ revision: newerRevision }),

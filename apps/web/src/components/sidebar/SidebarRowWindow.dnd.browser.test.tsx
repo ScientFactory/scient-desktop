@@ -32,13 +32,13 @@ function Slot({ item }: { item: SidebarListItem }) {
       <li
         ref={setNodeRef}
         data-marker={item.marker}
-        style={style}
-        className={item.marker === "settled-header" ? "h-8" : "h-0"}
+        style={{ ...style, height: item.marker === "settled-header" ? "2rem" : 0 }}
       >
         {" "}
       </li>
     );
-  const height = item.section === "settled" ? "h-9" : "h-[5.125rem]";
+  // The fixture's collision geometry is independent of production CSS generation.
+  const height = item.section === "settled" ? "2.25rem" : "5.125rem";
   return (
     <SidebarRowWindow
       data-thread-item={item.key}
@@ -47,10 +47,10 @@ function Slot({ item }: { item: SidebarListItem }) {
       style={style}
       className="list-none"
       alwaysRender={isDragging}
-      placeholder={<div className={height}>{item.key}</div>}
+      placeholder={<div style={{ height }}>{item.key}</div>}
     >
       {() => (
-        <div className={height} data-full-row>
+        <div style={{ height }} data-full-row>
           {item.key}
         </div>
       )}

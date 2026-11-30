@@ -26,6 +26,7 @@ import * as RuntimePolicy from "../../orchestration-v2/RuntimePolicy.ts";
 import * as WorkspaceFolders from "../../workspace/WorkspaceFolders.ts";
 import * as Receipts from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as Executor from "../../orchestration-v2/ThreadCommandExecutor.ts";
+import { freshMigratedDatabaseLayer } from "../../testUtils/migratedSqliteTemplate.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import { ProjectCloneTracker } from "../../project/ProjectCloneTracker.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
@@ -177,7 +178,8 @@ export function nativeImportRuntimeTestLayer(
   registryLayer: Layer.Layer<ProviderAdapterRegistryV2>,
   options: Parameters<typeof makeOrchestratorV2ReplayLayerWithRegistry>[2] = {},
 ) {
-  const database = options.databaseLayer ?? SqlitePersistence.layerMemory;
+  const database =
+    options.databaseLayer ?? freshMigratedDatabaseLayer("scient-import-continuation-db-");
   // Local threads must resolve to the disposable project, never the server checkout.
   const runtimePolicyLayer = RuntimePolicy.layerFromProjectStore.pipe(
     // SCIENT-FORK: these threads track no other folders.
@@ -194,7 +196,7 @@ export function nativeImportRuntimeTestLayer(
   const runtime = makeOrchestratorV2ReplayLayerWithRegistry(
     { name: "scient-import-continuation" },
     registryLayer,
-    { databaseLayer: database, configureMcp: false, runtimePolicyLayer, ...options },
+    { configureMcp: false, runtimePolicyLayer, ...options, databaseLayer: database },
   ).pipe(
     Layer.provideMerge(database),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),

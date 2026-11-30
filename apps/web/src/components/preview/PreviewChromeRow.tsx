@@ -1,6 +1,7 @@
 // SCIENT-FORK:START — Scient Accounts: desktop account controls for the owning tab.
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { BrowserAccountControls } from "~/scient/accounts/BrowserAccountControls";
+import { BrowserCodeInsert } from "~/scient/accounts/HandoffCodes";
 // SCIENT-FORK:END
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import {
@@ -26,7 +27,8 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/in
 // SCIENT-FORK:START — Scient Browser: suggestions as you type.
 import { BrowserSuggestionInput, BrowserSuggestions } from "~/scient/browser/BrowserSuggestions";
 // SCIENT-FORK:END
-import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
+import { Tooltip, TooltipTrigger } from "~/components/ui/tooltip";
+import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { cn } from "~/lib/utils";
 
 interface Props {
@@ -39,8 +41,11 @@ interface Props {
         /** The tab's id in the conversation's browser, where the server reaches it. */
         previewTabId: string;
         profileId: string;
+        serverTab?: boolean;
       }
     | undefined;
+  /** The tab's id in the conversation's browser, on every client: a sign-in there may offer codes. */
+  codesTabId?: string | undefined;
   // SCIENT-FORK:END
   // SCIENT-FORK:START — Scient Browser: suggestions as you type.
   threadRef: ScopedThreadRef;
@@ -81,6 +86,7 @@ export function PreviewChromeRow({
   url,
   // SCIENT-FORK:START — Scient Accounts: receive the native tab account context.
   accountsTab,
+  codesTabId,
   // SCIENT-FORK:END
   // SCIENT-FORK:START — Scient Browser: suggestions as you type.
   threadRef,
@@ -139,65 +145,61 @@ export function PreviewChromeRow({
         data-surface-subheader
       >
         <div className="flex items-center gap-0.5" role="group" aria-label={gt("Navigation")}>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  onClick={canGoBack ? onBack : NOOP}
-                  disabled={!canGoBack}
-                  aria-label={gt("Back", { $context: "browser navigation" })}
-                  type="button"
-                />
-              }
-            >
-              <ArrowLeft />
-            </TooltipTrigger>
-            <TooltipPopup>
-              <T context="browser navigation">Back</T>
-            </TooltipPopup>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  onClick={canGoForward ? onForward : NOOP}
-                  disabled={!canGoForward}
-                  aria-label={gt("Forward", { $context: "browser navigation" })}
-                  type="button"
-                />
-              }
-            >
-              <ArrowRight />
-            </TooltipTrigger>
-            <TooltipPopup>
-              <T context="browser navigation">Forward</T>
-            </TooltipPopup>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  onClick={refreshDisabled ? NOOP : loading ? onStopLoading : onRefresh}
-                  disabled={refreshDisabled}
-                  aria-label={
-                    loading ? gt("Stop", { $context: "stop loading the page" }) : gt("Refresh")
-                  }
-                  type="button"
-                />
-              }
-            >
-              <RefreshIcon refreshing={loading} />
-            </TooltipTrigger>
-            <TooltipPopup>
-              {loading ? gt("Stop", { $context: "stop loading the page" }) : gt("Refresh")}
-            </TooltipPopup>
-          </Tooltip>
+          <SharedTooltipTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                onClick={canGoBack ? onBack : NOOP}
+                disabled={!canGoBack}
+                aria-label={gt("Back", { $context: "browser navigation" })}
+                type="button"
+              />
+            }
+            label={
+              <>
+                <T context="browser navigation">Back</T>
+              </>
+            }
+          >
+            <ArrowLeft />
+          </SharedTooltipTrigger>
+          <SharedTooltipTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                onClick={canGoForward ? onForward : NOOP}
+                disabled={!canGoForward}
+                aria-label={gt("Forward", { $context: "browser navigation" })}
+                type="button"
+              />
+            }
+            label={
+              <>
+                <T context="browser navigation">Forward</T>
+              </>
+            }
+          >
+            <ArrowRight />
+          </SharedTooltipTrigger>
+          <SharedTooltipTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                onClick={refreshDisabled ? NOOP : loading ? onStopLoading : onRefresh}
+                disabled={refreshDisabled}
+                aria-label={
+                  loading ? gt("Stop", { $context: "stop loading the page" }) : gt("Refresh")
+                }
+                type="button"
+              />
+            }
+            label={loading ? gt("Stop", { $context: "stop loading the page" }) : gt("Refresh")}
+          >
+            <RefreshIcon refreshing={loading} />
+          </SharedTooltipTrigger>
         </div>
 
         {leadingActions}
@@ -265,29 +267,32 @@ export function PreviewChromeRow({
             </Tooltip>
             {/* SCIENT-FORK:START — Scient Accounts: fill and capture stay anchored to this tab. */}
             {accountsTab ? <BrowserAccountControls {...accountsTab} url={url} /> : null}
+            {codesTabId ? (
+              <BrowserCodeInsert environmentId={threadRef.environmentId} tabId={codesTabId} />
+            ) : null}
             {/* SCIENT-FORK:END */}
             {onOpenInBrowser && !inputFocused ? (
               <InputGroupAddon align="inline-end">
                 {}
                 <span className="pointer-events-none flex opacity-0 transition-opacity focus-within:pointer-events-auto focus-within:opacity-100 group-hover/address:pointer-events-auto group-hover/address:opacity-100">
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <Button
-                          variant="ghost"
-                          size="icon-xs"
-                          onClick={onOpenInBrowser}
-                          aria-label={gt("Open in system browser")}
-                          type="button"
-                        />
-                      }
-                    >
-                      <ExternalLink />
-                    </TooltipTrigger>
-                    <TooltipPopup>
-                      <T>Open in system browser</T>
-                    </TooltipPopup>
-                  </Tooltip>
+                  <SharedTooltipTrigger
+                    render={
+                      <Button
+                        variant="ghost"
+                        size="icon-xs"
+                        onClick={onOpenInBrowser}
+                        aria-label={gt("Open in system browser")}
+                        type="button"
+                      />
+                    }
+                    label={
+                      <>
+                        <T>Open in system browser</T>
+                      </>
+                    }
+                  >
+                    <ExternalLink />
+                  </SharedTooltipTrigger>
                 </span>
               </InputGroupAddon>
             ) : null}
@@ -297,79 +302,69 @@ export function PreviewChromeRow({
         {/* SCIENT-FORK:END */}
 
         {onPickElement ? (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant={pickActive ? "secondary" : "ghost"}
-                  size="icon-xs"
-                  onClick={onPickElement}
-                  disabled={pickDisabled}
-                  aria-label={pickActive ? gt("Cancel annotation") : gt("Annotate preview")}
-                  aria-pressed={pickActive ? "true" : "false"}
-                  type="button"
-                />
-              }
-            >
-              <MousePointerClick className={cn(pickActive && "text-primary")} />
-            </TooltipTrigger>
-            <TooltipPopup>
-              {pickDisabled && pickDisabledReason
+          <SharedTooltipTrigger
+            render={
+              <Button
+                variant={pickActive ? "secondary" : "ghost"}
+                size="icon-xs"
+                onClick={onPickElement}
+                disabled={pickDisabled}
+                aria-label={pickActive ? gt("Cancel annotation") : gt("Annotate preview")}
+                aria-pressed={pickActive ? "true" : "false"}
+                type="button"
+              />
+            }
+            label={
+              pickDisabled && pickDisabledReason
                 ? pickDisabledReason
                 : pickActive
                   ? gt("Cancel annotation (Esc)")
-                  : gt("Annotate elements, regions, and drawings")}
-            </TooltipPopup>
-          </Tooltip>
+                  : gt("Annotate elements, regions, and drawings")
+            }
+          >
+            <MousePointerClick className={cn(pickActive && "text-primary")} />
+          </SharedTooltipTrigger>
         ) : null}
         {onCapture ? (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant={recording ? "secondary" : "ghost"}
-                  size="icon-xs"
-                  onClick={(event) => onCapture(event.shiftKey)}
-                  aria-label={recording ? gt("Stop recording") : gt("Capture screenshot")}
-                  type="button"
-                  className="relative"
-                  disabled={captureDisabled}
-                />
-              }
-            >
-              <Camera className={cn(recording && "text-destructive")} />
-              {recording ? (
-                <span className="absolute right-0.5 top-0.5 size-1.5 motion-safe:animate-status-pulse rounded-full bg-destructive" />
-              ) : null}
-            </TooltipTrigger>
-            <TooltipPopup>
-              {recording ? gt("Stop recording") : gt("Screenshot · Shift-click to record")}
-            </TooltipPopup>
-          </Tooltip>
+          <SharedTooltipTrigger
+            render={
+              <Button
+                variant={recording ? "secondary" : "ghost"}
+                size="icon-xs"
+                onClick={(event) => onCapture(event.shiftKey)}
+                aria-label={recording ? gt("Stop recording") : gt("Capture screenshot")}
+                type="button"
+                className="relative"
+                disabled={captureDisabled}
+              />
+            }
+            label={recording ? gt("Stop recording") : gt("Screenshot · Shift-click to record")}
+          >
+            <Camera className={cn(recording && "text-destructive")} />
+            {recording ? (
+              <span className="absolute right-0.5 top-0.5 size-1.5 motion-safe:animate-status-pulse rounded-full bg-destructive" />
+            ) : null}
+          </SharedTooltipTrigger>
         ) : null}
         {onPictureInPicture ? (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant={pictureInPicture ? "secondary" : "ghost"}
-                  size="icon-xs"
-                  onClick={onPictureInPicture}
-                  aria-label={
-                    pictureInPicture ? gt("Close floating preview") : gt("Float preview over chat")
-                  }
-                  aria-pressed={pictureInPicture ? "true" : "false"}
-                  type="button"
-                  disabled={pictureInPictureDisabled}
-                />
-              }
-            >
-              <PictureInPicture2 className={cn(pictureInPicture && "text-primary")} />
-            </TooltipTrigger>
-            <TooltipPopup>
-              {pictureInPicture ? gt("Close floating preview") : gt("Float preview over chat")}
-            </TooltipPopup>
-          </Tooltip>
+          <SharedTooltipTrigger
+            render={
+              <Button
+                variant={pictureInPicture ? "secondary" : "ghost"}
+                size="icon-xs"
+                onClick={onPictureInPicture}
+                aria-label={
+                  pictureInPicture ? gt("Close floating preview") : gt("Float preview over chat")
+                }
+                aria-pressed={pictureInPicture ? "true" : "false"}
+                type="button"
+                disabled={pictureInPictureDisabled}
+              />
+            }
+            label={pictureInPicture ? gt("Close floating preview") : gt("Float preview over chat")}
+          >
+            <PictureInPicture2 className={cn(pictureInPicture && "text-primary")} />
+          </SharedTooltipTrigger>
         ) : null}
         {trailingActions}
       </form>

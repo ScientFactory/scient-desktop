@@ -71,20 +71,26 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // SCIENT-FORK:START — Scient Accounts: recheck credential and settings authority at execution.
   [WS_METHODS.accountsSave]: AuthSettingsWriteScope,
   [WS_METHODS.accountsRemove]: AuthSettingsWriteScope,
+  [WS_METHODS.accountsRestore]: AuthSettingsWriteScope,
   [WS_METHODS.accountsTest]: AuthSettingsWriteScope,
   [WS_METHODS.accountsCheck]: AuthSettingsWriteScope,
   [WS_METHODS.accountsSignInSeen]: AuthSettingsWriteScope,
   [WS_METHODS.accountsGoogleSessionsSeen]: AuthSettingsWriteScope,
   [WS_METHODS.accountsSessionEnded]: AuthSettingsWriteScope,
   [WS_METHODS.accountsSetCodeSources]: AuthSettingsWriteScope,
+  [WS_METHODS.accountsCheckCodeSources]: AuthSettingsWriteScope,
+  [WS_METHODS.accountsUndoPassword]: AuthSettingsWriteScope,
   [WS_METHODS.accountsLinkKey]: AuthSettingsWriteScope,
   [WS_METHODS.accountsPaperForSource]: AuthSettingsWriteScope,
   [WS_METHODS.accountsPapersRequest]: AuthSettingsWriteScope,
   [WS_METHODS.accountsPapersContinue]: AuthSettingsWriteScope,
   [WS_METHODS.accountsPapersList]: AuthSettingsWriteScope,
   [WS_METHODS.accountsSignInAsPerson]: AuthSettingsWriteScope,
+  [WS_METHODS.accountsPageKeep]: AuthSettingsWriteScope,
+  [WS_METHODS.accountsPending]: AuthSettingsWriteScope,
   [WS_METHODS.accountsUniversitySignIn]: AuthSettingsWriteScope,
   [WS_METHODS.accountsUniversityBrowse]: AuthSettingsWriteScope,
+  [WS_METHODS.accountsUniversitySignOut]: AuthSettingsWriteScope,
   [WS_METHODS.accountsUniversitySearch]: AuthSettingsWriteScope,
   [WS_METHODS.accountsPlainKeys]: AuthSettingsWriteScope,
   [WS_METHODS.accountsKeepPlainKey]: AuthSettingsWriteScope,
@@ -92,9 +98,18 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.accountsRestoreKeptKeys]: AuthSettingsWriteScope,
   [WS_METHODS.accountsSetControls]: AuthSettingsWriteScope,
   [WS_METHODS.accountsSetAgentAccess]: AuthSettingsWriteScope,
+  [WS_METHODS.accountsSetRenewAutomatically]: AuthSettingsWriteScope,
   [WS_METHODS.accountsProfileUpdate]: AuthSettingsWriteScope,
   [WS_METHODS.accountsProfileRemove]: AuthSettingsWriteScope,
+  [WS_METHODS.accountsProfilesStoreDone]: AuthSettingsWriteScope,
+  [WS_METHODS.accountsProfilesClaim]: AuthSettingsWriteScope,
+  [WS_METHODS.accountsProfilesUndo]: AuthSettingsWriteScope,
+  [WS_METHODS.accountsProfilesOperate]: AuthSettingsWriteScope,
+  [WS_METHODS.accountsProfilesReport]: AuthSettingsWriteScope,
   [WS_METHODS.accountsHandoffCancel]: AuthSettingsWriteScope,
+  [WS_METHODS.accountsHandoffInsertCode]: AuthSettingsWriteScope,
+  [WS_METHODS.accountsNeedsYouDismiss]: AuthSettingsWriteScope,
+  [WS_METHODS.accountsHandoffUseSaved]: AuthSettingsWriteScope,
   [WS_METHODS.accountsHandoffShow]: AuthSettingsWriteScope,
   [WS_METHODS.accountsApprovalRespond]: AuthSettingsWriteScope,
   [WS_METHODS.accountsPasswordStore]: AuthSettingsWriteScope,
@@ -102,6 +117,11 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.accountsOnePasswordDisconnect]: AuthSettingsWriteScope,
   [WS_METHODS.accountsImportPasswords]: AuthSettingsWriteScope,
   [WS_METHODS.accountsFillValues]: AuthSettingsWriteScope,
+  [WS_METHODS.accountsReveal]: AuthSettingsWriteScope,
+  [WS_METHODS.accountsUsePassword]: AuthSettingsWriteScope,
+  [WS_METHODS.accountsRemovePasswordVersion]: AuthSettingsWriteScope,
+  [WS_METHODS.accountsRestorePasswordVersion]: AuthSettingsWriteScope,
+  [WS_METHODS.accountsNeverAsk]: AuthSettingsWriteScope,
   [WS_METHODS.accountsMatchSignIn]: AuthSettingsWriteScope,
   [WS_METHODS.accountsProfileChoose]: AuthSettingsWriteScope,
   [WS_METHODS.accountsMainFilled]: AuthSettingsWriteScope,
@@ -223,6 +243,10 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.peerLinksAnswerRequest]: AuthAccessWriteScope,
   [WS_METHODS.peerLinksPairClient]: AuthAccessWriteScope,
   [WS_METHODS.peerLinksPairLink]: AuthAccessWriteScope,
+  // Moving a thread ends its work here and starts it on the linked environment.
+  [WS_METHODS.threadHandoffStart]: AuthOrchestrationOperateScope,
+  [WS_METHODS.threadHandoffCancel]: AuthOrchestrationOperateScope,
+  [WS_METHODS.threadHandoffAdopt]: AuthOrchestrationOperateScope,
   // Send stores and sends a report from a thread's turn: the bar of running that thread.
   [WS_METHODS.agentFeedbackAnswerRequest]: AuthOrchestrationOperateScope,
 } as const;
@@ -269,6 +293,10 @@ export function clientRpcRequiredScopes(
   }
   if (method === WS_METHODS.guestShareCreate) {
     return [AuthAccessWriteScope, AuthOrchestrationReadScope];
+  }
+  // Checking a secret source resolves a caller-named reference and applies it to providers.
+  if (method === WS_METHODS.serverCheckSecretSource) {
+    return [AuthSettingsWriteScope, AuthProvidersManageScope];
   }
   // SCIENT-FORK:START — package operations require file access and the matching Compute grant.
   if (

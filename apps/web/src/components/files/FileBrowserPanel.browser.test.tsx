@@ -7,15 +7,15 @@ import {
   type ProjectListDirectoryInput,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { COMPOSER_MENTION_DRAG_TYPE } from "~/components/chat/composerMentionDrag";
 import { type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { commands, page, userEvent } from "vite-plus/test/browser";
+import { COMPOSER_MENTION_DRAG_TYPE } from "~/components/chat/composerMentionDrag";
+import { RightPanelSheet } from "~/components/RightPanelSheet";
 import { dismissContextMenu, showContextMenuFallback } from "~/contextMenuFallback";
+import { isMacPlatform } from "~/lib/utils";
 import { act, render } from "../../../test/render";
 
-import { RightPanelSheet } from "~/components/RightPanelSheet";
-import { isMacPlatform } from "~/lib/utils";
 import FileBrowserPanel from "./FileBrowserPanel";
 import { dispatchPreviewAction } from "../preview/previewActionBus";
 import { refreshProjectFiles } from "./projectFilesQueryState";
@@ -90,6 +90,9 @@ vi.mock("~/components/ui/tooltip", () => ({
   TooltipTrigger: ({ render }: { render: ReactNode }) => render,
   TooltipPopup: () => null,
 }));
+const downloadFile = vi.fn();
+vi.mock("./useFileDownload", () => ({ useFileDownload: () => downloadFile }));
+vi.mock("~/hooks/useWorkspaceMutationRefresh", () => ({ useWorkspaceMutationRefresh: () => {} }));
 
 /** Refresh and expand-all live in the Files menu ("⋯") at the end of the bar. */
 async function chooseFromFilesMenu(container: HTMLElement, label: string) {
@@ -529,14 +532,16 @@ describe("Files panel search", () => {
       screen.container
         .querySelector("file-tree-container")!
         .shadowRoot!.querySelector<HTMLElement>('[data-item-path="README.md"]')!;
-    findRow().dispatchEvent(
-      new MouseEvent("contextmenu", {
-        bubbles: true,
-        cancelable: true,
-        composed: true,
-        button: 2,
-      }),
-    );
+    const openRowMenu = () =>
+      findRow().dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+          button: 2,
+        }),
+      );
+    openRowMenu();
     // SCIENT-FORK:START — Copy mention sits under Copy; Add to chat opens the menu
     const copy = page.getByRole("menuitem", { name: "Copy", exact: true });
     await expect.element(copy).toBeVisible();
@@ -546,6 +551,12 @@ describe("Files panel search", () => {
     await userEvent.click(action);
     await vi.waitFor(() => expect(clipboard).toHaveBeenCalledWith("[README.md](README.md)"));
 
+    openRowMenu();
+    await userEvent.click(page.getByRole("menuitem", { name: "Download", exact: true }));
+    expect(downloadFile).toHaveBeenCalledWith("/workspace", "README.md");
+
+    // Hover can take focus when the keyboard menu reopens under the pointer.
+    await commands.resetPointer();
     const row = findRow();
     await userEvent.keyboard("{Tab}");
     row.focus();
@@ -556,6 +567,52 @@ describe("Files panel search", () => {
     // SCIENT-FORK:END
     await userEvent.keyboard("{Escape}");
     await vi.waitFor(() => expect((row.getRootNode() as ShadowRoot).activeElement).toBe(row));
+  });
+
+  it("offers Open preview for markdown files and opens them rendered", async () => {
+    // SCIENT-FORK:START — Scient's lazy tree lists each folder through the mocked command, its
+    // menu shows through the mocked local API, and it files Copy mention under Copy.
+    setup();
+    files.directories = { "": [entry("src", "directory"), entry("README.md")], src: [] };
+    files.localApi = { contextMenu: { show: showContextMenuFallback } };
+    const onOpenFilePreview = vi.fn();
+    const container = document.createElement("div");
+    // The tree virtualizes its rows, so it needs a real viewport to render any.
+    container.style.cssText = "display: flex; flex-direction: column; width: 320px; height: 480px;";
+    await using screen = await render(
+      <FileBrowserPanel {...props} cwd="/open-preview" onOpenFilePreview={onOpenFilePreview} />,
+      { container },
+    );
+    const findTreeRow = (path: string) =>
+      screen.container
+        .querySelector("file-tree-container")
+        ?.shadowRoot?.querySelector<HTMLElement>(`[data-item-path="${path}"]`) ?? null;
+    using _menu = {
+      [Symbol.dispose]: () => {
+        dismissContextMenu();
+        files.localApi = undefined;
+      },
+    };
+    // SCIENT-FORK:END
+    await vi.waitFor(() => expect(findTreeRow("README.md")).not.toBeNull());
+    const action = page.getByRole("menuitem", { name: "Open preview", exact: true });
+
+    findTreeRow("src/")!.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true, composed: true, button: 2 }),
+    );
+    // SCIENT-FORK:START — Add to chat is on every row's menu.
+    await expect
+      .element(page.getByRole("menuitem", { name: "Add to chat", exact: true }))
+      .toBeVisible();
+    // SCIENT-FORK:END
+    await expect.element(action).not.toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+
+    findTreeRow("README.md")!.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true, composed: true, button: 2 }),
+    );
+    await userEvent.click(action);
+    expect(onOpenFilePreview).toHaveBeenCalledWith("README.md");
   });
 
   it("dragging a file row carries a composer mention without opening it, and dragend releases it", async () => {

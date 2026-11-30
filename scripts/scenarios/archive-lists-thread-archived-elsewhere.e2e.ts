@@ -7,6 +7,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { ScenarioError } from "./shell.ts";
+import { SCENARIO_STATE_DIR } from "./start-app.ts";
 import { makeState, runPromise, test, WEB } from "./t3.ts";
 
 const SettingsJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
@@ -16,7 +17,7 @@ const encodeSettings = Schema.encodeEffect(SettingsJson);
 // A token from `auth session issue` acts at most in approval-required mode, so the thread must too.
 const approvalRequiredThreads = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
-  const settingsPath = (yield* Path.Path).join(T3_HOME, "userdata/settings.json");
+  const settingsPath = (yield* Path.Path).join(T3_HOME, SCENARIO_STATE_DIR, "settings.json");
   const original = yield* fs.readFileString(settingsPath);
   const settings = yield* decodeSettings(original);
   return {

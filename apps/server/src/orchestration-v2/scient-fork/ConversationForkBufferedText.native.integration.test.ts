@@ -1,3 +1,4 @@
+import { migratedDatabase } from "../../testUtils/migratedSqliteTemplate.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -936,6 +937,7 @@ it.live.each(
           ),
         ),
       );
+      yield* fs.copyFile(yield* migratedDatabase(config), database);
       const persistence = makeSqlitePersistenceLive(database).pipe(
         Layer.provide(NodeServices.layer),
       );

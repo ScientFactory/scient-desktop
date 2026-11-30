@@ -1,7 +1,18 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeModule from "node:module";
 import * as NodeURL from "node:url";
 import { resolveComparisonBase } from "./ci-comparison-base.cjs";
+import {
+  lockfileAffectsImporters,
+  readGitBlob,
+  rootPackageJsonAffects,
+  workspaceClosureDirs,
+} from "./lockfile-impact.mjs";
+import { classifyServerViteConfigDiff } from "./vite-config-impact.mjs";
+
+const require = NodeModule.createRequire(import.meta.url);
+const { readWorkspace } = require("./ci-changes.cjs");
 
 // Unit tests run in the ordinary test lanes and no native suite imports them, so
 // changing one proves nothing the native suites would add. Integration and live
@@ -11,7 +22,35 @@ const ordinaryTest = (path) =>
   (/\.test\.tsx?$/.test(path) && !/\.(integration|live)\.test\.tsx?$/.test(path)) ||
   path === "apps/server/src/scient/compute/ComputeRpcServerTests.ts";
 
-export function computeQualificationSuites(paths) {
+function lockfileAffectsCompute(context) {
+  if (!context?.base || !context?.head) return true;
+  const packages = context.packages ?? readWorkspace();
+  const targetImporters = workspaceClosureDirs(["t3"], packages);
+  if (!targetImporters) return true;
+  const baseContent = readGitBlob(context.base, "pnpm-lock.yaml", context.cwd);
+  const headContent = readGitBlob(context.head, "pnpm-lock.yaml", context.cwd);
+  return lockfileAffectsImporters({ baseContent, headContent, targetImporters });
+}
+
+function rootPackageAffectsCompute(context) {
+  if (!context?.base || !context?.head) return true;
+  const baseContent = readGitBlob(context.base, "package.json", context.cwd);
+  const headContent = readGitBlob(context.head, "package.json", context.cwd);
+  return rootPackageJsonAffects({
+    baseContent,
+    headContent,
+    relevantScripts: (name) => /^(?:test|compute)/.test(name),
+  });
+}
+
+function serverViteImpact(context) {
+  if (!context?.base || !context?.head) return "all";
+  const baseSource = readGitBlob(context.base, "apps/server/vite.config.ts", context.cwd);
+  const headSource = readGitBlob(context.head, "apps/server/vite.config.ts", context.cwd);
+  return classifyServerViteConfigDiff(baseSource, headSource);
+}
+
+export function computeQualificationSuites(paths, context = null) {
   // Only narrow inputs whose consumer is known. Shared runtime code (including
   // ManagedPython*.ts imported by PythonComputeRuntime) still selects both.
   const kernelOnly = new Set([
@@ -36,10 +75,13 @@ export function computeQualificationSuites(paths) {
     ".github/scripts/compute-ci-gate.mjs",
     ".github/scripts/compute-ci-gate.test.mjs",
     ".github/scripts/compute-roles.mjs",
+    ".github/scripts/lockfile-impact.mjs",
+    ".github/scripts/vite-config-impact.mjs",
+    ".pnpmfile.cjs",
     "apps/server/src/atomicWrite.ts",
     "apps/server/scripts/compute-recipes.ts",
-    // It can turn tests off on one platform.
-    "apps/server/vite.config.ts",
+    "apps/server/scripts/publish-compute-recipe.ts",
+    ".github/workflows/scient-compute-recipes.yml",
     // The run table's live test runs in real_languages; these are what it exercises.
     "apps/server/src/scient/analysis/RunTableAdapter.ts",
     "apps/server/src/scient/analysis/RunTableAdapter.live.test.ts",
@@ -62,11 +104,10 @@ export function computeQualificationSuites(paths) {
   // Linux only: the nightly main run covers all four computers and catches what this misses.
   const broadExact = new Set([
     ".github/workflows/ci.yml",
-    "pnpm-lock.yaml",
     "pnpm-workspace.yaml",
-    "package.json",
     "apps/server/package.json",
     "vite.config.ts",
+    "infra/task-cache/src/remoteCache.ts",
     "apps/server/src/config.ts",
     "apps/server/src/serverSettings.ts",
   ]);
@@ -77,6 +118,28 @@ export function computeQualificationSuites(paths) {
   let allPlatforms = false;
   for (const path of paths) {
     if (ordinaryTest(path)) continue;
+    if (path === "apps/server/vite.config.ts") {
+      if (serverViteImpact(context) !== "none") {
+        realKernel = true;
+        managedPython = true;
+        allPlatforms = true;
+      }
+      continue;
+    }
+    if (path === "pnpm-lock.yaml") {
+      if (lockfileAffectsCompute(context)) {
+        realKernel = true;
+        managedPython = true;
+      }
+      continue;
+    }
+    if (path === "package.json") {
+      if (rootPackageAffectsCompute(context)) {
+        realKernel = true;
+        managedPython = true;
+      }
+      continue;
+    }
     if (
       path === productOnly ||
       path === "packages/shared/src/savedDataView.ts" ||
@@ -95,6 +158,8 @@ export function computeQualificationSuites(paths) {
       realKernel = true;
       managedPython = true;
       allPlatforms = true;
+    } else if (path.startsWith(".github/actions/setup-apt-mirrors/")) {
+      realKernel = true;
     } else if (broadExact.has(path) || broadPrefixes.some((prefix) => path.startsWith(prefix))) {
       realKernel = true;
       managedPython = true;
@@ -109,9 +174,20 @@ export function computeQualificationSuites(paths) {
   };
 }
 
-export function needsComputeQualification(paths) {
-  const suites = computeQualificationSuites(paths);
-  return suites.realKernel || suites.managedPython || suites.pythonProduct;
+export function intelToolkitTier(paths) {
+  return paths.some((path) =>
+    /(?:managed-python\/|ManagedPython|PythonToolkit|ComputeRecipe|compute-recipe|compute-ci-gate|scient-compute-python-kernel|\.bench\.ts$)/i.test(
+      path,
+    ),
+  )
+    ? "full"
+    : "pairwise";
+}
+
+export function toolkitTransitions(tier = "full") {
+  if (tier === "full") return [1, 3, 2, 6, 7, 5, 4, 0];
+  if (tier === "pairwise") return [1, 3, 7, 6, 4, 0];
+  throw new Error(`Unknown managed toolkit tier: ${tier}`);
 }
 
 export function testGatePasses({ workspace, detection, changed, native }) {
@@ -138,11 +214,22 @@ function detectChanges() {
         encoding: "utf8",
         maxBuffer: 32 * 1024 * 1024,
       },
-    ).split("\0");
-    return computeQualificationSuites(paths);
+    )
+      .split("\0")
+      .filter(Boolean);
+    return {
+      ...computeQualificationSuites(paths, { base, head }),
+      intelTier: event.pull_request || event.merge_group ? intelToolkitTier(paths) : "full",
+    };
   } catch {
     console.warn("Could not establish the changed paths; running Compute qualification.");
-    return { realKernel: true, managedPython: true, pythonProduct: true, platforms: "all" };
+    return {
+      realKernel: true,
+      managedPython: true,
+      pythonProduct: true,
+      platforms: "all",
+      intelTier: "full",
+    };
   }
 }
 
@@ -152,7 +239,7 @@ if (process.argv[1] && import.meta.url === NodeURL.pathToFileURL(process.argv[1]
     const changed = suites.realKernel || suites.managedPython || suites.pythonProduct;
     NodeFS.appendFileSync(
       process.env.GITHUB_OUTPUT,
-      `changed=${changed}\nreal_kernel=${suites.realKernel}\nmanaged_python=${suites.managedPython}\npython_product=${suites.pythonProduct}\nplatforms=${suites.platforms}\n`,
+      `changed=${changed}\nreal_kernel=${suites.realKernel}\nmanaged_python=${suites.managedPython}\npython_product=${suites.pythonProduct}\nplatforms=${suites.platforms}\nintel_tier=${suites.intelTier}\n`,
     );
     console.log("Compute qualification:", suites);
   } else if (process.argv[2] === "check") {

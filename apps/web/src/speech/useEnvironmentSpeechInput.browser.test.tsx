@@ -766,6 +766,12 @@ it("revokes across windows even before the storage event and survives stale pref
   await using _screen = await render(<Probe />);
   await act(() => mocks.voice.start());
   expect(mocks.voice.state.phase).toBe("recording");
+  const previousLocalStorage = new Map(
+    Object.keys(window.localStorage).map((storageKey) => [
+      storageKey,
+      window.localStorage.getItem(storageKey),
+    ]),
+  );
   const other = document.createElement("iframe");
   document.body.append(other);
   try {
@@ -792,6 +798,15 @@ it("revokes across windows even before the storage event and survives stale pref
     setDestination("env-a");
     expect(canSend()).toBe(false);
   } finally {
+    for (const storageKey of Object.keys(window.localStorage)) {
+      if (!previousLocalStorage.has(storageKey)) {
+        window.localStorage.removeItem(storageKey);
+      }
+    }
+    for (const [storageKey, value] of previousLocalStorage) {
+      if (value === null) window.localStorage.removeItem(storageKey);
+      else window.localStorage.setItem(storageKey, value);
+    }
     other.remove();
   }
 });

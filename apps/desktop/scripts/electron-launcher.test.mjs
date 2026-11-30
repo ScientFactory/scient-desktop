@@ -437,6 +437,7 @@ async function runDevElectronStartup({
       waitForOwnedDevelopmentAppProcess: async () => ({ pid: 300 }),
       waitForOwnedDevelopmentChildProcess: async () => ({ pid: 301 }),
       writeDevelopmentProcessPid: () => undefined,
+      writeMacLaunchEnvironment: () => undefined,
       resolveDevProtocolClient: () => ({ appBundlePath: "/tmp/Scient (Dev).app" }),
       resolveElectronLaunchCommand: (args) => ({ electronPath: "electron", args }),
       waitForResources: async () => undefined,

@@ -25,6 +25,7 @@ import {
   waitForOwnedDevelopmentChildProcess,
   waitForOwnedDevelopmentAppProcess,
   writeDevelopmentProcessPid,
+  writeMacLaunchEnvironment,
 } from "./dev-app-process.mjs";
 import { waitForResources } from "./wait-for-resources.mjs";
 import { takeApprovedHandoff, writeApprovedHandoff } from "./dev-cold-handoff.mjs";
@@ -288,10 +289,7 @@ async function startApp() {
   let backendCommandPrefix;
   if (managedMacLaunch && devProtocolClient) {
     removeDevelopmentLaunchFiles(appPidFilePath, backendPidFilePath, environmentFilePath);
-    NodeFS.writeFileSync(environmentFilePath, `${JSON.stringify(launchEnv)}\n`, {
-      flag: "wx",
-      mode: 0o600,
-    });
+    writeMacLaunchEnvironment(environmentFilePath, launchEnv);
     electronBinaryPath = NodePath.join(
       devProtocolClient.appBundlePath,
       "Contents",

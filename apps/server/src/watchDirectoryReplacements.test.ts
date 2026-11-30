@@ -50,7 +50,7 @@ vi.mock("node:fs", async (importOriginal) => {
   return { ...actual, watch, realpath: Object.assign(actual.realpath.bind(undefined), { native }) };
 });
 
-it.live.each(["linked", "plain"] as const)(
+it.effect.each(["linked", "plain"] as const)(
   "backs off stopped watches for an unchanged %s directory",
   (kind) =>
     Effect.gen(function* () {
@@ -84,8 +84,17 @@ it.live.each(["linked", "plain"] as const)(
         ),
         Effect.forkScoped,
       );
+      // Each second starts once the last one's acquire, which does real I/O, has finished.
+      const nextSecond = (count: number) =>
+        TestClock.adjust("1 second").pipe(Effect.andThen(Queue.takeN(events, count)));
+      const backoff = [
+        ...(yield* Queue.takeN(events, 3)),
+        ...(yield* nextSecond(3)),
+        ...(yield* nextSecond(1)),
+        ...(yield* nextSecond(3)),
+      ];
       assert.deepEqual(
-        yield* Queue.takeN(events, 10),
+        backoff,
         // Each acquire stats too: the first, a retry after 1 tick, then after 2 more.
         [
           "probe",
@@ -102,7 +111,7 @@ it.live.each(["linked", "plain"] as const)(
       );
 
       identity = secondIdentity;
-      assert.deepEqual(yield* Queue.takeN(events, 3), ["probe", "probe", "refresh"]);
+      assert.deepEqual(yield* nextSecond(3), ["probe", "probe", "refresh"]);
     }).pipe(Effect.provide(NodeServices.layer)),
 );
 

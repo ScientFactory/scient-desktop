@@ -1,3 +1,4 @@
+import { DocumentPersistenceCoordinator } from "@scientfactory/scient-document";
 import { nativeShortcut } from "../../../test/nativeShortcut";
 
 import {
@@ -14,7 +15,8 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import {
-  MarkdownPersistenceCoordinator,
+  reconcileMarkdown,
+  type MarkdownReconciliation,
   type MarkdownSaveIntent,
   type MarkdownPersistenceReadResult,
 } from "@scientfactory/scient-markdown";
@@ -37,7 +39,7 @@ import { useActivePendingSurfaceDeparture } from "../fileSurfaces/usePendingSurf
 type TestSurfaceProps = Omit<ScientMarkdownWorkspaceSurfaceProps, "persistence"> & {
   readonly source: string;
   readonly revision: string;
-  readonly coordinator?: MarkdownPersistenceCoordinator;
+  readonly coordinator?: DocumentPersistenceCoordinator<MarkdownReconciliation>;
   readonly persist: (intent: MarkdownSaveIntent) => Promise<{ revision: string }>;
   readonly read?: () => Promise<MarkdownPersistenceReadResult>;
   readonly onPendingChange?: (pending: boolean) => void;
@@ -56,7 +58,8 @@ function ScientMarkdownWorkspaceSurface(props: TestSurfaceProps) {
   const [coordinator] = useState(
     () =>
       props.coordinator ??
-      new MarkdownPersistenceCoordinator({
+      new DocumentPersistenceCoordinator({
+        reconcile: reconcileMarkdown,
         source: props.source,
         revision: props.revision,
         write: props.persist,
@@ -152,7 +155,7 @@ describe("ScientMarkdownWorkspaceSurface", () => {
 
   async function mountPersistenceFixture(_fixture: _Fixture, props: TestSurfaceProps) {
     const mount = vi.spyOn(ScientMarkdownEditorView.prototype, "mount");
-    const changed = vi.spyOn(MarkdownPersistenceCoordinator.prototype, "change");
+    const changed = vi.spyOn(DocumentPersistenceCoordinator.prototype, "change");
     const host = document.createElement("div");
     document.body.append(_ownDOM(_fixture, host));
     const root = _fixture.stack.use(await _fixtureRender(null, { container: host, router: false }));
@@ -162,7 +165,8 @@ describe("ScientMarkdownWorkspaceSurface", () => {
       (item) => item.view?.dom.isConnected,
     )!;
     await act(() => controller.replaceUserSource("My draft"));
-    const coordinator = changed.mock.instances[0] as MarkdownPersistenceCoordinator;
+    const coordinator = changed.mock
+      .instances[0] as DocumentPersistenceCoordinator<MarkdownReconciliation>;
     return { root, controller, coordinator };
   }
 
@@ -604,7 +608,8 @@ describe("ScientMarkdownWorkspaceSurface", () => {
 
     const mount = vi.spyOn(ScientMarkdownEditorView.prototype, "mount");
     const persist = vi.fn(async () => ({ revision: "r1" }));
-    const coordinator = new MarkdownPersistenceCoordinator({
+    const coordinator = new DocumentPersistenceCoordinator({
+      reconcile: reconcileMarkdown,
       source: "Original",
       revision: "r0",
       write: persist,
@@ -666,7 +671,7 @@ describe("ScientMarkdownWorkspaceSurface", () => {
 
     const mount = vi.spyOn(ScientMarkdownEditorView.prototype, "mount");
     const opened = vi.fn();
-    const synchronize = vi.spyOn(MarkdownPersistenceCoordinator.prototype, "change");
+    const synchronize = vi.spyOn(DocumentPersistenceCoordinator.prototype, "change");
     let resolveSave!: (value: { revision: string }) => void;
     const saved = new Promise<{ revision: string }>((resolve) => {
       resolveSave = resolve;
@@ -712,7 +717,8 @@ describe("ScientMarkdownWorkspaceSurface", () => {
     expect(opened).not.toHaveBeenCalled();
     expect(controller.view?.dom.isConnected).toBe(true);
     await act(async () => {
-      const queue = synchronize.mock.instances[0] as MarkdownPersistenceCoordinator;
+      const queue = synchronize.mock
+        .instances[0] as DocumentPersistenceCoordinator<MarkdownReconciliation>;
       const flushed = queue.flushNow();
       resolveSave({ revision: "r1" });
       await flushed;
@@ -777,7 +783,7 @@ describe("ScientMarkdownWorkspaceSurface", () => {
       .mockResolvedValueOnce({ revision: "r2" });
     const onPendingChange = vi.fn();
     const mount = vi.spyOn(ScientMarkdownEditorView.prototype, "mount");
-    const synchronize = vi.spyOn(MarkdownPersistenceCoordinator.prototype, "change");
+    const synchronize = vi.spyOn(DocumentPersistenceCoordinator.prototype, "change");
     const host = document.createElement("div");
     document.body.append(_ownDOM(_fixture, host));
     const root = _fixture.stack.use(await _fixtureRender(null, { container: host, router: false }));
@@ -833,7 +839,8 @@ describe("ScientMarkdownWorkspaceSurface", () => {
       expect(onPendingChange).toHaveBeenLastCalledWith(false);
 
       await act(() => shortcut("b", "KeyB"));
-      const queue = synchronize.mock.instances[0] as MarkdownPersistenceCoordinator;
+      const queue = synchronize.mock
+        .instances[0] as DocumentPersistenceCoordinator<MarkdownReconciliation>;
       await act(() => vi.advanceTimersByTimeAsync(500));
       expect(queue.getSnapshot()).toMatchObject({
         baselineSource: source,
@@ -1661,7 +1668,8 @@ describe("ScientMarkdownWorkspaceSurface", () => {
 
     _fixture.stack.use(_fixtureFakeTimers());
     const persist = async () => ({ revision: "r1" });
-    const coordinator = new MarkdownPersistenceCoordinator({
+    const coordinator = new DocumentPersistenceCoordinator({
+      reconcile: reconcileMarkdown,
       source: "# Results\n",
       revision: "r0",
       write: persist,
@@ -1715,7 +1723,10 @@ describe("ScientMarkdownWorkspaceSurface", () => {
 
     _fixture.stack.use(_fixtureFakeTimers());
     const mount = vi.spyOn(ScientMarkdownEditorView.prototype, "mount");
-    const retained: Array<{ coordinator: MarkdownPersistenceCoordinator; draft: string }> = [];
+    const retained: Array<{
+      coordinator: DocumentPersistenceCoordinator<MarkdownReconciliation>;
+      draft: string;
+    }> = [];
     const host = document.createElement("div");
     document.body.append(_ownDOM(_fixture, host));
     const root = _fixture.stack.use(await _fixtureRender(null, { container: host, router: false }));
@@ -1724,7 +1735,8 @@ describe("ScientMarkdownWorkspaceSurface", () => {
     for (let index = 0; index < 12; index += 1) {
       const source = `# Document ${index}\n`;
       const persist = async () => ({ revision: `saved-${index}` });
-      const coordinator = new MarkdownPersistenceCoordinator({
+      const coordinator = new DocumentPersistenceCoordinator({
+        reconcile: reconcileMarkdown,
         source,
         revision: `r${index}`,
         write: persist,

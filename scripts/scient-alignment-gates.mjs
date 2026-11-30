@@ -34,8 +34,8 @@ const GATES = [
   {
     id: "test",
     argv: ["pnpm", "run", "test"],
-    command:
-      "pnpm exec vp run --filter !t3 test; pnpm exec vp run --filter t3 test --fileParallelism",
+    command: (root) =>
+      `pnpm exec vp run --filter !t3 --filter ${rootPackageFilter(root)} --concurrency-limit 1 test; pnpm exec vp run --filter t3 test --fileParallelism`,
     run: runTests,
     windows: WINDOWS_TESTS,
   },
@@ -92,6 +92,23 @@ export const baselinePath = (
 
 /** A baseline older than this, or from a commit outside the candidate's history, is not used. */
 const BASELINE_MAX_AGE_DAYS = 7;
+
+/**
+ * macOS's standard temp root is `/var/folders/...`, reached through the `/var` symlink to
+ * `/private/var`. Only that system alias is resolved: a caller's own symlink keeps its
+ * spelling, since a longer resolved path can overflow the macOS socket path limit.
+ */
+export const commandEnvFor = (platform, tmp = NodeOS.tmpdir()) => {
+  if (platform !== "darwin") return {};
+  const lexical = tmp.replace(/\/+$/u, "");
+  if (!lexical.startsWith("/var/folders/")) return {};
+  try {
+    const real = NodeFS.realpathSync.native(lexical);
+    return real === `/private${lexical}` ? { TMPDIR: real } : {};
+  } catch {
+    return {};
+  }
+};
 
 const gitRef = (args, cwd) => {
   const result = runTool(["git", ...args], {
@@ -181,7 +198,7 @@ const RUN_OUTCOME_REPORTER = NodeURL.fileURLToPath(
   new URL("./vitest-run-outcome-reporter.mjs", import.meta.url),
 );
 
-const runLogged = (argv, { root, home, log, env }) => {
+const runLogged = (argv, { root, home, log, env = {} }) => {
   const fd = NodeFS.openSync(log, "a");
   try {
     return runTool(argv, { cwd: root, home, env, stdio: ["ignore", fd, fd] });
@@ -226,19 +243,42 @@ export function readAggregateOutcomes(cacheRoot) {
 }
 const CANCELLED = new Set([137, 143]);
 
+function rootPackageFilter(root) {
+  const { name } = JSON.parse(NodeFS.readFileSync(NodePath.join(root, "package.json"), "utf8"));
+  if (typeof name !== "string" || name.length === 0)
+    throw new Error("The workspace root package needs a name to exclude its recursive test task.");
+  return `!${name}`;
+}
+
 /**
  * Packages other than the server run in one aggregate. One failure there cancels
  * running packages and skips dependents, so only those rerun on their own. The
  * server runs alone with parallel files; up to RERUN_LIMIT failed files rerun alone
  * as a diagnostic, and the gate still fails.
  */
-function runTests({ root, home, out, log, workers, baseline, recording }) {
+function runTests({ root, home, out, log, workers, baseline, recording, commandEnv }) {
   const packagesLog = log;
   const started = performance.now();
   const cacheRoot = NodePath.join(out, "aggregate-task-cache");
+  // The root package's `test` script (`vp run -r test`) would expand back into every
+  // package, the server included, so the root is excluded by name as well.
+  // One package task at a time: each suite keeps its own test parallelism, and heavy
+  // suites must not overlap (see docs/internals/scripts.md).
   const aggregate = runLogged(
-    ["pnpm", "exec", "vp", "run", "--filter", `!${SERVER.name}`, "test"],
-    { root, home, log: packagesLog, env: { VITE_CACHE_PATH: cacheRoot } },
+    [
+      "pnpm",
+      "exec",
+      "vp",
+      "run",
+      "--filter",
+      `!${SERVER.name}`,
+      "--filter",
+      rootPackageFilter(root),
+      "--concurrency-limit",
+      "1",
+      "test",
+    ],
+    { root, home, log: packagesLog, env: { ...commandEnv, VITE_CACHE_PATH: cacheRoot } },
   );
   const packagesFailed = [];
   const packagesRerun = [];
@@ -246,6 +286,7 @@ function runTests({ root, home, out, log, workers, baseline, recording }) {
     const outcomes = readAggregateOutcomes(cacheRoot);
     const listed = runTool(["pnpm", "-r", "ls", "--depth", "-1", "--json"], {
       cwd: root,
+      env: commandEnv,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -271,6 +312,7 @@ function runTests({ root, home, out, log, workers, baseline, recording }) {
         root,
         home,
         log: packagesLog,
+        env: commandEnv,
       });
       if (result.status !== 0 || result.error) packagesFailed.push(entry.name);
     }
@@ -306,7 +348,7 @@ function runTests({ root, home, out, log, workers, baseline, recording }) {
         root,
         home,
         log: serverLog,
-        ...(outcomePath ? { env: { SCIENT_VITEST_RUN_OUTCOME: outcomePath } } : {}),
+        env: { ...commandEnv, ...(outcomePath ? { SCIENT_VITEST_RUN_OUTCOME: outcomePath } : {}) },
       },
     );
   const report = NodePath.join(out, "test-server.json");
@@ -596,6 +638,7 @@ export function main(argv, { cwd = process.cwd(), platform = NodeOS.platform() }
   const commonDir = NodePath.resolve(root, capture(["git", "rev-parse", "--git-common-dir"], root));
   const cores = NodeOS.availableParallelism();
   const out = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-alignment-gates-"));
+  const commandEnv = commandEnvFor(platform);
   const record = {
     head: capture(["git", "rev-parse", "HEAD"], root),
     tree: capture(["git", "rev-parse", "HEAD^{tree}"], root),
@@ -658,6 +701,7 @@ export function main(argv, { cwd = process.cwd(), platform = NodeOS.platform() }
       save,
       baseline: baseline?.unusable ? null : baseline,
       workers,
+      commandEnv,
     });
   } finally {
     release();
@@ -701,7 +745,10 @@ export function main(argv, { cwd = process.cwd(), platform = NodeOS.platform() }
   return failed.length ? 1 : 0;
 }
 
-function runGates(selected, { args, platform, root, out, record, save, baseline, workers }) {
+function runGates(
+  selected,
+  { args, platform, root, out, record, save, baseline, workers, commandEnv },
+) {
   for (const gate of selected) {
     if (gate.windows && platform === "win32" && !args.tests) {
       record.gates.push({ id: gate.id, status: "not-run", reason: gate.windows });
@@ -710,7 +757,7 @@ function runGates(selected, { args, platform, root, out, record, save, baseline,
     }
     const log = NodePath.join(out, `${gate.id}.log`);
     const fd = NodeFS.openSync(log, "w");
-    const home = makeCheckHome();
+    const home = makeCheckHome(commandEnv.TMPDIR);
     const start = performance.now();
     let result;
     let homeFiles;
@@ -724,8 +771,9 @@ function runGates(selected, { args, platform, root, out, record, save, baseline,
             workers,
             baseline,
             recording: args.recordBaseline,
+            commandEnv,
           })
-        : runTool(gate.argv, { cwd: root, home, stdio: ["ignore", fd, fd] });
+        : runTool(gate.argv, { cwd: root, home, env: commandEnv, stdio: ["ignore", fd, fd] });
       homeFiles = countFiles(home);
     } finally {
       NodeFS.closeSync(fd);
@@ -736,7 +784,10 @@ function runGates(selected, { args, platform, root, out, record, save, baseline,
       status: result.status === 0 && !result.error ? "passed" : "failed",
       exit: result.status,
       seconds: Math.round((performance.now() - start) / 1000),
-      command: gate.command ?? gate.argv.join(" "),
+      command:
+        typeof gate.command === "function"
+          ? gate.command(root)
+          : (gate.command ?? gate.argv.join(" ")),
       log,
       ...(result.details ? { tests: result.details } : {}),
     };

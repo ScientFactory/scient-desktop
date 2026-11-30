@@ -35,9 +35,13 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   package always runs; `Test 3` runs client-runtime, scripts, provider-runtime and shared;
   `Test 2` and `Test 4` run halves of mobile (`--shard 1/2`, `2/2`), and whichever half has the
   React Compiler sweep, mobile's longest file, starts it first; `Test 5` runs the oxlint
-  plugin; and `Test 6` runs desktop with its Electron runtime, browser secret helper libraries and
+  plugin and SSH; and `Test 6` runs desktop with its Electron runtime, browser secret helper libraries and
   export smokes. The 20-minute job ceiling is wider than upstream's 10 because Scient's suite is
   roughly three times larger on a runner with half the vCPUs.
+- Locally, preview package selection and CI gates with `vp run test:affected --dry-run`.
+  Package sweeps default to cached batches of four files with isolated workers. `--group-size 1`
+  selects individual cache entries. Web and server require `--include-heavy` or `--all` even
+  with caching. See [local test commands](./scripts.md#build-check-test) for opt-outs and package coverage.
 - **Test Web**: twelve shards of `vp run --filter @t3tools/web test --shard N/12`, each on its own
   runner, covering both unit tests and `*.browser.test.{ts,tsx}` in headless Chromium. This keeps
   the large web suite from competing with other workspace packages. The last shard first builds
@@ -67,18 +71,23 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
 - **Dependency caches**: `.github/actions/setup-ci-deps` restores the pnpm store and lockfile
   verification record. Merge-queue runs never save them: a `gh-readonly-queue/...` ref's caches
   serve only reruns of that entry, and their ~1 GB stores would evict main's within the 10 GB limit.
-  A reused main push saves main's store in `Main dependency store`, which first looks up the
+  Lint writes the full Linux store on fresh CI runs. Build, Release Smoke, package, web and server
+  test jobs restore it. A reused main push saves main's store in `Main dependency store`, which first looks up the
   exact store and verification record without downloading them and refreshes only when one is
-  missing. `Test` and `Test 6` install build-essential only when the image's `cc` cannot build
+  missing. The same job looks up the Windows resource monitor by Cargo inputs (including
+  `build.rs`) and cross-compiles it on a miss for Windows qualification and release.
+  `Test` and `Test 6` install build-essential only when the image's `cc` cannot build
   and run a pthread program (`.github/scripts/pthread-cc.sh`), then require that it can.
 - **Rust**: `cargo fmt --check` and `cargo test --locked` for the native resource monitor, split
   out of Check and Test so neither lane pays a ~7-9s Rust toolchain install for checks that take
   under 3s.
 - **Mobile Native Static Analysis**: `vp run lint:mobile` on macOS, wrapping
-  `scripts/mobile-native-static-check.ts`. A cheap Linux **Mobile Native Changes** job gates it:
+  `scripts/mobile-native-static-check.ts`. The Linux **Changes** job gates it:
   the macOS runner only boots when the diff touches `apps/mobile` Swift/Kotlin sources, the
-  SwiftLint/detekt/ktlint configuration, the `Brewfile`, the check script, the root `package.json`
-  that defines `lint:mobile`, or `ci.yml`. Otherwise the job is skipped, which GitHub reports as
+  SwiftLint/detekt/ktlint configuration, the `Brewfile`, the check script, `scripts/package.json`,
+  `pnpm-workspace.yaml`, a `@t3tools/scripts`/root dependency change in `pnpm-lock.yaml`, a
+  `lint:mobile` or non-script change in root `package.json` (unrelated root script additions do not
+  trigger it when diff bounds are readable), or `ci.yml`. Otherwise the job is skipped, which GitHub reports as
   success for the required check. Like the other change gates, it diffs the run's comparison base
   against the tested commit with Git on every event, not a PR's live file list. Renames are matched on both their
   old and new path. The gate fails open in every other case: if the base is missing, the
@@ -93,13 +102,33 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   `.github/scripts/overleaf-platform-tests.cjs` must run without skips. Files run three at a time,
   each in its own process, rather than the server configuration's one at a time. Neither job
   restores a dependency store: on these hosted runners restoring the whole-workspace store took
-  longer than installing the server and desktop closures without one. Overleaf macOS runs on every
-  nightly run and every main push that cannot reuse, but on a pull request only when its diff can
-  reach what only macOS can show (`.github/scripts/overleaf-macos-ci-gate.mjs`: the Overleaf,
-  workspace and file-publication sources, the native publication helper, the Electron sign-in
-  smoke and setup, and the toolchain). The same files run on Linux and Windows in required lanes,
-  so a change that breaks them everywhere still fails there. Its steps cannot fail Changes: unless
-  a passing gate says `false`, the job runs.
+  longer than installing the server and desktop closures without one. Both jobs always run on every
+  nightly run and every main push that cannot reuse, and on pull requests (plus merge-queue runs for
+  required Overleaf Windows) only when the diff can reach what they test:
+  `.github/scripts/overleaf-windows-ci-gate.mjs` (Overleaf, workspace, file-publication, Accounts,
+  browser, Sources, Electron smokes, native helpers, contracts/shared, and scoped lockfile /
+  `package.json` / `apps/server/vite.config.ts`) and `.github/scripts/overleaf-macos-ci-gate.mjs`
+  (macOS Overleaf, workspace, file-publication, native helper, Electron smokes including
+  `password-reveal-smoke.mjs`, `apps/desktop/src/window/`, and scoped lockfile / `package.json` /
+  `apps/server/vite.config.ts`). For Overleaf macOS, its steps cannot fail Changes: unless a passing
+  gate says `false`, the job runs. For Overleaf Windows, `Check` enforces that a skipped job has an
+  explicit `windows_overleaf=false` from a successful Changes job or an exact queue reuse pass.
+- **Packaging qualification (`windows_packaging`, `remote_server_packaging`, `linux_packaging`)**:
+  gated independently by `.github/scripts/windows-packaging-ci-gate.mjs` (`windows_changed`,
+  `remote_server_changed`, `linux_changed`). The remote tarball contains the server, the
+  built web client, and the staged Compute and native helpers. Its gate follows workspace
+  dependencies in both Git revisions, including build and optional dependencies. It also covers
+  the packaging scripts, brand assets and license inputs used by the build. An unrelated mobile
+  or desktop source change can skip the remote install jobs. A diff or dependency graph the gate
+  cannot read runs qualification. Lockfile changes are checked against each lane's install
+  closure, and root manifest changes against the scripts that lane runs.
+  The ordinary PR tier builds its slim Windows NSIS installer with 7-Zip compression level 1.
+  Full qualification and Windows release builds use the builder's default compression.
+- **Document Lab qualification** ([`.github/workflows/scient-document-lab-qualification.yml`](../../.github/workflows/scient-document-lab-qualification.yml)):
+  runs a fast Linux `detect` job (`.github/scripts/document-lab-ci-gate.mjs`) before provisioning
+  real LibreOffice on Linux, Windows, and Apple/Intel macOS, skipping PR runs when `pnpm-lock.yaml`
+  changed only outside the `t3` + `@t3tools/scripts` closure. Weekly `schedule` and manual
+  `workflow_dispatch` runs always execute every platform.
 
 Every change gate diffs the tested commit against one comparison base
 (`.github/scripts/ci-comparison-base.cjs`): the group's base for a queue run, `main` before the
@@ -218,9 +247,15 @@ The required `Check` gate includes applicable native Compute suites, selected by
   qualification, without the system-Python matrix.
 - Shared runtime, process ownership, persistence and Compute contracts run both. `ManagedPython*.ts`
   is shared too: the existing-Python runtime imports it even when not provisioning an environment.
-- Broad inputs (package manifests, the lockfile, workspace and root Vite configuration, server
+- Broad inputs (package manifests, workspace and root Vite configuration, server
   configuration and settings, `ci.yml`, workspace code and test infrastructure) run both suites on
-  Linux only; the nightly run covers all four computers.
+  Linux only; the nightly run covers all four computers. `apps/server/vite.config.ts` diffs are
+  classified by `.github/scripts/vite-config-impact.mjs`: only comment-only edits and pure
+  static-literal changes inside `pack` or `run` skip Compute; any `test` or `setupFiles` edit, any
+  executable expression, or any unparseable edit fails closed to all platforms. `pnpm-lock.yaml`
+  and root `package.json` diffs are scoped to the `t3` (plus root `.`) dependency closure and
+  `test*`/`compute*` scripts (including `pre`/`post` hooks) via
+  `.github/scripts/lockfile-impact.mjs`.
 - Unit tests, which run in the ordinary lanes, and the server's RPC fixture
   `ComputeRpcServerTests.ts` run neither, as do unrelated UI and docs changes. Mixed changes take
   the union; uncertain diffs run everything.
@@ -229,10 +264,17 @@ Both suites stay enabled on every platform by default for reusable callers and m
 which can also select either suite. The nightly run, and any main push that cannot reuse queue
 qualification, runs both on all four computers.
 
-Mac runner slots are the scarcest (the organization runs five macOS jobs at a time), so a full
-run uses three of them. `Compute on Mac / macos-15` runs real R and Julia, managed Python and
-real Python one after another; `Compute on Mac / macos-15-intel` runs managed and real Python,
-and the Intel Mac's R and Julia keep their own job. Each role runs the same steps as its own job
+On Intel Mac PR and merge-group runs, routine Compute changes exercise six single-toolkit
+transitions. Every pair of toolkits visits all four on/off combinations, and the all-on
+kernel must still work after the environment returns to base. Managed lock, recipe,
+provisioner and benchmark changes keep the eight-transition sequence. The other computers,
+fresh main, nightly, manual and recipe promotion runs use all eight.
+
+Mac runner slots are the scarcest (15 macOS jobs at a time, shared by every repository in the
+organization), so a full run uses three of them. `Compute on Mac / macos-15` runs real R and
+Julia, managed Python and real Python one after another; `Compute on Mac / macos-15-intel` runs
+managed and real Python (3.10 and 3.12), and the Intel Mac's R and Julia keep their own job. Each
+role runs the same steps as its own job
 (`scripts/compute-ci-workflows.test.ts` compares them) and runs even after an earlier role
 failed. R and Julia run the same way on every computer: one job each on Linux, Windows and the
 Intel Mac, whose three proofs (plain Python, real files, R and Julia kernels) are roles too. [`compute-roles.mjs`](../../.github/scripts/compute-roles.mjs) starts each one clean: its

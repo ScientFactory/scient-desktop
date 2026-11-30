@@ -1,21 +1,20 @@
 import { T, useMessages } from "gt-react";
-import {
-  getClientSettings,
-  updateClientSettings,
-  useClientSettings,
-} from "../../hooks/useSettings";
+import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { MenuCheckboxItem, MenuGroup, MenuGroupLabel, MenuItem, MenuSeparator } from "../ui/menu";
 import {
+  isDefaultThreadDetailsOrder,
   isDefaultThreadDetailsVisibility,
+  resolveThreadDetailsOrder,
   resolveThreadDetailsVisibility,
   RESET_THREAD_DETAILS_ITEMS,
-  setThreadDetailsItem,
+  saveThreadDetailsItem,
   THREAD_DETAILS_ITEMS,
 } from "./threadDetailsItems";
 
 /** Menu body that shows and hides thread details items. The card's context menu and Settings share it. */
 export function ThreadDetailsItemsMenuItems() {
   const visibility = useClientSettings(resolveThreadDetailsVisibility);
+  const order = useClientSettings(resolveThreadDetailsOrder);
   const m = useMessages();
   return (
     <>
@@ -27,11 +26,11 @@ export function ThreadDetailsItemsMenuItems() {
           <MenuCheckboxItem
             key={item.id}
             checked={visibility[item.id]}
-            onCheckedChange={(checked) =>
-              updateClientSettings({
-                threadDetailsItems: setThreadDetailsItem(getClientSettings(), item, checked),
-              })
-            }
+            onCheckedChange={(checked) => {
+              saveThreadDetailsItem(item, checked).catch((error) => {
+                console.error("Failed to save thread details item", error);
+              });
+            }}
           >
             {m(item.label)}
           </MenuCheckboxItem>
@@ -39,7 +38,9 @@ export function ThreadDetailsItemsMenuItems() {
       </MenuGroup>
       <MenuSeparator />
       <MenuItem
-        disabled={isDefaultThreadDetailsVisibility(visibility)}
+        disabled={
+          isDefaultThreadDetailsVisibility(visibility) && isDefaultThreadDetailsOrder(order)
+        }
         onClick={() => updateClientSettings(RESET_THREAD_DETAILS_ITEMS)}
       >
         <T>Reset to default</T>

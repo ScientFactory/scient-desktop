@@ -731,6 +731,71 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`589c443725be1e578a4aa10239708066e9fdbf82` is recorded in
+[the 2026-11-30 589c443725b receipt](docs/internals/t3-upstream-sync-20261130-589c443725b.md), Scient PR #1201.
+Literal merge `dd8567b355ce6975d335285b43bd5cc55aa4da3a` has owned base
+`cd4a781fcb07c8dca21fb326c4dbb872529bd5a1` and the frozen official target as parents, retaining
+the 199 official commits after `94d26165e46`. The range adds linked-machine thread handoff,
+project and thread agent tools, and configurable thread cards. Scient keeps the existing
+CLI update authority. Draft release downloads require their own decision.
+
+The previous committed alignment through
+`94d26165e46df191b75871de3eebca02709440b5` is recorded in
+[the 2026-11-29 94d26165e46 receipt](docs/internals/t3-upstream-sync-20261129-94d26165e46.md), Scient PR #1190.
+Literal merge `95ef4d9670f8e5cd3526cc33a1f7c576c1482894` has owned base
+`4e6a0cf3a7659c0eb93839f34c43491e39b7ab40` and the frozen official target as parents, retaining
+the 115 official commits after `ddeb226831`. The range improves preview refresh and selection,
+worktree safety and provider recovery. T3's Chrome identity for the desktop browser replaces
+Scient's per-site rule. Release remains separate.
+
+The previous committed alignment through
+`ddeb226831a3cbca8d6d07f362e9c55f82b41eab` is recorded in
+[the 2026-11-28 ddeb226831 receipt](docs/internals/t3-upstream-sync-20261128-ddeb226831.md), Scient PR #1180.
+Literal merge `5f69412114443ec2f701ccab819c2a41ad3b46ab` has owned base
+`c8efa33bd9daa2cc4d84cbd20bedea899f4446ea` and the frozen official target as parents, retaining
+the 237 official commits after `241d46c562`. The range adds per-agent usage access, machine-load
+readings, image drawing, folder attachments, Markdown code-block previews, indefinite snooze and
+many document-preview fixes. Release remains separate.
+
+The previous committed alignment through
+`241d46c562fa9a0e1bfc58de181a704dd43ac8f7` is recorded in
+[the 2026-11-28 241d46c562 receipt](docs/internals/t3-upstream-sync-20261128-241d46c562.md), Scient PR #1169.
+Literal merge `fee9d6734e041eb9d3838868a533b348f55d6f73` has owned base
+`f78ade1dee02d9024562aabec9919accfcf0f727` and the frozen official target as parents, retaining
+the 112 official commits after `d838e95660c`. The range adds working-copy image previews,
+more faithful OpenDocument previews, and provider, search and worktree fixes. Existing
+profiles get the updated search triggers. Release remains separate.
+
+The previous committed alignment through
+`d838e95660cb0d9f6784796385d636f4719cfabd` is recorded in
+[the 2026-11-27 ca1680bec69 receipt](docs/internals/t3-upstream-sync-20261127-ca1680bec69.md),
+Scient PR #1166. Literal merge `e5f7bd6168d0e6a570bb1978e3a95faf9aee96ae` has owned base
+`39efbc951404481454862963e51cde55591b1da7` and the frozen official target as parents, retaining
+the 248 official commits after `ca1680bec69`. The range adds file downloads,
+protected Office and EPUB previews, Jira, and provider recovery fixes. Scient
+keeps its file readers, workspace authorization, and provider ownership rules.
+Release remains separate.
+
+The previous committed alignment through
+`ca1680bec6923c9488d8533570e5320b1ef1dba7` is recorded in
+[the 2026-11-27 6d21ad2b25 receipt](docs/internals/t3-upstream-sync-20261127-6d21ad2b25.md),
+Scient PR #1158. Literal merge `baa8265691b3153a4d7310dd898c6ac47999299c` has owned base
+`95a98b8d6e7519aa91543c855cbdf3aaf07a447a` and the frozen official target as parents, retaining
+the 303 official commits after `6d21ad2b25`. The alignment brings Markdown preview and clipboard
+fixes, OpenCode stop and Antigravity health fixes, and mobile font choices. Scient keeps its
+desktop draft compatibility, fresh turn checkpoints, and release controls. Release remains
+separate.
+
+The previous committed alignment through
+`6d21ad2b25075b8246120aba5d478ba946a44fa8` is recorded in
+[the 2026-11-26 31d95f850b receipt](docs/internals/t3-upstream-sync-20261126-31d95f850b.md),
+Scient PR #1131. Literal merge `8a0c77466e9c7e93d4dc9061cd351efe3e2b2e33` has owned base
+`d89b2ef401e4c5523de5bab396310b0ad9ef94e8` and the frozen official target as parents, retaining
+the 251 official commits after `31d95f850b`. T3's deleted-thread purge keeps what Scient forks
+and saved handoffs still read; T3's migrations 117-119 are Scient's 121-123; push-hook approval
+recognises Scient's own MCP servers. Release remains separate.
+
+An earlier committed alignment through
 `31d95f850bd8f1dfb68676500606d44b923e4883` is recorded in
 [the 2026-11-25 4c2e2b3734 receipt](docs/internals/t3-upstream-sync-20261125-4c2e2b3734.md),
 Scient PR #1119. Literal merge `882e727c7fb9b6c362ea7481ba22edd0dc0a5c69` has owned base
@@ -740,7 +805,7 @@ bounded fork read; worktree layout commands need a person's approval while Scien
 guard still holds; Scient keeps naming user-configured models in analytics. Release remains
 separate.
 
-The previous committed alignment through
+An earlier committed alignment through
 `4c2e2b373433b729b4080f8bab42aa0754b63304` is recorded in
 [the 2026-11-24 364ca47868 receipt](docs/internals/t3-upstream-sync-20261124-364ca47868.md),
 Scient PR #1100. Literal merge `31ebaa3db55319006d59e0195d7c4fe1ab7b4f06` has owned base
@@ -2373,8 +2438,9 @@ When aligning, check:
   width, or marked `data-preserve-icon-weight` (on the icon or its parent), keeps its weight.
 - **Shortcuts T3 may also claim.** Scient adds `rightPanel.nextTab` (Ctrl+Tab),
   `rightPanel.previousTab` (Ctrl+Shift+Tab), `rightPanel.duplicateTab` (⌘⇧D),
-  `rightPanel.toggleFiles` (⌘⌥E), and ⌘T (`rightPanel.new`) for a closed panel; the
-  server's keybindings migration gives existing configs the closed-panel rule. ⌘[ and
+  `rightPanel.toggleFiles` (⌘⌥⇧E, beside T3's maximize on ⌘⌥E), and ⌘T (`rightPanel.new`)
+  for a closed panel; the server's keybindings migrations give existing configs the
+  closed-panel rule and move unchanged Files and maximize rules to these keys. ⌘[ and
   ⌘] (T3's `navigation.back`/`forward`) belong to a file tab's own history while the
   keyboard is in it. If T3 binds any of these, decide which command keeps the key.
 - **`otherViewers`.** The server browser now tells each window how many others watch
@@ -2699,6 +2765,17 @@ Antigravity plugin sign-in reuses that notice slot with a Scient `pluginSignIn` 
 `system_notice`, Scient's `scient.pluginSignIn.open` RPC, the ACP flavor hooks `scientToolNotice`
 and `scientPluginSignIn`, and `ProviderAdapterV2SessionRuntime.scientPluginSignIn`; see the Antigravity
 section of `docs/internals/scient-extensions.md`.
+
+## Usage access on by default
+
+T3's #43948 reads an agent's usage history and sign-in only after the user allows it, and asks
+on the Usage page until they answer. Scient treats an unanswered `usageAccess` as allowed; only
+`"denied"` stops the reads. The SCIENT-FORK lines are in `ProviderInstanceRegistry.ts` (the driver
+gate), `UsageService.ts` (`grantOf`, so `accessRequests` stays empty and no client asks),
+`ProviderInstanceCard.tsx` (the switch shows on) and `WelcomePage.tsx` (an unchecked usage box
+saves `"denied"`). T3's question UI stays in place and unused. When T3 changes the grant, keep
+unanswered as allowed. Tests: the usage-access cases in `UsageService.test.ts` and
+`ProviderInstanceRegistry.test.ts`.
 
 ## Security policy
 

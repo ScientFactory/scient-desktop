@@ -51,6 +51,7 @@ const replyData = (operation: string, data: unknown) => reply(operation, { data 
 const mcpRules = [
   { action: "t3-code-*", resource: "*", effect: "deny" },
   { action: "t3-code-thread_opencode2-adapter_*", resource: "*", effect: "allow" },
+  { action: "t3u-*", resource: "*", effect: "deny" },
 ];
 const t3Rules = [{ action: "*", resource: "*", effect: "allow" }, ...mcpRules];
 const sessionInfo = (overrides: Record<string, unknown> = {}) => ({
@@ -292,9 +293,6 @@ it.effect.each(
       replyData("permission.list", []),
       out("session.form.list", { sessionID: SESSION }),
       replyData("session.form.list", []),
-      // The resumed native session has no title; synchronize it before instructions.
-      out("session.update", { sessionID: SESSION, title: thread.title }),
-      reply("session.update", null),
       out("session.instructions.entry.put", {
         sessionID: SESSION,
         key: "t3-code",

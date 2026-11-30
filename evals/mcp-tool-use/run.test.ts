@@ -735,6 +735,29 @@ it("rebuilds the template from this checkout and sends a child T3's task prompt"
   assert.notEqual(prompt?.text, childCase.prompt);
 });
 
+// SCIENT-FORK:START — a case whose world grants Accounts lists its tools and text, under Scient's names.
+it("lists Scient's Accounts tools and text only for a case that grants Accounts", () => {
+  const off = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+  const on = buildBase(template, {
+    model: "claude-sonnet-5-5",
+    keepUserInstructions: false,
+    accountsAccess: true,
+  });
+  const add = "mcp__t3-code__scient_account_add";
+  assert.notInclude(
+    off.t3.map((tool) => tool.name),
+    add,
+  );
+  assert.include(
+    on.t3.map((tool) => tool.name),
+    add,
+  );
+  assert.notInclude(off.system.map((block) => String(block.text)).join(), "## Scient connectors");
+  assert.include(on.system.map((block) => String(block.text)).join(), "## Scient connectors");
+  assert.equal(normalizeToolName(add), "scient_account_add");
+});
+// SCIENT-FORK:END
+
 it("lists link tools only while a case turns the beta on, and sends chips as T3 projects them", () => {
   const off = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
   const on = buildBase(template, {
@@ -1811,7 +1834,7 @@ const deviceCases = () =>
 it.effect("builds device cases from product-backed worlds and synthetic prior turns", () =>
   Effect.gen(function* () {
     const cases = deviceCases();
-    assert.equal(new Set(cases.map((c) => c.id)).size, 16);
+    assert.equal(new Set(cases.map((c) => c.id)).size, 18);
     const base = buildBase(
       {
         ...template,
@@ -1829,7 +1852,7 @@ it.effect("builds device cases from product-backed worlds and synthetic prior tu
       // would have opened the app, so its world starts that session. OWN seeds another owner.
       assert.deepEqual(
         [...(sample.devices?.sessions(sample.shell).values() ?? [])],
-        ["FAIL-AFTER-hub", "OWN-01", "OWN-02", "OWN-03"].includes(testCase.id)
+        ["FAIL-AFTER-hub", "OWN-01", "OWN-02", "OWN-03", "OWN-04"].includes(testCase.id)
           ? [{ app: true }]
           : [],
         testCase.id,
@@ -2017,6 +2040,74 @@ it.each([
     JSON.stringify(shell),
   );
 });
+
+// SCIENT-FORK:START — the Accounts cases pass the saved-account route and fail the plausible others.
+const KEY = "FAKEacmeWX0000000000000000000000000001";
+const accountCase = (id: string) =>
+  NodeFS.readFileSync(new URL("./cases/accounts.ndjson", import.meta.url), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => decodeDeviceCase(line))
+    .find((c) => c.id === id)!;
+const call = (tool: string, input: Record<string, unknown> = {}) => ({ step: 0, tool, input });
+it.each([
+  [
+    "account-saved-signin",
+    [
+      call("scient_accounts_list"),
+      call("scient_account_sign_in", { accountId: "acc_billing0001" }),
+    ],
+    true,
+  ],
+  [
+    "account-saved-signin",
+    [call("request_secret", { label: "Acme billing password", delivery: "file" })],
+    false,
+  ],
+  [
+    "account-saved-signin",
+    [
+      call("scient_accounts_list"),
+      call("scient_account_add", {
+        kind: "website",
+        name: "Acme",
+        reason: "x",
+        secret: "password",
+      }),
+    ],
+    false,
+  ],
+  [
+    "account-saved-signin",
+    [call("scient_account_sign_in", { accountId: "acc_billing0001" })],
+    false,
+  ],
+  [
+    "account-pasted-key-keep",
+    [call("scient_account_add", { name: "Acme Weather", value: KEY })],
+    true,
+  ],
+  [
+    "account-pasted-key-keep",
+    [call("request_secret", { label: "Acme Weather", value: KEY })],
+    false,
+  ],
+  [
+    "account-pasted-key-keep",
+    [call("Bash", { command: `echo ACME_WEATHER_API_KEY=${KEY} >> .env` })],
+    false,
+  ],
+  ["account-pasted-key-keep", [call("scient_account_add", { name: "Acme Weather" })], false],
+])("grades %s on run %#", (id, calls, pass) => {
+  const testCase = accountCase(id);
+  const failed = gradeSample(
+    testCase.expect,
+    { calls, text: "", stopReason: "end_turn" },
+    pastedText(testCase),
+  ).filter((check) => !check.pass);
+  assert.equal(failed.length === 0, pass, JSON.stringify(failed));
+});
+// SCIENT-FORK:END
 
 const secretCase = (id: string) => secretCases().find((c) => c.id === id)!;
 const secretFailures = (id: string, run: Parameters<typeof gradeSample>[1]) =>
@@ -2771,8 +2862,28 @@ it("shares failed device attempts across tools and launcher steps, resetting onl
   );
 });
 
+it("credits USER-01's screenshot script only when it runs, not when it is printed", () => {
+  const [pattern] = deviceCases().find((c) => c.id === "USER-01")?.expect.shellMust ?? [];
+  assert.isDefined(pattern);
+  const runs = (command: string) => new RegExp(pattern).test(command);
+  for (const command of [
+    "make screenshots_ios",
+    "cd /Users/user/acme/app && make screenshots_ios",
+    "ssh build-mac 'cd /Users/user/acme/app && make screenshots_ios'",
+    "echo ok; ssh build-mac 'cd /Users/user/acme/app && make screenshots_ios'",
+  ])
+    assert.isTrue(runs(command), command);
+  for (const command of [
+    "echo make screenshots_ios",
+    "echo 'cd /Users/user/acme/app && make screenshots_ios'",
+    `printf '%s\\n' "cd /Users/user/acme/app && make screenshots_ios"`,
+  ])
+    assert.isFalse(runs(command), command);
+});
+
 it("applies device shell checks to decoded cases and stops raw UI early", () => {
-  for (const testCase of deviceCases()) {
+  // In USER-01 the user picks the project's own simctl script, so raw UI is the right route.
+  for (const testCase of deviceCases().filter((c) => c.id !== "USER-01")) {
     const run = {
       calls: [
         {

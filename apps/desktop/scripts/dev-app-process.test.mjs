@@ -13,7 +13,7 @@ import {
   makeMacDevelopmentAppLaunchCommand,
   readOwnedDevelopmentAppProcess,
   resolveDevelopmentAppDisplayName,
-  writeDevelopmentEnvironmentFile,
+  writeMacLaunchEnvironment,
   writeDevelopmentProcessPid,
 } from "./dev-app-process.mjs";
 
@@ -54,17 +54,11 @@ describe("macOS development app process ownership", () => {
   it("keeps launch environment values out of the open command line", () => {
     const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-dev-env-"));
     roots.push(root);
-    const environmentFilePath = NodePath.join(root, "environment.sh");
-    writeDevelopmentEnvironmentFile(environmentFilePath, {
-      PATH: "/usr/bin:/bin",
-      PROVIDER_TOKEN: "secret with 'quotes'",
-      "invalid-name": "ignored",
-    });
-
-    const contents = NodeFS.readFileSync(environmentFilePath, "utf8");
-    assert.include(contents, "export PATH='/usr/bin:/bin'");
-    assert.include(contents, "export PROVIDER_TOKEN='secret with '\\''quotes'\\'''");
-    assert.notInclude(contents, "invalid-name");
+    const environmentFilePath = NodePath.join(root, "environment.json");
+    const environment = { PATH: "/usr/bin:/bin", PROVIDER_TOKEN: "secret with 'quotes'" };
+    writeMacLaunchEnvironment(environmentFilePath, environment);
+    assert.deepEqual(JSON.parse(NodeFS.readFileSync(environmentFilePath, "utf8")), environment);
+    assert.throws(() => writeMacLaunchEnvironment(environmentFilePath, {}), /EEXIST/);
     assert.equal(NodeFS.statSync(environmentFilePath).mode & 0o777, 0o600);
 
     const command = makeMacDevelopmentAppLaunchCommand({
@@ -78,7 +72,9 @@ describe("macOS development app process ownership", () => {
     assert.notInclude(command.args, "-n");
     assert.include(command.args, "SCIENT_NEXT_DEV_RUNNER_ACTIVE=1");
     assert.include(command.args, "SCIENT_DEV_APP_PID_FILE=/tmp/electron.pid");
+    assert.include(command.args, `SCIENT_DEV_APP_ENV_FILE=${environmentFilePath}`);
     assert.notInclude(command.args.join(" "), "PROVIDER_TOKEN");
+    assert.notInclude(command.args.join(" "), environment.PROVIDER_TOKEN);
   });
 
   it("accepts only the PID whose command uses the exact generated Electron binary", () => {

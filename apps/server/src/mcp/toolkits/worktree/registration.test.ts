@@ -1,6 +1,11 @@
+import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
+import * as HandoffTestkit from "../../../peer/handoff/ThreadHandoff.testkit.ts";
 import { TranscriptionJobs } from "../../../transcription/TranscriptionJobs.ts";
 // SCIENT-FORK:START — Scient Accounts: keep MCP fixtures away from native credential stores.
 import * as AccountsTestkit from "../../../scient/accounts/Accounts.testkit.ts";
+// SCIENT-FORK:END
+// SCIENT-FORK:START — the MCP layer registers WhatsApp tools.
+import { WhatsAppService } from "../../../scient/whatsapp/WhatsAppService.ts";
 // SCIENT-FORK:END
 import * as PreviewBrowser from "../../../preview/PreviewBrowser.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
@@ -25,6 +30,7 @@ import { HttpBody, HttpClient, HttpRouter } from "effect/http";
 import * as WorkspaceBindingResolver from "../../../scient/projectScope/WorkspaceBindingResolver.ts";
 import { WorkspaceBindingResolutionError } from "../../../scient/projectScope/WorkspaceBinding.ts";
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
+import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as GitManager from "../../../git/GitManager.ts";
 import * as GitWorkflowService from "../../../git/GitWorkflowService.ts";
 import * as ProviderAdapterRegistry from "../../../orchestration-v2/ProviderAdapterRegistry.ts";
@@ -87,6 +93,8 @@ const StubServicesLive = Layer.mergeAll(
   // T3's pull request tools read the checkout through GitManager.
   Layer.mock(GitManager.GitManager)({}),
   Layer.mock(EnvironmentThemeService)({}),
+  // The environment read tool reports machine load; tool listing never reads it.
+  Layer.mock(HostResources.HostResources)({}),
   Layer.mock(ProviderSessionManagerV2)({
     resolveMcpInvocationPolicy: () => Effect.die("Tool listing cannot grant mutation authority."),
   }),
@@ -105,6 +113,8 @@ const StubServicesLive = Layer.mergeAll(
   // Every MCP request asks which thread it serves, to list forge tools only where they work.
   Layer.mock(ProjectionStore.ProjectionStoreV2)({ getThreadShell: () => Effect.succeed(null) }),
   Layer.mock(DeviceService.DeviceService)({}),
+  // SCIENT-FORK: the MCP layer registers WhatsApp tools.
+  Layer.mock(WhatsAppService)({}),
   Layer.mock(ThreadManagementService.ThreadManagementService)({}),
   Layer.mock(ProviderRegistry.ProviderRegistry)({}),
   Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({}),
@@ -147,6 +157,8 @@ const StubServicesLive = Layer.mergeAll(
   Layer.mock(ProjectFaviconResolver.ProjectFaviconResolver)({}),
   WorkspacePaths.layer.pipe(Layer.provide(NodeServices.layer)),
   McpProviderSessions.layer,
+  Layer.mock(ThreadImportService.ThreadImportService)({}),
+  HandoffTestkit.layerUnused,
 );
 
 const ToolsListPayload = Schema.fromJsonString(
@@ -261,9 +273,14 @@ it.effect.each(
       const unlisted = new Set([
         ...McpHttpServer.hostMcpToolGrants.device.map((tool) => tool.name),
         ...McpHttpServer.hostMcpToolGrants.issues.map((tool) => tool.name),
+        // SCIENT-FORK: WhatsApp tools need the whatsapp grant.
+        ...McpHttpServer.hostMcpToolGrants.whatsapp.map((tool) => tool.name),
         "tool_search",
+        "tool_call",
         "scient_background_wait",
         "scient_workflow",
+        // The receiving half of a handoff is listed only for linked callers.
+        "scient_thread_import",
       ]);
       const hostNames = McpHttpServer.hostMcpTools.map((tool) => tool.name);
       expect(toolNames.filter((name) => name === "scient_handoff_summary_read")).toHaveLength(

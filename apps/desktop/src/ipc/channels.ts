@@ -1,6 +1,10 @@
 // SCIENT-FORK:START — the sandboxed preload can't import the keep-awake module.
 export const KEEP_AWAKE_CHANNEL = "scient:keep-awake";
 // SCIENT-FORK:END
+// SCIENT-FORK:START — Scient keeps running in the background (scient/backgroundRunning).
+export const GET_KEEP_RUNNING_IN_BACKGROUND_CHANNEL = "scient:background-running:get";
+export const SET_KEEP_RUNNING_IN_BACKGROUND_CHANNEL = "scient:background-running:set";
+// SCIENT-FORK:END
 export const PICK_FOLDER_CHANNEL = "desktop:pick-folder";
 export const TO_LOCAL_BACKEND_PATH_CHANNEL = "desktop:to-local-backend-path";
 export const SET_NOTIFICATION_BADGE_CHANNEL = "desktop:set-notification-badge";
@@ -43,6 +47,7 @@ export const CLI_COMMAND_INSTALL_CHANNEL = "desktop:cli-command-install";
 export const CLI_COMMAND_UNINSTALL_CHANNEL = "desktop:cli-command-uninstall";
 export const CLI_COMMAND_ADD_TO_PATH_CHANNEL = "desktop:cli-command-add-to-path";
 export const GET_APP_BRANDING_CHANNEL = "desktop:get-app-branding";
+export const GET_DATABASE_MIGRATION_PROGRESS_CHANNEL = "desktop:get-database-migration-progress";
 export const GET_RELAY_TELEMETRY_ENABLED_CHANNEL = "desktop:get-relay-telemetry-enabled";
 export const GET_SYSTEM_LOCALE_CHANNEL = "desktop:get-system-locale";
 export const GET_PREFERRED_SYSTEM_LANGUAGES_CHANNEL = "desktop:get-preferred-system-languages";
@@ -73,6 +78,7 @@ export const GET_CONNECTION_CATALOG_CHANNEL = "desktop:get-connection-catalog";
 export const SET_CONNECTION_CATALOG_CHANNEL = "desktop:set-connection-catalog";
 export const DISCOVER_SSH_HOSTS_CHANNEL = "desktop:discover-ssh-hosts";
 export const RESOLVE_SSH_HOST_CHANNEL = "desktop:resolve-ssh-host";
+export const RELEASE_SSH_TUNNEL_CLAIM_CHANNEL = "desktop:release-ssh-tunnel-claim";
 export const ENSURE_SSH_ENVIRONMENT_CHANNEL = "desktop:ensure-ssh-environment";
 export const DISCONNECT_SSH_ENVIRONMENT_CHANNEL = "desktop:disconnect-ssh-environment";
 export const FETCH_SSH_ENVIRONMENT_DESCRIPTOR_CHANNEL = "desktop:fetch-ssh-environment-descriptor";
@@ -152,13 +158,15 @@ export const VOICE_HAD_LEGACY_SELECTION_CHANNEL = "desktop:voice-had-legacy-sele
 export const VOICE_HAS_LEGACY_MODELS_CHANNEL = "desktop:voice-has-legacy-models";
 export const VOICE_REMOVE_LEGACY_MODELS_CHANNEL = "desktop:voice-remove-legacy-models";
 
-// SCIENT-FORK:START — a browser tab read for "Save to Library" (scient/sources).
+// SCIENT-FORK:START — a browser tab read for "Save to Library" (scient/sources),
+// and a tab thumbnail for the hover card.
 export const PREVIEW_LIBRARY_PAGE_CHANNEL = "scient:preview:library-page";
+export const PREVIEW_TAB_THUMBNAIL_CHANNEL = "scient:preview:tab-thumbnail";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — the unread-answer app badge (scient/answerAttention).
 export const SET_UNREAD_ANSWER_BADGE_CHANNEL = "scient:answer-attention:set-badge";
 // SCIENT-FORK:END
-// SCIENT-FORK:START — what quitting would stop (scient/quitGuard).
+// SCIENT-FORK:START — what quitting would stop, as the app reports it (scient/quitGuard).
 export const SET_RUNNING_WORK_CHANNEL = "scient:quit-guard:set-running-work";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — conversation files the OS opened with Scient.
@@ -200,6 +208,7 @@ export const RESTART_AUDIO_SERVICE_CHANNEL = "desktop:restart-audio-service";
 // SCIENT-FORK:START — consented update restarts: save barriers and restart receipts.
 export const GET_RESTART_READINESS_TOKEN_CHANNEL = "scient:restart:readiness-token";
 export const REPORT_WORKSPACE_READY_CHANNEL = "scient:restart:workspace-ready";
+export const REPORT_WORKSPACE_SETTLED_CHANNEL = "scient:restart:workspace-settled";
 export const PREPARE_UPDATE_SAVE_CHANNEL = "scient:update:prepare-save";
 export const COMPLETE_UPDATE_SAVE_CHANNEL = "scient:update:complete-save";
 export const RELEASE_UPDATE_SAVE_CHANNEL = "scient:update:release-save";

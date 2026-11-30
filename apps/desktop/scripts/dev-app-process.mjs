@@ -21,23 +21,8 @@ export function resolveDevelopmentAppDisplayName(environment, root) {
   return label ? `Scient (Dev) · ${label}` : "Scient (Dev)";
 }
 
-function shellSingleQuote(value) {
-  return `'${value.replaceAll("'", "'\\''")}'`;
-}
-
-export function writeDevelopmentEnvironmentFile(filePath, environment) {
-  const lines = Object.entries(environment)
-    .filter(
-      ([name, value]) =>
-        /^[A-Za-z_][A-Za-z0-9_]*$/u.test(name) &&
-        typeof value === "string" &&
-        !value.includes("\0"),
-    )
-    .sort(([left], [right]) => left.localeCompare(right))
-    .map(([name, value]) => `export ${name}=${shellSingleQuote(value)}`);
-
-  NodeFS.mkdirSync(NodePath.dirname(filePath), { recursive: true });
-  NodeFS.writeFileSync(filePath, `${lines.join("\n")}\n`, { mode: 0o600 });
+export function writeMacLaunchEnvironment(filePath, environment) {
+  NodeFS.writeFileSync(filePath, `${JSON.stringify(environment)}\n`, { flag: "wx", mode: 0o600 });
 }
 
 export function makeMacDevelopmentAppLaunchCommand({

@@ -1283,6 +1283,32 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
       }),
     ),
   );
+  it.effect(
+    "sends a native OMP image with the media type its bytes have, not the declared one",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const h = yield* imageHarness();
+          yield* h.fs.writeFile(
+            h.path.join(h.config.attachmentsDir, "screenshot.jpg"),
+            new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+          );
+          const sent = yield* h.send(1, "mislabelled", [
+            {
+              type: "image",
+              id: ChatAttachmentId.make("screenshot"),
+              name: "screenshot.jpg",
+              mimeType: "image/jpeg",
+              sizeBytes: 8,
+            },
+          ]);
+          assert.deepEqual(
+            sent.frame.images?.map(({ data, mimeType }) => ({ data, mimeType })),
+            [{ data: "iVBORw0KGgo=", mimeType: "image/png" }],
+          );
+        }),
+      ),
+  );
   it.effect("uses the native OMP peer's advertised physical frame limit", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -4852,6 +4878,12 @@ it.layer(TestLayer)("OMP shared desktop presentation", (it) => {
             message: "Conversation is not being saved",
           },
           {
+            type: "notice",
+            level: "info",
+            source: "compaction",
+            message: "Compaction dead-end recovery: dropped 2 attached images",
+          },
+          {
             type: "extension_ui_request",
             method: "notify",
             message: "Extension status",
@@ -4892,9 +4924,18 @@ it.layer(TestLayer)("OMP shared desktop presentation", (it) => {
               item.status === "failed",
           ),
         );
+        const notices = items.flatMap((item) =>
+          item.type === "system_notice" ? [{ message: item.message, level: item.level }] : [],
+        );
+        // Info is shown plain, never dropped and never orange; the fallback stays a warning.
+        assert.deepInclude(notices, { message: "Extension status", level: "info" });
+        assert.deepInclude(notices, {
+          message: "compaction: Compaction dead-end recovery: dropped 2 attached images",
+          level: "info",
+        });
         assert.isTrue(
-          items.some(
-            (item) => item.type === "system_notice" && item.message === "Extension status",
+          notices.some(
+            (notice) => notice.message.includes("vendor/fallback") && notice.level === "warning",
           ),
         );
         assert.isFalse(items.some((item) => item.type === "dynamic_tool"));

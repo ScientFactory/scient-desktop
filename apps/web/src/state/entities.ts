@@ -355,6 +355,12 @@ export function readProjects(): ReadonlyArray<EnvironmentProject> {
   return appAtomRegistry.get(environmentProjects.projectsAtom);
 }
 
+export function subscribeProjects(
+  listener: (projects: ReadonlyArray<EnvironmentProject>) => void,
+): () => void {
+  return appAtomRegistry.subscribe(environmentProjects.projectsAtom, listener);
+}
+
 export function waitForProject(
   ref: ScopedProjectRef,
   timeoutMs = 10_000,
@@ -406,6 +412,19 @@ export function waitForThreadShell(ref: ScopedThreadRef, timeoutMs = 5_000): Pro
     registry: appAtomRegistry,
     atom: environmentThreadShells.threadShellAtom(ref),
     predicate: (thread) => thread !== null,
+    timeoutMs,
+  });
+}
+
+/** Waits for removal from the live store; delete replies arrive before the shell stream. */
+export function waitForThreadShellRemoval(
+  ref: ScopedThreadRef,
+  timeoutMs = 5_000,
+): Promise<boolean> {
+  return waitForAtomValue({
+    registry: appAtomRegistry,
+    atom: environmentThreadShells.threadShellAtom(ref),
+    predicate: (thread) => thread === null,
     timeoutMs,
   });
 }
@@ -532,6 +551,34 @@ export function useThreadRelationshipShells(
 ): ReadonlyArray<OrchestrationV2ThreadShell> {
   return useAtomValue(relationshipShellsAtomFamily(threadKey(ref)));
 }
+
+// SCIENT-FORK:START — projects only the latest joined room participant expiry as a primitive so
+// the composer never re-renders on timeline structure changes in private or unchanged threads.
+const EMPTY_ROOM_EXPIRY_ATOM = Atom.make<number | null>(null);
+
+const roomLatestExpiryAtomFamily = Atom.family((key: string) => {
+  const ref = parseThreadKey(key);
+  return Atom.make((get) => {
+    const room = get(environmentThreadDetails.quietThreadAtom(ref))?.projection.thread.room ?? null;
+    if (room === null) return null;
+    let latest: number | null = null;
+    for (const participant of room.participants) {
+      if (participant.name === null) continue;
+      const expiresAt = Date.parse(participant.expiresAt);
+      if (Number.isFinite(expiresAt) && (latest === null || expiresAt > latest)) {
+        latest = expiresAt;
+      }
+    }
+    return latest;
+  }).pipe(Atom.withLabel(`web-thread-room-latest-expiry:${key}`));
+});
+
+export function useThreadRoomLatestExpiry(ref: ScopedThreadRef | null): number | null {
+  return useAtomValue(
+    ref === null ? EMPTY_ROOM_EXPIRY_ATOM : roomLatestExpiryAtomFamily(threadKey(ref)),
+  );
+}
+// SCIENT-FORK:END
 
 interface SubagentChild {
   readonly threadId: ThreadId;

@@ -3,11 +3,10 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   expandSavedViewGlobs,
   savedViewReferences,
-  savedViewSources,
   savedViewUnresolvedRelations,
 } from "./savedDataView.ts";
 
-describe("savedViewSources", () => {
+describe("savedViewReferences", () => {
   // A string literal that looks like a file counts too: declaring an extra input is safe.
   it("names the project datasets a view reads, once each, and nothing outside the project", () => {
     const sql = `-- from 'old/ignored.csv'
@@ -16,7 +15,11 @@ JOIN 'data/scores.parquet' b USING (id)
 WHERE a.site <> 'x.csv' OR a.id IN (SELECT id FROM 'data/cohort.csv')
 UNION ALL SELECT * FROM '/abs/elsewhere.csv' UNION ALL SELECT * FROM '../up.csv'
 UNION ALL SELECT * FROM 'https://example.org/remote.parquet'`;
-    expect(savedViewSources(sql)).toEqual(["data/cohort.csv", "data/scores.parquet", "x.csv"]);
+    expect(savedViewReferences(sql)).toEqual({
+      files: ["data/cohort.csv", "data/scores.parquet", "x.csv"],
+      globs: [],
+      dropped: ["/abs/elsewhere.csv", "../up.csv", "https://example.org/remote.parquet"],
+    });
   });
 });
 
@@ -30,7 +33,6 @@ JOIN 'https://example.test/cohort.csv' USING (id)`;
     globs: ["data/batch[1-3].parquet"],
     dropped: ["data/../outside.parquet", "https://example.test/cohort.csv"],
   });
-  expect(savedViewSources(sql)).toEqual(["data/patient's--notes.csv", "data/batch[1-3].parquet"]);
 });
 
 it("traces compressed and Arrow files and quoted relation paths", () => {
