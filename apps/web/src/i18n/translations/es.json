@@ -4613,6 +4613,7 @@
   ],
   "67571d84e5950239": "Restaurando...",
   "8dc01c69f37e07bb": "Restaurar rama",
+  "d2abe66832053ff3": "Abrir seguimiento",
   "2fb64d155904a473": "No se pudo actualizar la automatización",
   "db70e572362dcbe9": "No se pudo ejecutar la automatización",
   "cb96d2ca669800f2": "Automatizaciones",
@@ -4629,6 +4630,7 @@
     }
   ],
   "768f1e16f55ea307": "en pausa",
+  "7c7d59abadc9e328": "Abrir seguimiento",
   "ac242b57dbfa5259": "Gestionar tareas programadas",
   "d93c0db04f4c8e46": "Editar automatización",
   "3fe420ed9b5bdb75": "Ejecutar ahora",
@@ -10760,7 +10762,6 @@
       "i": 1
     }
   ],
-  "7c7d59abadc9e328": "Abrir seguimiento",
   "f2a687289f3b3c81": "Entregas",
   "fdf273ca647a967f": "Eliminar",
   "b07d394fdeed8b92": [
@@ -21195,11 +21196,14 @@
   "b5cda934082adaa6": "Conservar",
   "b575db2997a83894": "No se descartó",
   "c70e19ec69857b2a": "Descartar",
+  "087690170d63e001": "{service} sin buscar ({from}–{to})",
+  "7ce1621eda2e5824": "{service} {from}–{to}",
+  "9f9ad9d72c83ec1d": "{service}: ningún día cubierto ({from}–{to})",
   "1d3bbe8f85fafd2c": "No se pudo consultar {service}. La próxima ejecución buscará de nuevo en estos días.",
   "3dd6004f9260be95": "{service} devolvió más de lo que lee una ejecución; acota el seguimiento.",
   "61d1dfc35b4d7447": "{count, plural, =1 {Búsqueda incompleta: no se leyó 1 título. La próxima ejecución lo leerá de nuevo.} other {Búsqueda incompleta: no se leyeron {count} títulos. La próxima ejecución los leerá de nuevo.}}",
   "d2e6f44bc3238b9e": "{count, plural, =1 {1 coincidencia más} other {{count} coincidencias más}}",
-  "e14477764d344515": "{services} · {from}–{to} · {count} revisados",
+  "b8f78464aecfbcad": "{services} · {count} revisados",
   "5e11de96d14f2955": "No se inició",
   "8901fe95eb2260e5": "Seguimientos",
   "e393a801bd09753c": "Acciones del seguimiento",
@@ -21217,6 +21221,7 @@
   "c417cb075c5d175f": " · La última ejecución no terminó",
   "5501ad1ed1659bd3": "{date} · {count}",
   "6abef774960f35a2": "Conservado",
+  "b4bf0d0516e16219": "No se buscó nada.",
   "9ff75507c876de12": "Nada nuevo esta vez.",
   "e17056ff706d8833": "No hay coincidencias en lo que se buscó.",
   "622a159ad0eabdcb": "En ejecución",

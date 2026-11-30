@@ -23,35 +23,46 @@ export function useLiteratureWatchList(input: {
   readonly environmentId: EnvironmentId;
   readonly root: string;
 }) {
-  const [list, setList] = useState<ScientLiteratureWatchesResult | null>(null);
-  // Why the last read failed; the view shows it only while there is no list to show.
-  const [error, setError] = useState<string | null>(null);
-  const reload = () =>
-    readLiteratureWatches(input.environmentId, { root: input.root }).then(
+  const key = `${input.environmentId}\u0000${input.root}`;
+  // `error` is why the newest read failed; a list read before it stays on screen beside it.
+  const [state, setState] = useState<{
+    readonly key: string;
+    readonly list: ScientLiteratureWatchesResult | null;
+    readonly error: string | null;
+  }>({ key, list: null, error: null });
+  // Mount reads and reloads share one generation: only the newest request may land.
+  const latest = useRef(0);
+  const read = useStableCallback((environmentId: EnvironmentId, root: string) => {
+    const request = ++latest.current;
+    const requestKey = `${environmentId}\u0000${root}`;
+    return readLiteratureWatches(environmentId, { root }).then(
       (next) => {
-        setList(next);
-        setError(null);
-      },
-      (cause: unknown) => setError(message(cause)),
-    );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the Library's watches from the environment server when the panel opens
-  useEffect(() => {
-    let current = true;
-    void readLiteratureWatches(input.environmentId, { root: input.root }).then(
-      (next) => {
-        if (!current) return;
-        setList(next);
-        setError(null);
+        if (request === latest.current) setState({ key: requestKey, list: next, error: null });
       },
       (cause: unknown) => {
-        if (current) setError(message(cause));
+        if (request !== latest.current) return;
+        setState((previous) => ({
+          key: requestKey,
+          list: previous.key === requestKey ? previous.list : null,
+          error: message(cause),
+        }));
       },
     );
+  });
+  const reload = useStableCallback(() => read(input.environmentId, input.root));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the Library's watches from the environment server when the panel opens
+  useEffect(() => {
+    void read(input.environmentId, input.root);
     return () => {
-      current = false;
+      latest.current += 1;
     };
-  }, [input.environmentId, input.root]);
-  return { list, error, reload };
+  }, [input.environmentId, input.root, read]);
+  const current = state.key === key;
+  return {
+    list: current ? state.list : null,
+    error: current ? state.error : null,
+    reload,
+  };
 }
 
 export type LiteratureWatchList = ReturnType<typeof useLiteratureWatchList>;

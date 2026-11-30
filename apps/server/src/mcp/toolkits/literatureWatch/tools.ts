@@ -59,7 +59,7 @@ export const ScientWatchesResult = Schema.Struct({
 
 const ScientWatchesTool = Tool.make("scient_watches", {
   description:
-    "Read literature watches: without watchId, list them; with it, its request, details asked for, queries, the day each service is searched up to, the last run's services, and what the person kept, dismissed or noted lately (learn from these before screening).",
+    "List literature watches. Pass watchId for one watch's definition, coverage and recent triage.",
   parameters: Schema.Struct({ watchId: Schema.optionalKey(Id) }),
   success: ScientWatchesResult,
   failure: ScientSourcesToolError,
@@ -74,7 +74,7 @@ const ScientWatchesTool = Tool.make("scient_watches", {
 
 const ScientWatchSaveTool = Tool.make("scient_watch_save", {
   description:
-    "Create or change a literature watch after the person describes what to follow. Write one query per service in its own syntax (pubmed: field tags such as [tiab]; openalex: boolean title-and-abstract search, no commas; arxiv: cat: and abs: terms) for at least one service; leave out services that do not fit the field. A new watch runs right away over the last 30 days in its own thread, then every everyDays while Scient is open. Pass watchId to edit, with the whole definition; paused stops its runs.",
+    "Create a literature watch with a query for one or more services, following the literature-watch skill. To edit or pause one, read it and send its whole definition with watchId.",
   parameters: Schema.Struct({
     watchId: Schema.optionalKey(Id),
     ...LiteratureWatchDefinition.fields,
@@ -106,7 +106,7 @@ const TitleLine = Schema.Struct({
 
 const ScientWatchRunTool = Tool.make("scient_watch_run", {
   description:
-    "Start or resume a watch's run. Scient searches each service from the day it was searched up to, removes duplicates and papers earlier runs judged, and returns the services' status and the candidate titles from offset, 500 at a time (page with nextOffset, in order, until allTitlesRead; every title handed out counts as screened). Pass abstractsFor with candidate ids to read their abstracts (abstractCut: cut short), arXiv comments and details. Pass the runId on every call after the first.",
+    "Start or resume a watch's run. Screen each page of titles; pass the returned runId on every later call, and nextOffset as offset until allTitlesRead. Pass abstractsFor with ids from the titles to read their abstracts.",
   parameters: Schema.Struct({
     watchId: Id,
     runId: Schema.optionalKey(Id),
@@ -138,7 +138,7 @@ const ScientWatchRunTool = Tool.make("scient_watch_run", {
 
 const ScientWatchPublishTool = Tool.make("scient_watch_publish", {
   description:
-    "Publish the run's briefing: picks in order of importance (the first 8 are the briefing, up to 40 in all), each with why (one line), details (one line per thing the watch asks about, only from text you read; 'not stated in the abstract' when it is absent, 'not in the excerpt' when the abstract was cut) and evidence (what you actually read: title, abstract or full-text). Every handed-out candidate not picked is recorded as passed. Safe to retry.",
+    "After every title is read, publish the run's picks in order of importance, or none. Other titles handed out are recorded as passed. Each pick gets why, one line per detail the watch asks about, and the evidence read. A missing detail is 'not stated in the abstract', or 'not in the excerpt' when abstractCut. Safe to retry.",
   parameters: Schema.Struct({
     watchId: Id,
     runId: Id,

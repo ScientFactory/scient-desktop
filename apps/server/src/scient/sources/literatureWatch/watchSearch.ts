@@ -144,7 +144,14 @@ const pubmedParser = new XMLParser({
   trimValues: true,
   stopNodes: ["*.ArticleTitle", "*.AbstractText"],
   isArray: (name) =>
-    ["PubmedArticle", "Author", "AbstractText", "ArticleId", "PublicationType"].includes(name),
+    [
+      "PubmedArticle",
+      "PubmedBookArticle",
+      "Author",
+      "AbstractText",
+      "ArticleId",
+      "PublicationType",
+    ].includes(name),
 });
 
 type Node = Record<string, unknown>;
@@ -172,9 +179,13 @@ function pubmedDate(article: Node): string | undefined {
   return `${year}-${two(month || 1)}-${two(day || 1)}`;
 }
 
-function parsePubmed(xml: string): ReadonlyArray<LiteratureWatchFound> {
+/** A short answer fails the service, so the next run searches those days again. */
+function parsePubmed(xml: string, asked: number): ReadonlyArray<LiteratureWatchFound> {
   const set = node(node(pubmedParser.parse(xml))["PubmedArticleSet"]);
-  return nodes(set["PubmedArticle"]).flatMap((entry) => {
+  const articles = nodes(set["PubmedArticle"]);
+  const answered = articles.length + nodes(set["PubmedBookArticle"]).length;
+  if (answered < asked) throw new Error(`PubMed sent ${answered} of ${asked} records.`);
+  return articles.flatMap((entry) => {
     const citation = node(entry["MedlineCitation"]);
     const article = node(citation["Article"]);
     const ids = nodes(node(node(entry["PubmedData"])["ArticleIdList"])["ArticleId"]);
@@ -243,20 +254,17 @@ async function searchPubmed(query: string, window: Window, options: WatchSearchO
   const count = Number.parseInt(result.count ?? "0", 10);
   if (count > WATCH_SERVICE_CAP) return { found: [], total: count, capped: true };
   const pmids = result.idlist ?? [];
+  if (pmids.length < count) throw new Error(`PubMed listed ${pmids.length} of ${count} records.`);
   const found: LiteratureWatchFound[] = [];
   for (let start = 0; start < pmids.length; start += PUBMED_FETCH_CHUNK) {
+    const chunk = pmids.slice(start, start + PUBMED_FETCH_CHUNK);
     const xml = await getOk(
       options,
       runWithNcbiRequestLimit,
-      new URL(
-        `${base}efetch.fcgi?${parameters({
-          id: pmids.slice(start, start + PUBMED_FETCH_CHUNK).join(","),
-          retmode: "xml",
-        })}`,
-      ),
+      new URL(`${base}efetch.fcgi?${parameters({ id: chunk.join(","), retmode: "xml" })}`),
       "application/xml",
     );
-    found.push(...parsePubmed(xml));
+    found.push(...parsePubmed(xml, chunk.length));
   }
   return { found, total: count || found.length, capped: false };
 }
@@ -330,10 +338,17 @@ async function searchOpenAlex(query: string, window: Window, options: WatchSearc
     const body = JSON.parse(
       await getOk(options, runWithOpenAlexSearchLimit, url, "application/json"),
     ) as { meta?: { count?: number }; results?: ReadonlyArray<OpenAlexWork> };
-    total = body.meta?.count ?? 0;
+    if (typeof body.meta?.count !== "number" || !Array.isArray(body.results)) {
+      throw new Error("OpenAlex sent an unexpected answer.");
+    }
+    total = body.meta.count;
     if (total > WATCH_SERVICE_CAP) return { found: [], total, capped: true };
-    const results = body.results ?? [];
+    const results = body.results;
     found.push(...results.flatMap(openAlexRecord));
+    const read = (page - 1) * OPENALEX_PAGE + results.length;
+    if (results.length < OPENALEX_PAGE && read < total) {
+      throw new Error(`OpenAlex sent ${read} of ${total} records.`);
+    }
     if (results.length < OPENALEX_PAGE || page * OPENALEX_PAGE >= total) break;
   }
   return { found, total, capped: false };
@@ -355,7 +370,13 @@ async function searchArxiv(query: string, window: Window, options: WatchSearchOp
       new URL(`https://export.arxiv.org/api/query?${parameters}`),
       "application/atom+xml",
     );
-    total = Number.parseInt(/<opensearch:totalResults[^>]*>(\d+)</u.exec(xml)?.[1] ?? "0", 10);
+    // arXiv answers a bad query with HTTP 200 and a single entry describing the error.
+    const error =
+      /<id>\s*https?:\/\/arxiv\.org\/api\/errors[^<]*<\/id>[\s\S]*?<summary>([^<]*)</u.exec(xml);
+    if (error) throw new Error(`arXiv: ${error[1]!.trim() || "the query was refused."}`);
+    const counted = /<opensearch:totalResults[^>]*>(\d+)</u.exec(xml)?.[1];
+    if (counted === undefined) throw new Error("arXiv sent an unexpected answer.");
+    total = Number.parseInt(counted, 10);
     if (total > WATCH_SERVICE_CAP) return { found: [], total, capped: true };
     const entries = parseArxivFeed(xml);
     found.push(
@@ -372,6 +393,9 @@ async function searchArxiv(query: string, window: Window, options: WatchSearchOp
         }),
       ),
     );
+    if (entries.length < ARXIV_PAGE && start + entries.length < total) {
+      throw new Error(`arXiv sent ${start + entries.length} of ${total} records.`);
+    }
     if (entries.length < ARXIV_PAGE || start + ARXIV_PAGE >= total) break;
   }
   return { found, total, capped: false };
@@ -381,6 +405,11 @@ const SEARCHES = { pubmed: searchPubmed, openalex: searchOpenAlex, arxiv: search
 
 /** A run reads at most this many records from one service across its windows. */
 const RUN_SERVICE_CAP = 4_000;
+/**
+ * And at most this many bytes of them, so three services' long abstracts in Chinese or Japanese
+ * still fit the store's 64 MiB run file; the days left over wait for the next run.
+ */
+const RUN_SERVICE_BYTES = 18 * 1024 * 1024;
 const DAY_MS = 86_400_000;
 const dayOffset = (day: string, days: number) =>
   new Date(Date.parse(`${day}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
@@ -397,6 +426,7 @@ export async function searchWatchService(
   options: WatchSearchOptions,
 ): Promise<WatchSearchResult> {
   const found: LiteratureWatchFound[] = [];
+  let bytes = 0;
   let total = 0;
   const pending: Window[] = [window];
   const newestFirst = service === "openalex";
@@ -405,8 +435,12 @@ export async function searchWatchService(
     while (pending.length > 0) {
       const span = pending.shift()!;
       const result = await SEARCHES[service](query, span, options);
-      const { capped } = result;
-      if (capped && span.from < span.to) {
+      const resultBytes = result.found.reduce(
+        (sum, item) => sum + Buffer.byteLength(JSON.stringify(item, null, 2)),
+        0,
+      );
+      const tooMuch = result.capped || resultBytes > RUN_SERVICE_BYTES;
+      if (tooMuch && span.from < span.to) {
         const days = (Date.parse(span.to) - Date.parse(span.from)) / DAY_MS;
         const middle = dayOffset(span.from, Math.floor(days / 2));
         const earlier = { from: span.from, to: middle };
@@ -414,14 +448,17 @@ export async function searchWatchService(
         pending.unshift(...(newestFirst ? [later, earlier] : [earlier, later]));
         continue;
       }
-      if (capped) {
-        // One day alone holds more than a search returns: it is skipped, and the briefing says
-        // so, rather than stopping every later day behind it.
+      if (tooMuch) {
+        // One day alone holds more than a run takes: it is skipped, and the briefing says so,
+        // rather than stopping every later day behind it.
         skipped = true;
         total += result.total;
         continue;
       }
-      if (found.length + result.found.length > RUN_SERVICE_CAP) {
+      if (
+        found.length + result.found.length > RUN_SERVICE_CAP ||
+        bytes + resultBytes > RUN_SERVICE_BYTES
+      ) {
         const coveredTo = newestFirst ? window.to : dayOffset(span.from, -1);
         return {
           run: {
@@ -436,6 +473,7 @@ export async function searchWatchService(
         };
       }
       found.push(...result.found);
+      bytes += resultBytes;
       total += result.total;
     }
     return {

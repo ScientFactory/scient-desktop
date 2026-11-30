@@ -189,4 +189,43 @@ describe("searchWatchService", () => {
     expect(result.run).toMatchObject({ service: "openalex", status: "failed", found: 0 });
     expect(result.found).toEqual([]);
   });
+
+  it("fails a service that answers with fewer records than it counted, so no day is passed over", async () => {
+    const options = (routes: Record<string, string>) => ({
+      request: serve(routes).request,
+      keys: {},
+      pace,
+    });
+    const shortFetch = await searchWatchService(
+      "pubmed",
+      "replay[tiab]",
+      window,
+      options({
+        "esearch.fcgi": JSON.stringify({ esearchresult: { count: "1", idlist: ["1"] } }),
+        "efetch.fcgi": "<PubmedArticleSet></PubmedArticleSet>",
+      }),
+    );
+    expect(shortFetch.run).toMatchObject({
+      status: "failed",
+      error: "PubMed sent 0 of 1 records.",
+    });
+    const arxivError = await searchWatchService(
+      "arxiv",
+      "abs:replay",
+      window,
+      options({
+        "/api/query": `<feed xmlns="http://www.w3.org/2005/Atom" xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/"><opensearch:totalResults>1</opensearch:totalResults><entry><id>http://arxiv.org/api/errors#bad_query</id><title>Error</title><summary>malformed query</summary></entry></feed>`,
+      }),
+    );
+    expect(arxivError.run).toMatchObject({ status: "failed", error: "arXiv: malformed query" });
+    const arxivShort = await searchWatchService(
+      "arxiv",
+      "abs:replay",
+      window,
+      options({
+        "/api/query": `<feed xmlns="http://www.w3.org/2005/Atom" xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/"><opensearch:totalResults>3</opensearch:totalResults></feed>`,
+      }),
+    );
+    expect(arxivShort.run).toMatchObject({ status: "failed", error: "arXiv sent 0 of 3 records." });
+  });
 });

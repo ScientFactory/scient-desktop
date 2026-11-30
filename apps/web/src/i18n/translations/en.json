@@ -4615,6 +4615,7 @@
   ],
   "67571d84e5950239": "Restoring...",
   "8dc01c69f37e07bb": "Restore branch",
+  "d2abe66832053ff3": "Open watch",
   "2fb64d155904a473": "Could not update automation",
   "db70e572362dcbe9": "Could not run automation",
   "cb96d2ca669800f2": "Automations",
@@ -4631,6 +4632,7 @@
     }
   ],
   "768f1e16f55ea307": "paused",
+  "7c7d59abadc9e328": "Open watch",
   "ac242b57dbfa5259": "Manage scheduled tasks",
   "d93c0db04f4c8e46": "Edit automation",
   "3fe420ed9b5bdb75": "Run now",
@@ -10771,7 +10773,6 @@
       "i": 1
     }
   ],
-  "7c7d59abadc9e328": "Open watch",
   "f2a687289f3b3c81": "Deliveries",
   "fdf273ca647a967f": "Delete",
   "b07d394fdeed8b92": [
@@ -21210,11 +21211,14 @@
   "b5cda934082adaa6": "Keep",
   "b575db2997a83894": "Not dismissed",
   "c70e19ec69857b2a": "Dismiss",
+  "087690170d63e001": "{service} not searched ({from}–{to})",
+  "7ce1621eda2e5824": "{service} {from}–{to}",
+  "9f9ad9d72c83ec1d": "{service} no days covered ({from}–{to})",
   "1d3bbe8f85fafd2c": "Couldn't check {service}. The next run searches these days again.",
   "3dd6004f9260be95": "{service} had more than one run reads; narrow the watch.",
   "61d1dfc35b4d7447": "{count, plural, =1 {Search incomplete: 1 title was not read. The next run reads it again.} other {Search incomplete: {count} titles were not read. The next run reads them again.}}",
   "d2e6f44bc3238b9e": "{count, plural, =1 {1 more match} other {{count} more matches}}",
-  "e14477764d344515": "{services} · {from}–{to} · {count} screened",
+  "b8f78464aecfbcad": "{services} · {count} screened",
   "5e11de96d14f2955": "Did not start",
   "8901fe95eb2260e5": "Watches",
   "e393a801bd09753c": "Watch actions",
@@ -21232,6 +21236,7 @@
   "c417cb075c5d175f": " · Last run did not finish",
   "5501ad1ed1659bd3": "{date} · {count}",
   "6abef774960f35a2": "Kept",
+  "b4bf0d0516e16219": "Nothing was searched.",
   "9ff75507c876de12": "Nothing new this time.",
   "e17056ff706d8833": "No matches in what was searched.",
   "622a159ad0eabdcb": "Running",

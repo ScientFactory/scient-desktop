@@ -205,6 +205,27 @@ const OVERLAP_DAYS = 2;
 const KEPT_BRIEFINGS = 52;
 /** About a year of a busy watch; older entries are past every service's rescan. */
 const KEPT_SEEN = 60_000;
+/**
+ * The store refuses a watch file over 64 MiB. Long details in Chinese or Japanese reach that before
+ * the counts above do, so a publish drops the oldest briefings, then the oldest seen entries, to
+ * stay under this, leaving room for the notes the person adds later.
+ */
+const LITERATURE_WATCH_FILE_BYTES = 56 * 1024 * 1024;
+
+const storedBytes = (value: unknown) =>
+  new TextEncoder().encode(JSON.stringify(value, null, 2)).length;
+
+function withinWatchFileLimit(watch: LiteratureWatch): LiteratureWatch {
+  let excess = storedBytes(watch) - LITERATURE_WATCH_FILE_BYTES;
+  if (excess <= 0) return watch;
+  // Each part measured on its own is a little smaller than it is nested, so this drops enough.
+  const briefings = [...watch.briefings];
+  while (excess > 0 && briefings.length > 1) excess -= storedBytes(briefings.pop());
+  let dropped = 0;
+  while (excess > 0 && dropped < watch.seen.length) excess -= storedBytes(watch.seen[dropped++]);
+  if (briefings.length === watch.briefings.length && dropped === 0) return watch;
+  return withinWatchFileLimit({ ...watch, briefings, seen: watch.seen.slice(dropped) });
+}
 
 function literatureWatchDay(at: Date): string {
   return at.toISOString().slice(0, 10);
@@ -263,8 +284,18 @@ function literatureWatchKeys(found: Pick<LiteratureWatchFound, "ids" | "title">)
 
 const isTitleKey = (key: string) => key.startsWith("title:");
 
-function sameDoi(left: string, right: string) {
-  return normalizePersistentIdentifier("doi", left) === normalizePersistentIdentifier("doi", right);
+const PAPER_SCHEMES = ["doi:", "pmid:", "arxiv:"];
+
+/**
+ * Both sides carry an identifier of one scheme and share none of it: two papers with one title,
+ * such as an erratum and its article, or two preprints.
+ */
+function conflicting(left: ReadonlyArray<string>, right: ReadonlyArray<string>) {
+  return PAPER_SCHEMES.some((scheme) => {
+    const mine = left.filter((key) => key.startsWith(scheme));
+    const theirs = right.filter((key) => key.startsWith(scheme));
+    return mine.length > 0 && theirs.length > 0 && !mine.some((key) => theirs.includes(key));
+  });
 }
 
 function mergeFound(into: LiteratureWatchFound, other: LiteratureWatchFound): LiteratureWatchFound {
@@ -288,33 +319,30 @@ export function literatureWatchCandidates(
   seen: ReadonlyArray<LiteratureWatchSeen>,
 ): { readonly candidates: ReadonlyArray<LiteratureWatchCandidate>; readonly alreadySeen: number } {
   const judged = new Set(seen.flatMap((entry) => entry.keys.filter((key) => !isTitleKey(key))));
-  // A title alone marks a work judged only when no DOI on either side says it is another one.
-  const judgedDois = new Map<string, ReadonlyArray<string>>();
+  // A title alone marks a work judged only when no identifier on either side says it is another.
+  const judgedByTitle = new Map<string, Array<ReadonlyArray<string>>>();
   for (const entry of seen) {
     const title = entry.keys.find(isTitleKey);
     if (!title) continue;
-    const dois = entry.keys.filter((key) => key.startsWith("doi:"));
-    judgedDois.set(title, [...(judgedDois.get(title) ?? []), ...(dois.length ? dois : ["any"])]);
+    const entries = judgedByTitle.get(title);
+    if (entries) entries.push(entry.keys);
+    else judgedByTitle.set(title, [entry.keys]);
   }
-  const wasJudged = (record: LiteratureWatchFound) =>
-    literatureWatchKeys(record).some((key) => {
-      if (!isTitleKey(key)) return judged.has(key);
-      const dois = judgedDois.get(key);
-      const doi = record.ids.doi && `doi:${normalizePersistentIdentifier("doi", record.ids.doi)}`;
-      return dois !== undefined && (!doi || dois.includes("any") || dois.includes(doi));
-    });
+  const wasJudged = (record: LiteratureWatchFound) => {
+    const keys = literatureWatchKeys(record);
+    return keys.some((key) =>
+      isTitleKey(key)
+        ? (judgedByTitle.get(key) ?? []).some((entry) => !conflicting(keys, entry))
+        : judged.has(key),
+    );
+  };
   const merged: LiteratureWatchFound[] = [];
   const byKey = new Map<string, number>();
   for (const record of found) {
     const keys = literatureWatchKeys(record);
     const index = keys
       .map((key) => byKey.get(key))
-      .find(
-        (at) =>
-          at !== undefined &&
-          // Same title, different DOIs: two papers, such as an erratum and its article.
-          !(record.ids.doi && merged[at]!.ids.doi && !sameDoi(record.ids.doi, merged[at]!.ids.doi)),
-      );
+      .find((at) => at !== undefined && !conflicting(keys, literatureWatchKeys(merged[at]!)));
     if (index === undefined) {
       merged.push(record);
       for (const key of keys) byKey.set(key, merged.length - 1);
@@ -413,7 +441,7 @@ export function publishLiteratureWatchRun(
     items,
   };
   const { resumeAt: _resumeAt, ...rest } = watch;
-  return {
+  return withinWatchFileLimit({
     ...rest,
     covered,
     ...(Object.keys(resumeAt).length > 0 ? { resumeAt } : {}),
@@ -427,7 +455,7 @@ export function publishLiteratureWatchRun(
     ].slice(-KEPT_SEEN),
     briefings: [briefing, ...watch.briefings].slice(0, KEPT_BRIEFINGS),
     updatedAt: now.toISOString(),
-  };
+  });
 }
 
 /**

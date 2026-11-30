@@ -28,6 +28,7 @@ import {
   startLiteratureWatchRun,
 } from "../../../scient/sources/literatureWatch/LiteratureWatchOperations.ts";
 import {
+  literatureWatchTaskPaused,
   runLiteratureWatchNow,
   syncLiteratureWatchSchedule,
 } from "../../../scient/sources/literatureWatch/LiteratureWatchSchedule.ts";
@@ -121,13 +122,17 @@ const saveWatch = Effect.fn("LiteratureWatchToolkit.save")(function* (
     return yield* fail("operation-failed", "Write a query for at least one service.");
   }
   if (watchId) {
+    // Without a `paused`, the edit keeps the task's switch, which Scheduled tasks may have flipped.
+    const livePaused = yield* literatureWatchTaskPaused(watchId).pipe(
+      Effect.mapError(() => fail("operation-failed", "The watch's schedule could not be read.")),
+    );
     const watch = yield* attempt(() =>
       changeLiteratureWatch(library, watchId, (current) => {
         const { paused: _paused, details: _details, ...rest } = current;
         const next = {
           ...rest,
           ...definition,
-          ...((paused ?? current.paused) ? { paused: true as const } : {}),
+          ...((paused ?? livePaused ?? current.paused) ? { paused: true as const } : {}),
           updatedAt: now.toISOString(),
         };
         const retopic =
@@ -138,7 +143,7 @@ const saveWatch = Effect.fn("LiteratureWatchToolkit.save")(function* (
           : next;
       }),
     );
-    yield* syncLiteratureWatchSchedule(watch).pipe(Effect.mapError(scheduleFailure));
+    yield* syncLiteratureWatchSchedule(watch, paused).pipe(Effect.mapError(scheduleFailure));
     return { watchId, created: false, firstRunStarted: false };
   }
   const runner = yield* callerRunner();
@@ -152,7 +157,7 @@ const saveWatch = Effect.fn("LiteratureWatchToolkit.save")(function* (
       ...(paused ? { paused: true as const } : {}),
     })),
   );
-  yield* syncLiteratureWatchSchedule(watch).pipe(Effect.mapError(scheduleFailure));
+  yield* syncLiteratureWatchSchedule(watch, paused === true).pipe(Effect.mapError(scheduleFailure));
   const started = paused
     ? false
     : yield* runLiteratureWatchNow(watch.watchId).pipe(Effect.orElseSucceed(() => false));

@@ -4617,6 +4617,7 @@
   ],
   "67571d84e5950239": "Wird wiederhergestellt...",
   "8dc01c69f37e07bb": "Branch wiederherstellen",
+  "d2abe66832053ff3": "Suchauftrag öffnen",
   "2fb64d155904a473": "Automatisierung konnte nicht aktualisiert werden",
   "db70e572362dcbe9": "Automatisierung konnte nicht ausgeführt werden",
   "cb96d2ca669800f2": "Automatisierungen",
@@ -4633,6 +4634,7 @@
     }
   ],
   "768f1e16f55ea307": "pausiert",
+  "7c7d59abadc9e328": "Suchauftrag öffnen",
   "ac242b57dbfa5259": "Geplante Aufgaben verwalten",
   "d93c0db04f4c8e46": "Automatisierung bearbeiten",
   "3fe420ed9b5bdb75": "Jetzt ausführen",
@@ -10762,7 +10764,6 @@
       "i": 1
     }
   ],
-  "7c7d59abadc9e328": "Suchauftrag öffnen",
   "f2a687289f3b3c81": "Zustellungen",
   "fdf273ca647a967f": "Löschen",
   "b07d394fdeed8b92": [
@@ -21195,11 +21196,14 @@
   "b5cda934082adaa6": "Behalten",
   "b575db2997a83894": "Nicht verworfen",
   "c70e19ec69857b2a": "Verwerfen",
+  "087690170d63e001": "{service} nicht durchsucht ({from}–{to})",
+  "7ce1621eda2e5824": "{service} {from}–{to}",
+  "9f9ad9d72c83ec1d": "{service}: kein Tag abgedeckt ({from}–{to})",
   "1d3bbe8f85fafd2c": "{service} konnte nicht durchsucht werden. Der nächste Lauf durchsucht diese Tage erneut.",
   "3dd6004f9260be95": "{service} lieferte mehr, als ein Lauf liest; das Suchthema eingrenzen.",
   "61d1dfc35b4d7447": "{count, plural, =1 {Suche unvollständig: 1 Titel wurde nicht gelesen. Der nächste Lauf liest ihn erneut.} other {Suche unvollständig: {count} Titel wurden nicht gelesen. Der nächste Lauf liest sie erneut.}}",
   "d2e6f44bc3238b9e": "{count, plural, =1 {1 weiterer Treffer} other {{count} weitere Treffer}}",
-  "e14477764d344515": "{services} · {from}–{to} · {count} geprüft",
+  "b8f78464aecfbcad": "{services} · {count} geprüft",
   "5e11de96d14f2955": "Nicht gestartet",
   "8901fe95eb2260e5": "Suchaufträge",
   "e393a801bd09753c": "Suchauftrag-Aktionen",
@@ -21217,6 +21221,7 @@
   "c417cb075c5d175f": " · Letzter Lauf nicht abgeschlossen",
   "5501ad1ed1659bd3": "{date} · {count}",
   "6abef774960f35a2": "Behalten",
+  "b4bf0d0516e16219": "Es wurde nichts durchsucht.",
   "9ff75507c876de12": "Diesmal nichts Neues.",
   "e17056ff706d8833": "Keine Treffer im durchsuchten Bereich.",
   "622a159ad0eabdcb": "Wird ausgeführt",

@@ -3792,15 +3792,18 @@ how to set one up and run it. The Library reads and changes watches over the
   ledger drops what was judged.
 - `seen` holds every work a run judged, by all its identity keys (DOI, PMID,
   arXiv, OpenAlex, normalized title), so no later run shows it again. Records
-  merge, and match `seen`, on any shared key, except a title shared by two
-  different DOIs.
+  merge, and match `seen`, on any shared key, except a title shared by records
+  whose DOIs, PMIDs or arXiv IDs differ.
 - A run hands out titles in pages, in order; only handed-out candidates are
   recorded and only when all were handed out do the services' days move. A
-  failed service keeps its day. A window holding more than one search returns
-  (2,000) is split by days, earliest first; past 4,000 records a service is
-  `partial` and moves only to `coveredTo`, the last day it read in full.
-  OpenAlex, which rescans its last 30 days every run, splits newest first and
-  moves to the window's end, so a full month leaves out its oldest days.
+  failed service keeps its day; so does one that answers with fewer records
+  than it counted (a short EFetch, an arXiv error entry or short page). A
+  window holding more than one search returns (2,000) is split by days,
+  earliest first; past 4,000 records or 18 MiB a service is `partial` and
+  moves only to `coveredTo`, the last day it read in full, which keeps three
+  services under the run file's 64 MiB. OpenAlex, which rescans its last 30
+  days every run, splits newest first and moves to the window's end, so a full
+  month leaves out its oldest days.
 - Abstracts reach the agent cut to 3,000 characters, marked `abstractCut`, so a
   detail missing from a cut abstract is "not in the excerpt", not "not stated";
   arXiv comments come separately as `comment`. A watch needs a query for at
@@ -3813,17 +3816,20 @@ how to set one up and run it. The Library reads and changes watches over the
   `seen`. Publishing is idempotent by run ID and validates the file first.
 - Each watch has the scheduled task `scheduled-task:<watchId>` (interval,
   `fresh_session`), written from the watch with the project and thread settings
-  of the chat that created it (`runner`). Reads never write it. A pass a minute
-  after start and every six hours rebuilds a lost task, unbinds one whose run
-  thread is archived or deleted, adopts a pause made in Scheduled tasks and
-  removes tasks whose watch is gone, reading each watch again before writing.
-  Scheduled tasks shows the task's switch and **Run now**; **Open watch**
-  replaces Edit and Delete, which the watch owns and the pass would undo.
+  of the chat that created it (`runner`). Reads never write it. The task's
+  switch is the watch's pause: only Pause, Resume or a save with `paused`
+  change it, and the file's `paused` follows it. A pass a minute after start
+  and every six hours rebuilds a lost task or one off the watch's interval,
+  unbinds one whose run thread is archived or deleted, and removes tasks whose
+  watch is gone, reading each watch again before writing. Scheduled tasks, the
+  thread's Automations panel and its prompt row offer **Open watch** for the
+  task instead of Edit and Delete, and never open its editor.
   A run counts as going while its thread works, and as unfinished when it
   stopped after the last briefing without publishing.
 - Briefings never change after publishing except for each item's triage and
   note and the briefing's `openedAt`; they keep no abstracts, and `seen` keeps
-  the last 60,000 works. Keep adds the paper through the identifier
+  the last 60,000 works. A publish that would take the file past 56 MiB drops
+  the oldest briefings, then the oldest `seen` entries. Keep adds the paper through the identifier
   intake (DOI, then PMID, arXiv, OpenAlex) without pinning it to a project.
 - The Library's list reports watch files it could not read (`unreadable`), and
   a briefing says "nothing new" only when every service answered in full and

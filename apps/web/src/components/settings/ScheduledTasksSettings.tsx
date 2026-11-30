@@ -413,9 +413,12 @@ export function ScheduledTasksSettings(target: {
     environmentId: EnvironmentId;
     task: ScheduledTask | null;
   } | null>(null);
+  // A literature watch owns its task, so no path into the editor admits one; Watches edits it.
   const openForEdit = (environmentId: EnvironmentId, task: ScheduledTask) => {
-    setEditor({ environmentId, task });
+    if (literatureWatchOfScheduledTask(task.id) === null) setEditor({ environmentId, task });
   };
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const openLibrary = useOpenWholeLibrary();
   const defaultEnvironment = environment ?? connectedEnvironments[0];
   const linkedEnvironmentId = target.environmentId ?? defaultEnvironment?.environmentId;
   const linkedEnvironmentConnected = environments.some(
@@ -440,9 +443,11 @@ export function ScheduledTasksSettings(target: {
     target.taskId,
     linkedTask?.id,
     () => {
-      if (editor === null && linkedTask && linkedEnvironmentId !== undefined) {
-        setEditor({ environmentId: linkedEnvironmentId, task: linkedTask });
-      }
+      if (!linkedTask || linkedEnvironmentId === undefined) return;
+      const watchId = literatureWatchOfScheduledTask(linkedTask.id);
+      if (watchId === null) {
+        if (editor === null) openForEdit(linkedEnvironmentId, linkedTask);
+      } else if (linkedEnvironmentId === primaryEnvironmentId) void openLibrary(watchId);
     },
     linkedEnvironmentId,
   );

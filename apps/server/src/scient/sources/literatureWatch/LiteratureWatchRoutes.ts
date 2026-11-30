@@ -236,10 +236,9 @@ export const changeLibraryLiteratureWatch = Effect.fn("LiteratureWatch.changeFro
     switch (change.action) {
       case "pause":
       case "resume": {
-        const watch = yield* attempt(() =>
-          setLiteratureWatchPaused(library, watchId, change.action === "pause", now),
-        );
-        yield* syncLiteratureWatchSchedule(watch);
+        const paused = change.action === "pause";
+        const watch = yield* attempt(() => setLiteratureWatchPaused(library, watchId, paused, now));
+        yield* syncLiteratureWatchSchedule(watch, paused);
         return {};
       }
       case "delete":

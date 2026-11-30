@@ -53,17 +53,20 @@ function literatureWatchPrompt(watch: Pick<LiteratureWatch, "watchId" | "title">
 }
 
 /**
- * Writes the watch's task as the watch says: title, cadence, paused or not. Its runs share one
- * thread, each with a fresh session. Unchanged schedules keep their next run.
+ * Writes the watch's task: title, cadence and switch. Its runs share one thread, each with a fresh
+ * session. Unchanged schedules keep their next run. The task's switch is the watch's pause, which
+ * Scheduled tasks can flip and the file's `paused` mirrors: only an explicit `paused` changes it.
  */
 export const syncLiteratureWatchSchedule = Effect.fn("LiteratureWatch.syncSchedule")(function* (
   watch: LiteratureWatch,
+  paused?: boolean,
 ) {
   const runner = decodeRunner(watch.runner);
   if (Option.isNone(runner)) return null;
   const tasks = yield* ScheduledTaskService;
   const id = literatureWatchTaskId(watch.watchId);
-  const bound = (yield* tasks.list()).tasks.find((task) => task.id === id)?.threadId ?? null;
+  const existing = (yield* tasks.list()).tasks.find((task) => task.id === id);
+  const bound = existing?.threadId ?? null;
   // An archived or deleted run thread refuses scheduled messages; the next run starts a new one.
   const shell =
     bound === null
@@ -77,7 +80,7 @@ export const syncLiteratureWatchSchedule = Effect.fn("LiteratureWatch.syncSchedu
     ...(unbindThread ? { unbindThread: true } : {}),
     title: `Literature watch: ${watch.title}`.slice(0, 200),
     prompt: literatureWatchPrompt(watch),
-    enabled: watch.paused !== true,
+    enabled: paused === undefined ? (existing?.enabled ?? watch.paused !== true) : !paused,
     schedule: { type: "interval", everyMs: watch.everyDays * DAY_MS },
     projectId: runner.value.projectId,
     threadMode: "fresh_session",
@@ -91,12 +94,23 @@ export const syncLiteratureWatchSchedule = Effect.fn("LiteratureWatch.syncSchedu
   return task;
 });
 
-/** Whether a watch's task needs writing: it was lost, or its run thread is archived or gone. */
+/** Whether the watch's task is switched off, or null when it has none. */
+export const literatureWatchTaskPaused = Effect.fn("LiteratureWatch.taskPaused")(function* (
+  watchId: string,
+) {
+  const { tasks } = yield* (yield* ScheduledTaskService).list();
+  const task = tasks.find((entry) => entry.id === literatureWatchTaskId(watchId));
+  return task ? !task.enabled : null;
+});
+
+/** Whether a watch's task needs writing: lost, off its cadence, or its run thread archived or gone. */
 const needsRestore = Effect.fn("LiteratureWatch.needsRestore")(function* (
+  watch: Pick<LiteratureWatch, "everyDays">,
   task: Pick<ScheduledTask, "threadId" | "schedule"> | undefined,
 ) {
-  // A watch runs on an interval; a task changed to another kind in Scheduled tasks is rewritten.
+  // A watch runs on its own interval; a task given another kind or period is rewritten.
   if (!task || task.schedule.type !== "interval") return true;
+  if (task.schedule.everyMs !== watch.everyDays * DAY_MS) return true;
   if (task.threadId === null) return false;
   const shell = yield* (yield* ProjectionStoreV2)
     .getThreadShell(task.threadId)
@@ -104,13 +118,13 @@ const needsRestore = Effect.fn("LiteratureWatch.needsRestore")(function* (
   return shell === null || shell.archivedAt !== null;
 });
 
-/** Writes the watch's task only when it is missing or bound to an archived or deleted thread. */
+/** Writes the watch's task only when it needs restoring; the task keeps its switch. */
 export const ensureLiteratureWatchSchedule = Effect.fn("LiteratureWatch.ensureSchedule")(function* (
   watch: LiteratureWatch,
 ) {
   const { tasks } = yield* (yield* ScheduledTaskService).list();
   const task = tasks.find((entry) => entry.id === literatureWatchTaskId(watch.watchId));
-  if (yield* needsRestore(task)) yield* syncLiteratureWatchSchedule(watch);
+  if (yield* needsRestore(watch, task)) yield* syncLiteratureWatchSchedule(watch);
 });
 
 const watchExists = (library: ScientLibraryLocation, watchId: string) =>
@@ -122,47 +136,47 @@ const watchExists = (library: ScientLibraryLocation, watchId: string) =>
   );
 
 /**
- * Brings tasks and watches together: rebuilds a lost task, rebinds one whose run thread was
- * archived, takes on a pause or resume made in Scheduled tasks, and removes tasks whose watch is
- * gone. Each watch is read again just before anything is written, so a delete or edit wins.
+ * Brings tasks and watches together: rebuilds a lost task or one off its cadence, rebinds one
+ * whose run thread was archived, takes on a pause or resume made in Scheduled tasks, and removes
+ * tasks whose watch is gone. Each watch is read again just before anything is written, so a delete
+ * or edit wins.
  */
-const restoreLiteratureWatchSchedules = Effect.fn("LiteratureWatch.restoreSchedules")(function* (
-  library: ScientLibraryLocation,
-) {
-  const listed = yield* Effect.promise(() => listLiteratureWatches(library).catch(() => null));
-  if (!listed) return;
-  const scheduler = yield* ScheduledTaskService;
-  const { tasks } = yield* scheduler.list();
-  const owned = new Set(listed.watches.map((watch) => literatureWatchTaskId(watch.watchId)));
-  // A watch file that could not be read still owns its task.
-  if (listed.issues.length === 0) {
-    for (const task of tasks) {
-      const watchId = literatureWatchOfScheduledTask(task.id);
-      if (watchId === null || owned.has(task.id)) continue;
-      // A watch created since the listing owns its task too.
-      if (yield* watchExists(library, watchId)) continue;
-      yield* scheduler.delete({ id: task.id }).pipe(Effect.ignore);
+export const restoreLiteratureWatchSchedules = Effect.fn("LiteratureWatch.restoreSchedules")(
+  function* (library: ScientLibraryLocation) {
+    const listed = yield* Effect.promise(() => listLiteratureWatches(library).catch(() => null));
+    if (!listed) return;
+    const scheduler = yield* ScheduledTaskService;
+    const { tasks } = yield* scheduler.list();
+    const owned = new Set(listed.watches.map((watch) => literatureWatchTaskId(watch.watchId)));
+    // A watch file that could not be read still owns its task.
+    if (listed.issues.length === 0) {
+      for (const task of tasks) {
+        const watchId = literatureWatchOfScheduledTask(task.id);
+        if (watchId === null || owned.has(task.id)) continue;
+        // A watch created since the listing owns its task too.
+        if (yield* watchExists(library, watchId)) continue;
+        yield* scheduler.delete({ id: task.id }).pipe(Effect.ignore);
+      }
     }
-  }
-  for (const { watchId } of listed.watches) {
-    const task = tasks.find((entry) => entry.id === literatureWatchTaskId(watchId));
-    const current = yield* Effect.promise(() =>
-      readLiteratureWatch(library, watchId).catch(() => null),
-    );
-    if (!current) continue;
-    if (task && task.enabled === (current.paused === true)) {
-      const paused = !task.enabled;
-      yield* Effect.promise(() =>
-        changeLiteratureWatch(library, watchId, (watch) => {
-          const { paused: _paused, ...rest } = watch;
-          return paused ? { ...rest, paused: true as const } : rest;
-        }),
-      ).pipe(Effect.ignore);
-      continue;
+    for (const { watchId } of listed.watches) {
+      const task = tasks.find((entry) => entry.id === literatureWatchTaskId(watchId));
+      const current = yield* Effect.promise(() =>
+        readLiteratureWatch(library, watchId).catch(() => null),
+      );
+      if (!current) continue;
+      if (task && task.enabled === (current.paused === true)) {
+        const paused = !task.enabled;
+        yield* Effect.promise(() =>
+          changeLiteratureWatch(library, watchId, (watch) => {
+            const { paused: _paused, ...rest } = watch;
+            return paused ? { ...rest, paused: true as const } : rest;
+          }),
+        ).pipe(Effect.ignore);
+      }
+      if (yield* needsRestore(current, task)) yield* syncLiteratureWatchSchedule(current);
     }
-    if (yield* needsRestore(task)) yield* syncLiteratureWatchSchedule(current);
-  }
-});
+  },
+);
 
 /**
  * Where the watch's runs stand. The task reports a run done once its prompt is sent, so a run

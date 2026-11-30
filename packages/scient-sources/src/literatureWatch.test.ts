@@ -91,6 +91,61 @@ describe("literatureWatchCandidates title fallback", () => {
     );
     expect(result.candidates).toHaveLength(2);
   });
+
+  it("keeps preprints and PubMed records that share a title but not an identifier", () => {
+    const title = "Hippocampal replay supports flexible planning in rats";
+    const twoPreprints = literatureWatchCandidates(
+      [
+        found(title, { ids: { arxiv: "2611.00001" } }),
+        found(title, { ids: { arxiv: "2611.00002" } }),
+      ],
+      [],
+    );
+    expect(twoPreprints.candidates).toHaveLength(2);
+    const judgedOther = literatureWatchCandidates(
+      [found(title, { ids: { pmid: "2" } })],
+      [{ keys: ["pmid:1", `title:${title.toLowerCase()}`], fate: "passed", runId: "run-0" }],
+    );
+    expect(judgedOther.alreadySeen).toBe(0);
+    const sameWork = literatureWatchCandidates(
+      [found(title, { ids: { openalex: "W1" } })],
+      [{ keys: ["pmid:1", `title:${title.toLowerCase()}`], fate: "passed", runId: "run-0" }],
+    );
+    expect(sameWork.alreadySeen).toBe(1);
+  });
+});
+
+describe("watch file size", () => {
+  it("drops the oldest briefings, not the new one, when the watch file would outgrow the store", () => {
+    // Longer details than a pick takes, so 30 briefings in Chinese outgrow the store: about 90 MB.
+    const detail = "海马重放".repeat(500);
+    const old = Array.from({ length: 30 }, (_, index) => ({
+      briefingId: `run-old-${index}`,
+      publishedAt: now.toISOString(),
+      services: [],
+      screened: 40,
+      items: Array.from({ length: 40 }, (_, item) => ({
+        candidate: {
+          ...found(`Paper ${index}-${item} about hippocampal replay`),
+          candidateId: `c${item}`,
+        },
+        why: "On topic.",
+        details: Array.from({ length: 12 }, () => detail),
+        evidence: "abstract" as const,
+      })),
+    }));
+    const next = publishLiteratureWatchRun(
+      watch({ briefings: old }),
+      run([found("Replay during sleep predicts planning in rats", { ids: { pmid: "1" } })]),
+      { picks: [] },
+      now,
+    );
+    expect(next.briefings[0]!.briefingId).toBe("run-1");
+    expect(next.briefings.length).toBeLessThan(31);
+    expect(new TextEncoder().encode(JSON.stringify(next, null, 2)).length).toBeLessThanOrEqual(
+      56 * 1024 * 1024,
+    );
+  });
 });
 
 describe("literatureWatchWindow", () => {

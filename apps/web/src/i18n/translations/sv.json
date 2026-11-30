@@ -4614,6 +4614,7 @@
   ],
   "67571d84e5950239": "Återställer...",
   "8dc01c69f37e07bb": "Återställ gren",
+  "d2abe66832053ff3": "Öppna bevakning",
   "2fb64d155904a473": "Kunde inte uppdatera automatiseringen",
   "db70e572362dcbe9": "Kunde inte köra automatiseringen",
   "cb96d2ca669800f2": "Automatiseringar",
@@ -4630,6 +4631,7 @@
     }
   ],
   "768f1e16f55ea307": "pausad",
+  "7c7d59abadc9e328": "Öppna bevakning",
   "ac242b57dbfa5259": "Hantera schemalagda uppgifter",
   "d93c0db04f4c8e46": "Redigera automatisering",
   "3fe420ed9b5bdb75": "Kör nu",
@@ -10770,7 +10772,6 @@
       "i": 1
     }
   ],
-  "7c7d59abadc9e328": "Öppna bevakning",
   "f2a687289f3b3c81": "Leveranser",
   "fdf273ca647a967f": "Ta bort",
   "b07d394fdeed8b92": [
@@ -21207,11 +21208,14 @@
   "b5cda934082adaa6": "Behåll",
   "b575db2997a83894": "Stängdes inte",
   "c70e19ec69857b2a": "Stäng",
+  "087690170d63e001": "{service} inte sökt ({from}–{to})",
+  "7ce1621eda2e5824": "{service} {from}–{to}",
+  "9f9ad9d72c83ec1d": "{service}: inga dagar täckta ({from}–{to})",
   "1d3bbe8f85fafd2c": "Det gick inte att söka i {service}. Nästa körning söker igenom dessa dagar igen.",
   "3dd6004f9260be95": "{service} gav fler resultat än en körning läser; avgränsa bevakningen.",
   "61d1dfc35b4d7447": "{count, plural, =1 {Sökningen är ofullständig: 1 titel lästes inte. Nästa körning läser den igen.} other {Sökningen är ofullständig: {count} titlar lästes inte. Nästa körning läser dem igen.}}",
   "d2e6f44bc3238b9e": "{count, plural, =1 {1 träff till} other {{count} träffar till}}",
-  "e14477764d344515": "{services} · {from}–{to} · {count} granskade",
+  "b8f78464aecfbcad": "{services} · {count} granskade",
   "5e11de96d14f2955": "Startade inte",
   "8901fe95eb2260e5": "Bevakningar",
   "e393a801bd09753c": "Bevakningsåtgärder",
@@ -21229,6 +21233,7 @@
   "c417cb075c5d175f": " · Senaste körningen slutfördes inte",
   "5501ad1ed1659bd3": "{date} · {count}",
   "6abef774960f35a2": "Behållen",
+  "b4bf0d0516e16219": "Inget söktes.",
   "9ff75507c876de12": "Inget nytt den här gången.",
   "e17056ff706d8833": "Inga träffar i det som söktes igenom.",
   "622a159ad0eabdcb": "Körs",

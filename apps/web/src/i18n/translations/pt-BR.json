@@ -4614,6 +4614,7 @@
   ],
   "67571d84e5950239": "Restaurando...",
   "8dc01c69f37e07bb": "Restaurar branch",
+  "d2abe66832053ff3": "Abrir monitoramento",
   "2fb64d155904a473": "Não foi possível atualizar a automação",
   "db70e572362dcbe9": "Não foi possível executar a automação",
   "cb96d2ca669800f2": "Automações",
@@ -4630,6 +4631,7 @@
     }
   ],
   "768f1e16f55ea307": "pausada",
+  "7c7d59abadc9e328": "Abrir monitoramento",
   "ac242b57dbfa5259": "Gerenciar tarefas agendadas",
   "d93c0db04f4c8e46": "Editar automação",
   "3fe420ed9b5bdb75": "Executar agora",
@@ -10761,7 +10763,6 @@
       "i": 1
     }
   ],
-  "7c7d59abadc9e328": "Abrir monitoramento",
   "f2a687289f3b3c81": "Entregas",
   "fdf273ca647a967f": "Excluir",
   "b07d394fdeed8b92": [
@@ -21196,11 +21197,14 @@
   "b5cda934082adaa6": "Manter",
   "b575db2997a83894": "Não dispensado",
   "c70e19ec69857b2a": "Dispensar",
+  "087690170d63e001": "{service} não pesquisado ({from}–{to})",
+  "7ce1621eda2e5824": "{service} {from}–{to}",
+  "9f9ad9d72c83ec1d": "{service}: nenhum dia coberto ({from}–{to})",
   "1d3bbe8f85fafd2c": "Não foi possível consultar {service}. A próxima execução pesquisará esses dias novamente.",
   "3dd6004f9260be95": "{service} retornou mais do que uma execução consegue ler; restrinja o monitoramento.",
   "61d1dfc35b4d7447": "{count, plural, =1 {Pesquisa incompleta: 1 título não foi lido. A próxima execução vai lê-lo novamente.} other {Pesquisa incompleta: {count} títulos não foram lidos. A próxima execução vai lê-los novamente.}}",
   "d2e6f44bc3238b9e": "{count, plural, =1 {Mais 1 resultado} other {Mais {count} resultados}}",
-  "e14477764d344515": "{services} · {from}–{to} · {count} avaliados",
+  "b8f78464aecfbcad": "{services} · {count} avaliados",
   "5e11de96d14f2955": "Não iniciado",
   "8901fe95eb2260e5": "Monitoramentos",
   "e393a801bd09753c": "Ações do monitoramento",
@@ -21218,6 +21222,7 @@
   "c417cb075c5d175f": " · A última execução não terminou",
   "5501ad1ed1659bd3": "{date} · {count}",
   "6abef774960f35a2": "Mantido",
+  "b4bf0d0516e16219": "Nada foi pesquisado.",
   "9ff75507c876de12": "Nada novo desta vez.",
   "e17056ff706d8833": "Nenhum resultado no que foi pesquisado.",
   "622a159ad0eabdcb": "Em execução",

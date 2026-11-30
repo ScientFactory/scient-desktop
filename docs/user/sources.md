@@ -1511,8 +1511,9 @@ Library's **⋯** menu; when a briefing is unread, a count shows at the top of t
 Library. A briefing lists up to eight papers, then any further matches, each
 with why it is there, the details you asked for and what they rest on (the
 abstract, or only the title). **Keep** adds the paper to your Library and
-**Dismiss** sets it aside; the next run learns from both. The line under a
-briefing names the services searched, the days and how many papers were read.
+**Dismiss** sets it aside; to steer later runs, say in a chat what you want more
+or less of. The line under a briefing names each service with the days it
+searched, and how many papers were read.
 "Nothing new this time" means every service answered and every title was read.
 When a service did not answer, or a run could not read every title, the
 briefing says so at the top and the next run searches those days again; for a

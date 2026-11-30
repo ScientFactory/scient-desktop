@@ -197,13 +197,28 @@ function Briefing(props: {
   const more = briefing.items.slice(FEATURED);
   const incomplete = briefing.services.filter((service) => service.status !== "complete");
   const unscreened = briefing.unscreened ?? 0;
+  // A briefing from an older watch can list no services: nothing was searched.
+  const searched = briefing.services.length > 0;
   // "Nothing new" only after every service answered in full and every title was read.
-  const complete = incomplete.length === 0 && unscreened === 0;
-  const from = briefing.services.map((service) => service.from).toSorted()[0];
-  const to = briefing.services
-    .map((service) => service.to)
-    .toSorted()
-    .at(-1);
+  const complete = searched && incomplete.length === 0 && unscreened === 0;
+  const coverage = (service: LiteratureWatchBriefing["services"][number]) => {
+    const name = SERVICE_NAMES[service.service];
+    const covered = service.status === "complete" ? service.to : service.coveredTo;
+    if (service.status === "failed") {
+      return gt("{service} not searched ({from}–{to})", {
+        service: name,
+        from: day(service.from),
+        to: day(service.to),
+      });
+    }
+    return covered
+      ? gt("{service} {from}–{to}", { service: name, from: day(service.from), to: day(covered) })
+      : gt("{service} no days covered ({from}–{to})", {
+          service: name,
+          from: day(service.from),
+          to: day(service.to),
+        });
+  };
   const item = (entry: LiteratureWatchItem) => (
     <BriefingItem
       key={entry.candidate.candidateId}
@@ -217,7 +232,7 @@ function Briefing(props: {
   );
   return (
     <section className="space-y-2">
-      {complete ? null : (
+      {complete || !searched ? null : (
         <div className="space-y-1 text-sm text-warning-foreground">
           {incomplete.map((service) => (
             <p key={service.service}>
@@ -247,7 +262,13 @@ function Briefing(props: {
       )}
       {featured.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          {complete ? <T>Nothing new this time.</T> : <T>No matches in what was searched.</T>}
+          {!searched ? (
+            <T>Nothing was searched.</T>
+          ) : complete ? (
+            <T>Nothing new this time.</T>
+          ) : (
+            <T>No matches in what was searched.</T>
+          )}
         </p>
       ) : (
         <ul className="divide-y divide-border">{featured.map(item)}</ul>
@@ -262,14 +283,14 @@ function Briefing(props: {
           {showMore ? <ul className="divide-y divide-border">{more.map(item)}</ul> : null}
         </div>
       ) : null}
-      <p className="pt-2 text-xs text-muted-foreground tabular-nums">
-        {gt("{services} · {from}–{to} · {count} screened", {
-          services: briefing.services.map((service) => SERVICE_NAMES[service.service]).join(", "),
-          from: from ? day(from) : "",
-          to: day(to ?? briefing.publishedAt),
-          count: briefing.screened,
-        })}
-      </p>
+      {searched ? (
+        <p className="pt-2 text-xs text-muted-foreground tabular-nums">
+          {gt("{services} · {count} screened", {
+            services: briefing.services.map(coverage).join(", "),
+            count: briefing.screened,
+          })}
+        </p>
+      ) : null}
     </section>
   );
 }
@@ -402,13 +423,14 @@ export function LiteratureWatchesView(props: {
               )}
               confirmLabel={gt("Delete")}
               destructive
-              onConfirm={() =>
+              onConfirm={() => {
+                const deleted = watch.watchId;
                 void opened
                   .change("delete", { action: "delete" }, gt("Watch was not deleted"))
                   .then((result) => {
-                    if (result) setWatchId(null);
-                  })
-              }
+                    if (result) setWatchId((current) => (current === deleted ? null : current));
+                  });
+              }}
             />
           </>
         ) : null}
@@ -418,18 +440,19 @@ export function LiteratureWatchesView(props: {
           {opened.error && watchId ? (
             <p className="text-sm text-destructive-foreground">{opened.error}</p>
           ) : null}
+          {!watchId && props.list.error ? (
+            <div className="flex items-center gap-2 text-sm text-destructive-foreground">
+              <span className="min-w-0 flex-1">
+                <T>Watches could not be read.</T> {props.list.error}
+              </span>
+              <Button size="xs" variant="outline" onClick={() => void props.list.reload()}>
+                <T>Retry</T>
+              </Button>
+            </div>
+          ) : null}
           {!watchId ? (
             props.list.list === null ? (
-              props.list.error ? (
-                <div className="flex items-center gap-2 text-sm text-destructive-foreground">
-                  <span className="min-w-0 flex-1">
-                    <T>Watches could not be read.</T> {props.list.error}
-                  </span>
-                  <Button size="xs" variant="outline" onClick={() => void props.list.reload()}>
-                    <T>Retry</T>
-                  </Button>
-                </div>
-              ) : (
+              props.list.error ? null : (
                 <p className="flex items-center gap-2 text-sm text-muted-foreground">
                   <LoaderCircle className="size-3.5 animate-spin" />
                   <T>Loading watches…</T>
@@ -446,7 +469,7 @@ export function LiteratureWatchesView(props: {
                   </p>
                 ) : null}
                 {summaries.length === 0 ? (
-                  props.list.list.unreadable ? null : (
+                  props.list.list.unreadable || props.list.error ? null : (
                     <p className="text-sm text-muted-foreground">
                       <T>No watches yet. Ask in a chat to watch a topic.</T>
                     </p>

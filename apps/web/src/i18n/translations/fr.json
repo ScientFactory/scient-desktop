@@ -4614,6 +4614,7 @@
   ],
   "67571d84e5950239": "Restauration...",
   "8dc01c69f37e07bb": "Restaurer la branche",
+  "d2abe66832053ff3": "Ouvrir la veille",
   "2fb64d155904a473": "Impossible de mettre à jour l’automatisation",
   "db70e572362dcbe9": "Impossible d’exécuter l’automatisation",
   "cb96d2ca669800f2": "Automatisations",
@@ -4630,6 +4631,7 @@
     }
   ],
   "768f1e16f55ea307": "en pause",
+  "7c7d59abadc9e328": "Ouvrir la veille",
   "ac242b57dbfa5259": "Gérer les tâches planifiées",
   "d93c0db04f4c8e46": "Modifier l’automatisation",
   "3fe420ed9b5bdb75": "Exécuter maintenant",
@@ -10761,7 +10763,6 @@
       "i": 1
     }
   ],
-  "7c7d59abadc9e328": "Ouvrir la veille",
   "f2a687289f3b3c81": "Livraisons",
   "fdf273ca647a967f": "Supprimer",
   "b07d394fdeed8b92": [
@@ -21198,11 +21199,14 @@
   "b5cda934082adaa6": "Garder",
   "b575db2997a83894": "Non ignoré",
   "c70e19ec69857b2a": "Ignorer",
+  "087690170d63e001": "{service} non consulté ({from}–{to})",
+  "7ce1621eda2e5824": "{service} {from}–{to}",
+  "9f9ad9d72c83ec1d": "{service} : aucun jour couvert ({from}–{to})",
   "1d3bbe8f85fafd2c": "Impossible d’interroger {service}. La prochaine recherche couvrira à nouveau ces jours.",
   "3dd6004f9260be95": "{service} a renvoyé plus d’articles qu’une recherche ne peut lire ; précisez le sujet suivi.",
   "61d1dfc35b4d7447": "{count, plural, =1 {Recherche incomplète : 1 titre n’a pas été lu. La prochaine recherche le relira.} other {Recherche incomplète : {count} titres n’ont pas été lus. La prochaine recherche les relira.}}",
   "d2e6f44bc3238b9e": "{count, plural, =1 {1 résultat de plus} other {{count} résultats de plus}}",
-  "e14477764d344515": "{services} · {from}–{to} · {count} examinés",
+  "b8f78464aecfbcad": "{services} · {count} examinés",
   "5e11de96d14f2955": "Non démarré",
   "8901fe95eb2260e5": "Veilles",
   "e393a801bd09753c": "Actions de la veille",
@@ -21220,6 +21224,7 @@
   "c417cb075c5d175f": " · Dernière recherche inachevée",
   "5501ad1ed1659bd3": "{date} · {count}",
   "6abef774960f35a2": "Gardé",
+  "b4bf0d0516e16219": "Rien n'a été recherché.",
   "9ff75507c876de12": "Rien de nouveau cette fois.",
   "e17056ff706d8833": "Aucun résultat dans ce qui a été cherché.",
   "622a159ad0eabdcb": "En cours",
