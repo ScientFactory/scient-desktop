@@ -3185,6 +3185,11 @@ export const layer: Layer.Layer<
         relatedProviderThreadIds: routableSubagents.flatMap((subagent) =>
           subagent.providerThreadId === null ? [] : [subagent.providerThreadId],
         ),
+        // SCIENT-FORK: an idempotent native creation still belongs to the run if its child is live.
+        isLiveThread: (threadId) =>
+          projectionStore
+            .findThread(threadId)
+            .pipe(Effect.map((thread) => thread?.deletedAt === null)),
         providerTurnOrdinal:
           Math.max(
             0,
