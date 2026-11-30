@@ -49,12 +49,14 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
           cwd,
           clientInfo: { name: "mcp-name-test", version: "0.0.0" },
           mcpServers: [connector, settings],
+          connectorMcpServers: [connector],
           reportMcpNameCollisions: (names) =>
             Effect.sync(() => {
               reports.push(names);
             }),
         });
-        yield* runtime.start();
+        const session = yield* runtime.start();
+        expect(session.connectorServerNames).toEqual(new Set(http ? [] : ["github"]));
         expect(JSON.parse(yield* fs.readFileString(captured))).toEqual([
           http ? settings : connector,
         ]);

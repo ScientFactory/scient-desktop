@@ -231,6 +231,7 @@ const serveBox = (
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
   // SCIENT-FORK: a linked machine may predate handoffs.
   descriptor = box,
+  deferContinuation = false,
 ) =>
   Effect.gen(function* () {
     const core = yield* Layer.mergeAll(
@@ -251,7 +252,24 @@ const serveBox = (
     );
     // SCIENT-FORK: the replay harness exports ServerConfig for its own scratch tree.
     // Use the serving peer's config for both the bundle upload and the import.
-    const layerCore = Layer.succeedContext(Context.omit(ServerConfig.ServerConfig)(core));
+    const coreWithoutConfig = Context.omit(ServerConfig.ServerConfig)(core);
+    const imports = Context.get(core, ThreadImportService.ThreadImportService);
+    const layerCore = Layer.succeedContext(
+      deferContinuation
+        ? Context.add(
+            coreWithoutConfig,
+            ThreadImportService.ThreadImportService,
+            ThreadImportService.ThreadImportService.of({
+              importThread: (input) =>
+                imports.importThread(
+                  input.messages === undefined
+                    ? input
+                    : { ...input, continuationPrompt: undefined },
+                ),
+            }),
+          )
+        : coreWithoutConfig,
+    );
     // One signer for the tool that signs an upload URL and the route that checks it.
     const layerUploads = Layer.succeedContext(
       yield* Layer.mergeAll(AssetSigner.layer, DocumentText.layer).pipe(
@@ -466,9 +484,13 @@ const idle = (orchestrator: Orchestrator.OrchestratorV2["Service"], id: ThreadId
       ),
   );
 
-it.live.each([0, 2])(
-  "a thread moves with its conversation and work after %i lost import replies",
-  (lost) =>
+it.live.each([
+  { lost: 0, deferContinuation: false },
+  { lost: 2, deferContinuation: false },
+  { lost: 2, deferContinuation: true },
+])(
+  "a thread moves with its conversation and work (lost replies: $lost, deferred continuation: $deferContinuation)",
+  ({ lost, deferContinuation }) =>
     Effect.scoped(
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -476,7 +498,13 @@ it.live.each([0, 2])(
         const { root, laptopRepo, boxRepo } = yield* makeRepos;
         const boxTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
         const laptopTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), boxTurns);
+        const b = yield* serveBox(
+          boxRepo,
+          path.join(root, "box-state"),
+          boxTurns,
+          box,
+          deferContinuation,
+        );
         const dropped = yield* Ref.make(lost);
         // SCIENT-FORK: workspace metadata may change after an import was sent.
         const folders: Array<WorkspaceFolders.ThreadWorkspace["folders"][number]> = [];
@@ -510,6 +538,7 @@ it.live.each([0, 2])(
           yield* Effect.flip(start);
           const before = yield* a.orchestrator.getThreadProjection(threadId);
           expect(before.thread.handoff?.state).toBe("departing");
+          if (deferContinuation) expect(yield* Ref.get(boxTurns)).toEqual([]);
           // SCIENT-FORK: recovery must confirm the earlier import, not repack current files.
           folders.push({ name: "New checkout", path: boxRepo, isGitRepository: true });
           yield* a.handoff.settle(threadId);
@@ -527,7 +556,9 @@ it.live.each([0, 2])(
         expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(
           true,
         );
-        const [firstTurn] = yield* Ref.get(boxTurns);
+        const captured = yield* Ref.get(boxTurns);
+        expect(captured).toHaveLength(1);
+        const [firstTurn] = captured;
         expect(firstTurn?.text).toContain("LAPTOP_QUESTION");
         expect(firstTurn?.text).toContain("Continue where it left off.");
         // ...in a new worktree on the branch, with the commit and the edits.

@@ -59,7 +59,18 @@ export class ThreadImportOtherLinkError extends Schema.TaggedError<ThreadImportO
   }
 }
 
+// SCIENT-FORK: a recovery call must never create an import with an empty history.
+export class ThreadImportNotFoundError extends Schema.TaggedError<ThreadImportNotFoundError>()(
+  "ThreadImportNotFoundError",
+  { threadId: ThreadId },
+) {
+  override get message(): string {
+    return "This handoff has not been imported here.";
+  }
+}
+
 export type ThreadImportError =
+  | ThreadImportNotFoundError
   | ThreadImportWriteError
   | ThreadImportOtherLinkError
   | ThreadImportProjectMismatchError;
@@ -114,7 +125,7 @@ const make = Effect.gen(function* () {
 
   const historyEvents = (
     threadId: ThreadId,
-    messages: OrchestratorMcpThreadImportInput["messages"],
+    messages: NonNullable<OrchestratorMcpThreadImportInput["messages"]>,
   ): ReadonlyArray<OrchestrationV2DomainEvent> =>
     messages.flatMap((message, index) =>
       ImportedHistory.importedMessageEvents({
@@ -137,6 +148,9 @@ const make = Effect.gen(function* () {
           .pipe(Effect.orElseSucceed(() => null));
         let landed = existing;
         if (existing === null) {
+          // SCIENT-FORK: verify the import under the same lock that guards its creation.
+          if (input.messages === undefined)
+            return yield* new ThreadImportNotFoundError({ threadId });
           const workspace = input.workspace === undefined ? undefined : yield* input.workspace;
           const now = yield* DateTime.now;
           const thread: OrchestrationV2AppThread = {

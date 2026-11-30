@@ -173,6 +173,7 @@ export interface AcpSessionRuntimeOptions {
   readonly mcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   // SCIENT-FORK: report only overlaps that survive the negotiated transport filter.
   readonly reportMcpNameCollisions?: (names: ReadonlyArray<string>) => Effect.Effect<void>;
+  readonly connectorMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   /** Sent on every session/new, load, resume and fork; omitting them clears an agent's stored roots. */
   readonly additionalDirectories?: ReadonlyArray<string>;
   /** The thread's other folders, sent the same way when the agent advertises the capability. */
@@ -1144,6 +1145,8 @@ export interface AcpSessionRuntimeStartResult {
     | EffectAcpSchema.NewSessionResponse
     | EffectAcpSchema.ResumeSessionResponse;
   readonly modelConfigId: string | undefined;
+  // SCIENT-FORK: prompt failure diagnostics use the bridges this session received.
+  readonly connectorServerNames?: ReadonlySet<string>;
 }
 
 export interface AcpSessionActivationOptions {
@@ -1152,6 +1155,7 @@ export interface AcpSessionActivationOptions {
   readonly httpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   // SCIENT-FORK: resumed sessions can have a different MCP credential.
   readonly reportMcpNameCollisions?: (names: ReadonlyArray<string>) => Effect.Effect<void>;
+  readonly connectorMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   // SCIENT-FORK:START — Trusted fork-only identity fence.
   /** Trusted same-instance fork fence; never transmitted to the agent. */
   readonly rejectSourceSessionId?: boolean;
@@ -2105,6 +2109,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       | EffectAcpSchema.LoadSessionResponse
       | EffectAcpSchema.NewSessionResponse
       | EffectAcpSchema.ResumeSessionResponse,
+    connectorServerNames: ReadonlySet<string>,
   ): Effect.fn.Return<AcpSessionRuntimeStartResult, EffectAcpErrors.AcpError> {
     const current = yield* getStartedState;
     const meta = sessionSetupResult._meta;
@@ -2143,6 +2148,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       initializeResult: current.initializeResult,
       sessionSetupResult,
       modelConfigId: nextModelConfigId,
+      connectorServerNames,
     } satisfies AcpStartedState;
     yield* Ref.set(toolCallsRef, new Map());
     yield* Ref.set(assistantSegmentRef, { nextSegmentIndex: 0 });
@@ -2557,6 +2563,22 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     // SCIENT-FORK:END
   });
 
+  // SCIENT-FORK: compare registrations by identity, since settings can reuse a connector name.
+  const connectorNames = (
+    servers: ReadonlyArray<EffectAcpSchema.McpServer>,
+    activationOptions?: AcpSessionActivationOptions,
+  ): ReadonlySet<string> => {
+    const bridges =
+      activationOptions === undefined
+        ? options.connectorMcpServers
+        : activationOptions.connectorMcpServers;
+    return new Set(
+      (bridges ?? []).flatMap((server) =>
+        typeof server.name === "string" && servers.includes(server) ? [server.name] : [],
+      ),
+    );
+  };
+
   const sessionSetupFields = (initializeResult: EffectAcpSchema.InitializeResponse) => {
     const meta = options.sessionMeta?.(initializeResult);
     const additionalDirectories = [
@@ -2631,6 +2653,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         | EffectAcpSchema.NewSessionResponse
         | EffectAcpSchema.ResumeSessionResponse;
       const additionalDirectories = sessionSetupFields(initializeResult);
+      const mcpServers = yield* sessionMcpServers(initializeResult);
       if (options.resumeSessionId) {
         sessionId = options.resumeSessionId;
         if (
@@ -2641,7 +2664,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             sessionId,
             cwd: options.cwd,
             ...additionalDirectories,
-            mcpServers: yield* sessionMcpServers(initializeResult),
+            mcpServers,
           } satisfies EffectAcpSchema.LoadSessionRequest;
           sessionSetupResult = yield* runLoadSessionWithReplayIdle(loadPayload, initializeResult);
         } else if (initializeResult.agentCapabilities?.sessionCapabilities?.resume != null) {
@@ -2649,7 +2672,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             sessionId,
             cwd: options.cwd,
             ...additionalDirectories,
-            mcpServers: yield* sessionMcpServers(initializeResult),
+            mcpServers,
           } satisfies EffectAcpSchema.ResumeSessionRequest;
           sessionSetupResult = yield* runLoggedRequest(
             "session/resume",
@@ -2665,7 +2688,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       } else {
         const createPayload = {
           cwd: options.cwd,
-          mcpServers: yield* sessionMcpServers(initializeResult),
+          mcpServers,
           ...additionalDirectories,
         } satisfies EffectAcpSchema.NewSessionRequest;
         const created = yield* runLoggedRequest(
@@ -2677,7 +2700,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         sessionSetupResult = created;
       }
 
-      return { sessionId, sessionSetupResult };
+      return { sessionId, sessionSetupResult, connectorServerNames: connectorNames(mcpServers) };
     });
 
     if (options.authenticateEagerly === true) {
@@ -2697,7 +2720,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         acp.agent.authenticate(authenticatePayload),
       );
     }
-    const { sessionId, sessionSetupResult } = yield* setupSession.pipe(
+    const { sessionId, sessionSetupResult, connectorServerNames } = yield* setupSession.pipe(
       Effect.catchIf(
         (error) =>
           !(!isAcpAuthenticationRequired(error) || options.authenticateOnAuthRequired === false),
@@ -2713,6 +2736,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       initializeResult,
       sessionSetupResult,
       modelConfigId: extractModelConfigId(sessionSetupResult),
+      connectorServerNames,
     } satisfies AcpStartedState;
     return nextState;
   });
@@ -2934,16 +2958,27 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       start.pipe(
         Effect.flatMap(
           Effect.fnUntraced(function* (started) {
+            const mcpServers = yield* sessionMcpServers(
+              started.initializeResult,
+              activationOptions,
+            );
             const requestPayload = {
               sessionId,
               cwd: options.cwd,
               ...sessionSetupFields(started.initializeResult),
-              mcpServers: yield* sessionMcpServers(started.initializeResult, activationOptions),
+              mcpServers,
             } satisfies EffectAcpSchema.LoadSessionRequest;
-            return yield* runLoadSessionWithReplayIdle(requestPayload, started.initializeResult);
+            const response = yield* runLoadSessionWithReplayIdle(
+              requestPayload,
+              started.initializeResult,
+            );
+            return yield* adoptSession(
+              sessionId,
+              response,
+              connectorNames(mcpServers, activationOptions),
+            );
           }),
         ),
-        Effect.flatMap((response) => adoptSession(sessionId, response)),
         Effect.tap((started) => followLateSessionLoad(started)),
       ),
     resumeSession: (sessionId, activationOptions) =>
@@ -2951,53 +2986,68 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         Effect.tap(() => cancelLateSessionLoad),
         Effect.flatMap(
           Effect.fnUntraced(function* (started) {
+            const mcpServers = yield* sessionMcpServers(
+              started.initializeResult,
+              activationOptions,
+            );
             const requestPayload = {
               sessionId,
               cwd: options.cwd,
               ...sessionSetupFields(started.initializeResult),
-              mcpServers: yield* sessionMcpServers(started.initializeResult, activationOptions),
+              mcpServers,
             } satisfies EffectAcpSchema.ResumeSessionRequest;
-            return yield* runLoggedRequest(
+            const response = yield* runLoggedRequest(
               "session/resume",
               requestPayload,
               acp.agent.resumeSession(requestPayload),
             );
+            return yield* adoptSession(
+              sessionId,
+              response,
+              connectorNames(mcpServers, activationOptions),
+            );
           }),
         ),
-        Effect.flatMap((response) => adoptSession(sessionId, response)),
       ),
     forkSession: (sessionId, activationOptions, meta) =>
       start.pipe(
         Effect.tap(() => cancelLateSessionLoad),
         Effect.flatMap(
           Effect.fnUntraced(function* (started) {
+            const mcpServers = yield* sessionMcpServers(
+              started.initializeResult,
+              activationOptions,
+            );
             const requestPayload = {
               sessionId,
               cwd: options.cwd,
               ...sessionSetupFields(started.initializeResult),
-              mcpServers: yield* sessionMcpServers(started.initializeResult, activationOptions),
+              mcpServers,
               ...(meta === undefined ? {} : { _meta: meta }),
             } satisfies EffectAcpSchema.ForkSessionRequest;
-            return yield* runLoggedRequest(
+            const response = yield* runLoggedRequest(
               "session/fork",
               requestPayload,
               acp.agent.forkSession(requestPayload),
             );
+            // SCIENT-FORK: refuse source reuse before adopting response settings.
+            if (
+              activationOptions?.rejectSourceSessionId === true &&
+              response.sessionId === sessionId
+            ) {
+              return yield* new EffectAcpErrors.AcpRequestError({
+                code: -32603,
+                errorMessage:
+                  "ACP fork returned the source native thread instead of a new conversation.",
+              });
+            }
+            return yield* adoptSession(
+              response.sessionId,
+              response,
+              connectorNames(mcpServers, activationOptions),
+            );
           }),
         ),
-        // SCIENT-FORK:START — Refuse source reuse before adopting response settings.
-        Effect.flatMap((response) =>
-          activationOptions?.rejectSourceSessionId === true && response.sessionId === sessionId
-            ? Effect.fail(
-                new EffectAcpErrors.AcpRequestError({
-                  code: -32603,
-                  errorMessage:
-                    "ACP fork returned the source native thread instead of a new conversation.",
-                }),
-              )
-            : adoptSession(response.sessionId, response),
-        ),
-        // SCIENT-FORK:END
       ),
     listSessions: (cursor) => {
       const requestPayload = {

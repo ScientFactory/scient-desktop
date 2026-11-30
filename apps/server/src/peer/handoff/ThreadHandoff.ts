@@ -48,6 +48,8 @@ import * as HandoffGit from "./HandoffGit.ts";
 /** What the thread there starts with, unless the move names its own. */
 const DEFAULT_CONTINUATION =
   "This thread was just moved here from another machine, with its conversation and its uncommitted work. Continue where it left off.";
+const CONVERSATION_CONTINUATION =
+  "This thread was moved here with its conversation. Continue where it left off.";
 
 type HandoffState = OrchestrationV2ThreadHandoff["state"];
 
@@ -437,7 +439,24 @@ const make = Effect.gen(function* () {
           landing.value.thread.createdBy === "agent" &&
           landing.value.thread.creationSource === "mcp"
         ) {
-          return { threadId: expectedThreadId };
+          const landed = landing.value.thread;
+          if (landed.latestRunId !== null || landed.archived) return { threadId: expectedThreadId };
+          // History is committed before the continuation is dispatched. Replay that command
+          // without requiring the source files. Older peers reject the omitted history.
+          const resumed = yield* forwarding
+            .call(scope, ProjectToolkit.tools.scient_thread_import, handoff.environmentId, {
+              source,
+              projectId: landed.projectId,
+              title: thread.title,
+              modelSelection: thread.modelSelection,
+              runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
+              interactionMode: thread.interactionMode,
+              continuationPrompt:
+                handoff.continuationPrompt ??
+                (landed.worktreePath === null ? CONVERSATION_CONTINUATION : DEFAULT_CONTINUATION),
+            })
+            .pipe(Effect.option);
+          if (Option.isSome(resumed)) return resumed.value;
         }
       }
       // SCIENT-FORK:END
@@ -501,9 +520,7 @@ const make = Effect.gen(function* () {
           messages: yield* conversation(threadId),
           continuationPrompt:
             handoff.continuationPrompt ??
-            (packed === undefined
-              ? "This thread was moved here with its conversation. Continue where it left off."
-              : DEFAULT_CONTINUATION),
+            (packed === undefined ? CONVERSATION_CONTINUATION : DEFAULT_CONTINUATION),
           ...(packed === undefined || attachmentId === undefined
             ? {}
             : {

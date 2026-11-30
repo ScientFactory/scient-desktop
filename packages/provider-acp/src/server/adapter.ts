@@ -1373,6 +1373,7 @@ interface AcpMcpContext {
   readonly authorization?: string;
   // SCIENT-FORK:START — Scient Extensions connectors (remote MCP servers proxied by Scient).
   readonly connectorsDelivered?: boolean;
+  readonly connectorMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly reportMcpNameCollisions?: (names: ReadonlyArray<string>) => Effect.Effect<void>;
   // SCIENT-FORK:END
   /** Only proxy mode reaches the stdio and MCP-over-ACP bridges; Copilot lists every tool there. */
@@ -1523,6 +1524,7 @@ function acpMcpContext(
       ...userServers,
     ],
     connectorsDelivered: connectorBridges.length > 0,
+    connectorMcpServers: connectorBridges,
     ...(connectorBridges.length === 0
       ? {}
       : {
@@ -1585,6 +1587,9 @@ function acpMcpActivation(context: AcpMcpContext) {
     mcpServers: context.servers,
     acpMcpServers: context.acpServers,
     httpMcpServers: context.httpServers,
+    ...(context.connectorMcpServers === undefined
+      ? {}
+      : { connectorMcpServers: context.connectorMcpServers }),
     ...(context.reportMcpNameCollisions === undefined
       ? {}
       : { reportMcpNameCollisions: context.reportMcpNameCollisions }),
@@ -4002,17 +4007,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             ...(input.runtimePolicy.workspace === undefined
               ? {}
               : { extraRoots: input.runtimePolicy.workspace.extraRoots }),
-            mcpServers: mcpContext.servers,
+            ...acpMcpActivation(mcpContext),
             ...(flavor.application?.scientAwareness === undefined
               ? {}
               : {
                   scientAwareness: flavor.application.scientAwareness(mcpContext.capabilities),
                 }),
-            acpMcpServers: mcpContext.acpServers,
-            httpMcpServers: mcpContext.httpServers,
-            ...(mcpContext.reportMcpNameCollisions === undefined
-              ? {}
-              : { reportMcpNameCollisions: mcpContext.reportMcpNameCollisions }),
             ...(mcpContext.processEnvironment === undefined
               ? {}
               : { processEnvironment: mcpContext.processEnvironment }),
@@ -12056,12 +12056,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               flavor.watchPromptOutcome === undefined
                 ? undefined
                 : yield* flavor.watchPromptOutcome(requestedSessionId, {
-                    // SCIENT-FORK: which tool servers were Scient connectors.
-                    connectorServerNames: new Set(
-                      (yield* mcpSessions.read(turnInput.threadId))?.connectors.map(
-                        (connector) => connector.serverName,
-                      ) ?? [],
-                    ),
+                    // SCIENT-FORK: attribute errors to the bridges this native session received.
+                    connectorServerNames:
+                      (yield* Ref.get(activeSessionSetup))?.connectorServerNames ?? new Set(),
                   });
             const promptGeneration = yield* Ref.get(runtimeCallbackGeneration);
             const promptOptions = {
@@ -12189,12 +12186,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 flavor.watchPromptOutcome === undefined
                   ? undefined
                   : yield* flavor.watchPromptOutcome(context.nativeThreadId, {
-                      // SCIENT-FORK: which tool servers were Scient connectors.
-                      connectorServerNames: new Set(
-                        (yield* mcpSessions.read(context.input.threadId))?.connectors.map(
-                          (connector) => connector.serverName,
-                        ) ?? [],
-                      ),
+                      // SCIENT-FORK: attribute errors to the bridges this native session received.
+                      connectorServerNames:
+                        (yield* Ref.get(activeSessionSetup))?.connectorServerNames ?? new Set(),
                     });
               const dispatched = yield* Deferred.make<void, never>();
               const steered = yield* runRuntimeCallbackAtGeneration(

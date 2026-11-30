@@ -597,7 +597,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             code: "capability_denied",
             message: "Only a linked environment moving a thread here can import one.",
           });
-        if (input.messages.some((message) => Option.isNone(DateTime.make(message.createdAt))))
+        if (input.messages?.some((message) => Option.isNone(DateTime.make(message.createdAt))))
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",
             message: "Every message needs a createdAt that is a date.",
@@ -672,7 +672,8 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 : new OrchestratorMcpFailure({
                     code:
                       error._tag === "ThreadImportProjectMismatchError" ||
-                      error._tag === "ThreadImportOtherLinkError"
+                      error._tag === "ThreadImportOtherLinkError" ||
+                      error._tag === "ThreadImportNotFoundError"
                         ? "invalid_request"
                         : "orchestration_error",
                     message: error.message,

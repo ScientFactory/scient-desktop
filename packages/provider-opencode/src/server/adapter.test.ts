@@ -1668,7 +1668,7 @@ describe("OpenCodeAdapterV2", () => {
 
   // SCIENT-FORK:START — Scient Extensions connectors.
   it.effect(
-    "adds each connector beside Scient's server and reports the ones OpenCode did not connect",
+    "keeps settings servers and connectors distinct and reports undelivered connectors",
     () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -1705,12 +1705,27 @@ describe("OpenCodeAdapterV2", () => {
                 url: "http://127.0.0.1:43123/mcp/connectors/connector-notion",
               },
               {
+                connectorId: "connector-overlap",
+                serverName: "overlap",
+                displayName: "Overlap",
+                url: "http://127.0.0.1:43123/mcp/connectors/connector-overlap",
+              },
+              {
                 connectorId: "connector-sentry",
                 serverName: "sentry",
                 displayName: "Sentry",
                 url: "http://127.0.0.1:43123/mcp/connectors/connector-sentry",
               },
             ],
+            tools: {
+              ...EMPTY_MCP_PROVIDER_SESSION_TOOLS,
+              servers: [
+                {
+                  name: "overlap",
+                  transport: { type: "stdio", command: "settings-mcp", args: [], env: [] },
+                },
+              ],
+            },
             beginConnectorRegistration: Effect.sync((): McpConnectorRegistrationReporter => {
               begins++;
               return (outcome) => Effect.sync(() => void reports.push(outcome));
@@ -1785,6 +1800,10 @@ describe("OpenCodeAdapterV2", () => {
               name: "sentry",
               config: remote("http://127.0.0.1:43123/mcp/connectors/connector-sentry"),
             },
+            {
+              name: "overlap",
+              config: { type: "local", command: ["settings-mcp"], environment: {} },
+            },
           ]);
           assert.isTrue(prompted);
           assert.equal(begins, 1);
@@ -1793,6 +1812,7 @@ describe("OpenCodeAdapterV2", () => {
               withheld: [
                 { serverName: "github", reason: "registration-failed" },
                 { serverName: "notion", reason: "registration-failed" },
+                { serverName: "overlap", reason: "name-collision" },
                 { serverName: "sentry", reason: "registration-failed" },
               ],
             },

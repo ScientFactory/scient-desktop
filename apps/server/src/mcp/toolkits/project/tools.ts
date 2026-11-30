@@ -206,7 +206,7 @@ const ThreadLaunchTool = Tool.make("scient_thread_launch", {
 const ThreadImportTool = Tool.make("scient_thread_import", {
   ...shared,
   description:
-    "Create a thread here that continues a conversation handed off from another Scient environment. `messages` become its history; `continuationPrompt` starts its first run. A retry with the same `source` returns the same thread.",
+    "Create a thread here that continues a conversation handed off from another Scient environment. `messages` become its history; `continuationPrompt` starts its first run. A retry with the same `source` returns the same thread. Omit `messages` to retry only an existing import.",
   parameters: OrchestratorMcpThreadImportInput,
   success: OrchestratorMcpThreadImportResult,
   dependencies: [
