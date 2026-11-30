@@ -13,7 +13,8 @@ import {
   droidDefaultReasoningNote,
   droidReasoningNote,
   MISSING_KEY_STATUS,
-  modelConnectionStatus,
+  modelConnectionStatusKind,
+  modelConnectionStatusLabel,
   modelTestAgents,
   modelTestGuidance,
   modelUnavailableHint,
@@ -37,12 +38,14 @@ const available: ModelConnectionReadiness = {
 
 describe("model connection presentation", () => {
   it("does not confuse unreported limits with an unavailable agent-native model", () => {
-    expect(modelConnectionStatus(provider, available)).toBeUndefined();
-    expect(modelConnectionStatus(provider, { ...available, state: "needs_setup" })).toBe(
-      "Needs setup",
+    expect(modelConnectionStatusKind(provider, available)).toBeUndefined();
+    expect(modelConnectionStatusKind(provider, { ...available, state: "needs_setup" })).toBe(
+      "needs-setup",
     );
-    expect(modelConnectionStatus(provider, undefined)).toBe("Checking");
-    expect(modelConnectionStatus({ ...provider, probePending: true }, available)).toBe("Checking");
+    expect(modelConnectionStatusKind(provider, undefined)).toBe("checking");
+    expect(modelConnectionStatusKind({ ...provider, probePending: true }, available)).toBe(
+      "checking",
+    );
   });
   it("knows a connection's key is missing whatever else the reporting agent's status says", () => {
     const missing = {
@@ -57,10 +60,10 @@ describe("model connection presentation", () => {
       auth: { status: "unauthenticated" as const },
       modelConnections: [missing],
     };
-    expect(modelConnectionStatus(signedOut, missing)).toBe("Check agent");
+    expect(modelConnectionStatusKind(signedOut, missing)).toBe("check-agent");
     expect(connectionKeyMissing([signedOut], "lab")).toBe(true);
     const failing = { ...signedOut, status: "error" as const };
-    expect(modelConnectionStatus(failing, missing)).toBe("Check agent");
+    expect(modelConnectionStatusKind(failing, missing)).toBe("check-agent");
     expect(connectionKeyMissing([failing], "lab")).toBe(true);
     expect(connectionKeyMissing([signedOut], "other")).toBe(false);
     expect(
@@ -73,19 +76,35 @@ describe("model connection presentation", () => {
   });
   it("says a saved key is missing instead of a generic setup state", () => {
     expect(
-      modelConnectionStatus(provider, { ...available, state: "needs_setup", reason: "credential" }),
-    ).toBe(MISSING_KEY_STATUS);
+      modelConnectionStatusKind(provider, {
+        ...available,
+        state: "needs_setup",
+        reason: "credential",
+      }),
+    ).toBe("missing-key");
   });
   it("distinguishes installation, disabled, authentication and probe failures", () => {
-    expect(modelConnectionStatus({ ...provider, enabled: false }, available)).toBe("Disabled");
-    expect(modelConnectionStatus({ ...provider, installed: false }, undefined)).toBe(
-      "Not installed",
+    expect(modelConnectionStatusKind({ ...provider, enabled: false }, available)).toBe("disabled");
+    expect(modelConnectionStatusKind({ ...provider, installed: false }, undefined)).toBe(
+      "not-installed",
     );
-    expect(modelConnectionStatus({ ...provider, status: "error" }, undefined)).toBe("Check agent");
-    expect(modelConnectionStatus({ ...provider, status: "error" }, available)).toBe("Check agent");
+    expect(modelConnectionStatusKind({ ...provider, status: "error" }, undefined)).toBe(
+      "check-agent",
+    );
+    expect(modelConnectionStatusKind({ ...provider, status: "error" }, available)).toBe(
+      "check-agent",
+    );
     expect(
-      modelConnectionStatus({ ...provider, auth: { status: "unauthenticated" } }, undefined),
-    ).toBe("Check agent");
+      modelConnectionStatusKind({ ...provider, auth: { status: "unauthenticated" } }, undefined),
+    ).toBe("check-agent");
+  });
+  it("labels each connection status", () => {
+    expect(modelConnectionStatusLabel("needs-setup")).toBe("Needs setup");
+    expect(modelConnectionStatusLabel("checking")).toBe("Checking");
+    expect(modelConnectionStatusLabel("check-agent")).toBe("Check agent");
+    expect(modelConnectionStatusLabel("disabled")).toBe("Disabled");
+    expect(modelConnectionStatusLabel("not-installed")).toBe("Not installed");
+    expect(modelConnectionStatusLabel("missing-key")).toBe(MISSING_KEY_STATUS);
   });
   it("uses xAI Responses for new connections without rewriting saved completions", () => {
     expect(CUSTOM_MODEL_PRESETS.find((preset) => preset.id === "spacexai")?.protocol).toBe(

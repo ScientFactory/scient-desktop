@@ -18,6 +18,7 @@ import {
 import { Link } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import {
+  ArrowRightIcon,
   ChevronRightIcon,
   PlusIcon,
   EllipsisIcon,
@@ -77,6 +78,7 @@ import {
 } from "./ExtensionsPage";
 import { ExtensionIcon, type ExtensionTarget } from "./ExtensionRow";
 import { extensionsDiscoverEntry } from "./extensionsState";
+import { WHATSAPP_BUSINESS_SERVER } from "./accountServices";
 import {
   type ProviderExtensionGroup,
   providerExtensionAudience,
@@ -103,6 +105,7 @@ import {
 } from "./extensionsView";
 import { useInstalledEntries } from "./installedEntries";
 import { providerInventoryMessage } from "./providerInventoryCopy";
+import { ConnectorAccountKey } from "./ConnectorAccountKey";
 
 const isExtensionsError = Schema.is(ExtensionsError);
 
@@ -323,6 +326,27 @@ export function AboutCard({ rows }: { readonly rows: ReadonlyArray<Fact | null> 
   );
 }
 
+/**
+ * A link to a related extension's page, like Settings' "Getting started": as wide as its text, a
+ * faint hover, and an arrow that moves on hover. Its content is `RelatedExtension`.
+ */
+export const RELATED_EXTENSION_LINK_CLASS =
+  "group -mx-2 inline-flex w-fit items-center gap-2 rounded-lg px-2 py-1.5 text-sm font-medium text-foreground outline-none transition-colors hover:bg-foreground/[0.025] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+
+/** Inside a related extension's link: its icon and name, then an arrow. */
+export function RelatedExtension({ name }: { readonly name: string }) {
+  return (
+    <>
+      <ExtensionIcon name={name} size="inline" />
+      <span className="transition-colors group-hover:text-foreground/75">{name}</span>
+      <ArrowRightIcon
+        aria-hidden
+        className="size-4 text-muted-foreground transition-transform group-hover:translate-x-1"
+      />
+    </>
+  );
+}
+
 function ExternalLink({ href }: { readonly href: string }) {
   return (
     <a
@@ -515,7 +539,7 @@ function connectionDetail(
     return resolve(
       connector.auth.type === "credential" && connector.auth.storage === "bound"
         ? msg("The secret this service used is no longer available.")
-        : msg("The stored key is gone. Remove this service and add it again."),
+        : msg("The stored key is gone. Choose a key."),
     );
   }
   if (connector.local !== undefined) {
@@ -655,6 +679,20 @@ function AvailabilityRows({
   );
 }
 
+/** On WhatsApp Business's page: the way to a person's own WhatsApp, which Business can't read. */
+function OwnWhatsAppLink({ entryName }: { readonly entryName: string | undefined }) {
+  if (entryName !== WHATSAPP_BUSINESS_SERVER) return null;
+  return (
+    <Link
+      to="/settings/extensions/item/account/$serviceId"
+      params={{ serviceId: "whatsapp" }}
+      className={RELATED_EXTENSION_LINK_CLASS}
+    >
+      <RelatedExtension name="WhatsApp" />
+    </Link>
+  );
+}
+
 /** A connected service, optionally with the catalog or registry entry it came from. */
 function ConnectorDetail({
   connector,
@@ -770,6 +808,14 @@ function ConnectorDetail({
               ) : null}
             </MoreMenu>
           </CardRow>
+          {connector.auth.type === "credential" ? (
+            <CardRow>
+              <span className="min-w-0 flex-1 text-sm">
+                <T>Key</T>
+              </span>
+              <ConnectorAccountKey environmentId={environmentId} connector={connector} />
+            </CardRow>
+          ) : null}
           {local !== undefined && (local.changedBy !== undefined || local.forkedFrom) ? (
             <CardRow>
               <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">
@@ -913,6 +959,7 @@ function ConnectorDetail({
           <ActionFeedback feedback={actions.feedback} waitingForSignIn={actions.waitingForSignIn} />
         </div>
       </DetailSection>
+      <OwnWhatsAppLink entryName={entry?.name} />
       <ToolsSection
         canTest={allowed.canTest}
         locked={actions.locked}
@@ -1117,6 +1164,7 @@ function ServerDetail({
         </>
       }
     >
+      <OwnWhatsAppLink entryName={entry.name} />
       <DetailSection title={gt("Tools")}>
         <MutedCard>
           {entry.accountRequired === false

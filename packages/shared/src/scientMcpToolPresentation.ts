@@ -11,7 +11,8 @@ export type ScientMcpToolSummaryAction =
   | "scient-overleaf"
   | "scient-custom-models"
   | "scient-compute"
-  | "scient-transcription";
+  | "scient-transcription"
+  | "scient-whatsapp";
 
 function tool(
   labels: T3McpToolDefinition["labels"],
@@ -50,6 +51,12 @@ export const SCIENT_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   ),
   t3_account_fill: tool(["Fill", "Filling", "Filled", "a saved field"], "scient-accounts"),
   t3_account_add: tool(["Ask for", "Asking for", "Asked for", "a key"], "scient-accounts"),
+  t3_account_check: tool(["Check", "Checking", "Checked", "an account"], "scient-accounts"),
+  t3_account_manage: tool(["Change", "Changing", "Changed", "an account"], "scient-accounts"),
+  t3_browser_profiles: tool(
+    ["Manage", "Managing", "Managed", "browser profiles"],
+    "scient-accounts",
+  ),
   t3_connector_setup: tool(["Set up", "Setting up", "Set up", "a connector"], "scient-accounts"),
   t3_connector_list: tool(["List", "Listing", "Listed", "connectors"], "scient-accounts"),
   t3_connector_add: tool(["Add", "Adding", "Added", "a connector"], "scient-accounts"),
@@ -64,6 +71,18 @@ export const SCIENT_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   t3_papers_queue: tool(["Queue", "Queueing", "Queued", "papers to fetch"], "scient-accounts"),
   t3_papers_status: tool(["Check", "Checking", "Checked", "queued papers"], "scient-accounts"),
   // SCIENT-FORK:END
+  whatsapp_status: tool(["Check", "Checking", "Checked", "WhatsApp"], "scient-whatsapp"),
+  whatsapp_chats: tool(["List", "Listing", "Listed", "WhatsApp chats"], "scient-whatsapp"),
+  whatsapp_messages: tool(["Read", "Reading", "Read", "WhatsApp messages"], "scient-whatsapp"),
+  whatsapp_search: tool(
+    ["Search", "Searching", "Searched", "WhatsApp messages"],
+    "scient-whatsapp",
+  ),
+  whatsapp_contacts: tool(
+    ["Look up", "Looking up", "Looked up", "WhatsApp contacts"],
+    "scient-whatsapp",
+  ),
+  whatsapp_send: tool(["Send", "Sending", "Sent", "a WhatsApp message"], "scient-whatsapp"),
   preview_network: {
     displayName: "Read the preview page's requests",
     labels: ["Read", "Reading", "Read", "the preview page's requests"],
@@ -268,6 +287,7 @@ export const SCIENT_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   ),
   // T3's deferred-tool loader, which Scient's server also lists.
   tool_search: tool(["Load", "Loading", "Loaded", "more tools"], "capabilities"),
+  tool_call: tool(["Run", "Running", "Ran", "an MCP tool"], "capabilities"),
 };
 
 /** A skill's reader-facing name from a skill tool's input: `latex-authoring` → `Latex Authoring`. */

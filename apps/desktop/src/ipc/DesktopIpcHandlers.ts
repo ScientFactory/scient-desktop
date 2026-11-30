@@ -3,7 +3,6 @@ import { installAccountsIpc } from "../scient/accounts/ipc.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — the unread-answer badge owns the app icon (docs/internals/answer-attention.md).
 import { installUnreadAnswerBadge } from "../scient/answerAttention/ipc.ts";
-import { installRunningWorkReport } from "../scient/quitGuard/ipc.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — spelling dictionaries follow the language being written.
 import { noteSpellingSample } from "../scient/spelling/ipc.ts";
@@ -24,6 +23,15 @@ import * as Effect from "effect/Effect";
 
 // SCIENT-FORK:START — keep the computer awake while threads work.
 import { keepAwake } from "../scient/keepAwake/DesktopKeepAwake.ts";
+// SCIENT-FORK:END
+// SCIENT-FORK:START — Scient keeps running in the background.
+import {
+  getKeepRunningInBackground,
+  setKeepRunningInBackground,
+} from "../scient/backgroundRunning/DesktopBackgroundRunning.ts";
+// SCIENT-FORK:END
+// SCIENT-FORK:START — Quit reads this computer's running work when the person quits.
+import { installRunningWorkReader, setRunningWork } from "../scient/quitGuard/quitGuard.ts";
 // SCIENT-FORK:END
 
 import { receiveProviderAuthCallback, cancelProviderAuthCallback } from "./methods/providerAuth.ts";
@@ -59,6 +67,7 @@ import {
   ensureSshEnvironment,
   fetchSshEnvironmentDescriptor,
   fetchSshSessionState,
+  releaseSshTunnelClaim,
   resolveSshHost,
   resolveSshPasswordPrompt,
 } from "./methods/sshEnvironment.ts";
@@ -72,6 +81,7 @@ import {
 import {
   copyPngToClipboard,
   getAppBranding,
+  getDatabaseMigrationProgress,
   getLocalEnvironmentBootstraps,
   getLocalEnvironmentBearerToken,
   installRelayTelemetryEnabled,
@@ -134,9 +144,14 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   // SCIENT-FORK:START — keep the computer awake while threads work.
   yield* ipc.handle(keepAwake);
   // SCIENT-FORK:END
+  // SCIENT-FORK:START — Scient keeps running in the background.
+  yield* ipc.handleSync(getKeepRunningInBackground);
+  yield* ipc.handle(setKeepRunningInBackground);
+  // SCIENT-FORK:END
   // SCIENT-FORK:START — replaces upstream's installNotificationBadge(): one owner for the app icon.
   yield* installUnreadAnswerBadge();
-  yield* installRunningWorkReport;
+  yield* installRunningWorkReader;
+  yield* ipc.handle(setRunningWork);
   // SCIENT-FORK:END
   yield* PreviewIpc.installPreviewEventForwarding();
 
@@ -158,10 +173,12 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   // SCIENT-FORK:START — consented update restarts: save barriers and restart receipts.
   yield* ipc.handle(RestartReadinessIpc.getToken);
   yield* ipc.handle(RestartReadinessIpc.reportReady);
+  yield* ipc.handle(RestartReadinessIpc.reportSettled);
   yield* ipc.handle(UpdateSaveIpc.complete);
   // SCIENT-FORK:END
 
   yield* ipc.handleSync(getAppBranding);
+  yield* ipc.handle(getDatabaseMigrationProgress);
   yield* installRelayTelemetryEnabled();
   yield* ipc.handleSync(getSystemLocale);
   yield* ipc.handleSync(getPreferredSystemLanguages);
@@ -196,6 +213,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(resolveSshHost);
   yield* ipc.handle(ensureSshEnvironment);
   yield* ipc.handle(disconnectSshEnvironment);
+  yield* ipc.handle(releaseSshTunnelClaim);
   yield* ipc.handle(fetchSshEnvironmentDescriptor);
   yield* ipc.handle(bootstrapSshBearerSession);
   yield* ipc.handle(fetchSshSessionState);

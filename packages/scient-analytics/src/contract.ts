@@ -24,6 +24,9 @@ export const ANALYTICS_EVENT_NAMES = [
   "app.diagnostics",
   "app.update.outcome",
   "app.update.summary",
+  "app.startup.timing",
+  "app.background.summary",
+  "app.background.event",
   "server.boot.heartbeat",
   "install.owner_observed",
   "install.account_observed",
@@ -1134,6 +1137,122 @@ function updateSummaryProperties(input: Readonly<Record<string, unknown>>) {
   };
 }
 
+/** Doubling steps the desktop computes before it journals a time; nothing finer is accepted. */
+const STARTUP_BUCKETS = ["under-2s", "2-4s", "4-8s", "8-15s", "15-30s", "30-60s", "over-60s"];
+const LAUNCH_KINDS = ["first-after-install", "first-after-update", "later"];
+
+function startupTimingProperties(input: Readonly<Record<string, unknown>>) {
+  closedEvent(input);
+  const backendReadyBucket = property(input, "backendReadyBucket");
+  const windowShownBucket = property(input, "windowShownBucket");
+  return {
+    launchKind: closedCategory(property(input, "launchKind"), LAUNCH_KINDS),
+    platform: closedCategory(property(input, "platform"), [...PLATFORM_VALUES]),
+    architecture: closedCategory(property(input, "architecture"), [...ARCHITECTURE_VALUES]),
+    uiReadyBucket: closedCategory(property(input, "uiReadyBucket"), STARTUP_BUCKETS),
+    ...(backendReadyBucket === undefined
+      ? {}
+      : { backendReadyBucket: closedCategory(backendReadyBucket, STARTUP_BUCKETS) }),
+    ...(windowShownBucket === undefined
+      ? {}
+      : { windowShownBucket: closedCategory(windowShownBucket, STARTUP_BUCKETS) }),
+    projectRestored: normalizedBoolean(property(input, "projectRestored")),
+  };
+}
+
+// Windowless time: minutes after a window closes up to days left running in the background.
+const BACKGROUND_TIME_BUCKETS = [
+  "under-1m",
+  "1-10m",
+  "10-60m",
+  "1-6h",
+  "6-24h",
+  "1-3d",
+  "3-7d",
+  "over-7d",
+];
+const BACKGROUND_SET_BY = ["default", "person"];
+const BACKGROUND_RETURN_VIA = ["tray", "dock", "second-launch", "other"];
+/** Each kind with the `via` values it can carry; a kind not listed carries none. */
+const BACKGROUND_EVENT_VIA: Readonly<Record<string, ReadonlyArray<string>>> = {
+  "window-returned": BACKGROUND_RETURN_VIA,
+  "window-not-shown": BACKGROUND_RETURN_VIA,
+  quit: ["tray", "other"],
+};
+const BACKGROUND_EVENT_KINDS = [
+  ...Object.keys(BACKGROUND_EVENT_VIA),
+  "tray-failed",
+  "splash-fallback",
+  "backend-restarted",
+  "setting-changed",
+];
+
+function backgroundSummaryProperties(input: Readonly<Record<string, unknown>>) {
+  closedEvent(input);
+  const reason = closedCategory(property(input, "reason"), ["launch", "daily", "quit"]);
+  return {
+    reason,
+    platform: closedCategory(property(input, "platform"), [...PLATFORM_VALUES]),
+    enabled: normalizedBoolean(property(input, "enabled")),
+    setBy: closedCategory(property(input, "setBy"), BACKGROUND_SET_BY),
+    ...(reason === "daily" || reason === "quit"
+      ? {
+          windowlessCount: countOrZero(property(input, "windowlessCount")),
+          windowlessTimeBucket: closedCategory(
+            property(input, "windowlessTimeBucket"),
+            BACKGROUND_TIME_BUCKETS,
+          ),
+        }
+      : {}),
+  };
+}
+
+function backgroundEventProperties(input: Readonly<Record<string, unknown>>) {
+  closedEvent(input);
+  const kind = closedCategory(property(input, "kind"), BACKGROUND_EVENT_KINDS);
+  const via = BACKGROUND_EVENT_VIA[kind];
+  return {
+    kind,
+    platform: closedCategory(property(input, "platform"), [...PLATFORM_VALUES]),
+    ...(via === undefined ? {} : { via: closedCategory(property(input, "via"), via) }),
+    // `prompt` is a free-text key the wire contract refuses, so the field is `quitPrompt`.
+    ...(kind === "quit"
+      ? {
+          quitPrompt: closedCategory(property(input, "quitPrompt"), [
+            "none",
+            "confirmed",
+            "cancelled",
+          ]),
+        }
+      : {}),
+    ...(kind === "tray-failed"
+      ? { reason: closedCategory(property(input, "reason"), ["no-icon", "error"]) }
+      : {}),
+    ...(kind === "setting-changed"
+      ? {
+          enabled: normalizedBoolean(property(input, "enabled")),
+          previousSetBy: closedCategory(property(input, "previousSetBy"), BACKGROUND_SET_BY),
+        }
+      : {}),
+    ...(via === undefined
+      ? {}
+      : optionalClosed(input, "windowlessBucket", BACKGROUND_TIME_BUCKETS)),
+  };
+}
+
+const HOUR_MS = 3_600_000;
+
+/**
+ * The time an event is sent with, in epoch ms. Startup timing shares its session with
+ * `app.session.started`, so an exact time would give the gap between them to the millisecond; it
+ * is sent by the hour.
+ */
+export function exportedOccurredAtMs(name: string, occurredAtMs: number): number {
+  return name === "app.startup.timing"
+    ? Math.floor(occurredAtMs / HOUR_MS) * HOUR_MS
+    : occurredAtMs;
+}
+
 function turnTerminalStatus(value: unknown): string {
   if (value === "cancelled" || value === "interrupted") return "stopped";
   return normalizedEnum(value, new Set(["completed", "failed", "stopped"]), "other");
@@ -1443,6 +1562,27 @@ function normalizeEvent(
         privacyLevel: "essential",
         priority: "summary",
         properties: updateSummaryProperties(input),
+      };
+    case "app.startup.timing":
+      return {
+        name,
+        privacyLevel: "essential",
+        priority: "core",
+        properties: startupTimingProperties(input),
+      };
+    case "app.background.summary":
+      return {
+        name,
+        privacyLevel: "essential",
+        priority: "summary",
+        properties: backgroundSummaryProperties(input),
+      };
+    case "app.background.event":
+      return {
+        name,
+        privacyLevel: "essential",
+        priority: "core",
+        properties: backgroundEventProperties(input),
       };
     case "app.session.started":
       return {

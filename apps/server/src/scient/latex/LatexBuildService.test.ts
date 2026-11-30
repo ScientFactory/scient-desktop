@@ -25,6 +25,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 
 import * as Stream from "effect/Stream";
+import * as Clock from "effect/Clock";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../config.ts";
@@ -1243,8 +1244,10 @@ describe("LatexBuildService", () => {
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
-  it.live("finishes a completed compiler even when its output pipe stays open", () =>
+  it.effect("finishes a completed compiler even when its output pipe stays open", () =>
     Effect.gen(function* () {
+      const draining = yield* Deferred.make<void>();
+      const clock = yield* TestClock.testClockWith(Effect.succeed);
       const h = yield* makeHarness({
         compiles: [
           { transcript: "", exitCode: 0, pdf: minimalPdf("completed"), outputNeverEnds: true },
@@ -1253,10 +1256,22 @@ describe("LatexBuildService", () => {
       yield* Effect.gen(function* () {
         const service = yield* LatexBuildService;
         yield* service.requestBuild(h.buildInput);
+        yield* Deferred.await(draining);
+        expect(yield* Ref.get(h.cancelCount)).toBe(0);
+        yield* clock.adjust(Duration.seconds(2));
         expect((yield* awaitTerminal(service, h.buildInput)).state).toBe("succeeded");
         expect(yield* Ref.get(h.cancelCount)).toBe(1);
-      }).pipe(Effect.provide(h.serviceLayer));
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+      }).pipe(
+        Effect.provide(h.serviceLayer),
+        Effect.provideService(Clock.Clock, {
+          ...clock,
+          sleep: (duration) =>
+            Duration.toMillis(duration) === 2000
+              ? Deferred.succeed(draining, undefined).pipe(Effect.andThen(clock.sleep(duration)))
+              : clock.sleep(duration),
+        }),
+      );
+    }).pipe(Effect.provide(Layer.merge(NodeServices.layer, TestClock.layer())), Effect.scoped),
   );
 
   it.live("ignores legacy output and ownership markers without requiring manual cleanup", () =>

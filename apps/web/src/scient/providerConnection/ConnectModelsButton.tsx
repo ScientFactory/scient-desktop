@@ -23,9 +23,10 @@ const CustomModelsContent = lazy(() =>
 type ConnectModelsButtonProps = {
   /**
    * `setup-action` is an assisted setup frame's one primary action;
-   * `setup-secondary` sits quietly under another primary action.
+   * `setup-secondary` sits quietly under another primary action;
+   * `banner` matches the other buttons in a composer banner.
    */
-  appearance?: "outline" | "setup-action" | "setup-secondary";
+  appearance?: "outline" | "setup-action" | "setup-secondary" | "banner";
   environmentId: EnvironmentId;
   instanceId: ProviderInstanceId;
   /** Provider-owned sign-in flow; absent for agents without account capabilities. */
@@ -62,6 +63,16 @@ function ConnectModelsDialog({
     <>
       {appearance === "outline" ? (
         <Button size="sm" variant="outline" ref={triggerRef} onClick={() => setDialogOpen(true)}>
+          <T>Connect models</T>
+        </Button>
+      ) : appearance === "banner" ? (
+        <Button
+          size="xs"
+          type="button"
+          variant="ghost"
+          ref={triggerRef}
+          onClick={() => setDialogOpen(true)}
+        >
           <T>Connect models</T>
         </Button>
       ) : (

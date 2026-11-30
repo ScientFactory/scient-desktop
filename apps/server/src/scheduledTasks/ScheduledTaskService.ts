@@ -61,6 +61,10 @@ import {
   waitForRunOrWorktreeSetupHold,
 } from "../scient/orchestration/WorktreeSetupHoldReport.ts";
 // SCIENT-FORK:END
+// SCIENT-FORK:START — Scient Accounts: a task pinned to a sign-in runs only where it works.
+import { ACCOUNTS_AWAIT_PERSON } from "../scient/accounts/awaitPerson.ts";
+import { AWAITS_PERSON, PINNED_WEBHOOK, ScheduledRunGate } from "../scient/accounts/taskPins.ts";
+// SCIENT-FORK:END
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -86,6 +90,7 @@ import {
 import { describeFailedWebhookFilter, findFailedWebhookFilter } from "./webhookFilter.ts";
 import { constantTimeEquals, verifyWebhookSignature } from "./webhookVerification.ts";
 import { withLocalTracing } from "@t3tools/shared/relayTracing";
+import { routineSpan } from "@t3tools/shared/observability";
 
 export const WEBHOOK_ROUTE_PREFIX = "/api/hooks";
 
@@ -505,6 +510,21 @@ export const layer = Layer.effect(
     const scheduler = yield* Scheduler.Scheduler;
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
+    // SCIENT-FORK:START — Scient Accounts: present when Accounts runs beside the scheduler.
+    const runGate = yield* Effect.serviceOption(ScheduledRunGate);
+    // SCIENT-FORK:END
+    // A folder that is not a Git repository, Scratch included, cannot hold a worktree.
+    // Checked at fire time too: rows saved before this fallback, or whose folder has
+    // since stopped being a repository, still carry a worktree strategy.
+    const resolveWorkspaceStrategy = Effect.fn("ScheduledTaskService.resolveWorkspaceStrategy")(
+      function* (projectId: ProjectId, strategy: ScheduledTask["workspaceStrategy"]) {
+        return strategy.type === "worktree" &&
+          ((yield* managedFolders.isScratchProject(projectId)) ||
+            (yield* threadLaunch.isNonGitProject(projectId)))
+          ? ({ type: "root" } as const)
+          : strategy;
+      },
+    );
     const webhookPolicyOrganization = ManagedPolicy.deniedBy(managedPolicy, "webhookTasks");
     // Existing webhook tasks stay stored but report why they do not run.
     const webhookPolicyBlock =
@@ -532,6 +552,13 @@ export const layer = Layer.effect(
       ReadonlyMap<ScheduledTaskId, ReadonlyArray<number>>
     >(new Map());
     const activeRuns = yield* Ref.make<ReadonlySet<ScheduledTaskId>>(new Set());
+    // SCIENT-FORK:START — Scient Accounts: each occurrence waiting at the Accounts gate for the
+    // person (its next run under its schedule): it is not missed while it waits. A save that keeps
+    // both, a new title say, keeps the occurrence.
+    const awaitingPerson = new Map<ScheduledTaskId, string>();
+    const occurrenceOf = (task: ScheduledTask) =>
+      `${task.nextRunAt}\u0000${JSON.stringify(task.schedule)}`;
+    // SCIENT-FORK:END
     // Notifications re-emit the full list; slow subscribers need only the newest dirty signal.
     const changesPubSub = yield* PubSub.sliding<void>(1);
     const dueTasks = DueHint.make();
@@ -736,7 +763,6 @@ export const layer = Layer.effect(
           model_selection_json = excluded.model_selection_json,
           runtime_mode = excluded.runtime_mode,
           interaction_mode = excluded.interaction_mode,
-          creation_source = excluded.creation_source,
           updated_at = excluded.updated_at,
           -- Keep a next_run_at that a finishing run moved during this save, unless
           -- another edit changed the schedule or enabled state meanwhile.
@@ -1069,6 +1095,25 @@ export const layer = Layer.effect(
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
         }
 
+        // SCIENT-FORK:START — Scient Accounts: a pinned sign-in that doesn't work here skips this
+        // occurrence with its reason; nothing retries it in a loop. An occurrence nobody is there
+        // for stays due while Accounts would ask the person to open. A webhook task is never
+        // pinned (`PINNED_WEBHOOK`): its delivery reads no pin, so it never opens Accounts.
+        if (Option.isSome(runGate) && webhook === undefined) {
+          const blocked = yield* runGate.value.beforeRun(active);
+          if (blocked === AWAITS_PERSON) {
+            if (trigger !== "scheduled")
+              return yield* taskError(ACCOUNTS_AWAIT_PERSON, { taskId: active.id });
+            awaitingPerson.set(active.id, occurrenceOf(active));
+            return { task: active, threadId: null, dispatchFailed: false };
+          }
+          awaitingPerson.delete(active.id);
+          if (blocked !== undefined) {
+            yield* rescheduleMissedRun(active, startedAt, "pinned sign-in", blocked);
+            return { task: active, threadId: null, dispatchFailed: false };
+          }
+        }
+        // SCIENT-FORK:END
         if (webhook === undefined) yield* markRunning(active.id, startedAtIso);
         else
           yield* sql
@@ -1137,30 +1182,32 @@ export const layer = Layer.effect(
         const result =
           active.threadId === null
             ? yield* Effect.exit(
-                threadLaunch
-                  .launch({
-                    commandId,
-                    projectId: active.projectId,
-                    title: active.title,
-                    modelSelection: active.modelSelection,
-                    runtimeMode: active.runtimeMode,
-                    interactionMode: active.interactionMode,
-                    workspaceStrategy: active.workspaceStrategy,
-                    initialMessage: {
-                      messageId,
-                      scheduledTaskId: active.id,
-                      text: prompt,
-                      attachments: [],
-                    },
-                    createdBy: active.createdBy,
-                    creationSource: active.creationSource,
-                  })
-                  .pipe(
-                    Effect.map((launched) => launched.threadId),
-                    Effect.tap((threadId) =>
-                      threadMode === "new_thread" ? Effect.void : bindThread(active, threadId),
-                    ),
+                resolveWorkspaceStrategy(active.projectId, active.workspaceStrategy).pipe(
+                  Effect.flatMap((workspaceStrategy) =>
+                    threadLaunch.launch({
+                      commandId,
+                      projectId: active.projectId,
+                      title: active.title,
+                      titleRenamed: true,
+                      modelSelection: active.modelSelection,
+                      runtimeMode: active.runtimeMode,
+                      interactionMode: active.interactionMode,
+                      workspaceStrategy,
+                      initialMessage: {
+                        messageId,
+                        scheduledTaskId: active.id,
+                        text: prompt,
+                        attachments: [],
+                      },
+                      createdBy: active.createdBy,
+                      creationSource: active.creationSource,
+                    }),
                   ),
+                  Effect.map((launched) => launched.threadId),
+                  Effect.tap((threadId) =>
+                    threadMode === "new_thread" ? Effect.void : bindThread(active, threadId),
+                  ),
+                ),
               )
             : yield* Effect.exit(
                 // The stored selection only seeds fresh threads. A bound run
@@ -1279,7 +1326,12 @@ export const layer = Layer.effect(
                 const next = new Set(active);
                 next.delete(task.id);
                 return next;
-              })
+              }).pipe(
+                // SCIENT-FORK:START — Scient Accounts: a replay waiting on this run wakes once it
+                // can start, not on the run's own earlier change.
+                Effect.andThen(PubSub.publish(changesPubSub, undefined)),
+                // SCIENT-FORK:END
+              )
             : Effect.void,
       );
     });
@@ -1324,56 +1376,60 @@ export const layer = Layer.effect(
       if (updated.length > 0) yield* notifyChanged;
     });
 
-    const runDueTasks = Effect.fn("ScheduledTaskService.runDueTasks")(function* () {
-      const now = yield* localNow;
-      const nowMs = DateTime.toEpochMillis(now);
-      if (yield* dueTasks.isIdle(nowMs)) return;
-      const readVersion = yield* dueTasks.version;
-      const [next] = yield* sql<{ next_run_at: string | null }>`
+    const runDueTasks = Effect.fn("ScheduledTaskService.runDueTasks", { attributes: routineSpan })(
+      function* () {
+        const now = yield* localNow;
+        const nowMs = DateTime.toEpochMillis(now);
+        if (yield* dueTasks.isIdle(nowMs)) return;
+        const readVersion = yield* dueTasks.version;
+        const [next] = yield* sql<{ next_run_at: string | null }>`
         SELECT MIN(next_run_at) AS next_run_at FROM scheduled_tasks
         WHERE enabled = 1 AND next_run_at IS NOT NULL AND last_run_status <> 'running'
       `.pipe(
-        NodeSqliteClient.readOnly,
-        Effect.mapError((cause) => taskError("Could not list schedule tasks.", { cause })),
-      );
-      // Compare as text like listDueTasks: expanded years (`+011533-…`) sort first but parse far ahead.
-      const nextRunAt = next?.next_run_at ?? null;
-      if (nextRunAt === null || nextRunAt > iso(now)) {
-        const nextDueAt =
-          nextRunAt === null
-            ? Option.some(Infinity)
-            : DateTime.make(nextRunAt).pipe(Option.map(DateTime.toEpochMillis));
-        if (Option.isSome(nextDueAt) && nextDueAt.value > nowMs) {
-          yield* dueTasks.record(readVersion, nextDueAt.value, nowMs);
+          NodeSqliteClient.readOnly,
+          Effect.mapError((cause) => taskError("Could not list schedule tasks.", { cause })),
+        );
+        // Compare as text like listDueTasks: expanded years (`+011533-…`) sort first but parse far ahead.
+        const nextRunAt = next?.next_run_at ?? null;
+        if (nextRunAt === null || nextRunAt > iso(now)) {
+          const nextDueAt =
+            nextRunAt === null
+              ? Option.some(Infinity)
+              : DateTime.make(nextRunAt).pipe(Option.map(DateTime.toEpochMillis));
+          if (Option.isSome(nextDueAt) && nextDueAt.value > nowMs) {
+            yield* dueTasks.record(readVersion, nextDueAt.value, nowMs);
+          }
+          return;
         }
-        return;
-      }
-      const tasks = yield* listDueTasks(now).pipe(
-        Effect.mapError((cause) => taskError("Could not list schedule tasks.", { cause })),
-      );
-      const due = tasks.flatMap((task) =>
-        task.nextRunAt === null ? [] : [{ task, dueAt: DateTime.makeUnsafe(task.nextRunAt) }],
-      );
-      yield* Effect.forEach(
-        due,
-        ({ task, dueAt }) =>
-          Effect.suspend(() =>
-            isMissedFixedTimeRun(task.schedule, dueAt, now)
-              ? rescheduleMissedRun(
-                  task,
-                  now,
-                  "missed",
-                  "Missed a scheduled run because the server was not running at that time.",
-                )
-              : runTask(task, "scheduled"),
-          ).pipe(
-            Effect.catch((cause) =>
-              Effect.logWarning("Scheduled task run failed", { taskId: task.id, cause }),
+        const tasks = yield* listDueTasks(now).pipe(
+          Effect.mapError((cause) => taskError("Could not list schedule tasks.", { cause })),
+        );
+        const due = tasks.flatMap((task) =>
+          task.nextRunAt === null ? [] : [{ task, dueAt: DateTime.makeUnsafe(task.nextRunAt) }],
+        );
+        yield* Effect.forEach(
+          due,
+          ({ task, dueAt }) =>
+            Effect.suspend(() =>
+              isMissedFixedTimeRun(task.schedule, dueAt, now) &&
+              // SCIENT-FORK: an occurrence waiting at the Accounts gate wasn't missed.
+              awaitingPerson.get(task.id) !== occurrenceOf(task)
+                ? rescheduleMissedRun(
+                    task,
+                    now,
+                    "missed",
+                    "Missed a scheduled run because the server was not running at that time.",
+                  )
+                : runTask(task, "scheduled"),
+            ).pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("Scheduled task run failed", { taskId: task.id, cause }),
+              ),
             ),
-          ),
-        { concurrency: 1, discard: true },
-      );
-    });
+          { concurrency: 1, discard: true },
+        );
+      },
+    );
 
     // Recover crash-left running rows that the due-task filter would otherwise skip forever.
     yield* Effect.gen(function* () {
@@ -1475,7 +1531,7 @@ export const layer = Layer.effect(
       },
     );
 
-    const upsert: ScheduledTaskService["Service"]["upsert"] = Effect.fn(
+    const upsertNow: ScheduledTaskService["Service"]["upsert"] = Effect.fn(
       "ScheduledTaskService.upsert",
     )(function* (input) {
       // A webhook task the policy blocks can still be edited while it is off.
@@ -1505,6 +1561,20 @@ export const layer = Layer.effect(
       // keep their run history, and so real load failures propagate instead
       // of silently resetting an existing row.
       const existingTask = yield* findTask(id);
+      // SCIENT-FORK:START — Scient Accounts: a pinned task never becomes webhook-run, nor does a
+      // new task under the id of a deleted one, whose pin Accounts keeps. A fresh id has no pin.
+      const pinned =
+        input.schedule.type === "webhook" &&
+        existingTask?.schedule.type !== "webhook" &&
+        (input.id !== undefined || input.commandId !== undefined) &&
+        Option.isSome(runGate) &&
+        runGate.value.pinned !== undefined
+          ? yield* runGate.value.pinned(id)
+          : false;
+      // Whether a pin names it can't be read while nobody can answer Accounts' dialog: not yet.
+      if (pinned === AWAITS_PERSON) return yield* taskError(ACCOUNTS_AWAIT_PERSON, { taskId: id });
+      if (pinned) return yield* taskError(PINNED_WEBHOOK, { taskId: id });
+      // SCIENT-FORK:END
       const threadMode = resolveThreadMode(input, existingTask);
       const keptThreadId =
         input.threadId ?? (input.unbindThread === true ? null : (existingTask?.threadId ?? null));
@@ -1597,13 +1667,10 @@ export const layer = Layer.effect(
               return { token, secret, secretChanged };
             })
           : { token: null, secret: null, secretChanged: true };
-      // A folder that is not a Git repository, Scratch included, cannot hold a worktree.
-      const workspaceStrategy: ScheduledTask["workspaceStrategy"] =
-        input.workspaceStrategy.type === "worktree" &&
-        ((yield* managedFolders.isScratchProject(input.projectId)) ||
-          (yield* threadLaunch.isNonGitProject(input.projectId)))
-          ? { type: "root" }
-          : input.workspaceStrategy;
+      const workspaceStrategy = yield* resolveWorkspaceStrategy(
+        input.projectId,
+        input.workspaceStrategy,
+      );
       const scheduleUnchanged =
         existingTask !== null &&
         existingTask.enabled === input.enabled &&
@@ -1645,6 +1712,15 @@ export const layer = Layer.effect(
       yield* notifyChanged;
       return { task: (yield* findTask(id)) ?? task };
     });
+    // SCIENT-FORK:START — Scient Accounts: a trigger edit and a pin of the same task never cross.
+    const upsert: ScheduledTaskService["Service"]["upsert"] = (input) => {
+      const id =
+        input.id ?? (input.commandId ? scheduledTaskIdForCommand(input.commandId) : undefined);
+      return id !== undefined && Option.isSome(runGate) && runGate.value.withTaskEdit !== undefined
+        ? runGate.value.withTaskEdit(id, upsertNow(input))
+        : upsertNow(input);
+    };
+    // SCIENT-FORK:END
 
     const setEnabled: ScheduledTaskService["Service"]["setEnabled"] = Effect.fn(
       "ScheduledTaskService.setEnabled",
@@ -2589,7 +2665,9 @@ export const layer = Layer.effect(
       );
     });
 
-    const dispatchPending = Effect.fn("ScheduledTaskService.dispatchPendingWebhooks")(function* () {
+    const dispatchPending = Effect.fn("ScheduledTaskService.dispatchPendingWebhooks", {
+      attributes: routineSpan,
+    })(function* () {
       const now = DateTime.toEpochMillis(yield* localNow);
       if (yield* pendingWebhooks.isIdle(now)) return;
       const readVersion = yield* pendingWebhooks.version;

@@ -5,6 +5,8 @@ import { waitForTestReceipt } from "../../../test/receipt";
 import type { Editor, NodeViewRenderer, NodeViewRendererProps } from "@tiptap/core";
 import type { LatexMathFieldHandle } from "./LatexMathField";
 import { useImperativeHandle, useState, type ReactNode, type Ref } from "react";
+import { menuShortcut } from "../keyboard/presentation";
+import { userEvent } from "vitest/browser";
 import { PDF_FIT_WIDTH_PADDING } from "../pdf/pdfReaderModel";
 
 import { describe, expect, it, vi, type TestContext } from "vite-plus/test";
@@ -37,10 +39,12 @@ vi.mock("./mathReadingNodeView", async (importOriginal) => ({
 }));
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 import { LatexVisualEditor } from "./LatexVisualEditor";
+import { LatexPagedPresentation } from "./latexPagedPresentation";
 import { setLatexPageMarkers } from "./latexPageMarkers";
 import { latexPagedKey, pagedLayoutSettled } from "./latexPagedGeometry";
 import {
   createLatexVisualTestOwner,
+  readMountedLatexVisualTestEditor,
   useLatexVisualTestOwner,
   stubLatexReadingFonts,
 } from "./latexVisualTestOwner";
@@ -1059,43 +1063,74 @@ Control & 1 \\\\
     expect(current).not.toContain("textsuperscript");
   });
 
-  it("offers the Markdown Formatting card's character styles in the same order", async (testContext) => {
+  async function mountToolbar(draftKey: string, container = document.createElement("div")) {
+    await using resources = new AsyncDisposableStack();
+    // The toolbar lives in LatexVisualEditor and reads its real selection and command state.
+    resources.use(
+      vi
+        .spyOn(LatexPagedPresentation, "configure")
+        .mockReturnValue(LatexPagedPresentation.extend({ addProseMirrorPlugins: () => [] })),
+    );
+    container.style.height = "800px";
+    container.style.display = "flex";
+    container.style.flexDirection = "column";
+    const source = tex("Hello");
+    const owner = createLatexVisualTestOwner(source);
+    const screen = resources.use(
+      await _fixtureRender(
+        <LatexVisualEditor
+          source={source}
+          sourceSnapshot={owner.snapshot}
+          draftKey={draftKey}
+          fileRevision="r1"
+          disabled={false}
+          onEditingChange={() => {}}
+          onOpenSource={() => {}}
+          onEdit={owner.edit}
+        />,
+        { container, router: false },
+      ),
+    );
+    await vi.waitUntil(() => readMountedLatexVisualTestEditor(screen.container));
+    const toolbar = writingToolbar(screen);
+    return Object.assign(resources.move(), { toolbar, screen });
+  }
+  function writingToolbar(screen: Screen) {
+    return screen.getByRole("toolbar", { name: "Writing tools" }).element();
+  }
+  async function openFormatting(toolbar: Element) {
+    await act(() => toolbar.querySelector<HTMLButtonElement>('button[aria-label="Text"]')!.click());
+    const trigger = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (item) => item.textContent === "Formatting",
+    )!;
+    await act(() => {
+      trigger.dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
+      trigger.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+    });
+    return await vi.waitFor(() => {
+      const items = [...document.body.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')];
+      expect(
+        items.map((item) =>
+          item.textContent
+            ?.trim()
+            .split(/Ctrl|Shift|⌘|⌥|⇧/)[0]
+            ?.trim(),
+        ),
+      ).toEqual(["Bold", "Italic", "Underline", "Strikethrough", "Inline code"]);
+      return items;
+    });
+  }
+  it("applies inline code from the Formatting menu, which stays open, and links from Insert", async (testContext) => {
     await using _fixture = _createFixture(testContext);
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
     await _setupFixture0(_fixture);
 
     await mount(_fixture);
-    const toolbar = _fixture.container.querySelector(
-      '[role="toolbar"][aria-label="Writing tools"]',
-    )!;
+    const toolbar = writingToolbar(_fixture.root0);
     expect(toolbar.querySelector('button[aria-label="Bold"]')).toBeNull();
-    const openFormatting = async () => {
-      await act(() =>
-        toolbar.querySelector<HTMLButtonElement>('button[aria-label="Text"]')!.click(),
-      );
-      const trigger = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-        (item) => item.textContent === "Formatting",
-      )!;
-      await act(() => {
-        trigger.dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
-        trigger.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
-      });
-      return await vi.waitFor(() => {
-        const items = [...document.body.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')];
-        expect(
-          items.map((item) =>
-            item.textContent
-              ?.trim()
-              .split(/Ctrl|Shift|⌘|⌥|⇧/)[0]
-              ?.trim(),
-          ),
-        ).toEqual(["Bold", "Italic", "Underline", "Strikethrough", "Inline code"]);
-        return items;
-      });
-    };
     await act(() => editor(_fixture).commands.setTextSelection({ from: 1, to: 6 }));
     const code = 4;
-    const items = await openFormatting();
+    const items = await openFormatting(toolbar);
     await act(() => items[code]!.click());
     await advance();
     expect(current).toContain("\\texttt{Hello}");
@@ -1141,15 +1176,9 @@ Control & 1 \\\\
     expect(editor(_fixture).isFocused).toBe(true);
   });
 
-  it("puts plain-text shortcut help under Document without extra More actions", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await mount(_fixture);
-    const toolbar = _fixture.container.querySelector(
-      '[role="toolbar"][aria-label="Writing tools"]',
-    )!;
+  it("puts plain-text shortcut help under Document without extra More actions", async () => {
+    await using mounted = await mountToolbar("toolbar-shortcuts");
+    const { toolbar } = mounted;
     expect(toolbar.querySelector('button[aria-label="More actions"]')).toBeNull();
     await act(() =>
       toolbar.querySelector<HTMLButtonElement>('button[aria-label="Document"]')!.click(),
@@ -1164,9 +1193,9 @@ Control & 1 \\\\
       ),
     ).toBe(false);
     await act(() => shortcuts!.click());
-    expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain(
-      "Writing shortcuts",
-    );
+    const dialog = document.body.querySelector('[role="dialog"]');
+    expect(dialog, "Writing shortcuts dialog").not.toBeNull();
+    expect(dialog!.textContent).toContain("Writing shortcuts");
   });
   it("applies settings from a one-card submenu that shows the current values", async (testContext) => {
     await using _fixture = _createFixture(testContext);
@@ -1299,22 +1328,18 @@ Control & 1 \\\\
     await vi.waitFor(() => expect(current).toBe(applied));
   });
 
-  it("moves lower-priority writing groups into More on narrow panes", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    _fixture.container.style.width = "230px";
-    _fixture.container.dataset.nativeNarrowWriting = "true";
+  it("moves lower-priority writing groups into More on narrow panes", async () => {
+    const container = document.createElement("div");
+    container.style.width = "230px";
+    container.dataset.nativeNarrowWriting = "true";
     const layout = document.createElement("style");
     layout.textContent =
       "[data-native-narrow-writing] [data-dock-group]{width:70px;flex-shrink:0}[data-native-narrow-writing] [data-dock-reserved]{width:36px;flex-shrink:0}";
-    document.body.append(layout);
-    _fixture.stack.defer(() => layout.remove());
-    await mount(_fixture);
-    const toolbar = _fixture.container.querySelector(
-      '[role="toolbar"][aria-label="Writing tools"]',
-    )!;
+    document.head.append(layout);
+    using _layout = { [Symbol.dispose]: () => layout.remove() };
+    await using mounted = await mountToolbar("toolbar-overflow", container);
+    const { toolbar, screen } = mounted;
+    await expect.element(screen.getByRole("button", { name: "More actions" })).toBeVisible();
     // Bold and italic leave last, as in the Markdown bar.
     expect(toolbar.querySelector('[data-dock-group="text"]')).not.toBeNull();
     expect(toolbar.querySelector('[data-dock-group="history"]')).toBeNull();
@@ -1339,15 +1364,13 @@ Control & 1 \\\\
       ).toBe(true);
   });
 
-  it("shows the list menu in the Markdown menu's shape, with its shortcuts", async (testContext) => {
-    await using _fixture = _createFixture(testContext);
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await mount(_fixture, "A paragraph.");
-    const toolbar = _fixture.container.querySelector(
-      '[role="toolbar"][aria-label="Writing tools"]',
-    )!;
+  it("offers inline formatting in order and the Markdown list menu with its shortcuts", async () => {
+    await using mounted = await mountToolbar("toolbar-formatting");
+    const { toolbar } = mounted;
+    expect(toolbar.querySelector('button[aria-label="Bold"]')).toBeNull();
+    // openFormatting checks the five rows, in the Markdown order.
+    await openFormatting(toolbar);
+    await userEvent.keyboard("{Escape}{Escape}");
     await act(() =>
       toolbar.querySelector<HTMLButtonElement>('button[aria-label="List: None"]')!.click(),
     );
@@ -1359,12 +1382,16 @@ Control & 1 \\\\
     ]);
     // Outside a list, "No list" is the current state, as in Markdown.
     expect(rows[2]!.getAttribute("aria-checked")).toBe("true");
-    expect(rows[0]!.getAttribute("aria-keyshortcuts")).toBeTruthy();
+    for (const [row, command] of [
+      [0, "latex.bulletList"],
+      [1, "latex.orderedList"],
+    ] as const) {
+      expect(rows[row]!.getAttribute("aria-keyshortcuts")).toBe(
+        menuShortcut(command)!.ariaKeyShortcuts,
+      );
+    }
     // The current kind is shown by the row itself, not by a separate mark.
     expect(document.body.querySelector('[data-slot="menu-radio-item-indicator"]')).toBeNull();
-    await act(() => rows[0]!.click());
-    await advance();
-    expect(current).toContain("\\begin{itemize}");
   });
 
   it.for([false, true] as const)(
@@ -1764,7 +1791,7 @@ Control & 1 \\\\
     expect(current).toContain("Next");
   });
 
-  it("applies toolbar formatting and inserts math without a build", async (testContext) => {
+  it("applies formatting, inserts math and makes a bullet list without a build", async (testContext) => {
     await using _fixture = _createFixture(testContext);
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
     await _setupFixture0(_fixture);
@@ -1782,6 +1809,13 @@ Control & 1 \\\\
     });
     await advance();
     expect(current).toContain("\\(x^2\\)");
+    const toolbar = writingToolbar(_fixture.root0);
+    await act(() =>
+      toolbar.querySelector<HTMLButtonElement>('button[aria-label="List: None"]')!.click(),
+    );
+    await act(() => document.body.querySelector<HTMLElement>('[role="menuitemradio"]')!.click());
+    await advance();
+    expect(current).toContain("\\begin{itemize}");
   });
 
   it("inserts a source-backed explicit page break", async (testContext) => {

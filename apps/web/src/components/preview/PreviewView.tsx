@@ -40,6 +40,7 @@ import { readComposerImageBytes } from "../chat/composerAttachmentFiles";
 import { ensureLocalApi } from "~/localApi";
 import { getClientSettings } from "~/hooks/useSettings";
 import {
+  previewNavStatus,
   rememberPreviewUrl,
   updatePreviewServerSnapshot,
   useThreadPreviewState,
@@ -123,6 +124,12 @@ import { observeResize } from "~/lib/observeResize";
 // SCIENT-FORK:START — Scient Accounts: browser profile switcher.
 import { ProfileSwitcher } from "~/scient/accounts/ProfileSwitcher";
 // SCIENT-FORK:END
+// SCIENT-FORK:START — Scient Accounts: a university sign-in's publisher step is covered.
+import {
+  UniversitySignInCover,
+  useUniversityRestart,
+} from "~/scient/accounts/UniversitySignInCover";
+// SCIENT-FORK:END
 // SCIENT-FORK:START — Scient Browser: Google sign-in is stopped and explained.
 import { googleSignInPage } from "@t3tools/shared/scientGoogleSignIn";
 import { GoogleSignInBlockedNotice } from "~/scient/accounts/GoogleSignInRecovery";
@@ -198,7 +205,13 @@ function focusPreviewWebview(runtimeTabId: string) {
 
 function focusPreviewPage(runtimeTabId: string) {
   const active = document.activeElement;
-  if (active && active !== document.body && !active.closest("[data-preview-panel-mode]")) return;
+  if (
+    active &&
+    active !== document.body &&
+    !active.closest("[data-preview-panel-mode], [data-browser-surface-overlay]")
+  ) {
+    return;
+  }
   focusPreviewWebview(runtimeTabId);
 }
 
@@ -292,12 +305,7 @@ export function PreviewView({
     previewState.serverEpoch,
   );
   const layoutZoomFactor = useBrowserLayoutZoomFactor(desktopOverlay?.zoomFactor ?? 1);
-  // A new Electron tab is Idle until its first URL commits, while the server already has it Loading.
-  const desktopNavStatus =
-    !serverOwnsRendering && desktopOverlay?.navStatus._tag !== "Idle"
-      ? desktopOverlay?.navStatus
-      : undefined;
-  const navStatus = desktopNavStatus ?? snapshot?.navStatus ?? { _tag: "Idle" as const };
+  const navStatus = previewNavStatus(snapshot, desktopOverlay);
   const url = navStatus._tag === "Idle" ? "" : navStatus.url;
   const clientPdfUrl =
     navStatus._tag === "Success" ? previewPdfAssetUrl(url, environmentHttpBaseUrl) : null;
@@ -345,6 +353,9 @@ export function PreviewView({
     runtimeTabId ? state.byTabId[runtimeTabId] : undefined,
   );
   const dismissSignInBlocked = useGoogleSignInBlocked((state) => state.dismiss);
+  // A university sign-in under way starts again at its own entry route, in the Chrome window and
+  // in this tab, never at its identity provider's bare origin.
+  const restartUrl = useUniversityRestart(threadRef, tabId, signInBlocked?.restartUrl ?? null);
   const signInRecovery = {
     environmentId: threadRef.environmentId,
     profile: { id: activeProfileId, name: activeProfileName, incognito },
@@ -1077,6 +1088,56 @@ export function PreviewView({
     };
   }, [visible]);
 
+  const desktopSlotShown = Boolean(
+    runtimeTabId && snapshot && !isServerTab && !showEmptyState && previewBridge,
+  );
+  const pageOverlays = (
+    <>
+      {runtimeTabId &&
+      desktopOverlay &&
+      !showEmptyState &&
+      !isUnreachable &&
+      !activeRecordingTabIds.has(runtimeTabId) ? (
+        <AgentBrowserCursor
+          tabId={runtimeTabId}
+          zoomFactor={layoutZoomFactor}
+          controller={controller}
+        />
+      ) : null}
+      {controller === "agent" ? (
+        <div className="pointer-events-none absolute left-3 top-3 z-40 rounded-full border border-border/70 bg-background/90 px-2.5 py-1 text-[11px] font-medium shadow-sm backdrop-blur">
+          <T>Agent controlling browser</T>
+        </div>
+      ) : null}
+      {find && canFindInPage && find.tabId === runtimeTabId ? (
+        <PreviewFindBar
+          key={find.tabId}
+          tabId={find.tabId}
+          focusRequestId={find.requestId}
+          onClose={closeFind}
+        />
+      ) : null}
+      {/* SCIENT-FORK:START — Scient Accounts: a university sign-in's publisher step is covered. */}
+      {tabId ? <UniversitySignInCover threadRef={threadRef} tabId={tabId} url={url} /> : null}
+      {/* SCIENT-FORK:END */}
+      {/* SCIENT-FORK:START — Scient Browser: Google sign-in is stopped and explained. */}
+      {signInBlocked &&
+      runtimeTabId &&
+      signInBlocked.pageUrl === url &&
+      (signInBlocked.context !== "tab" ||
+        googleSignInPage(url) === "rejected" ||
+        signInBlocked.page === "transit") ? (
+        <GoogleSignInBlockedNotice
+          {...signInRecovery}
+          restartUrl={restartUrl}
+          onSignedIn={(target) => void navigateToResolvedUrl(target)}
+          onDismiss={() => dismissSignInBlocked(runtimeTabId)}
+        />
+      ) : null}
+      {/* SCIENT-FORK:END */}
+    </>
+  );
+
   return (
     <div
       className="flex min-h-0 flex-1 flex-col bg-background"
@@ -1100,16 +1161,26 @@ export function PreviewView({
         // SCIENT-FORK:END
         // SCIENT-FORK:START — Scient Accounts: native credentials use the desktop runtime tab id.
         accountsTab={
-          !isServerTab && runtimeTabId && tabId
+          isServerTab && tabId
             ? {
                 environmentId: threadRef.environmentId,
                 threadRef,
-                tabId: runtimeTabId,
+                tabId,
                 previewTabId: tabId,
                 profileId: activeProfileId,
+                serverTab: true,
               }
-            : undefined
+            : runtimeTabId && tabId
+              ? {
+                  environmentId: threadRef.environmentId,
+                  threadRef,
+                  tabId: runtimeTabId,
+                  previewTabId: tabId,
+                  profileId: activeProfileId,
+                }
+              : undefined
         }
+        codesTabId={tabId ?? undefined}
         // SCIENT-FORK:END
         url={url}
         loading={loading || serverStreamPending}
@@ -1283,7 +1354,9 @@ export function PreviewView({
               tabId={runtimeTabId}
               visible={visible && !isUnreachable}
               className="absolute inset-0 h-full w-full"
-            />
+            >
+              {pageOverlays}
+            </BrowserSurfaceSlot>
           ) : (
             <div className="flex h-full items-center justify-center p-8 text-center">
               <p className="max-w-sm text-sm text-muted-foreground">
@@ -1319,43 +1392,7 @@ export function PreviewView({
         {snapshot && desktopOverlay ? (
           <ZoomIndicator zoomFactor={desktopOverlay.zoomFactor} />
         ) : null}
-        {runtimeTabId &&
-        desktopOverlay &&
-        !showEmptyState &&
-        !isUnreachable &&
-        !activeRecordingTabIds.has(runtimeTabId) ? (
-          <AgentBrowserCursor
-            tabId={runtimeTabId}
-            zoomFactor={layoutZoomFactor}
-            controller={controller}
-          />
-        ) : null}
-        {controller === "agent" ? (
-          <div className="pointer-events-none absolute left-3 top-3 z-40 rounded-full border border-border/70 bg-background/90 px-2.5 py-1 text-[11px] font-medium shadow-sm backdrop-blur">
-            <T>Agent controlling browser</T>
-          </div>
-        ) : null}
-        {find && canFindInPage && find.tabId === runtimeTabId ? (
-          <PreviewFindBar
-            key={find.tabId}
-            tabId={find.tabId}
-            focusRequestId={find.requestId}
-            onClose={closeFind}
-          />
-        ) : null}
-        {/* SCIENT-FORK:START — Scient Browser: Google sign-in is stopped and explained. */}
-        {signInBlocked &&
-        runtimeTabId &&
-        signInBlocked.pageUrl === url &&
-        (signInBlocked.context !== "tab" || googleSignInPage(url) === "rejected") ? (
-          <GoogleSignInBlockedNotice
-            {...signInRecovery}
-            restartUrl={signInBlocked.restartUrl}
-            onSignedIn={(target) => void navigateToResolvedUrl(target)}
-            onDismiss={() => dismissSignInBlocked(runtimeTabId)}
-          />
-        ) : null}
-        {/* SCIENT-FORK:END */}
+        {desktopSlotShown ? null : pageOverlays}
         {navStatus._tag === "LoadFailed" && navStatus.download ? (
           <div className="absolute inset-0 z-10 bg-background">
             <ServerTabFileNotShown

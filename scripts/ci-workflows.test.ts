@@ -13,11 +13,15 @@ const { computeQualificationSuites } = require("../.github/scripts/compute-ci-ga
     platforms: string;
   };
 };
-const { needsLinuxPackaging, needsWindowsPackaging } =
+const { needsLinuxPackaging, needsRemoteServerPackaging, needsWindowsPackaging } =
   require("../.github/scripts/windows-packaging-ci-gate.mjs") as {
     needsLinuxPackaging: (paths: string[]) => boolean;
+    needsRemoteServerPackaging: (paths: string[]) => boolean;
     needsWindowsPackaging: (paths: string[]) => boolean;
   };
+const { needsWindowsOverleaf } = require("../.github/scripts/overleaf-windows-ci-gate.mjs") as {
+  needsWindowsOverleaf: (paths: string[]) => boolean;
+};
 const { needsMacOverleaf } = require("../.github/scripts/overleaf-macos-ci-gate.mjs") as {
   needsMacOverleaf: (paths: string[]) => boolean;
 };
@@ -69,7 +73,9 @@ function simulate(files: string[], eventName = "pull_request", reused = false, b
       python_product: full || compute.pythonProduct,
       compute_platforms: full ? "all" : compute.platforms,
       windows_changed: full || needsWindowsPackaging(files),
+      remote_server_changed: full || needsRemoteServerPackaging(files),
       linux_changed: full || needsLinuxPackaging(files),
+      windows_overleaf: full || needsWindowsOverleaf(files),
       macos_overleaf: eventName !== "pull_request" || needsMacOverleaf(files),
     }).map(([key, value]) => [key, String(value)]),
   );
@@ -137,7 +143,7 @@ function simulate(files: string[], eventName = "pull_request", reused = false, b
 
 // Expand reusable workflows as well as the web/server matrices. This checks runner
 // counts against the YAML instead of treating a reusable call as one machine.
-function runnerCount(needs: Record<string, JobResult>) {
+function runnerCount(needs: Record<string, JobResult>, eventName: string) {
   const matrixSize = (job: Job, inputs: Record<string, unknown> = {}) => {
     const matrix = job.strategy?.matrix;
     if (!matrix) return 1;
@@ -157,7 +163,10 @@ function runnerCount(needs: Record<string, JobResult>) {
     const inputs = Object.fromEntries(
       Object.entries(job.with ?? {}).map(([key, expression]) => [
         key,
-        NodeVM.runInNewContext(expression.slice(3, -2), { needs }),
+        NodeVM.runInNewContext(expression.slice(3, -2), {
+          needs,
+          github: { event_name: eventName },
+        }),
       ]),
     );
     const called = YAML.parse(
@@ -231,6 +240,7 @@ describe("CI workflow decisions", () => {
         "compute_native",
         "mobile_native_static_analysis",
         "release_smoke",
+        "overleaf_windows",
         "linux_packaging",
         "windows_packaging",
         "remote_server_packaging",
@@ -246,6 +256,7 @@ describe("CI workflow decisions", () => {
         "compute_native",
         "mobile_native_static_analysis",
         "release_smoke",
+        "overleaf_windows",
         "linux_packaging",
         "windows_packaging",
         "remote_server_packaging",
@@ -256,14 +267,46 @@ describe("CI workflow decisions", () => {
       ["apps/web/src/authBootstrap.ts"],
       "pull_request",
       ["test_server", "test_web", "build", "test", "windows_packaging", "remote_server_packaging"],
-      ["linux_packaging"],
+      ["linux_packaging", "overleaf_windows"],
     ],
     [
       "server production",
       ["apps/server/src/git/GitManager.ts"],
       "pull_request",
       ["test_web", "test_server", "build", "test", "windows_packaging", "remote_server_packaging"],
-      ["linux_packaging"],
+      ["linux_packaging", "overleaf_windows"],
+    ],
+    [
+      "desktop production",
+      ["apps/desktop/src/main.ts"],
+      "pull_request",
+      [
+        "test_web",
+        "test_server",
+        "build",
+        "test",
+        "overleaf_windows",
+        "windows_packaging",
+        "linux_packaging",
+      ],
+      ["remote_server_packaging"],
+    ],
+    [
+      "Overleaf production",
+      ["apps/server/src/scient/overleaf/OverleafSync.ts"],
+      "pull_request",
+      [
+        "test_web",
+        "test_server",
+        "build",
+        "test",
+        "overleaf_windows",
+        "overleaf_macos",
+        "windows_packaging",
+        "remote_server_packaging",
+        "linux_packaging",
+      ],
+      [],
     ],
     [
       "docs",
@@ -272,6 +315,7 @@ describe("CI workflow decisions", () => {
       ["lint", "test_web", "test_server", "test", "build"],
       [
         "compute_native",
+        "overleaf_windows",
         "windows_packaging",
         "remote_server_packaging",
         "linux_packaging",
@@ -289,6 +333,7 @@ describe("CI workflow decisions", () => {
         "test_server",
         "test",
         "build",
+        "overleaf_windows",
         "compute_native",
         "windows_packaging",
         "remote_server_packaging",
@@ -304,7 +349,7 @@ describe("CI workflow decisions", () => {
       ["apps/web/src/authBootstrap.test.ts"],
       "merge_group",
       ["test_server", "queue_ci", "test_web", "test", "build"],
-      ["rust", "compute_native"],
+      ["rust", "compute_native", "overleaf_windows"],
     ],
     [
       "main backstop",
@@ -318,6 +363,7 @@ describe("CI workflow decisions", () => {
         "test",
         "test_web",
         "test_server",
+        "overleaf_windows",
         "rust",
         "mobile_native_static_analysis",
         "release_smoke",
@@ -479,24 +525,26 @@ describe("CI workflow decisions", () => {
   });
 
   it.each([
-    ["web test PR", "apps/web/src/authBootstrap.test.ts", "pull_request", false, 36],
-    ["server PR", "apps/server/src/git/GitManager.ts", "pull_request", false, 42],
-    ["docs PR", "docs/operations/00_development.md", "pull_request", false, 36],
-    // CI wiring runs Compute on Linux only; a push to main still runs all four.
-    ["workflow PR", ".github/workflows/ci.yml", "pull_request", false, 50],
-    ["lockfile PR", "pnpm-lock.yaml", "pull_request", false, 49],
+    ["web test PR", "apps/web/src/authBootstrap.test.ts", "pull_request", false, 35],
+    ["server PR", "apps/server/src/git/GitManager.ts", "pull_request", false, 39],
+    ["desktop PR", "apps/desktop/src/main.ts", "pull_request", false, 38],
+    ["docs PR", "docs/operations/00_development.md", "pull_request", false, 35],
+    // CI wiring runs Compute on Linux only; a push to main still runs all four. Only nightly and
+    // manual runs add the full WSL installer's Linux prerequisites and payload check.
+    ["workflow PR", ".github/workflows/ci.yml", "pull_request", false, 48],
+    ["lockfile PR", "pnpm-lock.yaml", "pull_request", false, 48],
     [
       "Compute PR",
       "apps/server/src/scient/compute/ComputeSessionService.ts",
       "pull_request",
       false,
-      53,
+      50,
     ],
-    ["Rust PR", "native/resource-monitor/Cargo.toml", "pull_request", false, 45],
-    ["fresh merge group", "apps/web/src/authBootstrap.test.ts", "merge_group", false, 37],
+    ["Rust PR", "native/resource-monitor/Cargo.toml", "pull_request", false, 39],
+    ["fresh merge group", "apps/web/src/authBootstrap.test.ts", "merge_group", false, 36],
     // The probe, two suite reporters, four stable contexts, the receipt and Check.
     ["reused merge group", "apps/web/src/authBootstrap.test.ts", "merge_group", true, 9],
-    ["main push", "docs/operations/00_development.md", "push", false, 58],
+    ["main push", "docs/operations/00_development.md", "push", false, 56],
     ["nightly", "docs/operations/00_development.md", "schedule", false, 57],
     // Probe, two suite reporters, four stable contexts, the store refresh, Check.
     ["reused main push", "docs/operations/00_development.md", "push", true, 9],
@@ -505,7 +553,7 @@ describe("CI workflow decisions", () => {
     (_label, file, event, reused, count) => {
       const f = simulate([file], event, reused);
       expect(f.failures).toEqual([]);
-      expect(runnerCount(f.needs)).toBe(count);
+      expect(runnerCount(f.needs, event)).toBe(count);
       if (!reused) {
         for (const id of ["test", "test_web", "test_server"]) {
           f.gateNeeds[id]!.result = "cancelled";
@@ -547,6 +595,23 @@ describe("CI workflow decisions", () => {
       )!.env,
     ).toEqual({ SCIENT_MARKDOWN_PERF_STRICT: "1" });
     expect(Object.keys(workflow.jobs).filter((id) => id.includes("performance"))).toEqual([]);
+  });
+
+  it("reserves the full pnpm store upload for Lint on fresh runs", () => {
+    const writers: string[] = [];
+    for (const [id, job] of Object.entries(workflow.jobs)) {
+      if (id === "main_caches") continue;
+      for (const step of job.steps ?? []) {
+        if (step.uses !== "./.github/actions/setup-ci-deps") continue;
+        const inputs = (step as { with?: Record<string, string> }).with;
+        if (inputs?.install === "false" || inputs?.["install-args"]) continue;
+        if (inputs?.["save-pnpm-store"] !== "false") writers.push(id);
+      }
+    }
+    expect(writers).toEqual(["lint"]);
+    expect(workflow.jobs.lint!.steps).toContainEqual(
+      expect.objectContaining({ with: { "save-pnpm-store": "true" } }),
+    );
   });
 
   it("refreshes main's store only when its exact store or verification is missing", () => {
@@ -652,6 +717,7 @@ describe("CI workflow decisions", () => {
         include: Array<{ part: number; packages: string; args?: string }>;
       }
     ).include;
+    expect(parts.find((part) => part.part === 5)!.packages).toContain("--filter @t3tools/ssh");
     expect(parts.map((part) => part.part)).toEqual([1, 2, 3, 4, 5, 6]);
     const filters = (packages: string) =>
       [...packages.matchAll(/--filter '?([^' ]+)'?/g)].map((match) => match[1]!);

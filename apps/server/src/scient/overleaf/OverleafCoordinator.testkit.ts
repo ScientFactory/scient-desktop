@@ -11,6 +11,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import { afterAll } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -52,6 +53,15 @@ type Push = Effect.Effect<
 type Contents = Record<string, string | Uint8Array>;
 const encoded = (content: string | Uint8Array) =>
   typeof content === "string" ? new TextEncoder().encode(content) : content;
+
+type GitHead = { commit: string; tree: string };
+const seeds = new Map<string, { directory: string; synced: GitHead }>();
+let seedRoot: Promise<string> | undefined;
+afterAll(async () => {
+  seeds.clear();
+  if (seedRoot) await NodeFSP.rm(await seedRoot, { recursive: true, force: true });
+  seedRoot = undefined;
+});
 
 export const write = (folder: string, files: Contents) =>
   Effect.promise(async () => {
@@ -165,7 +175,6 @@ export const world = (input: {
     const overleaf = NodePath.join(root, "overleaf.git");
     const gitUrl = real ? overleaf : "https://git.overleaf.com/0123456789abcdef01234567";
     const repo = NodePath.join(stateRoot, "repositories", `${CONNECTION}.git`);
-    yield* repos.initialize({ repo, gitUrl });
     const tree = Effect.fnUntraced(function* (at: string, contents: Contents) {
       const entries = [];
       for (const [path, content] of Object.entries(contents))
@@ -175,17 +184,7 @@ export const world = (input: {
 
     // A collaborator's own clone of the real Overleaf, for changes made there.
     const collaborator = NodePath.join(root, "collaborator.git");
-    /** Commits `contents` on Overleaf's current head (or as its first commit) and pushes it. */
-    const collaborate = Effect.fnUntraced(function* (contents: Contents) {
-      const current = yield* repos
-        .fetch({ repo: collaborator, branch: "main", token: TOKEN })
-        .pipe(Effect.option);
-      const commit = yield* repos.commit({
-        repo: collaborator,
-        tree: yield* tree(collaborator, contents),
-        parents: Option.isSome(current) ? [current.value.commit] : [],
-        message: "collaborator",
-      });
+    const pushCollaborator = Effect.fnUntraced(function* (commit: string) {
       const pushed = yield* repos.push({
         repo: collaborator,
         commit,
@@ -193,34 +192,88 @@ export const world = (input: {
         token: TOKEN,
       });
       if (pushed._tag !== "accepted") return yield* Effect.die(pushed);
+    });
+    const collaboratorCommit = (contents: Contents, parents: string[]) =>
+      tree(collaborator, contents).pipe(
+        Effect.flatMap((oid) =>
+          repos.commit({
+            repo: collaborator,
+            tree: oid,
+            parents,
+            message: "collaborator",
+          }),
+        ),
+      );
+    const collaborate = Effect.fnUntraced(function* (contents: Contents) {
+      const current = yield* repos
+        .fetch({ repo: collaborator, branch: "main", token: TOKEN })
+        .pipe(Effect.option);
+      const commit = yield* collaboratorCommit(
+        contents,
+        Option.isSome(current) ? [current.value.commit] : [],
+      );
+      yield* pushCollaborator(commit);
       return commit;
     });
 
-    let synced: { commit: string; tree: string };
+    // Only these small, repeated starting trees merit a file-scoped seed.
+    const entries = Object.entries(input.synced);
+    const cacheable =
+      (entries.length === 1 || (entries.length === 2 && input.synced["other.tex"] === "O")) &&
+      (input.synced["main.tex"] === "A" || input.synced["main.tex"] === "M");
+    const key = `${real}:${input.synced["main.tex"]}:${entries.length}`;
+    const seed = cacheable ? seeds.get(key) : undefined;
+    const repositories = real ? [repo, overleaf, collaborator] : [repo];
+    let synced: GitHead;
+    if (seed) {
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(NodePath.dirname(repo), { recursive: true });
+        for (const dest of repositories)
+          await NodeFSP.cp(NodePath.join(seed.directory, NodePath.basename(dest)), dest, {
+            recursive: true,
+          });
+      });
+      if (real) {
+        for (const cwd of [repo, collaborator])
+          yield* git.execute({ cwd, args: ["remote", "set-url", "origin", overleaf] });
+      }
+      synced = seed.synced;
+    } else {
+      yield* repos.initialize({ repo, gitUrl });
+      if (real) {
+        yield* git.execute({ cwd: root, args: ["init", "-q", "--bare", "-b", "main", overleaf] });
+        yield* repos.initialize({ repo: collaborator, gitUrl: overleaf });
+        yield* collaborate(input.synced);
+        synced = yield* repos.fetch({ repo, branch: "main", token: TOKEN });
+      } else {
+        const syncedTree = yield* tree(repo, input.synced);
+        synced = {
+          tree: syncedTree,
+          commit: yield* repos.commit({ repo, tree: syncedTree, parents: [], message: "synced" }),
+        };
+      }
+      if (cacheable) {
+        const directory = yield* Effect.promise(async () => {
+          seedRoot ??= NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-coordinator-seed-"));
+          const directory = await NodeFSP.mkdtemp(NodePath.join(await seedRoot, "seed-"));
+          for (const src of repositories)
+            await NodeFSP.cp(src, NodePath.join(directory, NodePath.basename(src)), {
+              recursive: true,
+            });
+          return directory;
+        });
+        seeds.set(key, { directory, synced });
+      }
+    }
     if (real) {
-      yield* git.execute({ cwd: root, args: ["init", "-q", "--bare", "-b", "main", overleaf] });
-      yield* repos.initialize({ repo: collaborator, gitUrl: overleaf });
-      yield* collaborate(input.synced);
-      synced = yield* repos.fetch({ repo, branch: "main", token: TOKEN });
       const same =
-        Object.keys(input.remote).length === Object.keys(input.synced).length &&
-        Object.entries(input.remote).every(
+        Object.keys(input.remote).length === entries.length &&
+        entries.every(
           ([path, content]) =>
-            input.synced[path] !== undefined &&
-            Buffer.from(encoded(input.synced[path])).equals(encoded(content)),
+            input.remote[path] !== undefined &&
+            Buffer.from(encoded(input.remote[path])).equals(encoded(content)),
         );
       if (!same) yield* collaborate(input.remote);
-    } else {
-      const syncedTree = yield* tree(repo, input.synced);
-      synced = {
-        tree: syncedTree,
-        commit: yield* repos.commit({
-          repo,
-          tree: syncedTree,
-          parents: [],
-          message: "synced",
-        }),
-      };
     }
 
     let remote = input.remote;
@@ -399,6 +452,11 @@ export const world = (input: {
       },
       /** With `git`: a collaborator's commit of `contents` on Overleaf's head. */
       collaborate,
+      collaborateHistory: Effect.fnUntraced(function* (history: readonly Contents[]) {
+        let { commit } = yield* repos.fetch({ repo: collaborator, branch: "main", token: TOKEN });
+        for (const contents of history) commit = yield* collaboratorCommit(contents, [commit]);
+        yield* pushCollaborator(commit);
+      }),
       /**
        * A server restart: the store's lease is released and a new store and coordinator,
        * with nothing in memory, take over the same state folder.

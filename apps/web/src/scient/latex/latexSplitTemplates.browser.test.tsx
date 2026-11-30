@@ -18,10 +18,14 @@ vi.mock("~/assets/assetUrls", async (importOriginal) => ({
 import { LatexVisualEditor } from "./LatexVisualEditor";
 import { scrollLatexVisualTestEditor, useLatexVisualTestOwner } from "./latexVisualTestOwner";
 import { EditableFileEditor, useFileLineReveal } from "~/components/files/FilePreviewPanel";
+import { revealFileEditorSelection } from "~/components/files/fileEditorSourceReveal";
 import { sourceOffset, sourcePosition } from "../math/input/sourceAdapter";
 import { latexTextSelectionRects } from "./latexTextSelectionRects";
-import { pagedLayoutIncludesRendered, pagedLayoutSettled } from "./latexPagedGeometry";
-import { waitForLatexVisualTestReadiness } from "./latexVisualTestReadiness";
+import { pagedLayoutSettled } from "./latexPagedGeometry";
+import {
+  blocksNotLaidOutAsRendered,
+  waitForLatexVisualTestReadiness,
+} from "./latexVisualTestReadiness";
 import type { MathfieldElement } from "mathlive";
 import template26 from "./fixtures/hebrew-math-and-tables.tex?raw";
 import template28 from "./fixtures/mock-medical-article.tex?raw";
@@ -31,25 +35,6 @@ import "./scient-latex.css";
 async function _cleanupFixture0(_fixture: _Fixture) {
   await _fixture.root0?.unmount();
   _fixture.host?.remove();
-}
-// Blocks the browser may skip rendering (content-visibility: auto), split columns included.
-const LAZY_BLOCKS =
-  ':scope > *, .scient-latex-content-layout[data-layout="sourceColumns"] > .scient-latex-content-layout-body > div > *';
-/**
- * The skippable blocks on screen that pagination has not laid out as rendered. A scroll
- * reveals blocks the browser skipped; it reports them in a later rendering step, and each
- * report starts a pagination pass that can move the content in view.
- */
-function blocksNotLaidOutAsRendered(editor: ProseEditor) {
-  const view = editor.view;
-  const screen = view.dom.closest(".scient-latex-visual-scroll")!.getBoundingClientRect();
-  return [...view.dom.querySelectorAll<HTMLElement>(LAZY_BLOCKS)].filter((block) => {
-    if (block.classList.contains("ProseMirror-widget")) return false;
-    if (getComputedStyle(block).contentVisibility !== "auto") return false;
-    const box = block.getBoundingClientRect();
-    if (box.bottom <= screen.top || box.top >= screen.bottom) return false;
-    return !pagedLayoutIncludesRendered(view, block);
-  });
 }
 async function readyToHit(editor: ProseEditor, measure: () => DOMRect) {
   // Eventual readiness: pagination of a revealed long table takes seconds on a slow runner.
@@ -139,13 +124,14 @@ async function mount(_fixture: _Fixture, input: string, name: string, context: T
       to: number;
       requestId: number;
     }>();
-    const { onPostRender } = useFileLineReveal(
+    const { onPostRender: fileLineReveal } = useFileLineReveal(
       `${name}.txt`,
       reveal ? source.slice(0, reveal.from).split("\n").length : null,
       reveal?.requestId ?? -1,
       undefined,
       false,
     );
+    const onPostRender = fileLineReveal("virtualizer");
     return (
       <>
         <div className="scient-latex-pane" style={{ width: 500, height: 840, display: "flex" }}>
@@ -299,6 +285,9 @@ async function scrollToWord(editor: ProseEditor, word: string, context: TestCont
 // at the same source offsets, still taller than both panes, without the later math,
 // tables and long table the front-matter fields never reach.
 const template26FirstPage = `${template26.slice(0, template26.indexOf("\\clearpage"))}\\end{document}\n`;
+// Keep the authored offsets through the target row and omit later tables and code.
+const firstTableEnd = template26.indexOf("\\end{table}") + "\\end{table}".length;
+const template26FirstTable = template26.slice(0, firstTableEnd) + "\n\\end{document}\n";
 // Template 26's preamble and its math section alone: the display alignment, the matrix and
 // cases grid and the formulas around them, without the front matter and tables.
 const template26Math = `${template26.slice(0, template26.indexOf("\\maketitle"))}${template26.slice(
@@ -311,11 +300,11 @@ const template26Math = `${template26.slice(0, template26.indexOf("\\maketitle"))
 // latexVisualDocument.test.ts maps words in every other block kind of template 26.
 const WORD_CASES = [
   ["26", template26, "פסקה"],
-  ["26-table", template26, "ראשונה"],
+  ["26-table", template26FirstTable, "ראשונה"],
   ["26-title", template26FirstPage, "נוספים"],
   ["26-author", template26FirstPage, "מחבר"],
   ["26-date", template26FirstPage, "אוקטובר"],
-  ["26-footnote", template26, "ובה"],
+  ["26-footnote", template26FirstPage, "ובה"],
   ["26-code", template26, "return"],
   ["28", template28, "Early"],
 ] as const;
@@ -343,6 +332,22 @@ async function selectWordWithoutJumping(
   _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
 
   const state = await mount(_fixture, source, name, context);
+  const scroll = _fixture.host.querySelector<HTMLElement>(".scient-latex-visual-scroll")!;
+  if (name === "26-table" || name === "26-footnote") {
+    const sourceScroll = _fixture.host.querySelector<HTMLElement>(".file-preview-virtualizer")!;
+    expect(sourceScroll.scrollHeight, "Source pane scrolls").toBeGreaterThan(
+      sourceScroll.clientHeight,
+    );
+    const target =
+      name === "26-table"
+        ? wordPosition(state.visual.view.dom, word, false).box
+        : _fixture.host
+            .querySelector('[aria-label="Return to footnote 1 marker"]')!
+            .getBoundingClientRect();
+    expect(target.top, "target begins below the Visual pane").toBeGreaterThanOrEqual(
+      scroll.getBoundingClientRect().bottom,
+    );
+  }
   if (name === "26-footnote") {
     await page
       .getByRole("button", { name: "Return to footnote 1 marker", exact: true })
@@ -353,7 +358,6 @@ async function selectWordWithoutJumping(
       .poll(() => _fixture.host.querySelector('[aria-label="Footnote text"]'))
       .toBeTruthy();
   }
-  const scroll = _fixture.host.querySelector<HTMLElement>(".scient-latex-visual-scroll")!;
   // A pane that cannot scroll cannot jump: every manuscript here is taller than its pane.
   expect(scroll.scrollHeight, "Visual pane scrolls").toBeGreaterThan(scroll.clientHeight);
   // On the fixture, so a test past its deadline stops holding the next test's reports.
@@ -377,8 +381,10 @@ async function selectWordWithoutJumping(
   const wordTop = () => wordPosition(state.visual.view.dom, word, false).box.top;
   let before = scroll.scrollTop;
   let beforeTop = wordTop();
+  // The gesture runs on the browser's own clock. Under fake timers Vitest advances the clock
+  // while an action is pending, so the editor's focus and selection callbacks could run before
+  // Chromium delivers the double-click's selectionchange, which empties the native selection.
   {
-    using _clock = fakeTimers();
     const pointer = () => {
       before = scroll.scrollTop;
       beforeTop = wordTop();
@@ -436,10 +442,6 @@ async function selectWordWithoutJumping(
     }
     const afterGesture = scroll.scrollTop;
     expect(Math.abs(wordTop() - beforeTop), "native selection scroll").toBeLessThanOrEqual(2);
-    // Publish the gesture's queued source reveal without advancing recurring editor services.
-    // Not once this test is past its deadline: the installed clock may be the next test's.
-    context.signal.throwIfAborted();
-    await act(() => vi.runOnlyPendingTimersAsync());
     await vi.waitFor(() => expect(state.reveals).toHaveLength(1));
     const mapped = state.reveals[0]!;
     expect(source.slice(mapped.from, mapped.to).trim()).toBe(word);
@@ -499,16 +501,31 @@ async function selectWordWithoutJumping(
     )
     .toBe("visible");
   const sourceHit = wordPosition(container.shadowRoot!, word);
+  // Source already holds the word from Visual; a caret first means only the double-click selects
+  // it. Set the way a Visual reveal does, so Source neither scrolls nor takes focus before the click.
+  const caret = selection![0]!.start;
+  const caretOffset = sourceOffset(source, caret);
+  expect(
+    revealFileEditorSelection(state.source(), {
+      source,
+      from: caretOffset,
+      to: caretOffset,
+      requestId: 0,
+    }),
+  ).toBe(true);
+  expect(state.source().getViewState().selections?.[0]?.end).toEqual(caret);
+  expect(state.visual.view.dom.contains(document.activeElement)).toBe(true);
   state.sourceSelections.mockClear();
   await userEvent.dblClick(sourceHit.element, { position: sourceHit.position });
   await vi.waitFor(() => {
-    expect(state.sourceSelections).toHaveBeenCalled();
+    const reported = state.sourceSelections.mock.lastCall?.[0];
     const selected = state.source().getViewState().selections?.[0];
-    expect(selected).toBeDefined();
-    if (!selected) throw new Error("The Source owner did not acknowledge its native selection.");
-    expect(
-      source.slice(sourceOffset(source, selected.start), sourceOffset(source, selected.end)),
-    ).toBe(word);
+    if (!reported || !selected)
+      throw new Error("The Source owner did not acknowledge its native selection.");
+    for (const range of [reported, selected])
+      expect(source.slice(sourceOffset(source, range.start), sourceOffset(source, range.end))).toBe(
+        word,
+      );
   });
   const manuallySelected = state.source().getViewState().selections;
   await clickVisualPane(state.visual);

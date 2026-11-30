@@ -7,6 +7,7 @@ export function resolveFileRevealLine(
   contents: string,
   requestedLine: number | null,
   citation?: FileCitation,
+  complete = true,
 ): number | null {
   if (citation?.sourceSelection) {
     const match = resolveSourceCitation(contents, citation);
@@ -14,8 +15,16 @@ export function resolveFileRevealLine(
   }
   const fallbackLine = citation?.sourceSelection ? citation.startLine : requestedLine;
   if (fallbackLine === null) return null;
+  const trailingBreak = complete
+    ? 0
+    : contents.endsWith("\r\n")
+      ? 2
+      : /[\r\n]$/.test(contents)
+        ? 1
+        : 0;
+  const end = contents.length - trailingBreak;
   let lineCount = 1;
-  for (let index = 0; index < contents.length; index += 1) {
+  for (let index = 0; index < end && lineCount < fallbackLine; index += 1) {
     const character = contents.charCodeAt(index);
     if (character === 10) {
       lineCount += 1;
@@ -24,7 +33,7 @@ export function resolveFileRevealLine(
       if (contents.charCodeAt(index + 1) === 10) index += 1;
     }
   }
-  return Math.min(Math.max(1, fallbackLine), lineCount);
+  return lineCount >= fallbackLine ? Math.max(1, fallbackLine) : complete ? lineCount : null;
 }
 
 interface LineGeometry {

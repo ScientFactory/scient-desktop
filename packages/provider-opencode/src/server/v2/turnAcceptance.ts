@@ -106,6 +106,8 @@ export const makeOpenCodeTurnAcceptance = <
     sessionId: string,
     providerThreadId: OrchestrationV2ProviderThread["id"],
     selected: OrchestrationV2ProviderTurn,
+    // The next retained turn, when it is a slash command with no prompt id to cut at.
+    command?: { readonly cursor: string },
   ) {
     const messageId = promptOf(selected);
     if (
@@ -120,9 +122,34 @@ export const makeOpenCodeTurnAcceptance = <
         detail: "This OpenCode fork has no confirmed completed native prompt boundary.",
       });
     }
-    // Only prompts can be cuts. Listing them by type also skips compaction
-    // messages that the bundled SDK cannot decode (OpenCode 2.2.5 omits `recent`).
     const client = getClient();
+    const unlocated = new ProviderAdapter.ProviderAdapterProtocolError({
+      driver,
+      detail: "The confirmed OpenCode fork boundary is absent or ambiguous in native history.",
+    });
+    if (command !== undefined) {
+      // The command's cursor dates from its dispatch, so a wake or external prompt can sit
+      // between it and the selected turn. Only the full history gives their native order.
+      const history = yield* paginate(
+        { sessionID: Session.ID.make(sessionId), order: "asc" as const, limit: 100 },
+        client.message.list,
+      ).pipe(Stream.runCollect);
+      const page = yield* client.message.list({
+        sessionID: Session.ID.make(sessionId),
+        ...(command.cursor ? { cursor: command.cursor } : { order: "asc" }),
+        limit: 1,
+      });
+      const ids = history.map((message) => String(message.id));
+      const index = ids.indexOf(messageId);
+      const first = ids.indexOf(String(page.data[0]?.id));
+      if (index < 0 || first <= index || new Set(ids).size !== ids.length) return yield* unlocated;
+      const prompt = history.findIndex(
+        (message, position) =>
+          position > index && (message.type === "user" || message.type === "synthetic"),
+      );
+      return ids[prompt < 0 ? first : Math.min(prompt, first)]!;
+    }
+    // Only prompts can be cuts, and the next turn is one, so list them by type.
     const history = yield* Stream.fromIterable(["user", "synthetic"] as const).pipe(
       Stream.flatMap((type) =>
         paginate({ sessionID: Session.ID.make(sessionId), limit: 100, type }, client.message.list),
@@ -133,12 +160,7 @@ export const makeOpenCodeTurnAcceptance = <
       .toSorted((left, right) => DateTime.Order(right.time.created, left.time.created))
       .map((message) => String(message.id));
     const index = prompts.indexOf(messageId);
-    if (index < 0 || new Set(prompts).size !== prompts.length) {
-      return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-        driver,
-        detail: "The confirmed OpenCode fork boundary is absent or ambiguous in native history.",
-      });
-    }
+    if (index < 0 || new Set(prompts).size !== prompts.length) return yield* unlocated;
     return index === 0 ? null : prompts[index - 1]!;
   });
 

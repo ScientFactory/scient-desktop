@@ -52,6 +52,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { CopyIcon, CheckIcon, Code2Icon, EyeIcon, Table2Icon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m, type MessageResolver } from "~/i18n/messages";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { Spinner } from "~/components/ui/spinner";
 import { LatexDocumentPreparation } from "~/scient/latex/latexOpeningPresentation";
@@ -82,7 +83,8 @@ import {
   officePreviewKind,
   binaryPreviewKind,
 } from "@t3tools/shared/filePreview";
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
 import {
   Editor,
   type EditorChangeEvent,
@@ -115,7 +117,6 @@ import {
   useRef,
   useState,
   type ComponentProps,
-  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -136,7 +137,7 @@ import { useLocalStorage } from "~/hooks/useLocalStorage";
 // SCIENT-FORK:END
 import { resolveDiffThemeName } from "~/lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
-import { cn, isMacPlatform } from "~/lib/utils";
+import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import type {
   HtmlFilePresentationRequest,
@@ -164,6 +165,7 @@ import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
+import { revisionedQuery } from "~/state/revisionedQuery";
 import {
   RENDER_MARKDOWN_STORAGE_KEY,
   SCIENT_DEFAULT_RENDER_MARKDOWN,
@@ -216,6 +218,9 @@ import { ScientFileVersionHistory } from "~/scient/fileSurfaces/ScientFileVersio
 import { OverleafFileChip } from "~/scient/overleaf/OverleafFileChip";
 import { OverleafConflictActions } from "~/scient/overleaf/OverleafConflictActions";
 // SCIENT-FORK:END
+// SCIENT-FORK:START — an audio or video file's Transcribe, or its transcript
+import { TranscribeFileAction } from "~/scient/recordings/useTranscribeFile";
+// SCIENT-FORK:END
 import {
   type FileSaveResolution,
   useSessionFileWatch,
@@ -236,6 +241,7 @@ import { ChunkedMarkdown } from "./ChunkedMarkdown";
 // SCIENT-FORK:START — a file with footnotes renders whole so they resolve
 import { splitScientFileMarkdown } from "~/scient/markdown/scientMarkdownPieces";
 // SCIENT-FORK:END
+import { createPositionMemory, PreviewPositionKey, previewPositionKey } from "./previewPosition";
 import {
   type FileCommentAnnotationEntry,
   type FileCommentAnnotationGroup,
@@ -276,7 +282,9 @@ import {
   pathHasLeftoverDrafts,
   templateEdits,
 } from "~/scient/documents/newDocuments";
-import { setProjectFileQueryData } from "./projectFilesQueryState";
+import { getProjectFileQueryAtom, setProjectFileQueryData } from "./projectFilesQueryState";
+
+const NO_FILE_REVISION_ATOM = Atom.make(null);
 
 interface FilePreviewPanelProps {
   // SCIENT-FORK:START — the tab this view fills, for its Back and Forward history
@@ -459,6 +467,16 @@ const htmlPreviewFrame = (
   ),
 });
 
+function withRefreshRevision(
+  workspaceMutationId: string | null,
+  refreshRevision: number,
+): string | null {
+  if (refreshRevision === 0) return workspaceMutationId;
+  return workspaceMutationId === null
+    ? `refresh:${refreshRevision}`
+    : `${workspaceMutationId}:refresh:${refreshRevision}`;
+}
+
 /** Opaque-origin HTML cannot reach app storage; adjacent assets may be outside the workspace. */
 export function WorkspaceBrowserPreview(props: {
   readonly environmentId: EnvironmentId;
@@ -472,26 +490,30 @@ export function WorkspaceBrowserPreview(props: {
   readonly refreshKey: number;
   // SCIENT-FORK: Reload file always reloads the page.
   readonly manualReloadKey: number;
+  readonly refreshRevision?: number;
 }) {
   // SCIENT-FORK:START — preserve rooted file and HTML document semantics for persisted threads.
   const resource = workspaceViewerAssetResource(props, "workspace-file", true);
   const messages = useMessages();
   // SCIENT-FORK:END
-  // Each workspace mutation re-mints the URL: a file outside the workspace is signed by its
-  // inode, which an atomic replace changes.
-  // SCIENT-FORK:START — so does each change the file's watcher reports.
-  const mintRevision = `${props.workspaceMutationId ?? ""}:${props.refreshKey}:${props.manualReloadKey}`;
+  const refreshRevision = props.refreshRevision ?? 0;
+  // Each workspace mutation or manual refresh re-mints the URL: a file outside the workspace is
+  // signed by its inode, which an atomic replace changes.
+  // SCIENT-FORK:START — so does each change the file's watcher reports, and Reload file.
+  const refreshSuffix = refreshRevision > 0 ? `:refresh:${refreshRevision}` : "";
+  const mintRevision = `${props.workspaceMutationId ?? ""}:${props.refreshKey}:${props.manualReloadKey}${refreshSuffix}`;
   const assetUrl = useAssetUrlState(props.environmentId, resource, mintRevision);
   // SCIENT-FORK:END
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   // Servers that report the file's revision let an unchanged page stay loaded.
   const fileRevision = assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined;
-  // SCIENT-FORK:START — Reload file always reloads the page. Without a server revision (a page
-  // outside the workspace, an older server), Scient's refresh of the page decides, as before.
+  // SCIENT-FORK:START — Reload file and refreshing workspace files always reload the page.
+  // Without a server revision (a page outside the workspace, an older server), Scient's refresh of
+  // the page decides, as before.
   const latestRevision =
     fileRevision === undefined
-      ? `${props.refreshKey}:${props.manualReloadKey}`
-      : `${fileRevision}:${props.manualReloadKey}`;
+      ? `${props.refreshKey}:${props.manualReloadKey}${refreshSuffix}`
+      : `${fileRevision}:${props.manualReloadKey}${refreshSuffix}`;
   // SCIENT-FORK:END
   // The HTML frame keeps the URL it loaded, so it moves only once a re-minted URL has arrived.
   const [frame, setFrame] = useState<HtmlPreviewFrame | null>(null);
@@ -713,7 +735,11 @@ interface FileRevealState {
   scrollTop: number;
   scrollContainer: HTMLElement | null;
   restoreFrameId: number | null;
+  /** Where CodeView settled on the revealed line, while the view is still there. */
+  revealedScrollTop: number | null;
 }
+
+const codeScrollPositions = createPositionMemory<number>();
 
 export function useFileLineReveal(
   relativePath: string | null,
@@ -721,219 +747,262 @@ export function useFileLineReveal(
   revealRequestId: number,
   citation?: FileCitation,
   markLine = true,
-): { readonly onPostRender: FilePostRender; readonly move: (from: string, to: string) => void } {
+  positionKeyFor?: (path: string) => string,
+): {
+  readonly onPostRender: (
+    scroller: "virtualizer" | "codeView",
+    complete?: boolean,
+  ) => FilePostRender;
+  readonly move: (from: string, to: string) => void;
+} {
   const [revealStatesByPath] = useState(() => new Map<string, FileRevealState>());
   // SCIENT-FORK:START — an in-place rename carries a handled reveal along, never replays it
   const move = (from: string, to: string) => {
-    const state = revealStatesByPath.get(from);
+    const fromKey = positionKeyFor?.(from) ?? from;
+    const toKey = positionKeyFor?.(to) ?? to;
+    const state = revealStatesByPath.get(fromKey);
     if (state === undefined) return;
-    revealStatesByPath.delete(from);
-    revealStatesByPath.set(to, state);
+    revealStatesByPath.delete(fromKey);
+    revealStatesByPath.set(toKey, state);
   };
   // SCIENT-FORK:END
-  const onPostRender: FilePostRender = (fileContainer, instance, phase) => {
-    if (relativePath === null) return;
+  const onPostRender =
+    (scroller: "virtualizer" | "codeView", complete?: boolean): FilePostRender =>
+    (fileContainer, instance, phase) => {
+      if (relativePath === null) return;
 
-    const existingState = revealStatesByPath.get(relativePath);
-    const state: FileRevealState = existingState ?? {
-      frameId: null,
-      cancelGuard: null,
-      handledRequestId: null,
-      latestRequestId: null,
-      scrollTop: 0,
-      scrollContainer: null,
-      restoreFrameId: null,
-    };
-    if (!existingState) revealStatesByPath.set(relativePath, state);
-
-    const cancelPendingReveal = () => {
-      if (state.frameId !== null) {
-        cancelAnimationFrame(state.frameId);
-        state.frameId = null;
-      }
-      state.cancelGuard?.();
-      if (state.restoreFrameId !== null) {
-        cancelAnimationFrame(state.restoreFrameId);
-        state.restoreFrameId = null;
-      }
-    };
-
-    const scrollContainer = fileContainer.closest<HTMLElement>(".file-preview-virtualizer");
-
-    if (phase === "unmount") {
-      // A view torn down before its restore ran never showed the saved offset, so keep it.
-      const restorePending = state.restoreFrameId !== null;
-      cancelPendingReveal();
-      if (scrollContainer && !restorePending) state.scrollTop = scrollContainer.scrollTop;
-      state.scrollContainer = null;
-      return;
-    }
-
-    const contents = instance.file?.contents;
-    const targetLine =
-      contents === undefined ? null : resolveFileRevealLine(contents, revealLine, citation);
-    updateFileLinkReveal(fileContainer, markLine ? targetLine : null);
-
-    if (!(instance instanceof VirtualizedFile)) return;
-
-    if (state.latestRequestId !== revealRequestId) {
-      cancelPendingReveal();
-      state.latestRequestId = revealRequestId;
-      state.handledRequestId = null;
-    }
-
-    if (scrollContainer && state.scrollContainer !== scrollContainer) {
-      state.scrollContainer = scrollContainer;
-      const savedScrollTop = state.scrollTop;
-      // A pending line reveal owns the scroll position.
-      if (
-        savedScrollTop > 0 &&
-        // SCIENT-FORK: a citation's source selection is a pending reveal too.
-        ((revealLine === null && !citation?.sourceSelection) ||
-          state.handledRequestId === revealRequestId)
-      ) {
-        const restoreScroll = (attempt: number) => {
-          state.restoreFrameId = requestAnimationFrame(() => {
-            state.restoreFrameId = null;
-            if (!scrollContainer.isConnected || scrollContainer.scrollTop !== 0) return;
-            // Wait for the virtualizer to size the file so the offset is not clamped.
-            const fits =
-              scrollContainer.scrollHeight - scrollContainer.clientHeight >= savedScrollTop;
-            if (fits || attempt >= REVEAL_MAX_ATTEMPTS) {
-              scrollContainer.scrollTop = savedScrollTop;
-              return;
-            }
-            restoreScroll(attempt + 1);
-          });
-        };
-        restoreScroll(0);
-      }
-    }
-
-    if (revealLine === null && !citation?.sourceSelection) {
-      // SCIENT-FORK:START — a cleared reveal stops its own frames, not the scroll restore.
-      if (state.frameId !== null) {
-        cancelAnimationFrame(state.frameId);
-        state.frameId = null;
-      }
-      state.cancelGuard?.();
-      // SCIENT-FORK:END
-      fileContainer.style.minHeight = "";
-      return;
-    }
-
-    if (!scrollContainer) return;
-    fileContainer.style.minHeight = `${Math.ceil(
-      Math.max(instance.height, scrollContainer.clientHeight),
-    )}px`;
-
-    if (state.handledRequestId === revealRequestId || state.frameId !== null) {
-      return;
-    }
-
-    const resolveScrollTarget = (line: number): number | null => {
-      const linePosition = instance.getLinePosition(line);
-      if (!linePosition) return null;
-
-      const scrollContainerRect = scrollContainer.getBoundingClientRect();
-      const fileTop =
-        scrollContainer.scrollTop +
-        fileContainer.getBoundingClientRect().top -
-        scrollContainerRect.top;
-      const root = fileContainer.shadowRoot ?? fileContainer;
-      const renderedLineElement = root.querySelector<HTMLElement>(`[data-line="${line}"]`);
-      const renderedLineRect = renderedLineElement?.getBoundingClientRect();
-
-      return resolveCenteredFileLineScrollTop({
-        scrollTop: scrollContainer.scrollTop,
-        scrollHeight: scrollContainer.scrollHeight,
-        viewportTop: scrollContainerRect.top,
-        viewportHeight: scrollContainer.clientHeight,
-        fileTop,
-        estimatedLine: linePosition,
-        ...(renderedLineRect && renderedLineRect.height > 0
-          ? {
-              renderedLine: {
-                top: renderedLineRect.top,
-                height: renderedLineRect.height,
-              },
-            }
-          : {}),
-      });
-    };
-
-    const guardScrollTarget = (line: number) => {
-      let framesLeft = REVEAL_GUARD_FRAMES;
-      let guardFrameId: number | null = null;
-      const cancelGuard = () => {
-        if (guardFrameId !== null) {
-          cancelAnimationFrame(guardFrameId);
-          guardFrameId = null;
-        }
-        scrollContainer.removeEventListener("wheel", cancelGuard);
-        scrollContainer.removeEventListener("touchstart", cancelGuard);
-        scrollContainer.removeEventListener("pointerdown", cancelGuard, true);
-        window.removeEventListener("keydown", cancelGuard, true);
-        if (state.cancelGuard === cancelGuard) state.cancelGuard = null;
+      const positionKey = positionKeyFor?.(relativePath) ?? null;
+      const stateKey = positionKey ?? relativePath;
+      const existingState = revealStatesByPath.get(stateKey);
+      const state: FileRevealState = existingState ?? {
+        frameId: null,
+        cancelGuard: null,
+        handledRequestId: null,
+        latestRequestId: null,
+        scrollTop: codeScrollPositions.get(positionKey) ?? 0,
+        scrollContainer: null,
+        restoreFrameId: null,
+        revealedScrollTop: null,
       };
-      scrollContainer.addEventListener("wheel", cancelGuard, { passive: true });
-      scrollContainer.addEventListener("touchstart", cancelGuard, { passive: true });
-      // Capture gutter pointer events before Pierre stops propagation so comments can cancel the reveal
-      // guard.
-      scrollContainer.addEventListener("pointerdown", cancelGuard, {
-        passive: true,
-        capture: true,
-      });
-      window.addEventListener("keydown", cancelGuard, true);
-      const holdTarget = () => {
-        guardFrameId = null;
-        framesLeft -= 1;
-        if (framesLeft <= 0 || !scrollContainer.isConnected) {
-          cancelGuard();
-          return;
+      if (!existingState) revealStatesByPath.set(stateKey, state);
+
+      const cancelPendingReveal = () => {
+        if (state.frameId !== null) {
+          cancelAnimationFrame(state.frameId);
+          state.frameId = null;
         }
-        const targetTop = resolveScrollTarget(line);
+        state.cancelGuard?.();
+        if (state.restoreFrameId !== null) {
+          cancelAnimationFrame(state.restoreFrameId);
+          state.restoreFrameId = null;
+        }
+      };
+
+      const scrollContainer = fileContainer.closest<HTMLElement>(".file-preview-virtualizer");
+
+      if (phase === "unmount") {
+        // A view torn down before its restore ran never showed the saved offset, so keep it.
+        const restorePending = state.restoreFrameId !== null;
+        cancelPendingReveal();
+        if (scrollContainer && !restorePending) state.scrollTop = scrollContainer.scrollTop;
+        codeScrollPositions.set(positionKey, state.scrollTop);
+        // A rebuilt CodeView estimates its line heights again, so a saved offset no longer points at
+        // the line. Starting the worker pool rebuilds the viewer right after its first render.
+        if (state.revealedScrollTop !== null && state.revealedScrollTop === state.scrollTop) {
+          state.handledRequestId = null;
+        }
+        state.revealedScrollTop = null;
+        state.scrollContainer = null;
+        return;
+      }
+
+      const contents = instance.file?.contents;
+      const targetLine =
+        contents === undefined
+          ? null
+          : resolveFileRevealLine(contents, revealLine, citation, complete);
+      updateFileLinkReveal(fileContainer, markLine ? targetLine : null);
+
+      if (!(instance instanceof VirtualizedFile)) return;
+
+      if (state.latestRequestId !== revealRequestId) {
+        cancelPendingReveal();
+        state.latestRequestId = revealRequestId;
+        state.handledRequestId = null;
+      }
+
+      if (scrollContainer && state.scrollContainer !== scrollContainer) {
+        state.scrollContainer = scrollContainer;
+        const savedScrollTop = state.scrollTop;
+        // A pending line reveal owns the scroll position.
         if (
-          targetTop !== null &&
-          Math.abs(scrollContainer.scrollTop - targetTop) > REVEAL_GUARD_TOLERANCE_PX
+          savedScrollTop > 0 &&
+          // SCIENT-FORK: a citation's source selection is a pending reveal too.
+          ((revealLine === null && !citation?.sourceSelection) ||
+            state.handledRequestId === revealRequestId)
         ) {
-          scrollContainer.scrollTop = targetTop;
+          const restoreScroll = (attempt: number) => {
+            state.restoreFrameId = requestAnimationFrame(() => {
+              state.restoreFrameId = null;
+              if (!scrollContainer.isConnected || scrollContainer.scrollTop !== 0) return;
+              // Wait for the virtualizer to size the file so the offset is not clamped.
+              const fits =
+                scrollContainer.scrollHeight - scrollContainer.clientHeight >= savedScrollTop;
+              if (fits || attempt >= REVEAL_MAX_ATTEMPTS) {
+                scrollContainer.scrollTop = savedScrollTop;
+                return;
+              }
+              restoreScroll(attempt + 1);
+            });
+          };
+          restoreScroll(0);
         }
-        guardFrameId = requestAnimationFrame(holdTarget);
+      }
+
+      if (revealLine === null && !citation?.sourceSelection) {
+        // SCIENT-FORK:START — a cleared reveal stops its own frames, not the scroll restore.
+        if (state.frameId !== null) {
+          cancelAnimationFrame(state.frameId);
+          state.frameId = null;
+        }
+        state.cancelGuard?.();
+        // SCIENT-FORK:END
+        fileContainer.style.minHeight = "";
+        return;
+      }
+
+      if (!scrollContainer) return;
+      // CodeView's file element is the mounted window of rows, which the viewer sizes and places.
+      if (scroller === "virtualizer") {
+        fileContainer.style.minHeight = `${Math.ceil(
+          Math.max(instance.height, scrollContainer.clientHeight),
+        )}px`;
+      }
+
+      if (state.handledRequestId === revealRequestId || state.frameId !== null) {
+        return;
+      }
+
+      const resolveScrollTarget = (line: number): number | null => {
+        const linePosition = instance.getLinePosition(line);
+        if (!linePosition) return null;
+
+        const scrollContainerRect = scrollContainer.getBoundingClientRect();
+        const fileTop =
+          scrollContainer.scrollTop +
+          fileContainer.getBoundingClientRect().top -
+          scrollContainerRect.top;
+        const root = fileContainer.shadowRoot ?? fileContainer;
+        const renderedLineElement = root.querySelector<HTMLElement>(`[data-line="${line}"]`);
+        const renderedLineRect = renderedLineElement?.getBoundingClientRect();
+
+        return resolveCenteredFileLineScrollTop({
+          scrollTop: scrollContainer.scrollTop,
+          scrollHeight: scrollContainer.scrollHeight,
+          viewportTop: scrollContainerRect.top,
+          viewportHeight: scrollContainer.clientHeight,
+          fileTop,
+          estimatedLine: linePosition,
+          ...(renderedLineRect && renderedLineRect.height > 0
+            ? {
+                renderedLine: {
+                  top: renderedLineRect.top,
+                  height: renderedLineRect.height,
+                },
+              }
+            : {}),
+        });
       };
-      guardFrameId = requestAnimationFrame(holdTarget);
-      state.cancelGuard = cancelGuard;
+
+      const guardScrollTarget = (line: number) => {
+        let framesLeft = REVEAL_GUARD_FRAMES;
+        let guardFrameId: number | null = null;
+        const cancelGuard = () => {
+          if (guardFrameId !== null) {
+            cancelAnimationFrame(guardFrameId);
+            guardFrameId = null;
+          }
+          scrollContainer.removeEventListener("wheel", cancelGuard);
+          scrollContainer.removeEventListener("touchstart", cancelGuard);
+          scrollContainer.removeEventListener("pointerdown", cancelGuard, true);
+          window.removeEventListener("keydown", cancelGuard, true);
+          if (state.cancelGuard === cancelGuard) state.cancelGuard = null;
+        };
+        scrollContainer.addEventListener("wheel", cancelGuard, { passive: true });
+        scrollContainer.addEventListener("touchstart", cancelGuard, { passive: true });
+        // Capture gutter pointer events before Pierre stops propagation so comments can cancel the reveal
+        // guard.
+        scrollContainer.addEventListener("pointerdown", cancelGuard, {
+          passive: true,
+          capture: true,
+        });
+        window.addEventListener("keydown", cancelGuard, true);
+        const holdTarget = () => {
+          guardFrameId = null;
+          framesLeft -= 1;
+          if (framesLeft <= 0 || !scrollContainer.isConnected) {
+            cancelGuard();
+            return;
+          }
+          // CodeView's file element holds only its mounted rows, so only a mounted row places the line.
+          const targetTop =
+            scroller === "codeView" &&
+            !(fileContainer.shadowRoot ?? fileContainer).querySelector(`[data-line="${line}"]`)
+              ? null
+              : resolveScrollTarget(line);
+          if (
+            targetTop !== null &&
+            Math.abs(scrollContainer.scrollTop - targetTop) > REVEAL_GUARD_TOLERANCE_PX
+          ) {
+            scrollContainer.scrollTop = targetTop;
+          }
+          if (scroller === "codeView") state.revealedScrollTop = scrollContainer.scrollTop;
+          guardFrameId = requestAnimationFrame(holdTarget);
+        };
+        guardFrameId = requestAnimationFrame(holdTarget);
+        state.cancelGuard = cancelGuard;
+      };
+
+      const scheduleReveal = (attempt: number) => {
+        state.frameId = requestAnimationFrame(() => {
+          state.frameId = null;
+          if (state.latestRequestId !== revealRequestId || !fileContainer.isConnected) {
+            return;
+          }
+
+          // Wait for contents and metrics; missing data would clamp fresh-mount reveals to line 1 and mark them
+          // handled.
+          const currentContents = instance.file?.contents;
+          const line =
+            currentContents === undefined
+              ? null
+              : resolveFileRevealLine(currentContents, revealLine, citation, complete);
+          if (line === null && currentContents !== undefined && complete === false) return;
+          const targetTop = line === null ? null : resolveScrollTarget(line);
+          if (line === null || targetTop === null) {
+            if (attempt < REVEAL_MAX_ATTEMPTS) scheduleReveal(attempt + 1);
+            return;
+          }
+          updateFileLinkReveal(fileContainer, markLine ? line : null);
+
+          state.handledRequestId = revealRequestId;
+          if (scroller === "codeView") {
+            // That window's geometry cannot place the line, so the viewer scrolls to it.
+            // It centers its estimate of the line, and rows it mounts on arrival can still move it.
+            instance.scrollToLine(line, "center", (result) => {
+              if (result !== "settled") return;
+              state.revealedScrollTop = scrollContainer.scrollTop;
+              guardScrollTarget(line);
+            });
+            return;
+          }
+          scrollContainer.scrollTop = targetTop;
+          guardScrollTarget(line);
+        });
+      };
+
+      scheduleReveal(0);
     };
-
-    const scheduleReveal = (attempt: number) => {
-      state.frameId = requestAnimationFrame(() => {
-        state.frameId = null;
-        if (state.latestRequestId !== revealRequestId || !fileContainer.isConnected) {
-          return;
-        }
-
-        // Wait for contents and metrics; missing data would clamp fresh-mount reveals to line 1 and mark them
-        // handled.
-        const currentContents = instance.file?.contents;
-        const line =
-          currentContents === undefined
-            ? null
-            : resolveFileRevealLine(currentContents, revealLine, citation);
-        const targetTop = line === null ? null : resolveScrollTarget(line);
-        if (line === null || targetTop === null) {
-          if (attempt < REVEAL_MAX_ATTEMPTS) scheduleReveal(attempt + 1);
-          return;
-        }
-        updateFileLinkReveal(fileContainer, markLine ? line : null);
-
-        scrollContainer.scrollTop = targetTop;
-        state.handledRequestId = revealRequestId;
-        guardScrollTarget(line);
-      });
-    };
-
-    scheduleReveal(0);
-  };
   return { onPostRender, move };
 }
 
@@ -1598,25 +1667,6 @@ export function EditableFileEditor({
   );
 }
 
-function selectRenderedContentOnSelectAll(event: ReactKeyboardEvent<HTMLElement>) {
-  const mac = isMacPlatform(navigator.platform);
-  const selectAll =
-    event.key.toLowerCase() === "a" &&
-    (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) &&
-    !event.shiftKey &&
-    !event.altKey;
-  // React bubbles keys from portaled children (the image dialog) through this surface.
-  if (
-    !selectAll ||
-    !(event.target instanceof Node) ||
-    !event.currentTarget.contains(event.target)
-  ) {
-    return;
-  }
-  event.preventDefault();
-  window.getSelection()?.selectAllChildren(event.currentTarget);
-}
-
 /** T3's ordinary rendered preview remains authoritative for MDX. */
 function RenderedMarkdownSurface({
   environmentId,
@@ -1695,7 +1745,6 @@ function RenderedMarkdownSurface({
       relativePath={relativePath}
       threadRef={threadRef}
       workspaceMutationId={workspaceMutationId}
-      onKeyDown={selectRenderedContentOnSelectAll}
       onTaskListChange={onTaskListChange}
     />
   );
@@ -1717,7 +1766,23 @@ function renderedToggleLabel(
 // SCIENT-FORK:START — the file list's saved state is read through usePanelFilesOpen
 // SCIENT-FORK:END
 
-export default function FilePreviewPanel({
+export default function FilePreviewPanel(props: FilePreviewPanelProps) {
+  const relativePath =
+    props.attachment === undefined
+      ? resolveFilePreviewPath(props.relativePath, props.cwd)
+      : props.relativePath;
+  const positionKey =
+    props.attachment === undefined && relativePath !== null
+      ? previewPositionKey(props.environmentId, props.threadRef.threadId, props.cwd, relativePath)
+      : null;
+  return (
+    <PreviewPositionKey value={positionKey}>
+      <FilePreviewPanelContent {...props} />
+    </PreviewPositionKey>
+  );
+}
+
+function FilePreviewPanelContent({
   // SCIENT-FORK:START
   scientSurfaceId,
   // SCIENT-FORK:END
@@ -1756,6 +1821,7 @@ export default function FilePreviewPanel({
     attachment === undefined ? resolveFilePreviewPath(requestedPath, cwd) : requestedPath;
   const draft = typeof composerDraftTarget === "string";
   const gt = useGT();
+  const sizeFormat = new Intl.NumberFormat(useFormattingLocale());
   const m = useMessages();
   const { resolvedTheme } = useTheme();
   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
@@ -1860,6 +1926,9 @@ export default function FilePreviewPanel({
     relativePath !== null && quietMarkdownPaths.has(relativePath),
   );
   const [fileRefreshRevision, setFileRefreshRevision] = useState(0);
+  // SCIENT-FORK:START — manual and watched refreshes reach retained image and PDF viewers.
+  const retainedViewerRefreshKey = viewerRefreshKey + fileRefreshRevision;
+  // SCIENT-FORK:END
   // Folder links fail file reads; retain mutation refresh to detect conversion to files. Host folders own
   // roots; folderTrail keeps descendants.
   const breadcrumbPath =
@@ -2320,11 +2389,27 @@ export default function FilePreviewPanel({
     effectiveSourcePending ||
     (latexRename?.blocked ?? false) ||
     (file.data === null && file.failure !== "binary_file");
-  const { onPostRender: onFilePostRender, move: moveFileLineReveal } = useFileLineReveal(
+  const { onPostRender: fileLineReveal, move: moveFileLineReveal } = useFileLineReveal(
     relativePath,
     currentRevealLine,
     revealRequestId,
     citationRevealActive ? fileCitation : undefined,
+    true,
+    (path) => previewPositionKey(environmentId, threadRef.threadId, cwd, path),
+  );
+  // Mounting the file read under the workspace mutation id refetches it after each mutation.
+  useAtomMount(
+    canReadFiles &&
+      attachment === undefined &&
+      relativePath !== null &&
+      // Skip mutation reads for media and documents; folders still detect conversion to files.
+      (isFolder || (!isMedia && !isPdf && !isDocument)) &&
+      !selectedFilePending
+      ? revisionedQuery(
+          getProjectFileQueryAtom(environmentId, cwd, relativePath),
+          workspaceMutationId,
+        )
+      : NO_FILE_REVISION_ATOM,
   );
   // SCIENT-FORK:START — an open Markdown document renames in place, keeping its editor
   const { moveInPlace, surfaceGeneration } = useInPlaceRename({
@@ -2798,6 +2883,16 @@ export default function FilePreviewPanel({
             />
           ) : null}
           {/* SCIENT-FORK:END */}
+          {/* SCIENT-FORK:START — an audio or video file's Transcribe, or its transcript */}
+          {(isAudio || isVideo) && absolutePath && !isHostFile && attachment === undefined ? (
+            <TranscribeFileAction
+              environmentId={environmentId}
+              cwd={cwd}
+              absolutePath={absolutePath}
+              threadRef={threadRef}
+            />
+          ) : null}
+          {/* SCIENT-FORK:END */}
           {relativePath && isLatexPreviewFile(relativePath) ? (
             <ScientFileFreshnessStatus
               {...freshnessNoticeProps}
@@ -2916,7 +3011,7 @@ export default function FilePreviewPanel({
         <div className="shrink-0 border-b border-warning/20 bg-warning-surface px-3 py-1.5 scient-reading-micro text-warning-foreground">
           {gt(
             "{count, plural, one {Read-only preview limited to the first 1 MB of a {formatted} byte file.} other {Read-only preview limited to the first 1 MB of a {formatted} byte file.}}",
-            { count: file.data.byteLength, formatted: file.data.byteLength.toLocaleString() },
+            { count: file.data.byteLength, formatted: sizeFormat.format(file.data.byteLength) },
           )}
         </div>
       ) : null}
@@ -2952,7 +3047,7 @@ export default function FilePreviewPanel({
               workspaceRoot={cwd}
               relativePath={relativePath}
               name={relativePath}
-              workspaceMutationId={workspaceMutationId}
+              workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
               refreshKey={viewerRefreshKey}
             />
           ) : relativePath && isAudio && absolutePath ? (
@@ -2964,7 +3059,7 @@ export default function FilePreviewPanel({
               absolutePath={absolutePath}
               workspaceRoot={cwd}
               name={relativePath}
-              workspaceMutationId={workspaceMutationId}
+              workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
               refreshKey={viewerRefreshKey}
             />
           ) : relativePath && isImage && absolutePath ? (
@@ -2977,7 +3072,9 @@ export default function FilePreviewPanel({
               relativePath={relativePath}
               absolutePath={absolutePath}
               alt={relativePath}
-              refreshKey={viewerRefreshKey}
+              // SCIENT-FORK:START
+              refreshKey={retainedViewerRefreshKey}
+              // SCIENT-FORK:END
             />
           ) : relativePath && isPdf && absolutePath && pdfSource ? (
             // SCIENT-FORK: kept hidden for a while once left.
@@ -2987,7 +3084,9 @@ export default function FilePreviewPanel({
                   key={absolutePath}
                   source={pdfSource}
                   readerScope={threadRef.threadId}
-                  refreshKey={viewerRefreshKey}
+                  // SCIENT-FORK:START
+                  refreshKey={retainedViewerRefreshKey}
+                  // SCIENT-FORK:END
                   // SCIENT-FORK:START — Ask in chat quotes this PDF into the panel's conversation.
                   citeThread={threadRef}
                   // SCIENT-FORK:END
@@ -3007,6 +3106,7 @@ export default function FilePreviewPanel({
               workspaceMutationId={workspaceMutationId}
               refreshKey={viewerRefreshKey}
               manualReloadKey={manualReloadKey}
+              refreshRevision={fileRefreshRevision}
             />
           ) : awaitingMarkdownLease && admissionError ? (
             // SCIENT-FORK:START — document session could not be admitted
@@ -3018,7 +3118,7 @@ export default function FilePreviewPanel({
               contents={file.data?.contents}
               resolvedTheme={resolvedTheme}
               wordWrap={wordWrap}
-              onPostRender={onFilePostRender}
+              onPostRender={fileLineReveal("virtualizer")}
             />
           ) : // SCIENT-FORK:END
           awaitingMarkdownLease ? (
@@ -3067,7 +3167,7 @@ export default function FilePreviewPanel({
           ) : // SCIENT-FORK:END
           relativePath && absolutePath && showsLargeText ? (
             <WorkspaceLargeTextPreview
-              key={`${absolutePath}:${renderTable}:${renderMarkdown}:${fileRefreshRevision}`}
+              key={`${threadRef.threadId}:${absolutePath}:${renderTable}:${renderMarkdown}:${fileRefreshRevision}`}
               environmentId={environmentId}
               threadRef={threadRef}
               absolutePath={absolutePath}
@@ -3078,9 +3178,10 @@ export default function FilePreviewPanel({
               copyContents={copyLargeText}
               preview={file.data?.contents ?? ""}
               sizeBytes={file.data?.byteLength ?? 0}
-              onPostRender={onFilePostRender}
+              onPostRender={(complete) => fileLineReveal("codeView", complete)}
               workspaceMutationId={workspaceMutationId}
               refreshKey={viewerRefreshKey}
+              refreshRevision={fileRefreshRevision}
               revealLine={currentRevealLine}
               revealRequestId={revealRequestId}
               wordWrap={wordWrap}
@@ -3139,6 +3240,7 @@ export default function FilePreviewPanel({
                   name={relativePath}
                   text={file.data.contents}
                   delimiter={tableDelimiter}
+                  truncated={file.data.truncated}
                 />
               ) : isMarkdownDocument && renderMarkdown ? (
                 <RenderedMarkdownSurface
@@ -3154,7 +3256,10 @@ export default function FilePreviewPanel({
                     ? {}
                     : { publicationAttention: queriedFile.authoritativeData.publicationAttention })}
                   truncated={file.data.truncated}
-                  workspaceMutationId={workspaceMutationId}
+                  workspaceMutationId={withRefreshRevision(
+                    workspaceMutationId,
+                    fileRefreshRevision,
+                  )}
                   readOnly
                   onPendingChange={handlePendingChange}
                   onSaveFailure={handleSaveFailure}
@@ -3165,7 +3270,7 @@ export default function FilePreviewPanel({
               ) : (
                 // SCIENT-FORK:START
                 <StaticTextFileSurface
-                  key={`${relativePath}:${resolvedTheme}:${file.data.revision}`}
+                  key={`${threadRef.threadId}:${relativePath}:${resolvedTheme}:${file.data.revision}`}
                   threadRef={threadRef}
                   onCite={onCiteFile}
                   citationReveal={citationRevealActive ? fileCitation : undefined}
@@ -3175,7 +3280,7 @@ export default function FilePreviewPanel({
                   contents={file.data.contents}
                   resolvedTheme={resolvedTheme}
                   wordWrap={wordWrap}
-                  onPostRender={onFilePostRender}
+                  onPostRender={fileLineReveal("virtualizer")}
                 />
                 // SCIENT-FORK:END
               )
@@ -3205,7 +3310,7 @@ export default function FilePreviewPanel({
                   onCite={onCiteFile}
                   citationReveal={citationRevealActive ? fileCitation : undefined}
                   wordWrap={wordWrap}
-                  onPostRender={onFilePostRender}
+                  onPostRender={fileLineReveal("virtualizer")}
                   onOpenFileSource={onOpenFileSource}
                   onLatexPresentationRequestHandled={onLatexPresentationRequestHandled}
                 />
@@ -3237,7 +3342,7 @@ export default function FilePreviewPanel({
                       (file.authoritativeData !== null &&
                         file.data.contents !== file.authoritativeData.contents)
                     }
-                    onPostRender={onFilePostRender}
+                    onPostRender={fileLineReveal("virtualizer")}
                     onPendingChange={handlePendingChange}
                     onSaveFailure={handleSaveFailure}
                     onSaveConfirmed={handleSaveConfirmed}
@@ -3283,7 +3388,7 @@ export default function FilePreviewPanel({
                   resolvedTheme={resolvedTheme}
                   revealRequestId={revealRequestId}
                   wordWrap={wordWrap}
-                  onPostRender={onFilePostRender}
+                  onPostRender={fileLineReveal("virtualizer")}
                   onEditorChange={handleEditorChangeStable}
                 />,
               )
@@ -3298,7 +3403,8 @@ export default function FilePreviewPanel({
                 initialSource={queriedFile.authoritativeData?.contents ?? ""}
                 revision={queriedFile.authoritativeData?.revision ?? ""}
                 truncated={file.data.truncated}
-                workspaceMutationId={workspaceMutationId}
+                // A refresh re-mints embedded images too; their cached URLs keep the old bytes.
+                workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
                 readOnly={file.data.truncated || isHostFile || !canWriteFiles}
                 onPendingChange={handlePendingChange}
                 onSaveFailure={handleSaveFailure}
@@ -3308,15 +3414,16 @@ export default function FilePreviewPanel({
               />
             ) : tableDelimiter && renderTable ? (
               <DelimitedTablePreview
-                key={relativePath}
+                key={`${threadRef.threadId}:${relativePath}`}
                 name={relativePath}
                 text={file.data.contents}
+                truncated={file.data.truncated}
                 delimiter={tableDelimiter}
               />
             ) : file.data.truncated ? (
               // SCIENT-FORK:START
               <StaticTextFileSurface
-                key={`${relativePath}:${resolvedTheme}:${file.data.revision}`}
+                key={`${threadRef.threadId}:${relativePath}:${resolvedTheme}:${file.data.revision}`}
                 threadRef={threadRef}
                 onCite={onCiteFile}
                 citationReveal={citationRevealActive ? fileCitation : undefined}
@@ -3326,11 +3433,12 @@ export default function FilePreviewPanel({
                 contents={file.data.contents}
                 resolvedTheme={resolvedTheme}
                 wordWrap={wordWrap}
-                onPostRender={onFilePostRender}
+                onPostRender={fileLineReveal("virtualizer")}
               />
             ) : // SCIENT-FORK:END
             isHostFile || !canWriteFiles ? (
               <StaticTextFileSurface
+                key={previewPositionKey(environmentId, threadRef.threadId, cwd, relativePath)}
                 threadRef={threadRef}
                 onCite={onCiteFile}
                 citationReveal={citationRevealActive ? fileCitation : undefined}
@@ -3340,7 +3448,7 @@ export default function FilePreviewPanel({
                 contents={file.data.contents}
                 resolvedTheme={resolvedTheme}
                 wordWrap={wordWrap}
-                onPostRender={onFilePostRender}
+                onPostRender={fileLineReveal("virtualizer")}
               />
             ) : (
               withContentFocus(
@@ -3349,7 +3457,7 @@ export default function FilePreviewPanel({
                   onCite={onCiteFile}
                   citationReveal={citationRevealActive ? fileCitation : undefined}
                   citationBaseline={file.authoritativeData?.contents}
-                  key={`${relativePath}:${resolvedTheme}`}
+                  key={`${threadRef.threadId}:${relativePath}:${resolvedTheme}`}
                   environmentId={environmentId}
                   projectId={projectId}
                   cwd={cwd}
@@ -3364,7 +3472,7 @@ export default function FilePreviewPanel({
                   resolvedTheme={resolvedTheme}
                   revealRequestId={revealRequestId}
                   wordWrap={wordWrap}
-                  onPostRender={onFilePostRender}
+                  onPostRender={fileLineReveal("virtualizer")}
                   onPendingChange={handlePendingChange}
                   onSaveFailure={handleSaveFailure}
                   onSaveConfirmed={handleSaveConfirmed}
@@ -3399,6 +3507,17 @@ export default function FilePreviewPanel({
                 selectedPathRevealId={revealRequestId}
                 onOpenFile={onOpenFile}
                 onOpenFileSource={onOpenFileSource}
+                onOpenFilePreview={(path) => {
+                  // SCIENT-FORK:START — the open document's pending save lands before the
+                  // Markdown view changes.
+                  const open = () => {
+                    setRenderMarkdownPreferred(true);
+                    onOpenFile(path);
+                  };
+                  if (relativePath === null) open();
+                  else runAfterPendingSave([relativePath], open);
+                  // SCIENT-FORK:END
+                }}
                 answersPanelFind={!previewPath}
                 workspaceMutationId={workspaceMutationId}
                 // SCIENT-FORK:START — the Files tab's Back and Forward sit in its toolbar
@@ -3414,10 +3533,10 @@ export default function FilePreviewPanel({
                     }
                   : {})}
                 // SCIENT-FORK:END
-                {...(previewPath && !isMedia && !isPdf
+                {...(previewPath
                   ? {
                       onRefreshSelectedFile: () => {
-                        if (!isDocument) file.refresh();
+                        if (!isDocument && !isPdf && !isMedia) file.refresh();
                         setFileRefreshRevision((value) => value + 1);
                       },
                     }
@@ -3511,6 +3630,7 @@ export function WorkspaceLargeTextPreview(props: {
   onPostRender?: ComponentProps<typeof LargeFilePreview>["onPostRender"];
   workspaceMutationId: string | null;
   refreshKey: number;
+  refreshRevision?: number;
   revealLine: number | null;
   revealRequestId: number;
   wordWrap: boolean;
@@ -3525,13 +3645,13 @@ export function WorkspaceLargeTextPreview(props: {
       description: thrownErrorMessage(cause, m) ?? gt("Try again."),
     });
   };
-  // Each workspace mutation re-mints the URL, so an edited file loads its new bytes.
+  // Each workspace mutation or manual refresh re-mints the file's URL and its embedded images' URLs.
   // SCIENT-FORK:START — the existing watcher invalidates the bounded reader too.
-  const assetUrl = useAssetUrlState(
-    props.environmentId,
-    resource,
+  const assetRevision = withRefreshRevision(
     `${props.workspaceMutationId ?? ""}:${props.refreshKey}`,
+    props.refreshRevision ?? 0,
   );
+  const assetUrl = useAssetUrlState(props.environmentId, resource, assetRevision);
   // SCIENT-FORK:END
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   const contentRevision = JSON.stringify([
@@ -3540,9 +3660,10 @@ export function WorkspaceLargeTextPreview(props: {
     assetUrl._tag === "Success" ? (assetUrl.fileRevision ?? props.workspaceMutationId) : null,
     props.refreshKey,
     revision,
+    props.refreshRevision ?? 0,
   ]);
   const [loaded, setLoaded] = useState<{ revision: string; url: string } | null>(null);
-  if (assetUrl._tag === "Success" && loaded?.revision !== contentRevision) {
+  if (assetUrl._tag === "Success" && !assetUrl.waiting && loaded?.revision !== contentRevision) {
     setLoaded({ revision: contentRevision, url: assetUrl.url });
   }
   if (assetUrl._tag === "Failure")
@@ -3573,7 +3694,7 @@ export function WorkspaceLargeTextPreview(props: {
       delimiter={props.delimiter}
       markdownCwd={props.markdownCwd}
       threadRef={props.threadRef}
-      workspaceMutationId={props.workspaceMutationId}
+      workspaceMutationId={assetRevision}
       copyContents={props.copyContents}
       onRetry={retry}
       onPostRender={props.onPostRender}

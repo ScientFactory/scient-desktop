@@ -303,9 +303,7 @@ export function PlotlyChartCard({
     status.source === source ? status : { kind: viewportActive ? "loading" : "idle", source };
   const visibleStatus: ChartStatus =
     parseError == null
-      ? currentStatus.kind === "ready" && hasWebGl && !viewportActive && !expanded
-        ? { ...currentStatus, kind: "waiting-for-slot" }
-        : currentStatus
+      ? plotlySlotStatus(currentStatus, { active: viewportActive, expanded, hasWebGl })
       : { kind: "error", message: parseError.message, source };
   const ready = visibleStatus.kind === "ready";
   const waitingForSlot = visibleStatus.kind === "waiting-for-slot";

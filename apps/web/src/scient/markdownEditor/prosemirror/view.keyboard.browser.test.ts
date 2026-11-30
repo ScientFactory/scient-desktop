@@ -1,100 +1,309 @@
-import { nativeShortcut } from "../../../../test/nativeShortcut";
-import { expect, it } from "vite-plus/test";
+import "../../../index.css";
+
 import { TextSelection } from "prosemirror-state";
-import { ScientMarkdownEditorView } from "./view";
+import type { EditorView } from "prosemirror-view";
+import { describe, expect, it, vi } from "vite-plus/test";
+
+import { markdownQuote } from "~/scient/annotations/quoteFormat";
+import type { LibraryCitationCandidate } from "~/scient/sources/libraryCitations";
+
+import { nativeShortcut } from "../../../../test/nativeShortcut";
+import { act } from "../../../../test/render";
 import {
   DEFAULT_KEYBOARD_PREFERENCES,
   reloadKeyboardPreferences,
   saveKeyboardPreferences,
 } from "../../keyboard/preferences";
 
-async function _cleanupFixture0(_fixture: _Fixture) {
-  _fixture.controller?.destroy();
-  _fixture.controller = undefined;
-  _clearOwnedDOM(_fixture);
-  localStorage.clear();
-  reloadKeyboardPreferences();
-}
+import type { ScientMarkdownCitationOpenRequest } from "./citationOpenRequest";
+import { ScientMarkdownEditorView } from "./view";
 
-it("applies rebind, disable, reset, and multi-stroke changes to a mounted editor without losing history", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+describe("Markdown editor keyboard preferences", () => {
+  async function _cleanupFixture0(_fixture: _Fixture) {
+    _fixture.controller?.destroy();
+    _fixture.controller = undefined;
+    _clearOwnedDOM(_fixture);
+    localStorage.clear();
+    reloadKeyboardPreferences();
+  }
 
-  localStorage.clear();
-  reloadKeyboardPreferences();
-  _fixture.controller = new ScientMarkdownEditorView({
-    source: "Text\n",
-    revision: "keyboard-fixture",
-    mode: "write",
-    ariaLabel: "Keyboard fixture",
-  });
-  const host = document.createElement("div");
-  document.body.append(_ownDOM(_fixture, host));
-  const view = _fixture.controller.mount(host);
-  view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1, 5)));
-  const press = (key: string, ctrlKey = true, native = true) => {
-    const input = { key, ctrlKey, bubbles: true, cancelable: true };
-    const event = new KeyboardEvent("keydown", native ? nativeShortcut(input) : input);
-    view.dom.dispatchEvent(event);
-    return event.defaultPrevented;
-  };
-  const pressBinding = (key: string) => press(key, true, false);
-  const bind = (keys: readonly string[] | undefined) =>
-    saveKeyboardPreferences({
-      ...DEFAULT_KEYBOARD_PREFERENCES,
-      overrides: keys ? { "markdown.bold": keys } : {},
+  it("applies rebind, disable, reset, and multi-stroke changes to a mounted editor without losing history", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+    localStorage.clear();
+    reloadKeyboardPreferences();
+    _fixture.controller = new ScientMarkdownEditorView({
+      source: "Text\n",
+      revision: "keyboard-fixture",
+      mode: "write",
+      ariaLabel: "Keyboard fixture",
     });
+    const host = document.createElement("div");
+    document.body.append(_ownDOM(_fixture, host));
+    const view = _fixture.controller.mount(host);
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1, 5)));
+    const press = (key: string, ctrlKey = true, native = true) => {
+      const input = { key, ctrlKey, bubbles: true, cancelable: true };
+      const event = new KeyboardEvent("keydown", native ? nativeShortcut(input) : input);
+      view.dom.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const pressBinding = (key: string) => press(key, true, false);
+    const bind = (keys: readonly string[] | undefined) =>
+      saveKeyboardPreferences({
+        ...DEFAULT_KEYBOARD_PREFERENCES,
+        overrides: keys ? { "markdown.bold": keys } : {},
+      });
 
-  bind(["ctrl+q"]);
-  expect(press("b")).toBe(false);
-  expect(pressBinding("q")).toBe(true);
-  expect(_fixture.controller.session.session.draftSource).toBe("**Text**\n");
-  bind([]);
-  expect(pressBinding("q")).toBe(false);
-  expect(press("b")).toBe(false);
-  expect(press("z")).toBe(true);
-  expect(_fixture.controller.session.session.draftSource).toBe("Text\n");
+    bind(["ctrl+q"]);
+    expect(press("b")).toBe(false);
+    expect(pressBinding("q")).toBe(true);
+    expect(_fixture.controller.session.session.draftSource).toBe("**Text**\n");
+    bind([]);
+    expect(pressBinding("q")).toBe(false);
+    expect(press("b")).toBe(false);
+    expect(press("z")).toBe(true);
+    expect(_fixture.controller.session.session.draftSource).toBe("Text\n");
 
-  bind(["ctrl+q b"]);
-  expect(pressBinding("q")).toBe(true);
-  expect(_fixture.controller.session.session.draftSource).toBe("Text\n");
-  expect(press("b", false)).toBe(true);
-  expect(_fixture.controller.session.session.draftSource).toBe("**Text**\n");
-  bind(undefined);
-  expect(pressBinding("q")).toBe(false);
-  expect(press("z")).toBe(true);
-  expect(_fixture.controller.session.session.draftSource).toBe("Text\n");
-  expect(press("b")).toBe(true);
-  expect(_fixture.controller.session.session.draftSource).toBe("**Text**\n");
+    bind(["ctrl+q b"]);
+    expect(pressBinding("q")).toBe(true);
+    expect(_fixture.controller.session.session.draftSource).toBe("Text\n");
+    expect(press("b", false)).toBe(true);
+    expect(_fixture.controller.session.session.draftSource).toBe("**Text**\n");
+    bind(undefined);
+    expect(pressBinding("q")).toBe(false);
+    expect(press("z")).toBe(true);
+    expect(_fixture.controller.session.session.draftSource).toBe("Text\n");
+    expect(press("b")).toBe(true);
+    expect(_fixture.controller.session.session.draftSource).toBe("**Text**\n");
+  });
+
+  function _createFixture() {
+    const stack = new AsyncDisposableStack();
+    const cleanup = new AsyncDisposableStack();
+    return {
+      _ownedDOM: [] as Node[],
+
+      controller: undefined! as ScientMarkdownEditorView | undefined,
+      stack,
+      cleanup,
+      async [Symbol.asyncDispose]() {
+        try {
+          await cleanup.disposeAsync();
+        } finally {
+          await stack.disposeAsync();
+        }
+      },
+    };
+  }
+  type _Fixture = ReturnType<typeof _createFixture>;
+
+  function _ownDOM<T extends Node>(_fixture: _Fixture, node: T): T {
+    _fixture._ownedDOM.push(node);
+    _fixture.stack.defer(() => {
+      node.parentNode?.removeChild(node);
+    });
+    return node;
+  }
+  function _clearOwnedDOM(_fixture: _Fixture) {
+    for (const node of _fixture._ownedDOM.splice(0)) node.parentNode?.removeChild(node);
+  }
 });
 
-function _createFixture() {
-  const stack = new AsyncDisposableStack();
-  const cleanup = new AsyncDisposableStack();
-  return {
-    _ownedDOM: [] as Node[],
+describe("Library citations in the Markdown editor", () => {
+  const library: ReadonlyArray<LibraryCitationCandidate> = [
+    { sourceId: "a", citationKey: "lovelace1843notes", label: "Lovelace 1843", title: "Notes" },
+    { sourceId: "b", citationKey: "turing1950computing", label: "Turing 1950", title: "Computing" },
+  ];
 
-    controller: undefined! as ScientMarkdownEditorView | undefined,
-    stack,
-    cleanup,
-    async [Symbol.asyncDispose]() {
-      try {
-        await cleanup.disposeAsync();
-      } finally {
-        await stack.disposeAsync();
-      }
-    },
-  };
-}
-type _Fixture = ReturnType<typeof _createFixture>;
+  function mount(
+    source: string,
+    onOpenCitation?: (request: ScientMarkdownCitationOpenRequest) => boolean,
+    mode: "write" | "read" = "write",
+  ) {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const controller = new ScientMarkdownEditorView({
+      source,
+      revision: "r0",
+      mode,
+      ariaLabel: "Markdown document",
+      ...(onOpenCitation ? { onOpenCitation } : {}),
+    });
+    const view = controller.mount(host);
+    controller.setLibraryCitations(library);
+    return {
+      controller,
+      view,
+      async [Symbol.asyncDispose]() {
+        await act(() => controller.destroy());
+        host.remove();
+      },
+    };
+  }
 
-function _ownDOM<T extends Node>(_fixture: _Fixture, node: T): T {
-  _fixture._ownedDOM.push(node);
-  _fixture.stack.defer(() => {
-    node.parentNode?.removeChild(node);
+  function keyDown(view: ReturnType<typeof mount>["view"], key: string): boolean {
+    const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+    return view.someProp("handleKeyDown", (handler) => handler(view, event)) ?? false;
+  }
+
+  /**
+   * Clicks the first citation through ProseMirror's click handler, called directly: a click
+   * placed by coordinates depends on what else a CI shard has left on the page.
+   */
+  async function clickCitation(view: EditorView): Promise<boolean> {
+    let citationPosition = -1;
+    view.state.doc.descendants((node, position) => {
+      if (citationPosition < 0 && node.type.name === "citation") citationPosition = position;
+    });
+    const citation = view.state.doc.nodeAt(citationPosition);
+    if (!citation) throw new Error("Expected a citation node.");
+    const click = new MouseEvent("click", { bubbles: true, button: 0, clientX: 12, clientY: 34 });
+    let handled = false;
+    await act(() => {
+      handled =
+        view.someProp("handleClickOn", (handler) =>
+          handler(view, citationPosition, citation, citationPosition, click, true),
+        ) ?? false;
+    });
+    return handled;
+  }
+
+  it("offers Library sources after [@ and inserts the chosen key", async () => {
+    await using editor = mount("See\n");
+    const { controller, view } = editor;
+    await act(() => {
+      view.dispatch(view.state.tr.setSelection(TextSelection.atEnd(view.state.doc)));
+      view.dispatch(view.state.tr.insertText(" [@tur"));
+    });
+    expect(controller.getSnapshot().citationItems.map((item) => item.citationKey)).toEqual([
+      "turing1950computing",
+    ]);
+
+    await act(() => expect(keyDown(view, "Enter")).toBe(true));
+    expect(controller.session.session.draftSource).toBe("See [@turing1950computing]\n");
+    expect(controller.getSnapshot().citationItems).toEqual([]);
   });
-  return node;
-}
-function _clearOwnedDOM(_fixture: _Fixture) {
-  for (const node of _fixture._ownedDOM.splice(0)) node.parentNode?.removeChild(node);
-}
+
+  it("closes on Escape and leaves the typed text alone", async () => {
+    await using editor = mount("See\n");
+    const { controller, view } = editor;
+    await act(() => {
+      view.dispatch(view.state.tr.setSelection(TextSelection.atEnd(view.state.doc)));
+      view.dispatch(view.state.tr.insertText(" [@"));
+    });
+    expect(controller.getSnapshot().citationItems).toHaveLength(2);
+    await act(() => expect(keyDown(view, "Escape")).toBe(true));
+    expect(controller.getSnapshot().citationItems).toEqual([]);
+    await act(() => view.dispatch(view.state.tr.insertText("l")));
+    expect(controller.getSnapshot().citationItems).toEqual([]);
+    expect(controller.session.session.draftSource).toBe("See [@l\n");
+  });
+
+  it("opens the source of a clicked citation while reading", async () => {
+    const onOpenCitation = vi.fn(() => true);
+    await using editor = mount("See [@lovelace1843notes; @other].\n", onOpenCitation, "read");
+    expect(await clickCitation(editor.view)).toBe(true);
+    expect(onOpenCitation).toHaveBeenCalledWith({
+      source: "@lovelace1843notes; @other",
+      quote: null,
+      at: { x: 12, y: 34 },
+    });
+  });
+
+  it("gives the quoted passage only for a citation that closes a block quote", async () => {
+    const closing = vi.fn(() => true);
+    await using quoted = mount(
+      "> The engine might act upon other things besides number. [@lovelace1843notes, p. 4]\n",
+      closing,
+      "read",
+    );
+    await clickCitation(quoted.view);
+    expect(closing).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: "@lovelace1843notes, p. 4",
+        quote: "The engine might act upon other things besides number.",
+      }),
+    );
+
+    const inside = vi.fn(() => true);
+    await using midway = mount(
+      "> As [@lovelace1843notes] wrote, the engine weaves patterns.\n",
+      inside,
+      "read",
+    );
+    await clickCitation(midway.view);
+    expect(inside).toHaveBeenCalledWith(expect.objectContaining({ quote: null }));
+  });
+
+  it("follows a citation on Control-click while writing", async () => {
+    const onOpenCitation = vi.fn(() => true);
+    await using editor = mount("See [@lovelace1843notes].\n", onOpenCitation);
+    const field = editor.view.dom.querySelector<HTMLInputElement>(
+      '[data-scient-markdown-reference="citation"] input',
+    );
+    if (!field) throw new Error("Expected the citation source field.");
+    await act(() => {
+      field.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0, ctrlKey: true }));
+    });
+    expect(onOpenCitation).toHaveBeenCalledWith(
+      expect.objectContaining({ source: "@lovelace1843notes", quote: null }),
+    );
+  });
+});
+
+describe("quoting a PDF passage in the Markdown editor", () => {
+  function mount(source: string, mode: "write" | "read" = "write") {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const controller = new ScientMarkdownEditorView({
+      source,
+      revision: "r0",
+      mode,
+      ariaLabel: "Markdown document",
+    });
+    const view = controller.mount(host);
+    return {
+      controller,
+      view,
+      async [Symbol.asyncDispose]() {
+        await act(() => controller.destroy());
+        host.remove();
+      },
+    };
+  }
+
+  const passage = {
+    quote: "Deep sleep doubled\nrecall.",
+    pages: [4],
+    citationKey: "smith2024sleep",
+    fileName: "sleep.pdf",
+  };
+
+  it("adds a block quote with its Library citation after the paragraph being written", async () => {
+    await using editor = mount("First paragraph.\n\nSecond paragraph.\n");
+    const { controller, view } = editor;
+    await act(() => {
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 3)));
+      expect(controller.insertQuotation(markdownQuote(passage))).toBe(true);
+    });
+    expect(controller.session.session.draftSource).toBe(
+      "First paragraph.\n\n> Deep sleep doubled recall. [@smith2024sleep, p. 4]\n\nSecond paragraph.\n",
+    );
+  });
+
+  it("writes the file and page as text without a key, and refuses a read-only document", async () => {
+    await using editor = mount("Notes.\n");
+    await act(() => {
+      expect(
+        editor.controller.insertQuotation(markdownQuote({ ...passage, citationKey: null })),
+      ).toBe(true);
+    });
+    expect(editor.controller.session.session.draftSource).toBe(
+      "Notes.\n\n> Deep sleep doubled recall. (sleep.pdf, p. 4)\n",
+    );
+    await using reader = mount("Notes.\n", "read");
+    expect(reader.controller.insertQuotation(markdownQuote(passage))).toBe(false);
+  });
+});

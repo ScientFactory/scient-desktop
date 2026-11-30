@@ -49,6 +49,8 @@ export const PREVIEW_AUTOMATION_SERVER_OPERATIONS = [
   "drag",
   // SCIENT-FORK:START — Scient Accounts: server browser supports internal account operations.
   "accountCookies",
+  "accountClearCookies",
+  "accountWriteCookie",
   "accountType",
   "accountWaitForLoad",
   // SCIENT-FORK:END
@@ -122,6 +124,7 @@ export const PreviewAutomationStatus = Schema.Struct({
         type: Schema.String,
         message: Schema.String,
         defaultValue: Schema.String,
+        authChallengeId: Schema.optional(Schema.String),
       }),
     ),
   ),
@@ -164,6 +167,7 @@ export const PreviewAutomationDialogInput = Schema.Struct({
   ...PreviewAutomationTabTargetFields,
   accept: Schema.Boolean,
   promptText: Schema.optional(Schema.String),
+  authChallengeId: Schema.optional(Schema.String),
 });
 export type PreviewAutomationDialogInput = typeof PreviewAutomationDialogInput.Type;
 

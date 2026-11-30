@@ -8,6 +8,7 @@ import type {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ResolvedMcpServer,
   ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
@@ -134,6 +135,7 @@ export const make = Effect.gen(function* () {
     readonly mcpInjection: boolean;
     readonly projectId: Effect.Effect<ProjectId | undefined>;
     readonly provider: Effect.Effect<ServerProvider | undefined>;
+    readonly settingsServers?: ReadonlyArray<ResolvedMcpServer>;
     /** The session's agent: connectors given to other agents only are skipped. */
     readonly providerInstanceId?: ProviderInstanceId | undefined;
   }) {
@@ -149,17 +151,20 @@ export const make = Effect.gen(function* () {
       support.status === "unsupported" || resolution.eligible.length === 0
         ? undefined
         : (yield* input.provider)?.mcpServers;
+    // These adapters always consume settings MCP under its literal name.
+    // ACP and OpenCode settle overlaps after selecting their runtime transport.
+    const directSettingsServers = ["claudeAgent", "codex", "cursor"].includes(input.driver)
+      ? input.settingsServers
+      : undefined;
     return planConnectorDelivery({
       resolution,
       support,
-      nativeServerNames:
-        nativeServers === undefined
-          ? undefined
-          : new Set(
-              nativeServers
-                .filter((server) => input.driver !== "scient" || server.status === "connected")
-                .map(({ name }) => name),
-            ),
+      nativeServerNames: new Set([
+        ...(nativeServers ?? [])
+          .filter((server) => input.driver !== "scient" || server.status === "connected")
+          .map(({ name }) => name),
+        ...(directSettingsServers ?? []).map(({ name }) => name),
+      ]),
     });
   });
 

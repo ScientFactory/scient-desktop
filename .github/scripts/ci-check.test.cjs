@@ -63,7 +63,12 @@ test("only exact queue reuse can suppress unconditional suites and requires repo
     ...Object.keys(GATED),
   ])
     f.needs[job].result = "skipped";
-  f.needs.queue_ci.outputs = { reused: "true", web_reports: "true", server_reports: "true" };
+  f.needs.queue_ci.outputs = {
+    reused: "true",
+    web_reports: "true",
+    server_reports: "true",
+    overleaf_windows: "true",
+  };
   for (const job of ["test_web_reused", "test_server_reused", "stable_contexts_reused"])
     f.needs[job].result = "success";
   assert.deepEqual(failures(f), []);

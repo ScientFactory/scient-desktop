@@ -12,6 +12,7 @@ import {
   type RefObject,
 } from "react";
 import { useShelfHidden } from "~/scient/documentShelf/ScientDocumentShelf"; // SCIENT-FORK
+import { selectRenderedContentOnSelectAll } from "../fileSurfaceChrome"; // SCIENT-FORK
 
 export type PageSize = {
   readonly width: number;
@@ -161,12 +162,16 @@ export function OfficePages(props: {
   return (
     <div
       ref={scroller}
-      className="relative min-h-0 flex-1 overflow-auto bg-muted/60"
+      className="relative min-h-0 flex-1 overflow-auto bg-muted/60 outline-none"
       data-office-pages
       // SCIENT-FORK:START — the reader moving cancels a jump still waiting for its pages.
+      tabIndex={-1}
       onPointerDown={stopPending}
       onWheel={stopPending}
-      onKeyDown={stopPending}
+      onKeyDown={(event) => {
+        stopPending();
+        selectRenderedContentOnSelectAll(event);
+      }}
       // SCIENT-FORK:END
       onScroll={() => {
         keepAnchor(); // SCIENT-FORK

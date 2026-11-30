@@ -429,9 +429,9 @@ continue. Read-only connections can watch without changing the page.
 
 While you have control, the tab works with your device: text the page copies or
 cuts goes to your clipboard, a file picker on the page opens your device's
-picker, and a finished download is offered for you to save. Popups such as
-sign-in windows open as their own tabs. Downloads stay on the host until the
-tab closes. Audio does not play on your device.
+picker, a dropdown on the page shows its options on your device, and a finished
+download is offered for you to save. Popups such as sign-in windows open as
+their own tabs. Downloads stay on the host until the tab closes. Audio does not play on your device.
 
 On a phone, tap the floating preview's corner dot to show its controls, then
 **Pop into separate window** to keep watching in picture-in-picture over other
@@ -636,6 +636,20 @@ any other thread on web and desktop, and a shorter read-only list on mobile.
 - You need permission to read threads on the machine you are connected to, and
   Linked environments must be on there. Both machines need a version of Scient
   that has this view.
+
+### Continue a thread on another machine
+
+A thread can move to a linked machine with its conversation. A single Git checkout also brings its unpushed commits, uncommitted edits, and new files that Git tracks or can add. Choose **Continue on another machine** from the thread's menu or the command palette (the thread's long-press menu on mobile), then pick the machine. The thread has to be idle.
+
+You can also tell the agent to move it, for example "I need to wrap up, move this to my VPS". The agent can only ask: a card in the thread lets you pick the machine and confirm, or decline. Once you accept, the agent finishes its reply, then the thread moves and picks up where it said it would. Sending a message before then cancels the move.
+
+If you choose a machine this app is connected to and it still needs a link, you can set up that link from the move card. If the project is missing, choose **Add project and move** to clone it on the destination as part of the move.
+
+The thread continues there in a new worktree of the project with the same repository, and the copy here becomes read-only with a way to open it there. Untracked files excluded by Git ignore rules stay behind, and a move larger than 50 MB asks you to push the branch first. A long conversation arrives with its most recent messages. Files outside Git stay on the source machine. Projects inside a larger checkout, threads with additional Git repositories, and checkouts with Git submodules stay on the source machine. An empty repository needs its first commit before moving. Both machines need a Scient version that supports thread moves.
+
+If the other machine's branch has commits this one lacks, the move is refused and nothing changes on either side. Repositories with Git LFS files stay on the source machine.
+
+Over a link with less than full access, the thread arrives limited the way that link's delegated work is: it runs at most in the link's mode, and its agent cannot change your other threads there or use that machine's links. Moving it from an app that is also connected to the other machine lifts this. Otherwise open the thread there and choose **Make it a normal thread**.
 
 ## Manage or revoke access
 

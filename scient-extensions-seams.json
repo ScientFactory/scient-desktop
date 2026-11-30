@@ -7,9 +7,11 @@
     "apps/web/src/scient/skills/skillCategoryCopy.ts",
     "apps/web/src/scient/releaseNotes/catalog.ts",
     "apps/server/src/mcp/McpSessionRegistry.scient.test.ts",
+    "packages/provider-acp/src/server/AcpSessionRuntime.mcp.scient.test.ts",
     "apps/server/src/orchestration-v2/Adapters/PluginKeyOverrides.scient.test.ts",
     "apps/server/src/provider/Drivers/PluginKeyProviderConfig.ts",
     "apps/server/src/provider/Drivers/PluginKeyProviderConfig.test.ts",
+    "apps/server/src/testUtils/pureUnitFiles.json",
     "apps/web/src/testUtils/shardWeights.json",
     "packages/contracts/src/scient/extensions.ts",
     "packages/contracts/src/scient/extensionRpcs.ts",
@@ -216,6 +218,11 @@
       "purpose": "Deliver every connector to ACP agents as its own stdio acp-mcp-bridge to the connector's Scient proxy endpoint, even when the agent advertises HTTP MCP."
     },
     {
+      "path": "packages/provider-acp/src/server/AcpSessionRuntime.ts",
+      "anchor": "reportMcpNameCollisions",
+      "purpose": "Resolve settings and connector name collisions after ACP selects its supported MCP transports."
+    },
+    {
       "path": "packages/provider-acp/src/server/clientPolicy.ts",
       "anchor": "sessionHasConnectors",
       "purpose": "Keep connector tools out of the pre-approval Scient grants to its own server."
@@ -286,7 +293,7 @@
       "purpose": "T3's \"use in another app (MCP)\" palette action lists \"connector\" as a search word; Scient only hides the action without cloud public config. Not part of Scient Extensions."
     },
     {
-      "path": "patches/@cursor__sdk@1.5.0.patch",
+      "path": "patches/@cursor__sdk@1.5.2.patch",
       "anchor": "createLocalExecutor",
       "purpose": "T3's patch to Cursor's bundled SDK; Cursor's minified code names its own connectors. Not part of Scient Extensions."
     },
@@ -533,6 +540,11 @@
       "purpose": "Release manifest of the built-in connector-authoring skill."
     },
     {
+      "path": "apps/server/src/scient/skills/built-ins/website-account-automation/scient.skill.json",
+      "anchor": "scient.website-account-automation",
+      "purpose": "Release manifest of the built-in website-account-automation skill."
+    },
+    {
       "path": "apps/server/src/scient/skills/built-ins/connector-authoring/templates/http.mjs",
       "anchor": "export function createHttp",
       "purpose": "Template connector's polite HTTP helper, written by scient_connector_copy."
@@ -586,6 +598,16 @@
       "path": "packages/scient-analytics/fixtures/contract-v11.json",
       "anchor": "toolServerOwner",
       "purpose": "Generated conformance fixture for the tool-server owner on failed turns."
+    },
+    {
+      "path": "apps/web/src/scient/accounts/keyUses.ts",
+      "anchor": "connector.auth.accountId",
+      "purpose": "A key's Used by names the connectors bound to it."
+    },
+    {
+      "path": "apps/web/src/scient/accounts/AccountDialog.tsx",
+      "anchor": "import { extensionsInventory } from \"~/scient/extensions/extensionsState\";",
+      "purpose": "The key editor names the connectors bound to the key it edits."
     }
   ]
 }

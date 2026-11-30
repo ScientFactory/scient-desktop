@@ -10,6 +10,7 @@ import rootPackageJson from "../../package.json" with { type: "json" };
 import packageJson from "./package.json" with { type: "json" };
 import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
 import { WeightedShardSequencer } from "./src/testUtils/weightedShardSequencer.ts";
+import pureUnitFiles from "./src/testUtils/pureUnitFiles.json" with { type: "json" };
 // WSL's plain Node cannot read inside asar; external packages must exist on disk.
 // Bundle everything except cli-external-packages exemptions to bound installer file count.
 import {
@@ -126,13 +127,15 @@ export default mergeConfig(
               // SCIENT-FORK:START — execute the real bundled engine from installed qualification.
               "src/overleaf-packaging-probe.ts",
               "src/speech-packaging-probe.ts",
+              // A new process reads Messages and Mail each time, so a Full Disk Access grant
+              // works without a restart.
+              "src/sign-in-codes-worker.ts",
               // SCIENT-FORK:END
               "src/analytics-worker.ts",
               "src/claude-history-worker.ts",
               "src/pdf-validation-worker.ts",
               "src/tool-discovery-worker.ts",
               "src/pdf.worker.ts",
-              "src/process-launcher.ts",
             ],
       outDir: packBootstrap ? "dist-exe" : packExecutable ? cliAssetDir : "dist",
       sourcemap: !packExecutable,
@@ -201,14 +204,32 @@ export default mergeConfig(
       // Parallel sqlite/git/worktree/orchestration tests introduce load-sensitive flakes.
       fileParallelism: false,
       sequence: { sequencer: WeightedShardSequencer },
+      projects: [
+        { extends: true, test: { name: "server-isolated", exclude: pureUnitFiles } },
+        {
+          extends: true,
+          test: {
+            name: "unit-pure",
+            include: pureUnitFiles,
+            isolate: false,
+            benchmark: { exclude: ["**/*"] },
+          },
+        },
+      ],
       // SCIENT-FORK:START — real measurements run in the maintained benchmark lane.
       benchmark: { include: ["src/**/*.bench.ts"] },
       // SCIENT-FORK:END
       setupFiles: [
         "./src/testUtils/gitConfig.setup.ts",
+        // SCIENT-FORK:START — deduplicate repeated gitConfig.setup.ts env appends in isolate:false workers.
+        "./src/testUtils/gitConfig.scient.setup.ts",
+        // SCIENT-FORK:END
         "./src/testUtils/managedServiceEnv.setup.ts",
         // SCIENT-FORK:START — Git cannot reach the source checkout from a test.
         "./src/testUtils/checkoutIsolation.setup.ts",
+        // SCIENT-FORK:END
+        // SCIENT-FORK:START — Scient Accounts: an unhandled rejection fails the test (round 6s).
+        "./src/testUtils/unhandledRejection.scient.setup.ts",
         // SCIENT-FORK:END
       ],
       hookTimeout: 120_000,

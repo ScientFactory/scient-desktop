@@ -7,6 +7,7 @@ import type {
 } from "./scient/desktopBridge.ts";
 // SCIENT-FORK:END
 import * as Schema from "effect/Schema";
+import type { DatabaseMigrationProgress } from "./server.ts";
 import type { PreviewCaptureFailureEncoded } from "./previewCapture.ts";
 
 import { SnapShotSource } from "./chatAttachment.ts";
@@ -458,6 +459,8 @@ export interface DesktopSshEnvironmentBootstrap {
   httpBaseUrl: string;
   wsBaseUrl: string;
   pairingToken: string | null;
+  /** Opaque claim on this exact live forward, returned only when requested. */
+  tunnelClaim?: string;
   remotePort?: number;
   remoteServerKind?: "external" | "managed";
 }
@@ -467,6 +470,7 @@ export const DesktopSshEnvironmentBootstrapSchema = Schema.Struct({
   httpBaseUrl: Schema.String,
   wsBaseUrl: Schema.String,
   pairingToken: Schema.NullOr(Schema.String),
+  tunnelClaim: Schema.optionalKey(Schema.String),
   remotePort: Schema.optionalKey(Schema.Number),
   remoteServerKind: Schema.optionalKey(Schema.Literals(["external", "managed"])),
 });
@@ -490,7 +494,11 @@ export const DesktopSshEnvironmentEnsureOptionsSchema = Schema.Struct({
   issuePairingToken: Schema.optionalKey(Schema.Boolean),
   // SCIENT-FORK: a retrying saved connection asks for a bounded wait.
   boundedWait: Schema.optionalKey(Schema.Boolean),
+  claimTunnel: Schema.optionalKey(Schema.Boolean),
 });
+
+export type DesktopSshEnvironmentEnsureOptions =
+  typeof DesktopSshEnvironmentEnsureOptionsSchema.Type;
 
 export const DesktopSshEnvironmentEnsureInputSchema = Schema.Struct({
   target: DesktopSshEnvironmentTargetSchema,
@@ -644,6 +652,9 @@ export const DesktopPreviewColorSchemeSchema: Schema.Codec<DesktopPreviewColorSc
 
 export const FAVICON_DATA_URL_MAX_LENGTH = 8192;
 export const FAVICON_CAPTURED_AT_MAX = 8_640_000_000_000_000;
+// SCIENT-FORK:START — bound for a browser-tab hover-card thumbnail data URL.
+export const TAB_THUMBNAIL_DATA_URL_MAX_LENGTH = 262_144;
+// SCIENT-FORK:END
 
 export interface DesktopPreviewFavicon {
   dataUrl: string;
@@ -1056,6 +1067,14 @@ export const DesktopPreviewTabInputSchema = Schema.Struct({
 
 export const DesktopPreviewPdfExportInputSchema = DesktopPreviewTabInputSchema;
 
+// SCIENT-FORK:START — a thumbnail request names the address it expects, so the
+// desktop can refuse pixels from a guest that has since navigated elsewhere.
+export const DesktopPreviewTabThumbnailInputSchema = Schema.Struct({
+  tabId: DesktopPreviewTabIdSchema,
+  url: Schema.String,
+});
+// SCIENT-FORK:END
+
 /** Apply zoom and color scheme at creation to avoid flashing browser defaults. */
 export const DesktopPreviewCreateTabInputSchema = Schema.Struct({
   tabId: DesktopPreviewTabIdSchema,
@@ -1212,6 +1231,7 @@ export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 export interface DesktopBridge extends ScientDesktopBridge {
   // SCIENT-FORK:END
   getAppBranding: () => DesktopAppBranding | null;
+  getDatabaseMigrationProgress?: () => Promise<DatabaseMigrationProgress | null>;
   /** `null` until the desktop host has read the login shell's environment; ask again later. */
   getRelayTelemetryEnabled: () => boolean | null;
   // SCIENT-FORK:START — null when Electron cannot resolve a dropped file's path.
@@ -1248,7 +1268,7 @@ export interface DesktopBridge extends ScientDesktopBridge {
   getClientSettings: () => Promise<ClientSettings | null>;
   setClientSettings: (settings: ClientSettings) => Promise<void>;
   getConnectionCatalog: () => Promise<string | null>;
-  setConnectionCatalog: (catalog: string) => Promise<boolean>;
+  setConnectionCatalog: (catalog: string, sshTunnelClaim?: string) => Promise<boolean>;
   discoverSshHosts: () => Promise<readonly DesktopDiscoveredSshHost[]>;
   resolveSshHost: (alias: string) => Promise<DesktopSshEnvironmentTarget>;
   requestSnapShotPermissions: (includeAccessibility: boolean) => Promise<void>;
@@ -1271,9 +1291,9 @@ export interface DesktopBridge extends ScientDesktopBridge {
   acknowledgeSnapShot: (id: string) => Promise<void>;
   ensureSshEnvironment: (
     target: DesktopSshEnvironmentTarget,
-    // SCIENT-FORK: boundedWait — a retrying saved connection.
-    options?: { issuePairingToken?: boolean; boundedWait?: boolean },
+    options?: DesktopSshEnvironmentEnsureOptions,
   ) => Promise<DesktopSshEnvironmentBootstrap>;
+  releaseSshTunnelClaim: (claim: string) => Promise<void>;
   disconnectSshEnvironment: (target: DesktopSshEnvironmentTarget) => Promise<void>;
   fetchSshEnvironmentDescriptor: (httpBaseUrl: string) => Promise<ExecutionEnvironmentDescriptor>;
   bootstrapSshBearerSession: (
@@ -1495,6 +1515,10 @@ export interface DesktopPreviewBridge {
     readonly targetProfileId: string;
     // SCIENT-FORK:START — Scient Accounts: a refresh leaves working sign-ins alone.
     readonly keepSites?: ReadonlyArray<string>;
+    /** Round 6e: the generation an agent's refresh was decided in; its cookies go there. */
+    readonly targetGeneration?: number;
+    /** Round 6f: an agent's refresh, whose write asks its own backend if it still stands. */
+    readonly operationId?: string;
     // SCIENT-FORK:END
   }) => Promise<BrowserImportResult>;
   setAnnotationTheme: (theme: DesktopPreviewAnnotationTheme) => Promise<void>;
@@ -1518,8 +1542,10 @@ export interface DesktopPreviewBridge {
   exportPdf: (tabId: string) => Promise<DesktopPreviewPdfExportArtifact>;
   /** Render one signed project HTML document in an isolated hidden Chromium guest. */
   renderHtmlPdf: (sourceUrl: string) => Promise<DesktopControlledHtmlPdfRenderArtifact>;
-  // SCIENT-FORK:START — Scient Library: read a tab for "Save to Library"; null when it can't be read.
+  // SCIENT-FORK:START — Scient browser tabs: read a tab for "Save to Library", and a
+  // small in-memory thumbnail for the tab hover card; null when unavailable.
   readLibraryPage?: (tabId: string) => Promise<DesktopPreviewLibraryPage | null>;
+  captureTabThumbnail?: (tabId: string, url: string) => Promise<string | null>;
   // SCIENT-FORK:END
   revealArtifact: (path: string) => Promise<void>;
   copyArtifactToClipboard: (path: string) => Promise<void>;

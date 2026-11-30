@@ -8,6 +8,8 @@ import { initializeScientProject } from "@scientfactory/project-init";
 import { bibtexEntriesByKey } from "@scientfactory/scient-citations/bibliography";
 import {
   editableMetadataFromRecord,
+  ScientSourceRecord,
+  type ScientSourceTrashEntry,
   type ScientSourceCandidate,
 } from "@scientfactory/scient-sources";
 import {
@@ -16,10 +18,13 @@ import {
   scientLibraryRootFor,
 } from "@scientfactory/scient-sources/library-root";
 import {
+  type ScientLibraryMerge,
   markScientLibrarySourcesDistinct,
   mergeScientLibrarySources,
   undoScientLibraryMerge,
 } from "@scientfactory/scient-sources/library-merge";
+import { SCIENT_SOURCE_FULL_TEXT_PROFILE } from "@scientfactory/scient-sources/full-text";
+import { writeScientSourceFullText } from "@scientfactory/scient-sources/full-text-store";
 import { bulkUpdateScientSources } from "@scientfactory/scient-sources/collections";
 import { keepScientDisplacedCopies } from "@scientfactory/scient-sources/project-displaced-copies";
 import {
@@ -29,6 +34,7 @@ import {
   setScientProjectPinNote,
 } from "@scientfactory/scient-sources/project-pins";
 import {
+  attachScientSourcePdf,
   importScientSource,
   listScientSourceRecords,
   readScientSourceRecord,
@@ -82,13 +88,16 @@ import {
   bulkUpdateScientSourcesForInvocation,
   checkScientSourceQuotesForInvocation,
   citeScientSourcesForInvocation,
+  exportScientSourcesForInvocation,
   getScientSourceForInvocation,
   libraryCopyFolder,
   listScientSourcesForInvocation,
   removeScientSourceForInvocation,
   organizeLibrarySourcesForInvocation,
+  readScientSourceCollectionsForInvocation,
   readScientSourceTextForInvocation,
   resolveScientSourcesStore,
+  restoreScientSourceForInvocation,
   searchScientSourcesForInvocation,
   syncScientBibliographyForInvocation,
   updateScientSourceForInvocation,
@@ -122,6 +131,7 @@ const fixtures: string[] = [];
 const environmentId = EnvironmentId.make("environment-sources-library");
 const threadId = ThreadId.make("thread-sources-library");
 const ada = { creatorType: "author", givenName: "Ada", familyName: "Lovelace", literalName: null };
+const decodeSourceRecord = Schema.decodeUnknownSync(ScientSourceRecord);
 const decodeAgentDetail = Schema.decodeEffect(ScientSourceAgentDetail);
 
 afterEach(async () => {
@@ -249,6 +259,70 @@ async function libraryRecord(
   });
   if (!imported.record) throw new Error(`Expected ${sourceKey} to import.`);
   return imported.record;
+}
+
+async function seedDuplicatePages(fixture: Fixture) {
+  const date = "2026-01-01T00:00:00.000Z";
+  await ensureScientLibrary(fixture.libraryRoot);
+  for (const dir of ["records", "trash", "merges"])
+    await NodeFSP.mkdir(NodePath.join(fixture.libraryRoot, dir), { recursive: true });
+  const put = (dir: string, id: string, data: unknown) =>
+    NodeFSP.writeFile(NodePath.join(fixture.libraryRoot, dir, `${id}.json`), JSON.stringify(data));
+  const record = (sourceId: string, title: string, volume: string) =>
+    decodeSourceRecord({
+      ...candidate(sourceId, { title, volume, citationKey: sourceId }),
+      formatVersion: 2,
+      sourceId,
+      revision: 1,
+      attachments: [],
+      importedAt: date,
+    });
+  const merged: string[] = [];
+  for (let index = 0; index < 37; index++) {
+    const title = `Pair ${index}`;
+    const kept = record(`p${index}a`, title, "1");
+    const other = record(`p${index}b`, title, "2");
+    await put("records", kept.sourceId, kept);
+    if (index >= 11) {
+      await put("records", other.sourceId, other);
+      continue;
+    }
+    const mergeId = `merge-${index}`;
+    await put("trash", other.sourceId, {
+      formatVersion: 2,
+      sourceId: other.sourceId,
+      removedAt: date,
+      removedBy: "user",
+      record: other,
+      mergedInto: { sourceId: kept.sourceId, mergeId },
+    } satisfies ScientSourceTrashEntry);
+    await put("merges", mergeId, {
+      formatVersion: 1,
+      mergeId,
+      survivorId: kept.sourceId,
+      loserId: other.sourceId,
+      kind: "requested",
+      state: "done",
+      mergedAt: date,
+      mergedBy: "user",
+      survivorRevision: 1,
+      loserRevision: 1,
+      changes: [],
+      added: {
+        tags: [],
+        identifiers: [],
+        attachmentSha256: [],
+        externalReferences: [],
+        fieldProvenance: [],
+      },
+      conflicts: [{ field: "volume", kept: "1", other: "2" }],
+      zoteroBaseCopied: false,
+      collectionIds: [],
+      addedToCollectionIds: [],
+    } satisfies ScientLibraryMerge);
+    merged.push(mergeId);
+  }
+  return merged;
 }
 
 /** A PDF whose single page holds the given line. */
@@ -727,21 +801,45 @@ describe("Sources tools on the library backend", () => {
   it.effect("pins what an agent adds; list, library scope and search mark the pins", () =>
     Effect.gen(function* () {
       const fixture = yield* Effect.promise(setup);
-      yield* Effect.promise(() =>
-        NodeFSP.writeFile(NodePath.join(fixture.root, "pinned.pdf"), textPdf("Sepsis pinned")),
-      );
-      const added = yield* addSource(
-        fixture,
-        "Pinned sepsis trial",
-        "10.1000/pinned",
-        "pinned.pdf",
-      );
+      const added = yield* addSource(fixture, "Pinned sepsis trial", "10.1000/pinned");
       expect(added).toMatchObject({ outcome: "imported", citationKey: "lovelace2026pinned" });
-      const otherPdf = NodePath.join(fixture.base, "other.pdf");
-      yield* Effect.promise(() => NodeFSP.writeFile(otherPdf, textPdf("Sepsis elsewhere")));
-      const other = yield* Effect.promise(() =>
-        libraryRecord(fixture, "other", { citationKey: "other2026" }, otherPdf),
-      );
+      const other = yield* Effect.promise(async () => {
+        const ownPdf = NodePath.join(fixture.base, "pinned.pdf");
+        const otherPdf = NodePath.join(fixture.base, "other.pdf");
+        await NodeFSP.writeFile(ownPdf, textPdf("Sepsis pinned"));
+        await NodeFSP.writeFile(otherPdf, textPdf("Sepsis elsewhere"));
+        const own = await attachScientSourcePdf({
+          root: fixture.library,
+          sourceId: added.sourceId!,
+          expectedRevision: added.revision!,
+          pdfPath: ownPdf,
+        });
+        const elsewhere = await libraryRecord(
+          fixture,
+          "other",
+          { citationKey: "other2026" },
+          otherPdf,
+        );
+        for (const [record, text] of [
+          [own.record, "Sepsis pinned"],
+          [elsewhere, "Sepsis elsewhere"],
+        ] as const) {
+          const { sha256, byteLength } = record.attachments[0]!;
+          await writeScientSourceFullText(fixture.library, {
+            formatVersion: 1,
+            outcome: "extracted",
+            sha256,
+            byteLength,
+            profile: SCIENT_SOURCE_FULL_TEXT_PROFILE,
+            extractor: { name: "pdfjs", version: "fixture" },
+            extractedAt: "2026-01-01T00:00:00.000Z",
+            pageCount: 1,
+            complete: true,
+            pages: [{ page: 1, text, viewBox: [0, 0, 612, 792], rotation: 0, userUnit: 1 }],
+          });
+        }
+        return elsewhere;
+      });
 
       const here = yield* run(listScientSourcesForInvocation({}), fixture);
       expect(here.total).toBe(1);
@@ -754,7 +852,6 @@ describe("Sources tools on the library backend", () => {
         Object.fromEntries(everything.records.map(({ sourceId, pinned }) => [sourceId, pinned])),
       ).toEqual({ [added.sourceId!]: true, [other.sourceId]: false });
 
-      yield* Effect.promise(() => indexSourceFullText(fixture.library));
       const found = yield* run(searchScientSourcesForInvocation({ query: "sepsis" }), fixture);
       expect(
         Object.fromEntries(found.hits.map((hit) => [hit.sourceId, [hit.pinned, hit.citationKey]])),
@@ -809,6 +906,246 @@ describe("Sources tools on the library backend", () => {
         "lovelace2026pinned",
         "lovelace2026pinneda",
       ]);
+    }),
+  );
+
+  it.effect("unpin takes a merged paper out of the project under every key it had here", () =>
+    Effect.gen(function* () {
+      const fixture = yield* Effect.promise(setup);
+      const first = (yield* addSource(fixture, "First copy", "10.1000/first")).sourceId!;
+      const later = (yield* addSource(fixture, "Later copy", "10.1000/later")).sourceId!;
+      yield* Effect.promise(() =>
+        mergeScientLibrarySources({
+          library: fixture.library,
+          sourceIds: [first, later],
+          survivorId: later,
+          actor: "user",
+        }),
+      );
+      const pins = yield* Effect.promise(() => readScientProjectPins(fixture.root));
+      const [firstKey, laterKey] = [first, later].map(
+        (id) => pins.find((pin) => pin.sourceId === id)!.citationKey,
+      );
+
+      const unpinned = yield* run(
+        organizeLibrarySourcesForInvocation({
+          change: { action: "unpin", citationKey: laterKey! },
+        }),
+        fixture,
+      );
+      expect(unpinned).toMatchObject({ outcome: "unpinned", alsoUnpinned: [firstKey] });
+      expect(yield* Effect.promise(() => readScientProjectPins(fixture.root))).toEqual([]);
+      const listed = yield* run(listScientSourcesForInvocation({}), fixture);
+      expect(listed.total).toBe(0);
+    }),
+  );
+
+  it.effect("an agent pages the recent changes past the first page", () =>
+    Effect.gen(function* () {
+      const fixture = yield* Effect.promise(setup);
+      for (const name of ["one", "two", "three"]) {
+        const record = yield* Effect.promise(() => libraryRecord(fixture, name));
+        yield* run(
+          removeScientSourceForInvocation({
+            sourceId: record.sourceId,
+            expectedRevision: record.revision,
+          }),
+          fixture,
+        );
+      }
+      const page = (offset: number) =>
+        run(listScientSourcesForInvocation({ recentChanges: true, limit: 2, offset }), fixture);
+      const first = yield* page(0);
+      expect([first.recentChanges?.length, first.nextOffset]).toEqual([2, 2]);
+      const second = yield* page(2);
+      expect([second.recentChanges?.length, second.nextOffset]).toEqual([1, null]);
+      expect(
+        new Set([...first.recentChanges!, ...second.recentChanges!].map((change) => change.id)),
+      ).toHaveProperty("size", 3);
+    }),
+  );
+
+  it.effect("an agent's restore brings this project's references.bib up to date", () =>
+    Effect.gen(function* () {
+      const fixture = yield* Effect.promise(setup);
+      const added = yield* addSource(fixture, "Old title", "10.1000/restored");
+      const record = (yield* Effect.promise(() =>
+        readScientSourceRecord(fixture.library, added.sourceId!),
+      ))!;
+      // Edited in the Library from elsewhere: this project's files still hold the old title.
+      const edited = yield* Effect.promise(() =>
+        updateScientSourceMetadata({
+          root: fixture.library,
+          sourceId: record.sourceId,
+          expectedRevision: record.revision,
+          metadata: { ...editableMetadataFromRecord(record), title: "New title" },
+        }),
+      );
+      yield* run(
+        removeScientSourceForInvocation({
+          sourceId: record.sourceId,
+          expectedRevision: edited.record.revision,
+        }),
+        fixture,
+      );
+      const restored = yield* run(
+        restoreScientSourceForInvocation({ sourceId: record.sourceId }),
+        fixture,
+      );
+      expect(restored.outcome).toBe("restored");
+      const bibtex = yield* Effect.promise(() =>
+        NodeFSP.readFile(NodePath.join(fixture.root, "references.bib"), "utf8"),
+      );
+      expect(bibtex).toContain("New title");
+    }),
+  );
+
+  it.effect("collection counts are this project's, as the list shows, beside the Library's", () =>
+    Effect.gen(function* () {
+      const fixture = yield* Effect.promise(setup);
+      const pinned = yield* addSource(fixture, "Pinned sepsis trial", "10.1000/counted");
+      const elsewhere = yield* Effect.promise(() => libraryRecord(fixture, "elsewhere"));
+      yield* run(
+        organizeLibrarySourcesForInvocation({
+          change: {
+            action: "create-collection",
+            name: "Sepsis",
+            sourceIds: [pinned.sourceId!, elsewhere.sourceId],
+          },
+        }),
+        fixture,
+      );
+      const read = yield* run(readScientSourceCollectionsForInvocation(), fixture);
+      const listed = yield* run(
+        listScientSourcesForInvocation({ collectionId: read.collections[0]!.collectionId }),
+        fixture,
+      );
+      expect(read.collections).toMatchObject([
+        { name: "Sepsis", sourceCount: listed.total, librarySourceCount: 2 },
+      ]);
+      expect(listed.total).toBe(1);
+    }),
+  );
+
+  it.effect("full-text search and quote check can keep to this project's papers", () =>
+    Effect.gen(function* () {
+      const fixture = yield* Effect.promise(setup);
+      const line = "Sepsis outcomes improved";
+      yield* Effect.promise(() =>
+        NodeFSP.writeFile(NodePath.join(fixture.root, "here.pdf"), textPdf(`${line} in adults`)),
+      );
+      const here = yield* addSource(fixture, "Cited here", "10.1000/here", "here.pdf");
+      const otherPdf = NodePath.join(fixture.base, "other.pdf");
+      yield* Effect.promise(() => NodeFSP.writeFile(otherPdf, textPdf(`${line} in children`)));
+      yield* Effect.promise(() => libraryRecord(fixture, "other", {}, otherPdf));
+      yield* Effect.promise(() => indexSourceFullText(fixture.library));
+
+      const search = (scope?: "project") =>
+        run(
+          searchScientSourcesForInvocation({ query: "sepsis", ...(scope ? { scope } : {}) }),
+          fixture,
+        );
+      expect((yield* search()).hits).toHaveLength(2);
+      expect((yield* search("project")).hits.map((hit) => hit.sourceId)).toEqual([here.sourceId]);
+
+      const check = (scope?: "project") =>
+        run(
+          checkScientSourceQuotesForInvocation({
+            quotes: [{ quote: line }],
+            ...(scope ? { scope } : {}),
+          }),
+          fixture,
+        );
+      expect((yield* check()).results).toMatchObject([{ outcome: "ambiguous" }]);
+      expect((yield* check("project")).results).toMatchObject([
+        { outcome: "exact", sourceId: here.sourceId },
+      ]);
+    }),
+  );
+
+  it.effect("export with notes writes the project note, never My note", () =>
+    Effect.gen(function* () {
+      const fixture = yield* Effect.promise(setup);
+      const record = yield* Effect.promise(() =>
+        libraryRecord(fixture, "noted", { citationKey: "noted2026", note: "Private Library note" }),
+      );
+      yield* run(
+        organizeLibrarySourcesForInvocation({
+          change: { action: "pin", sourceId: record.sourceId, note: "Why this project cites it" },
+        }),
+        fixture,
+      );
+
+      for (const sourceIds of [undefined, [record.sourceId]]) {
+        yield* run(
+          exportScientSourcesForInvocation({
+            relativePath: "export.json",
+            format: "csl-json",
+            includeNotes: true,
+            overwrite: true,
+            ...(sourceIds ? { sourceIds } : {}),
+          }),
+          fixture,
+        );
+        const written = yield* Effect.promise(() =>
+          NodeFSP.readFile(NodePath.join(fixture.root, "export.json"), "utf8"),
+        );
+        expect(written).toContain("Why this project cites it");
+        expect(written).not.toContain("Private Library note");
+      }
+    }),
+  );
+
+  it.effect("an agent that may write reads My note, so it can add to it", () =>
+    Effect.gen(function* () {
+      const fixture = yield* Effect.promise(setup);
+      const record = yield* Effect.promise(() =>
+        libraryRecord(fixture, "noted", { note: "First thought" }),
+      );
+      const read = yield* run(getScientSourceForInvocation({ sourceId: record.sourceId }), fixture);
+      expect(read.note).toBe("First thought");
+      yield* run(
+        updateScientSourceNoteForInvocation({
+          sourceId: record.sourceId,
+          expectedRevision: read.revision,
+          note: `${read.note}\n\nSecond thought`,
+        }),
+        fixture,
+      );
+      const after = yield* Effect.promise(() =>
+        readScientSourceRecord(fixture.library, record.sourceId),
+      );
+      expect(after?.note).toBe("First thought\n\nSecond thought");
+    }),
+  );
+
+  it.effect("citing a merged paper by its old ID cites the paper it was merged into", () =>
+    Effect.gen(function* () {
+      const fixture = yield* Effect.promise(setup);
+      const merged = yield* Effect.promise(() =>
+        libraryRecord(fixture, "merged", { citationKey: "merged2026" }),
+      );
+      const kept = yield* Effect.promise(() =>
+        libraryRecord(fixture, "kept", { citationKey: "kept2026" }),
+      );
+      yield* Effect.promise(() =>
+        mergeScientLibrarySources({
+          library: fixture.library,
+          sourceIds: [merged.sourceId, kept.sourceId],
+          survivorId: kept.sourceId,
+          actor: "user",
+        }),
+      );
+
+      const cited = yield* run(
+        citeScientSourcesForInvocation({ sources: [merged.sourceId] }),
+        fixture,
+      );
+      expect(cited).toMatchObject({
+        citation: "[@kept2026]",
+        sources: [{ sourceId: kept.sourceId, citationKey: "kept2026" }],
+        notFound: [],
+      });
     }),
   );
 
@@ -1184,32 +1521,12 @@ describe("Sources tools on the library backend", () => {
     () =>
       Effect.gen(function* () {
         const fixture = yield* Effect.promise(setup);
-        const pairs = yield* Effect.promise(async () => {
-          const made = [];
-          for (let index = 0; index < 37; index += 1) {
-            made.push([
-              await libraryRecord(fixture, `p${index}a`, { title: `Pair ${index}`, volume: "1" }),
-              await libraryRecord(fixture, `p${index}b`, { title: `Pair ${index}`, volume: "2" }),
-            ] as const);
-          }
-          return made;
-        });
-        const merged = yield* Effect.promise(async () => {
-          const ids = [];
-          for (const [kept, away] of pairs.slice(0, 11)) {
-            const result = await mergeScientLibrarySources({
-              library: fixture.library,
-              sourceIds: [kept.sourceId, away.sourceId],
-              survivorId: kept.sourceId,
-            });
-            if (result.outcome === "merged") ids.push(result.merge.mergeId);
-          }
-          return ids;
-        });
+        const merged = yield* Effect.promise(() => seedDuplicatePages(fixture));
 
         const seenPairs = new Set<string>();
         const seenMerges = new Set<string>();
         let page = yield* run(listScientSourcesForInvocation({ duplicates: true }), fixture);
+        expect([page.nextOffset, page.duplicates!.nextMergeOffset]).toEqual([25, 10]);
         for (;;) {
           for (const pair of page.duplicates!.pairs) {
             seenPairs.add(pair.sources.map((side) => side.sourceId).join("+"));
@@ -1243,7 +1560,7 @@ describe("Sources tools on the library backend", () => {
         yield* Effect.promise(() =>
           markScientLibrarySourcesDistinct({
             library: fixture.library,
-            sourceIds: [pairs[20]![0].sourceId, pairs[20]![1].sourceId],
+            sourceIds: ["p20a", "p20b"],
           }),
         );
         const changed = yield* run(

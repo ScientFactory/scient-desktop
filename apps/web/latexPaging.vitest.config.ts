@@ -8,12 +8,14 @@ export default defineConfig({
   // A run qualifies its loaded modules even when another app shares this checkout.
   server: { watch: null },
   plugins: [react(), tailwindPlugins(false)],
-  resolve: { alias: { "~": NodeURL.fileURLToPath(new URL("./src", import.meta.url)) } },
+  resolve: {
+    alias: { "~": NodeURL.fileURLToPath(new URL("./src", import.meta.url)) },
+    tsconfigPaths: true,
+  },
   optimizeDeps: { include: ["mathlive/ssr"] },
   test: {
     include: [
       "src/scient/latex/latexPagedPresentation.browser.test.tsx",
-      "src/scient/latex/latexDocumentObjectSelection.browser.test.ts",
       "src/scient/latex/LatexDocumentSettings.browser.test.tsx",
       "src/scient/latex/latexVisualStability.browser.test.tsx",
       "src/scient/latex/latexSelectionSession.browser.test.ts",

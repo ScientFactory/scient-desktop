@@ -8,15 +8,16 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import { memo, useRef, useState, useSyncExternalStore } from "react";
 import { InfoIcon, XIcon } from "lucide-react";
 import { providerConnectionPresentation } from "../../scient/providerConnection/providerConnectionPresentation";
+import { needsFirstModel } from "../../scient/providerConnection/modelSetupState"; // SCIENT-FORK
 import { providerStatusMessageText } from "../../scient/providerConnection/providerStatusMessageCopy";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button, InlineButton } from "../ui/button";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { formatProviderDriverKindLabel } from "../../providerModels";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { RefreshIcon } from "../ui/refresh-icon";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 // SCIENT-FORK:START — Only the provider on this desktop can offer its app update.
 import { ProviderAppUpdateButton } from "../../scient/desktopUpdate/ProviderAppUpdateButton";
 // SCIENT-FORK:END
@@ -81,6 +82,8 @@ export function getProviderStatusBannerKey(status: ServerProvider | null): strin
     return null;
   }
   if (isExpectedAssistedLifecycleState(status)) return null;
+  // SCIENT-FORK: setup stays in the model selector until a message needs it.
+  if (needsFirstModel(status)) return null;
   return [
     status.instanceId,
     status.status,
@@ -259,12 +262,13 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
         <AlertTitle>{title}</AlertTitle>
         <AlertDescription>
           <div className="flex flex-col gap-2">
-            <Tooltip>
-              <TooltipTrigger render={<div className="line-clamp-3" />}>{message}</TooltipTrigger>
-              <TooltipPopup side="top" className="whitespace-pre-wrap">
-                {message}
-              </TooltipPopup>
-            </Tooltip>
+            <SharedTooltipTrigger
+              render={<div className="line-clamp-3" />}
+              label={message}
+              className="whitespace-pre-wrap"
+            >
+              {message}
+            </SharedTooltipTrigger>
             {/* SCIENT-FORK:START — Only the provider on this desktop can offer its app update. */}
             <ProviderAppUpdateButton
               environmentId={environmentId}

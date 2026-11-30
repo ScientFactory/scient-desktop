@@ -30,7 +30,26 @@ const EXTRA_OWNERS = [
   [/^native\/libghostty-vt\//, ["@t3tools/web"]],
   // apps/server/src/cloud/ConnectReachability.test.ts checks the guide's headings.
   [/^docs\/user\/t3-connect-troubleshooting\.md$/, ["t3"]],
+  // SCIENT-FORK:START — undeclared cross-package and doc-reader test edges for local tooling.
+  [/^docs\/user\/scient-connect-troubleshooting\.md$/, ["t3"]],
+  [/^docs\/internals\/t3-connect-troubleshooting\.md$/, ["t3"]],
+  [/^docs\/fixtures\/scient-chat-plotly\.md$/, ["@t3tools/web"]],
+  [/^apps\/desktop\/src\/scient\/documentExport\//, ["@t3tools/web"]],
+  [/^apps\/server\/src\/scient\/markdown\/http\.ts$/, ["@t3tools/web"]],
+  [/^apps\/web\/src\/session-logic\.ts$/, ["t3"]],
+  [/^apps\/web\/public\/\.well-known\//, ["@t3tools/mobile"]],
+  [/^apps\/web\/src\/assets\//, ["@t3tools/mobile"]],
+  [/^apps\/mobile\/src\/lib\/threadActivity\.ts$/, ["t3"]],
+  [/^packages\/client-runtime\/src\/state\//, ["t3"]],
+  // SCIENT-FORK:END
 ];
+// SCIENT-FORK:START — test-only reverse-seam consumers included in `affected` for local testing
+// without expanding hosted `release_smoke` ownership.
+const TEST_ONLY_EXTRA_OWNERS = [
+  [/^apps\/web\/src\/lib\/diffRendering\.ts$/, ["@t3tools/shared"]],
+  [/^apps\/desktop\/src\/ipc\/DesktopIpcHandlers\.ts$/, ["@t3tools/web"]],
+];
+// SCIENT-FORK:END
 const RUST = /^native\/(resource-monitor|kde-snap-shot|hyprland-snap-shot)\//;
 // SCIENT-FORK:START — Rust inputs outside the crates do not change release-smoke ownership.
 const RUST_INPUT =
@@ -41,7 +60,7 @@ const RUST_INPUT =
 const BUILD_ONLY_DEPS = { t3: ["@t3tools/web"] };
 
 const MOBILE_NATIVE =
-  /^apps\/mobile\/[\s\S]*\.(swift|kt|kts)$|^apps\/mobile\/(\.swiftlint\.yml|detekt\.yml|\.editorconfig|Brewfile)$|^scripts\/mobile-native-static-check\.ts$|^package\.json$|^\.github\/workflows\/ci\.yml$|^\.github\/scripts\/ci-changes\.cjs$|^\.github\/actions\/ci-changes\//;
+  /^apps\/mobile\/[\s\S]*\.(swift|kt|kts)$|^apps\/mobile\/(\.swiftlint\.yml|detekt\.yml|\.editorconfig|Brewfile)$|^scripts\/mobile-native-static-check\.ts$|^scripts\/package\.json$|^package\.json$|^pnpm-workspace\.yaml$|^pnpm-lock\.yaml$|^\.pnpmfile\.cjs$|^\.github\/workflows\/ci\.yml$|^\.github\/scripts\/ci-changes\.cjs$|^\.github\/actions\/ci-changes\//;
 
 function readWorkspace() {
   const patterns = [];
@@ -67,6 +86,8 @@ function readWorkspace() {
       ...manifest.dependencies,
       ...manifest.devDependencies,
       ...manifest.peerDependencies,
+      // SCIENT-FORK: optional workspace links participate in workspace closure.
+      ...manifest.optionalDependencies,
     };
     packages.push({
       name: manifest.name,
@@ -99,7 +120,53 @@ function ownersOf(file, packages) {
   return extra.length > 0 ? extra : null;
 }
 
-function decide(files, packages, full) {
+// SCIENT-FORK:START — narrow root package.json and pnpm-lock.yaml for mobile_native when diff bounds are readable.
+function packageJsonAffectsMobileNative(context) {
+  if (!context?.base || !context?.head) return true;
+  try {
+    const { readGitBlob, rootPackageJsonAffects } = require("./lockfile-impact.mjs");
+    const baseContent = readGitBlob(context.base, "package.json", context.cwd);
+    const headContent = readGitBlob(context.head, "package.json", context.cwd);
+    return rootPackageJsonAffects({
+      baseContent,
+      headContent,
+      relevantScripts: (name) => name === "lint:mobile",
+    });
+  } catch {
+    return true;
+  }
+}
+
+function lockfileAffectsMobileNative(packages, context) {
+  if (!context?.base || !context?.head) return true;
+  try {
+    const {
+      lockfileAffectsImporters,
+      readGitBlob,
+      workspaceClosureDirs,
+    } = require("./lockfile-impact.mjs");
+    const targetImporters = workspaceClosureDirs(["@t3tools/scripts"], packages);
+    if (!targetImporters) return true;
+    const baseContent = readGitBlob(context.base, "pnpm-lock.yaml", context.cwd);
+    const headContent = readGitBlob(context.head, "pnpm-lock.yaml", context.cwd);
+    return lockfileAffectsImporters({ baseContent, headContent, targetImporters });
+  } catch {
+    return true;
+  }
+}
+
+function needsMobileNative(files, packages, full, context) {
+  if (full || files === null) return true;
+  return files.some((file) => {
+    if (!MOBILE_NATIVE.test(file)) return false;
+    if (file === "package.json") return packageJsonAffectsMobileNative(context);
+    if (file === "pnpm-lock.yaml") return lockfileAffectsMobileNative(packages, context);
+    return true;
+  });
+}
+// SCIENT-FORK:END
+
+function decide(files, packages, full, context = null) {
   const all = new Set(packages.map((pkg) => pkg.name));
   let affected = new Set();
   let everything = full || files === null;
@@ -132,6 +199,15 @@ function decide(files, packages, full) {
       }
     }
     scriptsChanged = affected.has("@t3tools/scripts");
+    // SCIENT-FORK:START — add test-only reverse-seam consumers without affecting release_smoke.
+    for (const file of files ?? []) {
+      for (const [pattern, names] of TEST_ONLY_EXTRA_OWNERS) {
+        if (pattern.test(file)) {
+          for (const name of names) affected.add(name);
+        }
+      }
+    }
+    // SCIENT-FORK:END
   }
 
   return {
@@ -149,7 +225,7 @@ function decide(files, packages, full) {
       rust: everything || rust,
       release_smoke: scriptsChanged,
       // SCIENT-FORK:START — main is the full backstop, including native static analysis.
-      mobile_native: full || files === null || files.some((file) => MOBILE_NATIVE.test(file)),
+      mobile_native: needsMobileNative(files, packages, full, context),
       // SCIENT-FORK:END
     },
   };
@@ -157,9 +233,15 @@ function decide(files, packages, full) {
 
 function main() {
   const args = process.argv.slice(2);
-  // SCIENT-FORK:START — hosted detection preserves arbitrary Git filenames.
+  // SCIENT-FORK:START — hosted detection preserves arbitrary Git filenames and diff bounds.
   const nul = args.includes("--paths0");
   const pathsIndex = args.indexOf(nul ? "--paths0" : "--paths");
+  const baseIndex = args.indexOf("--base");
+  const headIndex = args.indexOf("--head");
+  const context =
+    baseIndex !== -1 && headIndex !== -1
+      ? { base: args[baseIndex + 1], head: args[headIndex + 1] }
+      : null;
   // SCIENT-FORK:END
   const files =
     pathsIndex === -1
@@ -168,7 +250,7 @@ function main() {
           .readFileSync(args[pathsIndex + 1], "utf8")
           .split(nul ? "\0" : "\n")
           .filter(Boolean);
-  const { affected, outputs } = decide(files, readWorkspace(), args.includes("--full"));
+  const { affected, outputs } = decide(files, readWorkspace(), args.includes("--full"), context);
 
   console.error(`Affected packages: ${affected.join(", ") || "none"}`);
   for (const [key, value] of Object.entries(outputs)) console.log(`${key}=${value}`);
