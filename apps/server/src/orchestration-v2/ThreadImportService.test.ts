@@ -166,6 +166,7 @@ it.effect("a continuation failure still confirms the imported thread", () =>
   }),
 );
 
+// SCIENT-FORK:START — reuse the import service's private fixtures.
 it.effect("a continuation-only retry cannot create an import", () =>
   Effect.gen(function* () {
     const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
@@ -180,3 +181,4 @@ it.effect("a continuation-only retry cannot create an import", () =>
     }).pipe(Effect.provide(layerFor(dispatched)));
   }),
 );
+// SCIENT-FORK:END

@@ -1372,7 +1372,6 @@ interface AcpMcpContext {
   readonly endpoint?: string;
   readonly authorization?: string;
   // SCIENT-FORK:START — Scient Extensions connectors (remote MCP servers proxied by Scient).
-  readonly connectorsDelivered?: boolean;
   readonly connectorMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly reportMcpNameCollisions?: (names: ReadonlyArray<string>) => Effect.Effect<void>;
   // SCIENT-FORK:END
@@ -1523,7 +1522,6 @@ function acpMcpContext(
       ...connectorBridges,
       ...userServers,
     ],
-    connectorsDelivered: connectorBridges.length > 0,
     connectorMcpServers: connectorBridges,
     ...(connectorBridges.length === 0
       ? {}
@@ -2995,7 +2993,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 ),
                 Effect.tap((context) =>
                   Effect.sync(() => {
-                    if (context.connectorsDelivered === true) sessionHasConnectors = true;
+                    if ((context.connectorMcpServers?.length ?? 0) > 0) sessionHasConnectors = true;
                   }),
                 ),
               );
