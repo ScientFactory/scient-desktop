@@ -125,6 +125,18 @@ export interface McpProviderSessionConfig {
   readonly tools?: McpProviderSessionTools;
 }
 
+// SCIENT-FORK: resolve managed connectors only for the lifetime of their session credential.
+export function connectorMcpServers(session: McpProviderSessionConfig): ResolvedMcpServer[] {
+  return session.connectors.map((connector) => ({
+    name: session.pluginKeyServerNames?.[connector.serverName] ?? connector.serverName,
+    transport: {
+      type: "http",
+      url: connector.url,
+      headers: [{ name: "Authorization", value: session.authorizationHeader, sensitive: true }],
+    },
+  }));
+}
+
 export function withAgentDeviceEnvironment(
   base: NodeJS.ProcessEnv,
   config: Pick<McpProviderSessionConfig, "agentDeviceEnvironment"> | undefined,

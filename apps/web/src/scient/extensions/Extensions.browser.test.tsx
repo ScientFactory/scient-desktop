@@ -3,6 +3,7 @@ import {
   type ConnectorSummary,
   type ConnectorTestResult,
   type DiscoverCatalog,
+  type McpServers,
   type DiscoverEntry,
   type DiscoverPage as DiscoverPageResult,
   ExtensionsError,
@@ -56,6 +57,7 @@ vi.mock("../../components/ChatMarkdown", () => ({
 }));
 
 const state = vi.hoisted(() => ({
+  sharedServers: null as McpServers | null,
   primaryEnvironmentId: "local" as string | null,
   /** The environment the settings scope picker selected; undefined means no scope. */
   scopeEnvironmentId: undefined as string | null | undefined,
@@ -97,6 +99,7 @@ const state = vi.hoisted(() => ({
   hash: "",
   navigate: vi.fn(),
   commands: {
+    settingsUpdate: vi.fn(),
     add: vi.fn(),
     update: vi.fn(),
     remove: vi.fn(),
@@ -162,6 +165,7 @@ vi.mock("../../state/server", async () => {
   return {
     providersIgnoringCheckedAtAtom: (environmentId: string) => environmentId,
     serverEnvironment: {
+      updateSettings: { name: "settingsUpdate" },
       refreshProviders: {
         permissionAtom: () => permission,
         // Commands run as Effects; the fakes below answer with a Promise of the settled result.
@@ -175,7 +179,15 @@ vi.mock("../../state/server", async () => {
 vi.mock("../../state/environments", () => ({
   usePrimaryEnvironmentId: () => state.primaryEnvironmentId,
   usePrimaryEnvironment: () => null,
-  useEnvironment: () => null,
+  useEnvironment: () => {
+    useStateVersion();
+    return state.sharedServers === null
+      ? null
+      : {
+          connection: { phase: "connected" },
+          serverConfig: { mcpServerSettings: true, settings: { mcpServers: state.sharedServers } },
+        };
+  },
   useEnvironmentHttpBaseUrl: (environmentId: string | null) =>
     environmentId === null ? null : (state.httpBaseUrls[environmentId] ?? null),
 }));
@@ -220,6 +232,7 @@ vi.mock("../analytics/client", () => ({ useScientAnalyticsView: () => {} }));
 vi.mock("../../state/session", () => ({
   useEnvironmentScope: (_environmentId: string, scope: string) => {
     useStateVersion();
+    if (scope === "providers:manage") return state.canManageProviders;
     return scope === "settings:write" ? state.canWrite : state.canRead;
   },
   useEnvironmentsWithScope: () => new Set(),
@@ -742,6 +755,7 @@ function setup() {
   state.primaryEnvironmentId = "local";
   state.scopeEnvironmentId = undefined;
   state.httpBaseUrls = { local: "http://127.0.0.1:3773/" };
+  state.sharedServers = null;
   state.canWrite = true;
   state.canRead = true;
   state.refreshInventory
@@ -1494,6 +1508,62 @@ describe("Discover", () => {
 });
 
 describe("Installed", () => {
+  it("writes plain command servers once to the selected environment and preserves stored headers on edits", async () => {
+    await using fixture = setup();
+    state.scopeEnvironmentId = "remote";
+    const headers = [{ name: "Authorization", sensitive: true, value: "", valueRedacted: true }];
+    state.sharedServers = {
+      docs: {
+        enabled: true,
+        transport: { type: "http", url: "https://docs.example/mcp", headers },
+      },
+    };
+    state.commands.settingsUpdate.mockResolvedValue({ _tag: "Success" });
+    await fixture.render(<InstalledPage />);
+    await userEvent.click(page.getByRole("button", { name: "Add MCP server" }));
+    await userEvent.fill(page.getByLabelText("Server name"), "papers");
+    await userEvent.selectOptions(page.getByLabelText("Connection", { exact: true }), "stdio");
+    await userEvent.fill(page.getByLabelText("Command", { exact: true }), "uvx");
+    await userEvent.fill(
+      page.getByLabelText("Arguments (JSON list)"),
+      '["papers", "one argument"]',
+    );
+    await userEvent.click(page.getByRole("button", { name: "Save", exact: true }));
+    expect(state.commands.settingsUpdate).toHaveBeenCalledWith({
+      environmentId: "remote",
+      input: {
+        patch: {
+          mcpServers: {
+            papers: {
+              enabled: true,
+              transport: {
+                type: "stdio",
+                command: "uvx",
+                args: ["papers", "one argument"],
+                env: [],
+              },
+            },
+          },
+        },
+      },
+    });
+    expect(state.commands.add).not.toHaveBeenCalled();
+    await userEvent.click(page.getByRole("button", { name: "Edit docs" }));
+    await expect.element(page.getByLabelText("Server URL")).toHaveAttribute("readonly");
+    await userEvent.click(page.getByLabelText("Enabled on this environment"));
+    await userEvent.click(page.getByRole("button", { name: "Save", exact: true }));
+    expect(state.commands.settingsUpdate).toHaveBeenLastCalledWith({
+      environmentId: "remote",
+      input: { patch: { mcpServers: { docs: { ...state.sharedServers.docs, enabled: false } } } },
+    });
+    state.canManageProviders = false;
+    await fixture.render(<InstalledPage />);
+    await expect
+      .element(page.getByRole("button", { name: "Add MCP server" }))
+      .not.toBeInTheDocument();
+    expect(fixture.section("Environment MCP servers")?.textContent).toContain("docs");
+  });
+
   it("lists WhatsApp while linking or linked and removes it when unlinked", async () => {
     await using fixture = setup();
     const device = { deviceName: "My Computer", platformSupported: true };

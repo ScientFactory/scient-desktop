@@ -139,7 +139,7 @@
     },
     {
       "path": "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts",
-      "anchor": "mcpSession.connectors",
+      "anchor": "McpProviderSession.connectorMcpServers(mcpSession)",
       "purpose": "Deliver connectors to Codex as additional mcp_servers entries behind the session bearer."
     },
     {

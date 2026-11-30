@@ -31,6 +31,14 @@ from.
 
 To give your agents access to your messages, see [Link WhatsApp as a device](./whatsapp.md).
 
+## Add a plain MCP server
+
+On **Installed**, under **Environment MCP servers**, choose **Add MCP server** for a command or
+URL shared with supported agents. Use the environment view with **Works with any agent**.
+You need permission to manage providers on that environment. For project overrides and keys,
+see [MCP servers and skills](./tools.md). Use a connected service below when you want Scient
+to manage sign-in or choose which agents receive it.
+
 ## Add a connected service
 
 A connected service is a remote MCP server: a service that offers tools to AI

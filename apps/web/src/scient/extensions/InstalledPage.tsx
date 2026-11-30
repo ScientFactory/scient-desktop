@@ -14,6 +14,7 @@ import { actOnProviderPlugin } from "./extensionsState";
 import { openAuthorizationPage } from "./openAuthorizationPage";
 import { Button } from "../../components/ui/button";
 import { NativeSelect } from "../../components/ui/select";
+import { SharedMcpServers } from "./SharedMcpServers";
 import { AddYourOwn } from "./AddYourOwn";
 import {
   ConnectorItem,
@@ -393,6 +394,8 @@ function Installed({ kind }: { readonly kind: ExtensionKind | undefined }) {
           plugins={plugins}
         />
       ) : null}
+
+      {showsKind(kind, "plugins") && selected === null ? <SharedMcpServers /> : null}
 
       {showsKind(kind, "skills") ? (
         <>
