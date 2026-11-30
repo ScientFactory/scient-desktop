@@ -731,6 +731,15 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`e18269f9377a07437fe77a95676a6ac6c437eae2` is recorded in
+[the 2026-11-30 e18269f9377 receipt](docs/internals/t3-upstream-sync-20261130-e18269f9377.md), Scient PR #1204.
+Literal merge `ecaa83ff19f27714c2b86849e25e2c7179d71f87` has owned base
+`068feda5959959392c291923731c37fefc6b5dab` and the frozen official target as parents, retaining
+the 255 official commits after `589c443725b`. The range lets thread moves choose a destination
+checkout, clarifies tool details and deletes subagent threads with their parent. Agent feedback
+stays off. Release remains separate.
+
+The previous committed alignment through
 `589c443725be1e578a4aa10239708066e9fdbf82` is recorded in
 [the 2026-11-30 589c443725b receipt](docs/internals/t3-upstream-sync-20261130-589c443725b.md), Scient PR #1201.
 Literal merge `dd8567b355ce6975d335285b43bd5cc55aa4da3a` has owned base
