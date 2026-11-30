@@ -76,8 +76,10 @@ const ELEMENTS = MARKDOWN_STYLE_ELEMENT_NAMES.join("|");
 const UNESCAPED_BACKTICK = /(?:^|[^\\])(?:\\\\)*`/u;
 const ESCAPED_STYLE_TAG = new RegExp(`(?:^|[^\\\\])\\\\(?:\\\\\\\\)*</?(?:${ELEMENTS})\\b`, "u");
 
-// An unescaped tag still open at the end of the content: the close found sits in its attributes.
-const OPEN_TAG_AT_END = /(?:^|[^\\])(?:\\\\)*<\/?[A-Za-z][^<>]*$/u;
+// An unescaped tag still open at the end of the content, quoted values skipped (a `>` inside
+// quotes does not end the tag): the close found sits in its attributes.
+const OPEN_TAG_AT_END =
+  /(?:^|[^\\])(?:\\\\)*<\/?[A-Za-z](?:[^<>"']|"[^"]*"|'[^']*')*(?:"[^"]*|'[^']*)?$/u;
 
 /**
  * Whether the content can hide a tag from the raw scan: code (an unescaped backtick), a comment,

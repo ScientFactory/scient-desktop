@@ -50,6 +50,8 @@ describe("readMarkdownStyleTagPair", () => {
     "<u>a \\\\`</u>` b</u>",
     '<u>a <b title="</u>">t</b> c</u>',
     '<span style="font-size:14pt">a <b title="</span>">t</b> c</span>',
+    "<u>x <a title='>' b='</u>'> y</u>",
+    '<u>x <a title=">" b="</u>"> y</u>',
     "<u>a <u>b</u> c</u>",
     "<sup>a<sub>b</sub>c</sup>",
     "<sub>a<sup>b</sup>c</sub>",
