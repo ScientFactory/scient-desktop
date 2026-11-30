@@ -43,8 +43,8 @@ file stays there in plain text and reaches the server as written.
 Set `"enabled": false` on a server to switch it off without removing it. Scient reserves the names it uses for its own servers.
 
 These servers come on top of the ones each agent loads from its own config, which Scient never
-edits. If an enabled server in these settings shares a name with an Extensions connector, the
-settings server gets that name for the session. Claude, Codex, Cursor, OpenCode and the ACP agents (such as Grok, Kiro and Antigravity) get
+edits. When the session receives an Extensions connector, the connector keeps its name. Use a
+different settings name to add both. Claude, Codex, Cursor, OpenCode and the ACP agents (such as Grok, Kiro and Antigravity) get
 them; an ACP agent that doesn't support URL servers gets only the command ones. OpenCode 1.x gets
 them only when Scient starts the OpenCode server, not on one set by URL. Muse Code and Pi aren't
 supported yet.

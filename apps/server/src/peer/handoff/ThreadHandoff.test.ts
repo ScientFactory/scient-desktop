@@ -478,7 +478,9 @@ it.live.each([0, 2])(
         const laptopTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
         const b = yield* serveBox(boxRepo, path.join(root, "box-state"), boxTurns);
         const dropped = yield* Ref.make(lost);
-        const a = yield* makeLaptop(laptopRepo, laptopTurns, undefined, dropped);
+        // SCIENT-FORK: workspace metadata may change after an import was sent.
+        const folders: Array<WorkspaceFolders.ThreadWorkspace["folders"][number]> = [];
+        const a = yield* makeLaptop(laptopRepo, laptopTurns, undefined, dropped, folders);
         yield* linkTo(a.links, b, "full-access");
         yield* seedThread(a, laptopRepo);
 
@@ -508,6 +510,8 @@ it.live.each([0, 2])(
           yield* Effect.flip(start);
           const before = yield* a.orchestrator.getThreadProjection(threadId);
           expect(before.thread.handoff?.state).toBe("departing");
+          // SCIENT-FORK: recovery must confirm the earlier import, not repack current files.
+          folders.push({ name: "New checkout", path: boxRepo, isGitRepository: true });
           yield* a.handoff.settle(threadId);
         } else {
           yield* start;

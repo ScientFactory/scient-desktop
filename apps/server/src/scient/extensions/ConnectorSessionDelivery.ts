@@ -8,6 +8,7 @@ import type {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ResolvedMcpServer,
   ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
@@ -42,6 +43,16 @@ export interface ConnectorDeliveryPlan {
 }
 
 const NO_CONNECTORS: ConnectorDeliveryPlan = { delivered: [], skipped: [] };
+
+/** A connector selected for delivery keeps its existing name across provider transports. */
+export const settingsBesideConnectors = (
+  servers: ReadonlyArray<ResolvedMcpServer>,
+  delivered: ReadonlyArray<EligibleConnector>,
+): ReadonlyArray<ResolvedMcpServer> => {
+  if (servers.length === 0 || delivered.length === 0) return servers;
+  const names = new Set(delivered.map((connector) => connector.serverName));
+  return servers.filter((server) => !names.has(server.name));
+};
 
 /**
  * Applies the session-specific filters to the runtime's eligibility answer.
@@ -134,7 +145,6 @@ export const make = Effect.gen(function* () {
     readonly mcpInjection: boolean;
     readonly projectId: Effect.Effect<ProjectId | undefined>;
     readonly provider: Effect.Effect<ServerProvider | undefined>;
-    readonly settingsServerNames?: ReadonlyArray<string>;
     /** The session's agent: connectors given to other agents only are skipped. */
     readonly providerInstanceId?: ProviderInstanceId | undefined;
   }) {
@@ -153,12 +163,14 @@ export const make = Effect.gen(function* () {
     return planConnectorDelivery({
       resolution,
       support,
-      nativeServerNames: new Set([
-        ...(input.settingsServerNames ?? []),
-        ...(nativeServers ?? [])
-          .filter((server) => input.driver !== "scient" || server.status === "connected")
-          .map(({ name }) => name),
-      ]),
+      nativeServerNames:
+        nativeServers === undefined
+          ? undefined
+          : new Set(
+              nativeServers
+                .filter((server) => input.driver !== "scient" || server.status === "connected")
+                .map(({ name }) => name),
+            ),
     });
   });
 

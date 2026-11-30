@@ -8336,6 +8336,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         : undefined,
     );
+    // SCIENT-FORK:START — internal wakes follow the same peer-handoff fence as user sends.
+    const move = projection.thread.handoff;
+    if (move?.state === "departing" || move?.state === "departed") {
+      // A producer may still have a receipt or card to settle on the source.
+      if (
+        providerInitiated === undefined &&
+        (command.notification !== undefined || command.delegatedCompletion !== undefined)
+      ) {
+        return;
+      }
+      return yield* new OrchestratorThreadMovedError({
+        commandId: command.commandId,
+        threadId: command.threadId,
+        label: move.label,
+        state: move.state,
+      });
+    }
+    // SCIENT-FORK:END
     // SCIENT-FORK:START — Scient Cloud: a thread continued on another computer takes no new work.
     if (yield* continuedElsewhere(command.threadId)) {
       // Wakes and completions are accepted unchanged so their senders stop retrying.
@@ -11922,15 +11940,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : `This thread's move is ${current}, not ${command.expected ?? "absent"}.`,
         );
       }
-      const next = command.handoff?.state ?? null;
       // SCIENT-FORK:START — a Scient Cloud move already made this local copy read-only.
+      let nextHandoff = command.handoff;
       if (
-        (next === "pending" || (next === "departing" && current !== "departing")) &&
+        (nextHandoff?.state === "pending" ||
+          (nextHandoff?.state === "departing" && current !== "departing")) &&
         (yield* continuedElsewhere(command.threadId))
       ) {
-        return yield* continuedElsewhereRefusal(command);
+        if (thread.handoff?.state !== "pending" || nextHandoff.state !== "departing") {
+          return yield* continuedElsewhereRefusal(command);
+        }
+        const { handoffId, environmentId, label } = thread.handoff;
+        nextHandoff = {
+          state: "failed",
+          handoffId,
+          environmentId,
+          label,
+          lastError: "This conversation continued on another computer.",
+        };
       }
       // SCIENT-FORK:END
+      const next = nextHandoff?.state ?? null;
       if (
         next === "departing" &&
         projection.runs.some((run) => isActiveRun(run) || run.status === "queued")
@@ -11939,7 +11969,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       const now = yield* DateTime.now;
       if (command.acceptRequestId !== undefined) {
-        const handoff = command.handoff;
+        const handoff = nextHandoff;
         if (handoff?.state !== "pending" && handoff?.state !== "departing") {
           return yield* reject("A move request can only be accepted when starting a move.");
         }
@@ -11987,7 +12017,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: {
           ...rest,
-          ...(command.handoff === null ? {} : { handoff: command.handoff }),
+          ...(nextHandoff === null ? {} : { handoff: nextHandoff }),
           updatedAt: now,
         },
       });
@@ -13079,10 +13109,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         wake === undefined ||
         unchanged ||
         projection.thread.archivedAt !== null ||
-        projection.thread.deletedAt !== null ||
-        // SCIENT-FORK: answering an old card on the source does not wake the moved thread.
-        projection.thread.handoff?.state === "departing" ||
-        projection.thread.handoff?.state === "departed"
+        projection.thread.deletedAt !== null
       ) {
         return;
       }
@@ -13243,6 +13270,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? ("cancelled" as const)
           : ("completed" as const);
       const replies: string[] = [];
+      // SCIENT-FORK: an answered card can settle on the source without starting a turn there.
+      let skipAnswerWake = false;
       if (
         runtimeRequest.responseCapability.type === "message" &&
         resolvedNodeStatus !== "cancelled"
@@ -13257,6 +13286,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const thread = yield* projectionStore
           .getThread(command.threadId)
           .pipe(mapDispatchError(command));
+        skipAnswerWake =
+          thread.handoff?.state === "departing" || thread.handoff?.state === "departed";
         const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
         if (
           !resolveProjectProviderInstanceEnabled(
@@ -13467,6 +13498,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       if (runtimeRequest.responseCapability.type === "message") {
         if (resolvedNodeStatus === "cancelled") return;
+        // SCIENT-FORK: settle the question without sending an answer as a turn on the old source.
+        if (skipAnswerWake) return;
         let dispatchMode: Extract<
           OrchestrationV2Command,
           { type: "message.dispatch" }

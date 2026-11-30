@@ -249,12 +249,25 @@ const make = Effect.gen(function* () {
   });
 
   // SCIENT-FORK:START — preserve the workspace boundary and distinguish an unborn repository.
-  const checkoutRoot = (cwd: string) =>
-    git(cwd, ["rev-parse", "--show-toplevel"], { allowNonZeroExit: true }).pipe(
-      Effect.map((result) =>
-        result.exitCode === 0 ? result.stdout.replace(/\n$/u, "") : undefined,
-      ),
-    );
+  const checkoutRoot = Effect.fn("HandoffGit.checkoutRoot")(function* (cwd: string) {
+    const result = yield* git(cwd, ["rev-parse", "--show-toplevel"], {
+      allowNonZeroExit: true,
+      env: { LC_ALL: "C" },
+    });
+    if (result.exitCode === 0) return result.stdout.replace(/\n$/u, "");
+    if (/^fatal: not a git repository/im.test(result.stderr)) {
+      const hasGitEntry = yield* fileSystem.lstat(path.join(cwd, ".git")).pipe(
+        Effect.as(true),
+        Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
+        Effect.orElseSucceed(() => true),
+      );
+      if (!hasGitEntry) return undefined;
+    }
+    return yield* new HandoffGitStepError({
+      step: "workspace root",
+      detail: "Could not read the project's Git checkout.",
+    });
+  });
 
   const isCheckoutRoot = (cwd: string, root: string) =>
     fileSystem.realPath(cwd).pipe(
@@ -362,6 +375,15 @@ const make = Effect.gen(function* () {
   // forced cleanup would take the winner's checkout.
   const applying = yield* Semaphore.make(1);
   const apply: HandoffGit["Service"]["apply"] = Effect.fn("HandoffGit.apply")(function* (input) {
+    // SCIENT-FORK:START — an explicitly selected subfolder must not update its enclosing repo.
+    const root = yield* checkoutRoot(input.repoRoot);
+    if (root === undefined || !(yield* isCheckoutRoot(input.repoRoot, root))) {
+      return yield* new HandoffGitStepError({
+        step: "workspace root",
+        detail: "Choose a destination project at the root of its Git checkout.",
+      });
+    }
+    // SCIENT-FORK:END
     const fetched = handoffRef(input.handoffId, "snapshot");
     const undo: Array<Effect.Effect<void>> = [];
     // Read when it runs: the steps are pushed as the apply goes.

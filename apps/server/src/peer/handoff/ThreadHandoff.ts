@@ -14,6 +14,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -32,6 +33,8 @@ import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
+// SCIENT-FORK: use the importer's identity to confirm a handoff after a lost reply.
+import { importedThreadId } from "../../orchestration-v2/ThreadImportService.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
@@ -156,6 +159,7 @@ const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const fileSystem = yield* FileSystem.FileSystem;
   const random = yield* SecureRandom.SecureRandom;
+  const crypto = yield* Digest.Digest;
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
     Effect.flatMap((environment) => environment.getEnvironmentId),
   );
@@ -414,6 +418,28 @@ const make = Effect.gen(function* () {
     if (uncertain) recovering.set(threadId, handoff.handoffId);
     const scope = scopeFor(thread);
     const result = yield* Effect.gen(function* () {
+      // SCIENT-FORK:START — a landed move does not depend on the source checkout still being packable.
+      const source = { environmentId: hereId, threadId, handoffId: handoff.handoffId };
+      if (uncertain) {
+        const expectedThreadId = yield* importedThreadId(crypto, source);
+        const landing = yield* forwarding
+          .readThread(scope, handoff.environmentId, {
+            threadId: expectedThreadId,
+            limit: 1,
+            runLimit: 1,
+            maxCharsPerItem: 1,
+          })
+          .pipe(Effect.option);
+        if (
+          Option.isSome(landing) &&
+          landing.value.thread.threadId === expectedThreadId &&
+          landing.value.thread.projectId === handoff.projectId &&
+          landing.value.thread.latestRunId !== null
+        ) {
+          return { threadId: expectedThreadId };
+        }
+      }
+      // SCIENT-FORK:END
       // SCIENT-FORK: recheck at send time after a queued move or a restart.
       yield* requireSingleCheckout(thread);
       const projectId = yield* remoteProject(
@@ -465,11 +491,7 @@ const make = Effect.gen(function* () {
         ProjectToolkit.tools.scient_thread_import,
         handoff.environmentId,
         {
-          source: {
-            environmentId: hereId,
-            threadId,
-            handoffId: handoff.handoffId,
-          },
+          source,
           projectId,
           title: thread.title,
           modelSelection: thread.modelSelection,
