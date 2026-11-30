@@ -1516,7 +1516,7 @@ describe("Installed", () => {
     state.sharedServers = {
       docs: {
         enabled: true,
-        transport: { type: "http", url: "https://docs.example/mcp", headers },
+        transport: { type: "http", url: "${DOCS_MCP_URL}", headers },
       },
     };
     state.commands.settingsUpdate.mockResolvedValue({ _tag: "Success" });
