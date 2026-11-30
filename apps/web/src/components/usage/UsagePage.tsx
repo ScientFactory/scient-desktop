@@ -49,7 +49,6 @@ import {
   formatCount,
   formatDateTimeShort,
   formatDayShort,
-  formatHourShort,
   formatPercent,
   formatTokens,
   formatUsd,
@@ -87,6 +86,7 @@ import { UsageProviderChart, type UsageChartMetric } from "./UsageProviderChart"
 import { SpeedPremium, UsageModelDialog } from "./UsageModelDialog";
 import { UsageShareBar } from "./UsageShareBar";
 import {
+  breakdownHourLabel,
   costTypeSegments,
   modelShare,
   sortModelsByTokens,
@@ -675,7 +675,7 @@ export function UsagePage() {
       {showingLimits ? null : (
         <UsageModelDialogHost
           models={merged.models}
-          environments={selectedEnvironments}
+          environments={shown?.environments ?? selectedEnvironments}
           metric={metric === "tokens" ? "tokens" : "cost"}
           chartWindow={{
             days,
@@ -891,7 +891,8 @@ function UsageOverview({
                   )}
                 >
                   {metric === "cost"
-                    ? gt("{share} of cost · {tokens} tokens", {
+                    ? gt("{share} of cost · {tokens} {n, plural, one {token} other {tokens}}", {
+                        n: Math.round(totals?.totalTokens ?? 0),
                         share: formatPercent(share),
                         tokens: formatTokens(totals?.totalTokens ?? 0),
                       })
@@ -1154,7 +1155,13 @@ function UsageOverview({
                     >
                       <td className="py-2 pl-2 text-foreground">
                         {"hourStart" in period
-                          ? formatHourShort(period.hourStart, shownWindow.timeZone, hour12, locale)
+                          ? breakdownHourLabel(
+                              period.hourStart,
+                              hours,
+                              shownWindow.timeZone,
+                              hour12,
+                              locale,
+                            )
                           : formatDayShort(period.day, locale)}
                       </td>
                       {activeProviders.map((provider) => (

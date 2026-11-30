@@ -401,6 +401,7 @@ export function useThreadActionMenu(input: {
                 [
                   m(msg('Delete thread "{title}"?', { title: thread.title })),
                   m(msg("This permanently clears conversation history for this thread.")),
+                  m(msg("Side chats and subagent conversations will also be deleted.")),
                 ].join("\n"),
                 { variant: "destructive" },
               ),

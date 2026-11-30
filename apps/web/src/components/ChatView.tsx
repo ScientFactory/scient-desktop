@@ -74,7 +74,7 @@ import {
 } from "../scient/chat/ScientRevertDialogDiagnostics";
 import { scientFilePanelProps } from "../scient/fileSurfaces/scientFilePanelProps";
 import { deriveAgentPanelModel } from "../scient/chat/useAgentPanelModel";
-import { ThreadOpenRecorder } from "../scient/chat/ThreadOpenRecorder";
+import { ThreadHtmlPreviewTheme, ThreadOpenRecorder } from "../scient/chat/ThreadOpenRecorder";
 import { tokenLimitBannerItems, deriveTokenLimitNotice } from "../scient/chat/tokenLimitNotice";
 import { resolveStaleDraftDefaultModelSelection } from "../lib/chatThreadActions";
 
@@ -5465,6 +5465,7 @@ function ChatViewContent(props: ChatViewProps) {
           ThreadVisitWatermark would mark a background window or an unloaded answer read.
           Opens still rank threads in search, recorded without moving the watermark. */}
       <ThreadOpenRecorder threadRef={routeThreadRef} />
+      <ThreadHtmlPreviewTheme threadRef={routeThreadRef} />
       {/* SCIENT-FORK:END */}
       <ExpandedImageDialogHost threadKey={routeThreadKey} />
       {/* SCIENT-FORK:START — the fork dialog. */}

@@ -94,6 +94,11 @@ export const ProviderEventIngestorV2Error = Schema.Union([
 ]);
 export type ProviderEventIngestorV2Error = typeof ProviderEventIngestorV2Error.Type;
 
+// SCIENT-FORK: a plan can target a child whose creation was refused.
+const isProjectionStoreThreadNotFoundError = Schema.is(
+  ProjectionStore.ProjectionStoreThreadNotFoundError,
+);
+
 type TodoListPlan = Extract<OrchestrationV2PlanArtifact, { readonly kind: "todo_list" }>;
 
 function withPlanStepDurations(
@@ -706,6 +711,7 @@ export const layer: Layer.Layer<
               });
               if (
                 item?.type !== "user_message" ||
+                item.runId !== input.event.runId ||
                 item.status === input.event.status ||
                 (item.status !== "pending" && item.status !== "completed")
               ) {
@@ -825,7 +831,38 @@ export const layer: Layer.Layer<
         /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
         Effect.fnUntraced(
           function* (input) {
-            const events = yield* normalize(input);
+            // SCIENT-FORK:START — validate the parent while holding its lock before writing.
+            if (
+              input.event.type === "app_thread.created" &&
+              input.event.appThread.lineage.relationshipToParent === "subagent"
+            ) {
+              const parentId = input.event.appThread.lineage.parentThreadId;
+              if (parentId === null || parentId === input.event.appThread.id) return [];
+              const parent = yield* projections.findThread(parentId).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderEventNormalizeError({
+                      providerSessionId: input.providerSessionId,
+                      threadId: input.threadId,
+                      eventType: "app_thread.created",
+                      cause,
+                    }),
+                ),
+              );
+              if (parent === null || parent.deletedAt !== null) return [];
+            }
+            // SCIENT-FORK:END
+            // SCIENT-FORK:START — plans and rewinds may read a child before normalizing its output.
+            const events = yield* normalize(input).pipe(
+              Effect.catchTags({
+                ProviderEventNormalizeError: (error) =>
+                  isProjectionStoreThreadNotFoundError(error.cause) &&
+                  error.cause.threadId !== input.threadId
+                    ? Effect.succeed([])
+                    : Effect.fail(error),
+              }),
+            );
+            // SCIENT-FORK:END
             if (events.length === 0) {
               return [];
             }
@@ -847,10 +884,27 @@ export const layer: Layer.Layer<
               return ownerResult.storedEvents;
             }
             if (input.writeIfRunCurrent === undefined) {
+              const update = events[0];
+              // SCIENT-FORK:START — creation may add a row; subsequent frames require it.
+              const childThreadIds =
+                input.event.type === "app_thread.created"
+                  ? []
+                  : [...new Set(events.map(({ threadId }) => threadId))].filter(
+                      (threadId) => threadId !== input.threadId,
+                    );
+              // SCIENT-FORK:END
               return yield* eventSink
                 .write({
                   guardPendingUserInputCancellations: true,
+                  // SCIENT-FORK: do not store output under a missing or deleted child.
+                  ...(childThreadIds.length > 0 ? { requireLiveThreadIds: childThreadIds } : {}),
                   ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
+                  ...(input.event.type === "steer.updated" &&
+                  input.event.status === "completed" &&
+                  input.event.atPromptStart &&
+                  update?.type === "turn-item.updated"
+                    ? { moveTurnItemToEnd: update.payload.id }
+                    : {}),
                   events,
                 })
                 .pipe(retryLockTimeout, Effect.mapError(mapWriteError));
@@ -979,12 +1033,25 @@ export const layer: Layer.Layer<
                   });
                 }),
               ),
-              (effect) =>
-                input.event.type === "app_thread.created"
-                  ? threadCommands.withLock(input.event.appThread.id, effect)
-                  : input.event.type === "thread_model_selection.updated"
-                    ? threadCommands.withLock(input.event.threadId, effect)
-                    : effect,
+              (effect) => {
+                if (input.event.type === "app_thread.created") {
+                  const { id, lineage } = input.event.appThread;
+                  const childLocked = threadCommands.withLock(id, effect);
+                  // SCIENT-FORK:START — deletion and native child creation lock parent first.
+                  if (
+                    lineage.relationshipToParent === "subagent" &&
+                    lineage.parentThreadId !== null &&
+                    lineage.parentThreadId !== id
+                  ) {
+                    return threadCommands.withLock(lineage.parentThreadId, childLocked);
+                  }
+                  // SCIENT-FORK:END
+                  return childLocked;
+                }
+                return input.event.type === "thread_model_selection.updated"
+                  ? threadCommands.withLock(input.event.threadId, effect)
+                  : effect;
+              },
             ),
         ),
     });

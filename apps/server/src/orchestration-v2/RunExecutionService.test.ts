@@ -2361,7 +2361,11 @@ it.effect.each([false, true])(
     }),
 );
 
-it.effect("ends a nested native subagent and its thread when the root run is interrupted", () =>
+// SCIENT-FORK:START — a zero-write creation can mean a live duplicate or a child refused after deletion.
+it.effect.each([
+  { name: "settles a live nested subagent", childIsLive: true },
+  { name: "ignores late frames for a refused nested subagent", childIsLive: false },
+])("$name when the root run is interrupted", ({ childIsLive }) =>
   Effect.gen(function* () {
     const key = "run-execution-nested-native";
     const threadId = ThreadId.make(`thread:${key}`);
@@ -2375,6 +2379,8 @@ it.effect("ends a nested native subagent and its thread when the root run is int
     const nestedId = NodeId.make(`node:${key}:nested`);
     const grandchildRootId = NodeId.make(`node:${key}:grandchild-root`);
     const finalized = yield* Deferred.make<ReadonlyArray<OrchestrationV2DomainEvent>>();
+    const childFrames: Array<string> = [];
+    const reservedThreads: Array<ThreadId> = [];
     const layerTest = RunExecutionService.layer.pipe(
       Layer.provide(McpAppModelContext.layerEmpty),
       Layer.provide(PreviewAgentActivity.layer),
@@ -2382,7 +2388,13 @@ it.effect("ends a nested native subagent and its thread when the root run is int
         Layer.mergeAll(
           threadCommandExecutorLayer,
           Layer.mock(CheckpointService.CheckpointServiceV2)({ captureBaseline: () => Effect.void }),
-          layerTurnItemPositionsTest,
+          Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({
+            allocate: ({ threadId }) =>
+              Effect.sync(() => {
+                reservedThreads.push(threadId);
+                return 1;
+              }),
+          }),
           mockEventSink({
             write: () => Effect.succeed([]),
             writeWithEffects: (input) =>
@@ -2395,7 +2407,13 @@ it.effect("ends a nested native subagent and its thread when the root run is int
           }),
           IdAllocator.layer,
           Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({
-            ingestNormalized: () => Effect.succeed([]),
+            ingestNormalized: ({ event }) =>
+              Effect.sync(() => {
+                if (event.type === "node.updated" && event.node.threadId === grandchildThreadId) {
+                  childFrames.push(event.type);
+                }
+                return [];
+              }),
           }),
           ServerSettings.layerTest(),
         ),
@@ -2436,6 +2454,10 @@ it.effect("ends a nested native subagent and its thread when the root run is int
           status: "running",
         },
       } as ProviderAdapter.ProviderAdapterV2Event,
+      childAssistantSnapshot({
+        ...backgroundScenarioIds(key),
+        childThreadId: grandchildThreadId,
+      }),
       {
         type: "turn.terminal",
         driver,
@@ -2467,6 +2489,7 @@ it.effect("ends a nested native subagent and its thread when the root run is int
         attempt: { id: attemptId, providerTurnId: rootProviderTurnId } as OrchestrationV2RunAttempt,
         attemptId,
         providerTurnOrdinal: 1,
+        isLiveThread: (id) => Effect.succeed(id !== grandchildThreadId || childIsLive),
         message: {
           messageId: MessageId.make(`message:${key}:user`),
           text: "Spawn a nested subagent.",
@@ -2491,9 +2514,19 @@ it.effect("ends a nested native subagent and its thread when the root run is int
         : [],
     );
     assert.deepInclude(ended, ["subagent.updated", nestedId, "interrupted"]);
-    assert.deepInclude(ended, ["node.updated", grandchildRootId, "interrupted"]);
+    const grandchildEnded = ["node.updated", grandchildRootId, "interrupted"];
+    if (childIsLive) {
+      assert.deepInclude(ended, grandchildEnded);
+      assert.deepEqual(childFrames, ["node.updated"]);
+      assert.include(reservedThreads, grandchildThreadId);
+    } else {
+      assert.notDeepInclude(ended, grandchildEnded);
+      assert.deepEqual(childFrames, []);
+      assert.notInclude(reservedThreads, grandchildThreadId);
+    }
   }),
 );
+// SCIENT-FORK:END
 
 it.effect("drains queued child output after the root loses provider-thread ownership", () =>
   Effect.gen(function* () {

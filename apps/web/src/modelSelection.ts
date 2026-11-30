@@ -130,11 +130,14 @@ function readInstanceModelPreferences(
   driver: ProviderDriverKind,
   models: ServerProvider["models"],
 ): { readonly hiddenModels: ReadonlyArray<string>; readonly modelOrder: ReadonlyArray<string> } {
+  const preferences = settings.providerModelPreferences?.[instanceId];
+  // SCIENT-FORK:START — Scient fills default hidden models and agent account order.
   return resolveProviderModelPreferences(
     driver,
     models,
-    settings.providerModelPreferences?.[instanceId],
+    preferences?.hiddenModels ? preferences : undefined,
   );
+  // SCIENT-FORK:END
 }
 
 function applyInstanceModelPreferences(

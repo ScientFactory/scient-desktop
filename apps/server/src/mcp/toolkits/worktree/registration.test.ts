@@ -8,6 +8,7 @@ import * as AccountsTestkit from "../../../scient/accounts/Accounts.testkit.ts";
 import { WhatsAppService } from "../../../scient/whatsapp/WhatsAppService.ts";
 // SCIENT-FORK:END
 import * as PreviewBrowser from "../../../preview/PreviewBrowser.ts";
+import * as ThreadViewers from "../../../orchestration-v2/ThreadViewers.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
 import * as DeviceService from "../../../device/DeviceService.ts";
@@ -90,6 +91,7 @@ const StubServicesLive = Layer.mergeAll(
   AccountsTestkit.layer,
   // SCIENT-FORK:END
   Layer.mock(PreviewBrowser.PreviewBrowser)({}),
+  ThreadViewers.layer,
   // T3's pull request tools read the checkout through GitManager.
   Layer.mock(GitManager.GitManager)({}),
   Layer.mock(EnvironmentThemeService)({}),

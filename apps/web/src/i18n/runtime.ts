@@ -61,19 +61,38 @@ function activateLocale(locale: string): void {
   for (const listener of listeners) listener();
 }
 
+// SCIENT-FORK:START — callers supply the language; the runtime does not read app settings.
+let requestedLanguage: string = SYSTEM_LANGUAGE;
+
 export function setI18nLanguage(language: string = SYSTEM_LANGUAGE): Promise<void> {
-  // The browser exposes UI language preferences, independent of the desktop regional locale.
-  requestedLocale = resolveWebLocaleSelection(language, navigator.languages);
+  requestedLanguage = language;
+  applyLanguageSetting();
   return whenLocaleReady();
+}
+// SCIENT-FORK:END
+
+function applyLanguageSetting(): void {
+  // Not desktopBridge.getSystemLocale(): that is the regional/time locale, not the UI language.
+  requestedLocale = resolveWebLocaleSelection(
+    // SCIENT-FORK:START
+    requestedLanguage,
+    // SCIENT-FORK:END
+    navigator.languages,
+    window.desktopBridge?.getPreferredSystemLanguages(),
+  );
+  void whenLocaleReady();
 }
 
 export function requestGTLocale(locale: string): void {
   onGTLocaleRequest(locale);
 }
 
+// SCIENT-FORK:START — the host persists GT locale requests; it applies the language itself.
 export function startI18n(onLocaleRequest?: (locale: string) => void): void {
   onGTLocaleRequest = onLocaleRequest ?? (() => {});
   initializeI18n(requestGTLocale);
+  // SCIENT-FORK:END
+  window.addEventListener("languagechange", applyLanguageSetting);
 }
 
 /** Resolves once the requested locale's translations are ready; immediate for English. */

@@ -51,10 +51,12 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   // SCIENT-FORK:START — an answer that is only images is not empty.
   const assistantImages = (row.message.attachments ?? []).filter(isImageAttachment);
   const messageText =
-    text ||
-    (row.message.streaming || row.suppressEmptyResponse || assistantImages.length > 0
-      ? ""
-      : gt("(empty response)"));
+    !row.message.streaming &&
+    !row.suppressEmptyResponse &&
+    assistantImages.length === 0 &&
+    text.trim().length === 0
+      ? gt("(empty response)")
+      : text;
   // SCIENT-FORK:END
 
   return (

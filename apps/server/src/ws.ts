@@ -4340,6 +4340,8 @@ export const layerWsRpc = (
         [WS_METHODS.whatsappUnlink]: () => whatsapp.unlink,
         // SCIENT-FORK:END
         [WS_METHODS.subscribePreviewEvents]: (_input) => previewManager.events,
+        [WS_METHODS.subscribeHtmlPreviewTheme]: ({ threadId, theme }) =>
+          threadViewers.watchPreviewTheme(threadId, theme),
       });
       const handlers5 = WsDeviceAndTelemetryRpcGroup.of({
         [WS_METHODS.deviceConfigure]: (input) => deviceService.configure(input),

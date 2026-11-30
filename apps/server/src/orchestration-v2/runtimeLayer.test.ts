@@ -2712,6 +2712,62 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     }),
   );
 
+  it.effect.each(["departing", "departed"] as const)(
+    "does not start a turn on the source if a question is answered while %s",
+    (state) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = ThreadId.make("runtime-async-question-moving");
+        const projectId = ProjectId.make("runtime-async-question-moving-project");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("async-question-moving-create"),
+          createdBy: "user",
+          creationSource: "web",
+          threadId,
+          projectId,
+          title: "Async question",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+        });
+        const { requestId } = yield* seedPendingQuestion(threadId, null, { type: "message" });
+        yield* orchestrator.dispatch({
+          type: "thread.handoff.update",
+          commandId: CommandId.make("async-question-moving-departing"),
+          threadId,
+          expected: null,
+          handoff: {
+            handoffId: "test-move",
+            environmentId: EnvironmentId.make("box"),
+            label: "Box",
+            ...(state === "departing" ? { state, projectId } : { state, threadId }),
+          },
+        });
+
+        const error = yield* orchestrator
+          .dispatch({
+            type: "runtime-request.respond",
+            commandId: CommandId.make("async-question-moving-answer"),
+            threadId,
+            requestId,
+            answers: { color: "Blue", sizes: [], note: "" },
+          })
+          .pipe(Effect.match({ onFailure: (error) => error, onSuccess: () => ({}) }));
+        const { runs, runtimeRequests } = yield* orchestrator.getThreadProjection(threadId);
+        assert.lengthOf(runs, 0);
+        assert.include(error, { _tag: "OrchestratorThreadMovedError", state, label: "Box" });
+        assert.strictEqual(
+          runtimeRequests.find((request) => request.id === requestId)?.status,
+          "pending",
+        );
+        // SCIENT-FORK: a local build gives each case its own database; the rerun Scient
+        // migrations break a case that shares one.
+      }).pipe(Effect.provide(Layer.fresh(layerTest), { local: true })),
+  );
+
   it.effect("sends an async answer's files as attachments on the answer message", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -3652,6 +3708,178 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       // SCIENT-FORK:END
       assert.include(cleaned, pageId(later));
       assert.notInclude(cleaned, pageId(inherited), "deleted a page its live fork still shows");
+    }),
+  );
+
+  it.effect("deleting a thread deletes its subagent threads", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const parentId = ThreadId.make("runtime-delete-subagent-parent");
+      const childId = ThreadId.make("runtime-delete-subagent-child");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("runtime-delete-subagent-create"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId: parentId,
+        projectId: ProjectId.make("runtime-delete-subagent-project"),
+        title: "Parent",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const parent = (yield* orchestrator.getThreadProjection(parentId)).thread;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("runtime-delete-subagent-child-created"),
+            type: "thread.created",
+            threadId: childId,
+            occurredAt: now,
+            payload: {
+              ...parent,
+              id: childId,
+              creationSource: "provider",
+              lineage: {
+                parentThreadId: parentId,
+                rootThreadId: parentId,
+                relationshipToParent: "subagent",
+              },
+            },
+          },
+        ],
+      });
+
+      yield* orchestrator.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("runtime-delete-subagent-delete"),
+        threadId: parentId,
+      });
+
+      assert.isNotNull((yield* orchestrator.getThreadProjection(parentId)).thread.deletedAt);
+      assert.isNotNull((yield* orchestrator.getThreadProjection(childId)).thread.deletedAt);
+    }),
+  );
+
+  it.effect("deleting a thread includes descendants created while waiting on a child", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+      // SCIENT-FORK: cancellation follows the same cascade as the deletion events.
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const recoveryCommandId = CommandId.make("runtime-delete-nested-continuations");
+      const now = yield* DateTime.now;
+      const parentId = ThreadId.make("runtime-delete-nested-parent");
+      const childId = ThreadId.make("runtime-delete-nested-child");
+      const grandchildId = ThreadId.make("runtime-delete-nested-grandchild");
+      const otherId = ThreadId.make("runtime-delete-nested-other");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("runtime-delete-nested-create"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId: parentId,
+        projectId: ProjectId.make("runtime-delete-nested-project"),
+        title: "Parent",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const parent = (yield* orchestrator.getThreadProjection(parentId)).thread;
+      const subagentOf = (id: ThreadId, parentThreadId: ThreadId, archived: boolean) => ({
+        id: EventId.make(`runtime-delete-nested-${id}-created`),
+        type: "thread.created" as const,
+        threadId: id,
+        occurredAt: now,
+        payload: {
+          ...parent,
+          id,
+          creationSource: "provider" as const,
+          archivedAt: archived ? now : null,
+          lineage: {
+            parentThreadId,
+            rootThreadId: parentId,
+            relationshipToParent: "subagent" as const,
+          },
+        },
+      });
+      yield* eventSink.write({
+        events: [
+          subagentOf(childId, parentId, true),
+          // A sibling's subagent in the same family stays.
+          subagentOf(otherId, ThreadId.make("runtime-delete-nested-sibling"), false),
+        ],
+      });
+      // SCIENT-FORK:START — the child can have pending work even if its run was interrupted.
+      yield* outbox.enqueue(
+        [childId, otherId].map((threadId) => ({
+          id: `effect:${threadId}:continue`,
+          commandId: recoveryCommandId,
+          threadId,
+          request: {
+            type: "provider-runtime.continue",
+            sourceRunId: RunId.make(`run:${threadId}`),
+          },
+        })),
+      );
+      // SCIENT-FORK:END
+
+      // SCIENT-FORK: let the child commit a new subagent after deletion finds the child.
+      const deletionQueued = yield* Deferred.make<void>();
+      const withLock = executor.withLock;
+      const observeLock: typeof withLock = (key, effect) =>
+        key === childId
+          ? Deferred.succeed(deletionQueued, undefined).pipe(Effect.andThen(withLock(key, effect)))
+          : withLock(key, effect);
+      const lockSpy = vi.spyOn(executor, "withLock").mockImplementation(observeLock);
+      yield* Effect.gen(function* () {
+        const deletion = yield* withLock(
+          childId,
+          Effect.gen(function* () {
+            const deletion = yield* orchestrator
+              .dispatch({
+                type: "thread.delete",
+                commandId: CommandId.make("runtime-delete-nested-delete"),
+                threadId: parentId,
+              })
+              .pipe(Effect.forkChild({ startImmediately: true }));
+            yield* Effect.raceFirst(
+              Deferred.await(deletionQueued),
+              Fiber.join(deletion).pipe(
+                Effect.andThen(Effect.die("Deletion bypassed the child's thread lock.")),
+              ),
+            );
+            yield* eventSink.write({ events: [subagentOf(grandchildId, childId, false)] });
+            return deletion;
+          }),
+        );
+        yield* Fiber.join(deletion);
+      }).pipe(Effect.ensuring(Effect.sync(() => lockSpy.mockRestore())));
+
+      assert.isNotNull((yield* orchestrator.getThreadProjection(childId)).thread.deletedAt);
+      assert.isNotNull((yield* orchestrator.getThreadProjection(grandchildId)).thread.deletedAt);
+      assert.isNull((yield* orchestrator.getThreadProjection(otherId)).thread.deletedAt);
+      // SCIENT-FORK:START
+      assert.deepEqual(
+        new Map(
+          (yield* outbox.listByCommandId(recoveryCommandId)).map(({ threadId, status }) => [
+            threadId,
+            status,
+          ]),
+        ),
+        new Map([
+          [childId, "cancelled"],
+          [otherId, "pending"],
+        ]),
+      );
+      // SCIENT-FORK:END
     }),
   );
 

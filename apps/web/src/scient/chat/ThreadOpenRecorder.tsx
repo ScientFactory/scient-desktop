@@ -3,6 +3,8 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { claimThreadOpen } from "@t3tools/client-runtime/state/thread-search";
 import { useEffect, useRef } from "react";
 
+import { useThreadHtmlPreviewTheme } from "~/hooks/useHtmlRenderTheme";
+
 import { useThreadShell } from "~/state/entities";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -37,5 +39,11 @@ export function ThreadOpenRecorder(props: { readonly threadRef: ScopedThreadRef 
       input: { threadId, visitedAt: lastVisitedAt, opened: true },
     });
   }, [environmentId, lastVisitedAt, threadId, threadKey, visitThread]);
+  return null;
+}
+
+/** Upstream mounts this in ThreadVisitWatermark, which Scient replaces with ThreadOpenRecorder. */
+export function ThreadHtmlPreviewTheme(props: { readonly threadRef: ScopedThreadRef }) {
+  useThreadHtmlPreviewTheme(props.threadRef);
   return null;
 }

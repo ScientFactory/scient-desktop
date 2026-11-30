@@ -15,6 +15,8 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 import * as Context from "effect/Context";
 import * as Queue from "effect/Queue";
 import * as Effect from "effect/Effect";
@@ -142,23 +144,22 @@ const projectAt = (id: string, workspaceRoot: string): Project => ({
   deletedAt: null,
 });
 
-/** One project, whose repository identity is read from its real checkout, as the service does. */
-const layerProjects = (project: Project) =>
+/** Projects whose repository identity is read from their real checkouts, as the service does. */
+const layerProjects = (projects: ReadonlyArray<Project>) =>
   Layer.effect(
     ProjectService.ProjectService,
     Effect.gen(function* () {
       const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
       return ProjectService.ProjectService.of({
         getById: (id: ProjectId) =>
-          Effect.succeed(id === project.id ? Option.some(project) : Option.none()),
-        snapshot: Effect.succeed({ projects: [project], updatedAt: project.updatedAt }),
+          Effect.succeed(Option.fromNullishOr(projects.find((project) => project.id === id))),
+        snapshot: Effect.succeed({ projects, updatedAt: projects[0]!.updatedAt }),
         listPage: () =>
-          identities.resolve(project.workspaceRoot).pipe(
-            Effect.map((repositoryIdentity) => ({
-              projects: [{ ...project, repositoryIdentity }],
-              nextCursor: null,
-            })),
-          ),
+          Effect.forEach(projects, (project) =>
+            identities
+              .resolve(project.workspaceRoot)
+              .pipe(Effect.map((repositoryIdentity) => ({ ...project, repositoryIdentity }))),
+          ).pipe(Effect.map((listed) => ({ projects: listed, nextCursor: null }))),
       } as unknown as ProjectService.ProjectService["Service"]);
     }),
   );
@@ -229,6 +230,7 @@ const serveBox = (
   boxRepo: string,
   stateDir: string,
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
+  projects: ReadonlyArray<Project> = [projectAt("project:box", boxRepo)],
   // SCIENT-FORK: a linked machine may predate handoffs.
   descriptor = box,
   deferContinuation = false,
@@ -289,9 +291,7 @@ const serveBox = (
     ).pipe(
       Layer.provide(HandoffImport.layer.pipe(Layer.provide(HandoffGit.layer))),
       Layer.provide(
-        layerProjects(projectAt("project:box", boxRepo)).pipe(
-          Layer.provideMerge(RepositoryIdentityResolver.layer),
-        ),
+        layerProjects(projects).pipe(Layer.provideMerge(RepositoryIdentityResolver.layer)),
       ),
       Layer.provide(
         Layer.mock(GitVcsDriver.GitVcsDriver)({
@@ -319,6 +319,7 @@ const makeLaptop = (
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
   holdTurn?: Effect.Effect<void>,
   lostImportReplies?: Ref.Ref<number>,
+  pauseFirstPack?: Effect.Effect<void>,
   // SCIENT-FORK: tracked clones in the source workspace.
   folders: WorkspaceFolders.ThreadWorkspace["folders"] = [],
 ) =>
@@ -368,6 +369,24 @@ const makeLaptop = (
               });
             }),
           ).pipe(Layer.provide(PeerForwarding.layer));
+    const handoffGit =
+      pauseFirstPack === undefined
+        ? HandoffGit.layer
+        : Layer.effect(
+            HandoffGit.HandoffGit,
+            Effect.gen(function* () {
+              const git = yield* HandoffGit.HandoffGit;
+              const first = yield* Ref.make(true);
+              return HandoffGit.HandoffGit.of({
+                ...git,
+                pack: (input) =>
+                  Ref.getAndSet(first, false).pipe(
+                    Effect.flatMap((pause) => (pause ? pauseFirstPack : Effect.void)),
+                    Effect.andThen(git.pack(input)),
+                  ),
+              });
+            }),
+          ).pipe(Layer.provide(HandoffGit.layer));
     const layerHere = ThreadHandoff.layer.pipe(
       // SCIENT-FORK: source workspace metadata is separate from the peer fixture.
       Layer.provide(
@@ -376,9 +395,9 @@ const makeLaptop = (
         }),
       ),
       Layer.provideMerge(forwarding),
-      Layer.provide(HandoffGit.layer),
+      Layer.provide(handoffGit),
       Layer.provide(
-        layerProjects(projectAt("project:laptop", laptopRepo)).pipe(
+        layerProjects([projectAt("project:laptop", laptopRepo)]).pipe(
           Layer.provideMerge(RepositoryIdentityResolver.layer),
         ),
       ),
@@ -484,6 +503,51 @@ const idle = (orchestrator: Orchestrator.OrchestratorV2["Service"], id: ThreadId
       ),
   );
 
+it.live("finishes the original thread move after disconnecting during packaging", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const packaging = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      const a = yield* makeLaptop(
+        laptopRepo,
+        turns,
+        undefined,
+        undefined,
+        Deferred.succeed(packaging, undefined).pipe(Effect.andThen(Deferred.await(resume))),
+      );
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+
+      const request = yield* a.handoff
+        .start({
+          threadId,
+          environmentId: box.environmentId,
+          projectId: ProjectId.make("project:box"),
+        })
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(packaging);
+      const source = yield* a.orchestrator.getThreadProjection(threadId);
+      // A WebSocket disconnect interrupts its outstanding request.
+      const disconnect = yield* Fiber.interrupt(request).pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* Deferred.succeed(resume, undefined);
+      yield* Fiber.join(disconnect);
+
+      const after = yield* until(
+        a.orchestrator,
+        threadId,
+        ({ thread }) => thread.handoff?.state === "departed",
+      );
+      expect(after.thread.handoff?.handoffId).toBe(source.thread.handoff?.handoffId);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
 it.live.each([
   { lost: 0, deferContinuation: false },
   { lost: 2, deferContinuation: false },
@@ -502,13 +566,21 @@ it.live.each([
           boxRepo,
           path.join(root, "box-state"),
           boxTurns,
+          undefined,
           box,
           deferContinuation,
         );
         const dropped = yield* Ref.make(lost);
         // SCIENT-FORK: workspace metadata may change after an import was sent.
         const folders: Array<WorkspaceFolders.ThreadWorkspace["folders"][number]> = [];
-        const a = yield* makeLaptop(laptopRepo, laptopTurns, undefined, dropped, folders);
+        const a = yield* makeLaptop(
+          laptopRepo,
+          laptopTurns,
+          undefined,
+          dropped,
+          undefined,
+          folders,
+        );
         yield* linkTo(a.links, b, "full-access");
         yield* seedThread(a, laptopRepo);
 
@@ -591,6 +663,43 @@ it.live.each([
         expect(refused.message).toBe("This thread moved to Box. Continue it there.");
       }),
     ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a move offers every checkout there that has the thread's repository", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const secondRepo = path.join(root, "box-second");
+      yield* git(root, ["clone", "--quiet", boxRepo, secondRepo]);
+      yield* git(secondRepo, [
+        "remote",
+        "set-url",
+        "origin",
+        "https://github.com/acme/handoff-app.git",
+      ]);
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns, [
+        projectAt("project:box", boxRepo),
+        projectAt("project:box-second", secondRepo),
+      ]);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+
+      expect(yield* a.handoff.options(threadId)).toMatchObject([
+        {
+          environmentId: box.environmentId,
+          projectId: null,
+          projectSelectionRequired: true,
+          projectChoices: [
+            { id: "project:box", workspaceRoot: boxRepo },
+            { id: "project:box-second", workspaceRoot: secondRepo },
+          ],
+        },
+      ]);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
 );
 
 it.live("a thread moved over a limited link stays fenced until its user there adopts it", () =>
@@ -692,6 +801,7 @@ it.live.each([
         boxRepo,
         path.join(root, "boundary-box-state"),
         turns,
+        undefined,
         reason === "older peer" ? descriptorOf(box.environmentId, box.label) : box,
       );
       const source =
@@ -707,7 +817,7 @@ it.live.each([
         reason === "additional repository"
           ? [{ name: "Child checkout", path: boxRepo, isGitRepository: true }]
           : [];
-      const a = yield* makeLaptop(source, turns, undefined, undefined, folders);
+      const a = yield* makeLaptop(source, turns, undefined, undefined, undefined, folders);
       yield* linkTo(a.links, b, "full-access");
       yield* seedThread(a, source);
       const failed = yield* a.handoff

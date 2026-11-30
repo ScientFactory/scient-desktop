@@ -1067,6 +1067,7 @@ export function useThreadActions() {
               ? m(msg('Delete thread "this thread"?'))
               : m(msg('Delete thread "{title}"?', { title })),
             m(msg("This permanently clears conversation history for this thread.")),
+            m(msg("Side chats and subagent conversations will also be deleted.")),
           ].join("\n"),
           { variant: "destructive" },
         ),

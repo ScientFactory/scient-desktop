@@ -217,7 +217,11 @@ import { commitBrowserViewportChange } from "~/browser/browserViewportActions";
 import { resolveResponsiveBrowserViewportSize } from "~/browser/browserViewportLayout";
 import { useBrowserPointerStore } from "~/browser/browserPointerStore";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
-import { usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
+import {
+  browserMiniPlayerSource,
+  selectThreadPreviewMiniPlayer,
+  usePreviewMiniPlayerStore,
+} from "~/previewMiniPlayerStore";
 import { dispatchPreviewAction } from "./previewActionBus";
 // SCIENT-FORK:START
 import { useRightPanelStore } from "~/rightPanelStore";
@@ -486,24 +490,6 @@ describe("PreviewView", () => {
   });
   // SCIENT-FORK:END
 
-  // SCIENT-FORK:START — restore the original behavior guard.
-
-  // regression: f4c394323d Add background preview capture and picture-in-picture support (#4397)
-  it("opens and closes a thread-scoped floating preview for the active tab", async () => {
-    setup();
-    await using _screen = await render(view());
-    await userEvent.click(page.getByRole("button", { name: "Float preview over chat" }));
-    expect(usePreviewMiniPlayerStore.getState().byThreadKey).toMatchObject({
-      // SCIENT-FORK: the floating player holds content, which may also be a static artifact.
-      "environment-1:thread-1": { content: { kind: "browser", tabId: "tab-1" } },
-    });
-    const closeButton = page.getByRole("button", { name: "Close floating preview" });
-    await expect.element(closeButton).toHaveAttribute("aria-pressed", "true");
-    await userEvent.click(closeButton);
-    expect(usePreviewMiniPlayerStore.getState().byThreadKey).toEqual({});
-  });
-  // SCIENT-FORK:END
-
   // SCIENT-FORK:START
   it("enables the PDF control for a remote server owner and disables it when no renderer owns export", async () => {
     setup();
@@ -535,27 +521,20 @@ describe("PreviewView", () => {
     await screen.rerender(view());
     expect(document.body.textContent).toContain("Agent controlling browser");
   });
-  it("opens the active browser in its thread, closes the panel, and closes the floating preview on repeat", async () => {
+  it("opens the active browser in its thread and closes the panel", async () => {
     setup();
-    const player = usePreviewMiniPlayerStore.getState();
-    const open = vi.spyOn(player, "open");
-    const close = vi.spyOn(player, "close");
+    const open = vi.spyOn(usePreviewMiniPlayerStore.getState(), "open");
     const closePanel = vi.spyOn(useRightPanelStore.getState(), "close");
     try {
       await using _screen = await render(view());
       await expect
         .element(page.getByRole("button", { name: "Float preview over chat" }))
-        .toHaveAttribute("aria-pressed", "false");
+        .toBeEnabled();
       await userEvent.click(page.getByRole("button", { name: "Float preview over chat" }));
       expect(open).toHaveBeenCalledWith(TEST_THREAD_REF, { kind: "browser", tabId: "tab-1" });
       expect(closePanel).toHaveBeenCalledWith(TEST_THREAD_REF);
-      const closeButton = page.getByRole("button", { name: "Close floating preview" });
-      await expect.element(closeButton).toHaveAttribute("aria-pressed", "true");
-      await userEvent.click(closeButton);
-      expect(close).toHaveBeenCalledWith(TEST_THREAD_REF);
     } finally {
       open.mockRestore();
-      close.mockRestore();
       closePanel.mockRestore();
     }
   });
@@ -619,6 +598,24 @@ describe("PreviewView", () => {
     await userEvent.click(page.getByRole("button", { name: "Dismiss notification" }));
   });
   // SCIENT-FORK:END
+
+  it("floats in one click while the panel shows a tab that was floated before", async () => {
+    setup();
+    usePreviewMiniPlayerStore.getState().open(TEST_THREAD_REF, browserMiniPlayerSource("tab-1"));
+    await using _screen = await render(view());
+    const float = page.getByRole("button", { name: "Float preview over chat" });
+    await expect.element(float).toBeEnabled();
+    await userEvent.click(float);
+
+    expect(
+      selectThreadPreviewMiniPlayer(
+        usePreviewMiniPlayerStore.getState().byThreadKey,
+        TEST_THREAD_REF,
+        // SCIENT-FORK:START — the Scient player holds keyed content, not the bare source.
+      )?.content,
+    ).toMatchObject(browserMiniPlayerSource("tab-1"));
+    // SCIENT-FORK:END
+  });
 
   it("shows a desktop navigation before its backend status echo arrives", async () => {
     setup();
