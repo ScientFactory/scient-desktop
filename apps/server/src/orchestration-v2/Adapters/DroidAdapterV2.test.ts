@@ -193,7 +193,9 @@ const harness = Effect.fnUntraced(function* (
     });
     yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
   }
+  let promptWriter: Fiber.Fiber<unknown, unknown> | undefined;
   const writeBlocked = yield* Deferred.make<void>();
+  const writeCancelled = yield* Deferred.make<void>();
   const releaseWrite = yield* Deferred.make<void>();
   const nativeTerminated = yield* Deferred.make<void>();
   const toolLogBlocked = yield* Deferred.make<void>();
@@ -271,20 +273,27 @@ const harness = Effect.fnUntraced(function* (
               },
             }
           : {}),
-        ...(scenario?.blockPromptWrite || scenario?.blockModelWrite
-          ? {
-              requestLogger: (event) =>
-                event.status === "started" &&
-                ((scenario?.blockPromptWrite && event.method === "session/prompt") ||
-                  (scenario?.blockModelWrite &&
-                    event.method === "session/set_config_option" &&
-                    isDelayedModelWrite(event.payload)))
-                  ? Deferred.succeed(writeBlocked, undefined).pipe(
-                      Effect.andThen(Deferred.await(releaseWrite)),
-                    )
-                  : (input.requestLogger?.(event) ?? Effect.void),
-            }
-          : {}),
+        requestLogger: (event) => {
+          const prompt = event.status === "started" && event.method === "session/prompt";
+          const block =
+            (prompt && scenario?.blockPromptWrite) ||
+            (scenario?.blockModelWrite &&
+              event.status === "started" &&
+              event.method === "session/set_config_option" &&
+              isDelayedModelWrite(event.payload));
+          const log = block
+            ? Deferred.succeed(writeBlocked, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseWrite)),
+                Effect.onInterrupt(() => Deferred.succeed(writeCancelled, undefined)),
+              )
+            : (input.requestLogger?.(event) ?? Effect.void);
+          return prompt
+            ? Effect.withFiber((writer) => {
+                promptWriter = writer;
+                return log;
+              })
+            : log;
+        },
       }).pipe(
         Effect.map((native) => {
           const runtime =
@@ -476,8 +485,19 @@ const harness = Effect.fnUntraced(function* (
     ownedPids: () => NodeFS.readFileSync(pidsPath, "utf8").trim().split("\n").map(Number),
     providerThread,
     writeBlocked,
+    promptWriterDone: Effect.suspend(() =>
+      promptWriter === undefined
+        ? Effect.die("No native prompt writer started")
+        : Fiber.await(promptWriter).pipe(Effect.asVoid),
+    ),
+    writeCancelled,
     releaseWrite,
-    signal: (value: string) => fs.writeFileString(controlPath, value),
+    signal: (value: string) => {
+      const nextControlPath = `${controlPath}.next`;
+      return fs
+        .writeFileString(nextControlPath, value)
+        .pipe(Effect.andThen(fs.rename(nextControlPath, controlPath)));
+    },
     /** Waits until no decoded batch is open, such as the one that carried a recorded event. */
     batchesClosed: Effect.callback<void>((resume) => {
       if (openBatches === 0) return resume(Effect.void);
@@ -896,7 +916,7 @@ function onPrompt(message) {
         update({ sessionUpdate: "tool_call_update", toolCallId: "task", status: "completed", rawOutput: { text: "Slept." } });
         update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Edited." } });
       });
-    } else {
+    } else if (next === "checked") {
       update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: " Checked." } });
       update({ sessionUpdate: "tool_call_update", toolCallId: "check", status: "completed", rawOutput: { text: "done" } });
       mark("checked");
@@ -925,7 +945,7 @@ it.layer(testLayer)("Droid native inactivity supervision", (it) => {
             h,
             (event) => event.type === "message.updated" && event.message.text === "Partial work.",
           );
-          yield* livePause(50);
+          yield* h.batchesClosed;
           yield* TestClock.adjust(350);
           const failed = yield* h.terminal;
           assert.equal(failed.status, "failed");
@@ -948,7 +968,8 @@ it.layer(testLayer)("Droid native inactivity supervision", (it) => {
           yield* h.send(2, "full-access", "default", "recover");
           assert.equal((yield* h.terminal).status, "completed");
           yield* TestClock.adjust("2 hours");
-          yield* livePause(50);
+          yield* h.promptWriterDone;
+          yield* h.batchesClosed;
           assert.deepEqual(
             terminals(h).map((event) => event.status),
             ["failed", "completed"],
@@ -1586,7 +1607,11 @@ it.layer(testLayer)("Droid native inactivity supervision", (it) => {
         assert.equal(settled.providerTurn.nativeAcceptance, "pending");
         assert.isUndefined(settled.providerTurn.acceptedAt);
         yield* Deferred.succeed(h.releaseWrite, undefined);
-        yield* livePause(50);
+        yield* h.promptWriterDone;
+        assert.isTrue(
+          yield* Deferred.isDone(h.writeCancelled),
+          "Blocked prompt writer was cancelled before dispatch",
+        );
         assert.isFalse(
           (yield* h.readLog!()).some((message) => message.method === "session/prompt"),
         );
@@ -1621,7 +1646,8 @@ it.layer(testLayer)("Droid native inactivity supervision", (it) => {
           yield* h.send(2, "full-access", "default", "recover");
           assert.equal((yield* h.terminal).status, "completed");
           yield* TestClock.adjust("2 hours");
-          yield* livePause(50);
+          yield* h.promptWriterDone;
+          yield* h.batchesClosed;
           assert.deepEqual(
             terminals(h).map((event) => event.status),
             ["interrupted", "completed"],
@@ -1889,13 +1915,28 @@ it.layer(testLayer)("Droid native inactivity supervision", (it) => {
           });
           yield* h.send(1, "full-access");
           assert.equal((yield* h.terminal).status, "completed");
-          const completed = h.recorded.flatMap((event) =>
+          const completedUpdates = h.recorded.flatMap((event) =>
             event.type === "turn_item.updated" &&
             (event.turnItem.type === "reasoning" || event.turnItem.type === "assistant_message") &&
             event.turnItem.status === "completed"
               ? [event.turnItem]
               : [],
           );
+          // Upstream republishes each completed assistant item at finish with phase final_answer.
+          // The first completion per item ID fixes the ordered segment list; later completions must
+          // repeat the same item text, and assistant completions must carry the final-answer phase.
+          const firstCompleted = new Map<string, (typeof completedUpdates)[number]>();
+          for (const item of completedUpdates) {
+            const first = firstCompleted.get(item.id);
+            if (first === undefined) {
+              firstCompleted.set(item.id, item);
+              continue;
+            }
+            assert.equal(item.type, first.type);
+            assert.equal(item.text, first.text);
+            if (item.type === "assistant_message") assert.equal(item.phase, "final_answer");
+          }
+          const completed = [...firstCompleted.values()];
           assert.deepEqual(
             completed.map((item) => [item.type, item.text]),
             [
@@ -1905,7 +1946,7 @@ it.layer(testLayer)("Droid native inactivity supervision", (it) => {
               ["reasoning", "Now the second audit."],
             ],
           );
-          assert.equal(new Set(completed.map((item) => item.id)).size, 4);
+          assert.equal(firstCompleted.size, 4);
         }),
       ),
   );

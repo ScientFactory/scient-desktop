@@ -184,29 +184,20 @@ Third paragraph must return with the same source after showing the paper.
   },
 );
 
-const COMPILED_PAGE_COUNTS = [
-  ["15", template15, 2],
-  ["26", template26, 4],
-  ["28", template28, 3],
-] as const;
-async function opensAtCompiledPageCount(
-  [name, source, pages]: (typeof COMPILED_PAGE_COUNTS)[number],
-  context: TestContext,
-) {
-  await using _fixture = _createFixture(context);
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-  const editor = await mount(_fixture, source, name);
+function expectColdOpen(editor: Editor, host: HTMLElement, source: string, pages: number) {
   // Page counts match the PDF only with the document's own fonts. Template 26
   // sets its Hebrew in Arial, which macOS and Windows ship and Linux runners
   // do not; there a substitute with other metrics gives a different count.
-  if (name !== "26" || !/Linux/u.test(navigator.userAgent))
+  if (source !== template26 || !/Linux/u.test(navigator.userAgent))
     expect(latexPagedKey.getState(editor.state)?.plan?.pages).toBe(pages);
   expect(published).toBe(source);
   expect(undoDepth(editor.state)).toBe(0);
-  expect(_fixture.host.querySelectorAll(".scient-latex-page-sheet")).toHaveLength(
+  expect(host.querySelectorAll(".scient-latex-page-sheet")).toHaveLength(
     latexPagedKey.getState(editor.state)!.plan!.pages,
   );
+}
+
+async function capturePages(_fixture: _Fixture, name: string, pages: number) {
   const screenshotDirectory = import.meta.env.VITE_SCIENT_PAGING_SCREENSHOTS;
   if (screenshotDirectory) {
     await page.viewport(1250, 1700);
@@ -247,15 +238,17 @@ async function opensAtCompiledPageCount(
 // through one worker (later openings reuse the shared preview cache). On a slow runner that
 // cold start alone uses most of the project's 30 s, so this case states its own budget.
 const COLD_START_BUDGET_MS = 90_000;
-it.for(COMPILED_PAGE_COUNTS.filter(([name]) => name !== "26"))(
-  "template %s has the compiled PDF's page count and opens without source or undo changes",
-  (testCase, context) => opensAtCompiledPageCount(testCase, context),
-);
 // oxlint-disable-next-line t3code/no-test-timeout-or-unreasoned-skip -- the fixture's cold start, stated above.
 it(
   "template 26 has the compiled PDF's page count and opens without source or undo changes",
   { timeout: COLD_START_BUDGET_MS },
-  (context) => opensAtCompiledPageCount(COMPILED_PAGE_COUNTS[1], context),
+  async (context) => {
+    await using _fixture = _createFixture(context);
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    const editor = await mount(_fixture, template26, "26");
+    expectColdOpen(editor, _fixture.host, template26, 4);
+    await capturePages(_fixture, "26", 4);
+  },
 );
 
 it("template 15 repeats furniture at the next printable origin and preserves every editable row", async (context) => {
@@ -263,6 +256,7 @@ it("template 15 repeats furniture at the next printable origin and preserves eve
   _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
 
   const editor = await mount(_fixture, template15, "longtable");
+  expectColdOpen(editor, _fixture.host, template15, 2);
   await expect
     .poll(() => _fixture.host.querySelectorAll('[data-paged-repeat="true"]').length)
     .toBeGreaterThan(0);
@@ -282,6 +276,7 @@ it("template 15 repeats furniture at the next printable origin and preserves eve
     ),
   ).toBeLessThan(2);
   expect(published).toBe(template15);
+  await capturePages(_fixture, "15", 2);
 });
 it("mirrors body margins on facing pages while retaining authored paragraph positions", async (context) => {
   await using _fixture = _createFixture(context);
@@ -349,6 +344,7 @@ it("template 28 keeps its title full width, restores two columns and renders run
   _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
 
   const editor = await mount(_fixture, template28, "article");
+  expectColdOpen(editor, _fixture.host, template28, 3);
   const paper = editor.view.dom.getBoundingClientRect();
   const scale = paper.width / editor.view.dom.offsetWidth;
   const dimensions = latexPagedKey.getState(editor.state)!.plan!.dimensions;
@@ -387,6 +383,7 @@ it("template 28 keeps its title full width, restores two columns and renders run
   expect(latexPagedKey.getState(editor.state)?.geometry.some((part) => part.column === 1)).toBe(
     true,
   );
+  await capturePages(_fixture, "28", 3);
 });
 
 it("detached measurements preserve mixed-script paragraph line heights", async (context) => {

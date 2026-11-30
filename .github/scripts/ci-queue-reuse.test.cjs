@@ -639,15 +639,23 @@ test("queue receipt requires every lane, including non-required layout and mobil
   await assert.rejects(writeReceipt(f), /mobile_native/);
   f.needs.changes.outputs = { mobile_native: "false" };
   for (const [job, gate, output] of [
+    ["overleaf_windows", "changes", "windows_overleaf"],
     ["compute_native", "changes", "compute_changed"],
     ["windows_packaging", "changes", "windows_changed"],
-    ["remote_server_packaging", "changes", "windows_changed"],
+    ["remote_server_packaging", "changes", "remote_server_changed"],
     ["linux_packaging", "changes", "linux_changed"],
   ]) {
     f.needs[job].result = "skipped";
     f.needs[gate].outputs = { ...f.needs[gate].outputs, [output]: "true" };
     await assert.rejects(writeReceipt(f), /qualification/);
     f.needs[gate].outputs[output] = "false";
+  }
+  // Either tier still requires the selected installer job to pass before recording its receipt.
+  for (const tier of ["pr", "full"]) {
+    f.needs.changes.outputs.windows_changed = "true";
+    f.needs.changes.outputs.windows_tier = tier;
+    await assert.rejects(writeReceipt(f), /windows_packaging: skipped/);
+    f.needs.changes.outputs.windows_changed = "false";
   }
   assert.equal(await writeReceipt(f), true);
   assert.deepEqual(written(f), {
@@ -859,7 +867,11 @@ test("workflow preserves complete evidence before reuse and a single always-runn
   const changes = sections.get("changes");
   assert.equal((changes.match(/uses: actions\/checkout/g) ?? []).length, 1);
   assert.match(changes, /fetch-depth: 0/);
-  for (const gate of ["compute-ci-gate.mjs", "windows-packaging-ci-gate.mjs"]) {
+  for (const gate of [
+    "compute-ci-gate.mjs",
+    "windows-packaging-ci-gate.mjs",
+    "overleaf-windows-ci-gate.mjs",
+  ]) {
     assert.ok(changes.includes(`node .github/scripts/${gate} detect`));
     assert.ok(check.includes(`node .github/scripts/${gate} check`));
   }

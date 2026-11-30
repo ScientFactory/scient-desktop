@@ -223,9 +223,9 @@ Useful current commands include:
 - `rightPanel.new` (`mod+t`) opens a side-panel tab on the Tools page;
 - `rightPanel.nextTab` and `rightPanel.previousTab` (`ctrl+tab`, `ctrl+shift+tab`) move between
   side-panel tabs;
-- `rightPanel.toggleFiles` (`mod+alt+e`) shows or hides the file list beside a side-panel tab;
+- `rightPanel.toggleFiles` (`mod+alt+shift+e`) shows or hides the file list beside a side-panel tab;
 - `rightPanel.duplicateTab` (`mod+shift+d`) opens a second copy of a browser or terminal tab; and
-- `rightPanel.toggleMaximized` maximizes or restores the open right panel and has no default shortcut.
+- `rightPanel.toggleMaximized` (`mod+alt+e`) maximizes or restores the right panel, opening it first when it is closed.
 
 Repeating either search shortcut closes it; opening the other replaces the current search. The theme
 editor's **Inspect** mode selects one visible element and reveals its color token, then disarms. Use
@@ -287,8 +287,8 @@ Use **Inspect** to pick an element in the app and reveal its color token. Inspec
 successful pick; its hover glow and badge preview the element and color family that click will select.
 **Cancel** or `Escape` exits Inspect and clears its selection and spotlight.
 
-`rightPanel.toggleMaximized` maximizes or restores the open right panel. It has no default shortcut,
-so add one in **Settings** → **Shortcuts** if you want to use it.
+`rightPanel.toggleMaximized` (`mod+alt+e`) maximizes or restores the right panel, opening it
+first when it is closed.
 Available context keys are `terminalFocus`, `terminalOpen`, `previewFocus`,
 `previewOpen`, `rightPanelOpen`, `modelPickerOpen`, `usagePageOpen`, `composerFocus`,
 `draftThreadRoute`, `turnRunning`, `composerEmpty`, `editableFocus`, `isWeb`, and `isDesktop`.
@@ -301,11 +301,9 @@ editing a queued message or answering a question.
 the keyboard. `isWeb` is true in a browser tab. `isDesktop` is true in the
 desktop app. Unknown keys evaluate to `false`.
 
-`rightPanel.close` closes the active right panel tab and defaults to `mod+w`. Press it again to close
-the next tab. With the terminal focused, `mod+w` closes the terminal instead, and with nothing left
-to close it closes the desktop window as before. Browsers reserve `mod+w` for closing their own tab
-and never pass it to the page, so in a browser rebind this command (and `terminal.close`) to a
-shortcut the browser leaves alone, such as `alt+w`.
+`rightPanel.close` closes the selected range of right-panel tabs, or the active tab if none are
+selected. It defaults to `mod+w` in the desktop app. With a terminal focused, the shortcut closes
+the terminal instead.
 
 `rightPanel.new` opens a new tab in the side panel and defaults to `mod+t`. A new tab shows the
 **Tools** page, where you choose what the tab becomes. With the panel closed, the shortcut opens it
@@ -391,8 +389,8 @@ Background submission from a new thread is the exception. `mod+enter` starts tha
 another new thread with the same workspace mode and base branch. **New worktree** remains selected,
 but the new thread does not reuse the worktree created for the thread that just started.
 
-In the desktop app, `mod+w` closes the focused terminal or the active right-panel
-tab. When nothing remains to close, it does nothing; it never closes the window. In a browser, `mod+w`
+In the desktop app, `mod+w` closes the focused terminal, a selected range of right-panel
+tabs, or the active tab. With nothing open to close, the window stays open. In a browser, `mod+w`
 closes the browser tab; rebind `rightPanel.close` and `terminal.close` to an available
 shortcut such as `alt+w`.
 

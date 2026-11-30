@@ -125,6 +125,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.invoke(IpcChannels.GET_RESTART_READINESS_TOKEN_CHANNEL),
   reportWorkspaceReady: (input) =>
     ipcRenderer.invoke(IpcChannels.REPORT_WORKSPACE_READY_CHANNEL, input),
+  reportWorkspaceSettled: (input) =>
+    ipcRenderer.invoke(IpcChannels.REPORT_WORKSPACE_SETTLED_CHANNEL, input),
   onPrepareUpdateSave: (listener) => {
     const handle = (_event: Electron.IpcRendererEvent, input: unknown) => {
       if (typeof input !== "object" || input === null) return;
@@ -154,6 +156,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   completeUpdateSave: (input) =>
     ipcRenderer.invoke(IpcChannels.COMPLETE_UPDATE_SAVE_CHANNEL, input),
   // SCIENT-FORK:END
+  getDatabaseMigrationProgress: () =>
+    ipcRenderer.invoke(IpcChannels.GET_DATABASE_MIGRATION_PROGRESS_CHANNEL),
   getAppBranding: () => {
     const result = ipcRenderer.sendSync(IpcChannels.GET_APP_BRANDING_CHANNEL);
     if (typeof result !== "object" || result === null) {
@@ -169,6 +173,12 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   restartAudioService: () => ipcRenderer.invoke(IpcChannels.RESTART_AUDIO_SERVICE_CHANNEL),
   // SCIENT-FORK:START — keep the computer awake while threads work.
   keepAwake: (choice) => ipcRenderer.invoke(IpcChannels.KEEP_AWAKE_CHANNEL, choice),
+  // SCIENT-FORK:END
+  // SCIENT-FORK:START — Scient keeps running in the background.
+  getKeepRunningInBackground: () =>
+    ipcRenderer.sendSync(IpcChannels.GET_KEEP_RUNNING_IN_BACKGROUND_CHANNEL) === true,
+  setKeepRunningInBackground: (enabled) =>
+    ipcRenderer.invoke(IpcChannels.SET_KEEP_RUNNING_IN_BACKGROUND_CHANNEL, enabled),
   // SCIENT-FORK:END
   // SCIENT-FORK:START — the unread-answer app badge.
   setUnreadAnswerBadge: (badge) =>
@@ -257,8 +267,11 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.invoke(IpcChannels.DISMISS_SNAP_SHOT_ANIMATION_CHANNEL, id),
   acknowledgeSnapShot: (id) => ipcRenderer.invoke(IpcChannels.ACKNOWLEDGE_SNAP_SHOT_CHANNEL, id),
   getConnectionCatalog: () => ipcRenderer.invoke(IpcChannels.GET_CONNECTION_CATALOG_CHANNEL),
-  setConnectionCatalog: (catalog) =>
-    ipcRenderer.invoke(IpcChannels.SET_CONNECTION_CATALOG_CHANNEL, catalog),
+  setConnectionCatalog: (catalog, sshTunnelClaim) =>
+    ipcRenderer.invoke(
+      IpcChannels.SET_CONNECTION_CATALOG_CHANNEL,
+      sshTunnelClaim === undefined ? catalog : { catalog, sshTunnelClaim },
+    ),
   discoverSshHosts: () => ipcRenderer.invoke(IpcChannels.DISCOVER_SSH_HOSTS_CHANNEL),
   resolveSshHost: (alias) => ipcRenderer.invoke(IpcChannels.RESOLVE_SSH_HOST_CHANNEL, alias),
   ensureSshEnvironment: async (target, options) =>
@@ -268,6 +281,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
         ...(options === undefined ? {} : { options }),
       }),
     ),
+  releaseSshTunnelClaim: (claim) =>
+    ipcRenderer.invoke(IpcChannels.RELEASE_SSH_TUNNEL_CLAIM_CHANNEL, claim),
   disconnectSshEnvironment: (target) =>
     ipcRenderer.invoke(IpcChannels.DISCONNECT_SSH_ENVIRONMENT_CHANNEL, target),
   fetchSshEnvironmentDescriptor: (httpBaseUrl) =>
@@ -597,9 +612,11 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     exportPdf: (tabId) => ipcRenderer.invoke(IpcChannels.PREVIEW_EXPORT_PDF_CHANNEL, { tabId }),
     renderHtmlPdf: (sourceUrl) =>
       ipcRenderer.invoke(IpcChannels.PREVIEW_RENDER_HTML_PDF_CHANNEL, { sourceUrl }),
-    // SCIENT-FORK:START — Scient Library: read a tab for "Save to Library".
+    // SCIENT-FORK:START — Scient Library page read, and the tab hover-card thumbnail.
     readLibraryPage: (tabId) =>
       ipcRenderer.invoke(IpcChannels.PREVIEW_LIBRARY_PAGE_CHANNEL, { tabId }),
+    captureTabThumbnail: (tabId, url) =>
+      ipcRenderer.invoke(IpcChannels.PREVIEW_TAB_THUMBNAIL_CHANNEL, { tabId, url }),
     // SCIENT-FORK:END
     revealArtifact: (path) =>
       ipcRenderer.invoke(IpcChannels.PREVIEW_REVEAL_ARTIFACT_CHANNEL, { path }),

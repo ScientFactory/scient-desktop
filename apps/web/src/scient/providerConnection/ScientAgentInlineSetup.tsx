@@ -2,11 +2,10 @@ import { useGT } from "gt-react";
 import type { EnvironmentId, ProviderConnectionAccount, ServerProvider } from "@t3tools/contracts";
 
 import { ScientAgentIcon } from "../../components/Icons";
-import { ConnectModelsButton } from "./ConnectModelsButton";
-import { scientAgentAccounts, scientAgentAccountOperation } from "./scientAgentAccountList";
 import { ManagedRuntimeComposerSetup } from "./ManagedRuntimeComposerSetup";
 import { ProviderRuntimeSection } from "./ProviderRuntimeSection";
 import { ScientAgentAccounts } from "./ScientAgentAccounts";
+import { ScientAgentModelActions } from "./ScientAgentModelActions";
 import type { ProviderLifecycleController } from "./useProviderLifecycleController";
 
 /** Scient Agent can be installed by Scient, and signs in to model accounts from here. */
@@ -34,20 +33,11 @@ export function ScientAgentInlineSetup(props: {
         provider={props.provider}
         signedOutAccount={props.signedOutAccount}
         renderModelSetupAction={(appearance) => (
-          <ConnectModelsButton
+          <ScientAgentModelActions
             appearance={appearance}
+            displayName={props.displayName}
             environmentId={props.environmentId}
-            instanceId={props.provider.instanceId}
-            accountContent={
-              scientAgentAccounts(props.provider) !== undefined ||
-              scientAgentAccountOperation(props.provider) !== null ? (
-                <ScientAgentAccounts
-                  key={props.provider.instanceId}
-                  environmentId={props.environmentId}
-                  provider={props.provider}
-                />
-              ) : undefined
-            }
+            provider={props.provider}
           />
         )}
       />

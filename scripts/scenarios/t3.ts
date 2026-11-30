@@ -35,6 +35,7 @@ import { Socket } from "effect/socket";
 
 import { APP_DIR, T3_HOME } from "../e2e.config.ts";
 import { run, ScenarioError } from "./shell.ts";
+import { SCENARIO_MACHINE_ENV, SCENARIO_STATE_DIR } from "./start-app.ts";
 
 export interface T3State {
   /** Creates a git repository holding `files` and adds it as a project. Returns its path. */
@@ -60,6 +61,8 @@ export interface T3Thread {
 }
 
 export interface T3 extends T3State {
+  /** Registers a project created through the UI for deletion during fixture teardown. */
+  readonly trackProject: (id: string) => void;
   /**
    * Opens the app, signed in, at a path or on a thread `t3.thread` returned. Opening the thread
    * by its link is the reliable way to reach it: a sidebar row covers its own title text.
@@ -108,7 +111,13 @@ export function makeState(home: string, env: NodeJS.ProcessEnv = {}) {
       ["apps/server/src/bin.ts", ...args, "--base-dir", home],
       {
         cwd: APP_DIR,
-        env: { PATH: hostEnvironment.PATH, HOME: hostEnvironment.HOME, ...env },
+        // Same state dir as the scenario server, so CLI writes land where the server reads.
+        env: {
+          PATH: hostEnvironment.PATH,
+          HOME: hostEnvironment.HOME,
+          ...SCENARIO_MACHINE_ENV,
+          ...env,
+        },
         allowExit,
       },
     );
@@ -120,7 +129,7 @@ export function makeState(home: string, env: NodeJS.ProcessEnv = {}) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     return yield* decodeRuntimeState(
-      yield* fs.readFileString(path.join(home, "userdata", "server-runtime.json")),
+      yield* fs.readFileString(path.join(home, SCENARIO_STATE_DIR, "server-runtime.json")),
     );
   }).pipe(
     Effect.retry({
@@ -214,6 +223,9 @@ export function makeState(home: string, env: NodeJS.ProcessEnv = {}) {
 
   return {
     cli,
+    trackProject: (id: string) => {
+      projects.push(ProjectId.make(id));
+    },
     state: {
       project: (title, files = {}) => runPromise(project(title, files)),
       thread: (input) => runPromise(thread(input)),
@@ -325,9 +337,10 @@ export const rpcClient = Effect.fn("scenario.rpcClient")(function* (home: string
 
 export const test = base.extend<{ t3: T3 }>({
   t3: async ({ app, browser }, use) => {
-    const { state, cleanup } = makeState(T3_HOME);
+    const { state, cleanup, trackProject } = makeState(T3_HOME);
     await use({
       ...state,
+      trackProject,
       open: async (target = "/") => {
         const baseUrl = app.baseUrl ?? "";
         await browser.setCookies(await runPromise(signIn(baseUrl)));

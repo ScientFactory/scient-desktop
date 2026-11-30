@@ -1,3 +1,5 @@
+import * as ThreadImportService from "../orchestration-v2/ThreadImportService.ts";
+import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.testkit.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect } from "@effect/vitest";
@@ -946,7 +948,11 @@ const makeLayerTest = (state: FixtureState) => {
     Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
     Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
     Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
-    Layer.provide(Layer.mock(RemoteDelegation.RemoteDelegation)({})),
+    Layer.provide([
+      Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+      Layer.mock(ThreadImportService.ThreadImportService)({}),
+      HandoffTestkit.layerUnused,
+    ]),
     Layer.provide(
       Layer.mock(ProjectService.ProjectService)({
         getById: (id) =>

@@ -7,7 +7,8 @@ parallel; use an isolated worktree when simultaneous tasks should not edit the
 same project files. Threads in the same checkout share its branch, so Scient
 refuses a branch switch there while one of them is working.
 
-Pin a thread from its context menu to keep it in the pinned section above your active work.
+Pin a thread from its context menu to keep it in the pinned section above your active work. On web
+and desktop, you can also pin it from the pin button that appears when you hover or focus its card.
 `mod+shift+p` pins or unpins the thread you have open. Pinned threads are shown independently of
 their project, including when you connect to more than one environment.
 
@@ -464,6 +465,16 @@ On web and desktop, right-click a pull request link in a thread and choose
 same link to return to the branch PR, if one exists.
 The linked pull request participates in automatic settlement.
 
+## Resize or hide the sidebar
+
+On web and desktop, drag the sidebar's right edge to resize it. Continue left past its minimum
+width to preview hiding it, then release to keep it hidden. Dragging back right before releasing
+shows it again and continues resizing.
+
+Move the mouse to the middle of the left window edge to find a handle. Drag it right or click
+it to show the sidebar again. Dragging back to the edge before releasing hides the preview
+and leaves it hidden. The sidebar toggle and shortcut still keep it open.
+
 ## Panel motion
 
 The main sidebar, right panel, and terminal drawer open and close immediately by default. Under
@@ -498,16 +509,20 @@ connected environments by title, branch, pull request, or project. Threads you o
 recently rank higher, and for three weeks the thread you last picked for a query ranks higher when
 you type that query again. Threads whose messages contain all your words appear below, under **In
 messages**, and open at the matching message. Message search needs at least one word of three or
-more letters, or two for Chinese, Japanese, and Korean. On mobile, the thread list search also
+more letters, or two for Chinese, Japanese, and Korean. Put a search in double quotes, such as
+`"missing position files"`, to find only titles and messages that hold those words together,
+exactly as typed. On mobile, the thread list search also
 lists message matches and opens them at the matching message; on an iPad with a keyboard, `Cmd+K`
 opens the same palette.
 
 ## Environment icons
 
-On web and desktop, when you are connected to more than one environment, a thread's card names
-the environment it runs in under its title, with a small icon for that machine: a server, a cloud
-VM, a desktop, a laptop, a Mac mini, or a Mac Studio. With a single environment the card leaves the
-name out. The thread's environment, branch and worktree folder are always in its tooltip. In the mobile app, where every environment
+On web and desktop, when you have more than one environment, including saved ones that are
+offline, a thread's card shows a small icon under its title for the machine it runs on: a server, a
+cloud VM, a desktop, a laptop, a Mac mini, or a Mac Studio. The card shows the icon without the
+machine's name, and with a single environment it shows neither. The thread's tooltip always names
+its environment, and shows its branch and worktree folder when it has them. To tell two machines'
+threads apart, give them different icons (see below). In the mobile app, where every environment
 is remote, each row wears its machine so you can tell them apart at a glance. The same icon appears
 wherever an environment is named: the thread tooltip, the command palette, the "Run on" picker, the
 pull request server filter, the provider settings device tabs, and the environment lists under
@@ -680,7 +695,9 @@ selected, the options apply to every connected environment, and the mobile app u
 Choose **Snooze → Custom…** from a thread's menu to pick a date and time in your
 local time zone, or a duration in minutes, hours, or days. Durations start when
 you confirm; one day means 24 hours. On web and desktop, you can also snooze
-several selected threads together. Choose **Wake thread** to bring a thread back early.
+several selected threads together. **Snooze → Indefinitely** keeps a thread snoozed until you
+wake it (it still wakes early on approvals, questions, errors, or new messages). Choose **Wake
+thread** to bring a thread back early.
 
 A snoozed thread keeps working and stays hidden until its wake time, even while
 its agent wakes itself for background work. It comes back early for an approval,

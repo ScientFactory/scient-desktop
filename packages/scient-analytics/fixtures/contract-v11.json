@@ -183,6 +183,94 @@
       }
     },
     {
+      "case": "app.startup.timing:fallbacks",
+      "name": "app.startup.timing",
+      "privacyLevel": "essential",
+      "consentLevel": "essential",
+      "properties": {
+        "launchKind": "unknown",
+        "platform": "unknown",
+        "architecture": "unknown",
+        "uiReadyBucket": "unknown",
+        "projectRestored": false,
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "11"
+      }
+    },
+    {
+      "case": "app.startup.timing:representative",
+      "name": "app.startup.timing",
+      "privacyLevel": "essential",
+      "consentLevel": "essential",
+      "properties": {
+        "launchKind": "unknown",
+        "platform": "macos",
+        "architecture": "arm64",
+        "uiReadyBucket": "unknown",
+        "projectRestored": false,
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "11"
+      }
+    },
+    {
+      "case": "app.background.summary:fallbacks",
+      "name": "app.background.summary",
+      "privacyLevel": "essential",
+      "consentLevel": "essential",
+      "properties": {
+        "reason": "unknown",
+        "platform": "unknown",
+        "enabled": false,
+        "setBy": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "11"
+      }
+    },
+    {
+      "case": "app.background.summary:representative",
+      "name": "app.background.summary",
+      "privacyLevel": "essential",
+      "consentLevel": "essential",
+      "properties": {
+        "reason": "unknown",
+        "platform": "macos",
+        "enabled": false,
+        "setBy": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "11"
+      }
+    },
+    {
+      "case": "app.background.event:fallbacks",
+      "name": "app.background.event",
+      "privacyLevel": "essential",
+      "consentLevel": "essential",
+      "properties": {
+        "kind": "unknown",
+        "platform": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "11"
+      }
+    },
+    {
+      "case": "app.background.event:representative",
+      "name": "app.background.event",
+      "privacyLevel": "essential",
+      "consentLevel": "essential",
+      "properties": {
+        "kind": "unknown",
+        "platform": "macos",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "11"
+      }
+    },
+    {
       "case": "server.boot.heartbeat:fallbacks",
       "name": "server.boot.heartbeat",
       "privacyLevel": "essential",
@@ -2329,6 +2417,182 @@
         "lastCheckAgeBucket": "never",
         "droppedFactsBucket": "0",
         "disabledClass": "policy",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "11"
+      }
+    },
+    {
+      "case": "app.startup.timing:startup-first-after-install",
+      "name": "app.startup.timing",
+      "privacyLevel": "essential",
+      "consentLevel": "essential",
+      "properties": {
+        "launchKind": "first-after-install",
+        "platform": "windows",
+        "architecture": "x64",
+        "uiReadyBucket": "30-60s",
+        "backendReadyBucket": "30-60s",
+        "windowShownBucket": "30-60s",
+        "projectRestored": false,
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "11"
+      }
+    },
+    {
+      "case": "app.startup.timing:startup-later",
+      "name": "app.startup.timing",
+      "privacyLevel": "essential",
+      "consentLevel": "essential",
+      "properties": {
+        "launchKind": "later",
+        "platform": "macos",
+        "architecture": "arm64",
+        "uiReadyBucket": "under-2s",
+        "backendReadyBucket": "under-2s",
+        "windowShownBucket": "under-2s",
+        "projectRestored": true,
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "11"
+      }
+    },
+    {
+      "case": "app.startup.timing:startup-hostile",
+      "name": "app.startup.timing",
+      "privacyLevel": "essential",
+      "consentLevel": "essential",
+      "properties": {
+        "launchKind": "unknown",
+        "platform": "unknown",
+        "architecture": "unknown",
+        "uiReadyBucket": "unknown",
+        "backendReadyBucket": "unknown",
+        "projectRestored": false,
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "11"
+      }
+    },
+    {
+      "case": "app.background.summary:background-summary-launch",
+      "name": "app.background.summary",
+      "privacyLevel": "essential",
+      "consentLevel": "essential",
+      "properties": {
+        "reason": "launch",
+        "platform": "windows",
+        "enabled": false,
+        "setBy": "default",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "11"
+      }
+    },
+    {
+      "case": "app.background.summary:background-summary-daily",
+      "name": "app.background.summary",
+      "privacyLevel": "essential",
+      "consentLevel": "essential",
+      "properties": {
+        "reason": "daily",
+        "platform": "linux",
+        "enabled": true,
+        "setBy": "person",
+        "windowlessCount": 3,
+        "windowlessTimeBucket": "1-6h",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "11"
+      }
+    },
+    {
+      "case": "app.background.summary:background-summary-quit",
+      "name": "app.background.summary",
+      "privacyLevel": "essential",
+      "consentLevel": "essential",
+      "properties": {
+        "reason": "quit",
+        "platform": "windows",
+        "enabled": true,
+        "setBy": "person",
+        "windowlessCount": 1,
+        "windowlessTimeBucket": "10-60m",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "11"
+      }
+    },
+    {
+      "case": "app.background.event:background-window-returned",
+      "name": "app.background.event",
+      "privacyLevel": "essential",
+      "consentLevel": "essential",
+      "properties": {
+        "kind": "window-returned",
+        "platform": "windows",
+        "via": "tray",
+        "windowlessBucket": "10-60m",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "11"
+      }
+    },
+    {
+      "case": "app.background.event:background-quit-cancelled",
+      "name": "app.background.event",
+      "privacyLevel": "essential",
+      "consentLevel": "essential",
+      "properties": {
+        "kind": "quit",
+        "platform": "linux",
+        "via": "tray",
+        "quitPrompt": "cancelled",
+        "windowlessBucket": "6-24h",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "11"
+      }
+    },
+    {
+      "case": "app.background.event:background-tray-failed",
+      "name": "app.background.event",
+      "privacyLevel": "essential",
+      "consentLevel": "essential",
+      "properties": {
+        "kind": "tray-failed",
+        "platform": "linux",
+        "reason": "no-icon",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "11"
+      }
+    },
+    {
+      "case": "app.background.event:background-setting-changed",
+      "name": "app.background.event",
+      "privacyLevel": "essential",
+      "consentLevel": "essential",
+      "properties": {
+        "kind": "setting-changed",
+        "platform": "macos",
+        "enabled": false,
+        "previousSetBy": "default",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "11"
+      }
+    },
+    {
+      "case": "app.background.event:background-hostile",
+      "name": "app.background.event",
+      "privacyLevel": "essential",
+      "consentLevel": "essential",
+      "properties": {
+        "kind": "window-returned",
+        "platform": "unknown",
+        "via": "unknown",
         "appVersion": "0.6.8",
         "buildChannel": "stable",
         "contractRevision": "11"

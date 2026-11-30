@@ -1,3 +1,4 @@
+import { DocumentPersistenceCoordinator } from "@scientfactory/scient-document";
 import {
   render as _fixtureRender,
   type Screen,
@@ -8,7 +9,7 @@ import {
 import { useState } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
-import { MarkdownPersistenceCoordinator } from "@scientfactory/scient-markdown";
+import { reconcileMarkdown, type MarkdownReconciliation } from "@scientfactory/scient-markdown";
 import { EnvironmentId, ProjectWriteFileError } from "@t3tools/contracts";
 import type { MarkdownPersistenceLease } from "../persistence/markdownPersistenceRegistry";
 import { ScientMarkdownPersistenceNotice } from "./ScientMarkdownPersistenceNotice";
@@ -39,7 +40,7 @@ describe("Markdown persistence feedback", () => {
   }
   async function mount(
     _fixture: _Fixture,
-    coordinator: MarkdownPersistenceCoordinator,
+    coordinator: DocumentPersistenceCoordinator<MarkdownReconciliation>,
     extra: Partial<Parameters<typeof ScientMarkdownPersistenceNotice>[0]> = {},
   ) {
     const persistence: MarkdownPersistenceLease = {
@@ -178,7 +179,8 @@ describe("Markdown persistence feedback", () => {
     await _setupFixture0(_fixture);
 
     const write = deferred<{ revision: string }>();
-    const coordinator = new MarkdownPersistenceCoordinator({
+    const coordinator = new DocumentPersistenceCoordinator({
+      reconcile: reconcileMarkdown,
       source: "A",
       revision: "rA",
       write: () => write.promise,
@@ -203,7 +205,8 @@ describe("Markdown persistence feedback", () => {
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
     await _setupFixture0(_fixture);
 
-    const coordinator = new MarkdownPersistenceCoordinator({
+    const coordinator = new DocumentPersistenceCoordinator({
+      reconcile: reconcileMarkdown,
       source: "A",
       revision: "rA",
       write: async () => {
@@ -226,7 +229,8 @@ describe("Markdown persistence feedback", () => {
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
     await _setupFixture0(_fixture);
 
-    const coordinator = new MarkdownPersistenceCoordinator({
+    const coordinator = new DocumentPersistenceCoordinator({
+      reconcile: reconcileMarkdown,
       source: "A",
       revision: "rA",
       write: async () => ({ revision: "unused" }),
@@ -251,7 +255,8 @@ describe("Markdown persistence feedback", () => {
     await _setupFixture0(_fixture);
 
     const onOpenFile = vi.fn();
-    const coordinator = new MarkdownPersistenceCoordinator({
+    const coordinator = new DocumentPersistenceCoordinator({
+      reconcile: reconcileMarkdown,
       source: "A",
       revision: "rA",
       write: async () => ({ revision: "unused" }),
@@ -296,7 +301,8 @@ describe("Markdown persistence feedback", () => {
     await _setupFixture0(_fixture);
 
     let attempts = 0;
-    const coordinator = new MarkdownPersistenceCoordinator({
+    const coordinator = new DocumentPersistenceCoordinator({
+      reconcile: reconcileMarkdown,
       source: "A",
       revision: "rA",
       write: async () => {
@@ -340,7 +346,8 @@ describe("Markdown persistence feedback", () => {
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
     await _setupFixture0(_fixture);
 
-    const coordinator = new MarkdownPersistenceCoordinator({
+    const coordinator = new DocumentPersistenceCoordinator({
+      reconcile: reconcileMarkdown,
       source: "A",
       revision: "rA",
       write: async () => {

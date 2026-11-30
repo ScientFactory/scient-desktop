@@ -148,6 +148,7 @@ async function loadHooks(
   );
   await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
     process: { env: {}, argv },
+    Buffer,
     NodeFSP,
     NodePath,
     stripFrontmatter: (content: string) => content,
@@ -317,6 +318,47 @@ describe("Pi project trust", () => {
   // SCIENT-FORK:END
 });
 
+describe("Pi image media types", () => {
+  it("relabels a mislabelled image already in history before each model call", async () => {
+    const handlers = (await loadHooks()) as Map<
+      string,
+      (event: {
+        messages: ReadonlyArray<unknown>;
+      }) => { messages: ReadonlyArray<unknown> } | undefined
+    >;
+    const png = "iVBORw0KGgoAAAANSUhEUg==";
+    const jpeg = "/9j/4AAQSkZJRg==";
+    const history = [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "What colours are in this image?" },
+          { type: "image", data: png, mimeType: "image/jpeg" },
+          { type: "image", data: jpeg, mimeType: "image/jpeg" },
+        ],
+      },
+      { role: "assistant", content: [{ type: "text", text: "Provider error" }] },
+      { role: "user", content: [{ type: "text", text: "Say hi." }] },
+    ];
+
+    const result = handlers.get("context")!({ messages: history });
+
+    assert.deepEqual(result?.messages, [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "What colours are in this image?" },
+          { type: "image", data: png, mimeType: "image/png" },
+          { type: "image", data: jpeg, mimeType: "image/jpeg" },
+        ],
+      },
+      history[1],
+      history[2],
+    ]);
+    assert.isUndefined(handlers.get("context")!({ messages: [history[1], history[2]] }));
+  });
+});
+
 describe("Pi MCP tool results", () => {
   it("returns mixed screenshot blocks and typed script output without repeating structured text", async () => {
     const content = [
@@ -459,6 +501,23 @@ describe("Pi MCP tool exposure", () => {
     );
     assert.include(bridge.getActiveTools(), "preview_snapshot");
   });
+
+  // SCIENT-FORK:START — Pi receives one canonical declaration for each Scient tool.
+  it("keeps a searched tool active under its canonical name on the next prompt", async () => {
+    const bridge = await loadMcpBridge({
+      modern: true,
+      toolSearchAvailable: true,
+      activatesOnRegistration: true,
+    });
+    const event = { systemPrompt: "" };
+    await bridge.handlers.get("session_start")!(event, discoveryContext);
+    bridge.restoreActiveTools([...bridge.getActiveTools(), "preview_snapshot"]);
+    await bridge.handlers.get("before_agent_start")!(event, discoveryContext);
+    assert.equal(bridge.getActiveTools().filter((name) => name === "preview_snapshot").length, 1);
+    assert.notInclude(bridge.getActiveTools(), "mcp__t3_code__preview_snapshot");
+    assert.notInclude(bridge.declaredTools(), "mcp__t3-code__preview_snapshot");
+  });
+  // SCIENT-FORK:END
 
   it.each(["legacy Pi", "disabled tool search"])(
     "keeps tool execution available with %s",

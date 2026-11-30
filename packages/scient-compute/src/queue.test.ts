@@ -1,5 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 
 import { ComputeExecutionId } from "./contract.ts";
 import {
@@ -89,6 +91,25 @@ describe("compute queue admission", () => {
       const admitted = yield* admit(state, "next");
       expect(admitted.state.active).not.toBeNull();
       expect(admitted.state.pending).toHaveLength(MAXIMUM_PENDING_COMPUTE_EXECUTIONS);
+    }),
+  );
+
+  it.effect("rejects non-integer, negative, and non-finite explicit limits before admission", () =>
+    Effect.gen(function* () {
+      for (const invalid of [Number.NaN, Number.POSITIVE_INFINITY, 1.5, -1]) {
+        const exit = yield* Effect.exit(
+          admitComputeExecution(EMPTY_COMPUTE_QUEUE, id("x"), invalid),
+        );
+        expect(Exit.isFailure(exit)).toBe(true);
+        if (Exit.isFailure(exit)) {
+          expect(Cause.hasDies(exit.cause)).toBe(true);
+        }
+      }
+      const zeroRefusal = yield* Effect.flip(
+        admitComputeExecution(EMPTY_COMPUTE_QUEUE, id("z"), 0),
+      );
+      expect(zeroRefusal.limit).toBe(0);
+      expect(zeroRefusal.pending).toBe(0);
     }),
   );
 });

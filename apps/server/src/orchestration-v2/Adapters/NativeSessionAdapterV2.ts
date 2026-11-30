@@ -73,7 +73,11 @@ const encodeNativeJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.U
 
 // SCIENT-FORK: native adapters reuse the shared presentation artifacts.
 type NativeSessionPresentation =
-  | { readonly type: "system_notice"; readonly message: string }
+  | {
+      readonly type: "system_notice";
+      readonly message: string;
+      readonly level?: "info" | "warning" | "error";
+    }
   | {
       readonly type: "error";
       readonly failure: OrchestrationV2ProviderFailure;
@@ -256,6 +260,8 @@ export class NativeSessionOperationError extends Schema.TaggedError<NativeSessio
     detail: Schema.String,
     cause: Schema.optional(Schema.Defect()),
     breaksSession: Schema.optional(Schema.Boolean),
+    // SCIENT-FORK: a bounded machine reason; its detail is then the user's whole message.
+    code: Schema.optional(Schema.String),
   },
 ) {
   override get message(): string {

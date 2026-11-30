@@ -2,7 +2,9 @@ import "vite-plus/test/config";
 import { defineConfig } from "vite-plus";
 import * as NodeURL from "node:url";
 import { remoteCacheUrl } from "./infra/task-cache/src/remoteCache.ts";
-import { cachedTestTasks } from "./scripts/lib/cached-tests.ts";
+// SCIENT-FORK:START — support T3_CACHED_TESTS_FILE for large cached test selections on Linux.
+import { cachedTestTasks, readCachedTestRequest } from "./scripts/lib/cached-tests.ts";
+// SCIENT-FORK:END
 
 const TEST_EXCLUDE = [
   "**/.repos/**",
@@ -133,7 +135,11 @@ export default defineConfig({
   run: {
     cache: taskCacheConfig,
     tasks: {
-      ...cachedTestTasks(process.env.T3_CACHED_TESTS),
+      // SCIENT-FORK:START — support T3_CACHED_TESTS_FILE for large cached test selections on Linux.
+      ...cachedTestTasks(
+        readCachedTestRequest(process.env.T3_CACHED_TESTS, process.env.T3_CACHED_TESTS_FILE),
+      ),
+      // SCIENT-FORK:END
       // The two knip passes read the same files and write nothing, so they run side by side.
       // The `knip:check` script runs this task, so `vp run knip:check` and `pnpm run knip:check` both use it.
       "knip:check:all": {

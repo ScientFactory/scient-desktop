@@ -7,10 +7,9 @@ import {
   type ScientSourcesBackendKind,
 } from "./scient/sources/SourcesBackend.ts";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import * as NodeCrypto from "node:crypto";
-import * as NodeFSP from "node:fs/promises";
+import { migratedDatabase } from "./testUtils/migratedSqliteTemplate.ts";
 import * as NodeHttp from "node:http";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
@@ -106,6 +105,8 @@ import {
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as ServerConfig from "./config.ts";
 import * as DeviceService from "./device/DeviceService.ts";
+// SCIENT-FORK: Scient WhatsApp link.
+import { WhatsAppService } from "./scient/whatsapp/WhatsAppService.ts";
 import { HTTP_ROUTER_CONFIG, layerMakeRoutes } from "./server.ts";
 import { ScientExtensionsLayerLive } from "./scient/extensions/ExtensionsLayers.ts";
 import * as ThreadMcpStatusRegistry from "./mcpApps/ThreadMcpStatusRegistry.ts";
@@ -173,6 +174,7 @@ import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as StorageCleanup from "./storageCleanup.ts";
+import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
@@ -595,40 +597,6 @@ export const makeBrowserOtlpPayload = (spanName: string) =>
     return (yield* decodeTestJson(request.body).pipe(Effect.orDie)) as OtlpTracer.TraceData;
   });
 
-let migratedTemplate: Promise<{ readonly base: string; readonly dbPath: string }> | undefined;
-// Recorded as soon as it exists, so a failed migration still removes it.
-let migratedTemplateBase: string | undefined;
-/**
- * The routes' settings layer opens the production database file in the state folder. Each
- * fixture starts from a copy of one closed database that the same layer created and migrated.
- */
-const migratedDatabase = (config: ServerConfig.ServerConfig["Service"]) =>
-  Effect.promise(() => {
-    migratedTemplate ??= Effect.runPromise(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const base = yield* fs.makeTempDirectory({ prefix: "t3-router-database-" });
-        migratedTemplateBase = base;
-        const paths = yield* ServerConfig.deriveServerPaths(base, config.devUrl);
-        yield* fs.makeDirectory(paths.stateDir, { recursive: true });
-        yield* Effect.scoped(
-          Layer.build(SqlitePersistence.layerConfig).pipe(
-            Effect.provide(ServerConfig.layer({ ...config, baseDir: base, ...paths })),
-          ),
-        );
-        return { base, dbPath: paths.dbPath };
-      }).pipe(Effect.provide(NodeServices.layer)),
-    );
-    return migratedTemplate.then((template) => template.dbPath);
-  });
-
-afterAll(async () => {
-  migratedTemplate = undefined;
-  if (migratedTemplateBase)
-    await NodeFSP.rm(migratedTemplateBase, { recursive: true, force: true });
-  migratedTemplateBase = undefined;
-});
-
 export const buildAppUnderTest = (options?: {
   onPairingChangesSubscribed?: Effect.Effect<void>;
   // SCIENT-FORK:START — Select the Sources backend through its reference.
@@ -871,7 +839,8 @@ export const buildAppUnderTest = (options?: {
       listLocalBranchNames: () => Effect.succeed([]),
       // Status refreshes read refs first; no snapshot always rereads local status.
       readRefSnapshot: () => Effect.succeed(null),
-      readLocalStatusRefSnapshot: () => Effect.succeed(null),
+      readStatusRefreshRefs: () => Effect.succeed(null),
+      readStatusPoll: () => Effect.succeed(null),
       ...options?.layers?.gitVcsDriver,
     });
     const gitManagerLayer = Layer.mock(GitManager.GitManager)({
@@ -1031,9 +1000,9 @@ export const buildAppUnderTest = (options?: {
                     );
                     launch = Context.get(controlled, ThreadLaunchV2.ThreadLaunchService);
                   }
-                  const cleanupContext = yield* Layer.build(StorageCleanup.layer).pipe(
-                    Effect.provide(context),
-                  );
+                  const cleanupContext = yield* Layer.build(
+                    StorageCleanup.layer.pipe(Layer.provide(PendingSettleScripts.layer)),
+                  ).pipe(Effect.provide(context));
                   context = Context.add(
                     context,
                     ThreadLaunchV2.ThreadLaunchService,
@@ -1189,6 +1158,8 @@ export const buildAppUnderTest = (options?: {
               currentReadiness: () => Effect.succeed(null),
               sessionsForThread: () => Effect.succeed([]),
             }),
+            // SCIENT-FORK: no WhatsApp link in server tests.
+            Layer.mock(WhatsAppService)({}),
           ),
         ),
         Layer.provide(serverSettingsLayer),
@@ -1225,7 +1196,9 @@ export const buildAppUnderTest = (options?: {
           }),
         ),
         Layer.provide([
-          HostResources.layer,
+          HostResources.layer.pipe(
+            Layer.provide(NativeTelemetryClient.layerTest(options?.layers?.nativeTelemetryClient)),
+          ),
           Layer.mock(ProcessResourceMonitor.ProcessResourceMonitor)({
             readHistory: (input) =>
               Effect.succeed({
@@ -1492,6 +1465,8 @@ export const buildAppUnderTest = (options?: {
             // that a no-op so no test reaches the awareness channel.
             Layer.mock(AgentAwarenessRelay.AgentAwarenessRelay)({
               requestCatchUp: () => Effect.void,
+              // SCIENT-FORK: a link change runs in the relay's acknowledgement turn.
+              replacingLink: (change) => change,
               ...options?.layers?.agentAwarenessRelay,
             }),
           ),
@@ -1565,6 +1540,7 @@ export const buildAppUnderTest = (options?: {
         Layer.provide(ThreadCommandExecutor.layer),
         Layer.provide(VcsProcess.layer),
         Layer.provideMerge(McpProviderSessions.layer),
+        Layer.provideMerge(ProjectionStoreV2.layer),
         Layer.provideMerge(
           options?.layers?.providerLatestVersions === undefined
             ? ProviderLatestVersions.layer

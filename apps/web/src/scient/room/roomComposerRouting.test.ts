@@ -1,7 +1,11 @@
 import { RoomParticipantId, ThreadRoomId, type ThreadRoom } from "@t3tools/contracts";
 import { describe, expect, it } from "vitest";
 
-import { composerSendIsForPeople, roomHasPeople } from "./roomComposerRouting";
+import {
+  composerSendIsForPeople,
+  isAlternateComposerSend,
+  roomHasPeople,
+} from "./roomComposerRouting";
 
 const plain = {
   steer: false,
@@ -25,6 +29,7 @@ describe("composerSendIsForPeople", () => {
     ["a preview annotation", { annotation: true }],
     ["an edit of a queued message", { queueEdit: true }],
     ["an answer to the agent", { answering: true }],
+    ["an agent-only submission", { agentOnly: true }],
     ["a command", { prompt: "  /plan the analysis" }],
   ])("sends %s to the agent", (_name, change) => {
     expect(composerSendIsForPeople({ ...plain, ...change })).toBe(false);
@@ -57,5 +62,22 @@ describe("roomHasPeople", () => {
     expect(roomHasPeople(null, now)).toBe(false);
     expect(roomHasPeople(room(null, "2026-11-16T00:00:00.000Z"), now)).toBe(false);
     expect(roomHasPeople(room("Ann", "2026-11-15T00:00:00.000Z"), now)).toBe(false);
+  });
+});
+
+describe("isAlternateComposerSend", () => {
+  it("recognizes non-foreground intents and modifier clicks on non-auto dispatch", () => {
+    expect(isAlternateComposerSend({ submissionIntent: "foreground" })).toBe(false);
+    expect(isAlternateComposerSend({ submissionIntent: "alternate" })).toBe(true);
+    expect(isAlternateComposerSend({ submissionIntent: "background" })).toBe(true);
+    expect(
+      isAlternateComposerSend({ event: { metaKey: true, ctrlKey: false }, dispatchMode: "auto" }),
+    ).toBe(false);
+    expect(
+      isAlternateComposerSend({ event: { metaKey: true, ctrlKey: false }, dispatchMode: "steer" }),
+    ).toBe(true);
+    expect(
+      isAlternateComposerSend({ event: { metaKey: false, ctrlKey: true }, dispatchMode: "queue" }),
+    ).toBe(true);
   });
 });

@@ -42,5 +42,13 @@ describe("resolveComposerSteerRequested", () => {
         alternateRequested: false,
       }),
     ).toBe(false);
+    expect(
+      resolveComposerSteerRequested({
+        threadBusy: true,
+        followUpBehavior: "steer",
+        alternateRequested: false,
+        canSteer: false,
+      }),
+    ).toBe(false);
   });
 });

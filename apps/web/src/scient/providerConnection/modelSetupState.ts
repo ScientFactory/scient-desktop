@@ -1,0 +1,69 @@
+import type { ServerProvider } from "@t3tools/contracts";
+
+import { providerConnectionPresentation } from "./providerConnectionPresentation";
+import { scientAgentAccountOperation, scientAgentAccounts } from "./scientAgentAccountList";
+
+/**
+ * Scient Agent or Oh My Pi, installed and checked, with no model yet. That is a setup step,
+ * not a fault: both report it as a warning that needs no sign-in of their own.
+ */
+export function needsFirstModel(provider: ServerProvider): boolean {
+  return (
+    (provider.driver === "scient" || provider.driver === "omp") &&
+    provider.enabled &&
+    provider.installed &&
+    provider.status === "warning" &&
+    provider.auth.required === false &&
+    provider.models.length === 0 &&
+    provider.modelsRetained !== true &&
+    provider.probePending !== true &&
+    provider.connection?.operation?.status !== "failed" &&
+    provider.connection?.runtime?.operation?.status !== "failed"
+  );
+}
+
+/**
+ * Certain to fail if sent, with setup to offer. An unknown sign-in is not certain: some agents
+ * only check it as they start. A selected custom model may need no account.
+ */
+export function cannotAnswerUntilSetUp(
+  provider: ServerProvider,
+  selectedModel?: string | null,
+): boolean {
+  if (needsFirstModel(provider)) return true;
+  // Native multi-model agents have no driver-level default; when every visible model is gone
+  // (e.g. hidden or unavailable), gate dispatch instead of sending a blank model slug.
+  if (
+    (provider.driver === "scient" || provider.driver === "omp") &&
+    provider.enabled &&
+    provider.installed &&
+    provider.status !== "error" &&
+    provider.modelsRetained !== true &&
+    provider.probePending !== true &&
+    selectedModel !== undefined &&
+    (selectedModel === null || selectedModel.trim().length === 0)
+  ) {
+    return true;
+  }
+  if (provider.auth.status !== "unauthenticated") return false;
+  const presentation = providerConnectionPresentation(provider).kind;
+  const awaitingSignIn =
+    presentation === "not-connected" ||
+    (presentation === "connecting" && canSignInFromManageCard(provider));
+  if (!awaitingSignIn) return false;
+  const selectedIsAvailableCustom =
+    typeof selectedModel === "string" &&
+    selectedModel.length > 0 &&
+    provider.models.some(
+      (model) => model.slug === selectedModel && model.isCustom && !model.unavailableReason,
+    );
+  return !selectedIsAvailableCustom;
+}
+
+/** Whether the Manage card has an account to sign in to. */
+export function canSignInFromManageCard(provider: ServerProvider): boolean {
+  return provider.driver === "scient"
+    ? (scientAgentAccounts(provider)?.length ?? 0) > 0 ||
+        scientAgentAccountOperation(provider) !== null
+    : (provider.connection?.methods.length ?? 0) > 0;
+}

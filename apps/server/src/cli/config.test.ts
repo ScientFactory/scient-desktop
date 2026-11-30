@@ -195,6 +195,29 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       Effect.result,
     );
 
+  it.effect("keeps leading spaces only in a relative startup directory", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cli-cwd-spaces-" });
+      const resolveCwd = (cwd: string) =>
+        resolveServerConfig({ ...minimalWebFlags(baseDir), cwd: Option.some(cwd) }, Option.none(), {
+          prepareDirectories: false,
+        }).pipe(
+          Effect.provide(
+            Layer.merge(
+              NetService.layer,
+              ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+            ),
+          ),
+          Effect.map((config) => config.cwd),
+        );
+      expect(yield* resolveCwd(" project ")).toBe(path.resolve(" project"));
+      const absolute = path.join(baseDir, "project");
+      expect(yield* resolveCwd(`  ${absolute}  `)).toBe(absolute);
+    }),
+  );
+
   it.effect("refuses a manual web launch while a lock-aware server owns the T3 home", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -939,6 +962,51 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
     }),
   );
 
+  // SCIENT-FORK:START — background running comes from the desktop's bootstrap, never the env.
+  it.effect("takes background running from the desktop bootstrap, not the environment", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({
+        prefix: "t3-cli-config-background-running-",
+      });
+      const resolve = (bootstrap: Option.Option<DesktopBackendBootstrapValue>) =>
+        Effect.gen(function* () {
+          const bootstrapFd = Option.isSome(bootstrap)
+            ? Option.some(yield* openBootstrapFd(bootstrap.value))
+            : Option.none<number>();
+          const resolved = yield* resolveServerConfig(
+            { ...minimalDesktopFlags(baseDir), bootstrapFd },
+            Option.none(),
+          ).pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                ConfigProvider.layer(
+                  ConfigProvider.fromEnv({ env: { SCIENT_DESKTOP_BACKGROUND_RUNNING: "true" } }),
+                ),
+                NetService.layer,
+              ),
+            ),
+            Effect.provideService(HostProcess.Environment, {
+              SCIENT_DESKTOP_BACKGROUND_RUNNING: "true",
+            }),
+          );
+          return resolved.desktopBackgroundRunning;
+        });
+
+      assert.equal(
+        yield* resolve(Option.some(makeDesktopBootstrap({ desktopBackgroundRunning: true }))),
+        true,
+      );
+      assert.equal(
+        yield* resolve(Option.some(makeDesktopBootstrap({ desktopBackgroundRunning: false }))),
+        false,
+      );
+      // A desktop-mode server its desktop did not launch, in a shell that exported such a flag.
+      assert.equal(yield* resolve(Option.none()), undefined);
+    }),
+  );
+  // SCIENT-FORK:END
+
   it.effect("reports saved settings as the source of endpoints read from settings.json", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -1321,6 +1389,32 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
     tailscaleServePort: Option.none<number>(),
     lan: Option.none<boolean>(),
   });
+
+  it.effect("uses the same unbracketed IPv6 wildcard for port selection and startup", () =>
+    Effect.gen(function* () {
+      const baseDir = yield* FileSystem.FileSystem.pipe(
+        Effect.flatMap((fs) => fs.makeTempDirectoryScoped({ prefix: "t3-cli-ipv6-host-" })),
+      );
+      const config = yield* resolveServerConfig(
+        { ...minimalWebFlags(baseDir), port: Option.none() },
+        Option.none(),
+        {
+          selectAutomaticPort: (_preferred, host) =>
+            Effect.succeed(host === "::" ? 50_123 : 50_124),
+        },
+      ).pipe(
+        Effect.provide(
+          Layer.merge(
+            NetService.layer,
+            ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_HOST: "[::]" } })),
+          ),
+        ),
+      );
+
+      expect(config.host).toBe("::");
+      expect(config.port).toBe(50_123);
+    }),
+  );
 
   it.effect("uses the automatic port selector only when no port is configured", () =>
     Effect.gen(function* () {

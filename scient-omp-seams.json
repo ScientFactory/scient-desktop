@@ -9,9 +9,12 @@
   ],
   "ownedFiles": [
     "packages/provider-acp/src/server/scientOmpCommandIdentity.ts",
+    "apps/web/src/scient/providerConnection/ComposerModelSetupNote.tsx",
+    "apps/web/src/scient/providerConnection/modelSetupState.ts",
     "apps/web/src/scient/providerConnection/providerStatusMessageCopy.ts",
     "packages/contracts/src/scient/nativeSubagentControl.ts",
     "apps/server/src/orchestration-v2/Adapters/OmpAdapterV2.subagent-stop.scient.test.ts",
+    "apps/server/src/testUtils/pureUnitFiles.json",
     "apps/web/src/testUtils/shardWeights.json",
     "packages/contracts/src/scient/providerSettings.ts",
     "apps/server/src/provider/testUtils/controlledOmpPeer.mjs",

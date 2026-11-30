@@ -58,11 +58,13 @@ function Chat(props: {
   composerKeys: string[];
   launcher?: { keys: string; received: string[] };
   finds?: string[];
+  scriptKeybindings?: ResolvedKeybindingsConfig;
+  scriptsRan?: string[];
 }) {
   useChatShortcuts({
     enabled: true,
     keybindings: [ctrl("f", "chat.find")],
-    scriptKeybindings: [],
+    scriptKeybindings: props.scriptKeybindings ?? [],
     getShortcutContext: () => shortcutContext,
     threadFindActive: false,
     // Type-to-focus only calls insertTextAtEnd, so the stand-in composer implements just that.
@@ -77,7 +79,8 @@ function Chat(props: {
     branchToolbarRef: { current: null },
     closeThreadFind: () => {},
     commands: { "chat.find": () => void props.finds?.push("main") },
-    fallback: () => undefined,
+    fallback: (command) =>
+      props.scriptsRan ? () => void props.scriptsRan?.push(command) : undefined,
   });
   return props.launcher ? <Launcher {...props.launcher} /> : null;
 }
@@ -376,20 +379,60 @@ it("runs right panel commands from inside a side chat pane, but not thread comma
   expect(ran).toEqual(["toggle", "close", "toggle"]);
 });
 
-it("leaves keys to a focused video player with controls", async () => {
-  const composerKeys: string[] = [];
-  await using _screen = await render(
+it.each(["video", "audio"] as const)(
+  "leaves keys to a focused %s player with controls",
+  async (media) => {
+    const composerKeys: string[] = [];
+    await using _screen = await render(
+      <>
+        <Chat composerKeys={composerKeys} />
+        {media === "video" ? (
+          <video ref={focusOnMount} controls />
+        ) : (
+          <audio ref={focusOnMount} controls />
+        )}
+      </>,
+      options,
+    );
+
+    await userEvent.keyboard(" m");
+    expect(composerKeys).toEqual([]);
+
+    (document.activeElement as HTMLElement).blur();
+    await userEvent.keyboard("a");
+    expect(composerKeys).toEqual(["a"]);
+  },
+);
+
+it("leaves project-script shortcuts alone inside a keybinding capture field", async () => {
+  const scriptsRan: string[] = [];
+  const prevented: boolean[] = [];
+  await using screen = await render(
     <>
-      <Chat composerKeys={composerKeys} />
-      <video ref={focusOnMount} controls />
+      <Chat
+        composerKeys={[]}
+        scriptKeybindings={[ctrl("y", "script.build.run", true)]}
+        scriptsRan={scriptsRan}
+      />
+      <input
+        ref={focusOnMount}
+        aria-label="Keybinding"
+        data-keybinding-capture=""
+        readOnly
+        onKeyDown={(event) => {
+          if (event.key.toLowerCase() === "y") prevented.push(event.defaultPrevented);
+        }}
+      />
+      <button type="button">Outside</button>
     </>,
     options,
   );
 
-  await userEvent.keyboard(" m");
-  expect(composerKeys).toEqual([]);
+  await userEvent.keyboard("{Control>}{Shift>}Y{/Shift}{/Control}");
+  expect(scriptsRan).toEqual([]);
+  expect(prevented).toEqual([false]);
 
-  (document.activeElement as HTMLElement).blur();
-  await userEvent.keyboard("a");
-  expect(composerKeys).toEqual(["a"]);
+  await userEvent.click(screen.getByRole("button", { name: "Outside" }));
+  await userEvent.keyboard("{Control>}{Shift>}Y{/Shift}{/Control}");
+  expect(scriptsRan).toEqual(["script.build.run"]);
 });

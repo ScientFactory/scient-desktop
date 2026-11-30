@@ -1,5 +1,5 @@
 import type { SpeechService } from "../speech/SpeechService.ts";
-import { loadNativeSpeechModel } from "../speech/native.ts";
+import type { loadNativeSpeechModel } from "../speech/native.ts";
 import { nativeSpeechLanguage } from "../speech/nativeLanguage.ts";
 import type { Engine, Recognition, RecognitionHints } from "./job.ts";
 import { frameSize, sampleRate } from "./windows.ts";
@@ -15,19 +15,8 @@ function tokenConfidence(tokens: readonly { p: number }[] | undefined) {
     : {};
 }
 
-export async function openLocalEngine(
-  path: string,
-  language: string,
-  signal: AbortSignal,
-  acceleration = "auto",
-  load = loadNativeSpeechModel,
-): Promise<Engine> {
-  const worker = await load(path, signal, undefined, acceleration, true);
-  return localEngine(worker, language, signal);
-}
-
 export async function openSharedLocalEngine(
-  speech: SpeechService["Service"],
+  speech: Pick<SpeechService["Service"], "withRecordingWindow">,
   path: string,
   language: string,
   signal: AbortSignal,

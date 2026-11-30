@@ -17,6 +17,7 @@ import {
   RunId,
   RuntimeRequestId,
   ServerConfig,
+  type ServerConfigStreamEvent, // SCIENT-FORK
   ThreadId,
   TurnItemId,
   WS_METHODS,
@@ -247,6 +248,8 @@ export interface FakeThread {
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
   readonly runtimeRequests?: OrchestrationV2ThreadProjection["runtimeRequests"];
+  // SCIENT-FORK: active room participants for shared-thread composer tests.
+  readonly room?: OrchestrationV2ThreadProjection["thread"]["room"];
 }
 
 /** A thread of `turns` user prompts, each answered in markdown with a list and inline code. */
@@ -398,6 +401,8 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       settledAt: shell.settledAt,
       lastVisitedAt: AT,
       deletedAt: null,
+      // SCIENT-FORK: preserve shared-thread room metadata in fake thread snapshots.
+      ...(thread.room === undefined ? {} : { room: thread.room }),
     },
     runs: [...thread.runs],
     attempts: [],
@@ -430,6 +435,8 @@ let threads: ReadonlyArray<FakeThread> = [];
 let dispatched: OrchestrationV2Command[] = [];
 // SCIENT-FORK: thread loads the app asked for, so tests can assert one was never requested.
 let requestedThreadIds: ThreadId[] = [];
+// SCIENT-FORK: live server config subscriptions, for pushing provider updates to them.
+const serverConfigSubscribers = new Set<Queue.Queue<ServerConfigStreamEvent>>();
 let acceptCommands = false;
 let projects: ReadonlyArray<OrchestrationProjectShell> = [project];
 let holdCommand: (command: OrchestrationV2Command) => boolean = () => false;
@@ -572,11 +579,20 @@ const client = new Proxy(handlers, {
 const session: EnvironmentConnectionLease["session"] = {
   client: client as unknown as WsRpcProtocolClient,
   initialConfig: Effect.sync(serverConfig),
+  // SCIENT-FORK:START — kept, so a test can push provider updates.
   subscribeServerConfig: () =>
-    subscribe([{ version: 1 as const, type: "snapshot" as const, config: serverConfig() }]),
+    subscribe<ServerConfigStreamEvent>(
+      [{ version: 1, type: "snapshot", config: serverConfig() }],
+      (queue) => {
+        serverConfigSubscribers.add(queue);
+        return () => serverConfigSubscribers.delete(queue);
+      },
+    ),
+  // SCIENT-FORK:END
   ready: Effect.void,
   probe: Effect.void,
   inboundFrames: Effect.succeed(0),
+  awaitingReply: Effect.succeed(false),
   closed: Effect.never,
 };
 
@@ -715,6 +731,25 @@ export function requestedThreadSubscriptions(): ReadonlyArray<ThreadId> {
 }
 // SCIENT-FORK:END
 
+// SCIENT-FORK:START — provider checks that finish while the app is open.
+/** Reports these providers, as the server does when a check or a sign-in changes one. */
+export async function updateProviders(providers: ReadonlyArray<unknown>): Promise<void> {
+  baseServerConfig = {
+    ...baseServerConfig,
+    providers: makeServerConfig(providers).providers,
+  };
+  for (const queue of serverConfigSubscribers) {
+    await Effect.runPromise(
+      Queue.offer(queue, {
+        version: 1,
+        type: "providerStatuses",
+        payload: { providers: baseServerConfig.providers },
+      }),
+    );
+  }
+}
+// SCIENT-FORK:END
+
 type ThreadEvent = Extract<OrchestrationV2ThreadStreamItem, { readonly kind: "event" }>["event"];
 
 /** Answers one RPC method with `handler` until disposed. */
@@ -727,16 +762,6 @@ export function answerRpc(method: string, handler: (input: never) => unknown): D
       else delete handlers[method];
     },
   };
-}
-
-export async function emitTerminalMetadata(event: TerminalMetadataStreamEvent): Promise<void> {
-  if (terminalMetadataSubscriber === null) throw new Error("No terminal metadata subscription");
-  await Effect.runPromise(Queue.offer(terminalMetadataSubscriber, event));
-}
-
-/** Whether the app holds a live subscription to the thread, so events reach it. */
-export function isThreadSubscribed(threadId: ThreadId): boolean {
-  return threadSubscribers.has(threadId);
 }
 
 /** Delivers one domain event, such as a run or turn-item update, to the thread's subscription. */
@@ -754,19 +779,4 @@ export async function emitThreadEvent(
       event: { ...event, id: EventId.make(`event-${sequence}`), threadId, occurredAt: AT },
     } as OrchestrationV2ThreadStreamItem),
   );
-}
-
-export function runningRun(threadId: ThreadId, id: string, ordinal: number, userMessageId: string) {
-  return {
-    ...run(threadId, RunId.make(id), ordinal, userMessageId),
-    status: "running" as const,
-    completedAt: null,
-  };
-}
-
-export { userItem };
-
-export async function emitVcsStatus(event: VcsStatusStreamEvent): Promise<void> {
-  if (vcsStatusSubscriber === null) throw new Error("No VCS status subscription");
-  await Effect.runPromise(Queue.offer(vcsStatusSubscriber, event));
 }

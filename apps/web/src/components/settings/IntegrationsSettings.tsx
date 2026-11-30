@@ -117,7 +117,6 @@ import {
   SelectValue,
 } from "../ui/select";
 import { Switch } from "../ui/switch";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   getClientSettings,
   persistClientSettingsUpdate,
@@ -139,6 +138,7 @@ import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { BrowserImportWizard, type WizardTarget } from "./BrowserImportWizard";
 import type { ImportOutcome } from "./browserImportWizard.logic";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const FILL_VALUE = "fill";
 const RESPONSIVE_VALUE = "responsive";
@@ -236,6 +236,10 @@ type TargetImportInput = {
   readonly keepSites?: ReadonlyArray<string>;
   /** False when the caller fills Main itself, once the import's rows exist. */
   readonly fillMain?: boolean;
+  /** Round 6e: an agent's refresh writes into the generation it was decided in. */
+  readonly targetGeneration?: number;
+  /** Round 6f: an agent's refresh, whose write asks this desktop's backend if it still stands. */
+  readonly operationId?: string;
 };
 
 type TargetImportOutcome = ImportOutcome & {
@@ -273,7 +277,15 @@ async function importIntoTarget(
   try {
     // Main is written only by the desktop's one coordinator, which fills what it lacks.
     if (input.target.profileId === DEFAULT_BROWSER_PROFILE_ID) {
-      const filled = await importIntoMain(environmentId, source.id, input.sourceProfileDirectory);
+      const filled = await importIntoMain(
+        environmentId,
+        source.id,
+        input.sourceProfileDirectory,
+        // An agent's refresh of Main is checked again in Main's turn (round 6i).
+        input.operationId === undefined
+          ? undefined
+          : { operationId: input.operationId, generation: input.targetGeneration },
+      );
       if (!filled) return { kind: "blocked", reason: "readFailed" };
       const summary = filled.importSummary;
       const protectedSkipped = summary?.skippedByReason?.appBoundEncryption ?? 0;
@@ -307,6 +319,8 @@ async function importIntoTarget(
       targetProfileId: input.target.profileId,
       // SCIENT-FORK:START — Scient Accounts: a refresh leaves working sign-ins alone.
       ...(input.keepSites === undefined ? {} : { keepSites: input.keepSites }),
+      ...(input.targetGeneration === undefined ? {} : { targetGeneration: input.targetGeneration }),
+      ...(input.operationId === undefined ? {} : { operationId: input.operationId }),
       // SCIENT-FORK:END
     });
     if (
@@ -568,30 +582,30 @@ function BrowserViewportSetting({ disabled }: { readonly disabled: boolean }) {
                   />
                 </NumberFieldGroup>
               </NumberField>
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <Button
-                      size="icon-sm"
-                      variant="ghost-muted"
-                      disabled={disabled}
-                      aria-label={
-                        presentedSize.height >= presentedSize.width
-                          ? gt("Rotate to landscape")
-                          : gt("Rotate to portrait")
-                      }
-                      onClick={() =>
-                        updateSettings({ browserDefaultViewport: rotateViewport(sized) })
-                      }
-                    >
-                      <ScreenRotationIcon />
-                    </Button>
-                  }
-                />
-                <TooltipPopup side="top">
-                  <T>Rotate</T>
-                </TooltipPopup>
-              </Tooltip>
+              <SharedTooltipTrigger
+                render={
+                  <Button
+                    size="icon-sm"
+                    variant="ghost-muted"
+                    disabled={disabled}
+                    aria-label={
+                      presentedSize.height >= presentedSize.width
+                        ? gt("Rotate to landscape")
+                        : gt("Rotate to portrait")
+                    }
+                    onClick={() =>
+                      updateSettings({ browserDefaultViewport: rotateViewport(sized) })
+                    }
+                  >
+                    <ScreenRotationIcon />
+                  </Button>
+                }
+                label={
+                  <>
+                    <T>Rotate</T>
+                  </>
+                }
+              />
             </div>
           ) : null}
         </div>
@@ -1274,7 +1288,7 @@ function BrowserAutoShowFloatingPreviewSetting({ disabled }: { readonly disabled
       {...searchableSetting("browser-auto-show-floating-preview")}
       devicePreference
       description={gt(
-        "Show the floating preview when an agent opens a browser or device unless the agent says otherwise.",
+        "Show the floating preview when an agent opens a browser or device unless the agent says otherwise, and when you close the right panel.",
       )}
       resetAction={
         !disabled && autoShow !== DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW ? (

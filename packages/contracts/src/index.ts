@@ -15,6 +15,7 @@ export * from "./desktopAppActivation.ts";
 export * from "./remoteAccess.ts";
 export * from "./ipc.ts";
 export * from "./voice.ts";
+export * from "./recordingSession.ts";
 export * from "./terminal.ts";
 export * from "./provider.ts";
 export * from "./providerInstance.ts";
@@ -37,6 +38,7 @@ export * from "./scientForkSettings.ts";
 // SCIENT-FORK: one-time resets of saved client preferences.
 export * from "./scientClientSettingsResets.ts";
 export * from "./managedPolicy.ts";
+export * from "./agentTools.ts";
 export * from "./git.ts";
 export * from "./vcs.ts";
 export * from "./sourceControl.ts";
@@ -118,6 +120,7 @@ export * from "./scientSkills.ts";
 export * from "./scient/secrets.ts";
 export * from "./scient/connectHost.ts";
 export * from "./scient/extensions.ts";
+export * from "./scient/whatsapp.ts";
 export * from "./scient/nativeSubagentControl.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Scient Accounts contracts (new files, no upstream edits).

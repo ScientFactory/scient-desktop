@@ -267,6 +267,9 @@ export function makeCursorDriver<Requirements = never, Extension extends object 
 
       let catalogModels: ReadonlyArray<ServerProviderModel> = [];
       let catalogSdkModels: ReadonlyArray<SDKModel> = [];
+      // The status check needs api.cursor.com, so a failure Cursor did not answer with a 4xx
+      // (a network outage, timeout or 5xx) is retried soon, not after a full interval.
+      let catalogRejected = false;
       const orchestrationAdapter = yield* makeCursorAdapterV2({
         instanceId: input.instanceId,
         environment: effectiveEnvironment,
@@ -381,7 +384,14 @@ export function makeCursorDriver<Requirements = never, Extension extends object 
             CursorSdkCatalog.CursorSdkCatalog.of({
               // Untraced: CursorSdkCatalog.read already spans this call.
               read: Effect.fnUntraced(function* (apiKey) {
-                const snapshot = yield* catalog.read(apiKey);
+                catalogRejected = false;
+                const snapshot = yield* catalog.read(apiKey).pipe(
+                  Effect.tapError((error) =>
+                    Effect.sync(() => {
+                      catalogRejected = error.status !== undefined && error.status < 500;
+                    }),
+                  ),
+                );
                 if (snapshot.models.length > 0) catalogSdkModels = snapshot.models;
                 return snapshot;
               }),
@@ -406,6 +416,17 @@ export function makeCursorDriver<Requirements = never, Extension extends object 
             ),
           )
         : () => Effect.succeed(MAINTENANCE_CAPABILITIES);
+      const checkUsageLimits = auth.readApiKey.pipe(
+        Effect.orElseSucceed(() => undefined),
+        Effect.flatMap((apiKey) =>
+          readCursorUsageLimits(effectiveConfig, {
+            ...effectiveEnvironment,
+            CURSOR_API_KEY: apiKey,
+          }),
+        ),
+        Effect.provideService(HttpClient.HttpClient, httpClient),
+      );
+
       const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
       const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<CursorSettings>>({
         resolveMaintenance,
@@ -415,6 +436,12 @@ export function makeCursorDriver<Requirements = never, Extension extends object 
         initialSnapshot: (settings) =>
           buildInitialCursorProviderSnapshot(settings.provider).pipe(Effect.map(stampSnapshot)),
         checkProvider,
+        checkUsageLimits,
+        retryCheckSoon: (provider) =>
+          provider.enabled &&
+          provider.status === "error" &&
+          provider.auth.status !== "unauthenticated" &&
+          !catalogRejected,
       }).pipe(
         Effect.mapError(
           (cause) =>

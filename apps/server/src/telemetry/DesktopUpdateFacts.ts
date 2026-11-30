@@ -1,7 +1,7 @@
 /**
- * Update facts the desktop app journaled (outcomes of check, download, install and apply, and
- * update summaries). They keep the desktop's event ids and times, so a fact offered again after a
- * lost acknowledgement stays one event in the outbox and at the gateway.
+ * Update, startup and background-running facts the desktop journaled. They keep the desktop's
+ * event ids and times, so a fact offered again after a lost acknowledgement stays one event in
+ * the outbox and at the gateway.
  *
  * @module DesktopUpdateFacts
  */

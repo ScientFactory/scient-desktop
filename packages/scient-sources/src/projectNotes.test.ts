@@ -19,9 +19,9 @@ import {
   readScientProjectPinNoteHistory,
   readScientProjectPins,
   setScientProjectPinNote,
-  unpinScientLibrarySource,
   withScientProjectPinsLock,
 } from "./projectPins.ts";
+import { unpinByCitationKey } from "./testing/unpinByCitationKey.ts";
 import { importScientSource } from "./store.ts";
 import { sourceCandidate } from "./testing/sourceFixtures.ts";
 
@@ -204,7 +204,7 @@ describe("project notes", () => {
     const edited = JSON.parse(await NodeFSP.readFile(pinsPath, "utf8"));
     edited.pins[0].note = "Edited in the file";
     await NodeFSP.writeFile(pinsPath, `${JSON.stringify(edited, null, 2)}\n`);
-    await unpinScientLibrarySource({ projectRoot, citationKey: key, actor: "user" });
+    await unpinByCitationKey({ projectRoot, citationKey: key, actor: "user" });
     await pinScientLibrarySource({
       projectRoot,
       library,

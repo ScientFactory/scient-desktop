@@ -4,8 +4,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
+import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -42,32 +44,47 @@ const REAL_PROVIDERS = [
 /** Where a scenario serves a fake Linear API; nothing listens there unless one does. */
 export const SCENARIO_LINEAR_PORT = 13_997;
 
+/** The dev profile directory under the home. Scenario servers and fixtures both use it. */
+export const SCENARIO_STATE_DIR = SCIENT_DESKTOP_IDENTITY.developmentUserDataDirName;
+
 export const SCENARIO_MACHINE_ENV = {
   T3CODE_ENVIRONMENT_LABEL: "Scenario",
   T3CODE_ENVIRONMENT_MACHINE_KIND: "laptop",
   T3CODE_LINEAR_API_URL: `http://127.0.0.1:${SCENARIO_LINEAR_PORT}/graphql`,
+  // Forces the development state dir without a dev URL, and keeps the dev identity broker off.
+  SCIENT_NEXT_DEVELOPMENT_STATE: "true",
+  SCIENT_DEV_IDENTITY: "off",
 };
 
 const encodeSettings = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-export const prepareHome = Effect.fn("startApp.prepareHome")(function* (home: string) {
+/** `stateDir`: the profile directory under `home`; the metrics bench uses production `userdata`. */
+export const prepareHome = Effect.fn("startApp.prepareHome")(function* (
+  home: string,
+  stateDir = SCENARIO_STATE_DIR,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   yield* fs.remove(home, { recursive: true, force: true });
-  yield* fs.makeDirectory(path.join(home, "userdata"), { recursive: true });
+  yield* fs.makeDirectory(path.join(home, stateDir), { recursive: true });
   yield* fs.makeDirectory(path.join(home, "bin"));
   // Editor discovery is cached, so the recording shim must exist before the server starts.
-  const editor = path.join(home, "bin", "cursor");
+  writeFakeCli({
+    directory: path.join(home, "bin"),
+    name: "cursor",
+    source: [
+      'import { writeFileSync } from "node:fs";',
+      "const lines = process.argv.slice(2).map((arg) => `${arg}\\n`);",
+      'writeFileSync(new URL("../editor-args.txt", import.meta.url), lines.join(""));',
+    ].join("\n"),
+  });
+  const noModel = writeFakeCli({
+    directory: path.join(home, "bin"),
+    name: "no-model",
+    source: 'process.stderr.write("scenarios run no model\\n");\nprocess.exit(1);',
+  });
   yield* fs.writeFileString(
-    editor,
-    `#!/bin/sh\nprintf '%s\\n' "$@" > "$(dirname "$0")/../editor-args.txt"\n`,
-  );
-  yield* fs.chmod(editor, 0o755);
-  const noModel = path.join(home, "bin/no-model");
-  yield* fs.writeFileString(noModel, "#!/bin/sh\necho 'scenarios run no model' >&2\nexit 1\n");
-  yield* fs.chmod(noModel, 0o755);
-  yield* fs.writeFileString(
-    path.join(home, "userdata/settings.json"),
+    path.join(home, stateDir, "settings.json"),
     yield* encodeSettings({
       defaultModelSelection: REPLAY,
       providerInstances: Object.fromEntries(
@@ -128,7 +145,9 @@ const startApp = Effect.fn("startApp")(function* (input: {
   yield* prepareHome(input.home);
   const env = {
     ...hostEnvironment,
-    PATH: `${path.join(input.home, "bin")}:${hostEnvironment.PATH ?? ""}`,
+    PATH: [path.join(input.home, "bin"), hostEnvironment.PATH ?? ""].join(
+      (yield* HostProcess.Platform) === "win32" ? ";" : ":",
+    ),
     T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: "0",
     ...SCENARIO_MACHINE_ENV,
   };

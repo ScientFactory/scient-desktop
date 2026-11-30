@@ -1,3 +1,6 @@
+import { useAtomCommand } from "../../state/use-atom-command";
+import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
+import * as Equal from "effect/Equal";
 import { msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
@@ -11,7 +14,6 @@ import { chatActionErrorMessage, getAntigravitySendBlockReason } from "../ChatVi
 import { shouldCompactBeforeSend } from "./compaction.logic";
 import { declineShownApprovalsBeforeSend } from "./approvalSendGuard";
 import { readFileAsDataUrl } from "../../lib/imageCompression";
-import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { stripInlineContextReferences } from "../../lib/composerContextReferences";
 import { collectSelectedScientSkillNames } from "~/scient/skills/selectedSkillNames";
 import {
@@ -31,8 +33,11 @@ import {
 import { getComposerPromptInjectionState, getComposerProviderState } from "./composerProviderState";
 import { flushComposerDraftPersistence } from "../../composerDraftStore";
 // SCIENT-FORK: thread rooms.
-import { useRoomComposerPost } from "../../scient/room/roomComposer";
-import { composerSendIsForPeople } from "../../scient/room/roomComposerRouting";
+import { roomPostAppliesNow, useRoomComposerPost } from "../../scient/room/roomComposer";
+import {
+  composerSendIsForPeople,
+  isAlternateComposerSend,
+} from "../../scient/room/roomComposerRouting";
 
 import {
   mergeDirectPreviewAnnotation,
@@ -44,7 +49,7 @@ import {
   formatOutgoingPrompt,
   optimisticMessageAttachments,
   planComposerTurn,
-  sendTitleFallbackLabels,
+  deriveComposerSendTitle,
   snapshotComposerSend,
   makeThreadErrorSetter,
   withMessageContext,
@@ -63,7 +68,6 @@ import {
   ProviderInteractionMode,
   RuntimeMode,
 } from "@t3tools/contracts";
-
 import { wasBootstrapThreadDeleted } from "@t3tools/client-runtime/errors";
 import { sendApprovalFeedback } from "@t3tools/client-runtime/state/thread-requests";
 import {
@@ -96,7 +100,8 @@ import {
 import { type ChatMessage, DEFAULT_INTERACTION_MODE } from "../../types";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { newMessageId, newThreadId } from "~/lib/utils";
-import { readPendingWorkspaceDefault, useNewThreadHandler } from "../../hooks/useHandleNewThread";
+import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
+import { readPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import {
   beginBackgroundDraftSubmissionByRef,
@@ -123,8 +128,9 @@ import {
   previewAnnotationContextReference,
   responseContextReference,
 } from "../../lib/composerContextRecords";
-import { environmentServerConfigsAtom } from "../../state/server";
+import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { threadEnvironment } from "../../state/threads";
+import { vcsEnvironment } from "../../state/vcs";
 import { runMobileComposerTransition } from "./draftHeroTransition";
 import { useClientSettingsHydrated } from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -147,7 +153,11 @@ import {
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { countPreparingComposerImages, holdComposerSend } from "./preparingComposerImages";
+import {
+  countPreparingComposerImages,
+  holdComposerSend,
+  watchComposerSendEdits,
+} from "./preparingComposerImages";
 import { fileAttachmentCapabilityBlockReason } from "./composerAttachmentFiles";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { readEnvironmentScope } from "../../state/session";
@@ -157,7 +167,12 @@ import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   threadContextsOutsideEnvironment,
 } from "@t3tools/shared/composerContextReferences";
-import { draftSendState, prepareTurnAttachments, restoreComposerDraft } from "./chatViewSend";
+import {
+  draftFanoutSelectionsAtom,
+  draftSendState,
+  prepareTurnAttachments,
+  restoreComposerDraft,
+} from "./chatViewSend";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -240,6 +255,8 @@ export interface ComposerSendInput {
   readonly isServerThread: boolean;
   readonly isLocalDraftThread: boolean;
   readonly isGitRepo: boolean;
+  /** Undefined until the project folder's Git status has loaded. */
+  readonly knownIsGitRepo: boolean | undefined;
   readonly phase: SessionPhase;
   readonly sendEnvMode: DraftThreadEnvMode;
   /** Tracked repositories a new worktree takes; undefined leaves the choice to the server. */
@@ -322,6 +339,9 @@ export interface ComposerSendInput {
  * shows and comes back if the send fails.
  */
 export function useComposerSend(input: ComposerSendInput) {
+  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
+    reportFailure: false,
+  });
   const {
     environmentId,
     routeThreadKey,
@@ -338,6 +358,7 @@ export function useComposerSend(input: ComposerSendInput) {
     isServerThread,
     isLocalDraftThread,
     isGitRepo,
+    knownIsGitRepo,
     phase,
     sendEnvMode,
     worktreeRepositories,
@@ -407,6 +428,9 @@ export function useComposerSend(input: ComposerSendInput) {
     reportFailure: false,
   });
   const uploadThreadFeedback = useOrchestrationCommand(threadEnvironment.uploadFeedback, {
+    reportFailure: false,
+  });
+  const refreshLocalStatus = useAtomCommand(vcsEnvironment.refreshLocalStatusForPicker, {
     reportFailure: false,
   });
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
@@ -523,8 +547,8 @@ export function useComposerSend(input: ComposerSendInput) {
       annotation: PreviewAnnotationPayload;
       image: ComposerImageAttachment | null;
     },
-    // SCIENT-FORK:START — explicit steer bypasses normal server admission.
-    options?: { steer?: boolean; directPrompt?: string },
+    // SCIENT-FORK:START — explicit steer bypasses normal server admission; targetAgent skips room routing.
+    options?: { steer?: boolean; directPrompt?: string; targetAgent?: boolean },
     // SCIENT-FORK:END
   ) => {
     e?.preventDefault();
@@ -748,6 +772,9 @@ export function useComposerSend(input: ComposerSendInput) {
         prompt,
         sendableTerminalContexts,
         replyTo,
+        agentOnly:
+          useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.agentOnly ===
+          true,
       });
       const capabilities = liveAttachmentCapabilities(environmentId, snapshot.files);
       if (capabilities.fileBlockReason !== null) {
@@ -755,6 +782,11 @@ export function useComposerSend(input: ComposerSendInput) {
         return;
       }
       const sendsDraft = hasSendableContent && !sendCtx.answeringPendingUserInput;
+      // SCIENT-FORK: bare `/side` opens an empty side chat without a model; a prompt needs one.
+      if (hasSendableContent && sendCtx.needsModelSetup) {
+        composerRef.current?.showModelSetup?.();
+        return;
+      }
       sendInFlightRef.current = true;
       if (capabilities.supportsAttachmentUploads) startDraftAttachmentUploads(snapshot.attachments);
       // Cleared at send, like a regular message, so nothing in it can change or vanish mid-start.
@@ -788,14 +820,7 @@ export function useComposerSend(input: ComposerSendInput) {
               })),
             }),
           }),
-          titleSeed: deriveThreadTitleSeed(
-            {
-              text: snapshot.messageText,
-              attachments: snapshot.attachments,
-              fallbackLabels: sendTitleFallbackLabels(snapshot),
-            },
-            m,
-          ),
+          titleSeed: deriveComposerSendTitle(snapshot),
         });
       }).finally(() => {
         sendInFlightRef.current = false;
@@ -910,7 +935,7 @@ export function useComposerSend(input: ComposerSendInput) {
           onAdvanceActivePendingUserInput();
           return;
         }
-        if (!sendCtx?.providerAvailable || sendCtx.pendingAttachments) {
+        if (!sendCtx || sendCtx.pendingAttachments) {
           notifyDirectAnnotationAttached();
           return;
         }
@@ -997,6 +1022,9 @@ export function useComposerSend(input: ComposerSendInput) {
         const promptForSend = withReplyReference(draftPrompt, replyTo);
         if (warnStrandedThreadContext(promptForSend, composerThreadContexts)) return;
         if (savesQueuedEdit) {
+          if (!sendCtx.providerAvailable) {
+            return;
+          }
           // A queued message stays in its thread, so saving `/side` would send it to main.
           if (!directAnnotation && parseSideChatCommand(promptAtSend)) {
             toastManager.add(
@@ -1116,6 +1144,7 @@ export function useComposerSend(input: ComposerSendInput) {
         }
         if (scientFeedbackCommand) {
           clearComposerDraftContent(composerDraftTarget);
+          if (replyTo) useComposerDraftStore.getState().setReplyTo(composerDraftTarget, replyTo);
           if (isCurrentRouteThread()) {
             promptRef.current = "";
             composerRef.current?.resetCursorState();
@@ -1168,6 +1197,8 @@ export function useComposerSend(input: ComposerSendInput) {
                 },
                 clearDraft: () => {
                   clearComposerDraftContent(composerDraftTarget);
+                  if (replyTo)
+                    useComposerDraftStore.getState().setReplyTo(composerDraftTarget, replyTo);
                   if (isCurrentRouteThread()) {
                     promptRef.current = "";
                     composerRef.current?.resetCursorState();
@@ -1204,10 +1235,6 @@ export function useComposerSend(input: ComposerSendInput) {
 
           return;
         }
-        if (!sendCtx.providerAvailable) {
-          notifyDirectAnnotationAttached();
-          return;
-        }
         if (!hasSendableContent) {
           if (expiredTerminalContextCount > 0) {
             const toastCopy = buildExpiredTerminalContextToastCopy(
@@ -1222,6 +1249,32 @@ export function useComposerSend(input: ComposerSendInput) {
               }),
             );
           }
+          return;
+        }
+        // SCIENT-FORK:START — shared agent-dispatch boundary: every send that reaches a model
+        // offers setup and keeps its draft when the selected provider cannot answer yet.
+        if (directPrompt === null && sendCtx.needsModelSetup) {
+          const store = useComposerDraftStore.getState();
+          if (directAnnotation) {
+            store.addPreviewAnnotation(composerDraftTarget, directAnnotation.annotation);
+            if (directAnnotation.image) {
+              store.addImages(composerDraftTarget, [directAnnotation.image]);
+            }
+          }
+          // This send was for the agent: annotation context only goes to it, and with people
+          // in the room a plain send would have gone to them. The held draft stays the agent's.
+          if (
+            directAnnotation ||
+            roomPostAppliesNow(scopeThreadRef(environmentId, activeThread.id))
+          ) {
+            store.setAgentOnly(composerDraftTarget, true);
+          }
+          composerRef.current?.showModelSetup?.();
+          return;
+        }
+        // SCIENT-FORK:END
+        if (!sendCtx.providerAvailable) {
+          notifyDirectAnnotationAttached();
           return;
         }
         if (activeThread.projectId !== null && !activeProject) {
@@ -1246,6 +1299,10 @@ export function useComposerSend(input: ComposerSendInput) {
           threadContexts: composerThreadContexts,
           environmentContexts: composerEnvironmentContexts,
           replyTo,
+          agentOnly:
+            Boolean(directAnnotation) ||
+            options?.targetAgent === true ||
+            draftSnapshotForSend?.agentOnly === true,
         });
         const {
           files: composerFilesSnapshot,
@@ -1273,6 +1330,23 @@ export function useComposerSend(input: ComposerSendInput) {
             keepFullHistory,
             messageText: messageTextForSend,
           });
+        // A plain folder can take a local send once Git status confirms it is outside a repository.
+        let projectIsGitRepo = isGitRepo;
+        if (
+          knownIsGitRepo === undefined &&
+          sendEnvMode === "worktree" &&
+          !activeThreadBranch &&
+          !activeThread.worktreePath &&
+          !activeProjectIsScratch &&
+          activeProject
+        ) {
+          const status = await refreshLocalStatus({
+            environmentId,
+            input: { cwd: activeProject.workspaceRoot },
+          });
+          assertCurrentDraft();
+          if (status._tag === "Success" && !status.value.isRepo) projectIsGitRepo = false;
+        }
         const { missingWorktreeBaseBranch, baseBranchForWorktree, turnDispatchMode } =
           planComposerTurn({
             messageText: messageTextForSend,
@@ -1282,7 +1356,7 @@ export function useComposerSend(input: ComposerSendInput) {
             sendEnvMode,
             worktreePath: activeThread.worktreePath,
             activeThreadBranch,
-            projectIsGitRepo: isGitRepo,
+            projectIsGitRepo,
             // SCIENT-FORK:START — the guard above admits a draft without a project.
             plainProjectBaseBranch: activeProject
               ? readWorktreeBaseBranch(activeProject)
@@ -1308,10 +1382,23 @@ export function useComposerSend(input: ComposerSendInput) {
         // across it like any other wait before a send.
         // SCIENT-FORK:START — the send holds sendInFlightRef; a projectless draft has no layout.
         if (activeProject && (baseBranchForWorktree || multipleModelSelections !== null)) {
+          // The commands are read as they are now, which takes a round trip, so the send shows as sending.
+          const showsWait = isCurrentRouteThread();
+          if (showsWait) {
+            beginLocalDispatch({
+              preparingWorktree: true,
+              submissionIntent:
+                submissionIntent === "background" && !isLocalDraftThread
+                  ? "foreground"
+                  : submissionIntent,
+            });
+          }
           const layoutApproval = await ensureWorktreeLayoutApproved({
             environmentId,
             projectId: activeProject.id,
             projectTitle: activeProject.title,
+          }).finally(() => {
+            if (showsWait && isCurrentRouteThread()) resetLocalDispatch();
           });
           if (layoutApproval.status === "cancelled") return;
           if (layoutApproval.status === "blocked") {
@@ -1572,6 +1659,7 @@ export function useComposerSend(input: ComposerSendInput) {
             setSetupQueueSendThreadKey(activeThreadKey);
           } else if (isCurrentRouteThread()) {
             beginLocalDispatch({
+              providerInstanceId: ctxSelectedModelSelection.instanceId,
               preparingWorktree: multipleModelSelections !== null || Boolean(baseBranchForWorktree),
               submissionIntent: resolvedSubmissionIntent,
             });
@@ -1761,14 +1849,12 @@ export function useComposerSend(input: ComposerSendInput) {
             );
           }
 
-          const title = deriveThreadTitleSeed(
-            {
-              text: composerCitationsToPlainText(stripInlineContextReferences(trimmed)),
-              attachments: composerAttachmentsSnapshot,
-              fallbackLabels: sendTitleFallbackLabels(sendSnapshot),
-            },
-            m,
-          );
+          // SCIENT-FORK:START — the title reads plain text: no inline references or citation marks.
+          const title = deriveComposerSendTitle({
+            ...sendSnapshot,
+            messageText: composerCitationsToPlainText(stripInlineContextReferences(trimmed)),
+          });
+          // SCIENT-FORK:END
           const threadCreateModelSelection = createModelSelection(
             ctxSelectedModelSelection.instanceId,
             ctxSelectedModel || activeProjectDefaultModelSelection?.model || DEFAULT_MODEL,
@@ -1988,6 +2074,16 @@ export function useComposerSend(input: ComposerSendInput) {
               failure = startResult;
             } else {
               turnStartSucceeded = true;
+              if (isSkillReloadCommand(trimmed)) {
+                void refreshProviders({
+                  environmentId,
+                  input: {
+                    instanceId: ctxSelectedModelSelection.instanceId,
+                    cwd: activeThread.worktreePath ?? activeProject?.workspaceRoot,
+                    fresh: true,
+                  },
+                });
+              }
               if (checkoutPullRequestUrl) {
                 linkCheckoutPullRequest(
                   scopeThreadRef(activeThread.environmentId, threadIdForSend),
@@ -2168,51 +2264,76 @@ export function useComposerSend(input: ComposerSendInput) {
     onError: setThreadError,
   });
   // SCIENT-FORK:END
+  const reportDraftChangedBeforeSend = () => {
+    if (currentRouteThreadKeyRef.current !== routeThreadKey || !activeThread) return;
+    setThreadError(
+      activeThread.id,
+      m(msg("Draft changed while preparing this message. Review it and send again.")),
+    );
+  };
+  const waitBeforeSend = async <T>(pending: Promise<T>) => {
+    const finishWatching = watchComposerSendEdits(composerDraftTarget);
+    const fanoutSelectionsAtom = draftFanoutSelectionsAtom(routeThreadKey);
+    const fanoutSelections = appAtomRegistry.get(fanoutSelectionsAtom);
+    sendInFlightRef.current = true;
+    const result = await pending
+      .catch((error: unknown) => {
+        finishWatching();
+        return Promise.reject(error);
+      })
+      .finally(() => {
+        sendInFlightRef.current = false;
+      });
+    const watchedStatus = finishWatching();
+    const draftStatus =
+      watchedStatus === "ready" &&
+      !Equal.equals(fanoutSelections, appAtomRegistry.get(fanoutSelectionsAtom))
+        ? "edited"
+        : watchedStatus;
+    const sameRoute = currentRouteThreadKeyRef.current === routeThreadKey;
+    if (draftStatus === "edited") reportDraftChangedBeforeSend();
+    return { result, draftReady: draftStatus === "ready", sameRoute };
+  };
   const sendWithEnvironmentRefresh = async (...args: Parameters<typeof onSend>) => {
     const refresh =
       args[3] || sendInFlightRef.current || readPendingEnvironmentChange() !== null
         ? null
         : refreshBeforeSend();
     if (refresh === null) return onSend(...args);
-    sendInFlightRef.current = true;
-    const ready = await refresh.finally(() => {
-      sendInFlightRef.current = false;
-    });
-    if (ready) return onSendLatest(...args);
+    const { result: ready, draftReady } = await waitBeforeSend(refresh);
+    if (ready && draftReady) return onSendLatest(...args);
   };
   const sendWithEnvironmentRefreshLatest = useStableCallback(sendWithEnvironmentRefresh);
   const onSendWithRouting = async (...args: Parameters<typeof onSend>) => {
     args[0]?.preventDefault();
     // SCIENT-FORK:START — only a plain new message is for people.
     const roomSendCtx = composerRef.current?.getSendContext();
-    const sendEvent = args[0];
-    // A modifier click while the agent runs is the alternate send, like its shortcut.
-    const modifierClick =
-      sendEvent !== undefined &&
-      "metaKey" in sendEvent &&
-      "ctrlKey" in sendEvent &&
-      (sendEvent.metaKey === true || sendEvent.ctrlKey === true);
+    const roomAppliesNow = postToRoom.appliesNow();
     if (
-      postToRoom.applies() &&
+      (postToRoom.appliesAtRender || roomAppliesNow) &&
       composerSendIsForPeople({
         steer: args[4]?.steer === true,
-        alternate:
-          (args[2] !== undefined && args[2] !== "foreground") ||
-          (modifierClick && args[1] !== undefined && args[1] !== "auto"),
+        alternate: isAlternateComposerSend({
+          event: args[0],
+          dispatchMode: args[1],
+          submissionIntent: args[2],
+        }),
         directPrompt: args[4]?.directPrompt !== undefined,
         annotation: args[3] !== undefined,
         queueEdit: queuedRunEdit.isEditing,
         answering:
           (Boolean(activePendingUserInput) && roomSendCtx?.answeringPendingUserInput !== false) ||
           (roomSendCtx?.shownPendingApprovalIds.length ?? 0) > 0,
+        agentOnly: args[4]?.targetAgent === true,
         prompt: promptRef.current,
       })
     ) {
+      if (postToRoom.appliesAtRender !== roomAppliesNow) return;
       // An image still compressing would be left out of the post, so it waits as a send to the
       // agent does; the people stay its destination.
       const held = holdComposerSend(composerDraftTarget);
       if (held === null) return postToRoom.post();
-      if ((await held).status === "cancelled") return;
+      if ((await held).status === "cancelled" || !postToRoom.appliesNow()) return;
       const draft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
       return postToRoom.post({ prompt: draft?.prompt ?? "" });
     }
@@ -2220,10 +2341,9 @@ export function useComposerSend(input: ComposerSendInput) {
     const workspaceDefault =
       draftId && !sendInFlightRef.current ? readPendingWorkspaceDefault(draftId) : null;
     if (workspaceDefault === null) return sendWithEnvironmentRefresh(...args);
-    sendInFlightRef.current = true;
-    await workspaceDefault.finally(() => {
-      sendInFlightRef.current = false;
-    });
+    const { result, draftReady, sameRoute } = await waitBeforeSend(workspaceDefault);
+    if (result === "moved") reportDraftChangedBeforeSend();
+    if (result === false || result === "moved" || !draftReady || !sameRoute) return;
     return sendWithEnvironmentRefreshLatest(...args);
   };
   return { onSend: onSendWithRouting };

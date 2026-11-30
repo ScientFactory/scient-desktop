@@ -50,6 +50,8 @@ export async function askAgentOnLinkedCopy(
     opened.draftId,
     existing.length > 0 ? `${existing}\n\n${input.message}` : input.message,
   );
+  // The new thread's draft asks the agent; people in a room there must not get it.
+  store.setAgentOnly(opened.draftId, true);
   return true;
 }
 

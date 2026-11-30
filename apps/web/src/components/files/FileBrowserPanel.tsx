@@ -68,6 +68,7 @@ import { useProjectPathSearch } from "~/state/queries";
 import { pierreTreeStyle, titleClippedPierreTreeRow } from "~/pierre-tree-theme";
 
 import { joinHostPath } from "./filePath";
+import { isMarkdownPreviewFile } from "./filePreviewMode";
 import { createFileTreeDragMentionController } from "./fileTreeDragMention";
 import { resolveFileBrowserSearchValue } from "./fileBrowserSearch";
 import {
@@ -80,6 +81,7 @@ import {
 // SCIENT-FORK:START — new documents are listed through useCreateNewDocument
 import { refreshProjectEntriesQuery, subscribeProjectFilesRefresh } from "./projectFilesQueryState";
 // SCIENT-FORK:END
+import { useFileDownload } from "./useFileDownload";
 import { isMacPlatform } from "~/lib/utils";
 import { type PreviewAction, subscribePreviewAction } from "../preview/previewActionBus";
 
@@ -93,6 +95,7 @@ interface FileBrowserPanelProps {
   // SCIENT-FORK:START — New opens a LaTeX document straight in Visual
   onOpenFileSource: (relativePath: string, line?: number, options?: OpenFileOptions) => void;
   // SCIENT-FORK:END
+  onOpenFilePreview?: (relativePath: string) => void;
   /** Host-folder entries use absolute paths. Avoid full traversal: disable expand-all and search only
    * loaded folders. */
   hostFolder?: boolean;
@@ -119,6 +122,7 @@ export default function FileBrowserPanel({
   selectedPathRevealId,
   onOpenFile,
   onOpenFileSource,
+  onOpenFilePreview,
   onRefreshSelectedFile,
   workspaceMutationId,
   hostFolder = false,
@@ -133,6 +137,7 @@ export default function FileBrowserPanel({
   const messages = useMessages();
   const { resolvedTheme } = useTheme();
   const composerRef = useComposerHandleContext();
+  const downloadFile = useFileDownload(environmentId);
   // SCIENT-FORK:START — file visibility view and the lazily loaded tree
   const { directoryView, changeDirectoryView } = useScientDirectoryView(environmentId, cwd);
   const {
@@ -221,11 +226,16 @@ export default function FileBrowserPanel({
       // SCIENT-FORK:START — the file management groups around the upstream items
       const manageItems = fileActions.menuItems(item.path);
       // SCIENT-FORK:END
+      const canOpenPreview =
+        onOpenFilePreview !== undefined &&
+        entryKindsRef.current.get(relativePath) === "file" &&
+        isMarkdownPreviewFile(relativePath);
       // The app menu owns focus; the tree's outside-click handler would dismiss it before click.
       context.close({ restoreFocus: !pointerIsFresh });
       void settlePromise(async () => {
         const clicked = await api.contextMenu.show(
           [
+            ...(canOpenPreview ? [{ id: "open-preview", label: gt("Open preview") }] : []),
             // SCIENT-FORK:START — Open with lists every app the computer offers
             ...(await fileActions.withOpenWith(item.path, fileMenuItems)),
             // SCIENT-FORK:END
@@ -238,7 +248,13 @@ export default function FileBrowserPanel({
             // Copy mention sits under Copy when Files manages entries.
             ...(manageItems.copiesMention
               ? []
-              : [{ id: "copy-mention", label: gt("Copy mention") }]),
+              : [
+                  { id: "copy-path", label: gt("Copy path") },
+                  { id: "copy-mention", label: gt("Copy mention") },
+                ]),
+            ...(downloadFile && item.kind !== "directory"
+              ? [{ id: "download", label: gt("Download", { $context: "verb, saves a file" }) }]
+              : []),
             ...manageItems.create,
             ...folderActions.menuItems(item.path),
             ...manageItems.edit,
@@ -262,19 +278,28 @@ export default function FileBrowserPanel({
           await fileContextMenu.activate(clicked as FileContextMenuAction, fileTarget);
           return;
         }
+        if (clicked === "open-preview") {
+          onOpenFilePreview?.(panelPath(relativePath));
+          return;
+        }
         // SCIENT-FORK:START
         if (clicked === "open-source") {
           onOpenFileSource(panelPath(relativePath));
           return;
         }
         // SCIENT-FORK:END
-        if (clicked === "copy-mention") {
+        if (clicked === "download") {
+          downloadFile?.(cwd, relativePath);
+          return;
+        }
+        if (clicked === "copy-path" || clicked === "copy-mention") {
+          const copyingPath = clicked === "copy-path";
           try {
-            await writeTextToClipboard(mention);
+            await writeTextToClipboard(copyingPath ? joinHostPath(cwd, relativePath) : mention);
           } catch (error) {
             toastManager.add({
               type: "error",
-              title: gt("Failed to copy mention"),
+              title: copyingPath ? gt("Failed to copy path") : gt("Failed to copy mention"),
               description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
             });
           }

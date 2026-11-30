@@ -124,7 +124,7 @@ vi.mock(import("./ProjectDefaultsSettings"), async (original) => ({
 }));
 vi.mock(import("./ProjectActionsSettings"), async (original) => ({
   ...(await original()),
-  ProjectActionsSettings: (() => null) as never,
+  ProjectActionsSettings: (() => <div data-testid="project-actions" />) as never,
 }));
 
 vi.mock(import("../files/projectFilesQueryState"), async (original) => ({
@@ -133,7 +133,11 @@ vi.mock(import("../files/projectFilesQueryState"), async (original) => ({
 }));
 
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import {
+  DraftId,
+  flushComposerDraftPersistence,
+  useComposerDraftStore,
+} from "../../composerDraftStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { assetEnvironment } from "../../state/assets";
 import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
@@ -421,33 +425,40 @@ describe("project settings permissions", () => {
 
   it("moves a draft on the removed checkout to a remaining checkout of the group", async () => {
     setup();
-    const draftId = DraftId.make("draft-handed-off");
-    const [primaryProject, remoteProject] = state.projects;
-    const drafts = useComposerDraftStore.getState();
-    drafts.setLogicalProjectDraftThreadId(
-      "github.com/example/shared-repo",
-      scopeProjectRef(primaryId, primaryProject!.id),
-      draftId,
-    );
-    // "Add to another machine" hands the open draft to the new checkout this way.
-    drafts.setDraftThreadContext(draftId, {
-      projectRef: scopeProjectRef(remoteId, remoteProject!.id),
-      environmentSelection: "manual",
-      loadBalancedEnvironmentId: null,
-    });
-    drafts.setPrompt(draftId, "keep this prompt");
-    await using screen = await mountPanel();
+    const before = useComposerDraftStore.getState();
+    try {
+      const draftId = DraftId.make("draft-handed-off");
+      const [primaryProject, remoteProject] = state.projects;
+      const drafts = useComposerDraftStore.getState();
+      drafts.setLogicalProjectDraftThreadId(
+        "github.com/example/shared-repo",
+        scopeProjectRef(primaryId, primaryProject!.id),
+        draftId,
+      );
+      // "Add to another machine" hands the open draft to the new checkout this way.
+      drafts.setDraftThreadContext(draftId, {
+        projectRef: scopeProjectRef(remoteId, remoteProject!.id),
+        environmentSelection: "manual",
+        loadBalancedEnvironmentId: null,
+      });
+      drafts.setPrompt(draftId, "keep this prompt");
+      await using screen = await mountPanel();
 
-    await userEvent.click(removeCheckout(screen, "/work/remote"));
-    await vi.waitFor(() => expect(state.releaseUploads).toHaveBeenCalledOnce());
+      await userEvent.click(removeCheckout(screen, "/work/remote"));
+      await vi.waitFor(() => expect(state.releaseUploads).toHaveBeenCalledOnce());
 
-    expect(useComposerDraftStore.getState().getDraftSession(draftId)).toMatchObject({
-      environmentId: primaryId,
-      projectId: primaryProject!.id,
-    });
-    expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.prompt).toBe(
-      "keep this prompt",
-    );
+      expect(useComposerDraftStore.getState().getDraftSession(draftId)).toMatchObject({
+        environmentId: primaryId,
+        projectId: primaryProject!.id,
+      });
+      expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.prompt).toBe(
+        "keep this prompt",
+      );
+    } finally {
+      // The draft is persisted; restore the store so it does not leak into later files.
+      useComposerDraftStore.setState(before, true);
+      flushComposerDraftPersistence();
+    }
   });
 
   it("rechecks every removal target after confirmation before deleting or clearing drafts", async () => {
@@ -661,6 +672,13 @@ describe("project settings scope", () => {
     await expect.element(remoteOption()).toBeVisible();
   });
 
+  it("shows the machine-wide Actions while no project is selected", async () => {
+    setup();
+    await using _screen = await mountSettings({});
+
+    await expect.element(page.getByTestId("project-actions")).toBeInTheDocument();
+  });
+
   it("lists only the selected environment's projects and keeps it when one is opened", async () => {
     setup();
     const [primaryProject, remoteProject] = state.projects;
@@ -830,4 +848,24 @@ describe("project name composition", () => {
       "日本語の名前",
     ]);
   });
+});
+
+it("shows the saved project name again after an empty name is rejected", async () => {
+  setup();
+  await using screen = await mountPanel();
+  const input = nameInput(screen);
+
+  await userEvent.fill(input, "   ");
+  await userEvent.keyboard("{Enter}");
+
+  await expect.element(input).toHaveValue("Shared repo");
+  expect(state.toast).toHaveBeenCalledWith({
+    type: "warning",
+    title: "Project title cannot be empty",
+  });
+
+  await userEvent.click(input);
+  await userEvent.keyboard("{Tab}");
+  expect(state.toast).toHaveBeenCalledOnce();
+  expect(state.update).not.toHaveBeenCalled();
 });

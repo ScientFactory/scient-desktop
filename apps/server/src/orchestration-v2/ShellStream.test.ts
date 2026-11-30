@@ -32,14 +32,17 @@ import {
 import {
   activeShellRowsForSubscriber,
   bufferShellLiveStream,
+  coalesceShellApplicationEvents,
   composeShellStreamWithEnrichment,
   dedupeShellEnrichment,
   omitIdleSubagentShells,
   omitOlderSettledShells,
   shellStreamItemFromEnrichmentRefresh,
+  shellStreamItemFromThreadShell,
   shellStreamItemsFromInitialSnapshot,
   shouldPublishShellApplicationEvent,
   skipUnchangedThreadShells,
+  toShellApplicationEvent,
 } from "./ShellStream.ts";
 
 const emptyShellSnapshot = {
@@ -342,6 +345,21 @@ describe("omitOlderSettledShells", () => {
       "side-chat",
     ]);
     expect(result.olderSettled.counts).toEqual([{ projectId: "project-a", count: 5 }]);
+  });
+
+  // Clients list a task delegated from a linked environment under its parent there, so an older
+  // one counted here and dropped from the shell is a Settled row "Show N more" never shows.
+  it("does not count an older task delegated from a linked environment as a Settled row", () => {
+    const delegated = row("delegated", 30, {
+      delegatedFrom: {
+        environmentId: "environment-a",
+        threadId: ThreadId.make("parent-elsewhere"),
+        title: "Parent",
+      },
+    } as Partial<OrchestrationV2ThreadShell>);
+    const result = omit([...newest, delegated]);
+    expect(result.olderSettled.counts).toEqual([]);
+    expect(result.threads.map((thread) => thread.id)).toContain("delegated");
   });
 });
 
@@ -736,5 +754,35 @@ describe("skipUnchangedThreadShells", () => {
       ]);
       expect(sent).toEqual([1, 2, 3]);
     }),
+  );
+
+  const projected = (events: ReadonlyArray<readonly [number, string]>) =>
+    coalesceShellApplicationEvents(
+      events.map(([sequence, type]) =>
+        toShellApplicationEvent({
+          sequence,
+          event: { threadId: ThreadId.make("a"), type },
+        } as ApplicationStoredEvent),
+      ),
+    ).map((stored) =>
+      "event" in stored
+        ? shellStreamItemFromThreadShell({ stored, shell: shell("a", { pinnedAt: null }) })
+        : updated(stored.sequence, shell("a")),
+    );
+
+  it.effect(
+    "sends a repeated no-op unpin acknowledgement coalesced with later transcript chatter",
+    () =>
+      Effect.gen(function* () {
+        const sent = yield* run([
+          ...projected([[1, "turn-item.updated"]]),
+          ...projected([
+            [2, "thread.unpinned"],
+            [3, "turn-item.updated"],
+          ]),
+          ...projected([[4, "turn-item.updated"]]),
+        ]);
+        expect(sent).toEqual([1, 3]);
+      }),
   );
 });

@@ -31,25 +31,43 @@ const selectedTurn = (nativeId = promptId): OrchestrationV2ProviderTurn => ({
   completedAt: null,
 });
 
-const acceptance = (turn: OrchestrationV2ProviderTurn, prompts: ReadonlyArray<string>) => {
-  const nativeClient = {
+interface NativeMessage {
+  readonly id: string;
+  readonly type: string;
+  readonly created: number;
+}
+
+/** Oldest first; a cursor is the position its page starts at, and pages hold two messages. */
+const nativeClient = (history: ReadonlyArray<NativeMessage>) =>
+  ({
     message: {
-      // Newest first; every prompt here is a user message.
-      list: (input: { readonly type?: string }) =>
-        Effect.succeed({
-          data:
-            input.type === "user"
-              ? prompts.map((id, index) => ({
-                  id,
-                  type: "user",
-                  time: { created: DateTime.makeUnsafe(prompts.length - index) },
-                }))
-              : [],
-          cursor: {},
-        }),
+      list: (input: {
+        readonly type?: string;
+        readonly cursor?: string;
+        readonly order?: string;
+        readonly limit: number;
+      }) => {
+        const listed = history.filter((message) => !input.type || message.type === input.type);
+        // A typed read has no order and starts with the newest message.
+        const ordered = input.type ? listed.toReversed() : listed;
+        const from = Number(input.cursor ?? 0);
+        const to = from + Math.min(input.limit, 2);
+        return Effect.succeed({
+          data: ordered.slice(from, to).map(({ created, ...message }) => ({
+            ...message,
+            time: { created: DateTime.makeUnsafe(created) },
+          })),
+          cursor: to < ordered.length ? { next: String(to) } : {},
+        });
+      },
     },
-  } as unknown as OpenCodeClient;
-  const turnState = { providerTurn: turn, unsent: false };
+  }) as unknown as OpenCodeClient;
+
+const acceptance = (
+  turn: OrchestrationV2ProviderTurn,
+  history: ReadonlyArray<NativeMessage>,
+  command?: { readonly cursor: string },
+) => {
   const state = {
     sessionId: "session:opencode-acceptance",
     providerThread: { id: providerThreadId },
@@ -64,35 +82,35 @@ const acceptance = (turn: OrchestrationV2ProviderTurn, prompts: ReadonlyArray<st
       emitProviderTurn: () => Effect.void,
       ref: (nativeId) => ({ driver, nativeId, strength: "strong" }),
       promptOf: () => promptId,
-      getClient: () => nativeClient,
+      getClient: () => nativeClient(history),
     });
-    return yield* helper.forkBoundaryAfter(
-      state.sessionId,
-      providerThreadId,
-      turnState.providerTurn,
-    );
+    return yield* helper.forkBoundaryAfter(state.sessionId, providerThreadId, turn, command);
   });
 };
+
+const message = (id: string, created: number, type = "user"): NativeMessage => ({
+  id,
+  type,
+  created,
+});
+const selected = message(promptId, 100);
+const reply = message("message:reply", 101, "assistant");
 
 it.effect("resolves the next prompt after a completed, strong native fork boundary", () =>
   Effect.gen(function* () {
     assert.strictEqual(
-      yield* acceptance(selectedTurn(), ["message:later", promptId]),
+      yield* acceptance(selectedTurn(), [selected, reply, message("message:later", 110)]),
       "message:later",
     );
   }),
 );
 
-it.effect("refuses a boundary missing from native history", () =>
+it.effect.each([
+  { label: "missing from", history: [message("message:later", 110)] },
+  { label: "duplicated in", history: [selected, selected] },
+])("refuses a boundary $label native history", ({ history }) =>
   Effect.gen(function* () {
-    const error = yield* acceptance(selectedTurn(), ["message:later"]).pipe(Effect.flip);
-    assert.instanceOf(error, ProviderAdapter.ProviderAdapterProtocolError);
-  }),
-);
-
-it.effect("refuses an ambiguous duplicate boundary in native history", () =>
-  Effect.gen(function* () {
-    const error = yield* acceptance(selectedTurn(), [promptId, promptId]).pipe(Effect.flip);
+    const error = yield* acceptance(selectedTurn(), history).pipe(Effect.flip);
     assert.instanceOf(error, ProviderAdapter.ProviderAdapterProtocolError);
   }),
 );
@@ -103,7 +121,49 @@ it.effect("refuses a weak native reference even if its id is in history", () =>
       ...selectedTurn(),
       nativeTurnRef: { driver, nativeId: promptId, strength: "weak" as const },
     };
-    const error = yield* acceptance(turn, [promptId]).pipe(Effect.flip);
+    const error = yield* acceptance(turn, [selected]).pipe(Effect.flip);
+    assert.instanceOf(error, ProviderAdapter.ProviderAdapterProtocolError);
+  }),
+);
+
+// The selected turn is always followed by its reply; the cursor is the command's first position.
+it.effect.each([
+  {
+    label: "the command's own prompt",
+    after: [message("message:command", 110)],
+    cursor: "2",
+    cut: "message:command",
+  },
+  {
+    label: "a command that starts with another message, even at the selected time",
+    after: [message("message:command", 100, "assistant")],
+    cursor: "2",
+    cut: "message:command",
+  },
+  {
+    label: "the first of two earlier prompts, whatever their clock says",
+    after: [
+      message("message:wake", 90, "synthetic"),
+      message("message:external", 80),
+      message("message:command", 110, "assistant"),
+    ],
+    cursor: "4",
+    cut: "message:wake",
+  },
+])("cuts before a slash command at $label", ({ after, cursor, cut }) =>
+  Effect.gen(function* () {
+    const history = [selected, reply, ...after];
+    assert.strictEqual(yield* acceptance(selectedTurn(), history, { cursor }), cut);
+  }),
+);
+
+it.effect.each([
+  { label: "the selected prompt is missing", history: [reply, reply], cursor: "1" },
+  { label: "nothing follows a stale cursor", history: [selected, reply], cursor: "9" },
+  { label: "its cursor is not after the selected prompt", history: [selected, reply], cursor: "" },
+])("refuses a slash-command cut when $label", ({ history, cursor }) =>
+  Effect.gen(function* () {
+    const error = yield* acceptance(selectedTurn(), history, { cursor }).pipe(Effect.flip);
     assert.instanceOf(error, ProviderAdapter.ProviderAdapterProtocolError);
   }),
 );

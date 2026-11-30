@@ -30,7 +30,10 @@ export function placeLinkedPrompt(
 ): void {
   warnAboutHiddenCharacters(prompt);
   const place = () => {
-    useComposerDraftStore.getState().setPrompt(target, prompt.text);
+    const drafts = useComposerDraftStore.getState();
+    drafts.setPrompt(target, prompt.text);
+    // A replaced draft is a new message: it goes where a new message goes, not to the old one's agent.
+    drafts.setAgentOnly(target, false);
     toastManager.add({
       type: "info",
       title: m(msg("Prompt added from a link")),

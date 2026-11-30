@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
 import { T3_HOME } from "../e2e.config.ts";
+import { SCENARIO_STATE_DIR } from "./start-app.ts";
 import { runPromise, test, WEB } from "./t3.ts";
 
 test(
@@ -11,7 +12,7 @@ test(
   async ({ t3, app, screen }) => {
     await t3.project("symlinked-theme-tree");
     const fixture = `${T3_HOME}/symlinked-theme-tree`;
-    const themes = `${T3_HOME}/userdata/themes`;
+    const themes = `${T3_HOME}/${SCENARIO_STATE_DIR}/themes`;
     const file = "restore-theme-tree.json";
     const active = `${fixture}/active`;
     const restored = `${fixture}/restored`;

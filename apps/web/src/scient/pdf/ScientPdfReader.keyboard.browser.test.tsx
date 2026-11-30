@@ -42,7 +42,7 @@ vi.mock("./useScientPdfReader", () => ({
     documentKey: string;
     revisionId: string | null;
     sourceUrl: string;
-    container: HTMLDivElement | null;
+    viewerElement: HTMLDivElement | null;
   }) => ({
     ...reader,
     presentationCurrent: true,
@@ -50,7 +50,7 @@ vi.mock("./useScientPdfReader", () => ({
       documentKey: input.documentKey,
       revisionId: input.revisionId,
       sourceUrl: input.sourceUrl,
-      container: input.container ?? document.createElement("div"),
+      container: input.viewerElement ?? document.createElement("div"),
     },
   }),
 }));
@@ -165,6 +165,38 @@ it("advertises ownership before capture and respects an already consumed event",
   consumed.preventDefault();
   await act(() => target.dispatchEvent(consumed));
   expect(reader.setZoom).not.toHaveBeenCalled();
+});
+
+it("selects PDF content without selecting the controls or surrounding app", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+  await _setupFixture0(_fixture);
+
+  const outside = document.createElement("p");
+  outside.textContent = "Outside the PDF";
+  _fixture.host.prepend(outside);
+  _fixture.host.style.cssText = "display: flex; width: 640px; height: 480px;";
+  const mount = _fixture.host.querySelector<HTMLElement>(".scient-pdf-presentation-mount")!;
+  const presented = mount.querySelector(".scient-pdf-presentation-layers")!;
+  const text = document.createElement("span");
+  text.textContent = "Text on the PDF page";
+  const formField = document.createElement("input");
+  presented.append(text, formField);
+  mount.focus();
+  const selectAll = key("a", { ctrlKey: true });
+  const selectField = key("a", { ctrlKey: true });
+  try {
+    await act(() => text.dispatchEvent(selectAll));
+    expect(selectAll.defaultPrevented).toBe(true);
+    expect(document.getSelection()?.toString().trim()).toBe("Text on the PDF page");
+    expect(document.getSelection()?.containsNode(outside, true)).toBe(false);
+    await act(() => formField.dispatchEvent(selectField));
+    expect(selectField.defaultPrevented).toBe(false);
+  } finally {
+    document.getSelection()?.removeAllRanges();
+    text.remove();
+    formField.remove();
+  }
 });
 
 function _createFixture() {
