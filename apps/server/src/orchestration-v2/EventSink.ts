@@ -1170,13 +1170,20 @@ const layerBase: Layer.Layer<
             error: null,
           };
           yield* commandReceipts.upsert(receipt);
-          const cancelledEffectIds =
-            input.cancelUnsettledEffects === undefined
-              ? []
-              : yield* effectOutbox.cancelUnsettled({
-                  threadId: input.threadId,
-                  ...input.cancelUnsettledEffects,
-                });
+          // SCIENT-FORK:START — cancel pending work for every thread deleted by this command.
+          let cancelledEffectIds: ReadonlyArray<string> = [];
+          const cancellation = input.cancelUnsettledEffects;
+          if (cancellation !== undefined) {
+            const affectedThreadIds = new Set([input.threadId]);
+            for (const { event } of storedEvents) {
+              if (event.type === "thread.deleted") affectedThreadIds.add(event.threadId);
+            }
+            const cancellations = yield* Effect.forEach(affectedThreadIds, (threadId) =>
+              effectOutbox.cancelUnsettled({ threadId, ...cancellation }),
+            );
+            cancelledEffectIds = cancellations.flat();
+          }
+          // SCIENT-FORK:END
           return { receipt, storedEvents, outcomes, committed: true as const, cancelledEffectIds };
         }),
         (committed) =>

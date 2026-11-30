@@ -3770,6 +3770,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
       const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+      // SCIENT-FORK: cancellation follows the same cascade as the deletion events.
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const recoveryCommandId = CommandId.make("runtime-delete-nested-continuations");
       const now = yield* DateTime.now;
       const parentId = ThreadId.make("runtime-delete-nested-parent");
       const childId = ThreadId.make("runtime-delete-nested-child");
@@ -3814,6 +3817,19 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           subagentOf(otherId, ThreadId.make("runtime-delete-nested-sibling"), false),
         ],
       });
+      // SCIENT-FORK:START — the child can have pending work even if its run was interrupted.
+      yield* outbox.enqueue(
+        [childId, otherId].map((threadId) => ({
+          id: `effect:${threadId}:continue`,
+          commandId: recoveryCommandId,
+          threadId,
+          request: {
+            type: "provider-runtime.continue",
+            sourceRunId: RunId.make(`run:${threadId}`),
+          },
+        })),
+      );
+      // SCIENT-FORK:END
 
       // SCIENT-FORK: let the child commit a new subagent after deletion finds the child.
       const deletionQueued = yield* Deferred.make<void>();
@@ -3850,6 +3866,20 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.isNotNull((yield* orchestrator.getThreadProjection(childId)).thread.deletedAt);
       assert.isNotNull((yield* orchestrator.getThreadProjection(grandchildId)).thread.deletedAt);
       assert.isNull((yield* orchestrator.getThreadProjection(otherId)).thread.deletedAt);
+      // SCIENT-FORK:START
+      assert.deepEqual(
+        new Map(
+          (yield* outbox.listByCommandId(recoveryCommandId)).map(({ threadId, status }) => [
+            threadId,
+            status,
+          ]),
+        ),
+        new Map([
+          [childId, "cancelled"],
+          [otherId, "pending"],
+        ]),
+      );
+      // SCIENT-FORK:END
     }),
   );
 

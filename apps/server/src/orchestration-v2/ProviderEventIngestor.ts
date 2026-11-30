@@ -826,6 +826,27 @@ export const layer: Layer.Layer<
         /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
         Effect.fnUntraced(
           function* (input) {
+            // SCIENT-FORK:START — validate the parent while holding its lock before writing.
+            if (
+              input.event.type === "app_thread.created" &&
+              input.event.appThread.lineage.relationshipToParent === "subagent"
+            ) {
+              const parentId = input.event.appThread.lineage.parentThreadId;
+              if (parentId === null || parentId === input.event.appThread.id) return [];
+              const parent = yield* projections.findThread(parentId).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderEventNormalizeError({
+                      providerSessionId: input.providerSessionId,
+                      threadId: input.threadId,
+                      eventType: "app_thread.created",
+                      cause,
+                    }),
+                ),
+              );
+              if (parent === null || parent.deletedAt !== null) return [];
+            }
+            // SCIENT-FORK:END
             const events = yield* normalize(input);
             if (events.length === 0) {
               return [];
@@ -987,12 +1008,25 @@ export const layer: Layer.Layer<
                   });
                 }),
               ),
-              (effect) =>
-                input.event.type === "app_thread.created"
-                  ? threadCommands.withLock(input.event.appThread.id, effect)
-                  : input.event.type === "thread_model_selection.updated"
-                    ? threadCommands.withLock(input.event.threadId, effect)
-                    : effect,
+              (effect) => {
+                if (input.event.type === "app_thread.created") {
+                  const { id, lineage } = input.event.appThread;
+                  const childLocked = threadCommands.withLock(id, effect);
+                  // SCIENT-FORK:START — deletion and native child creation lock parent first.
+                  if (
+                    lineage.relationshipToParent === "subagent" &&
+                    lineage.parentThreadId !== null &&
+                    lineage.parentThreadId !== id
+                  ) {
+                    return threadCommands.withLock(lineage.parentThreadId, childLocked);
+                  }
+                  // SCIENT-FORK:END
+                  return childLocked;
+                }
+                return input.event.type === "thread_model_selection.updated"
+                  ? threadCommands.withLock(input.event.threadId, effect)
+                  : effect;
+              },
             ),
         ),
     });
