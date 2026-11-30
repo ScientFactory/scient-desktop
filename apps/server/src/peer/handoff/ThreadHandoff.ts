@@ -434,7 +434,8 @@ const make = Effect.gen(function* () {
           Option.isSome(landing) &&
           landing.value.thread.threadId === expectedThreadId &&
           landing.value.thread.projectId === handoff.projectId &&
-          landing.value.thread.latestRunId !== null
+          landing.value.thread.createdBy === "agent" &&
+          landing.value.thread.creationSource === "mcp"
         ) {
           return { threadId: expectedThreadId };
         }

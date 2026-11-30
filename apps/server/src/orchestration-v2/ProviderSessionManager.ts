@@ -985,7 +985,10 @@ export const layerWithOptions = (
           threadId,
           Effect.gen(function* () {
             // SCIENT-FORK:START Scient Extensions connector delivery
-            const planConnectors = (mcpInjection: boolean) =>
+            const planConnectors = (
+              mcpInjection: boolean,
+              settingsTools?: McpProviderSessionTools,
+            ) =>
               connectorDelivery.plan({
                 driver: adapter.driver,
                 mcpInjection,
@@ -1006,6 +1009,7 @@ export const layerWithOptions = (
                   ),
                 ),
                 providerInstanceId,
+                settingsServers: settingsTools?.servers ?? [],
               });
             // SCIENT-FORK:END
             if (options.configureMcp === false || adapter.mcpSessionInjection !== true) {
@@ -1039,7 +1043,7 @@ export const layerWithOptions = (
             const {
               browser: browserToolsAvailable,
               device: deviceToolsAvailable,
-              tools: configuredTools,
+              tools,
             } = yield* agentAccessSettings(threadId);
             const capabilities = new Set<import("../mcp/McpInvocationContext.ts").McpCapability>([
               "orchestration",
@@ -1068,7 +1072,7 @@ export const layerWithOptions = (
             // SCIENT-FORK:END
             // SCIENT-FORK:START Scient Extensions connector delivery
             // Other Scient grants are appended above, before connector delivery is planned.
-            let connectorPlan = yield* planConnectors(true);
+            let connectorPlan = yield* planConnectors(true, tools);
             // Key-bearing native servers stay suppressed until Scient supplies them.
             const pluginKeyPolicies = Option.isSome(pluginKeyBindings)
               ? yield* preparePluginKeyStartup(
@@ -1117,14 +1121,6 @@ export const layerWithOptions = (
               ...connectorPlan,
               delivered: [...connectorPlan.delivered, ...pluginHttp.connectors],
             };
-            const availableServers = ConnectorSessionDelivery.settingsBesideConnectors(
-              configuredTools.servers,
-              connectorPlan.delivered,
-            );
-            const tools =
-              availableServers.length === configuredTools.servers.length
-                ? configuredTools
-                : agentTools(availableServers, configuredTools.disabledSkills);
             // SCIENT-FORK:END
             const subagent = yield* projectionStore.getThread(threadId).pipe(
               Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),

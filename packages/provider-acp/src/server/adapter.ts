@@ -1373,6 +1373,7 @@ interface AcpMcpContext {
   readonly authorization?: string;
   // SCIENT-FORK:START — Scient Extensions connectors (remote MCP servers proxied by Scient).
   readonly connectorsDelivered?: boolean;
+  readonly reportMcpNameCollisions?: (names: ReadonlyArray<string>) => Effect.Effect<void>;
   // SCIENT-FORK:END
   /** Only proxy mode reaches the stdio and MCP-over-ACP bridges; Copilot lists every tool there. */
   readonly bridgeToolExposure?: McpProviderSession.McpToolExposureMode;
@@ -1495,6 +1496,7 @@ function acpMcpContext(
   // codex-acp 1.2.0 and pi-acp drop injected HTTP servers, so HTTP is opt-in per flavor.
   // SCIENT-FORK:START — Scient Extensions connectors (remote MCP servers proxied by Scient).
   const connectorBridges = acpConnectorBridges(session, self);
+  const beginRegistration = session.beginConnectorRegistration;
   // SCIENT-FORK:END
   return {
     servers: [
@@ -1521,6 +1523,23 @@ function acpMcpContext(
       ...userServers,
     ],
     connectorsDelivered: connectorBridges.length > 0,
+    ...(connectorBridges.length === 0
+      ? {}
+      : {
+          reportMcpNameCollisions: (names: ReadonlyArray<string>) =>
+            beginRegistration === undefined
+              ? Effect.void
+              : beginRegistration.pipe(
+                  Effect.flatMap((report) =>
+                    report({
+                      withheld: names.map((serverName) => ({
+                        serverName,
+                        reason: "name-collision",
+                      })),
+                    }),
+                  ),
+                ),
+        }),
     // SCIENT-FORK:END
     capabilities: session.capabilities,
     httpServers:
@@ -1566,6 +1585,9 @@ function acpMcpActivation(context: AcpMcpContext) {
     mcpServers: context.servers,
     acpMcpServers: context.acpServers,
     httpMcpServers: context.httpServers,
+    ...(context.reportMcpNameCollisions === undefined
+      ? {}
+      : { reportMcpNameCollisions: context.reportMcpNameCollisions }),
   };
 }
 
@@ -3988,6 +4010,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 }),
             acpMcpServers: mcpContext.acpServers,
             httpMcpServers: mcpContext.httpServers,
+            ...(mcpContext.reportMcpNameCollisions === undefined
+              ? {}
+              : { reportMcpNameCollisions: mcpContext.reportMcpNameCollisions }),
             ...(mcpContext.processEnvironment === undefined
               ? {}
               : { processEnvironment: mcpContext.processEnvironment }),

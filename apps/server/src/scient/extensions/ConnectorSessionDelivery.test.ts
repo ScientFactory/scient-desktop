@@ -33,18 +33,6 @@ const notion = connector("notion");
 const github = connector("github");
 
 describe("planConnectorDelivery", () => {
-  it("reserves a connector's name only in sessions that receive it", () => {
-    const server = (name: string): ResolvedMcpServer => ({
-      name: McpServerName.make(name),
-      transport: { type: "stdio", command: "fixture", args: [], env: [] },
-    });
-    const settings = [server("github"), server("linear")] as const;
-    assert.deepEqual(ConnectorSessionDelivery.settingsBesideConnectors(settings, [github]), [
-      settings[1],
-    ]);
-    assert.deepEqual(ConnectorSessionDelivery.settingsBesideConnectors(settings, []), settings);
-  });
-
   it("delivers eligible connectors except native name collisions, keeping runtime skips", () => {
     const plan = ConnectorSessionDelivery.planConnectorDelivery({
       resolution: {
@@ -121,6 +109,40 @@ describe("sameDeliveredConnectors", () => {
 });
 
 describe("ConnectorSessionDelivery.make", () => {
+  it.effect("reserves configured names only on adapters that use them directly", () =>
+    Effect.gen(function* () {
+      const settingsServer: ResolvedMcpServer = {
+        name: McpServerName.make("github"),
+        transport: { type: "stdio", command: "fixture", args: [], env: [] },
+      };
+      const delivery = yield* ConnectorSessionDelivery.make;
+      for (const [driver, reserves] of [
+        ["codex", true],
+        ["scient", false],
+      ] as const) {
+        const result = yield* delivery.plan({
+          driver: ProviderDriverKind.make(driver),
+          mcpInjection: true,
+          projectId: Effect.undefined,
+          provider: Effect.undefined,
+          settingsServers: [settingsServer],
+        });
+        assert.deepEqual(
+          result,
+          reserves
+            ? { delivered: [], skipped: [{ ...github, reason: "name-collision" }] }
+            : { delivered: [github], skipped: [] },
+        );
+      }
+    }).pipe(
+      Effect.provide(
+        Layer.mock(ConnectorRuntime)({
+          resolveDelivery: () => Effect.succeed({ eligible: [github], skipped: [] }),
+        }),
+      ),
+    ),
+  );
+
   const plan = (driver: string, mcpInjection = true) =>
     Effect.gen(function* () {
       const delivery = yield* ConnectorSessionDelivery.make;

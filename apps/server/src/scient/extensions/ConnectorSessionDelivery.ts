@@ -44,16 +44,6 @@ export interface ConnectorDeliveryPlan {
 
 const NO_CONNECTORS: ConnectorDeliveryPlan = { delivered: [], skipped: [] };
 
-/** A connector selected for delivery keeps its existing name across provider transports. */
-export const settingsBesideConnectors = (
-  servers: ReadonlyArray<ResolvedMcpServer>,
-  delivered: ReadonlyArray<EligibleConnector>,
-): ReadonlyArray<ResolvedMcpServer> => {
-  if (servers.length === 0 || delivered.length === 0) return servers;
-  const names = new Set(delivered.map((connector) => connector.serverName));
-  return servers.filter((server) => !names.has(server.name));
-};
-
 /**
  * Applies the session-specific filters to the runtime's eligibility answer.
  * `nativeServerNames` is undefined when the provider has not reported its
@@ -145,6 +135,7 @@ export const make = Effect.gen(function* () {
     readonly mcpInjection: boolean;
     readonly projectId: Effect.Effect<ProjectId | undefined>;
     readonly provider: Effect.Effect<ServerProvider | undefined>;
+    readonly settingsServers?: ReadonlyArray<ResolvedMcpServer>;
     /** The session's agent: connectors given to other agents only are skipped. */
     readonly providerInstanceId?: ProviderInstanceId | undefined;
   }) {
@@ -160,17 +151,20 @@ export const make = Effect.gen(function* () {
       support.status === "unsupported" || resolution.eligible.length === 0
         ? undefined
         : (yield* input.provider)?.mcpServers;
+    // These adapters always consume settings MCP under its literal name.
+    // ACP and OpenCode settle overlaps after selecting their runtime transport.
+    const directSettingsServers = ["claudeAgent", "codex", "cursor"].includes(input.driver)
+      ? input.settingsServers
+      : undefined;
     return planConnectorDelivery({
       resolution,
       support,
-      nativeServerNames:
-        nativeServers === undefined
-          ? undefined
-          : new Set(
-              nativeServers
-                .filter((server) => input.driver !== "scient" || server.status === "connected")
-                .map(({ name }) => name),
-            ),
+      nativeServerNames: new Set([
+        ...(nativeServers ?? [])
+          .filter((server) => input.driver !== "scient" || server.status === "connected")
+          .map(({ name }) => name),
+        ...(directSettingsServers ?? []).map(({ name }) => name),
+      ]),
     });
   });
 

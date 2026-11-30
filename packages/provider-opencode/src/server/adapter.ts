@@ -1192,6 +1192,9 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               ? undefined
               : yield* mcpSession.beginConnectorRegistration ?? Effect.undefined;
           const registered = new Set<string>();
+          const configuredNames = new Set<string>(
+            mcpSession.tools?.servers.map(({ name }) => name),
+          );
           const settle = Effect.suspend(() =>
             report === undefined
               ? Effect.void
@@ -1199,12 +1202,19 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   withheld: mcpSession.connectors.flatMap(({ serverName }) =>
                     registered.has(serverName)
                       ? []
-                      : [{ serverName, reason: "registration-failed" as const }],
+                      : [
+                          {
+                            serverName,
+                            reason: configuredNames.has(serverName)
+                              ? ("name-collision" as const)
+                              : ("registration-failed" as const),
+                          },
+                        ],
                   ),
                 }),
           );
           yield* Effect.forEach(
-            mcpSession.connectors,
+            mcpSession.connectors.filter(({ serverName }) => !configuredNames.has(serverName)),
             (connector) =>
               OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
                 client.mcp.add({

@@ -171,6 +171,8 @@ export interface AcpSessionRuntimeOptions {
   readonly configOptionSettleTimeout?: Duration.Input;
   // SCIENT-FORK:END
   readonly mcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
+  // SCIENT-FORK: report only overlaps that survive the negotiated transport filter.
+  readonly reportMcpNameCollisions?: (names: ReadonlyArray<string>) => Effect.Effect<void>;
   /** Sent on every session/new, load, resume and fork; omitting them clears an agent's stored roots. */
   readonly additionalDirectories?: ReadonlyArray<string>;
   /** The thread's other folders, sent the same way when the agent advertises the capability. */
@@ -1148,6 +1150,8 @@ export interface AcpSessionActivationOptions {
   readonly mcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly acpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly httpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
+  // SCIENT-FORK: resumed sessions can have a different MCP credential.
+  readonly reportMcpNameCollisions?: (names: ReadonlyArray<string>) => Effect.Effect<void>;
   // SCIENT-FORK:START — Trusted fork-only identity fence.
   /** Trusted same-instance fork fence; never transmitted to the agent. */
   readonly rejectSourceSessionId?: boolean;
@@ -2516,10 +2520,10 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     return yield* effect;
   });
 
-  const sessionMcpServers = (
+  const sessionMcpServers = Effect.fnUntraced(function* (
     initializeResult: EffectAcpSchema.InitializeResponse,
     activationOptions?: AcpSessionActivationOptions,
-  ): ReadonlyArray<EffectAcpSchema.McpServer> => {
+  ) {
     const mcpCapabilities = initializeResult.agentCapabilities?.mcpCapabilities;
     const acpServers = activationOptions?.acpMcpServers ?? options.acpMcpServers ?? [];
     const httpServers = activationOptions?.httpMcpServers ?? options.httpMcpServers ?? [];
@@ -2531,10 +2535,27 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           : (activationOptions?.mcpServers ?? options.mcpServers ?? []);
     // Stdio is the only transport every agent must accept; an agent that
     // does not advertise http rejects the whole session over one entry.
-    return mcpCapabilities?.http === true
-      ? selected
-      : selected.filter((server) => !("type" in server) || server.type !== "http");
-  };
+    const supported =
+      mcpCapabilities?.http === true
+        ? selected
+        : selected.filter((server) => !("type" in server) || server.type !== "http");
+    // SCIENT-FORK:START — settings entries follow connector bridges in the adapter's lists.
+    const report =
+      activationOptions === undefined
+        ? options.reportMcpNameCollisions
+        : activationOptions.reportMcpNameCollisions;
+    if (report === undefined) return supported;
+    const byName = new Map<string | symbol, EffectAcpSchema.McpServer>();
+    const collisions = new Set<string>();
+    for (const server of supported) {
+      const name = typeof server.name === "string" ? server.name : Symbol();
+      if (typeof name === "string" && byName.has(name)) collisions.add(name);
+      byName.set(name, server);
+    }
+    yield* report([...collisions]);
+    return [...byName.values()];
+    // SCIENT-FORK:END
+  });
 
   const sessionSetupFields = (initializeResult: EffectAcpSchema.InitializeResponse) => {
     const meta = options.sessionMeta?.(initializeResult);
@@ -2620,7 +2641,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             sessionId,
             cwd: options.cwd,
             ...additionalDirectories,
-            mcpServers: sessionMcpServers(initializeResult),
+            mcpServers: yield* sessionMcpServers(initializeResult),
           } satisfies EffectAcpSchema.LoadSessionRequest;
           sessionSetupResult = yield* runLoadSessionWithReplayIdle(loadPayload, initializeResult);
         } else if (initializeResult.agentCapabilities?.sessionCapabilities?.resume != null) {
@@ -2628,7 +2649,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             sessionId,
             cwd: options.cwd,
             ...additionalDirectories,
-            mcpServers: sessionMcpServers(initializeResult),
+            mcpServers: yield* sessionMcpServers(initializeResult),
           } satisfies EffectAcpSchema.ResumeSessionRequest;
           sessionSetupResult = yield* runLoggedRequest(
             "session/resume",
@@ -2644,7 +2665,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       } else {
         const createPayload = {
           cwd: options.cwd,
-          mcpServers: sessionMcpServers(initializeResult),
+          mcpServers: yield* sessionMcpServers(initializeResult),
           ...additionalDirectories,
         } satisfies EffectAcpSchema.NewSessionRequest;
         const created = yield* runLoggedRequest(
@@ -2911,53 +2932,59 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     // SCIENT-FORK:END
     loadSession: (sessionId, activationOptions) =>
       start.pipe(
-        Effect.flatMap((started) => {
-          const requestPayload = {
-            sessionId,
-            cwd: options.cwd,
-            ...sessionSetupFields(started.initializeResult),
-            mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
-          } satisfies EffectAcpSchema.LoadSessionRequest;
-          return runLoadSessionWithReplayIdle(requestPayload, started.initializeResult);
-        }),
+        Effect.flatMap(
+          Effect.fnUntraced(function* (started) {
+            const requestPayload = {
+              sessionId,
+              cwd: options.cwd,
+              ...sessionSetupFields(started.initializeResult),
+              mcpServers: yield* sessionMcpServers(started.initializeResult, activationOptions),
+            } satisfies EffectAcpSchema.LoadSessionRequest;
+            return yield* runLoadSessionWithReplayIdle(requestPayload, started.initializeResult);
+          }),
+        ),
         Effect.flatMap((response) => adoptSession(sessionId, response)),
         Effect.tap((started) => followLateSessionLoad(started)),
       ),
     resumeSession: (sessionId, activationOptions) =>
       start.pipe(
         Effect.tap(() => cancelLateSessionLoad),
-        Effect.flatMap((started) => {
-          const requestPayload = {
-            sessionId,
-            cwd: options.cwd,
-            ...sessionSetupFields(started.initializeResult),
-            mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
-          } satisfies EffectAcpSchema.ResumeSessionRequest;
-          return runLoggedRequest(
-            "session/resume",
-            requestPayload,
-            acp.agent.resumeSession(requestPayload),
-          );
-        }),
+        Effect.flatMap(
+          Effect.fnUntraced(function* (started) {
+            const requestPayload = {
+              sessionId,
+              cwd: options.cwd,
+              ...sessionSetupFields(started.initializeResult),
+              mcpServers: yield* sessionMcpServers(started.initializeResult, activationOptions),
+            } satisfies EffectAcpSchema.ResumeSessionRequest;
+            return yield* runLoggedRequest(
+              "session/resume",
+              requestPayload,
+              acp.agent.resumeSession(requestPayload),
+            );
+          }),
+        ),
         Effect.flatMap((response) => adoptSession(sessionId, response)),
       ),
     forkSession: (sessionId, activationOptions, meta) =>
       start.pipe(
         Effect.tap(() => cancelLateSessionLoad),
-        Effect.flatMap((started) => {
-          const requestPayload = {
-            sessionId,
-            cwd: options.cwd,
-            ...sessionSetupFields(started.initializeResult),
-            mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
-            ...(meta === undefined ? {} : { _meta: meta }),
-          } satisfies EffectAcpSchema.ForkSessionRequest;
-          return runLoggedRequest(
-            "session/fork",
-            requestPayload,
-            acp.agent.forkSession(requestPayload),
-          );
-        }),
+        Effect.flatMap(
+          Effect.fnUntraced(function* (started) {
+            const requestPayload = {
+              sessionId,
+              cwd: options.cwd,
+              ...sessionSetupFields(started.initializeResult),
+              mcpServers: yield* sessionMcpServers(started.initializeResult, activationOptions),
+              ...(meta === undefined ? {} : { _meta: meta }),
+            } satisfies EffectAcpSchema.ForkSessionRequest;
+            return yield* runLoggedRequest(
+              "session/fork",
+              requestPayload,
+              acp.agent.forkSession(requestPayload),
+            );
+          }),
+        ),
         // SCIENT-FORK:START — Refuse source reuse before adopting response settings.
         Effect.flatMap((response) =>
           activationOptions?.rejectSourceSessionId === true && response.sessionId === sessionId
