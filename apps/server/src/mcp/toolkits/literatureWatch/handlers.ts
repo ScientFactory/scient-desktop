@@ -1,4 +1,5 @@
 import {
+  LITERATURE_WATCH_SERVICES,
   LiteratureWatchPublishError,
   literatureWatchRecentTriage,
   retuneLiteratureWatch,
@@ -115,6 +116,10 @@ const saveWatch = Effect.fn("LiteratureWatchToolkit.save")(function* (
   const { library } = yield* resolveWholeLibrary("write");
   const { watchId, paused, ...definition } = input;
   const now = DateTime.toDateUtc(yield* DateTime.now);
+  // A watch with no query would publish empty briefings that read as "nothing new".
+  if (!LITERATURE_WATCH_SERVICES.some((service) => definition.queries[service])) {
+    return yield* fail("operation-failed", "Write a query for at least one service.");
+  }
   if (watchId) {
     const watch = yield* attempt(() =>
       changeLiteratureWatch(library, watchId, (current) => {

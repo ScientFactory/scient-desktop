@@ -6,10 +6,10 @@ import { create } from "zustand";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { scientSourcesSurface } from "~/scient/rightPanel/surfaces";
 
-/** What the Library should show next: one source, or the whole personal library. */
+/** What the Library should show next: one source, or the whole personal library or one of its watches. */
 type LibraryRequestTarget =
   | { readonly kind: "source"; readonly sourceId: string }
-  | { readonly kind: "library" };
+  | { readonly kind: "library"; readonly watchId?: string };
 
 interface LibrarySourceRequestState {
   /**
@@ -50,13 +50,17 @@ export function openLibrarySource(input: {
 
 /**
  * Opens the Library over the whole window, listing the whole personal library rather than its
- * project. **Restore panel size** brings the thread back beside it.
+ * project, or showing one of its watches. **Restore panel size** brings the thread back beside it.
  */
 export function openWholeLibrary(input: {
   readonly threadRef: ScopedThreadRef;
   readonly root: string;
+  readonly watchId?: string;
 }): void {
-  openLibrary(input.threadRef, input.root, { kind: "library" });
+  openLibrary(input.threadRef, input.root, {
+    kind: "library",
+    ...(input.watchId ? { watchId: input.watchId } : {}),
+  });
   useRightPanelStore.getState().setMaximized(input.threadRef, true);
 }
 
@@ -74,7 +78,7 @@ export function useLibrarySourceRequest(
   root: string,
   ready: boolean,
   show: (sourceId: string) => void,
-  showWholeLibrary: () => void,
+  showWholeLibrary: (watchId: string | undefined) => void,
 ): void {
   const key = requestKey(threadRef, root);
   const request = useLibrarySourceRequestStore((state) => state.byKey[key] ?? null);
@@ -82,7 +86,7 @@ export function useLibrarySourceRequest(
   useEffect(() => {
     if (!request || !ready) return;
     if (request.target.kind === "source") show(request.target.sourceId);
-    else showWholeLibrary();
+    else showWholeLibrary(request.target.watchId);
     acknowledgeLibrarySourceRequest(key, request.id);
   }, [key, ready, request, show, showWholeLibrary]);
 }

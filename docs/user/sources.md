@@ -1512,15 +1512,21 @@ Library. A briefing lists up to eight papers, then any further matches, each
 with why it is there, the details you asked for and what they rest on (the
 abstract, or only the title). **Keep** adds the paper to your Library and
 **Dismiss** sets it aside; the next run learns from both. The line under a
-briefing names the services searched, the days and how many papers were read;
-a service that did not answer is searched again next time.
+briefing names the services searched, the days and how many papers were read.
+"Nothing new this time" means every service answered and every title was read.
+When a service did not answer, or a run could not read every title, the
+briefing says so at the top and the next run searches those days again; for a
+service that did not answer, **Run now** tries at once.
 
 If a run ends without a briefing, the watch says so and offers **Run now**. To
 change what a watch follows or what it tells you about each paper, ask in a
 chat. **Run now**, **Pause** and **Delete watch** are in the watch's **⋯** menu.
-Deleting a watch keeps the papers you kept. Each run works in the watch's own thread; **Open run thread** in the same menu
-shows how it decided. Google Scholar cannot be
-searched automatically, so it is not one of the services.
+Deleting a watch removes its schedule and briefings and keeps the papers you
+kept. Its schedule also shows in Scheduled tasks, where you can switch it off or
+run it now; **Open watch** there opens it in the Library. Each run works in the
+watch's own thread; **Open run thread** in the same menu shows how it decided.
+Google Scholar cannot be searched automatically, so it is not one of the
+services.
 
 ## Choose a citation style
 

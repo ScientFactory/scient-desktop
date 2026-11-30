@@ -1,4 +1,8 @@
-import type { LiteratureWatch } from "@scientfactory/scient-sources";
+import {
+  type LiteratureWatch,
+  literatureWatchOfScheduledTask,
+  literatureWatchScheduledTaskId,
+} from "@scientfactory/scient-sources";
 import {
   ModelSelection,
   ProjectId,
@@ -41,11 +45,8 @@ const decodeRunner = Schema.decodeUnknownOption(LiteratureWatchRunner);
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** One task per watch, named after it, so a lost task is rebuilt rather than duplicated. */
-const TASK_ID_PREFIX = "scheduled-task:";
-const WATCH_TASK_PREFIX = `${TASK_ID_PREFIX}watch-`;
 export const literatureWatchTaskId = (watchId: string) =>
-  ScheduledTaskId.make(`${TASK_ID_PREFIX}${watchId}`);
+  ScheduledTaskId.make(literatureWatchScheduledTaskId(watchId));
 
 function literatureWatchPrompt(watch: Pick<LiteratureWatch, "watchId" | "title">): string {
   return `Run the literature watch "${watch.title}" (${watch.watchId}) with the literature-watch skill: scient_watch_run, screen, then scient_watch_publish.`;
@@ -136,9 +137,10 @@ const restoreLiteratureWatchSchedules = Effect.fn("LiteratureWatch.restoreSchedu
   // A watch file that could not be read still owns its task.
   if (listed.issues.length === 0) {
     for (const task of tasks) {
-      if (!task.id.startsWith(WATCH_TASK_PREFIX) || owned.has(task.id)) continue;
+      const watchId = literatureWatchOfScheduledTask(task.id);
+      if (watchId === null || owned.has(task.id)) continue;
       // A watch created since the listing owns its task too.
-      if (yield* watchExists(library, task.id.slice(TASK_ID_PREFIX.length))) continue;
+      if (yield* watchExists(library, watchId)) continue;
       yield* scheduler.delete({ id: task.id }).pipe(Effect.ignore);
     }
   }

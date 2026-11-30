@@ -25,8 +25,6 @@ import { searchWatchService, type WatchSearchOptions } from "./watchSearch.ts";
 
 const WATCH_TITLES_PAGE = 500;
 const isCandidate = Schema.is(LiteratureWatchCandidate);
-/** Long enough for any structured abstract, short enough that 30 fit one answer. */
-const ABSTRACT_SHOWN = 3_000;
 
 // @effect-diagnostics-next-line extendsNativeError:off - The watch store is Promise-based; handlers catch native errors.
 export class LiteratureWatchRunError extends Error {}
@@ -120,12 +118,7 @@ export function literatureWatchAbstracts(
   const wanted = new Set(candidateIds);
   return run.candidates
     .slice(0, run.delivered)
-    .filter((candidate) => wanted.has(candidate.candidateId))
-    .map((candidate) =>
-      candidate.abstract && candidate.abstract.length > ABSTRACT_SHOWN
-        ? { ...candidate, abstract: `${candidate.abstract.slice(0, ABSTRACT_SHOWN)}…` }
-        : candidate,
-    );
+    .filter((candidate) => wanted.has(candidate.candidateId));
 }
 
 export function publishLiteratureWatch(

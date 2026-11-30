@@ -1,5 +1,4 @@
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
+import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import {
   AudioLinesIcon,
@@ -16,16 +15,8 @@ import { isElectron } from "../../env";
 import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 
-import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
-import {
-  initializeScientProjectForOpening,
-  inspectScientProjectForOpening,
-} from "../../lib/scientProjectInitialization";
-import { useScratchProject } from "../../hooks/useScratchProject";
-import { openWholeLibrary } from "../sources/librarySourceRequest";
-import { readPreparedConnection } from "../../state/session";
+import { useOpenWholeLibrary } from "../sources/useOpenWholeLibrary";
 import { FeedbackIcon } from "../feedback/FeedbackCoordinator";
-import { usePrimaryEnvironmentId } from "../../state/environments";
 import { PullRequestGlyph } from "../../components/pullRequest/pullRequestIcons";
 import {
   SidebarMenu,
@@ -33,8 +24,6 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "../../components/ui/sidebar";
-import { toastManager } from "../../components/ui/toast";
-import { stackedThreadToast } from "../../components/ui/toastHelpers";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
 import { useSidebarUtilityActions } from "./useSidebarUtilityActions";
 import "./sidebarNavRail.css";
@@ -87,68 +76,6 @@ function railPageFor(pathname: string): RailPage | null {
   if (pathname === "/usage") return "usage";
   if (pathname === "/cloud" || pathname.startsWith("/cloud/")) return "cloud";
   return null;
-}
-
-/**
- * Opens the whole personal Library beside a thread without a project. The Library lists through a
- * Scient project folder and opens PDFs beside a thread; the scratch project gives it both without
- * borrowing one of the person's projects, so its folder is set up as a Scient project first.
- */
-function useOpenWholeLibrary() {
-  const gt = useGT();
-  const router = useRouter();
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const { scratchEnvironmentId, openScratchProject } = useScratchProject();
-  const handleNewThread = useNewThreadHandler();
-  const locationKey = () =>
-    router.state.location.state.__TSR_key ??
-    router.state.location.state.key ??
-    router.state.location.href;
-  return async () => {
-    // A navigation while the scratch folder is set up cancels the Library. Claiming the new-thread
-    // navigation only once setup is done leaves the page's own navigation alone if setup fails.
-    const clickedAt = locationKey();
-    const environmentId = scratchEnvironmentId(primaryEnvironmentId);
-    const prepared = environmentId === null ? null : readPreparedConnection(environmentId);
-    if (environmentId === null || prepared === null) {
-      toastManager.add(
-        stackedThreadToast({
-          type: "info",
-          title: gt("The Library is not available yet"),
-          description: gt("It opens once this computer's server is connected."),
-        }),
-      );
-      return;
-    }
-    const project = await openScratchProject(environmentId, gt("Could not open the Library"));
-    if (!project) return;
-    try {
-      const inspection = await inspectScientProjectForOpening(prepared, project.workspaceRoot);
-      if (inspection.state !== "initialized" && inspection.canInitialize) {
-        await initializeScientProjectForOpening({
-          prepared,
-          root: project.workspaceRoot,
-          title: project.title,
-        });
-      }
-    } catch (cause) {
-      // The Library still opens and offers its own setup.
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt("Could not set up the Library"),
-          description: cause instanceof Error ? cause.message : gt("Scient project setup failed."),
-        }),
-      );
-    }
-    if (locationKey() !== clickedAt) return;
-    const started = await handleNewThread(scopeProjectRef(project.environmentId, project.id));
-    if (!started) return;
-    openWholeLibrary({
-      threadRef: scopeThreadRef(project.environmentId, started.threadId),
-      root: project.workspaceRoot,
-    });
-  };
 }
 
 function RailItem({

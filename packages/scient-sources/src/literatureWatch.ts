@@ -42,6 +42,10 @@ export const LiteratureWatchCandidate = Schema.Struct({
   candidateId: NonEmptyString,
   title: NonEmptyString.check(Schema.isMaxLength(2_000)),
   abstract: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(20_000))),
+  /** The abstract was cut short; a detail missing from it may be in the part left out. */
+  abstractCut: Schema.optionalKey(Schema.Literal(true)),
+  /** The authors' comment on an arXiv record, which often links code or names the venue. */
+  comment: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(1_000))),
   authors: Schema.Array(NonEmptyString).check(Schema.isMaxLength(12)),
   authorCount: Count,
   venue: Schema.optionalKey(NonEmptyString),
@@ -55,7 +59,8 @@ export type LiteratureWatchFound = Omit<LiteratureWatchCandidate, "candidateId">
 
 /**
  * `partial`: the service held more than one run reads. `coveredTo` is then the last day read in
- * full, which the watch moves to, so the next run goes on from there.
+ * full, which the watch moves to, so the next run goes on from there. OpenAlex reads its newest
+ * days first and rescans its last month every run, so for it `coveredTo` is the window's end.
  */
 export const LiteratureWatchServiceRun = Schema.Struct({
   service: LiteratureWatchService,
@@ -175,6 +180,19 @@ export const LiteratureWatch = Schema.Struct({
 });
 export type LiteratureWatch = typeof LiteratureWatch.Type;
 
+const SCHEDULED_TASK_PREFIX = "scheduled-task:";
+
+/** One scheduled task per watch, named after it, so a lost task is rebuilt rather than duplicated. */
+export const literatureWatchScheduledTaskId = (watchId: string) =>
+  `${SCHEDULED_TASK_PREFIX}${watchId}`;
+
+/** The watch a scheduled task runs, or null for any other task. */
+export function literatureWatchOfScheduledTask(taskId: string): string | null {
+  return taskId.startsWith(`${SCHEDULED_TASK_PREFIX}watch-`)
+    ? taskId.slice(SCHEDULED_TASK_PREFIX.length)
+    : null;
+}
+
 /** A first run looks back this far, so the first briefing doubles as a preview. */
 const LITERATURE_WATCH_FIRST_DAYS = 30;
 /**
@@ -250,13 +268,14 @@ function sameDoi(left: string, right: string) {
 }
 
 function mergeFound(into: LiteratureWatchFound, other: LiteratureWatchFound): LiteratureWatchFound {
-  const longer = (other.abstract?.length ?? 0) > (into.abstract?.length ?? 0);
+  const { abstract: _abstract, abstractCut: _abstractCut, ...base } = { ...other, ...into };
+  const text = (other.abstract?.length ?? 0) > (into.abstract?.length ?? 0) ? other : into;
   return {
-    ...other,
-    ...into,
+    ...base,
     ids: { ...other.ids, ...into.ids },
     services: [...new Set([...into.services, ...other.services])],
-    ...(longer && other.abstract ? { abstract: other.abstract } : {}),
+    ...(text.abstract ? { abstract: text.abstract } : {}),
+    ...(text.abstractCut ? { abstractCut: true as const } : {}),
   };
 }
 
@@ -357,7 +376,12 @@ export function publishLiteratureWatchRun(
     }
     picked.add(pick.candidateId);
     // Briefings never show abstracts; keeping them would outgrow the watch file within a year.
-    const { abstract: _abstract, ...shown } = candidate;
+    const {
+      abstract: _abstract,
+      abstractCut: _abstractCut,
+      comment: _comment,
+      ...shown
+    } = candidate;
     return { candidate: shown, why: pick.why, details: pick.details, evidence: pick.evidence };
   });
   const screened = run.candidates.slice(0, run.delivered);

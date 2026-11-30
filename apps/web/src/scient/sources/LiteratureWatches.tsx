@@ -187,14 +187,23 @@ function Briefing(props: {
   readonly pending: string | null;
   readonly canChange: boolean;
   readonly onOpenSource: (sourceId: string) => void;
+  /** Present on the newest briefing when a new run can start. */
+  readonly onRunNow?: () => void;
 }) {
   const gt = useGT();
   const [showMore, setShowMore] = useState(false);
   const { briefing } = props;
   const featured = briefing.items.slice(0, FEATURED);
   const more = briefing.items.slice(FEATURED);
-  const failed = briefing.services.filter((service) => service.status !== "complete");
+  const incomplete = briefing.services.filter((service) => service.status !== "complete");
+  const unscreened = briefing.unscreened ?? 0;
+  // "Nothing new" only after every service answered in full and every title was read.
+  const complete = incomplete.length === 0 && unscreened === 0;
   const from = briefing.services.map((service) => service.from).toSorted()[0];
+  const to = briefing.services
+    .map((service) => service.to)
+    .toSorted()
+    .at(-1);
   const item = (entry: LiteratureWatchItem) => (
     <BriefingItem
       key={entry.candidate.candidateId}
@@ -208,9 +217,37 @@ function Briefing(props: {
   );
   return (
     <section className="space-y-2">
+      {complete ? null : (
+        <div className="space-y-1 text-sm text-warning-foreground">
+          {incomplete.map((service) => (
+            <p key={service.service}>
+              {service.status === "failed"
+                ? gt("Couldn't check {service}. The next run searches these days again.", {
+                    service: SERVICE_NAMES[service.service],
+                  })
+                : gt("{service} had more than one run reads; narrow the watch.", {
+                    service: SERVICE_NAMES[service.service],
+                  })}
+            </p>
+          ))}
+          {unscreened > 0 ? (
+            <p>
+              {gt(
+                "{count, plural, =1 {Search incomplete: 1 title was not read. The next run reads it again.} other {Search incomplete: {count} titles were not read. The next run reads them again.}}",
+                { count: unscreened },
+              )}
+            </p>
+          ) : null}
+          {props.onRunNow && incomplete.some((service) => service.status === "failed") ? (
+            <Button size="xs" variant="outline" onClick={props.onRunNow}>
+              <T>Run now</T>
+            </Button>
+          ) : null}
+        </div>
+      )}
       {featured.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          <T>Nothing new this time.</T>
+          {complete ? <T>Nothing new this time.</T> : <T>No matches in what was searched.</T>}
         </p>
       ) : (
         <ul className="divide-y divide-border">{featured.map(item)}</ul>
@@ -229,21 +266,10 @@ function Briefing(props: {
         {gt("{services} · {from}–{to} · {count} screened", {
           services: briefing.services.map((service) => SERVICE_NAMES[service.service]).join(", "),
           from: from ? day(from) : "",
-          to: day(briefing.publishedAt),
+          to: day(to ?? briefing.publishedAt),
           count: briefing.screened,
         })}
       </p>
-      {failed.map((service) => (
-        <p key={service.service} className="text-xs text-warning-foreground">
-          {service.status === "failed"
-            ? gt("{service} did not answer; the next run searches these days again.", {
-                service: SERVICE_NAMES[service.service],
-              })
-            : gt("{service} had more than one run reads; narrow the watch.", {
-                service: SERVICE_NAMES[service.service],
-              })}
-        </p>
-      ))}
     </section>
   );
 }
@@ -252,12 +278,14 @@ export function LiteratureWatchesView(props: {
   readonly environmentId: EnvironmentId;
   readonly root: string;
   readonly list: LiteratureWatchList;
+  /** The watch to show first, such as one opened from Scheduled tasks. */
+  readonly initialWatchId?: string | null;
   readonly onOpenSource: (sourceId: string) => void;
   readonly onBack: () => void;
 }) {
   const gt = useGT();
   const navigate = useNavigate();
-  const [watchId, setWatchId] = useState<string | null>(null);
+  const [watchId, setWatchId] = useState<string | null>(props.initialWatchId ?? null);
   const [briefingId, setBriefingId] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const menuTrigger = useRef<HTMLButtonElement>(null);
@@ -268,6 +296,7 @@ export function LiteratureWatchesView(props: {
     onListChanged: () => void props.list.reload(),
   });
   const watch = opened.watch;
+  const runNow = () => void opened.change("run-now", { action: "run-now" }, gt("Did not start"));
   const briefing =
     watch?.briefings.find((entry) => entry.briefingId === briefingId) ??
     watch?.briefings[0] ??
@@ -326,12 +355,7 @@ export function LiteratureWatchesView(props: {
                 <MoreHorizontal />
               </MenuTrigger>
               <MenuPopup align="end">
-                <MenuItem
-                  disabled={opened.pending !== null || watch.running}
-                  onClick={() =>
-                    void opened.change("run-now", { action: "run-now" }, gt("Did not start"))
-                  }
-                >
+                <MenuItem disabled={opened.pending !== null || watch.running} onClick={runNow}>
                   <T>Run now</T>
                 </MenuItem>
                 <MenuItem
@@ -373,7 +397,9 @@ export function LiteratureWatchesView(props: {
               onOpenChange={setConfirmingDelete}
               anchor={menuTrigger}
               title={gt("Delete “{title}”?", { title: watch.title })}
-              description={gt("Kept papers stay in the Library.")}
+              description={gt(
+                "Its schedule and briefings are deleted with it. Kept papers stay in the Library.",
+              )}
               confirmLabel={gt("Delete")}
               destructive
               onConfirm={() =>
@@ -393,47 +419,79 @@ export function LiteratureWatchesView(props: {
             <p className="text-sm text-destructive-foreground">{opened.error}</p>
           ) : null}
           {!watchId ? (
-            props.list.list === null ? null : summaries.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
-                <T>No watches yet. Ask in a chat to watch a topic.</T>
-              </p>
+            props.list.list === null ? (
+              props.list.error ? (
+                <div className="flex items-center gap-2 text-sm text-destructive-foreground">
+                  <span className="min-w-0 flex-1">
+                    <T>Watches could not be read.</T> {props.list.error}
+                  </span>
+                  <Button size="xs" variant="outline" onClick={() => void props.list.reload()}>
+                    <T>Retry</T>
+                  </Button>
+                </div>
+              ) : (
+                <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <LoaderCircle className="size-3.5 animate-spin" />
+                  <T>Loading watches…</T>
+                </p>
+              )
             ) : (
-              <ul className="divide-y divide-border">
-                {summaries.map((entry) => (
-                  <li key={entry.watchId}>
-                    <button
-                      type="button"
-                      className="flex w-full cursor-pointer items-center gap-2 rounded-md px-1 py-2 text-left outline-none hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                      onClick={() => {
-                        setBriefingId(null);
-                        setWatchId(entry.watchId);
-                      }}
-                    >
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-medium">{entry.title}</span>
-                        <span className="mt-0.5 block text-xs text-muted-foreground tabular-nums">
-                          {entry.paused
-                            ? gt("Paused")
-                            : entry.everyDays === 7
-                              ? gt("Weekly")
-                              : entry.everyDays === 1
-                                ? gt("Daily")
-                                : gt("Every {count} days", { count: entry.everyDays })}
-                          {entry.lastBriefingAt
-                            ? gt(" · {date}", { date: day(entry.lastBriefingAt) })
-                            : null}
-                          {entry.unfinished ? gt(" · Last run did not finish") : null}
-                        </span>
-                      </span>
-                      {entry.unread > 0 ? (
-                        <span className="rounded-full bg-primary px-1.5 text-xs font-medium text-primary-foreground tabular-nums">
-                          {entry.unread}
-                        </span>
-                      ) : null}
-                    </button>
-                  </li>
-                ))}
-              </ul>
+              <>
+                {props.list.list.unreadable ? (
+                  <p className="text-sm text-warning-foreground">
+                    {gt(
+                      "{count, plural, =1 {One watch couldn't be read.} other {{count} watches couldn't be read.}}",
+                      { count: props.list.list.unreadable },
+                    )}
+                  </p>
+                ) : null}
+                {summaries.length === 0 ? (
+                  props.list.list.unreadable ? null : (
+                    <p className="text-sm text-muted-foreground">
+                      <T>No watches yet. Ask in a chat to watch a topic.</T>
+                    </p>
+                  )
+                ) : (
+                  <ul className="divide-y divide-border">
+                    {summaries.map((entry) => (
+                      <li key={entry.watchId}>
+                        <button
+                          type="button"
+                          className="flex w-full cursor-pointer items-center gap-2 rounded-md px-1 py-2 text-left outline-none hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                          onClick={() => {
+                            setBriefingId(null);
+                            setWatchId(entry.watchId);
+                          }}
+                        >
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-medium">
+                              {entry.title}
+                            </span>
+                            <span className="mt-0.5 block text-xs text-muted-foreground tabular-nums">
+                              {entry.paused
+                                ? gt("Paused")
+                                : entry.everyDays === 7
+                                  ? gt("Weekly")
+                                  : entry.everyDays === 1
+                                    ? gt("Daily")
+                                    : gt("Every {count} days", { count: entry.everyDays })}
+                              {entry.lastBriefingAt
+                                ? gt(" · {date}", { date: day(entry.lastBriefingAt) })
+                                : null}
+                              {entry.unfinished ? gt(" · Last run did not finish") : null}
+                            </span>
+                          </span>
+                          {entry.unread > 0 ? (
+                            <span className="rounded-full bg-primary px-1.5 text-xs font-medium text-primary-foreground tabular-nums">
+                              {entry.unread}
+                            </span>
+                          ) : null}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
             )
           ) : watch ? (
             <>
@@ -447,9 +505,7 @@ export function LiteratureWatchesView(props: {
                       size="xs"
                       variant="outline"
                       disabled={opened.pending !== null}
-                      onClick={() =>
-                        void opened.change("run-now", { action: "run-now" }, gt("Did not start"))
-                      }
+                      onClick={runNow}
                     >
                       <T>Run now</T>
                     </Button>
@@ -464,6 +520,13 @@ export function LiteratureWatchesView(props: {
                   pending={opened.pending}
                   canChange={opened.canChange}
                   onOpenSource={props.onOpenSource}
+                  {...(briefing === watch.briefings[0] &&
+                  opened.canChange &&
+                  opened.pending === null &&
+                  !watch.running &&
+                  !watch.unfinished
+                    ? { onRunNow: runNow }
+                    : {})}
                 />
               ) : (
                 <p className="text-sm text-muted-foreground">

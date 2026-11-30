@@ -80,6 +80,21 @@ describe("searchWatchService", () => {
     );
   });
 
+  it("marks an abstract cut short, so a detail past the cut is not reported as missing", async () => {
+    const long = "Sentence about replay. ".repeat(200).trim();
+    const { request } = serve({
+      "esearch.fcgi": JSON.stringify({ esearchresult: { count: "1", idlist: ["1"] } }),
+      "efetch.fcgi": `<PubmedArticleSet><PubmedArticle><MedlineCitation><PMID>1</PMID><Article><ArticleTitle>Replay in rats</ArticleTitle><Abstract><AbstractText>${long}</AbstractText></Abstract></Article></MedlineCitation></PubmedArticle></PubmedArticleSet>`,
+    });
+    const result = await searchWatchService("pubmed", "replay[tiab]", window, {
+      request,
+      keys: {},
+      pace,
+    });
+    expect(result.found[0]!.abstract).toHaveLength(3_000);
+    expect(result.found[0]!.abstractCut).toBe(true);
+  });
+
   it("cleans the spaces OpenAlex leaves around names, which the stored run would refuse", async () => {
     const { request } = serve({
       "/works": JSON.stringify({
@@ -108,7 +123,7 @@ describe("searchWatchService", () => {
     });
   });
 
-  it("splits a window holding more than one search returns, so no day is skipped", async () => {
+  it("splits a window holding more than one search returns, newest days first on OpenAlex", async () => {
     const asked: string[] = [];
     const request: MetadataRequest = async (url) => {
       const filter = url.searchParams.get("filter") ?? "";
@@ -135,8 +150,8 @@ describe("searchWatchService", () => {
     });
     expect(asked).toEqual([
       "2026-11-19..2026-11-26",
-      "2026-11-19..2026-11-22",
       "2026-11-23..2026-11-26",
+      "2026-11-19..2026-11-22",
     ]);
     expect(result.run).toMatchObject({ status: "complete", found: 2 });
   });

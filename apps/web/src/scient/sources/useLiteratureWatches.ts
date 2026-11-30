@@ -24,25 +24,34 @@ export function useLiteratureWatchList(input: {
   readonly root: string;
 }) {
   const [list, setList] = useState<ScientLiteratureWatchesResult | null>(null);
+  // Why the last read failed; the view shows it only while there is no list to show.
+  const [error, setError] = useState<string | null>(null);
   const reload = () =>
     readLiteratureWatches(input.environmentId, { root: input.root }).then(
-      (next) => setList(next),
-      () => undefined,
+      (next) => {
+        setList(next);
+        setError(null);
+      },
+      (cause: unknown) => setError(message(cause)),
     );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the Library's watches from the environment server when the panel opens
   useEffect(() => {
     let current = true;
     void readLiteratureWatches(input.environmentId, { root: input.root }).then(
       (next) => {
-        if (current) setList(next);
+        if (!current) return;
+        setList(next);
+        setError(null);
       },
-      () => undefined,
+      (cause: unknown) => {
+        if (current) setError(message(cause));
+      },
     );
     return () => {
       current = false;
     };
   }, [input.environmentId, input.root]);
-  return { list, reload };
+  return { list, error, reload };
 }
 
 export type LiteratureWatchList = ReturnType<typeof useLiteratureWatchList>;

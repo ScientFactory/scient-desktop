@@ -3799,6 +3799,12 @@ how to set one up and run it. The Library reads and changes watches over the
   failed service keeps its day. A window holding more than one search returns
   (2,000) is split by days, earliest first; past 4,000 records a service is
   `partial` and moves only to `coveredTo`, the last day it read in full.
+  OpenAlex, which rescans its last 30 days every run, splits newest first and
+  moves to the window's end, so a full month leaves out its oldest days.
+- Abstracts reach the agent cut to 3,000 characters, marked `abstractCut`, so a
+  detail missing from a cut abstract is "not in the excerpt", not "not stated";
+  arXiv comments come separately as `comment`. A watch needs a query for at
+  least one service.
 - A run is claimed under the lock (a second start resumes it) and resumed for
   24 hours; a run file that cannot be read counts as none. Changing what a
   watch searches for raises its `revision` and removes the open run under the
@@ -3811,12 +3817,17 @@ how to set one up and run it. The Library reads and changes watches over the
   after start and every six hours rebuilds a lost task, unbinds one whose run
   thread is archived or deleted, adopts a pause made in Scheduled tasks and
   removes tasks whose watch is gone, reading each watch again before writing.
+  Scheduled tasks shows the task's switch and **Run now**; **Open watch**
+  replaces Edit and Delete, which the watch owns and the pass would undo.
   A run counts as going while its thread works, and as unfinished when it
   stopped after the last briefing without publishing.
 - Briefings never change after publishing except for each item's triage and
   note and the briefing's `openedAt`; they keep no abstracts, and `seen` keeps
   the last 60,000 works. Keep adds the paper through the identifier
   intake (DOI, then PMID, arXiv, OpenAlex) without pinning it to a project.
+- The Library's list reports watch files it could not read (`unreadable`), and
+  a briefing says "nothing new" only when every service answered in full and
+  every title was handed out.
 - OpenAlex without a key refuses cursor paging (pages by number instead) and
   allows one search a second when it has more than five boolean operators; its
   plain `search` also matches full text, so watches use

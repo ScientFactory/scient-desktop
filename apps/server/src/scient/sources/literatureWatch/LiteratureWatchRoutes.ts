@@ -70,12 +70,13 @@ function summary(watch: LiteratureWatch): ScientLiteratureWatchSummary {
 }
 
 async function literatureWatchList(library: ScientLibraryLocation) {
-  const { watches } = await listLiteratureWatches(library);
+  const { watches, issues } = await listLiteratureWatches(library);
   const summaries = watches.map(summary);
   return {
     watches: summaries,
     unread: summaries.reduce((count, entry) => count + entry.unread, 0),
     all: watches,
+    unreadable: issues.length,
   };
 }
 
@@ -197,7 +198,11 @@ export const listLibraryLiteratureWatches = Effect.fn("LiteratureWatch.listForLi
       })),
     ),
   );
-  return { unread: listed.unread, watches };
+  return {
+    unread: listed.unread,
+    watches,
+    ...(listed.unreadable > 0 ? { unreadable: listed.unreadable } : {}),
+  };
 });
 
 /** One watch with its briefings and run status. Reads change nothing. */

@@ -823,6 +823,8 @@ export type ScientLiteratureWatchSummary = typeof ScientLiteratureWatchSummary.T
 export const ScientLiteratureWatchesResult = Schema.Struct({
   watches: Schema.Array(ScientLiteratureWatchSummary),
   unread: Schema.Int,
+  /** Watch files that could not be read; their watches are missing from the list. */
+  unreadable: Schema.optionalKey(Schema.Int),
 });
 export type ScientLiteratureWatchesResult = typeof ScientLiteratureWatchesResult.Type;
 

@@ -18,8 +18,10 @@ const WATCH_SERVICE_CAP = 2_000;
 const PUBMED_FETCH_CHUNK = 200;
 const OPENALEX_PAGE = 100;
 const ARXIV_PAGE = 500;
-// What the agent is shown of an abstract; storing more would only grow the run file.
+// What the agent is shown of an abstract: long enough for most structured abstracts, short enough
+// that 30 fit one answer. A longer one is cut and marked, so a detail it lacks is not "not stated".
 const MAX_ABSTRACT = 3_000;
+const MAX_COMMENT = 1_000;
 const MAX_AUTHORS = 12;
 // A page of 200 PubMed records with abstracts runs to several megabytes.
 const MAX_RESPONSE_BYTES = 32 * 1024 * 1024;
@@ -72,15 +74,21 @@ const texts = (values: ReadonlyArray<string> | undefined) =>
  */
 function record(
   title: string | undefined,
-  rest: Omit<LiteratureWatchFound, "title" | "authors" | "authorCount" | "abstract"> & {
+  rest: Omit<
+    LiteratureWatchFound,
+    "title" | "authors" | "authorCount" | "abstract" | "abstractCut" | "comment"
+  > & {
     readonly authors: ReadonlyArray<string>;
     readonly abstract?: string | undefined;
+    readonly comment?: string | null | undefined;
   },
 ): ReadonlyArray<LiteratureWatchFound> {
   const heading = clean(title)?.slice(0, 2_000).trim();
   if (!heading) return [];
   const authors = texts(rest.authors);
-  const abstract = clean(rest.abstract)?.slice(0, MAX_ABSTRACT).trim();
+  const fullAbstract = clean(rest.abstract);
+  const abstract = fullAbstract?.slice(0, MAX_ABSTRACT).trim();
+  const comment = clean(rest.comment)?.slice(0, MAX_COMMENT).trim();
   const venue = clean(rest.venue);
   const kinds = texts(rest.kinds).slice(0, 12);
   const ids = Object.fromEntries(
@@ -97,6 +105,8 @@ function record(
       ids,
       services: rest.services,
       ...(abstract ? { abstract } : {}),
+      ...(abstract && fullAbstract!.length > MAX_ABSTRACT ? { abstractCut: true as const } : {}),
+      ...(comment ? { comment } : {}),
       ...(venue ? { venue } : {}),
       ...(rest.published && /^\d{4}-\d{2}-\d{2}$/u.test(rest.published)
         ? { published: rest.published }
@@ -351,10 +361,8 @@ async function searchArxiv(query: string, window: Window, options: WatchSearchOp
     found.push(
       ...entries.flatMap((entry) =>
         record(entry.title ?? undefined, {
-          abstract:
-            [entry.summary, entry.comment ? `Comments: ${entry.comment}` : null]
-              .filter(Boolean)
-              .join(" ") || undefined,
+          abstract: entry.summary ?? undefined,
+          comment: entry.comment,
           authors: entry.authors,
           venue: "arXiv",
           ...(entry.published ? { published: entry.published.slice(0, 10) } : {}),
@@ -378,9 +386,9 @@ const dayOffset = (day: string, days: number) =>
   new Date(Date.parse(`${day}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
 
 /**
- * One service's window, never thrown: a failure is the run's to report. A window holding more
- * than one search returns is split by days, earliest first, so nothing past the cap is skipped;
- * when even that is too much, `coveredTo` names the last day read in full.
+ * One service's window, never thrown. A window holding more than one search returns is split by
+ * days, earliest first; past the run's cap, `coveredTo` names the last day read in full. OpenAlex,
+ * which rescans its last month every run, goes newest first so the days left out are the oldest.
  */
 export async function searchWatchService(
   service: LiteratureWatchService,
@@ -391,6 +399,7 @@ export async function searchWatchService(
   const found: LiteratureWatchFound[] = [];
   let total = 0;
   const pending: Window[] = [window];
+  const newestFirst = service === "openalex";
   let skipped = false;
   try {
     while (pending.length > 0) {
@@ -400,10 +409,9 @@ export async function searchWatchService(
       if (capped && span.from < span.to) {
         const days = (Date.parse(span.to) - Date.parse(span.from)) / DAY_MS;
         const middle = dayOffset(span.from, Math.floor(days / 2));
-        pending.unshift(
-          { from: span.from, to: middle },
-          { from: dayOffset(middle, 1), to: span.to },
-        );
+        const earlier = { from: span.from, to: middle };
+        const later = { from: dayOffset(middle, 1), to: span.to };
+        pending.unshift(...(newestFirst ? [later, earlier] : [earlier, later]));
         continue;
       }
       if (capped) {
@@ -414,7 +422,7 @@ export async function searchWatchService(
         continue;
       }
       if (found.length + result.found.length > RUN_SERVICE_CAP) {
-        const coveredTo = dayOffset(span.from, -1);
+        const coveredTo = newestFirst ? window.to : dayOffset(span.from, -1);
         return {
           run: {
             service,
