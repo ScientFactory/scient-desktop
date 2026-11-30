@@ -166,7 +166,7 @@ it.live(
         );
       expect(size(500)).toBeGreaterThan(size(100) * 4);
       expect(size(100)).toBeGreaterThan(size(31) * 2);
-      expect(scientTools).toHaveLength(104);
+      expect(scientTools).toHaveLength(108);
       expect(schemas.map((tool) => tool.name).sort()).toEqual([
         "preview_network",
         "scient_account_add",
@@ -272,6 +272,10 @@ it.live(
         "scient_transcription_list",
         "scient_transcription_start",
         "scient_transcription_status",
+        "scient_watch_publish",
+        "scient_watch_run",
+        "scient_watch_save",
+        "scient_watches",
       ]);
       yield* Effect.logInfo({
         fixture: "eager-input-schemas",

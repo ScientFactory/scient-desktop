@@ -138,6 +138,10 @@ export const SCIENT_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     "scient-sources",
   ),
   t3_sources_export: tool(["Export", "Exporting", "Exported", "sources"], "scient-sources"),
+  t3_watches: tool(["Read", "Reading", "Read", "literature watches"], "scient-sources"),
+  t3_watch_save: tool(["Save", "Saving", "Saved", "a literature watch"], "scient-sources"),
+  t3_watch_run: tool(["Run", "Running", "Ran", "a literature watch"], "scient-sources"),
+  t3_watch_publish: tool(["Publish", "Publishing", "Published", "a briefing"], "scient-sources"),
   t3_sources_zotero_browse: tool(["Browse", "Browsing", "Browsed", "Zotero"], "scient-sources"),
   t3_sources_zotero_import: tool(
     ["Import", "Importing", "Imported", "from Zotero"],
