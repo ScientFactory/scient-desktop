@@ -145,6 +145,12 @@ function ServerDialog({
     }
     const target = String(data.get("target") ?? "").trim();
     const enabled = data.has("enabled");
+    // Existing servers can use environment expansion in their URL. Carry their transport
+    // unchanged for an enable switch, including every redacted variable.
+    if (transport && (hasVariables || (transport.type === "http" && transport.url === target))) {
+      void write(key, { enabled, transport });
+      return;
+    }
     if (!target) {
       setError(gt("Enter a URL or command."));
       return;

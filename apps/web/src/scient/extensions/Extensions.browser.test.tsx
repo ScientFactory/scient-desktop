@@ -1,3 +1,4 @@
+import appCss from "../../index.css?inline";
 import {
   ConnectorId,
   type ConnectorSummary,
@@ -1519,7 +1520,12 @@ describe("Installed", () => {
       },
     };
     state.commands.settingsUpdate.mockResolvedValue({ _tag: "Success" });
-    await fixture.render(<InstalledPage />);
+    await fixture.render(
+      <>
+        <style>{appCss}</style>
+        <InstalledPage />
+      </>,
+    );
     await userEvent.click(page.getByRole("button", { name: "Add MCP server" }));
     await userEvent.fill(page.getByLabelText("Server name"), "papers");
     await userEvent.selectOptions(page.getByLabelText("Connection", { exact: true }), "stdio");
@@ -1557,7 +1563,12 @@ describe("Installed", () => {
       input: { patch: { mcpServers: { docs: { ...state.sharedServers.docs, enabled: false } } } },
     });
     state.canManageProviders = false;
-    await fixture.render(<InstalledPage />);
+    await fixture.render(
+      <>
+        <style>{appCss}</style>
+        <InstalledPage />
+      </>,
+    );
     await expect
       .element(page.getByRole("button", { name: "Add MCP server" }))
       .not.toBeInTheDocument();
