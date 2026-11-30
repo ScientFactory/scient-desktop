@@ -1406,8 +1406,9 @@ it.effect.skipIf(windowsHost)("opens the Linux and Windows Kiro IDE launchers wi
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-editor-kiro-" });
-    const [linux, link, win32] = ["opt/kiro/bin/kiro", "usr/bin/kiro", "Kiro/bin/kiro.cmd"];
-    const [router, routerCmd] = [`${home}/r/kiro`, `${home}/r/kiro.cmd`];
+    // SCIENT-FORK: match the mocked PATHEXT spelling on case-sensitive and case-insensitive hosts.
+    const [linux, link, win32] = ["opt/kiro/bin/kiro", "usr/bin/kiro", "Kiro/bin/kiro.CMD"];
+    const [router, routerCmd] = [`${home}/r/kiro`, `${home}/r/kiro.CMD`];
     yield* writeKiroScripts([linux, win32].map((file) => path.join(home, file)));
     yield* writeKiroScripts([router, routerCmd]);
     for (const app of ["opt/kiro/resources/app", "Kiro/resources/app", "usr/bin"]) {
