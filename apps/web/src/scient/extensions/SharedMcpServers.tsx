@@ -213,6 +213,7 @@ function ServerDialog({
             <label className="grid gap-1">
               <T>Connection</T>
               <NativeSelect
+                aria-label={gt("Connection")}
                 value={kind}
                 disabled={!!existing}
                 onChange={(event) => setKind(event.target.value === "http" ? "http" : "stdio")}
