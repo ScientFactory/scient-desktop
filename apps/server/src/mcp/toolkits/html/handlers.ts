@@ -60,11 +60,17 @@ const handlers = {
   // Local-file access limits this host browser to T3-launched agents.
   html_preview: McpToolAccess.readsAsCaller((input) =>
     Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
       const htmlRender = yield* HtmlRender.HtmlRender;
       const source = yield* pageSource(input);
       const { png, ...preview } = yield* (
         htmlRender
-          .preview({ ...source, width: input.width, appearance: input.appearance })
+          .preview({
+            ...source,
+            threadId: scope.thread?.threadId,
+            width: input.width,
+            appearance: input.appearance,
+          })
           // SCIENT-FORK:START — analytics keeps each refusal's own reason; a browser still unpacking
           // after the wait is told apart from one still downloading.
           .pipe(

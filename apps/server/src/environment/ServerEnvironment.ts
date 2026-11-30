@@ -325,6 +325,7 @@ export const make = Effect.gen(function* () {
       mcpHostedApproval: true,
       shellThreadFamilies: true,
       shellOlderSettled: true,
+      htmlPreviewTheme: true,
       // SCIENT-FORK: agent feedback stays off in Scient; see ScientAgentFeedbackGate.
       agentFeedback: false,
     },

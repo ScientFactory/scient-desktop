@@ -174,7 +174,7 @@ export function WorkLogDetails({
 }: {
   children: ReactNode;
   // SCIENT-FORK:START — reasoning details get Scient's reasoning trace styling (scient-reasoning-trace.css).
-  kind?: "text" | "reasoning" | "panel" | "media";
+  kind?: "text" | "reasoning" | "panel" | "compact-panel" | "media";
   // SCIENT-FORK:END
   /** Keep streamed text in view. Scrolling up pauses this until the reader returns to the end. */
   followLive?: boolean;
@@ -202,8 +202,10 @@ export function WorkLogDetails({
         kind === "text" || kind === "reasoning"
           ? "ms-7 flex max-h-96 flex-col gap-3 overflow-auto px-0.5 py-1 select-text"
           : kind === "panel"
-            ? "mt-0.5 mb-1.5 pb-2"
-            : "mt-1",
+            ? "ms-1 mt-0.5 mb-1.5 pb-2"
+            : kind === "compact-panel"
+              ? "ms-1 my-0.5"
+              : "ms-1 mt-1",
       )}
       // SCIENT-FORK:END
       onClick={(event) => event.stopPropagation()}

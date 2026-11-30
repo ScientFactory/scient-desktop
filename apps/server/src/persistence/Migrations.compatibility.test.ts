@@ -101,6 +101,7 @@ for (const previousId of [49, 50, 52, 71] as const) {
               [123, "WorkflowRunSubject"],
               [124, "GuardMessageSearchTriggers"],
               [125, "PeerLinkReachabilityErrors"],
+              [126, "AgentFeedbackErrorCode"],
             ]);
             assert.deepStrictEqual(
               yield* sql`SELECT * FROM scient_schema_migrations ORDER BY migration_id`,

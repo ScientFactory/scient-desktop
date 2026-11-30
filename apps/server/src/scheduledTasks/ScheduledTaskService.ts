@@ -513,14 +513,17 @@ export const layer = Layer.effect(
     // SCIENT-FORK:START — Scient Accounts: present when Accounts runs beside the scheduler.
     const runGate = yield* Effect.serviceOption(ScheduledRunGate);
     // SCIENT-FORK:END
+
     // A folder that is not a Git repository, Scratch included, cannot hold a worktree.
     // Checked at fire time too: rows saved before this fallback, or whose folder has
-    // since stopped being a repository, still carry a worktree strategy.
+    // since stopped being a repository, still carry a worktree strategy. Selected tracked
+    // repositories get worktrees whether or not the project folder is a repository.
     const resolveWorkspaceStrategy = Effect.fn("ScheduledTaskService.resolveWorkspaceStrategy")(
       function* (projectId: ProjectId, strategy: ScheduledTask["workspaceStrategy"]) {
         return strategy.type === "worktree" &&
           ((yield* managedFolders.isScratchProject(projectId)) ||
-            (yield* threadLaunch.isNonGitProject(projectId)))
+            ((strategy.repositories ?? []).length === 0 &&
+              (yield* threadLaunch.isNonGitProject(projectId))))
           ? ({ type: "root" } as const)
           : strategy;
       },

@@ -444,6 +444,8 @@ interface LiveSessionEntry {
   >;
   readonly requestEventPermit: Semaphore.Semaphore;
   readonly scope: Scope.Closeable;
+  /** Increases with every open, so a late release can tell a replacement took its session id. */
+  readonly openGeneration: number;
   readonly eventPump: {
     fiber: Fiber.Fiber<void, never> | undefined;
     ended: boolean;
@@ -914,6 +916,9 @@ export const layerWithOptions = (
       // SCIENT-FORK:END
       const nextSubscriberId = yield* Ref.make(0);
       const sessionOpen = yield* KeyedLock.make<ProviderSessionId>();
+      const openGenerations = yield* Ref.make(0);
+      /** Kept until the latest open records its release, so an older release still sees it was replaced. */
+      const latestOpenGeneration = new Map<string, number>();
       const threadAttachment = yield* KeyedLock.make<string>();
       const threadAttachmentKey = (input: {
         readonly providerSessionId: ProviderSessionId;
@@ -1447,6 +1452,7 @@ export const layerWithOptions = (
         readonly threadIds: Iterable<ThreadId>;
         readonly type: "provider-session.attached" | "provider-session.updated";
         readonly payload: OrchestrationV2ProviderSession;
+        readonly onlyIf?: Effect.Effect<boolean>;
       }) {
         const now = yield* DateTime.now;
         const events = yield* Effect.forEach(input.threadIds, (threadId) =>
@@ -1466,7 +1472,10 @@ export const layerWithOptions = (
           }),
         );
         if (events.length > 0) {
-          yield* eventSink.write({ events });
+          yield* eventSink.write({
+            events,
+            ...(input.onlyIf === undefined ? {} : { onlyIf: input.onlyIf }),
+          });
         }
       });
 
@@ -1520,11 +1529,25 @@ export const layerWithOptions = (
           lastError:
             input.reason === "runtime_error" ? (input.detail ?? "Provider runtime failed.") : null,
         };
+        // The scope close runs outside the open lock, so the id may have reopened meanwhile. The
+        // projection keeps one status per session id: only the latest open records its release,
+        // checked in the write transaction so a replacement's status cannot commit in between.
+        const key = sessionKey(input.entry.runtime.providerSessionId);
+        const isLatestOpen = Effect.sync(
+          () => latestOpenGeneration.get(key) === input.entry.openGeneration,
+        );
         yield* writeProviderSessionEvents({
           runtime: input.entry.runtime,
           threadIds: input.entry.attachedThreadIds,
           type: "provider-session.updated",
           payload,
+          onlyIf: isLatestOpen,
+        });
+        // Compare and clear in one step: a replacement may publish its generation if this fiber yields.
+        yield* Effect.sync(() => {
+          if (latestOpenGeneration.get(key) === input.entry.openGeneration) {
+            latestOpenGeneration.delete(key);
+          }
         });
       });
 
@@ -4604,6 +4627,10 @@ export const layerWithOptions = (
                             eventSubscribers,
                             requestEventPermit: yield* Semaphore.make(1),
                             scope: sessionScope,
+                            openGeneration: yield* Ref.updateAndGet(
+                              openGenerations,
+                              (last) => last + 1,
+                            ),
                             eventPump: { fiber: undefined, ended: false },
                             ...(consumer
                               ? {
@@ -4620,6 +4647,8 @@ export const layerWithOptions = (
                             // SCIENT-FORK: idle releases a handoff may need to wait for.
                             idleUnloadedProviderThreads: new Map(),
                           };
+                          // Publish the entry and its generation in one step, so an interruption cannot leave a
+                          // live replacement whose release still looks stale.
                           // SCIENT-FORK:START — publication cannot resurrect a closing layer owner.
                           yield* Effect.suspend(() =>
                             openingOwner.retiring || openingOwner.closed
@@ -4627,6 +4656,7 @@ export const layerWithOptions = (
                               : Ref.update(sessions, (current) => {
                                   const updated = new Map(current);
                                   updated.set(key, entry);
+                                  latestOpenGeneration.set(key, entry.openGeneration);
                                   published = true;
                                   return updated;
                                 }),

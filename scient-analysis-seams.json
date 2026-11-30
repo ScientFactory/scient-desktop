@@ -268,11 +268,6 @@
       "purpose": "Carry authoritative file revisions through the shared file-query projection."
     },
     {
-      "path": "apps/web/src/components/preview/PreviewView.tsx",
-      "anchor": "selectThreadPreviewMiniPlayerTabId",
-      "purpose": "Keep inherited preview visibility in sync with the shared tagged mini-player selector."
-    },
-    {
       "path": "apps/web/src/components/preview/ThreadPreviewMiniPlayer.tsx",
       "anchor": "content.kind === \"static-artifact\"",
       "purpose": "Reuse the inherited mini-player chrome for tagged browser and static-image content."
