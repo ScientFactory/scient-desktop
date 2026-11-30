@@ -11,6 +11,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
 import { makeThreadFixture } from "../../test-fixtures";
 import { SidebarThreadRow } from "./SidebarThreadRow";
+import { DEFAULT_SIDEBAR_ROW_LAYOUT } from "./sidebarRowLayout";
 
 const state = vi.hoisted(() => ({ computers: 1 }));
 
@@ -57,6 +58,7 @@ function Card({
         <SidebarThreadRow
           thread={{ ...makeThreadFixture({ title: "Spectra fit" }), issues: [...issues] }}
           variant={variant}
+          layout={DEFAULT_SIDEBAR_ROW_LAYOUT}
           variantAction="settle"
           settlementSupported
           snoozeSupported

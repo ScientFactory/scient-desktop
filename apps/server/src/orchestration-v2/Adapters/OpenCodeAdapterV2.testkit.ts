@@ -200,7 +200,7 @@ export function materializeOpenCodeReplayPermissions(
     ) {
       const recorded = sessions.get(data.id);
       const childPermission = openCodeChildPermissionRules(
-        runtimePolicy,
+        permission,
         Array.isArray(recorded?.permission) ? (recorded.permission as PermissionRuleset) : [],
       );
       const label = `${entry.label ?? "session.update"}.synthetic-readback`;

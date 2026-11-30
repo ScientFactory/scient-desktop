@@ -386,6 +386,7 @@ const makeTerminalManagerLayer = (overrides: TerminalOverrides) =>
     closeIdle: () => Effect.void,
     subscribe: () => Effect.succeed(() => undefined),
     subscribeMetadata: () => Effect.succeed(() => undefined),
+    listMetadata: Effect.succeed([]),
     ...overrides,
   });
 

@@ -130,6 +130,7 @@ import {
 } from "../../lib/composerContextRecords";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { threadEnvironment } from "../../state/threads";
+import { vcsEnvironment } from "../../state/vcs";
 import { runMobileComposerTransition } from "./draftHeroTransition";
 import { useClientSettingsHydrated } from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -254,6 +255,8 @@ export interface ComposerSendInput {
   readonly isServerThread: boolean;
   readonly isLocalDraftThread: boolean;
   readonly isGitRepo: boolean;
+  /** Undefined until the project folder's Git status has loaded. */
+  readonly knownIsGitRepo: boolean | undefined;
   readonly phase: SessionPhase;
   readonly sendEnvMode: DraftThreadEnvMode;
   /** Tracked repositories a new worktree takes; undefined leaves the choice to the server. */
@@ -355,6 +358,7 @@ export function useComposerSend(input: ComposerSendInput) {
     isServerThread,
     isLocalDraftThread,
     isGitRepo,
+    knownIsGitRepo,
     phase,
     sendEnvMode,
     worktreeRepositories,
@@ -424,6 +428,9 @@ export function useComposerSend(input: ComposerSendInput) {
     reportFailure: false,
   });
   const uploadThreadFeedback = useOrchestrationCommand(threadEnvironment.uploadFeedback, {
+    reportFailure: false,
+  });
+  const refreshLocalStatus = useAtomCommand(vcsEnvironment.refreshLocalStatusForPicker, {
     reportFailure: false,
   });
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
@@ -1323,6 +1330,23 @@ export function useComposerSend(input: ComposerSendInput) {
             keepFullHistory,
             messageText: messageTextForSend,
           });
+        // A plain folder can take a local send once Git status confirms it is outside a repository.
+        let projectIsGitRepo = isGitRepo;
+        if (
+          knownIsGitRepo === undefined &&
+          sendEnvMode === "worktree" &&
+          !activeThreadBranch &&
+          !activeThread.worktreePath &&
+          !activeProjectIsScratch &&
+          activeProject
+        ) {
+          const status = await refreshLocalStatus({
+            environmentId,
+            input: { cwd: activeProject.workspaceRoot },
+          });
+          assertCurrentDraft();
+          if (status._tag === "Success" && !status.value.isRepo) projectIsGitRepo = false;
+        }
         const { missingWorktreeBaseBranch, baseBranchForWorktree, turnDispatchMode } =
           planComposerTurn({
             messageText: messageTextForSend,
@@ -1332,7 +1356,7 @@ export function useComposerSend(input: ComposerSendInput) {
             sendEnvMode,
             worktreePath: activeThread.worktreePath,
             activeThreadBranch,
-            projectIsGitRepo: isGitRepo,
+            projectIsGitRepo,
             // SCIENT-FORK:START — the guard above admits a draft without a project.
             plainProjectBaseBranch: activeProject
               ? readWorktreeBaseBranch(activeProject)

@@ -1,9 +1,9 @@
 import { msg, T, Var } from "gt-react";
 
+import { useClientSettings } from "../hooks/useSettings";
 import { m } from "../i18n/messages";
 import { type SlowRpcAckRequest, subscribeSlowRpcAckRequests } from "../rpc/requestLatencyState";
 import { toastManager } from "./ui/toast";
-import { useClientSettings } from "../hooks/useSettings";
 import { formatTimestamp } from "../timestampFormat";
 
 function describeSlowRequests(requests: ReadonlyArray<SlowRpcAckRequest>): string {

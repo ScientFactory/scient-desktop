@@ -635,6 +635,8 @@ it.effect.each([
               Effect.die("Bootstrap fixture does not retry workspace preparation."),
             isNonGitProject: () =>
               Effect.die("Bootstrap fixture does not check project Git state."),
+            resolveClientWorkspaceStrategy: () =>
+              Effect.die("Bootstrap fixture does not resolve client workspace strategy."),
             launch: (input) =>
               createBootstrapThread(input).pipe(
                 Effect.provideService(ThreadManagement.ThreadManagementService, threads),

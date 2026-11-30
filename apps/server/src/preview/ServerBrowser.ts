@@ -54,6 +54,8 @@ import {
   type ServerBrowserDocumentNavigateInput,
   type ServerBrowserPdfExportInput,
   type BrowserPdfExportResult,
+  PREVIEW_TITLE_MAX_LENGTH,
+  truncatePreviewTitle,
 } from "@t3tools/contracts";
 import * as Result from "effect/Result";
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -690,11 +692,10 @@ const editingCommand = (key: string, modifiers: number) => {
   return command ? { commands: [command] } : null;
 };
 
-const TITLE_LIMIT = 512;
 const TITLE_WORLD = "t3-preview-title";
 // Observe root replacement without subscribing to body subtree mutations.
 const titleChange = (reported: string) => `new Promise((resolve) => {
-  const changed = () => document.title.slice(0, ${TITLE_LIMIT}) !== ${JSON.stringify(reported)};
+  const changed = () => document.title.slice(0, ${PREVIEW_TITLE_MAX_LENGTH}).replace(/[\\uD800-\\uDBFF]$/u, '') !== ${JSON.stringify(reported)};
   if (changed()) return resolve();
   let head;
   let root;
@@ -1124,7 +1125,7 @@ const make = Effect.gen(function* () {
     // A navigation that starts and fails during the title read leaves the URL unchanged.
     const generation = tab.navigationGeneration;
     const loadError = tab.loadError;
-    const title = (await tab.page.title().catch(() => "")).slice(0, TITLE_LIMIT);
+    const title = truncatePreviewTitle(await tab.page.title().catch(() => ""));
     if (
       tab.navigationGeneration !== generation ||
       tab.loadError !== loadError ||
