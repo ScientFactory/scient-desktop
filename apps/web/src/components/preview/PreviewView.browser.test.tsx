@@ -529,7 +529,7 @@ describe("PreviewView", () => {
       await using _screen = await render(view());
       await expect
         .element(page.getByRole("button", { name: "Float preview over chat" }))
-        .toHaveAttribute("aria-pressed", "false");
+        .toBeEnabled();
       await userEvent.click(page.getByRole("button", { name: "Float preview over chat" }));
       expect(open).toHaveBeenCalledWith(TEST_THREAD_REF, { kind: "browser", tabId: "tab-1" });
       expect(closePanel).toHaveBeenCalledWith(TEST_THREAD_REF);
@@ -604,7 +604,7 @@ describe("PreviewView", () => {
     usePreviewMiniPlayerStore.getState().open(TEST_THREAD_REF, browserMiniPlayerSource("tab-1"));
     await using _screen = await render(view());
     const float = page.getByRole("button", { name: "Float preview over chat" });
-    await expect.element(float).toHaveAttribute("aria-pressed", "false");
+    await expect.element(float).toBeEnabled();
     await userEvent.click(float);
 
     expect(

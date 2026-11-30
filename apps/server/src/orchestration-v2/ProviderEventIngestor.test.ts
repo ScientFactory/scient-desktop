@@ -2316,6 +2316,7 @@ layer("ProviderEventIngestorV2", (it) => {
     Effect.gen(function* () {
       const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
       const eventSink = yield* EventSink.EventSinkV2;
+      const events = yield* EventStore.EventStoreV2;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
       const ids = yield* IdAllocator.IdAllocatorV2;
@@ -2327,7 +2328,7 @@ layer("ProviderEventIngestorV2", (it) => {
         providerInstanceId: modelSelection.instanceId,
         threadId: root.threadId,
       });
-      const ingest = ingestor.ingestNormalized({
+      const input = {
         providerSessionId,
         providerInstanceId: modelSelection.instanceId,
         threadId: root.threadId,
@@ -2344,7 +2345,7 @@ layer("ProviderEventIngestorV2", (it) => {
             },
           },
         },
-      });
+      } satisfies ProviderEventIngestor.ProviderEventIngestInput;
       yield* eventSink.write({ events: [root] });
       const childQueued = yield* Deferred.make<void>();
       const withLock = executor.withLock;
@@ -2357,7 +2358,9 @@ layer("ProviderEventIngestorV2", (it) => {
         const child = yield* withLock(
           root.threadId,
           Effect.gen(function* () {
-            const child = yield* ingest.pipe(Effect.forkChild({ startImmediately: true }));
+            const child = yield* ingestor
+              .ingestNormalized(input)
+              .pipe(Effect.forkChild({ startImmediately: true }));
             yield* Effect.raceFirst(
               Deferred.await(childQueued),
               Fiber.join(child).pipe(
@@ -2379,6 +2382,31 @@ layer("ProviderEventIngestorV2", (it) => {
         );
         assert.deepEqual(yield* Fiber.join(child), []);
         assert.isNull(yield* projections.findThread(childId));
+        const childOutput = yield* ingestor.ingestNormalized({
+          providerSessionId,
+          providerInstanceId: modelSelection.instanceId,
+          threadId: root.threadId,
+          event: {
+            type: "message.updated",
+            driver: CODEX_DRIVER,
+            message: {
+              id: MessageId.make("late-native-child-message"),
+              threadId: childId,
+              runId: null,
+              nodeId: null,
+              createdBy: "agent",
+              creationSource: "provider",
+              role: "assistant",
+              text: "Output in flight when the parent was deleted.",
+              attachments: [],
+              streaming: false,
+              createdAt: now,
+              updatedAt: now,
+            },
+          },
+        });
+        assert.deepEqual(childOutput, []);
+        assert.equal(yield* events.latestSequence({ threadId: childId }), 0);
       }).pipe(Effect.ensuring(Effect.sync(() => lockSpy.mockRestore())));
     }),
   );

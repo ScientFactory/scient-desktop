@@ -847,7 +847,17 @@ export const layer: Layer.Layer<
               if (parent === null || parent.deletedAt !== null) return [];
             }
             // SCIENT-FORK:END
-            const events = yield* normalize(input);
+            // SCIENT-FORK:START — plans and rewinds may read a child before normalizing its output.
+            const events = yield* normalize(input).pipe(
+              Effect.catchTags({
+                ProviderEventNormalizeError: (error) =>
+                  error.cause instanceof ProjectionStore.ProjectionStoreThreadNotFoundError &&
+                  error.cause.threadId !== input.threadId
+                    ? Effect.succeed([])
+                    : Effect.fail(error),
+              }),
+            );
+            // SCIENT-FORK:END
             if (events.length === 0) {
               return [];
             }
@@ -870,9 +880,19 @@ export const layer: Layer.Layer<
             }
             if (input.writeIfRunCurrent === undefined) {
               const update = events[0];
+              // SCIENT-FORK:START — creation may add a row; subsequent frames require it.
+              const childThreadIds =
+                input.event.type === "app_thread.created"
+                  ? []
+                  : [...new Set(events.map(({ threadId }) => threadId))].filter(
+                      (threadId) => threadId !== input.threadId,
+                    );
+              // SCIENT-FORK:END
               return yield* eventSink
                 .write({
                   guardPendingUserInputCancellations: true,
+                  // SCIENT-FORK: do not store output under a missing or deleted child.
+                  ...(childThreadIds.length > 0 ? { requireLiveThreadIds: childThreadIds } : {}),
                   ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
                   ...(input.event.type === "steer.updated" &&
                   input.event.status === "completed" &&

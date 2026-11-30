@@ -184,6 +184,8 @@ export interface EventSinkV2Shape {
       >;
       /** Return no events unless this holds at commit time. */
       readonly onlyIf?: Effect.Effect<boolean>;
+      // SCIENT-FORK: provider output for a child can arrive after its creation was refused.
+      readonly requireLiveThreadIds?: ReadonlyArray<ThreadId>;
       readonly guardPendingUserInputCancellations?: boolean;
       /** Internal history position/group repair; retain the payload current at commit. */
       readonly guardTurnItemPositionRepairs?: boolean;
@@ -604,7 +606,10 @@ const layerBase: Layer.Layer<
 
     const writeEffect = Effect.fn("orchestrationV2.EventSink.write")(function* (
       input: Parameters<EventSinkV2Shape["writeWithEffects"]>[0] &
-        Pick<Parameters<EventSinkV2Shape["write"]>[0], "moveTurnItemToEnd">,
+        Pick<
+          Parameters<EventSinkV2Shape["write"]>[0],
+          "moveTurnItemToEnd" | "requireLiveThreadIds"
+        >,
     ) {
       yield* Effect.annotateCurrentSpan({
         "orchestration_v2.command_id": input.commandId ?? null,
@@ -620,6 +625,18 @@ const layerBase: Layer.Layer<
           if (input.onlyIf !== undefined && !(yield* input.onlyIf)) {
             return { committed: [], outcomes: [] };
           }
+          // SCIENT-FORK:START — verify child output and deletion in the same write order.
+          const requiredThreadIds = input.requireLiveThreadIds;
+          if (requiredThreadIds !== undefined && requiredThreadIds.length > 0) {
+            const liveThreads = yield* sql`
+              SELECT thread_id FROM orchestration_v2_projection_threads
+              WHERE deleted_at IS NULL AND thread_id IN ${sql.in(requiredThreadIds)}
+            `;
+            if (liveThreads.length !== requiredThreadIds.length) {
+              return { committed: [], outcomes: [] };
+            }
+          }
+          // SCIENT-FORK:END
           // Check ownership in the same transaction that claims the native session.
           const imported = input.unlessNativeThreadOwned;
           if (imported?.nativeThreadRef != null) {
