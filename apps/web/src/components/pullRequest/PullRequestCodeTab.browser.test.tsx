@@ -909,27 +909,30 @@ it("follows whitespace setting changes until the tab toggle overrides it", async
       .querySelector("diffs-container")
       ?.shadowRoot?.querySelectorAll('[data-line][data-line-type="change-addition"]').length ?? 0;
 
-  await expect
-    .element(screen.getByRole("button", { name: "Show whitespace changes" }))
-    .toBeVisible();
+  // SCIENT-FORK: compact diff panes expose the whitespace toggle in Diff options.
+  const options = screen.getByRole("button", { name: "Diff options" });
+  const hideWhitespace = page.getByRole("menuitemcheckbox", { name: "Hide whitespace changes" });
+  const expectHideWhitespace = async (checked: boolean) => {
+    await options.click();
+    await expect.element(hideWhitespace).toHaveAttribute("aria-checked", String(checked));
+    await userEvent.keyboard("{Escape}");
+  };
+
+  await expectHideWhitespace(true);
   expect(changedLines()).toBe(0);
 
   await setIgnoreWhitespace(false);
-  await expect
-    .element(screen.getByRole("button", { name: "Hide whitespace changes" }))
-    .toBeVisible();
+  await expectHideWhitespace(false);
   await vi.waitFor(() => expect(changedLines()).toBe(1));
 
-  await screen.getByRole("button", { name: "Hide whitespace changes" }).click();
-  await expect
-    .element(screen.getByRole("button", { name: "Show whitespace changes" }))
-    .toBeVisible();
+  await options.click();
+  await hideWhitespace.click();
+  await userEvent.keyboard("{Escape}");
+  await expectHideWhitespace(true);
   await vi.waitFor(() => expect(changedLines()).toBe(0));
 
   await setIgnoreWhitespace(true);
   await setIgnoreWhitespace(false);
-  await expect
-    .element(screen.getByRole("button", { name: "Show whitespace changes" }))
-    .toBeVisible();
+  await expectHideWhitespace(true);
   expect(changedLines()).toBe(0);
 });

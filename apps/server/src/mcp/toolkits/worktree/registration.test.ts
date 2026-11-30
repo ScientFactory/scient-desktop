@@ -279,6 +279,8 @@ it.effect.each(
         "tool_call",
         "scient_background_wait",
         "scient_workflow",
+        // The receiving half of a handoff is listed only for linked callers.
+        "scient_thread_import",
       ]);
       const hostNames = McpHttpServer.hostMcpTools.map((tool) => tool.name);
       expect(toolNames.filter((name) => name === "scient_handoff_summary_read")).toHaveLength(

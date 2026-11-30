@@ -32,12 +32,19 @@ export const setConnectionCatalog = DesktopIpc.makeIpcMethod({
   // the message carries none.
   handler: Effect.fn("desktop.ipc.connectionCatalog.set")(function* (input, event) {
     const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore;
-    const renderer = event === undefined ? undefined : Electron.webContents.fromId(event.sender.id);
-    const stored = yield* typeof input === "string"
-      ? store.set(input)
-      : renderer === undefined
-        ? Effect.succeed(false)
-        : SshOnboardingClaims.save(renderer, input.sshTunnelClaim, store.set(input.catalog));
+    let stored: boolean;
+    if (typeof input === "string") {
+      stored = yield* store.set(input);
+    } else {
+      const renderer =
+        event === undefined ? undefined : Electron.webContents.fromId(event.sender.id);
+      if (renderer === undefined) return false;
+      stored = yield* SshOnboardingClaims.save(
+        renderer,
+        input.sshTunnelClaim,
+        store.set(input.catalog),
+      );
+    }
     if (stored) yield* notifyOtherWindows(event, IpcChannels.CONNECTION_CATALOG_CHANGED_CHANNEL);
     return stored;
   }),

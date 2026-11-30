@@ -118,7 +118,15 @@ const clientLaunchHarness = (input: {
     }),
     // SCIENT-FORK:START — a launch checks the target's clone state; a thread caller's policy.
     Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({ get: () => Effect.succeed(null) }),
-    Layer.mock(ProviderSessionManagerV2)({}),
+    Layer.mock(ProviderSessionManagerV2)({
+      resolveMcpInvocationPolicy: () =>
+        input.callerThread === undefined
+          ? Effect.succeedNone
+          : Effect.succeedSome({
+              runtimeMode: input.callerThread.runtimeMode,
+              interactionMode: input.callerThread.interactionMode,
+            }),
+    }),
     // SCIENT-FORK:END
     Layer.succeed(McpInvocationContext.McpInvocationContext, {
       environmentId: EnvironmentId.make("environment"),

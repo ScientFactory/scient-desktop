@@ -7750,6 +7750,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         t3Rules[0],
         mcpRules[0],
         { action: "t3-code-opencode2-second-project-thread_*", resource: "*", effect: "allow" },
+        mcpRules[2],
       ];
       const runtime = yield* openCode2ReplayRuntime([
         ...opening,

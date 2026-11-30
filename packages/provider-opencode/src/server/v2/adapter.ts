@@ -4342,9 +4342,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
       );
       // SCIENT-FORK:END
       const tools =
-        appThreadId === null
+        appThreadId === null || !configureMcp
           ? undefined
-          : (yield* mcpSessions.read(ThreadId.make(appThreadId)))?.tools;
+          : (yield* mcpSessions.read(appThreadId))?.tools;
       const servers = tools?.servers ?? [];
       const prefix =
         appThreadId === null || servers.length === 0
@@ -4782,10 +4782,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
       state: ThreadState,
       turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
     ) {
-      const mcpSession =
-        configureMcp && !connection.external
-          ? yield* mcpSessions.read(turnInput.threadId)
-          : undefined;
+      const mcpSession = configureMcp ? yield* mcpSessions.read(turnInput.threadId) : undefined;
       const directory = turnInput.runtimePolicy.cwd ?? host.paths.cwd;
       const name = yield* mcpServerNameFor(turnInput.threadId);
       // An external server may not reach T3's MCP endpoint, as with 1.x.

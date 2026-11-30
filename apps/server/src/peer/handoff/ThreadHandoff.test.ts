@@ -245,7 +245,9 @@ const serveBox = (
       Layer.provideMerge(NodeServices.layer),
       Layer.build,
     );
-    const layerCore = Layer.succeedContext(core);
+    // SCIENT-FORK: the replay harness exports ServerConfig for its own scratch tree.
+    // Use the serving peer's config for both the bundle upload and the import.
+    const layerCore = Layer.succeedContext(Context.omit(ServerConfig.ServerConfig)(core));
     // One signer for the tool that signs an upload URL and the route that checks it.
     const layerUploads = Layer.succeedContext(
       yield* Layer.mergeAll(AssetSigner.layer, DocumentText.layer).pipe(

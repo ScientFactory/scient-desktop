@@ -2155,11 +2155,16 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(
       }}
       className={cn(
         "list-none",
-        props.variant === "card" ? "min-h-[5.125rem]" : "min-h-9",
+        props.variant !== "card" && "min-h-9",
         sortable?.isDragging && "relative z-20",
       )}
+      retainBodyHeight={props.variant === "card"}
       alwaysRender={
-        props.isActive || props.isRenaming || !!sortable?.isDragging || props.sweepAction !== null
+        props.preview ||
+        props.isActive ||
+        props.isRenaming ||
+        !!sortable?.isDragging ||
+        props.sweepAction !== null
       }
       placeholder={
         <div
@@ -2169,7 +2174,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(
           aria-current={accessibility.current}
           className={cn(
             "flex items-center px-2.5 text-sm",
-            props.variant === "card" ? "h-[5.125rem]" : "h-9",
+            props.variant === "card" ? "h-[var(--sidebar-row-last-height,5.125rem)]" : "h-9",
           )}
           onClick={(event) => props.onThreadClick(event, threadRef)}
           onKeyDown={(event) => {

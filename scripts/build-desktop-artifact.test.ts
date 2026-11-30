@@ -1376,8 +1376,12 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.deepStrictEqual(mac.asarUnpack, [
         `${COMPUTE_BRIDGE_ASAR_UNPACK_DIR}/**/*`,
         "**/node_modules/@transcribe-cpp/**/*.{dylib,so,so.*}",
+        "apps/server/dist/client/assets/*.{otf,ttf,woff,woff2,glb}",
       ]);
-      assert.deepStrictEqual(linux.asarUnpack, mac.asarUnpack);
+      assert.deepStrictEqual(linux.asarUnpack, [
+        `${COMPUTE_BRIDGE_ASAR_UNPACK_DIR}/**/*`,
+        "**/node_modules/@transcribe-cpp/**/*.{dylib,so,so.*}",
+      ]);
       assert.deepStrictEqual(win.asar, { smartUnpack: false });
       assert.deepStrictEqual(win.asarUnpack, [
         WINDOWS_NATIVE_ASAR_UNPACK_GLOB,

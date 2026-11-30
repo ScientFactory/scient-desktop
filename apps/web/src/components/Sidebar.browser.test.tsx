@@ -763,12 +763,26 @@ function overflowingParts(card: HTMLElement) {
   const box = card.getBoundingClientRect();
   return [...card.querySelectorAll<HTMLElement>("*")].flatMap((node) => {
     const rect = node.getBoundingClientRect();
-    const past = Math.max(
-      rect.right - box.right,
-      box.left - rect.left,
-      rect.bottom - box.bottom,
-      box.top - rect.top,
-    );
+    // SCIENT-FORK: clipped descendants cannot paint outside this card.
+    let { top, left, bottom, right } = rect;
+    for (
+      let parent = node.parentElement;
+      parent !== null && parent !== card;
+      parent = parent.parentElement
+    ) {
+      const style = getComputedStyle(parent);
+      const clip = parent.getBoundingClientRect();
+      if (style.overflowX === "hidden" || style.overflowX === "clip") {
+        left = Math.max(left, clip.left);
+        right = Math.min(right, clip.right);
+      }
+      if (style.overflowY === "hidden" || style.overflowY === "clip") {
+        top = Math.max(top, clip.top);
+        bottom = Math.min(bottom, clip.bottom);
+      }
+    }
+    if (right <= left || bottom <= top) return [];
+    const past = Math.max(right - box.right, box.left - left, bottom - box.bottom, box.top - top);
     return rect.width > 0 && rect.height > 0 && past > 0.5
       ? [`${Math.round(past)}px ${node.outerHTML.slice(0, 60)}`]
       : [];
@@ -949,13 +963,6 @@ describe("sidebar thread card layout", () => {
       },
       heights: [62, 62, 62, 62, 62],
     },
-    // Threads on two machines show the environment; the long thread lives on the second one.
-    {
-      name: "two environments, default layout",
-      layout: {},
-      heights: [82, 82, 82, 82, 82],
-      environments: 2,
-    },
     {
       name: "two environments, wide environment on the bottom line",
       layout: {
@@ -964,7 +971,6 @@ describe("sidebar thread card layout", () => {
         bottom: ["environment:wide", "branch", "spacer", "pullRequest", "issues", "agents"],
       },
       heights: [82, 82, 82, 82, 82],
-      environments: 2,
     },
     {
       name: "two environments, wide environment crowding the title's line",
@@ -974,11 +980,11 @@ describe("sidebar thread card layout", () => {
         bottom: ["branch", "spacer", "pullRequest", "agents"],
       },
       heights: [40, 58, 58, 58, 58],
-      environments: 2,
     },
   ])("$name: every card fits the height it reserves", async (row) => {
     const { layout, heights } = row;
-    const environments = "environments" in row ? row.environments : 1;
+    // SCIENT-FORK: exercise the geometry with the machine field enabled. The single-machine
+    // omission is covered separately by SidebarThreadRow.machine.scient.browser.test.tsx.
     await using _viewport = await useDesktopViewport();
     using stack = new DisposableStack();
     const style = document.createElement("style");
@@ -987,7 +993,12 @@ describe("sidebar thread card layout", () => {
     stack.defer(() => style.remove());
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
-    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarRowLayout: layout });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      // SCIENT-FORK: the upstream Working shelf remains opt-in.
+      sidebarWorkingShelfEnabled: true,
+      sidebarRowLayout: layout,
+    });
     const shortProject = project("web");
     const longName = "a-project-name-long-enough-to-crowd-any-line-it-is-placed-on";
     const remoteId = EnvironmentId.make("remote");
@@ -995,12 +1006,12 @@ describe("sidebar thread card layout", () => {
     const longProject = {
       ...project("long"),
       title: longName,
-      ...(environments === 2 && { environmentId: remoteId }),
+      environmentId: remoteId,
     };
     const environmentId = shortProject.environmentId;
     vi.mocked(useEnvironmentIdentities).mockReturnValue([
       { environmentId, label: "This Mac" },
-      ...(environments === 2 ? [{ environmentId: remoteId, label: remoteLabel }] : []),
+      { environmentId: remoteId, label: remoteLabel },
     ]);
     stack.defer(() => vi.mocked(useEnvironmentIdentities).mockRestore());
     const thread = (state: (typeof states)[number]) =>
@@ -1095,7 +1106,11 @@ describe("sidebar thread card layout", () => {
     const working = screen.getByRole("button", { name: "Working 1" });
     if (working.element().getAttribute("aria-expanded") !== "true") await userEvent.click(working);
     for (const state of states) {
-      await expect.element(screen.getByText(thread(state).title).first()).toBeVisible();
+      const card = screen.container.querySelector<HTMLElement>(
+        `[data-thread-item$="thread-${state}"]`,
+      )!;
+      card.scrollIntoView({ block: "nearest" });
+      await vi.waitFor(() => expect(card.dataset.sidebarRowBody).toBe("mounted"));
     }
     if (!("hidden" in layout && layout.hidden.includes("pullRequest"))) {
       await expect.element(screen.getByRole("link", { name: /PR #4242/ })).toBeInTheDocument();
@@ -1105,7 +1120,9 @@ describe("sidebar thread card layout", () => {
         `[data-thread-item$="thread-${state}"]`,
       )!;
       const card = item.querySelector<HTMLElement>("[data-testid=sidebar-row-card] > div")!;
-      const reserved = Number.parseFloat(item.style.containIntrinsicSize.replace("auto ", ""));
+      // SCIENT-FORK: the card body carries the size hint inside its windowing wrapper.
+      const sizeOwner = card.closest<HTMLElement>('[style*="contain-intrinsic-size"]')!;
+      const reserved = Number.parseFloat(sizeOwner.style.containIntrinsicSize.replace("auto ", ""));
       expect(Math.round(item.getBoundingClientRect().height), state).toBe(heights[index]);
       expect(reserved + 4, `${state} reserved`).toBe(
         ("reserved" in row ? row.reserved : heights)[index],
@@ -1138,7 +1155,7 @@ describe("sidebar thread card layout", () => {
       const placesEnvironment = (["top", "middle", "bottom"] as const).some((line) =>
         resolved[line].some((token) => token.id === "environment"),
       );
-      const environmentLabel = state === "long" && environments === 2 ? remoteLabel : "This Mac";
+      const environmentLabel = state === "long" ? remoteLabel : "This Mac";
       const showsEnvironment =
         card.querySelector(`[aria-label="${environmentLabel}"]`) !== null ||
         card.textContent?.includes(environmentLabel) === true;

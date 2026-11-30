@@ -155,11 +155,13 @@ describe("mobile thread row defaults", () => {
 });
 
 describe("item forms", () => {
-  it("saves Environment as icon only, and keeps an unchanged layout saved as empty", () => {
+  // SCIENT-FORK: web's default is icon only, and the full name is an explicit preference.
+  it("saves a wider Environment label, and keeps an unchanged layout saved as empty", () => {
     const layout = resolveSidebarRowLayout({});
+    expect(layout.bottom[0]?.form).toBe("compact");
     expect(storedSidebarRowLayout(layout)).toEqual({});
-    const stored = storedSidebarRowLayout(setSidebarRowTokenForm(layout, "environment", "compact"));
-    expect(stored.bottom?.[0]).toBe("environment:compact");
-    expect(resolveSidebarRowLayout(stored).bottom[0]?.form).toBe("compact");
+    const stored = storedSidebarRowLayout(setSidebarRowTokenForm(layout, "environment", "wide"));
+    expect(stored.bottom?.[0]).toBe("environment:wide");
+    expect(resolveSidebarRowLayout(stored).bottom[0]?.form).toBe("wide");
   });
 });

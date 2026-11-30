@@ -3065,14 +3065,14 @@ it.effect("cancelling a queued follow-up task there cancels only its own run", (
       yield* Ref.set(thread.real, box_.threads);
 
       type Sent = { taskId?: NodeId; runId: RunId; delivery: string };
-      const busy = yield* a.call("t3_thread_send", {
+      const busy = yield* a.call("scient_thread_send", {
         environmentId: box.environmentId,
         threadId: remoteId,
         message: "Now run the slow suite too.",
       });
       expect(busy.isError, JSON.stringify(busy.content)).toBe(false);
       const busySent = busy.structuredContent as Sent;
-      const queued = yield* a.call("t3_thread_send", {
+      const queued = yield* a.call("scient_thread_send", {
         environmentId: box.environmentId,
         threadId: remoteId,
         message: "Then the flaky suite.",
