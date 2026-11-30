@@ -1,3 +1,5 @@
+import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
+import * as HandoffTestkit from "../../../peer/handoff/ThreadHandoff.testkit.ts";
 import { TranscriptionJobs } from "../../../transcription/TranscriptionJobs.ts";
 // SCIENT-FORK:START — Scient Accounts: keep MCP fixtures away from native credential stores.
 import * as AccountsTestkit from "../../../scient/accounts/Accounts.testkit.ts";
@@ -155,6 +157,8 @@ const StubServicesLive = Layer.mergeAll(
   Layer.mock(ProjectFaviconResolver.ProjectFaviconResolver)({}),
   WorkspacePaths.layer.pipe(Layer.provide(NodeServices.layer)),
   McpProviderSessions.layer,
+  Layer.mock(ThreadImportService.ThreadImportService)({}),
+  HandoffTestkit.layerUnused,
 );
 
 const ToolsListPayload = Schema.fromJsonString(
@@ -275,6 +279,8 @@ it.effect.each(
         "tool_call",
         "scient_background_wait",
         "scient_workflow",
+        // The receiving half of a handoff is listed only for linked callers.
+        "scient_thread_import",
       ]);
       const hostNames = McpHttpServer.hostMcpTools.map((tool) => tool.name);
       expect(toolNames.filter((name) => name === "scient_handoff_summary_read")).toHaveLength(

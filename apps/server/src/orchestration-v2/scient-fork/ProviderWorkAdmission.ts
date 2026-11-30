@@ -62,6 +62,8 @@ export const classifyProviderWorkAdmission = ({
   if (
     projection.thread.archivedAt !== null ||
     projection.thread.deletedAt !== null ||
+    projection.thread.handoff?.state === "departing" ||
+    projection.thread.handoff?.state === "departed" ||
     projection.thread.activeProviderThreadId !== command.providerThreadId ||
     projection.thread.providerInstanceId !== command.providerInstanceId ||
     nativeThread?.appThreadId !== command.threadId ||

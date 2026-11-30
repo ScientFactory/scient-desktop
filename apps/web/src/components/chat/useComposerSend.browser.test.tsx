@@ -274,6 +274,7 @@ async function setup(overrides: Partial<ComposerSendInput> = {}) {
       isServerThread: true,
       isLocalDraftThread: false,
       isGitRepo: false,
+      knownIsGitRepo: false,
       phase: "ready",
       sendEnvMode: "local",
       worktreeRepositories: undefined,

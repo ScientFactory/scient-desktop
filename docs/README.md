@@ -90,6 +90,7 @@ require a cosmetic folder migration.
 - [Run a server without the desktop app](./user/background-service.md)
 - [Outside agents (MCP)](./user/outside-agents.md)
 - [Workflows](./user/workflows.md)
+- [MCP servers and skills](./user/tools.md)
 
 ---
 

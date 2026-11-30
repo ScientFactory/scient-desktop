@@ -618,6 +618,7 @@ jobs:
             apps/server/src/scient/ScientAgentFeedbackGate.ts \
             apps/server/src/workspace/KnownWorkspaces.ts \
             apps/server/src/serverSettings.ts \
+            apps/server/src/mcpServerSecrets.ts \
             apps/server/src/policy \
             apps/server/src/auth/utils.ts \
             packages/tailscale \

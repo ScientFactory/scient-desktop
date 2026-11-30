@@ -749,7 +749,10 @@ export function useFileLineReveal(
   markLine = true,
   positionKeyFor?: (path: string) => string,
 ): {
-  readonly onPostRender: (scroller: "virtualizer" | "codeView") => FilePostRender;
+  readonly onPostRender: (
+    scroller: "virtualizer" | "codeView",
+    complete?: boolean,
+  ) => FilePostRender;
   readonly move: (from: string, to: string) => void;
 } {
   const [revealStatesByPath] = useState(() => new Map<string, FileRevealState>());
@@ -764,7 +767,7 @@ export function useFileLineReveal(
   };
   // SCIENT-FORK:END
   const onPostRender =
-    (scroller: "virtualizer" | "codeView"): FilePostRender =>
+    (scroller: "virtualizer" | "codeView", complete?: boolean): FilePostRender =>
     (fileContainer, instance, phase) => {
       if (relativePath === null) return;
 
@@ -815,7 +818,9 @@ export function useFileLineReveal(
 
       const contents = instance.file?.contents;
       const targetLine =
-        contents === undefined ? null : resolveFileRevealLine(contents, revealLine, citation);
+        contents === undefined
+          ? null
+          : resolveFileRevealLine(contents, revealLine, citation, complete);
       updateFileLinkReveal(fileContainer, markLine ? targetLine : null);
 
       if (!(instance instanceof VirtualizedFile)) return;
@@ -971,7 +976,8 @@ export function useFileLineReveal(
           const line =
             currentContents === undefined
               ? null
-              : resolveFileRevealLine(currentContents, revealLine, citation);
+              : resolveFileRevealLine(currentContents, revealLine, citation, complete);
+          if (line === null && currentContents !== undefined && complete === false) return;
           const targetTop = line === null ? null : resolveScrollTarget(line);
           if (line === null || targetTop === null) {
             if (attempt < REVEAL_MAX_ATTEMPTS) scheduleReveal(attempt + 1);
@@ -3172,7 +3178,7 @@ function FilePreviewPanelContent({
               copyContents={copyLargeText}
               preview={file.data?.contents ?? ""}
               sizeBytes={file.data?.byteLength ?? 0}
-              onPostRender={fileLineReveal("codeView")}
+              onPostRender={(complete) => fileLineReveal("codeView", complete)}
               workspaceMutationId={workspaceMutationId}
               refreshKey={viewerRefreshKey}
               refreshRevision={fileRefreshRevision}

@@ -731,6 +731,15 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`589c443725be1e578a4aa10239708066e9fdbf82` is recorded in
+[the 2026-11-30 589c443725b receipt](docs/internals/t3-upstream-sync-20261130-589c443725b.md), Scient PR #1201.
+Literal merge `dd8567b355ce6975d335285b43bd5cc55aa4da3a` has owned base
+`cd4a781fcb07c8dca21fb326c4dbb872529bd5a1` and the frozen official target as parents, retaining
+the 199 official commits after `94d26165e46`. The range adds linked-machine thread handoff,
+project and thread agent tools, and configurable thread cards. Scient keeps the existing
+CLI update authority. Draft release downloads require their own decision.
+
+The previous committed alignment through
 `94d26165e46df191b75871de3eebca02709440b5` is recorded in
 [the 2026-11-29 94d26165e46 receipt](docs/internals/t3-upstream-sync-20261129-94d26165e46.md), Scient PR #1190.
 Literal merge `95ef4d9670f8e5cd3526cc33a1f7c576c1482894` has owned base

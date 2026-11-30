@@ -6,6 +6,7 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react";
+import { observeResize } from "~/lib/observeResize";
 import { useSidebarRowVisibility } from "./sidebarRowVisibility";
 
 /** Keeps list geometry and sortable targets while limiting expensive controls to nearby rows. */
@@ -13,12 +14,14 @@ export function SidebarRowWindow({
   children,
   placeholder,
   alwaysRender,
+  retainBodyHeight = false,
   sortableRef,
   ...props
 }: Omit<ComponentProps<"li">, "children" | "ref"> & {
   children: (retain: (open: boolean) => void) => ReactNode;
   placeholder: ReactNode;
   alwaysRender: boolean;
+  retainBodyHeight?: boolean;
   sortableRef?: ((node: HTMLElement | null) => void) | undefined;
 }) {
   const { rowRef, isNearViewport } = useSidebarRowVisibility();
@@ -44,6 +47,22 @@ export function SidebarRowWindow({
       ?.querySelector<HTMLElement>("[data-sidebar-row-trigger]")
       ?.focus({ preventScroll: true });
   }, [renderBody]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- remembers DOM geometry for the placeholder without re-rendering the row
+  useEffect(() => {
+    const row = element.current;
+    if (!retainBodyHeight || !renderBody || !row) return;
+    return observeResize(
+      row,
+      ([entry]) => {
+        const height = entry?.borderBoxSize[0]?.blockSize;
+        if (height !== undefined && height > 0) {
+          row.style.setProperty("--sidebar-row-last-height", `${height}px`);
+        }
+      },
+      { box: "border-box" },
+    );
+  }, [renderBody, retainBodyHeight]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a native drag ends outside React; window drop and dragend clear it
   useEffect(() => {

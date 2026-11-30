@@ -28,6 +28,8 @@ import {
   type RunAttemptId,
   type ProviderUserInputAnswers,
   type RuntimeMode,
+  mcpServerVariableRecord,
+  type ResolvedMcpServer,
   type RuntimeRequestId,
   type ThreadTokenUsageSnapshot,
   type ThreadId,
@@ -54,6 +56,7 @@ import {
   omitToolOutputImageData,
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -1369,7 +1372,8 @@ interface AcpMcpContext {
   readonly endpoint?: string;
   readonly authorization?: string;
   // SCIENT-FORK:START — Scient Extensions connectors (remote MCP servers proxied by Scient).
-  readonly connectorsDelivered?: boolean;
+  readonly connectorMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
+  readonly reportMcpNameCollisions?: (names: ReadonlyArray<string>) => Effect.Effect<void>;
   // SCIENT-FORK:END
   /** Only proxy mode reaches the stdio and MCP-over-ACP bridges; Copilot lists every tool there. */
   readonly bridgeToolExposure?: McpProviderSession.McpToolExposureMode;
@@ -1442,6 +1446,36 @@ const writeAcpMcpCallLauncher = Effect.fn("AcpAdapterV2.writeAcpMcpCallLauncher"
     ),
   );
 });
+/**
+ * The user's MCP servers as ACP entries. ACP wants an absolute command, so a bare name
+ * like `npx` is looked up on the agent's PATH (sent as typed if not found). Http entries
+ * are dropped later for agents that don't advertise http.
+ */
+function acpUserMcpServers(
+  servers: ReadonlyArray<ResolvedMcpServer>,
+  resolveCommand: (server: string, command: string) => string,
+): ReadonlyArray<EffectAcpSchema.McpServer> {
+  return servers.map((server) =>
+    server.transport.type === "stdio"
+      ? {
+          // Untyped like T3's own entry: the shape every ACP version accepts.
+          name: server.name,
+          command: resolveCommand(server.name, server.transport.command),
+          args: [...server.transport.args],
+          env: Object.entries(mcpServerVariableRecord(server.transport.env)).map(
+            ([name, value]) => ({ name, value }),
+          ),
+        }
+      : {
+          type: "http" as const,
+          name: server.name,
+          url: server.transport.url,
+          headers: Object.entries(mcpServerVariableRecord(server.transport.headers)).map(
+            ([name, value]) => ({ name, value }),
+          ),
+        },
+  );
+}
 
 function acpMcpContext(
   session: McpProviderSession.McpProviderSessionConfig | undefined,
@@ -1449,15 +1483,20 @@ function acpMcpContext(
   mcpOverHttp: boolean | undefined,
   deferMcpTools: boolean | "proxy" | undefined,
   callLauncher: string | undefined,
+  resolveCommand: (server: string, command: string) => string = (_server, command) => command,
 ): AcpMcpContext {
   if (session === undefined) {
     return { servers: [], acpServers: [], httpServers: [] };
   }
   const exposure = mcpToolExposureMode(deferMcpTools);
   const bridgeToolExposure = exposure === "deferred-proxy" ? exposure : undefined;
+  // Both lists carry them: an agent that takes T3's server over ACP or HTTP
+  // gets only that list, so the user's servers would otherwise be lost.
+  const userServers = acpUserMcpServers(session.tools?.servers ?? [], resolveCommand);
   // codex-acp 1.2.0 and pi-acp drop injected HTTP servers, so HTTP is opt-in per flavor.
   // SCIENT-FORK:START — Scient Extensions connectors (remote MCP servers proxied by Scient).
   const connectorBridges = acpConnectorBridges(session, self);
+  const beginRegistration = session.beginConnectorRegistration;
   // SCIENT-FORK:END
   return {
     servers: [
@@ -1476,12 +1515,31 @@ function acpMcpContext(
       },
       // SCIENT-FORK:START — Scient Extensions connectors (remote MCP servers proxied by Scient).
       ...connectorBridges,
+      ...userServers,
     ],
     acpServers: [
       { type: "acp", name: SCIENT_ACP_MCP_NAME, serverId: "t3-code" },
       ...connectorBridges,
+      ...userServers,
     ],
-    connectorsDelivered: connectorBridges.length > 0,
+    connectorMcpServers: connectorBridges,
+    ...(connectorBridges.length === 0
+      ? {}
+      : {
+          reportMcpNameCollisions: (names: ReadonlyArray<string>) =>
+            beginRegistration === undefined
+              ? Effect.void
+              : beginRegistration.pipe(
+                  Effect.flatMap((report) =>
+                    report({
+                      withheld: names.map((serverName) => ({
+                        serverName,
+                        reason: "name-collision",
+                      })),
+                    }),
+                  ),
+                ),
+        }),
     // SCIENT-FORK:END
     capabilities: session.capabilities,
     httpServers:
@@ -1501,6 +1559,7 @@ function acpMcpContext(
             // SCIENT-FORK:START — HTTP replaces the stdio list, so connectors stay bridged here too.
             ...connectorBridges,
             // SCIENT-FORK:END
+            ...userServers,
           ]
         : [],
     endpoint: session.endpoint,
@@ -1526,6 +1585,12 @@ function acpMcpActivation(context: AcpMcpContext) {
     mcpServers: context.servers,
     acpMcpServers: context.acpServers,
     httpMcpServers: context.httpServers,
+    ...(context.connectorMcpServers === undefined
+      ? {}
+      : { connectorMcpServers: context.connectorMcpServers }),
+    ...(context.reportMcpNameCollisions === undefined
+      ? {}
+      : { reportMcpNameCollisions: context.reportMcpNameCollisions }),
   };
 }
 
@@ -2844,6 +2909,29 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
   yield* mcpSessions.recoversToolResultImages(options.instanceId);
   const { flavor, selfInvocation: self } = options;
   const callLauncher = yield* writeAcpMcpCallLauncher(host.paths.stateDir);
+  const resolveExecutable = yield* SpawnExecutableResolution;
+  const hostPlatform = yield* HostProcess.Platform;
+  const hostEnvironment = yield* HostProcess.Environment;
+  // Absolute paths for the user's stdio servers; one not found is sent as typed.
+  // Each server's own env (a PATH of its own, say) applies to finding its command.
+  const resolveCommands = (session: McpProviderSession.McpProviderSessionConfig | undefined) =>
+    Effect.forEach(
+      (session?.tools?.servers ?? []).flatMap((server) =>
+        server.transport.type === "stdio" ? [{ name: server.name, ...server.transport }] : [],
+      ),
+      ({ name, command, env }) =>
+        Effect.promise(async () => {
+          try {
+            const environment = { ...hostEnvironment, ...mcpServerVariableRecord(env) };
+            return [
+              name,
+              (await resolveExecutable(command, hostPlatform, environment)) ?? command,
+            ] as const;
+          } catch {
+            return [name, command] as const;
+          }
+        }),
+    ).pipe(Effect.map((pairs) => new Map(pairs)));
   const driver = flavor.driver;
   const continuationRequests = options.continuationRequests;
 
@@ -2889,18 +2977,23 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               )
             : // SCIENT-FORK:START — Scient Extensions connectors (see `sessionHasConnectors`).
               mcpSessions.read(threadId).pipe(
-                Effect.map((session) =>
-                  acpMcpContext(
-                    session,
-                    self,
-                    flavor.mcpOverHttp,
-                    flavor.deferMcpTools,
-                    callLauncher,
+                Effect.flatMap((session) =>
+                  resolveCommands(session).pipe(
+                    Effect.map((commands) =>
+                      acpMcpContext(
+                        session,
+                        self,
+                        flavor.mcpOverHttp,
+                        flavor.deferMcpTools,
+                        callLauncher,
+                        (server, command) => commands.get(server) ?? command,
+                      ),
+                    ),
                   ),
                 ),
                 Effect.tap((context) =>
                   Effect.sync(() => {
-                    if (context.connectorsDelivered === true) sessionHasConnectors = true;
+                    if ((context.connectorMcpServers?.length ?? 0) > 0) sessionHasConnectors = true;
                   }),
                 ),
               );
@@ -3912,14 +4005,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             ...(input.runtimePolicy.workspace === undefined
               ? {}
               : { extraRoots: input.runtimePolicy.workspace.extraRoots }),
-            mcpServers: mcpContext.servers,
+            ...acpMcpActivation(mcpContext),
             ...(flavor.application?.scientAwareness === undefined
               ? {}
               : {
                   scientAwareness: flavor.application.scientAwareness(mcpContext.capabilities),
                 }),
-            acpMcpServers: mcpContext.acpServers,
-            httpMcpServers: mcpContext.httpServers,
             ...(mcpContext.processEnvironment === undefined
               ? {}
               : { processEnvironment: mcpContext.processEnvironment }),
@@ -11963,12 +12054,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               flavor.watchPromptOutcome === undefined
                 ? undefined
                 : yield* flavor.watchPromptOutcome(requestedSessionId, {
-                    // SCIENT-FORK: which tool servers were Scient connectors.
-                    connectorServerNames: new Set(
-                      (yield* mcpSessions.read(turnInput.threadId))?.connectors.map(
-                        (connector) => connector.serverName,
-                      ) ?? [],
-                    ),
+                    // SCIENT-FORK: attribute errors to the bridges this native session received.
+                    connectorServerNames:
+                      (yield* Ref.get(activeSessionSetup))?.connectorServerNames ?? new Set(),
                   });
             const promptGeneration = yield* Ref.get(runtimeCallbackGeneration);
             const promptOptions = {
@@ -12096,12 +12184,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 flavor.watchPromptOutcome === undefined
                   ? undefined
                   : yield* flavor.watchPromptOutcome(context.nativeThreadId, {
-                      // SCIENT-FORK: which tool servers were Scient connectors.
-                      connectorServerNames: new Set(
-                        (yield* mcpSessions.read(context.input.threadId))?.connectors.map(
-                          (connector) => connector.serverName,
-                        ) ?? [],
-                      ),
+                      // SCIENT-FORK: attribute errors to the bridges this native session received.
+                      connectorServerNames:
+                        (yield* Ref.get(activeSessionSetup))?.connectorServerNames ?? new Set(),
                     });
               const dispatched = yield* Deferred.make<void, never>();
               const steered = yield* runRuntimeCallbackAtGeneration(

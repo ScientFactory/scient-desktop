@@ -293,8 +293,7 @@ describe("V2 Compute worktree cleanup lifecycle", () => {
             // No task folders: the worktree is a single checkout.
             Layer.mock(TaskFolders.TaskFolders)({ find: () => Effect.succeed(null) }),
             Layer.mock(TerminalManager)({
-              subscribeMetadata: (listener) =>
-                listener({ type: "snapshot", terminals: [] }).pipe(Effect.as(() => {})),
+              listMetadata: Effect.succeed([]),
             }),
             Layer.mock(GitVcsDriver)({
               statusDetailsLocal: () =>

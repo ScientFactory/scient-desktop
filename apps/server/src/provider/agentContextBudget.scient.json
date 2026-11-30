@@ -1,9 +1,9 @@
 {
-  "claudeSystemAppendBytes": 7361,
-  "codexAdditionalContextBytes": 8856,
-  "mcpToolListJsonBytes": 156460,
+  "claudeSystemAppendBytes": 7537,
+  "codexAdditionalContextBytes": 9032,
+  "mcpToolListJsonBytes": 157302,
   "eagerComputeToolListJsonBytes": 2107,
-  "codexAdditionalContextAllCapabilitiesBytes": 11924,
+  "codexAdditionalContextAllCapabilitiesBytes": 12100,
   "scientAwarenessAllCapabilitiesBytes": 6030,
-  "scientOrchestrationBytes": 4192
+  "scientOrchestrationBytes": 4368
 }

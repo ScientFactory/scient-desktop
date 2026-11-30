@@ -5,6 +5,7 @@ import { page } from "vite-plus/test/browser";
 import { useSyncExternalStore } from "react";
 
 import { act, render } from "../../test/render";
+import type { AddProjectToMachineInput } from "../lib/addProjectToMachine";
 import { useProjectCloneToastHolds } from "../state/projectClones";
 import {
   AddProjectToMachineDialogHost,
@@ -22,7 +23,10 @@ const mocks = vi.hoisted(() => ({
       mocks.listeners.delete(listener);
     };
   },
-  clone: vi.fn(async (_request: unknown) => {}),
+  clone: vi.fn(
+    async (input: AddProjectToMachineInput, _options?: { readonly waitUntilReady: true }) =>
+      input.projectId,
+  ),
   newThread: vi.fn(async () => {}),
 }));
 const source = EnvironmentId.make("consent-source");
@@ -112,7 +116,7 @@ vi.mock(import("../lib/addProjectToMachine"), async (original) => ({
 function setup(pending = false) {
   mocks.root = "/source/repo";
   mocks.pending = pending;
-  mocks.clone.mockReset().mockResolvedValue();
+  mocks.clone.mockReset();
   mocks.newThread.mockClear();
   openAddProjectToMachine(request());
 }
@@ -140,6 +144,7 @@ it("copies no ignored files by default and submits only explicit, size-bounded c
       target: { environmentId: targetA, label: "Machine A" },
       files: [".env"],
     }),
+    undefined,
   );
 });
 
@@ -172,14 +177,14 @@ it("waits for the file choices and does not let an old clone dismiss a new reque
   await update({ pending: false });
   let finish!: () => void;
   mocks.clone.mockImplementationOnce(
-    () =>
-      new Promise<void>((resolve) => {
-        finish = resolve;
+    (input) =>
+      new Promise<ProjectId>((resolve) => {
+        finish = () => resolve(input.projectId);
       }),
   );
   await page.getByRole("button", { name: "Clone to Machine A" }).click();
   await vi.waitFor(() => expect(mocks.clone).toHaveBeenCalledOnce());
-  expect(mocks.clone).toHaveBeenCalledWith(expect.objectContaining({ files: [] }));
+  expect(mocks.clone).toHaveBeenCalledWith(expect.objectContaining({ files: [] }), undefined);
   await act(() => openAddProjectToMachine(request(source, targetB)));
   await act(() => finish());
   await expect.element(page.getByRole("button", { name: "Clone to Machine B" })).toBeEnabled();

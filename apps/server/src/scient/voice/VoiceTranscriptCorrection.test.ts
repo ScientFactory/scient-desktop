@@ -51,6 +51,7 @@ function settings(): ServerSettingsService["Service"] {
     getSettings: Effect.succeed(current),
     updateSettings: () => Effect.succeed(current),
     updateProviderInstance: () => Effect.succeed(current),
+    updateProjectMcpServer: () => Effect.die("Unexpected project MCP edit"),
     withSettingsSnapshot: (use) => use(current),
     streamChanges: Stream.make(current),
     subscribeChanges: Effect.succeed(Stream.make(current)),

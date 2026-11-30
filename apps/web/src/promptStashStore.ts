@@ -255,6 +255,13 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
   if (persisted) {
     usePromptStashStore.setState({ entries: persisted });
   }
+  // Storage events fire only for other tabs' writes; a null key means storage was cleared.
+  if (storageIsDurable && typeof window !== "undefined") {
+    window.addEventListener("storage", (event) => {
+      if (event.key !== PROMPT_STASH_STORAGE_KEY && event.key !== null) return;
+      usePromptStashStore.setState((state) => ({ entries: latestEntries(state.entries) }));
+    });
+  }
 }
 
 // SCIENT-FORK:START — app windows share the stash; adopt the entries other windows wrote.
