@@ -193,6 +193,7 @@ and capability owners.
 - [Scient PR and evolution ledger](./reports/scient-pr-and-evolution-ledger.md)
 - [Scient/T3 divergence, integration, provenance, and retirements](./reports/scient-t3-divergence-integration-and-retirements.md)
 - [Compute backend qualification (2026-09-22)](./reports/scient-compute-backend-qualification-20260922.md)
+- [Markdown reader conformance (2026-11-27)](./reports/markdown-reader-conformance-20261127.md)
 
 ### Historical delivery and migration records
 
