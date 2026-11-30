@@ -94,6 +94,11 @@ export const ProviderEventIngestorV2Error = Schema.Union([
 ]);
 export type ProviderEventIngestorV2Error = typeof ProviderEventIngestorV2Error.Type;
 
+// SCIENT-FORK: a plan can target a child whose creation was refused.
+const isProjectionStoreThreadNotFoundError = Schema.is(
+  ProjectionStore.ProjectionStoreThreadNotFoundError,
+);
+
 type TodoListPlan = Extract<OrchestrationV2PlanArtifact, { readonly kind: "todo_list" }>;
 
 function withPlanStepDurations(
@@ -851,7 +856,7 @@ export const layer: Layer.Layer<
             const events = yield* normalize(input).pipe(
               Effect.catchTags({
                 ProviderEventNormalizeError: (error) =>
-                  error.cause instanceof ProjectionStore.ProjectionStoreThreadNotFoundError &&
+                  isProjectionStoreThreadNotFoundError(error.cause) &&
                   error.cause.threadId !== input.threadId
                     ? Effect.succeed([])
                     : Effect.fail(error),

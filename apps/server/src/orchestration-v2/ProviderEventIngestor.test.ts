@@ -9,6 +9,7 @@ import {
   GitCommandError,
   type ModelSelection,
   NodeId,
+  PlanId,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ExecutionNode,
@@ -2406,6 +2407,25 @@ layer("ProviderEventIngestorV2", (it) => {
           },
         });
         assert.deepEqual(childOutput, []);
+        const childPlan = yield* ingestor.ingestNormalized({
+          providerSessionId,
+          providerInstanceId: modelSelection.instanceId,
+          threadId: root.threadId,
+          event: {
+            type: "plan.updated",
+            driver: CODEX_DRIVER,
+            plan: {
+              kind: "todo_list",
+              id: PlanId.make("late-native-child-plan"),
+              threadId: childId,
+              nodeId: NodeId.make("late-native-child-plan-node"),
+              runId: null,
+              status: "active",
+              steps: [],
+            },
+          },
+        });
+        assert.deepEqual(childPlan, []);
         assert.equal(yield* events.latestSequence({ threadId: childId }), 0);
       }).pipe(Effect.ensuring(Effect.sync(() => lockSpy.mockRestore())));
     }),
