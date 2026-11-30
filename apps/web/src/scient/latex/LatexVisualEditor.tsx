@@ -9842,9 +9842,6 @@ function LatexVisualEditorReady(
     },
     proseFormat("latex.underline", "underline", editingPresentation.underline),
     proseFormat("latex.strike", "strikethrough", editingPresentation.strike),
-    proseFormat("latex.subscript", "subscript", editingPresentation.subscript),
-    proseFormat("latex.superscript", "superscript", editingPresentation.superscript),
-    proseFormat("latex.smallCaps", "smallCaps", editingPresentation.smallCaps),
     {
       id: "latex.inlineCode",
       mathFormat: "monospace" as const,
@@ -10213,7 +10210,8 @@ function LatexVisualEditorReady(
       {formatActions.map((action) => (
         <DockCommandCheckboxItem
           key={action.id}
-          keepOpen
+          // A formula takes focus back when formatted, so the menu closes there.
+          keepOpen={!mathActive}
           checked={
             mathActive
               ? action.mathFormat !== undefined &&

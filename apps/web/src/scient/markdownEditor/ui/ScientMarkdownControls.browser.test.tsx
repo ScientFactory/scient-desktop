@@ -700,13 +700,10 @@ describe("formatting menu focus", () => {
       "Italic",
       "Underline",
       "Strikethrough",
-      "Subscript",
-      "Superscript",
-      "Small caps",
       "Inline code",
     ].entries())
       expect(styles[index]).toMatch(new RegExp(`^${label}`, "u"));
-    expect(styles).toHaveLength(8);
+    expect(styles).toHaveLength(5);
   });
 
   it("closes nested outline actions and focuses the chosen heading", async () => {

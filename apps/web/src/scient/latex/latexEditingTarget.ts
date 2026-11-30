@@ -140,9 +140,6 @@ interface EditingPresentation {
   italic: boolean;
   underline: boolean;
   strike: boolean;
-  subscript: boolean;
-  superscript: boolean;
-  smallCaps: boolean;
   code: boolean;
   fontFamily: string | null;
   fontFamilyMixed: boolean;
@@ -165,9 +162,6 @@ function editingPresentation(editor: Editor | null, baseFontPt: 10 | 11 | 12): E
     italic: editor?.isActive("italic") ?? false,
     underline: Boolean(editor?.isActive("underline") || editor?.isActive("latexUline")),
     strike: editor?.isActive("latexStrike") ?? false,
-    subscript: editor?.isActive("latexSubscript") ?? false,
-    superscript: editor?.isActive("latexSuperscript") ?? false,
-    smallCaps: editor?.isActive("latexSmallCaps") ?? false,
     code: editor?.isActive("code") ?? false,
     fontFamily: font.family,
     fontFamilyMixed: font.familyMixed,
@@ -183,9 +177,6 @@ const sameEditingPresentation = (before: EditingPresentation, after: EditingPres
   before.italic === after.italic &&
   before.underline === after.underline &&
   before.strike === after.strike &&
-  before.subscript === after.subscript &&
-  before.superscript === after.superscript &&
-  before.smallCaps === after.smallCaps &&
   before.code === after.code &&
   before.fontFamily === after.fontFamily &&
   before.fontFamilyMixed === after.fontFamilyMixed &&

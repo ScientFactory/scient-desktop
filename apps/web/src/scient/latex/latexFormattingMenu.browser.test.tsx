@@ -22,9 +22,9 @@ import "./scient-latex.css";
 const draftKey = "synthetic-formatting-menu";
 let source = "";
 
-async function mount(_fixture: _Fixture) {
+async function mount(_fixture: _Fixture, body = "Hello world.") {
   await page.viewport(1400, 900);
-  source = "\\documentclass{article}\n\\begin{document}\nHello world.\n\\end{document}";
+  source = `\\documentclass{article}\n\\usepackage{amsmath}\n\\begin{document}\n${body}\n\\end{document}`;
   clearVisualDraft(draftKey);
   const host = document.createElement("div");
   host.style.cssText = "width:1200px;height:850px;position:relative;background:white;color:black;";
@@ -110,6 +110,26 @@ it("keeps Text > Formatting open across several styles, then Escape gives the ed
   await expect.poll(() => prose.matches(":focus-within")).toBe(true);
   expect(host.ownerDocument.querySelector('[role="menuitemcheckbox"]')).toBeNull();
   expect([editor.state.selection.from, editor.state.selection.to]).toEqual(selected);
+});
+
+it("closes Text > Formatting after a style inside a formula, which keeps focus", async () => {
+  await using _fixture = _createFixture();
+  const { host } = await mount(_fixture, "Before \\(x+y\\) after.");
+  await expect.poll(() => host.querySelector(".scient-latex-mathfield")).toBeTruthy();
+  await userEvent.click(host.querySelector<HTMLElement>(".scient-latex-mathfield")!);
+  await expect.poll(() => host.querySelector("math-field")).toBeTruthy();
+  const math = host.querySelector<HTMLElement>("math-field")!;
+  await userEvent.click(math);
+  await expect.poll(() => math.matches(":focus-within")).toBe(true);
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+  const before = source;
+
+  await page.getByRole("button", { name: "Text", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Formatting", exact: true }).click();
+  await page.getByRole("menuitemcheckbox", { name: /^Bold/u }).click();
+  await expect.poll(() => source).not.toBe(before);
+  await expect.poll(() => document.querySelector('[role="menuitemcheckbox"]')).toBeNull();
+  await expect.poll(() => math.matches(":focus-within")).toBe(true);
 });
 
 function _createFixture() {

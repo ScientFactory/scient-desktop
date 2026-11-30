@@ -325,7 +325,8 @@ function FormattingMenuItems({
 }) {
   const messages = useMessages();
   const active = new Set(snapshot.activeMarks);
-  // Same order as LaTeX Visual. Subscript, superscript and small caps have no default key.
+  // Same order as LaTeX Visual. Subscript, superscript and small caps are read and kept, but
+  // stay out of the menu (only styles everyone uses daily); their commands are remappable keys.
   const items: ReadonlyArray<{
     command: ScientMarkdownCommand;
     name: WritingCommandId;
@@ -336,9 +337,6 @@ function FormattingMenuItems({
     { command: "italic", name: "italic", mark: "em", shortcut: "italic" },
     { command: "underline", name: "underline", mark: "underline", shortcut: "underline" },
     { command: "strike", name: "strikethrough", mark: "strike", shortcut: "strike" },
-    { command: "subscript", name: "subscript", mark: "subscript", shortcut: "subscript" },
-    { command: "superscript", name: "superscript", mark: "superscript", shortcut: "superscript" },
-    { command: "small-caps", name: "smallCaps", mark: "small_caps", shortcut: "smallCaps" },
     { command: "inline-code", name: "inlineCode", mark: "code", shortcut: "inlineCode" },
   ];
   return (
