@@ -20,7 +20,13 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import { useQuietThreadShell } from "../../state/entities";
-import { useEnvironment, useEnvironmentMachines } from "../../state/environments";
+import {
+  useEnvironment,
+  useEnvironmentMachines,
+  usePrimaryEnvironmentId,
+} from "../../state/environments";
+import { literatureWatchOfScheduledTask } from "@scientfactory/scient-sources";
+import { useOpenWholeLibrary } from "~/scient/sources/useOpenWholeLibrary";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -364,6 +370,9 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
     text.trim().split(/\r?\n/, 1)[0] ??
     "";
 
+  // A literature watch owns its task; this computer's Library is the one that can show it.
+  const watchId = scheduledTaskId ? literatureWatchOfScheduledTask(scheduledTaskId) : null;
+  const libraryHere = ctx.activeThreadEnvironmentId === usePrimaryEnvironmentId();
   const revertTurnCount = row.revertTurnCount;
   const promptLink = promptLinkFor(text);
   // Find reads the DOM, so a folded prompt stays mounted but hidden while find is open.
@@ -411,7 +420,9 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
       {expanded ? (
         <div className="flex w-full max-w-[80%] items-center justify-end pe-1 text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100">
           <div className="flex shrink-0 items-center gap-2">
-            {scheduledTaskId ? (
+            {watchId !== null && libraryHere ? (
+              <OpenWatchButton watchId={watchId} />
+            ) : scheduledTaskId ? (
               <Link
                 to="/settings/scheduled-tasks"
                 search={{ environmentId: ctx.activeThreadEnvironmentId, taskId: scheduledTaskId }}
@@ -465,6 +476,15 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
         </div>
       ) : null}
     </div>
+  );
+}
+
+function OpenWatchButton({ watchId }: { readonly watchId: string }) {
+  const openLibrary = useOpenWholeLibrary();
+  return (
+    <InlineButton tone="muted" onClick={() => void openLibrary(watchId)}>
+      <T>Open watch</T>
+    </InlineButton>
   );
 }
 

@@ -1,3 +1,4 @@
+import { literatureWatchOfScheduledTask } from "@scientfactory/scient-sources";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
@@ -13,6 +14,7 @@ import {
   PencilIcon,
   PlayIcon,
   PlusIcon,
+  RadarIcon,
   Trash2Icon,
 } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
@@ -66,6 +68,7 @@ import { useNowMinute } from "../../hooks/useNowMinute";
 import {
   useEnvironment,
   useEnvironmentHttpBaseUrl,
+  usePrimaryEnvironmentId,
   type EnvironmentPresentation,
 } from "../../state/environments";
 import {
@@ -94,6 +97,7 @@ import { useSettingsScope } from "./SettingsScopeContext";
 import { useScheduledTaskLink } from "./useScheduledTaskLink";
 import { EnvironmentRow, useEnvironmentTransportLabel } from "./EnvironmentRow";
 import { SettingsGroup } from "./SettingsGroup";
+import { useOpenWholeLibrary } from "../../scient/sources/useOpenWholeLibrary";
 import { settingsScopeEnvironmentLabel, settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import {
   WEBHOOK_SIGNATURE_DEFAULTS,
@@ -409,9 +413,12 @@ export function ScheduledTasksSettings(target: {
     environmentId: EnvironmentId;
     task: ScheduledTask | null;
   } | null>(null);
+  // A literature watch owns its task, so no path into the editor admits one; Watches edits it.
   const openForEdit = (environmentId: EnvironmentId, task: ScheduledTask) => {
-    setEditor({ environmentId, task });
+    if (literatureWatchOfScheduledTask(task.id) === null) setEditor({ environmentId, task });
   };
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const openLibrary = useOpenWholeLibrary();
   const defaultEnvironment = environment ?? connectedEnvironments[0];
   const linkedEnvironmentId = target.environmentId ?? defaultEnvironment?.environmentId;
   const linkedEnvironmentConnected = environments.some(
@@ -436,9 +443,11 @@ export function ScheduledTasksSettings(target: {
     target.taskId,
     linkedTask?.id,
     () => {
-      if (editor === null && linkedTask && linkedEnvironmentId !== undefined) {
-        setEditor({ environmentId: linkedEnvironmentId, task: linkedTask });
-      }
+      if (!linkedTask || linkedEnvironmentId === undefined) return;
+      const watchId = literatureWatchOfScheduledTask(linkedTask.id);
+      if (watchId === null) {
+        if (editor === null) openForEdit(linkedEnvironmentId, linkedTask);
+      } else if (linkedEnvironmentId === primaryEnvironmentId) void openLibrary(watchId);
     },
     linkedEnvironmentId,
   );
@@ -828,6 +837,11 @@ function ScheduledTaskRow({
   const [busy, setBusy] = useState(false);
   const [deliveriesOpen, setDeliveriesOpen] = useState(false);
   const isWebhook = task.schedule.type === "webhook";
+  // A literature watch owns its task: Watches edits and deletes it, and would rebuild one deleted
+  // here. This computer's Library is the one Open watch can show.
+  const watchId = literatureWatchOfScheduledTask(task.id);
+  const openLibrary = useOpenWholeLibrary();
+  const libraryHere = environmentId === usePrimaryEnvironmentId();
   const toggle = useAtomCommand(serverEnvironment.setScheduledTaskEnabled, {
     label: "scheduled task enabled",
   });
@@ -927,10 +941,17 @@ function ScheduledTaskRow({
               <MoreHorizontalIcon className="size-4" />
             </MenuTrigger>
             <MenuPopup align="end">
-              <MenuItem onClick={onEdit}>
-                <PencilIcon />
-                <T>Edit</T>
-              </MenuItem>
+              {watchId === null ? (
+                <MenuItem onClick={onEdit}>
+                  <PencilIcon />
+                  <T>Edit</T>
+                </MenuItem>
+              ) : libraryHere ? (
+                <MenuItem onClick={() => void openLibrary(watchId)}>
+                  <RadarIcon />
+                  <T>Open watch</T>
+                </MenuItem>
+              ) : null}
               {isWebhook ? (
                 <MenuItem onClick={() => setDeliveriesOpen(true)}>
                   <InboxIcon />
@@ -942,11 +963,15 @@ function ScheduledTaskRow({
                   <T>Run now</T>
                 </MenuItem>
               )}
-              <MenuSeparator />
-              <MenuItem onClick={() => void act("delete")}>
-                <Trash2Icon />
-                <T context="verb, delete the scheduled task">Delete</T>
-              </MenuItem>
+              {watchId === null ? (
+                <>
+                  <MenuSeparator />
+                  <MenuItem onClick={() => void act("delete")}>
+                    <Trash2Icon />
+                    <T context="verb, delete the scheduled task">Delete</T>
+                  </MenuItem>
+                </>
+              ) : null}
             </MenuPopup>
           </Menu>
           {deliveriesOpen ? (

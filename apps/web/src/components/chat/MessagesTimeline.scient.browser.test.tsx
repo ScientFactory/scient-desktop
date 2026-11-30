@@ -12,6 +12,7 @@ import {
   EnvironmentId,
   MessageId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -78,6 +79,20 @@ vi.mock(import("../../state/entities"), async (original) => {
     },
   };
 });
+const watchLibrary = vi.hoisted(() => ({ primary: null as string | null, open: vi.fn() }));
+vi.mock(import("~/state/environments"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    usePrimaryEnvironmentId: (() => {
+      const primary = actual.usePrimaryEnvironmentId();
+      return watchLibrary.primary ?? primary;
+    }) as typeof actual.usePrimaryEnvironmentId,
+  };
+});
+vi.mock(import("~/scient/sources/useOpenWholeLibrary"), () => ({
+  useOpenWholeLibrary: () => watchLibrary.open,
+}));
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-local");
 const CREATED_AT = "2026-03-17T19:12:28.000Z";
@@ -475,6 +490,21 @@ describe("MessagesTimeline Scient messages", () => {
       localImageUrl,
     );
     expect(screen.container.querySelector('[title="link tip"], [title="image tip"]')).toBeNull();
+  });
+  it("opens a watch's automation in Watches where its Library is, never in the editor", async () => {
+    watchLibrary.primary = ENVIRONMENT_ID;
+    watchLibrary.open.mockReset();
+    await using screen = await renderTimeline([
+      message("Run the watch\n\nSearch the services.", {
+        scheduledTaskId: ScheduledTaskId.make("scheduled-task:watch-replay"),
+      }),
+    ]);
+    await click(screen.button(/^Automation/));
+    const links = [...screen.container.querySelectorAll("a")];
+    expect(links.some((anchor) => anchor.textContent === "Open automation")).toBe(false);
+    await click(screen.button("Open watch"));
+    expect(watchLibrary.open).toHaveBeenCalledWith("watch-replay");
+    watchLibrary.primary = null;
   });
   it("forks from a completed assistant response", async () => {
     const onForkFromRun = vi.fn(async () => {});

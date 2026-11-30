@@ -132,6 +132,8 @@ import { settleInBatches } from "./settleInBatches";
 import { SourcesNameDialog, type SourcesNameRequest } from "./SourcesNameDialog";
 import { useSourcesOrganize } from "./useSourcesOrganize";
 import { SystematicReviewsView } from "./SystematicReviews";
+import { LiteratureWatchesView } from "./LiteratureWatches";
+import { useLiteratureWatchList } from "./useLiteratureWatches";
 import { isReferenceFileName } from "./referenceFileSummary";
 import { SourcesHeaderMenu } from "./SourcesHeaderMenu";
 import { ImportPackageSubmenu } from "./ProjectPackageMenu";
@@ -391,6 +393,14 @@ export function ScientSourcesPanel(props: {
   });
   const [nameRequest, setNameRequest] = useState<SourcesNameRequest | null>(null);
   const [showingReviews, setShowingReviews] = useState(false);
+  // Watches over the list; `opened` is a watch asked for from elsewhere, and `key` starts afresh.
+  const [showingWatches, setShowingWatches] = useState<{
+    readonly opened: string | null;
+    readonly key: number;
+  } | null>(null);
+  const showWatches = (opened: string | null) =>
+    setShowingWatches((current) => ({ opened, key: (current?.key ?? 0) + 1 }));
+  const watches = useLiteratureWatchList({ environmentId: props.environmentId, root: props.root });
   const [showingDuplicates, setShowingDuplicates] = useState<DuplicatesSection | null>(null);
   const [showingRecentChanges, setShowingRecentChanges] = useState(false);
   /** The join whose differences are shown, over Recent changes. */
@@ -438,6 +448,7 @@ export function ScientSourcesPanel(props: {
   if (previousPanelContext.context !== panelContext) {
     setPreviousPanelContext({ context: panelContext });
     setShowingReviews(false);
+    setShowingWatches(null);
     setShowingDuplicates(null);
     setSelectedSourceId(null);
     setEditingSource(false);
@@ -499,6 +510,7 @@ export function ScientSourcesPanel(props: {
   useLiveRefresh(
     () => {
       void sources.refreshOverview().catch(() => undefined);
+      void watches.reload();
     },
     { key: `scient-sources:${panelContext}` },
   );
@@ -568,14 +580,16 @@ export function ScientSourcesPanel(props: {
     organize.clearSelection();
     void sources.selectScope(scope);
   };
-  // The whole-Library request shows the list, over any source, review or duplicate view left open.
-  // Selecting reloads the list, which also picks up a folder set up just before the request. A
-  // project server ignores the scope and keeps listing its project.
-  const showWholeLibrary = useStableCallback(() => {
+  // The whole-Library request shows the list, or one of its watches, over any source, review or
+  // duplicate view left open. Selecting reloads the list, which also picks up a folder set up just
+  // before the request. A project server ignores the scope and keeps listing its project.
+  const showWholeLibrary = useStableCallback((watchId: string | undefined) => {
     setSelectedSourceId(null);
     setEditingSource(false);
     setHistorySourceId(null);
     setShowingReviews(false);
+    if (watchId) showWatches(watchId);
+    else setShowingWatches(null);
     setShowingDuplicates(null);
     selectScope("library");
   });
@@ -1745,6 +1759,27 @@ export function ScientSourcesPanel(props: {
     );
   }
 
+  if (showingWatches) {
+    return withActivity(
+      <LiteratureWatchesView
+        key={showingWatches.key}
+        environmentId={props.environmentId}
+        root={props.root}
+        list={watches}
+        initialWatchId={showingWatches.opened}
+        onOpenSource={(sourceId) => {
+          // A kept paper is in the personal Library, not necessarily in this project.
+          setShowingWatches(null);
+          setPackageSources(null);
+          organize.clearFilter();
+          organize.clearSelection();
+          void sources.selectScope("library").then(() => setSelectedSourceId(sourceId));
+        }}
+        onBack={() => setShowingWatches(null)}
+      />,
+    );
+  }
+
   if (showingReviews) {
     return withActivity(
       <SystematicReviewsView
@@ -2020,6 +2055,8 @@ export function ScientSourcesPanel(props: {
               onOpenReviews={() => setShowingReviews(true)}
               {...(scopes
                 ? {
+                    onOpenWatches: () => showWatches(null),
+                    watchesUnread: watches.list?.unread ?? 0,
                     onOpenDuplicates: () => setShowingDuplicates("pairs"),
                     onOpenRecentChanges: () => setShowingRecentChanges(true),
                   }
