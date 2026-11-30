@@ -2731,6 +2731,7 @@
   "f6be9ba107dda27d": "Échec du report des fils",
   "8d59f1cbf0e2bad2": "{count, plural, one {Supprimer {count} fil ?} other {Supprimer {count} fils ?}}",
   "a1e95451f9afe978": "Cela efface définitivement l’historique de conversation de ces fils.",
+  "f0a1b2f676e8b6fb": "Les discussions secondaires et les conversations des sous-agents seront également supprimées.",
   "2528011846908083": "Échec de la suppression des fils",
   "55d6dea5414babc3": "Impossible de créer le fil",
   "ad170edd1d29d3f0": "Projet créé",

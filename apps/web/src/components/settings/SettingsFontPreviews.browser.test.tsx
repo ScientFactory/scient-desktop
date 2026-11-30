@@ -9,12 +9,17 @@ import { TerminalFontPreview } from "./SettingsFontPreviews";
 it("scrolls Settings when wheeling over the initialized terminal preview", async () => {
   using create = vi.spyOn(GhosttyTerminalSurface, "create");
   await using screen = await render(
-    <div data-testid="settings-scroll" className="h-96 w-160 overflow-y-auto">
-      <div className="h-64" />
+    // SCIENT-FORK:START — Scient's CSS omits Tailwind classes used only in tests.
+    <div
+      data-testid="settings-scroll"
+      style={{ height: "24rem", width: "40rem", overflowY: "auto" }}
+    >
+      <div style={{ height: "16rem" }} />
       <TerminalFontPreview family="monospace" size={13} />
       <button type="button">Next setting</button>
-      <div className="h-160" />
+      <div style={{ height: "40rem" }} />
     </div>,
+    // SCIENT-FORK:END
   );
   await vi.waitFor(() => expect(create).toHaveBeenCalled());
   await Promise.all(create.mock.results.map((result) => result.value));

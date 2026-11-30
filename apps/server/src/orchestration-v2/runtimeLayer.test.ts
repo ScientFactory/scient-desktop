@@ -3765,10 +3765,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
-  it.effect("deleting a thread deletes nested and archived subagent threads", () =>
+  it.effect("deleting a thread includes descendants created while waiting on a child", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
+      const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
       const now = yield* DateTime.now;
       const parentId = ThreadId.make("runtime-delete-nested-parent");
       const childId = ThreadId.make("runtime-delete-nested-child");
@@ -3809,17 +3810,42 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       yield* eventSink.write({
         events: [
           subagentOf(childId, parentId, true),
-          subagentOf(grandchildId, childId, false),
           // A sibling's subagent in the same family stays.
           subagentOf(otherId, ThreadId.make("runtime-delete-nested-sibling"), false),
         ],
       });
 
-      yield* orchestrator.dispatch({
-        type: "thread.delete",
-        commandId: CommandId.make("runtime-delete-nested-delete"),
-        threadId: parentId,
-      });
+      // SCIENT-FORK: let the child commit a new subagent after deletion finds the child.
+      const deletionQueued = yield* Deferred.make<void>();
+      const withLock = executor.withLock;
+      const observeLock: typeof withLock = (key, effect) =>
+        key === childId
+          ? Deferred.succeed(deletionQueued, undefined).pipe(Effect.andThen(withLock(key, effect)))
+          : withLock(key, effect);
+      const lockSpy = vi.spyOn(executor, "withLock").mockImplementation(observeLock);
+      yield* Effect.gen(function* () {
+        const deletion = yield* withLock(
+          childId,
+          Effect.gen(function* () {
+            const deletion = yield* orchestrator
+              .dispatch({
+                type: "thread.delete",
+                commandId: CommandId.make("runtime-delete-nested-delete"),
+                threadId: parentId,
+              })
+              .pipe(Effect.forkChild({ startImmediately: true }));
+            yield* Effect.raceFirst(
+              Deferred.await(deletionQueued),
+              Fiber.join(deletion).pipe(
+                Effect.andThen(Effect.die("Deletion bypassed the child's thread lock.")),
+              ),
+            );
+            yield* eventSink.write({ events: [subagentOf(grandchildId, childId, false)] });
+            return deletion;
+          }),
+        );
+        yield* Fiber.join(deletion);
+      }).pipe(Effect.ensuring(Effect.sync(() => lockSpy.mockRestore())));
 
       assert.isNotNull((yield* orchestrator.getThreadProjection(childId)).thread.deletedAt);
       assert.isNotNull((yield* orchestrator.getThreadProjection(grandchildId)).thread.deletedAt);

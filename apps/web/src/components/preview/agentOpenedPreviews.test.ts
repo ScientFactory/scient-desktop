@@ -301,7 +301,8 @@ describe("dockFloatingPreviewInPanel", () => {
     useRightPanelStore.getState().close(ref);
     usePreviewMiniPlayerStore.getState().open(ref, browserMiniPlayerSource("tab_panel"));
     dockFloatingPreviewInPanel(ref);
-    expect(miniPlayerSource()).toEqual(browserMiniPlayerSource("tab_panel"));
+    // SCIENT-FORK: Scient's player content also carries its key.
+    expect(miniPlayerSource()).toMatchObject(browserMiniPlayerSource("tab_panel"));
 
     useRightPanelStore.getState().toggleVisibility(ref);
     dockFloatingPreviewInPanel(ref);
@@ -309,7 +310,7 @@ describe("dockFloatingPreviewInPanel", () => {
 
     usePreviewMiniPlayerStore.getState().open(ref, browserMiniPlayerSource("tab_other"));
     dockFloatingPreviewInPanel(ref);
-    expect(miniPlayerSource()).toEqual(browserMiniPlayerSource("tab_other"));
+    expect(miniPlayerSource()).toMatchObject(browserMiniPlayerSource("tab_other"));
   });
 });
 

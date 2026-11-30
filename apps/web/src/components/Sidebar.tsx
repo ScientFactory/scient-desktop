@@ -2843,6 +2843,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 count,
               }),
               gt("This permanently clears conversation history for these threads."),
+              gt("Side chats and subagent conversations will also be deleted."),
             ].join("\n"),
             { variant: "destructive" },
           ),
@@ -3269,6 +3270,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   [
                     gt('Delete thread "{title}"?', { title: thread.title }),
                     gt("This permanently clears conversation history for this thread."),
+                    gt("Side chats and subagent conversations will also be deleted."),
                   ].join("\n"),
                   { variant: "destructive" },
                 ),

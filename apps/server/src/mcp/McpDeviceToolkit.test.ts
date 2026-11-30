@@ -177,12 +177,14 @@ it.effect("a failure whose result is only its message still reports its code", (
       properties: {
         tool: "device_list",
         outcome: "error",
-        errorCode: "DeviceToolUnavailableError",
+        // SCIENT-FORK: Scient reports closed snake_case codes.
+        errorCode: "device_tool_unavailable",
       },
     });
     // The thread's feedback report about this tool can name the failure.
     expect(failures.latest(threadId, "device_list", yield* Clock.currentTimeMillis)).toBe(
-      "DeviceToolUnavailableError",
+      // SCIENT-FORK: the same closed code analytics reports.
+      "device_tool_unavailable",
     );
   }).pipe(
     Effect.provide(

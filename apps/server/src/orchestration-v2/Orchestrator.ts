@@ -19506,17 +19506,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : threadDispatch.withLock(command.sourceThreadId, targetLocked);
       // SCIENT-FORK:END
     }
-    if (
-      command.type === "thread.delete" ||
-      command.type === "thread.archive" ||
-      command.type === "thread.unarchive"
-    ) {
-      const cascade = threadDispatch.withLock(
+    // SCIENT-FORK:START — a child can start another subagent while deletion waits for its lock.
+    if (command.type === "thread.delete") {
+      const commitCascade = (
+        lockedIds: ReadonlySet<ThreadId>,
+      ): Effect.Effect<OrchestratorV2DispatchResult, OrchestratorV2Error> =>
+        liveDeletionCascadeIds(command.threadId).pipe(
+          Effect.flatMap((cascadeIds) => {
+            const missingIds = cascadeIds.filter((id) => !lockedIds.has(id));
+            if (missingIds.length === 0) return dispatchWithReceiptEffect(command, cascadeIds);
+            // Keep existing locks held and take newly found ancestors before their descendants.
+            return missingIds.reduceRight(
+              (locked, id) => threadDispatch.withLock(id, locked),
+              Effect.suspend(() => commitCascade(new Set([...lockedIds, ...missingIds]))),
+            );
+          }),
+        );
+      return yield* threadDispatch.withDeletionLock(
+        threadDispatch.withLock(command.threadId, commitCascade(new Set())),
+      );
+    }
+    // SCIENT-FORK:END
+    if (command.type === "thread.archive" || command.type === "thread.unarchive") {
+      return yield* threadDispatch.withLock(
         command.threadId,
-        (command.type === "thread.delete"
-          ? liveDeletionCascadeIds(command.threadId)
-          : liveSideChatIds(command.threadId)
-        ).pipe(
+        liveSideChatIds(command.threadId).pipe(
           Effect.flatMap((cascadeIds) =>
             // reduceRight takes the first id's lock first, so ancestors lock before descendants.
             cascadeIds.reduceRight(
@@ -19526,9 +19540,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ),
         ),
       );
-      return yield* command.type === "thread.delete"
-        ? threadDispatch.withDeletionLock(cascade)
-        : cascade;
     }
     // Taken before the lineage read, so a message whose read yields keeps its
     // place ahead of later messages to the same thread.

@@ -2731,6 +2731,7 @@
   "f6be9ba107dda27d": "Threads konnten nicht zurückgestellt werden",
   "8d59f1cbf0e2bad2": "{count, plural, one {{count} Thread löschen?} other {{count} Threads löschen?}}",
   "a1e95451f9afe978": "Dadurch wird der Gesprächsverlauf dieser Threads dauerhaft gelöscht.",
+  "f0a1b2f676e8b6fb": "Auch Seitenchats und Unterhaltungen mit Subagenten werden gelöscht.",
   "2528011846908083": "Threads konnten nicht gelöscht werden",
   "55d6dea5414babc3": "Thread konnte nicht erstellt werden",
   "ad170edd1d29d3f0": "Projekt erstellt",

@@ -2731,6 +2731,7 @@
   "f6be9ba107dda27d": "No se pudieron posponer los hilos",
   "8d59f1cbf0e2bad2": "{count, plural, one {¿Eliminar {count} hilo?} other {¿Eliminar {count} hilos?}}",
   "a1e95451f9afe978": "Esto borra de forma permanente el historial de conversación de estos hilos.",
+  "f0a1b2f676e8b6fb": "También se eliminarán los chats secundarios y las conversaciones de los subagentes.",
   "2528011846908083": "No se pudieron eliminar los hilos",
   "55d6dea5414babc3": "No se pudo crear el hilo",
   "ad170edd1d29d3f0": "Proyecto creado",

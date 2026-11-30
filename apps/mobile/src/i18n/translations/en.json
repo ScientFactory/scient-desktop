@@ -2526,6 +2526,7 @@
   "0828126ed7f9d3f5": "This thread is working. Interrupt it first, then try again.",
   "3e36eba09bae8803": "Delete thread?",
   "f648c00c1c86f594": "“{title}” will be permanently deleted, including its terminal history.",
+  "f0a1b2f676e8b6fb": "Side chats and subagent conversations will also be deleted.",
   "7089864a172bd9e3": "Delete",
   "4ef62b5dbba907d2": "Could not undo unpin",
   "f8b89d159e44c512": "Could not undo settle",

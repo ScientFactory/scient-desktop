@@ -980,7 +980,9 @@ describe("MessagesTimeline messages", () => {
     const timeline = (streaming: boolean) => (
       <MessagesTimeline
         {...props}
-        timelineEntries={[message("\n", { role: "assistant", streaming })]}
+        // SCIENT-FORK: Scient's streamed reveal (useStreamingBlockEntrance) keeps an unmounted
+        // answer's progress by message id, so this reply's id stays out of later tests.
+        timelineEntries={[message("\n", { role: "assistant", streaming }, "empty-response")]}
       />
     );
     await using screen = await renderElement(timeline(true));
@@ -1982,7 +1984,11 @@ describe("MessagesTimeline messages", () => {
       await act(() => {
         void props.listRef.current!.scrollToEnd({ animated: false });
       });
-      await vi.waitFor(() => expect(props.listRef.current!.getState().isFollowingEnd).toBe(true));
+      // SCIENT-FORK:START — Scient's list never pins its end, so it never follows it.
+      await vi.waitFor(() =>
+        expect(resolveTimelineIsAtEnd(props.listRef.current!.getState())).toBe(true),
+      );
+      // SCIENT-FORK:END
     } else {
       await vi.waitFor(async () => {
         await act(() => {

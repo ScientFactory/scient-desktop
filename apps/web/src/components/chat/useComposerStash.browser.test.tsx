@@ -165,7 +165,7 @@ function queuedEditInput(
   const environmentId = EnvironmentId.make("stash-env");
   return {
     // SCIENT-FORK:START — Scient's composer also flags the open queued edit.
-    isEditingQueuedMessage: true,
+    isEditingQueuedMessage: editingQueuedMessage !== undefined,
     // SCIENT-FORK:END
     environmentId,
     composerDraftTarget: target,

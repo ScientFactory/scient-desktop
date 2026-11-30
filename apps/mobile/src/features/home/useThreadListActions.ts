@@ -236,7 +236,9 @@ function confirmThreadDeletion(
   );
   Dialog.confirm({
     title,
-    message,
+    message: [message, m(msg("Side chats and subagent conversations will also be deleted."))].join(
+      "\n",
+    ),
     confirmText: m(msg("Delete", { $context: "verb, confirms deleting a thread" })),
     destructive: true,
     onConfirm: () => {

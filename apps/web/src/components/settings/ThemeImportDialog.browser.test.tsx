@@ -465,9 +465,11 @@ it("names a duplicated theme in the UI language", async () => {
     </GTProvider>,
   );
 
-  await page.getByRole("button", { name: "T3 Code duplizieren" }).click();
+  // SCIENT-FORK:START — Scient's standard theme is labelled "Scient".
+  await page.getByRole("button", { name: "Scient duplizieren" }).click();
 
-  expect(useThemeEditorStore.getState().session?.seedName).toBe("T3 Code Kopie");
+  expect(useThemeEditorStore.getState().session?.seedName).toBe("Scient Kopie");
+  // SCIENT-FORK:END
 });
 
 it.each(["failed read", "batch install"])(

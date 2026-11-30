@@ -2731,6 +2731,7 @@
   "f6be9ba107dda27d": "Falha ao adiar as threads",
   "8d59f1cbf0e2bad2": "{count, plural, one {Excluir {count} thread?} other {Excluir {count} threads?}}",
   "a1e95451f9afe978": "Isso apaga permanentemente o histórico de conversa dessas threads.",
+  "f0a1b2f676e8b6fb": "Os chats secundários e as conversas dos subagentes também serão excluídos.",
   "2528011846908083": "Falha ao excluir as threads",
   "55d6dea5414babc3": "Não foi possível criar a thread",
   "ad170edd1d29d3f0": "Projeto criado",

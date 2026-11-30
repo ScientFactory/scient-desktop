@@ -103,7 +103,11 @@ describe("CloudLinkRow", () => {
     server.managedTunnelActive = true;
     await using screen = await render(<AccessRow environmentId={environmentId} />);
 
-    await expect.element(screen.getByRole("switch", { name: "Enable T3 Connect" })).toBeChecked();
+    // SCIENT-FORK:START — the switch names Scient Connect.
+    await expect
+      .element(screen.getByRole("switch", { name: "Enable Scient Connect" }))
+      .toBeChecked();
+    // SCIENT-FORK:END
     expect(server.started).toBe(2);
   });
 
@@ -117,7 +121,8 @@ describe("CloudLinkRow", () => {
     await using screen = await render(
       <AccessRow environmentId={EnvironmentId.make("still-reading")} />,
     );
-    const toggle = screen.getByRole("switch", { name: "Enable T3 Connect" });
+    // SCIENT-FORK: the switch names Scient Connect.
+    const toggle = screen.getByRole("switch", { name: "Enable Scient Connect" });
     await expect.element(toggle).toBeDisabled();
 
     answer();

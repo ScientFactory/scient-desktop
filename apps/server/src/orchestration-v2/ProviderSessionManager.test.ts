@@ -5322,7 +5322,7 @@ it.effect("ProviderSessionManagerV2 release retries leave a replacement session 
 );
 
 it.effect(
-  "ProviderSessionManagerV2 a release status write in flight does not overwrite a replacement",
+  "ProviderSessionManagerV2 keeps the session id reserved while release status persists",
   () =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
@@ -5377,7 +5377,7 @@ it.effect(
 );
 
 it.effect(
-  "ProviderSessionManagerV2 a late release keeps the status of a replacement that already ended",
+  "ProviderSessionManagerV2 records a replacement error after the prior runtime finishes closing",
   () =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
@@ -5404,7 +5404,7 @@ it.effect(
           .pipe(Effect.map((projection) => projection.providerSessions.at(-1)?.status));
         yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
 
-        // The old runtime is still shutting down after it left the live map...
+        // The retiring runtime is still shutting down.
         const closing = yield* manager.close(providerSessionId).pipe(Effect.forkChild);
         yield* Queue.take(scopeCloseReached);
 
@@ -5420,7 +5420,7 @@ it.effect(
         assert.equal(yield* latestStatus, "stopped");
         // SCIENT-FORK:END
 
-        // ...while a replacement opens and fails, leaving the live map empty again.
+        // The replacement can now open, and its failure leaves the live map empty.
         yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
         yield* manager.release({
           providerSessionId,
@@ -5428,7 +5428,6 @@ it.effect(
           detail: "replacement failed",
         });
         assert.isFalse(yield* manager.isLive(providerSessionId));
-        assert.equal(yield* latestStatus, "error");
 
         assert.equal((yield* Ref.get(state)).openCount, 2);
         assert.equal(yield* latestStatus, "error");

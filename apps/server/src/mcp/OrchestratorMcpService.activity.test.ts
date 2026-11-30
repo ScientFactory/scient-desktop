@@ -43,6 +43,8 @@ import type * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
 import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionManager.ts";
+// SCIENT-FORK: the waiting-status read derives its shell with the production builder.
+import { threadShellFromProjection } from "@t3tools/shared/orchestrationV2ThreadShell";
 
 const layerOrchestratorService = OrchestratorMcpService.layer.pipe(
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
@@ -373,6 +375,7 @@ it("readThread preserves caller access errors and matches shell status and lates
   }).pipe(Effect.provide(layer), Effect.runPromise);
 });
 
+// SCIENT-FORK:START — readThread status now comes from the shell; build it as production does.
 it("readThread prefers waiting activity status over a newer cancelled queued run", async () => {
   const projection = {
     thread: baseThread({
@@ -386,6 +389,12 @@ it("readThread prefers waiting activity status over a newer cancelled queued run
       makeRun({ id: cancelledRunId, ordinal: 2, status: "cancelled" }),
     ],
     visibleTurnItems: [],
+    turnItems: [],
+    attempts: [],
+    nodes: [],
+    plans: [],
+    providerSessions: [],
+    providerThreads: [],
     runtimeRequests: [],
     messages: [],
     providerTurns: [],
@@ -412,9 +421,7 @@ it("readThread prefers waiting activity status over a newer cancelled queued run
               : Effect.die(`unexpected thread ${threadId}`),
           getThreadShell: (threadId) =>
             Effect.succeed(
-              threadId === parentThreadId
-                ? (projection.thread as unknown as OrchestrationV2ThreadShell)
-                : null,
+              threadId === parentThreadId ? threadShellFromProjection(projection, () => []) : null,
             ),
           getProjectThreadRecords: (input) =>
             input.threadId === parentThreadId
@@ -447,6 +454,7 @@ it("readThread prefers waiting activity status over a newer cancelled queued run
     expect(result.thread.activeRunId).toBe(activeRunId);
   }).pipe(Effect.provide(layer), Effect.runPromise);
 });
+// SCIENT-FORK:END
 
 it("readThread pages cut-off text without splitting an emoji across pages", async () => {
   const text = "a😀bc";

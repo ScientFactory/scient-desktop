@@ -2731,6 +2731,7 @@
   "f6be9ba107dda27d": "Failed to snooze threads",
   "8d59f1cbf0e2bad2": "{count, plural, one {Delete {count} thread?} other {Delete {count} threads?}}",
   "a1e95451f9afe978": "This permanently clears conversation history for these threads.",
+  "f0a1b2f676e8b6fb": "Side chats and subagent conversations will also be deleted.",
   "2528011846908083": "Failed to delete threads",
   "55d6dea5414babc3": "Could not create thread",
   "ad170edd1d29d3f0": "Project created",
