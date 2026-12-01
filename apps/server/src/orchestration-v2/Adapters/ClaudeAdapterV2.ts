@@ -4465,6 +4465,7 @@ export function claudeAutoModeUnavailableNotice(
       return `Asking about each action: this project's Claude settings turn auto mode off. ${switchMode}, or change the setting.`;
     case "settings":
       return `Asking about each action: Claude's settings turn auto mode off. ${switchMode}, or change the setting.`;
+    case "platform-sandbox": // SCIENT-FORK: only Grok Build reports it.
     case undefined:
       return `Asking about each action: Claude's auto mode is unavailable here, and Claude did not say why. Some models have none. ${switchMode}, or try another model.`;
   }

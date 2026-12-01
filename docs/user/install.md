@@ -120,8 +120,8 @@ computer.
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Codex               | [Connect with ChatGPT](./providers-codex.md#connect-with-chatgpt), or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`. |
 | Claude              | Install [Claude Code](https://claude.com/product/claude-code), then run `claude auth login`.                                                              |
-| Cursor              | Install [Cursor CLI](https://cursor.com/cli), then run `agent login`.                                                                                     |
-| Grok                | Install [Grok CLI](https://x.ai/cli), then run `grok login`.                                                                                              |
+| Grok Build          | Turn it on and sign in from **Settings → Providers**, or set `CURSOR_API_KEY`. No CLI is needed. See [Grok Build](./providers-cursor.md).                 |
+| Grok CLI (legacy)   | Install [Grok CLI](https://x.ai/cli), then run `grok login`.                                                                                              |
 | Kiro                | Install [Kiro CLI](https://kiro.dev/docs/cli/), then run `kiro-cli login`.                                                                                |
 | OpenCode            | Install [OpenCode](https://opencode.ai), then run `opencode auth login`.                                                                                  |
 | Antigravity         | Install and sign in with Google from Scient's provider settings.                                                                                          |
@@ -132,8 +132,7 @@ computer.
 
 Provider CLIs must be on the server's `PATH`. If Scient cannot find one, set its
 **Binary path** in provider settings, especially when using a version manager.
-Cursor's executable is `cursor-agent`, although its login command is
-`agent login`. Codex connected through ChatGPT and Antigravity can use their
+Grok Build doesn't need a CLI. Codex connected through ChatGPT and Antigravity can use their
 managed runtimes without a `PATH` entry.
 
 Scient warns when a provider version has known compatibility problems with your
@@ -148,7 +147,7 @@ available version. **Update now** runs the installer that owns the CLI
 CLI's own update command when Scient cannot tell. Claude, Codex, and OpenCode
 installs Scient cannot identify stay manual: update them through the installer
 you used. Update a CLI installed with mise through mise, and one installed with
-Nix through Nix. Cursor and Antigravity update with Scient. Homebrew and
+Nix through Nix. Grok Build and Antigravity update with Scient. Homebrew and
 Chocolatey installs compare against the version their package manager offers,
 which can trail the npm release; update Claude installed with Chocolatey through
 Chocolatey.
@@ -163,8 +162,8 @@ base URL. Mark secret values as sensitive; after saving, Scient does not display
 their original values.
 
 For provider-specific setup and accounts, see [Codex](./providers-codex.md),
-[Claude](./providers-claude.md), [Cursor](./providers-cursor.md),
-[Grok](./providers-grok.md), [Droid](./providers-droid.md),
+[Claude](./providers-claude.md), [Grok Build](./providers-cursor.md),
+[Grok CLI](./providers-grok.md), [Droid](./providers-droid.md),
 [OpenCode](./providers-opencode.md), [Antigravity](./providers-antigravity.md),
 [Kiro](./providers-kiro.md), [Muse Code](./providers-muse.md), [Pi](./providers-pi.md),
 [Oh My Pi](./providers-omp.md), [fx](./providers-fx.md), and
@@ -196,9 +195,9 @@ greater than 2147483647; unset or invalid values keep the defaults.
 | ------------------- | -------------------------------------- |
 | Codex               | `T3CODE_CODEX_PROBE_TIMEOUT_MS`        |
 | Claude              | `T3CODE_CLAUDE_PROBE_TIMEOUT_MS`       |
-| Cursor              | `T3CODE_CURSOR_PROBE_TIMEOUT_MS`       |
+| Grok Build          | `T3CODE_CURSOR_PROBE_TIMEOUT_MS`       |
 | Antigravity         | `T3CODE_ANTIGRAVITY_PROBE_TIMEOUT_MS`  |
-| Grok                | `T3CODE_GROK_PROBE_TIMEOUT_MS`         |
+| Grok CLI (legacy)   | `T3CODE_GROK_PROBE_TIMEOUT_MS`         |
 | Kiro                | `T3CODE_KIRO_PROBE_TIMEOUT_MS`         |
 | fx                  | `T3CODE_FX_PROBE_TIMEOUT_MS`           |
 | Pi                  | `T3CODE_PI_PROBE_TIMEOUT_MS`           |

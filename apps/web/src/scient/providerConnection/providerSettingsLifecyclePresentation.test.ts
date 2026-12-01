@@ -228,6 +228,34 @@ describe("provider settings lifecycle presentation", () => {
     ).toMatchObject({ kind: "not-installed", actionLabel: "Install" });
   });
 
+  it("asks only for sign-in when the optional CLI beside a bundled SDK is missing", () => {
+    expect(
+      providerSettingsLifecyclePresentation(
+        provider({
+          instanceId: ProviderInstanceId.make("cursor"),
+          driver: ProviderDriverKind.make("cursor"),
+          installed: true,
+          connection: {
+            methods: ["cursor_browser"],
+            canDisconnect: false,
+            operation: null,
+            runtime: {
+              source: "missing",
+              supportTier: "fully_assisted",
+              target: "darwin-arm64",
+              actions: ["install"],
+              managedVersion: null,
+              previousManagedVersion: null,
+              operation: null,
+              message: "Install available.",
+            },
+          },
+        }),
+        "Grok Build",
+      ),
+    ).toMatchObject({ kind: "sign-in-required", actionLabel: "Sign in" });
+  });
+
   it("offers sign in after installation", () => {
     expect(
       providerSettingsLifecyclePresentation(provider({ installed: true }), "Codex"),

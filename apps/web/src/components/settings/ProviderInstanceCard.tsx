@@ -815,6 +815,7 @@ interface ProviderInstanceCardProps {
   readonly onDelete?: (() => void) | undefined;
   readonly headerAction?: ReactNode | undefined;
   readonly setup?: ReactNode;
+  readonly notice?: ReactNode; // SCIENT-FORK: shown under the status on every tab.
   readonly runtime?: ReactNode;
   readonly hiddenModels: ReadonlyArray<string>;
   readonly favoriteModels: ReadonlyArray<string>;
@@ -894,6 +895,7 @@ export function ProviderInstanceCard({
   onDelete,
   headerAction,
   setup,
+  notice, // SCIENT-FORK
   runtime,
   hiddenModels,
   favoriteModels,
@@ -1530,6 +1532,8 @@ export function ProviderInstanceCard({
           </Button>
         </div>
       ) : null}
+      {/* SCIENT-FORK */}
+      {notice}
     </>
   );
 

@@ -53,7 +53,7 @@ import { discoverGrokSkills } from "./skills.ts";
 import { grokProbeEnvironment } from "./probeEnvironment.ts";
 
 const GROK_PRESENTATION = {
-  displayName: "Grok",
+  displayName: "Grok CLI (legacy)", // SCIENT-FORK
   supportsConversationRollback: false,
   showInteractionModeToggle: false,
   supportedRuntimeModes: GROK_SUPPORTED_RUNTIME_MODES,
@@ -91,7 +91,7 @@ const decodeGrokSubscriptionInfo = Schema.decodeUnknownOption(GrokSubscriptionIn
 const GROK_BUILT_IN_MODELS: ReadonlyArray<ServerProviderModel> = [
   {
     slug: GROK_DEFAULT_MODEL_SLUG,
-    name: "Grok Build",
+    name: "Grok CLI default", // SCIENT-FORK: "Grok Build" names the SDK provider.
     isCustom: false,
     capabilities: EMPTY_CAPABILITIES,
   },

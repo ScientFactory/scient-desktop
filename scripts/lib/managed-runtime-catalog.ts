@@ -749,7 +749,12 @@ export function parseDroidStableVersion(source: string): string {
 }
 
 export function parseGrokStableVersion(source: string): string {
-  return strictVersion(source, "Grok stable channel");
+  const version = strictVersion(source, "Grok stable channel");
+  // Grok 2 replaces the agent behind `grok` and is not qualified for the legacy CLI provider.
+  if (!version.startsWith("1.")) {
+    throw new Error(`Grok stable channel moved to ${version}; only Grok 1.x is qualified.`);
+  }
+  return version;
 }
 
 async function discoverCodex(fetch_: Fetch): Promise<ManagedRuntimeCatalogProviderData> {

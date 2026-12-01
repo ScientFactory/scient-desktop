@@ -33,13 +33,14 @@ const PROVIDER_OPTIONS_UNORDERED: Array<{
   },
   {
     value: ProviderDriverKind.make("cursor"),
-    label: "Cursor",
+    label: "Grok Build",
     available: true,
     pickerSidebarBadge: "new",
   },
   {
     value: ProviderDriverKind.make("grok"),
-    label: "Grok",
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- provider name
+    label: "Grok CLI (legacy)",
     available: true,
     pickerSidebarBadge: "new",
   },

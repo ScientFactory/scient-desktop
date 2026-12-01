@@ -118,7 +118,7 @@ Opus 5.5 for Anthropic, and Grok 4.7 for Cursor when the account reports them.
 Reasoning starts at Medium for ChatGPT and Anthropic models and at High for Cursor's,
 when the model offers it. Saved model and reasoning choices remain in effect, and custom
 models keep their own defaults. Hidden or unavailable models are excluded from automatic
-selection. Cursor's separate provider uses the same model preference. Antigravity's
+selection. Grok Build, Scient's separate provider, uses the same model preference. Antigravity's
 separate provider prefers Gemini 4 Hydrogen at High reasoning, and the separate Codex
 and Claude providers start at Medium.
 

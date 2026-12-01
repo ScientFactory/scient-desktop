@@ -152,7 +152,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         const result = yield* Effect.result(attempt.waitForCompletion);
         expect(result._tag).toBe("Failure");
         if (result._tag === "Failure")
-          expect(result.failure.message).toBe("Cursor sign-in failed. Start sign-in again.");
+          expect(result.failure.message).toBe("Grok Build sign-in failed. Start sign-in again.");
         expect(yield* harness.auth.readApiKey).toBeUndefined();
       }).pipe(Effect.scoped),
     );

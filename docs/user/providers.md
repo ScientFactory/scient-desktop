@@ -1,7 +1,7 @@
 # Providers in Scient
 
 A provider supplies the AI models that work inside Scient. For example, you
-can connect Scient Agent, Codex, Claude, Cursor, Grok, Droid, Antigravity, Pi, or Oh My Pi, then choose an
+can connect Scient Agent, Codex, Claude, Grok Build, the legacy Grok CLI, Droid, Antigravity, Pi, or Oh My Pi, then choose an
 available model for each conversation. Different providers can have different
 models, tools, account requirements, and usage limits.
 
@@ -155,7 +155,7 @@ The exact flow varies:
 
 In **Settings > Providers** and in onboarding, **Sign in** on a provider's row starts sign-in
 directly when the provider has one sign-in method that only needs a browser page Scient opens
-(Codex's ChatGPT browser sign-in, Cursor, and Antigravity's Google account). The row shows
+(Codex's ChatGPT browser sign-in, Grok Build, and Antigravity's Google account). The row shows
 **Starting** and then **Signing in**; select it for the details. A provider that asks you to choose
 a method, or shows a code or a pairing, opens its setup card instead, as does a flow that turns out
 to need something from you. When the provider may run on another computer, which is the case for
@@ -221,9 +221,9 @@ You can still use an installation administered directly on the server when that 
 - [Codex](./providers-codex.md)
 - [Claude](./providers-claude.md)
 - [Antigravity](./providers-antigravity.md)
-- [Grok](./providers-grok.md)
+- [Grok Build](./providers-cursor.md)
+- [Grok CLI (legacy)](./providers-grok.md)
 - [Droid](./providers-droid.md)
-- [Cursor](./providers-cursor.md)
 - [Pi](./providers-pi.md)
 - [Oh My Pi](./providers-omp.md)
 

@@ -762,9 +762,7 @@ export function ProviderRuntimeSection(props: {
             </p>
             {provider.driver === "cursor" ? (
               <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-                <T>
-                  Conversations use the bundled Cursor SDK. These controls manage the separate CLI.
-                </T>
+                <T>Optional. Grok Build works without it; some MCP servers use it to sign in.</T>
               </p>
             ) : null}
             {statusMessage ? (

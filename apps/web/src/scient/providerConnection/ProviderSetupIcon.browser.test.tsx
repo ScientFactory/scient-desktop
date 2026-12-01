@@ -387,7 +387,7 @@ describe("Cursor CLI single-click Scient-managed installation", () => {
       await expect.poll(() => visibleButton(_fixture, "Use Scient-managed")).toBeTruthy();
       const action = visibleButton(_fixture, "Use Scient-managed")!;
       expect(action.className).toContain("text-primary");
-      expect(_fixture.host.textContent).toContain("Conversations use the bundled Cursor SDK.");
+      expect(_fixture.host.textContent).toContain("Grok Build works without it");
       action.click();
       await expect.poll(() => runtime.start.mock.calls.length).toBe(1);
       expect(visibleButton(_fixture, "Back")).toBeUndefined();

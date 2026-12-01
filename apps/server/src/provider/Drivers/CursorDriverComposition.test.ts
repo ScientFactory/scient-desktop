@@ -5,15 +5,25 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderInstanceConfigMap,
+  ProviderSessionId,
+  ProviderThreadId,
+  ThreadId,
 } from "@t3tools/contracts";
-import { CursorAgentSdkRunner } from "@t3tools/provider-cursor/server/CursorAgentSdk";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import {
+  CursorAgentSdkRunner,
+  type CursorAgentSdkOpenInput,
+} from "@t3tools/provider-cursor/server/CursorAgentSdk";
 import type { CursorDriverEnv } from "@t3tools/provider-cursor/server";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as CursorSdk from "@t3tools/provider-cursor/server/CursorSdk";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ModelManifest from "../ModelManifest.ts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import { HttpClient } from "effect/http";
 
@@ -146,6 +156,101 @@ it.layer(testLayer)("CursorDriver app composition", (it) => {
       expect(withApiKey.connection?.methods).toEqual([]);
       expect(withApiKey.setup?.canAuthenticate).toBe(false);
       expect(withApiKeyInstance.connectionActions).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("reopens a saved SDK session with its saved sign-in and no CLI, as Grok Build", () =>
+    Effect.gen(function* () {
+      const savedId = ProviderInstanceId.make("cursor");
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-no-cli-" });
+      const host = yield* ProviderHost.ProviderHost;
+      yield* (yield* host.credentials("cursor", savedId)).set(
+        new TextEncoder().encode(
+          '{"version":1,"backendUrl":"https://example.invalid","apiKey":"saved-synthetic-key","createdAtMs":0}',
+        ),
+      );
+      const opened: Array<CursorAgentSdkOpenInput> = [];
+      const { registry } = yield* makeProviderInstanceRegistry<
+        CursorDriverEnv | CursorDriverCompositionEnv
+      >({
+        drivers: [CursorDriver],
+        configMap: {
+          [savedId]: {
+            driver: ProviderDriverKind.make("cursor"),
+            enabled: true,
+            environment: [
+              { name: "PATH", value: cwd, sensitive: false },
+              { name: "HOME", value: cwd, sensitive: false },
+              { name: "CURSOR_API_KEY", value: "", sensitive: true },
+            ],
+            config: { ...CursorDriver.defaultConfig(), enabled: true },
+          },
+        },
+      }).pipe(
+        Effect.provideService(CursorAgentSdkRunner, {
+          assertComplete: Effect.void,
+          open: (input) =>
+            Effect.sync(() => {
+              opened.push(input);
+              return {
+                agentId: input.agentId ?? "unexpected-new-agent",
+                listMessages: Effect.succeed([]),
+                close: Effect.void,
+                send: () => Effect.die("unexpected Cursor run"),
+              };
+            }),
+        }),
+      );
+      const instance = (yield* registry.getInstance(savedId))!;
+      const snapshot = yield* instance.snapshot.getSnapshot;
+      expect(snapshot.connection?.runtime?.source).toBe("missing");
+      expect(snapshot).toMatchObject({ displayName: "Grok Build", installed: true });
+
+      const threadId = ThreadId.make("cursor-saved-thread");
+      const modelSelection = { instanceId: savedId, model: "auto" };
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd,
+      });
+      const providerSessionId = ProviderSessionId.make("cursor-saved-session");
+      const runtime = yield* instance.orchestrationAdapter.openSession({
+        threadId,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const now = yield* DateTime.now;
+      const driver = ProviderDriverKind.make("cursor");
+      yield* runtime.resumeThread({
+        providerThread: {
+          id: ProviderThreadId.make("cursor-saved-provider-thread"),
+          driver,
+          providerInstanceId: savedId,
+          providerSessionId,
+          appThreadId: threadId,
+          ownerNodeId: null,
+          nativeThreadRef: { driver, nativeId: "saved-native-agent", strength: "strong" },
+          nativeConversationHeadRef: null,
+          nativeMetadata: { cursorStoreCwd: cwd },
+          status: "idle",
+          firstRunOrdinal: 1,
+          lastRunOrdinal: 1,
+          handoffIds: [],
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      expect(opened).toMatchObject([
+        {
+          operation: "resume",
+          agentId: "saved-native-agent",
+          storeCwd: cwd,
+          options: { apiKey: "saved-synthetic-key" },
+        },
+      ]);
     }).pipe(Effect.scoped),
   );
 });

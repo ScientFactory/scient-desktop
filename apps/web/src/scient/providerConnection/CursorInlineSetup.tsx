@@ -77,7 +77,7 @@ function accountDescription(provider: ServerProvider, resolve: MessageResolver =
   const email = provider.auth.email?.trim();
   const label = provider.auth.label?.trim();
   if (email && label) return `${email} · ${label}`;
-  return email ?? label ?? resolve(msg("Your Cursor account is connected."));
+  return email ?? label ?? resolve(msg("Your Grok Build account is connected."));
 }
 
 export function CursorInlineSetup(props: {
@@ -256,7 +256,7 @@ export function CursorInlineSetup(props: {
     await run(
       "cancel-runtime",
       () => props.controller.cancelRuntime(activeRuntimeOperation.operationId),
-      gt("Scient could not cancel Cursor setup."),
+      gt("Scient could not cancel Grok Build setup."),
     );
   };
 
@@ -264,7 +264,7 @@ export function CursorInlineSetup(props: {
     run(
       "sign-in",
       () => startCursorBrowserSignIn(props.controller),
-      gt("Scient could not start Cursor sign in."),
+      gt("Scient could not start Grok Build sign in."),
     );
 
   const cancelSignIn = async () => {
@@ -272,7 +272,7 @@ export function CursorInlineSetup(props: {
     await run(
       "cancel-sign-in",
       () => props.controller.cancelConnection(activeConnectionOperation.operationId),
-      gt("Scient could not cancel Cursor sign in."),
+      gt("Scient could not cancel Grok Build sign in."),
     );
   };
 
@@ -449,13 +449,13 @@ export function CursorInlineSetup(props: {
             >
               <ExternalLinkIcon aria-hidden />{" "}
               {page.notOpenedHere || page.blocked
-                ? gt("Open Cursor sign-in")
-                : gt("Reopen Cursor sign-in")}
+                ? gt("Open Grok Build sign-in")
+                : gt("Reopen Grok Build sign-in")}
             </Button>
           ) : null}
           {activeConnectionOperation ? (
             <Button
-              aria-label={gt("Cancel Cursor sign-in")}
+              aria-label={gt("Cancel Grok Build sign-in")}
               disabled={pendingAction === "cancel-sign-in"}
               onClick={() => void cancelSignIn()}
               size="sm"
@@ -478,10 +478,10 @@ export function CursorInlineSetup(props: {
           body={
             props.provider.message ??
             (hasModels
-              ? gt("Cursor is connected, but its readiness check did not finish.")
-              : gt("Cursor is connected but did not report an available model."))
+              ? gt("Grok Build is connected, but its readiness check did not finish.")
+              : gt("Grok Build is connected but did not report an available model."))
           }
-          title={gt("Cursor needs attention")}
+          title={gt("Grok Build needs attention")}
           warning
           diagnostics={runtimeDiagnostics}
         />
@@ -513,7 +513,7 @@ export function CursorInlineSetup(props: {
       <AssistedSetupStatusFrame
         accountAction={props.accountAction}
         body={accountDescription(props.provider, messages)}
-        title={gt("Cursor is ready")}
+        title={gt("Grok Build is ready")}
       />
     );
   }
@@ -522,8 +522,8 @@ export function CursorInlineSetup(props: {
     return (
       <AssistedSetupStatusFrame
         accountAction={props.accountAction}
-        body={props.provider.message ?? gt("Cursor's account or model check did not finish.")}
-        title={gt("Cursor needs attention")}
+        body={props.provider.message ?? gt("Grok Build's account or model check did not finish.")}
+        title={gt("Grok Build needs attention")}
         warning
       />
     );
@@ -534,10 +534,10 @@ export function CursorInlineSetup(props: {
       <AssistedSetupStatusFrame
         body={
           isReady
-            ? gt("This Cursor setup does not require account sign-in.")
-            : (props.provider.message ?? gt("Cursor did not report an available model."))
+            ? gt("This Grok Build setup does not require account sign-in.")
+            : (props.provider.message ?? gt("Grok Build did not report an available model."))
         }
-        title={isReady ? gt("Cursor is ready") : gt("Cursor needs attention")}
+        title={isReady ? gt("Grok Build is ready") : gt("Grok Build needs attention")}
         warning={!isReady}
         diagnostics={isReady ? undefined : runtimeDiagnostics}
       />
@@ -549,10 +549,10 @@ export function CursorInlineSetup(props: {
       <AssistedSetupFrame>
         <AssistedSetupStatus
           body={gt(
-            "This Cursor instance uses external credentials or custom settings. Manage them in provider Settings.",
+            "This Grok Build instance uses external credentials or custom settings. Manage them in provider Settings.",
           )}
           icon={<ShieldCheckIcon className="size-5 text-primary" />}
-          title={gt("Custom Cursor setup")}
+          title={gt("Custom Grok Build setup")}
         />
       </AssistedSetupFrame>
     );
@@ -565,7 +565,9 @@ export function CursorInlineSetup(props: {
       <AssistedSetupStatus
         body={
           signInError ??
-          gt("Sign in with your existing Cursor subscription. Scient never sees your password.")
+          gt(
+            "Sign in with your Grok Build (formerly Cursor) account. Scient never sees your password.",
+          )
         }
         icon={
           signInError ? (
@@ -575,18 +577,18 @@ export function CursorInlineSetup(props: {
           )
         }
         role={signInError ? "alert" : undefined}
-        title={signInError ? gt("Cursor sign-in didn’t finish") : gt("Sign in required")}
+        title={signInError ? gt("Grok Build sign-in didn’t finish") : gt("Sign in required")}
       />
       <AssistedSetupActions>
         <Button
-          aria-label={signInError ? gt("Try again to sign in to Cursor") : undefined}
+          aria-label={signInError ? gt("Try again to sign in to Grok Build") : undefined}
           onClick={() => void signIn()}
           size="sm"
           type="button"
           variant="ghost-primary"
         >
           {signInError ? <RefreshCwIcon aria-hidden /> : <ExternalLinkIcon aria-hidden />}
-          {signInError ? gt("Try again") : gt("Sign in to Cursor")}
+          {signInError ? gt("Try again") : gt("Sign in to Grok Build")}
         </Button>
       </AssistedSetupActions>
       {signInError && !props.managedRuntimePresentedExternally ? (

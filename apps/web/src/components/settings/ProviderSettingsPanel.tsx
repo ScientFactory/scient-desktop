@@ -98,6 +98,7 @@ import { ScrollArea } from "../ui/scroll-area";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
+import { GrokBuildNotice } from "../../scient/providerConnection/GrokBuildNotice";
 import { ProviderConnectionDialog } from "../../scient/providerConnection/ProviderConnectionDialog";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { ExpandableText } from "./ExpandableText";
@@ -1512,12 +1513,24 @@ function ProviderInstanceRow({
           driver === "cursor" &&
           liveProvider?.setup?.canAuthenticate === false ? (
           <SettingsRow
-            title={gt("Cursor account")}
+            title={gt("Grok Build account")}
             description={gt(
               "Using CURSOR_API_KEY. Remove it from this provider's environment to use browser sign-in.",
             )}
           />
         ) : null
+      }
+      // SCIENT-FORK: legacy Grok CLI users move to Grok Build from here.
+      notice={
+        mode === "editor" ? (
+          <GrokBuildNotice
+            driver={driver}
+            environmentId={environmentId}
+            onOpenGrokBuild={() =>
+              actions.selectInstance(defaultInstanceIdForDriver(ProviderDriverKind.make("cursor")))
+            }
+          />
+        ) : undefined
       }
       // SCIENT-FORK:START - keep assisted connection management on the extracted row.
       onManageConnection={
