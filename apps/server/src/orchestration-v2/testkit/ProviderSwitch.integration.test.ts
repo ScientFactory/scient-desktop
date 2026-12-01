@@ -1,4 +1,6 @@
 import { CursorProviderCapabilitiesV2 } from "@t3tools/provider-cursor/testing";
+// SCIENT-FORK
+import { GROK_PROVIDER, GrokProviderCapabilitiesV2 } from "@t3tools/provider-grok/testing";
 import { CURSOR_MODEL_SELECTION } from "./fixtures/shared.ts";
 import { vi } from "vite-plus/test";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
@@ -22,6 +24,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ProviderSessionId,
+  ProviderSetupError, // SCIENT-FORK
   ProviderThreadId,
   ProviderTurnId,
   RunId,
@@ -7463,6 +7466,210 @@ describe("orchestration v2 provider switching", () => {
       }),
     ),
   );
+
+  // SCIENT-FORK:START — a Grok CLI chat moves to Grok Build only as a fresh session.
+  describe("moving a Grok CLI chat to Grok Build", () => {
+    const moveThreadId = ThreadId.make("thread:grok-to-sdk");
+    const grokNativeId = `grok:${moveThreadId}:0`;
+    const sdkNativeId = `cursor:${moveThreadId}`;
+    const grokPrompt = "Remember the marker is violet.";
+    const sdkPrompt = "Which marker did I name?";
+    const returnPrompt = "Continue with the CLI.";
+
+    const runMove = Effect.fnUntraced(function* (
+      failure: "none" | "session does not open" | "not signed in" | "unavailable",
+    ) {
+      const cwd = yield* checkpointWorkspace("grok-to-sdk");
+      const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const runtimeStarts = yield* Ref.make<ReadonlyArray<string>>([]);
+      const grokGenerations = yield* Ref.make(0);
+      const opened = yield* Ref.make<ReadonlyArray<string | null>>([]);
+      const grok = makeTestAdapter({
+        instanceId: GROK_MODEL_SELECTION.instanceId,
+        driver: GROK_PROVIDER,
+        capabilities: GrokProviderCapabilitiesV2,
+        modelSelection: GROK_MODEL_SELECTION,
+        responseByRunOrdinal: { 1: "Violet, noted.", 2: "CLI again.", 3: "CLI again." },
+        capturedTurns,
+        runtimeStarts,
+        nativeThreadGeneration: grokGenerations,
+      });
+      const sdk = makeTestAdapter({
+        instanceId: CURSOR_MODEL_SELECTION.instanceId,
+        driver: CURSOR_DRIVER,
+        capabilities: CursorProviderCapabilitiesV2,
+        modelSelection: CURSOR_MODEL_SELECTION,
+        responseByRunOrdinal: { 2: "You named violet." },
+        capturedTurns,
+      });
+      const failingSdk: typeof sdk = {
+        ...sdk,
+        openSession: (input) =>
+          Effect.gen(function* () {
+            yield* Ref.update(opened, (ids) => [...ids, input.initialNativeThreadId ?? null]);
+            if (failure === "session does not open") {
+              return yield* new ProviderAdapter.ProviderAdapterOpenSessionError({
+                driver: CURSOR_DRIVER,
+                providerSessionId: input.providerSessionId,
+                cause: "simulated worker failure",
+              });
+            }
+            const runtime = yield* sdk.openSession(input);
+            return failure === "not signed in"
+              ? {
+                  ...runtime,
+                  ensureThread: (thread) =>
+                    Effect.fail(
+                      new ProviderAdapter.ProviderAdapterEnsureThreadError({
+                        driver: CURSOR_DRIVER,
+                        threadId: thread.threadId,
+                        cause: new ProviderSetupError({
+                          instanceId: CURSOR_MODEL_SELECTION.instanceId,
+                          operation: "start",
+                          detail: "Sign in with Grok Build.",
+                        }),
+                      }),
+                    ),
+                }
+              : runtime;
+          }),
+      };
+      const layerRegistry = ProviderAdapterRegistry.layerFromAdapters(
+        failure === "unavailable" ? [grok] : [grok, failingSdk],
+      );
+      const send = (key: string, text: string, modelSelection: ModelSelection) =>
+        ({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`command:grok-to-sdk:${key}`),
+          threadId: moveThreadId,
+          messageId: MessageId.make(`message:grok-to-sdk:${key}`),
+          text,
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+        }) satisfies OrchestrationV2Command;
+
+      return yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("command:grok-to-sdk:create"),
+          threadId: moveThreadId,
+          projectId,
+          title: "Grok to Grok Build",
+          modelSelection: GROK_MODEL_SELECTION,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        yield* orchestrator.dispatch(send("grok", grokPrompt, GROK_MODEL_SELECTION));
+        yield* waitForIdle(moveThreadId);
+        yield* worker.drain();
+        const moved = yield* Effect.result(
+          orchestrator.dispatch(send("sdk", sdkPrompt, CURSOR_MODEL_SELECTION)),
+        );
+        const afterMove = yield* waitForIdle(moveThreadId);
+        yield* worker.drain();
+        yield* orchestrator.dispatch(send("return", returnPrompt, GROK_MODEL_SELECTION));
+        return {
+          moved,
+          afterMove,
+          final: yield* waitForIdle(moveThreadId),
+          turns: yield* Ref.get(capturedTurns),
+          grokGenerations: yield* Ref.get(grokGenerations),
+          opened: yield* Ref.get(opened),
+        };
+      }).pipe(
+        Effect.provide(
+          ProviderReplayHarness.layerWithRegistry(
+            {
+              name: "grok-to-sdk",
+              runtimePolicyOverride: {
+                cwd,
+                approvalPolicy: "never",
+                sandboxPolicy: { type: "dangerFullAccess" },
+              },
+            },
+            layerRegistry,
+          ),
+        ),
+      );
+    }, Effect.scoped);
+
+    it.live("starts a fresh SDK session with the chat's context, and can return", () =>
+      Effect.gen(function* () {
+        const result = yield* runMove("none");
+        assert.deepEqual(
+          result.final.runs.map((run) => [run.providerInstanceId, run.status]),
+          [
+            ["grok", "completed"],
+            ["cursor", "completed"],
+            ["grok", "completed"],
+          ],
+        );
+        // The SDK never receives the CLI's native session id.
+        assert.deepEqual(result.opened, [null]);
+        const [, sdkTurn, returnTurn] = result.turns;
+        assert.equal(sdkTurn?.nativeThreadId, sdkNativeId);
+        assert.include(sdkTurn?.text ?? "", "Context handoff (full_thread_summary):");
+        assert.include(sdkTurn?.text ?? "", grokPrompt);
+        assert.include(sdkTurn?.text ?? "", "Violet, noted.");
+        assert.include(sdkTurn?.text ?? "", sdkPrompt);
+        // Returning resumes the CLI's own session and adds only what happened since.
+        assert.equal(returnTurn?.nativeThreadId, grokNativeId);
+        assert.equal(result.grokGenerations, 1);
+        assert.include(returnTurn?.text ?? "", "You named violet.");
+        assert.deepEqual(
+          result.final.turnItems
+            .filter((item) => item.type === "user_message")
+            .map((item) => item.text),
+          [grokPrompt, sdkPrompt, returnPrompt],
+        );
+      }),
+    );
+
+    it.live.each([
+      { failure: "session does not open" as const },
+      { failure: "not signed in" as const },
+      { failure: "unavailable" as const },
+    ])("keeps the CLI chat usable when Grok Build fails: $failure", ({ failure }) =>
+      Effect.gen(function* () {
+        const result = yield* runMove(failure);
+        const refused = failure === "unavailable";
+        assert.equal(result.moved._tag, refused ? "Failure" : "Success");
+        assert.deepEqual(
+          result.final.runs.map((run) => [run.providerInstanceId, run.status]),
+          [
+            ["grok", "completed"],
+            ...(refused ? [] : [["cursor", "failed"]]),
+            ["grok", "completed"],
+          ],
+        );
+        // A refused move changes nothing, so the chat still names the CLI.
+        if (refused) {
+          assert.deepEqual(result.afterMove.thread.modelSelection, GROK_MODEL_SELECTION);
+        }
+        assert.deepEqual(
+          result.turns.map((turn) => turn.nativeThreadId),
+          [grokNativeId, grokNativeId],
+        );
+        assert.equal(result.grokGenerations, 1);
+        assert.include(result.turns[1]?.text ?? "", returnPrompt);
+        assert.isTrue(
+          result.final.turnItems.some(
+            (item) => item.type === "assistant_message" && item.text === "Violet, noted.",
+          ),
+        );
+      }),
+    );
+  });
+  // SCIENT-FORK:END
 
   it.live("resolves a Claude fork into portable Codex context on first dispatch", () =>
     Effect.scoped(
