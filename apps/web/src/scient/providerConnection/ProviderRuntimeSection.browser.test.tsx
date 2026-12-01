@@ -229,7 +229,7 @@ describe("ProviderRuntimeSection", () => {
       }),
     );
     expect(markup).toContain("Cursor CLI not installed");
-    expect(markup).toContain("Conversations use the bundled Cursor SDK.");
+    expect(markup).toContain("Grok Build works without it");
     expect(markup).toContain('aria-label="Install Cursor CLI"');
     expect(markup).not.toContain("Provider tool required");
   });

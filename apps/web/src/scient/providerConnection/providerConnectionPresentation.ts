@@ -172,6 +172,11 @@ export function isProviderRuntimePresentedAsInstalled(
   return provider?.installed === true || provider?.connection?.runtime?.source === "scient_managed";
 }
 
+/** Cursor's runtime is an optional CLI; its conversations use the SDK bundled with Scient. */
+export function isProviderRuntimeOptional(provider: Pick<ServerProvider, "driver">): boolean {
+  return provider.driver === "cursor";
+}
+
 export function isProviderAccountConnected(provider: ServerProvider | undefined): boolean {
   return provider?.auth.status === "authenticated";
 }
