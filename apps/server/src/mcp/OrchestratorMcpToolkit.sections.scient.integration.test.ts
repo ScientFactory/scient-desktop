@@ -1,4 +1,10 @@
-import { CommandId, ProjectId, ThreadId, ThreadSectionId } from "@t3tools/contracts";
+import {
+  CommandId,
+  type OrchestrationV2LinkOrigin,
+  ProjectId,
+  ThreadId,
+  ThreadSectionId,
+} from "@t3tools/contracts";
 import { GENERAL_SECTION_GROUP_ID } from "@t3tools/shared/threadSectionCatalog";
 import { expect, it } from "@effect/vitest";
 import { McpServer } from "effect/ai";
@@ -41,6 +47,7 @@ const createThread = (
   threadId: ThreadId,
   project = projectId,
   runtimeMode: "full-access" | "approval-required" = "full-access",
+  linkOrigin?: OrchestrationV2LinkOrigin,
 ) =>
   fx.orchestrator.dispatch({
     type: "thread.create",
@@ -55,6 +62,7 @@ const createThread = (
     worktreePath: null,
     createdBy: "user",
     creationSource: "web",
+    ...(linkOrigin === undefined ? {} : { linkOrigin }),
   });
 
 const createSection = Effect.fn("test.createSection")(function* (fx: ToolkitFixture, name: string) {
@@ -311,6 +319,45 @@ it.live(
         });
       }).pipe(Effect.scoped),
     ),
+);
+
+it.live("lets a link below full access list sections and move only the threads it started", () =>
+  withToolkit((fx) =>
+    Effect.gen(function* () {
+      yield* fx.startParent;
+      const sectionId = yield* createSection(fx, "Linked work");
+      const origin = { sessionId: "link", label: "Laptop", access: "approval-required" } as const;
+      const linkStarted = ThreadId.make("thread:link-started");
+      yield* createThread(fx, supervised, projectId, "approval-required");
+      yield* createThread(fx, linkStarted, projectId, "approval-required", origin);
+      const link = {
+        ...(yield* fx.callerScopeFor(parentThreadId)),
+        thread: undefined,
+        client: { ...origin, linked: true },
+      };
+      const listed = yield* fx.invokeAs(link, tools.scient_thread_sections_list.name, {});
+      expect((yield* decodeList(listed.structuredContent)).sections).toHaveLength(2);
+      const move = (target: ThreadSectionId) =>
+        fx
+          .invokeAs(link, tools.scient_thread_sections_move.name, {
+            sectionId: target,
+            threadIds: [supervised, linkStarted],
+          })
+          .pipe(Effect.flatMap((call) => decodeMove(call.structuredContent)));
+      for (const target of [sectionId, general]) {
+        expect((yield* move(target)).results).toMatchObject([
+          { threadId: supervised, status: "failed", failure: { code: "capability_denied" } },
+          { threadId: linkStarted, status: "moved" },
+        ]);
+      }
+      const renamed = yield* fx.invokeAs(link, tools.scient_thread_sections_manage.name, {
+        action: "rename",
+        sectionId,
+        name: "Renamed",
+      });
+      expect(renamed.isError).toBe(true);
+    }),
+  ),
 );
 
 it.live(

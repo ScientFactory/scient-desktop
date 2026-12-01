@@ -147,6 +147,55 @@ describe("scient_handoff_summary_read", () => {
     }).pipe(Effect.provide(TestLayer)),
   );
 
+  it.effect("withholds a webhook token, even when a page ends or starts inside it", () =>
+    Effect.gen(function* () {
+      yield* seedThread(callerId);
+      yield* seedThread(foreignId, { projectId: ProjectId.make("other-project") });
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const handoffId = ContextHandoffId.make("webhook-summary");
+      const token = "synthetic-webhook-token_0123456789";
+      const address = "https://scient.test/api/hooks/task-1/";
+      // The first page would end halfway through the token.
+      const before = "x".repeat(HANDOFF_SUMMARY_PAGE_CHARS - address.length - 10);
+      yield* store.apply({
+        id: EventId.make("webhook-summary-created"),
+        type: "context-handoff.updated",
+        threadId: foreignId,
+        occurredAt: now,
+        payload: {
+          id: handoffId,
+          threadId: foreignId,
+          targetRunId: RunId.make("next"),
+          fromProviderThreadIds: [],
+          toProviderThreadId: ProviderThreadId.make("target"),
+          coveredRunOrdinals: { from: 1, to: 1 },
+          strategy: "manual_context",
+          status: "ready",
+          summaryMessageId: null,
+          summaryText: `${before}${address}${token} and the rest`,
+          createdByProviderInstanceId: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      const shown = `${before}${address}[withheld] and the rest`;
+      const page = (textOffset?: number) =>
+        read({
+          threadId: foreignId,
+          contextHandoffId: handoffId,
+          ...(textOffset === undefined ? {} : { textOffset }),
+        });
+      const first = yield* page();
+      expect(first.text).toBe(shown.slice(0, HANDOFF_SUMMARY_PAGE_CHARS));
+      expect(first.text + (yield* page(first.nextTextOffset!)).text).toBe(shown);
+      for (const inside of [1, 5, token.length - 1]) {
+        const { text } = yield* page(before.length + address.length + inside);
+        expect(text).toBe(shown.slice(before.length + address.length + inside));
+        expect(text).not.toContain(token.slice(-8));
+      }
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
   it.effect("answers a missing and a deleted thread alike, as upstream's reader does", () =>
     Effect.gen(function* () {
       yield* seedThread(callerId);

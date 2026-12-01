@@ -148,6 +148,8 @@ function makeLink(
 }
 
 interface HarnessOptions {
+  /** SCIENT-FORK: calls as a read-only outside client. */
+  readonly readOnlyClient?: boolean;
   readonly thread?: PullRequestTestThread | null;
   readonly project?: OrchestrationProjectShell | null;
   readonly reject?: (command: OrchestrationCommand) => string | null;
@@ -245,7 +247,16 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       Effect.map(
         (chunk) => chunk.at(-1)!.result as Tool.Success<(typeof PullRequestsToolkit.tools)[Name]>,
       ),
-      Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(capabilities)),
+      Effect.provideService(McpInvocationContext.McpInvocationContext, {
+        ...invocation(capabilities),
+        // SCIENT-FORK: a read-only outside client.
+        ...(options.readOnlyClient === true
+          ? {
+              thread: undefined,
+              client: { sessionId: "reader", label: "Reader", access: "read-only" as const },
+            }
+          : {}),
+      }),
       Effect.provide(layerDependencies),
     );
   return { commands, guideRequests, call };
@@ -850,6 +861,21 @@ describe("pull request guide tools", () => {
       ]);
     }),
   );
+
+  // SCIENT-FORK:START — T3 has no test that a read-only client cannot generate a guide.
+  it.effect("refuses to generate a guide for a read-only client", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ readOnlyClient: true });
+      const refused = yield* harness
+        .call("write_pull_request_guides", {
+          pullRequests: [{ url: "https://github.com/t3tools/t3code/pull/12" }],
+        })
+        .pipe(Effect.flip);
+      expect(refused).toMatchObject({ code: "capability_denied" });
+      expect(yield* Ref.get(harness.guideRequests)).toEqual([]);
+    }),
+  );
+  // SCIENT-FORK:END
 });
 
 describe("source control tools", () => {

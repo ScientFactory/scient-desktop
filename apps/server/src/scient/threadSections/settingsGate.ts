@@ -63,8 +63,8 @@ const recordFiling = Effect.fn("ThreadSections.recordFiling")(function* (
 /**
  * Holds the gate through a filing's commit, so its section cannot be deleted first. Run this
  * inside the thread's lock: waiting for that lock while holding the gate would stall every
- * section operation. Forks and unarchives need no gate: a deletion either sees the thread and
- * refuses, or the result matches a deletion that ran first.
+ * section operation. Forks and unarchives need no gate: a thread whose section is gone keeps its
+ * ID and shows under General.
  */
 export const withFilingCatalog = <A, E, R>(
   command: OrchestrationV2ServerCommand,

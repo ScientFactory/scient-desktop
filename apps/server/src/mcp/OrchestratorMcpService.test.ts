@@ -3014,7 +3014,6 @@ describe("OrchestratorMcpService provider resolution", () => {
           Layer.mock(SecretRequests.SecretRequests)({}),
           Layer.mock(RemoteDelegation.RemoteDelegation)({}),
           Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-          // SCIENT-FORK: Scient's orchestrator service reads the caller's policy from the session manager.
         );
         yield* Effect.gen(function* () {
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
@@ -4415,9 +4414,6 @@ describe("OrchestratorMcpService provider resolution", () => {
           }),
         ).pipe(Layer.provide(layerWatchedThreads));
         const layerTest = layerOrchestratorService.pipe(
-          // SCIENT-FORK:START — Scient admits a delegation only from a live calling session;
-          // the effect worker is off here, so the parent's session policy is given directly.
-          // SCIENT-FORK:END
           Layer.provideMerge(layerWatchedThreads),
           Layer.provide(
             Layer.mergeAll(
@@ -6214,7 +6210,6 @@ describe("OrchestratorMcpService provider resolution", () => {
             Effect.succeed(threadId === parentThreadId ? parentProjection([]) : childProjection),
           dispatch: () => Effect.die("an invalid target must not dispatch"),
         }),
-        // SCIENT-FORK: Scient's delegation checks the calling session's policy first.
         ServerSettings.layerTest(),
         providerRegistryLayer([
           {
@@ -6683,7 +6678,6 @@ describe("OrchestratorMcpService thread list", () => {
         Layer.mock(SecretRequests.SecretRequests)({}),
         Layer.mock(RemoteDelegation.RemoteDelegation)({}),
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-        // SCIENT-FORK:END
       ),
     ),
   );

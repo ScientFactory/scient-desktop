@@ -60,7 +60,7 @@ import {
   RunId,
 } from "@t3tools/contracts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
   expandComposerCitationsForProvider,
   serializeComposerCitation,
@@ -254,6 +254,78 @@ it.effect.each([
             ...CodexProviderCapabilitiesV2,
             tools: { ...CodexProviderCapabilitiesV2.tools, supportsBackgroundWait: declared },
           },
+        }),
+      ),
+    );
+  }),
+);
+
+it.effect.each([
+  { sameProvider: true, title: "a failed capability read keeps the live credential's waits" },
+  { sameProvider: false, title: "a failed capability read takes no waits from another provider" },
+])("ProviderSessionManagerV2 $title", ({ sameProvider }) =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const unreadable = yield* Ref.make(false);
+    yield* Effect.gen(function* () {
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const ids = yield* IdAllocator.IdAllocatorV2;
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const registry = yield* McpSessionRegistry.McpSessionRegistry;
+      const threadId = ThreadId.make(`thread-unreadable-wait-${sameProvider}`);
+      const open = Effect.gen(function* () {
+        const providerSessionId = yield* ids.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const config = yield* mcpSessions.read(threadId);
+        assert.isDefined(config);
+        return config!;
+      });
+      const tokenOf = (config: { readonly authorizationHeader: string }) =>
+        config.authorizationHeader.replace(/^Bearer\s+/, "");
+      let before = yield* open;
+      assert.isTrue(
+        (yield* registry.resolve(tokenOf(before)))?.capabilities.has("background-wait"),
+      );
+      if (!sameProvider) {
+        const issued = yield* registry.issue({
+          threadId,
+          providerInstanceId: ProviderInstanceId.make("another-provider"),
+          capabilities: new Set(["background-wait"]),
+        });
+        yield* mcpSessions.set(issued.config);
+        before = issued.config;
+      }
+      yield* Ref.set(unreadable, true);
+      const after = yield* open;
+      assert.equal(after.authorizationHeader === before.authorizationHeader, sameProvider);
+      assert.equal(
+        (yield* registry.resolve(tokenOf(after)))?.capabilities.has("background-wait"),
+        sameProvider,
+      );
+    }).pipe(
+      Effect.provide(
+        makeTestLayer({
+          state,
+          idleTimeoutMs: 1000,
+          getCapabilities: () =>
+            Ref.get(unreadable).pipe(
+              Effect.flatMap((failed) =>
+                failed
+                  ? Effect.fail(
+                      new ProviderAdapter.ProviderAdapterProtocolError({
+                        driver: CODEX_DRIVER,
+                        detail: "Capabilities are unavailable.",
+                      }),
+                    )
+                  : Effect.succeed({
+                      ...CodexProviderCapabilitiesV2,
+                      tools: { ...CodexProviderCapabilitiesV2.tools, supportsBackgroundWait: true },
+                    }),
+              ),
+            ),
         }),
       ),
     );

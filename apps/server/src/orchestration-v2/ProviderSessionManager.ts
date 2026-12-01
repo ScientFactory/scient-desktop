@@ -1145,9 +1145,12 @@ export const layerWithOptions = (
                     ),
                   ),
                 );
-              // SCIENT-FORK: as in T3, an unread capability keeps the credential in use.
-              if (Option.isNone(backgroundWait) && resolved?.capabilities.has("background-wait"))
-                capabilities.add("background-wait");
+              // A failed capability read cannot tell that the live credential is wrong, so a reused
+              // credential keeps its grant. One issued instead never gets it from the old credential.
+              const expected =
+                Option.isNone(backgroundWait) && resolved?.capabilities.has("background-wait")
+                  ? new Set([...capabilities, "background-wait" as const])
+                  : capabilities;
               if (
                 resolved !== undefined &&
                 resolved.thread.threadId === threadId &&
@@ -1155,8 +1158,8 @@ export const layerWithOptions = (
                 // A credential issued while the lineage read failed is replaced once it works.
                 (resolved.thread.subagent === true) === subagent &&
                 // Reuse binds the whole explicit policy, including owned Scient operations.
-                resolved.capabilities.size === capabilities.size &&
-                (!capabilities.has("skills:read") || resolved.skillScope !== undefined) &&
+                resolved.capabilities.size === expected.size &&
+                (!expected.has("skills:read") || resolved.skillScope !== undefined) &&
                 // SCIENT-FORK:START — do not reuse a credential with stale plugin startup policy.
                 // Reissue stdio snapshots; unavailable accounts cannot reuse old delivery.
                 !existing.pluginKeyStdioServers?.length &&
@@ -1164,7 +1167,7 @@ export const layerWithOptions = (
                 samePluginKeyPolicies(existing.pluginKeyPolicies, pluginKeyPolicies) &&
                 // SCIENT-FORK:END
                 // SCIENT-FORK:START Scient Extensions: a changed connector set re-issues.
-                [...capabilities].every((capability) => resolved.capabilities.has(capability)) &&
+                [...expected].every((capability) => resolved.capabilities.has(capability)) &&
                 ConnectorSessionDelivery.sameDeliveredConnectors(
                   existing.connectors,
                   resolved.connectorIds,
@@ -1193,7 +1196,7 @@ export const layerWithOptions = (
                   );
                 // SCIENT-FORK:END
                 // SCIENT-FORK:START — a project verified or lost since issuance updates the text.
-                const manifest = yield* awarenessManifest(existing, capabilities);
+                const manifest = yield* awarenessManifest(existing, expected);
                 yield* mcpSessions.set({ ...existing, capabilities: manifest, tools });
                 // SCIENT-FORK:END
                 return { mcpCredentialId: existing.providerSessionId, issued: false };

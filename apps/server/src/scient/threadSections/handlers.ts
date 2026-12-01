@@ -26,7 +26,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 
 import * as McpToolAccess from "../../mcp/McpToolAccess.ts";
-import { assertNotLinked } from "../../mcp/linkOrigin.ts";
+import { assertSameLink } from "../../mcp/linkOrigin.ts";
 import {
   dispatchFailure,
   newCommandId,
@@ -303,7 +303,6 @@ export const layer = McpToolAccess.toLayer(ThreadSectionsToolkit, {
     () => [],
     Effect.fnUntraced(function* (input) {
       const context = yield* readCaller();
-      yield* assertNotLinked(context, "file threads in this environment's section catalog");
       const ids = input.threadIds ?? (context.caller === undefined ? [] : [context.caller.id]);
       if (ids.length === 0)
         return yield* invalid("Pass threadIds when calling from outside a thread.");
@@ -322,7 +321,8 @@ export const layer = McpToolAccess.toLayer(ThreadSectionsToolkit, {
               failure: invalid("Unarchive this thread before moving it to another section."),
             };
           }
-          return { threadId, failure: undefined };
+          const link = yield* assertSameLink(context, shell).pipe(Effect.result);
+          return { threadId, failure: Result.isFailure(link) ? link.failure : undefined };
         }),
       );
       const sectionId = input.sectionId === general ? null : input.sectionId;

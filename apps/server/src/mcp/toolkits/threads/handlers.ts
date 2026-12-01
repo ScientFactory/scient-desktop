@@ -2,6 +2,7 @@ import type { ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import { ProjectionStoreV2 } from "../../../orchestration-v2/ProjectionStore.ts";
+import { withoutWebhookUrlToken } from "../../../scheduledTasks/webhookUrlToken.ts";
 import * as AgentInvocationContext from "../../../scient/operations/AgentInvocationContext.ts";
 import {
   HANDOFF_SUMMARY_PAGE_CHARS,
@@ -33,17 +34,23 @@ export const readHandoffSummaryForInvocation = Effect.fn("ScientThreadsToolkit.r
     const target = input.threadId === caller.id ? caller : yield* shell(input.threadId);
     if (target === null || target.deletedAt !== null)
       return yield* toolError("thread_not_found", "The thread was not found.");
-    const page = yield* projections
+    // Tokens are withheld before paging, so a page that starts inside one cannot show its rest.
+    const parts: Array<string> = [];
+    const found = yield* projections
       .getContextHandoffSummaryPage(
         input.threadId,
         input.contextHandoffId,
-        input.textOffset ?? 0,
+        0,
         HANDOFF_SUMMARY_PAGE_CHARS,
+        (part) => Effect.sync(() => void parts.push(part)),
       )
       .pipe(Effect.mapError(readFailed(input.threadId)));
-    if (page === null)
+    if (found === null)
       return yield* toolError("thread_not_found", "That handoff is not retained by this thread.");
-    return { text: page.text, nextTextOffset: page.nextTextOffset };
+    const text = withoutWebhookUrlToken(parts.join(""));
+    const offset = input.textOffset ?? 0;
+    const end = offset + HANDOFF_SUMMARY_PAGE_CHARS;
+    return { text: text.slice(offset, end), nextTextOffset: end < text.length ? end : null };
   },
 );
 
