@@ -68,6 +68,16 @@ const isGitMetadataName = (segment: string) => {
   return name === ".GIT" || name === "GIT~1";
 };
 
+// Windows' native realpath fails with UNKNOWN on some FUSE drives (rclone over WinFsp)
+// whose files open fine; Node's JS realpath walks the path with lstat and resolves them.
+const realpathWithFallback = (target: string) =>
+  NodeFSP.realpath(target).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") throw error;
+    return new Promise<string>((resolve, reject) =>
+      NodeFS.realpath(target, (cause, resolved) => (cause ? reject(cause) : resolve(resolved))),
+    );
+  });
+
 export class WorkspaceFileSystemOperationError extends Schema.TaggedError<WorkspaceFileSystemOperationError>()(
   "WorkspaceFileSystemOperationError",
   {
@@ -434,7 +444,7 @@ export const make = Effect.gen(function* () {
       try {
         return {
           realTargetPath: path.join(
-            await NodeFSP.realpath(candidate),
+            await realpathWithFallback(candidate),
             path.relative(candidate, absolutePath),
           ),
           exists: candidate === absolutePath,
@@ -494,7 +504,7 @@ export const make = Effect.gen(function* () {
       return yield* Effect.tryPromise({
         try: async () => {
           const resolved = await canonicalReadTarget(absolutePath, input.allowMissing);
-          const realRoot = await NodeFSP.realpath(input.cwd).catch(() => null);
+          const realRoot = await realpathWithFallback(input.cwd).catch(() => null);
           return {
             relativePath: requestedPath,
             realTargetPath: resolved.exists ? resolved.realTargetPath : null,
@@ -541,7 +551,7 @@ export const make = Effect.gen(function* () {
     }
     const target = yield* resolveWithinRoot;
     const realWorkspaceRoot = yield* Effect.tryPromise({
-      try: () => NodeFSP.realpath(path.resolve(input.cwd)),
+      try: () => realpathWithFallback(path.resolve(input.cwd)),
       catch: (cause) =>
         new WorkspaceFileSystemOperationError({
           workspaceRoot: input.cwd,
@@ -873,7 +883,7 @@ export const make = Effect.gen(function* () {
         for (let depth = segments.length; depth > 0; depth--) {
           const candidate = path.join(realWorkspaceRoot, ...segments.slice(0, depth));
           try {
-            return path.join(await NodeFSP.realpath(candidate), ...segments.slice(depth));
+            return path.join(await realpathWithFallback(candidate), ...segments.slice(depth));
           } catch (error) {
             // Only a missing entry is skipped; one that exists but cannot resolve is a dangling link.
             const exists = await NodeFSP.lstat(candidate).then(

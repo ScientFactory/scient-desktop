@@ -62,6 +62,9 @@ last project you opened or chose on that device. If neither is available, the
 project picker opens. Turn off **Settings → General → Use last project** to
 choose a project every time.
 
+- **Resize or hide** (web/desktop): Drag the sidebar's right edge past its minimum width to hide it; hover the left window edge and click or drag the handle to bring it back.
+- **Drop files onto a thread** (web/desktop): Drag files from your computer onto any thread row to open it and attach them to its composer.
+
 ## Keep the computer awake
 
 In the desktop app, **Settings > Maintenance > Keep computer awake** stops this computer

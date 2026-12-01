@@ -193,6 +193,8 @@ A pairing link for a saved machine is refused when it comes from an address
 that machine does not have yet; add that address with **Add route** instead.
 Pairing again over an address the machine already has still works. A new route
 is placed by speed, in that order, and you can reorder routes at any time.
+On Android, connections follow the saved order. Put LAN and Tailscale above
+Scient Connect to give those routes time to respond before the app tries the relay.
 
 While connected through a paired address, Scient also learns the machine's
 current LAN and Tailscale addresses and adds them as routes, so pairing once

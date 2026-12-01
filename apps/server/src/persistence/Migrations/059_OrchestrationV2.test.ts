@@ -98,6 +98,7 @@ layer("059_OrchestrationV2", (it) => {
         [124, "GuardMessageSearchTriggers"],
         [125, "PeerLinkReachabilityErrors"],
         [126, "AgentFeedbackErrorCode"],
+        [127, "WorkflowOpenedRunReceipts"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
 
@@ -189,6 +190,7 @@ layer("059_OrchestrationV2", (it) => {
         { migration_id: 124, name: "GuardMessageSearchTriggers" },
         { migration_id: 125, name: "PeerLinkReachabilityErrors" },
         { migration_id: 126, name: "AgentFeedbackErrorCode" },
+        { migration_id: 127, name: "WorkflowOpenedRunReceipts" },
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`
