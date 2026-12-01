@@ -23,6 +23,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { makeCursorTextGeneration } from "./textGeneration.ts";
 import {
+  cursorRuntimeModeLimits, // SCIENT-FORK
   makeCursorAdapterV2,
   type CursorAdapterV2DriverEnv,
   // SCIENT-FORK:START — type the optional host copy passed through the runtime resolver.
@@ -177,6 +178,7 @@ export function makeCursorDriver<Requirements = never, Extension extends object 
       const httpClient = yield* HttpClient.HttpClient;
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const sdkRunner = yield* CursorAgentSdk.CursorAgentSdkRunner;
+      const platform = yield* HostProcess.Platform; // SCIENT-FORK
       const hostEnvironment = yield* HostProcess.Environment;
       const processEnv = yield* mergeProviderInstanceEnvironment(
         input.environment,
@@ -484,6 +486,8 @@ export function makeCursorDriver<Requirements = never, Extension extends object 
                   ),
                 ),
               ]).pipe(Effect.flatMap(([, skills]) => commandCatalog.snapshotForCwd(cwd, skills))),
+        // SCIENT-FORK: a mode Windows refuses stays listed with the reason, never replaced by another.
+        runtimeModeLimitsForCwd: () => Effect.succeed(cursorRuntimeModeLimits(platform)),
         orchestrationAdapter,
         textGeneration,
       } satisfies ProviderInstance;

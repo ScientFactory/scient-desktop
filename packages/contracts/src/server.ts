@@ -242,6 +242,7 @@ export const ProviderRuntimeModeLimitReason = Schema.Literals([
   "user-settings",
   "project-settings",
   "settings",
+  "platform-sandbox", // SCIENT-FORK: the provider has no file sandbox on this machine.
 ]);
 export type ProviderRuntimeModeLimitReason = typeof ProviderRuntimeModeLimitReason.Type;
 

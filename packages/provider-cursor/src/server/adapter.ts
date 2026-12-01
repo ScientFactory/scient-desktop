@@ -32,7 +32,9 @@ import {
   type ProviderThreadId,
   mcpServerVariableRecord,
   type ProviderInstanceId,
+  type ProviderRuntimeModeLimit, // SCIENT-FORK
   type RunId,
+  RuntimeMode, // SCIENT-FORK
   type ServerProviderModel,
   type ServerProviderSkill,
   type ThreadId,
@@ -218,6 +220,39 @@ export function cursorRuntimeAgentPolicy(
         : sandboxPolicyType !== "dangerFullAccess",
   };
 }
+
+// SCIENT-FORK:START — Windows refuses what needs a file sandbox; it never runs something weaker.
+const cursorNeedsMissingSandbox = (
+  runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+  platform: NodeJS.Platform,
+) => platform === "win32" && cursorRuntimeAgentPolicy(runtimePolicy, platform).sandboxEnabled;
+
+/** The modes this platform cannot start, from the same rule that refuses them. */
+export const cursorRuntimeModeLimits = (
+  platform: NodeJS.Platform,
+): ReadonlyArray<ProviderRuntimeModeLimit> =>
+  RuntimeMode.literals
+    .filter((runtimeMode) =>
+      cursorNeedsMissingSandbox(
+        ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode,
+          interactionMode: "default",
+          cwd: null,
+        }),
+        platform,
+      ),
+    )
+    .map((mode) => ({ mode, reason: "platform-sandbox" as const }));
+
+class CursorSandboxUnavailableError extends Schema.TaggedError<CursorSandboxUnavailableError>()(
+  "CursorSandboxUnavailableError",
+  {},
+) {
+  override get message(): string {
+    return "Grok Build can't restrict file access on Windows, so it can't start with these permissions. Choose other permissions or another provider.";
+  }
+}
+// SCIENT-FORK:END
 
 const T3_MCP_SERVER = "scient";
 
@@ -2928,6 +2963,11 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           readonly storeCwd?: string | undefined;
           readonly reportLaunch?: boolean;
         }) {
+          // SCIENT-FORK:START — refuse before any agent is reused, closed or opened.
+          if (cursorNeedsMissingSandbox(openInput.runtimePolicy, platform)) {
+            return yield* new CursorSandboxUnavailableError();
+          }
+          // SCIENT-FORK:END
           const existing = yield* Ref.get(liveAgent);
           const cwd = openInput.runtimePolicy.cwd ?? process.cwd();
           const storeCwd =

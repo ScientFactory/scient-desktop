@@ -147,7 +147,7 @@ export function providerRuntimeModeLimitMessage(
 ): string | undefined {
   const limit = limits?.find((candidate) => candidate.mode === mode);
   if (limit === undefined) return undefined;
-  // Only Claude's auto mode reports limits today.
+  // Only Claude's auto mode and Grok Build on Windows report limits today.
   switch (limit.reason) {
     case "managed-settings":
       return resolve(msg("Your organization's Claude settings turn auto mode off."));
@@ -157,6 +157,9 @@ export function providerRuntimeModeLimitMessage(
       return resolve(msg("This project's Claude settings turn auto mode off."));
     case "settings":
       return resolve(msg("Claude's settings turn auto mode off."));
+    // SCIENT-FORK
+    case "platform-sandbox":
+      return resolve(msg("Grok Build can't restrict file access on Windows."));
   }
 }
 
