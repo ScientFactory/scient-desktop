@@ -366,6 +366,8 @@ import {
   ProjectSearchEntriesResult,
   ProjectWriteFileError,
   ProjectWriteFileInput,
+  ProjectSavePodcastInput,
+  ProjectSavePodcastResult,
   ProjectWriteFileResult,
 } from "./project.ts";
 import {
@@ -820,6 +822,7 @@ export const WS_METHODS = {
   projectsSearchContents: "projects.searchContents",
   projectsSearchEntries: "projects.searchEntries",
   projectsWriteFile: "projects.writeFile",
+  projectsSavePodcast: "projects.savePodcast",
   projectsMutate: "projects.mutate",
   projectsEnsureScratch: "projects.ensureScratch",
   projectsCreateNew: "projects.createNew",
@@ -2163,6 +2166,12 @@ const WsProjectsWriteFileRpc = Rpc.make(WS_METHODS.projectsWriteFile, {
   error: Schema.Union([ProjectWriteFileError, EnvironmentAuthorizationError]),
 });
 
+const WsProjectsSavePodcastRpc = Rpc.make(WS_METHODS.projectsSavePodcast, {
+  payload: ProjectSavePodcastInput,
+  success: ProjectSavePodcastResult,
+  error: Schema.Union([ProjectWriteFileError, EnvironmentAuthorizationError]),
+});
+
 const WsProjectsRenameFileRpc = Rpc.make(WS_METHODS.projectsRenameFile, {
   payload: ProjectRenameFileInput,
   success: ProjectRenameFileResult,
@@ -3303,6 +3312,7 @@ export const WsRepositoryRpcGroup = RpcGroup.make(
   WsSubscribeDocumentBindingChangesRpc,
   WsProjectsCreateFromThreadRpc,
   WsProjectsWriteFileRpc,
+  WsProjectsSavePodcastRpc,
   WsProjectsRenameFileRpc,
   WsProjectsDeleteFileRpc,
   WsProjectsListFileVersionsRpc,

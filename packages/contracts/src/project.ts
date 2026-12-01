@@ -747,6 +747,23 @@ export const ProjectWriteFileResult = Schema.Struct({
 });
 export type ProjectWriteFileResult = typeof ProjectWriteFileResult.Type;
 
+export const ProjectSavePodcastInput = Schema.Struct({
+  cwd: TrimmedNonEmptyString,
+  stem: Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9_-]{0,179}$/u)),
+  audio: Schema.Uint8ArrayFromBase64.check(
+    Schema.makeFilter(
+      (audio: Uint8Array) => audio.byteLength > 0 && audio.byteLength <= 48 * 1024 * 1024,
+    ),
+  ),
+  transcript: Schema.String.check(Schema.isMaxLength(64_000)),
+});
+export type ProjectSavePodcastInput = typeof ProjectSavePodcastInput.Type;
+
+export const ProjectSavePodcastResult = Schema.Struct({
+  audioPath: FilePathString,
+  transcriptPath: FilePathString,
+});
+
 export const ProjectEnsureScratchResult = Schema.Struct({
   projectId: ProjectId,
 });

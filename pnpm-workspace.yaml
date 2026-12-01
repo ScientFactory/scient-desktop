@@ -26,6 +26,9 @@ allowBuilds:
   # Ships N-API prebuilds; its install script only builds a missing platform from source.
   "@parcel/watcher": false
   "react-native-enriched-markdown@file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-t3.19-9a8bc858.tgz": true
+  # The podcast worker uses browser WASM and prebuilt JavaScript.
+  onnxruntime-node: false
+  protobufjs: false
   sharp: true
   # Its only install script asks for donations.
   tesseract.js: false

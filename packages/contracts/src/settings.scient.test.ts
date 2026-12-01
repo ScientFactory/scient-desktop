@@ -248,6 +248,13 @@ describe("ServerSettings scientific computing", () => {
     });
   });
 
+  it("defaults older profiles to compact narration and persists a full-precision preference", () => {
+    expect(decodeClientSettings({}).podcastSpeechModel).toBe("q8");
+    const patch = decodeClientSettingsPatch({ podcastSpeechModel: "fp32" });
+    expect(decodeClientSettings(patch).podcastSpeechModel).toBe("fp32");
+    expect(decodeClientSettingsPatch({})).not.toHaveProperty("podcastSpeechModel");
+  });
+
   it("round-trips independent language preferences without installation state", () => {
     const settings = decodeServerSettings({
       scientificComputing: {

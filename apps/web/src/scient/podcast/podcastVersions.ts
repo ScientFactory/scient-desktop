@@ -1,0 +1,104 @@
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import { composerFileLinkPath } from "@t3tools/shared/composerTrigger";
+import { parseMarkdownFileLink } from "@t3tools/shared/markdownLinks";
+import { PODCAST_VOICES, type PodcastRequest, type PodcastVoice } from "./podcastModels";
+
+type Length = "quick" | "standard" | "deep" | "auto" | `${number}`;
+export function isTargetMinutes(value: string): value is `${number}` {
+  return /^(?:[1-9]|[1-3]\d|40)$/u.test(value);
+}
+export const defaultEpisode = {
+  voice: "af_heart",
+  secondVoice: undefined,
+  length: "standard",
+} as const;
+export type EpisodeSettings = Pick<PodcastRequest, "voice"> & {
+  secondVoice: PodcastVoice | undefined;
+  length: Length;
+};
+
+function readEpisodeSettings(message: string): EpisodeSettings {
+  const line = message.match(
+    /^Narration settings: (?:(?:q8|fp32), )?(\w+), (\w+), (quick|standard|deep|auto|[0-9]+)$/mu,
+  );
+  const voice = (value: string | undefined): PodcastVoice | undefined =>
+    value && Object.hasOwn(PODCAST_VOICES, value) ? (value as PodcastVoice) : undefined;
+  if (!line) return message ? { ...defaultEpisode, length: "20" } : defaultEpisode;
+  const depth = line[3];
+  return {
+    voice: voice(line[1]) ?? "af_heart",
+    secondVoice: voice(line[2]),
+    length:
+      depth === "quick" ||
+      depth === "standard" ||
+      depth === "deep" ||
+      depth === "auto" ||
+      (depth && isTargetMinutes(depth))
+        ? depth
+        : "20",
+  };
+}
+
+function readPodcastSources(message: string): readonly string[] {
+  const paths: string[] = [];
+  for (const line of message.split("\n")) {
+    if (!line.startsWith("- [")) continue;
+    const href = /\]\((.*)\)$/u.exec(line)?.[1];
+    const position = href && parseMarkdownFileLink(href);
+    if (href && position) paths.push(composerFileLinkPath(href, position.path));
+  }
+  return paths;
+}
+
+export const scriptRequest = "Create a podcast from the following linked project sources.";
+export const revisionRequest = "Revise this podcast using the following linked project sources.";
+
+export function podcastVersions(
+  projection: Pick<OrchestrationV2ThreadProjection, "messages" | "runs"> | undefined,
+  threadId: string,
+) {
+  const versions = [];
+  let number = 0;
+  for (const message of projection?.messages ?? []) {
+    if (message.role !== "user") continue;
+    const revision = message.text.startsWith(revisionRequest + "\n");
+    if (
+      !revision &&
+      !message.text.startsWith(scriptRequest + "\n") &&
+      !message.text.startsWith(
+        "Write an English podcast script using only the supplied source excerpts.",
+      )
+    )
+      continue;
+    const run = projection?.runs.findLast((item) => item.userMessageId === message.id);
+    const script =
+      run?.status === "completed"
+        ? projection?.messages
+            .findLast(
+              (item) => item.role === "assistant" && item.runId === run.id && !item.streaming,
+            )
+            ?.text.trim()
+        : undefined;
+    number = Math.max(
+      number + 1,
+      Number(message.text.match(/^Episode version: (\d+)$/mu)?.[1]) || 1,
+    );
+    versions.push({
+      id: message.id,
+      number,
+      run,
+      stem: "podcast-" + (revision ? message.id : threadId).toLowerCase(),
+      focus: message.text.match(/\nEpisode focus: ([\s\S]*)$/u)?.[1] ?? "",
+      sources: readPodcastSources(message.text.split("\n\n")[1] ?? ""),
+      settings: readEpisodeSettings(message.text),
+      script:
+        script && script !== "PODCAST_SOURCES_UNREADABLE" && script.length <= 64_000
+          ? script
+          : undefined,
+      unreadable: script === "PODCAST_SOURCES_UNREADABLE",
+    });
+  }
+  return versions;
+}
+
+export type PodcastVersion = ReturnType<typeof podcastVersions>[number];

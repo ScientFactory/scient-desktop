@@ -125,6 +125,7 @@ import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 import { ScientRightPanelSurfaceIcon } from "~/scient/rightPanel/ScientRightPanelSurfaceIcon";
 import { scientRightPanelSurfaceTitle } from "~/scient/rightPanel/surfaces";
 import type { NewDocumentChoice } from "~/scient/documents/NewDocumentMenuItems";
+import { PodcastMenuItem } from "~/scient/podcast/PodcastDialog";
 // SCIENT-FORK:START
 import { ScientFilesIcon } from "~/scient/rightPanel/ScientRightPanelSurfaceIcon";
 import { ScientNewTabButton, ScientSurfaceLauncher } from "~/scient/rightPanel/SurfaceLauncher";
@@ -476,6 +477,7 @@ function NewDocumentMenuItems(props: { readonly onChoose: (format: NewDocumentCh
           <T>Code · Results</T>
         </span>
       </MenuItem>
+      <PodcastMenuItem hintClassName="ps-3 text-muted-foreground/50 text-xs" />
     </>
   );
 }

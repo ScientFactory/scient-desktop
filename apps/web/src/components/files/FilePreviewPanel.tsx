@@ -638,7 +638,7 @@ function WorkspaceVideoPreview(props: {
   );
 }
 
-function WorkspaceAudioPreview(props: {
+export function WorkspaceAudioPreview(props: {
   readonly environmentId: EnvironmentId;
   readonly threadRef: ScopedThreadRef;
   readonly draft: boolean;

@@ -82,4 +82,54 @@ function ContextStrip({ className, ...props }: ComponentProps<"div">) {
   );
 }
 
-export const ComposerSurface = { Shell, Host, Main, ContextStrip };
+export const composerPromptTypographyClassName =
+  "font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) max-sm:pointer-coarse:text-(length:--font-size-prompt-touch)";
+
+export const composerSendCircleClassName =
+  "relative isolate flex h-9 w-9 items-center justify-center overflow-hidden rounded-full shadow-xs transition-all duration-150 enabled:cursor-pointer enabled:inset-shadow-control-highlight hover:scale-105 active:inset-shadow-control-pressed active:shadow-none disabled:pointer-events-none disabled:shadow-none disabled:hover:scale-100 sm:h-8 sm:w-8 [&_svg]:pointer-events-none";
+export const composerSendDefaultColors =
+  "bg-message-action text-message-action-foreground enabled:shadow-message-action/24 hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground";
+
+export const composerStopButtonClassName =
+  "flex shrink-0 cursor-pointer items-center justify-center rounded-full bg-destructive/90 text-white shadow-xs shadow-destructive/24 inset-shadow-control-highlight transition-colors duration-150 hover:bg-destructive active:inset-shadow-control-pressed active:shadow-none disabled:cursor-default disabled:opacity-64 disabled:hover:bg-destructive/90 [&_svg]:pointer-events-none";
+
+export function ComposerStopIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+      <rect x="2" y="2" width="8" height="8" rx="1.5" />
+    </svg>
+  );
+}
+
+export function ComposerSendIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+      <path
+        d="M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export const composerBodySpacingClassName = "relative px-4 pb-2 pt-3.5 sm:pt-4";
+export const composerFooterRowClassName =
+  "flex min-w-0 flex-nowrap items-center overflow-visible px-2 pb-2";
+export const composerFooterActionsClassName =
+  "flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2";
+export const composerFooterPickerGroupClassName =
+  "relative flex min-w-0 flex-1 items-center justify-end gap-0.5";
+
+function BottomInset() {
+  return (
+    <div
+      aria-hidden
+      className="h-[calc(env(safe-area-inset-bottom)+1rem)] sm:h-[calc(env(safe-area-inset-bottom)+1.25rem)]"
+    />
+  );
+}
+
+export const ComposerSurface = { Shell, Host, Main, ContextStrip, BottomInset };

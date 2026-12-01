@@ -131,6 +131,21 @@ completed transcript. An empty recipe leaves automatic notes off. When notes
 are enabled, Scient sends the transcript text to the configured correction
 model. The original audio stays at its source.
 
+## Podcast narration
+
+Choose **New → Podcast** in Files, or **Create podcast…** from a folder menu.
+In the side panel, **Sources** lets you select project files. On local Desktop,
+the paperclip also copies files from your computer into the project. The selected
+chat model reads the sources and writes the script. Choose **Generate audio**
+to narrate it locally. The episode player and the project's `Podcasts/` folder
+give you access to the saved MP3. The Markdown transcript is saved alongside it.
+Creating a revision preserves the previous version.
+
+Under **Text to speech**, **Narrate podcasts with** selects the local model for
+**Generate audio**. Choose Kokoro-82M (about 96 MB) or its full-precision version
+(about 329 MB). Desktop settings also offer a download button for each.
+The selected model applies when you generate audio from a finished script.
+
 ## Cloud speech engines
 
 Under **Cloud engines**, select **Add a provider…**. **Key** offers the keys in

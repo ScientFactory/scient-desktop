@@ -12,6 +12,12 @@ import {
 import { clientRpcRequiredScopes } from "./clientRpcPermissions.ts";
 import { WS_METHODS } from "./rpc.ts";
 
+it("requires filesystem write access to save podcast audio and its transcript", () => {
+  expect(clientRpcRequiredScopes(WS_METHODS.projectsSavePodcast, {})).toEqual([
+    AuthFilesystemWriteScope,
+  ]);
+});
+
 describe("Accounts client authorization", () => {
   it("requires a current settings grant for credential mutations and user autofill", () => {
     const reader: AuthSessionState = {

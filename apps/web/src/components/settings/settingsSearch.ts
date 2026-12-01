@@ -820,6 +820,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta fast worktree checkout clone apfs copy-on-write cache macos speed")],
   },
   {
+    id: "podcast-narration-model",
+    title: msg("Narrate podcasts with"),
+    to: "/settings/transcription",
+    searchTerms: [msg("podcast narration text to speech TTS voice model Kokoro audio")],
+  },
+  {
     id: "voice-transcription-destination",
     title: msg("Transcribe with"),
     to: "/settings/transcription",
@@ -2094,6 +2100,7 @@ export function settingsForThisPlatform(
   const transcriptionTargets = new Set([
     "voice-models",
     "voice-transcription-destination",
+    "podcast-narration-model",
     "voice-microphone",
     "dictation-shortcut-mode",
     "speech-models",

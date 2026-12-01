@@ -30,6 +30,7 @@ import { AuthFilesystemReadScope, AuthFilesystemWriteScope } from "./auth.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
+  [WS_METHODS.projectsSavePodcast]: AuthFilesystemWriteScope,
   // SCIENT-FORK:START — linked results: placing, updating and undoing write project files, as
   // any file write does; re-run starts a run.
   [WS_METHODS.computeResultsPlaceFigure]: AuthFilesystemWriteScope,

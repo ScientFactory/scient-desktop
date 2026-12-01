@@ -14,6 +14,7 @@ import {
 } from "../../components/settings/VoiceSettingsPanel";
 import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { WordsSettingsSection } from "../transcription/WordsPanel";
+import { PodcastNarrationSettings } from "./PodcastNarrationSettings";
 // SCIENT-OWNED: Transcription settings for Scient dictation.
 import { T, useGT } from "gt-react";
 
@@ -161,6 +162,7 @@ export function ScientVoiceSettingsPanel(): ReactNode {
     return (
       <SettingsPageContainer>
         <WordsSettingsSection />
+        <PodcastNarrationSettings />
       </SettingsPageContainer>
     );
   }
@@ -256,6 +258,7 @@ export function ScientVoiceSettingsPanel(): ReactNode {
           </>
         ) : null}
       </SettingsSection>
+      <PodcastNarrationSettings />
       {prepared ? (
         <RecordingDefaultsSettings prepared={prepared} catalog={catalog} key={cloudRevision} />
       ) : null}

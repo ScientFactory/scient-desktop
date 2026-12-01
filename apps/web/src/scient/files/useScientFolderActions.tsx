@@ -9,6 +9,7 @@ import type { NewDocumentFormat } from "~/scient/documents/documentTemplates";
 import type { NewDocumentChoice } from "~/scient/documents/NewDocumentMenuItems";
 import { useCreateNewDocument } from "~/scient/documents/useCreateNewDocument";
 import { useOverleafConnectDialog } from "~/scient/overleaf/useOverleafFolderConnect";
+import { useOpenPodcast } from "~/scient/podcast/PodcastDialog";
 import { isTranscribablePath, useTranscribeFile } from "~/scient/recordings/useTranscribeFile";
 import { joinHostPath } from "~/components/files/filePath";
 
@@ -42,6 +43,7 @@ export function useScientFolderActions(input: {
     cwd: input.cwd,
   });
   const transcribe = useTranscribeFile({ environmentId: input.environmentId, cwd: input.cwd });
+  const openPodcast = useOpenPodcast();
   const isDirectory = (path: string) => input.entryKinds.current.get(path) === "directory";
 
   const selectionBase = () => {
@@ -105,6 +107,7 @@ export function useScientFolderActions(input: {
           // oxlint-disable-next-line t3code/no-untranslated-copy -- product name
           children: [{ id: "connect:overleaf", label: "Overleaf…" }],
         },
+        ...(openPodcast ? [{ id: "create-podcast", label: m(msg("Create podcast…")) }] : []),
       ];
     },
     /** Acts on a choice from `menuItems`; false when the choice is not one of them. */
@@ -115,6 +118,10 @@ export function useScientFolderActions(input: {
       }
       if (clicked === "connect:overleaf") {
         overleafConnect.openConnect(relativePath);
+        return true;
+      }
+      if (clicked === "create-podcast" && openPodcast) {
+        openPodcast(relativePath);
         return true;
       }
       const format = NEW_DOCUMENT_CHOICES[clicked];
