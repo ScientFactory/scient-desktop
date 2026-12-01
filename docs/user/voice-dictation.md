@@ -134,12 +134,15 @@ model. The original audio stays at its source.
 ## Podcast narration
 
 Choose **New → Podcast** in Files, or **Create podcast…** from a folder menu.
-In the side panel, **Sources** lets you select project files. On local Desktop,
+In the side panel, **Sources** lets you select project files and Library records. On local Desktop,
 the paperclip also copies files from your computer into the project. The selected
 chat model reads the sources and writes the script. Choose **Generate audio**
 to narrate it locally. The episode player and the project's `Podcasts/` folder
 give you access to the saved MP3. The Markdown transcript is saved alongside it.
-Creating a revision preserves the previous version.
+The default target is 20 minutes. Creating a revision preserves the previous version.
+While audio renders, you can work in another thread. Click the episode’s sidebar
+row to return to the version it names. The row clears the result once you view it.
+If the transcript is missing, you can play the MP3 and choose **Restore transcript**.
 
 Under **Text to speech**, **Narrate podcasts with** selects the local model for
 **Generate audio**. Choose Kokoro-82M (about 96 MB) or its full-precision version

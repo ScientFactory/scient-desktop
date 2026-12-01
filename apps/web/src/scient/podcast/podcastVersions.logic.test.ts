@@ -2,7 +2,7 @@ import { MessageId, RunId } from "@t3tools/contracts";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { expect, it } from "vitest";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
-import { podcastVersions, revisionRequest, scriptRequest } from "./podcastVersions";
+import { defaultEpisode, podcastVersions, revisionRequest, scriptRequest } from "./podcastVersions";
 
 it.each(["q8, ", ""])(
   "reopens an episode and revision with narration model prefix %j",
@@ -62,7 +62,28 @@ it.each(["q8, ", ""])(
         },
       ];
     });
+    expect(defaultEpisode.length).toBe("20");
+    const oversized = "a".repeat(64001);
+    const selectedRecord = { id: "record-1", title: "Methods" };
+    const savedMessages = messages.map((message, index) =>
+      index === 0
+        ? {
+            ...message,
+            text: message.text + "\nLibrary records: " + JSON.stringify([selectedRecord]),
+          }
+        : index === 1
+          ? { ...message, text: oversized }
+          : message,
+    );
+    expect(podcastVersions({ runs, messages: savedMessages }, thread.id)[0]).toMatchObject({
+      oversized: true,
+      script: oversized,
+      library: [selectedRecord],
+    });
     const versions = podcastVersions({ runs, messages }, thread.id);
+    expect(podcastVersions({ runs, messages }, "mcp:scoped-id")[0]?.stem).toMatch(
+      /^podcast-[a-f0-9]{64}$/u,
+    );
     expect(versions).toHaveLength(2);
     expect(versions[0]).toMatchObject({
       number: 1,

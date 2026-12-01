@@ -1,5 +1,10 @@
+import {
+  forgetPodcastRender,
+  hasPendingPodcastResult,
+  reportPodcastRender,
+} from "./podcastActivity";
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useGT } from "gt-react";
 import { useEffect, useEffectEvent } from "react";
@@ -19,18 +24,20 @@ import type { PodcastVersion } from "./podcastVersions";
 
 type RenderedAudio = Extract<PodcastWorkerMessage, { stage: "complete" }>;
 type AudioState = {
-  path?: string;
+  path?: string | undefined;
+  missingTranscript: boolean;
   stage: string;
   stopped: boolean;
   saving: boolean;
   checked: boolean;
-  error: { message: string; invalidScript: boolean; rendered: boolean } | null;
+  error: { message: string; lookup: boolean; invalidScript: boolean; rendered: boolean } | null;
 };
 const initial: AudioState = {
   stage: "",
   stopped: false,
   saving: false,
   checked: false,
+  missingTranscript: false,
   error: null,
 };
 const empty = createStore<AudioState>(() => initial);
@@ -71,24 +78,32 @@ function getJob(key: string) {
   return job;
 }
 
-function releaseIfIdle(key: string, job: ReturnType<typeof newJob>) {
-  if (!job.views && !job.controller && !job.pending && jobs.get(key) === job) jobs.delete(key);
+function releaseIfIdle(ref: ScopedThreadRef, key: string, job: ReturnType<typeof newJob>) {
+  if (
+    !job.views &&
+    !job.controller &&
+    !job.pending &&
+    !(job.store.getState().error && hasPendingPodcastResult(ref, key)) &&
+    jobs.get(key) === job
+  )
+    jobs.delete(key);
 }
 
-function retainJob(key: string, job: ReturnType<typeof newJob>) {
+function retainJob(ref: ScopedThreadRef, key: string, job: ReturnType<typeof newJob>) {
   jobs.set(key, job);
   job.views++;
   return () => {
     job.views--;
-    releaseIfIdle(key, job);
+    releaseIfIdle(ref, key, job);
   };
 }
 
 export function usePodcastAudio(
-  environmentId: EnvironmentId,
+  threadRef: ScopedThreadRef,
   cwd: string | undefined,
   version: PodcastVersion | undefined,
 ) {
+  const { environmentId } = threadRef;
   const gt = useGT();
   const listDirectory = useAtomCommand(projectEnvironment.listDirectory, { reportFailure: false });
   const writeTranscript = useAtomCommand(projectEnvironment.writeFile, { reportFailure: false });
@@ -97,7 +112,7 @@ export function usePodcastAudio(
   const key = version && cwd ? JSON.stringify([environmentId, cwd, version.stem]) : undefined;
   const job = key ? getJob(key) : undefined;
   const state = useStore(job?.store ?? empty);
-  const loadAudio = async (action: "lookup" | "generate") => {
+  const loadAudio = async (action: "lookup" | "generate" | "restore") => {
     if (!version?.script || !cwd || !key) return;
     const job = getJob(key);
     if (job.controller) return;
@@ -109,6 +124,7 @@ export function usePodcastAudio(
     job.store.setState({ error: null });
     const output = "Podcasts/" + stem + ".mp3";
     if (action === "generate") setStage(gt("Checking for saved audio…"));
+    let checkingFiles = true;
     const generate = async () => {
       signal.throwIfAborted();
       const existing = await listDirectory({
@@ -116,6 +132,23 @@ export function usePodcastAudio(
         input: { cwd, relativeDirectory: "Podcasts", view: "ordinary" },
       });
       signal.throwIfAborted();
+      if (existing._tag !== "Success") {
+        const root = await listDirectory({
+          environmentId,
+          input: { cwd, relativeDirectory: "", view: "ordinary" },
+        });
+        signal.throwIfAborted();
+        if (
+          root._tag !== "Success" ||
+          !root.value.complete ||
+          root.value.entries.some((entry) => entry.relativePath === "Podcasts")
+        ) {
+          throw new Error(gt("Couldn’t check the project for saved audio."));
+        }
+      } else if (!existing.value.complete) {
+        throw new Error(gt("Couldn’t check all files in the Podcasts folder."));
+      }
+      checkingFiles = false;
       const savedFiles =
         existing._tag === "Success"
           ? existing.value.entries
@@ -124,8 +157,9 @@ export function usePodcastAudio(
           : [];
       if (savedFiles.includes(output)) {
         const transcriptPath = "Podcasts/" + stem + ".md";
-        if (!savedFiles.includes(transcriptPath)) {
-          if (action === "lookup") return;
+        const missingTranscript = !savedFiles.includes(transcriptPath);
+        job.store.setState({ path: output, missingTranscript });
+        if (missingTranscript && action === "restore") {
           job.store.setState({ stage: gt("Restoring transcript…"), saving: true });
           const restored = await writeTranscript({
             environmentId,
@@ -139,13 +173,15 @@ export function usePodcastAudio(
           });
           if (restored._tag !== "Success")
             throw new Error(gt("The MP3 is saved, but the transcript could not be restored."));
+          job.store.setState({ missingTranscript: false });
           refreshProjectFiles(environmentId, cwd);
         }
         job.pending = null;
         job.store.setState({ path: output });
         return;
       }
-      if (action === "lookup") return;
+      job.store.setState({ path: undefined, missingTranscript: false });
+      if (action !== "generate") return;
       if (!job.pending) {
         await ensureClientSettingsHydrated();
         signal.throwIfAborted();
@@ -226,6 +262,7 @@ export function usePodcastAudio(
         job.store.setState({
           error: {
             message: error instanceof Error ? error.message : String(error),
+            lookup: checkingFiles,
             invalidScript: error instanceof Error && error.name === "PodcastScriptError",
             rendered: job.pending !== null,
           },
@@ -233,7 +270,17 @@ export function usePodcastAudio(
     } finally {
       job.controller = undefined;
       job.store.setState({ stage: "", checked: true, saving: false });
-      releaseIfIdle(key, job);
+      if (action === "generate") {
+        if (signal.aborted) forgetPodcastRender(threadRef, stem);
+        else
+          reportPodcastRender(threadRef, {
+            key,
+            stem,
+            number: version.number,
+            status: job.store.getState().path ? "ready" : "failed",
+          });
+      }
+      releaseIfIdle(threadRef, key, job);
     }
   };
 
@@ -243,16 +290,30 @@ export function usePodcastAudio(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Retain the shared audio job while this view observes its version.
   useEffect(() => {
     if (!key || !job) return;
-    const release = retainJob(key, job);
+    const release = retainJob(
+      { environmentId: threadRef.environmentId, threadId: threadRef.threadId },
+      key,
+      job,
+    );
     if (version?.script) checkSavedAudio();
     return release;
-  }, [key, job, version?.script]);
+  }, [key, job, threadRef.environmentId, threadRef.threadId, version?.script]);
   return {
     ...state,
     canSave,
     pending: job?.pending,
+    retryLookup: () => void loadAudio("lookup"),
+    restore: () => {
+      if (canSave) void loadAudio("restore");
+    },
     generate: () => {
-      if (!canSave) return;
+      if (!canSave || !version || !key || !job || version.oversized) return;
+      reportPodcastRender(threadRef, {
+        key,
+        number: version.number,
+        stem: version.stem,
+        status: "rendering",
+      });
       persistStopped(key, false);
       job?.store.setState({ stopped: false });
       void loadAudio("generate");

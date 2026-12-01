@@ -1,3 +1,5 @@
+import { usePodcastActivity, openPodcastRender } from "~/scient/podcast/podcastActivity";
+import { scientPodcastSurface } from "~/scient/rightPanel/surfaces";
 // SCIENT-FORK:START — window expensive row bodies without changing sortable ownership.
 import type { ComponentProps } from "react";
 import { SidebarRowWindow } from "./SidebarRowWindow";
@@ -56,6 +58,7 @@ import {
   ClockIcon,
   FolderGit2Icon,
   GitBranchIcon,
+  LoaderCircleIcon,
   MessageCircleQuestionIcon,
   PinIcon,
   PinOffIcon,
@@ -1027,7 +1030,14 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
   const threadPrefetch = useThreadIntentPrefetch(threadRef);
   // A preview's sample thread does not exist on the server, so hovering it fetches nothing.
   const intentPrefetch = props.preview ? NO_INTENT_PREFETCH : threadPrefetch;
+  const render = usePodcastActivity(threadRef).renders.at(-1);
+  const revealPodcast = () => {
+    if (!render) return;
+    openPodcastRender(threadRef, render);
+    useRightPanelStore.getState().openScient(threadRef, scientPodcastSurface);
+  };
   const handleClick = (event: ReactMouseEvent) => {
+    if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) revealPodcast();
     onThreadClick(event, threadRef);
   };
   const handleAcknowledgeWokeClick = (event: ReactMouseEvent) => {
@@ -1053,6 +1063,7 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
     }
     if (event.key !== "Enter" && event.key !== " ") return;
     event.preventDefault();
+    revealPodcast();
     onThreadActivate(threadRef);
   };
   const handleDoubleClick = (event: ReactMouseEvent) => {
@@ -1259,6 +1270,18 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
       )}
       dir={textDirection(thread.title)}
     >
+      {render && (
+        <span className="me-1 inline-flex items-center gap-1 text-xs text-muted-foreground">
+          {render.status === "rendering" && (
+            <LoaderCircleIcon aria-hidden="true" className="size-3 motion-safe:animate-spin" />
+          )}
+          {render.status === "ready"
+            ? gt("Audio ready · v{number}", { number: render.number })
+            : render.status === "failed"
+              ? gt("Audio failed · v{number}", { number: render.number })
+              : gt("Rendering v{number}", { number: render.number })}
+        </span>
+      )}
       {thread.title}
       {isRegeneratingTitle ? (
         <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>

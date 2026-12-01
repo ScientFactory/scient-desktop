@@ -1,3 +1,5 @@
+import { sha256 } from "@noble/hashes/sha2";
+import { bytesToHex } from "@noble/hashes/utils";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts";
 import { composerFileLinkPath } from "@t3tools/shared/composerTrigger";
 import { parseMarkdownFileLink } from "@t3tools/shared/markdownLinks";
@@ -10,7 +12,7 @@ export function isTargetMinutes(value: string): value is `${number}` {
 export const defaultEpisode = {
   voice: "af_heart",
   secondVoice: undefined,
-  length: "standard",
+  length: "20",
 } as const;
 export type EpisodeSettings = Pick<PodcastRequest, "voice"> & {
   secondVoice: PodcastVoice | undefined;
@@ -23,7 +25,7 @@ function readEpisodeSettings(message: string): EpisodeSettings {
   );
   const voice = (value: string | undefined): PodcastVoice | undefined =>
     value && Object.hasOwn(PODCAST_VOICES, value) ? (value as PodcastVoice) : undefined;
-  if (!line) return message ? { ...defaultEpisode, length: "20" } : defaultEpisode;
+  if (!line) return defaultEpisode;
   const depth = line[3];
   return {
     voice: voice(line[1]) ?? "af_heart",
@@ -50,8 +52,33 @@ function readPodcastSources(message: string): readonly string[] {
   return paths;
 }
 
+export type PodcastLibrarySource = { id: string; title: string };
+function readLibrary(message: string): PodcastLibrarySource[] {
+  const line = message.split("\nEpisode focus:")[0]?.match(/^Library records: (.+)$/mu)?.[1];
+  if (!line) return [];
+  try {
+    const records: unknown = JSON.parse(line);
+    return Array.isArray(records)
+      ? records.filter(
+          (record): record is PodcastLibrarySource =>
+            record && typeof record.id === "string" && typeof record.title === "string",
+        )
+      : [];
+  } catch {
+    return [];
+  }
+}
+
 export const scriptRequest = "Create a podcast from the following linked project sources.";
 export const revisionRequest = "Revise this podcast using the following linked project sources.";
+
+function audioStem(id: string) {
+  const original = "podcast-" + id.toLowerCase();
+  // Keep filenames for existing episodes. Imported and CLI thread IDs can contain colons.
+  return /^[a-z0-9_-]{1,180}$/u.test(original)
+    ? original
+    : "podcast-" + bytesToHex(sha256(new TextEncoder().encode(id)));
+}
 
 export function podcastVersions(
   projection: Pick<OrchestrationV2ThreadProjection, "messages" | "runs"> | undefined,
@@ -87,14 +114,13 @@ export function podcastVersions(
       id: message.id,
       number,
       run,
-      stem: "podcast-" + (revision ? message.id : threadId).toLowerCase(),
+      stem: audioStem(revision ? message.id : threadId),
       focus: message.text.match(/\nEpisode focus: ([\s\S]*)$/u)?.[1] ?? "",
       sources: readPodcastSources(message.text.split("\n\n")[1] ?? ""),
       settings: readEpisodeSettings(message.text),
-      script:
-        script && script !== "PODCAST_SOURCES_UNREADABLE" && script.length <= 64_000
-          ? script
-          : undefined,
+      script: script && script !== "PODCAST_SOURCES_UNREADABLE" ? script : undefined,
+      oversized: (script?.length ?? 0) > 64_000,
+      library: readLibrary(message.text),
       unreadable: script === "PODCAST_SOURCES_UNREADABLE",
     });
   }
