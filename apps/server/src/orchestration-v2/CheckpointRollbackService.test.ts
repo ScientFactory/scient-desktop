@@ -184,9 +184,12 @@ it.effect.each([
   { order: "cleanup-first", restoreFiles: false, leavesFolder: true },
   { order: "cleanup-first", restoreFiles: true, leavesFolder: true, shared: true },
   { order: "cleanup-first", restoreFiles: true, leavesFolder: true, createFails: true },
+  // SCIENT-FORK:START — the files set aside come back when the session cannot open.
+  { order: "cleanup-first", restoreFiles: true, leavesFolder: true, openFails: true },
+  // SCIENT-FORK:END
 ])("locks rollback with %s", (row) =>
   Effect.gen(function* () {
-    const { order, restoreFiles, unmanaged, leavesFolder, shared, createFails } = row;
+    const { order, restoreFiles, unmanaged, leavesFolder, shared, createFails, openFails } = row;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const workspaceRoot = yield* fileSystem.realPath(
@@ -318,6 +321,9 @@ it.effect.each([
                     cwd: worktreePath,
                   });
                 }
+                // SCIENT-FORK:START
+                if (openFails) return yield* Effect.die("the session cannot open");
+                // SCIENT-FORK:END
                 calls.push("session");
                 yield* Deferred.succeed(openEntered, undefined);
                 if (order === "rollback-first") yield* Deferred.await(release);
@@ -375,6 +381,16 @@ it.effect.each([
         }
         return;
       }
+      // SCIENT-FORK:START
+      if (openFails) {
+        const exit = yield* Fiber.join(rollback).pipe(Effect.exit);
+        assert.equal(exit._tag, "Failure");
+        assert.deepEqual(calls, ["cleanup", "prune", "create"]);
+        assert.deepEqual(yield* fileSystem.readDirectory(worktreePath), ["unsaved.txt"]);
+        assert.deepEqual(yield* fileSystem.readDirectory(path.dirname(worktreePath)), ["feature"]);
+        return;
+      }
+      // SCIENT-FORK:END
       if (createFails) {
         yield* Fiber.join(rollback).pipe(Effect.exit);
         assert.deepEqual(calls, ["cleanup", "prune", "create"]);
