@@ -16825,7 +16825,7 @@
   "046e593d4980a674": "Host",
   "885a8b3714f09e46": "Sesión iniciada como {account}",
   "e045877433b84b08": "Introduce una dirección https que coincida con {template}.",
-  "afea1a99d7c7f7de": "Este servidor se modificó en otro lugar. Inténtalo de nuevo.",
+  "9323c021f7a2c5da": "Este servidor se modificó en otro lugar, por lo que no se guardó nada.",
   "a6918b53783696b8": "Aún no se han comprobado las extensiones de los agentes.",
   "f8f87dc3623ca191": "Comprobando las extensiones de los agentes en tus proyectos…",
   "0c3c2d66a315c939": "No se pudieron cargar las extensiones de los agentes.",

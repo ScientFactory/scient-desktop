@@ -22,6 +22,7 @@ import {
   canEditSettingsServer,
   editedServerTransport,
   serverTransportText,
+  settingsServerHasStoredKey,
 } from "./extensionsView";
 
 const provider = (driver: string, id = driver) =>
@@ -257,5 +258,17 @@ describe("settings servers", () => {
         { ...stdio, args: ["first\nsecond"] },
       ].map(canEdit),
     ).toEqual([false, false, false, false, false, false]);
+  });
+
+  it("warns of a deleted key only when Scient stores one", () => {
+    const http = { type: "http" as const, url: "https://docs.example/mcp" };
+    const hasStoredKey = (transport: McpServerTransport) =>
+      settingsServerHasStoredKey({ enabled: true, transport });
+    const reference = { name: "Authorization", value: "Bearer ${TOKEN}", sensitive: false };
+    expect(hasStoredKey({ ...http, headers: [reference] })).toBe(false);
+    const clientSecret = { value: "", sensitive: true, valueRedacted: true };
+    expect(
+      hasStoredKey({ ...http, headers: [], oauth: { clientId: "client", clientSecret } }),
+    ).toBe(true);
   });
 });

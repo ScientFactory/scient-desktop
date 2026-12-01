@@ -34,9 +34,10 @@ export function SettingsServerItem({
 }) {
   const gt = useGT();
   const actions = useSettingsServerActions(name, server);
-  const [editing, setEditing] = useState(false);
+  // The server as it was when Edit opened; a change made elsewhere leaves the form as typed.
+  const [editing, setEditing] = useState<McpServerConfig | null>(null);
   const canEdit = actions.canManage && canEditSettingsServer(server);
-  const showsDialog = editing && canEdit;
+  const edited = actions.canManage ? editing : null;
   return (
     <>
       <ExtensionRow
@@ -57,7 +58,7 @@ export function SettingsServerItem({
                 {server.enabled ? gt("Turn off") : gt("Turn on")}
               </MenuItem>
               {canEdit ? (
-                <MenuItem disabled={actions.locked} onClick={() => setEditing(true)}>
+                <MenuItem disabled={actions.locked} onClick={() => setEditing(server)}>
                   <T>Edit</T>
                 </MenuItem>
               ) : null}
@@ -73,19 +74,17 @@ export function SettingsServerItem({
           ) : null
         }
         feedback={
-          !showsDialog && hasFeedback(actions.feedback, false) ? (
+          edited === null && hasFeedback(actions.feedback, false) ? (
             <ActionFeedback feedback={actions.feedback} />
           ) : null
         }
       />
-      {showsDialog ? (
+      {edited !== null ? (
         <EditServerDialog
-          // A change made elsewhere starts the form again from the saved server.
-          key={JSON.stringify(server.transport)}
           name={name}
-          server={server}
+          server={edited}
           actions={actions}
-          onClose={() => setEditing(false)}
+          onClose={() => setEditing(null)}
         />
       ) : null}
     </>
@@ -107,11 +106,14 @@ function EditServerDialog({
   const messages = useMessages();
   const [text, setText] = useState(() => serverTransportText(server.transport));
   const [invalid, setInvalid] = useState<string | null>(null);
+  // The row's earlier errors are not this form's.
+  const [submitted, setSubmitted] = useState(false);
   const save = async () => {
     const transport = editedServerTransport(server.transport, text, messages);
     if (typeof transport === "string") return setInvalid(transport);
     setInvalid(null);
-    if (await actions.setTransport(transport)) onClose();
+    setSubmitted(true);
+    if (await actions.setTransport(server, transport)) onClose();
   };
   return (
     <Dialog
@@ -145,7 +147,7 @@ function EditServerDialog({
               aria-invalid={invalid !== null || undefined}
               onChange={(event) => setText(event.target.value)}
             />
-            <ActionError message={invalid ?? actions.feedback.error} />
+            <ActionError message={invalid ?? (submitted ? actions.feedback.error : null)} />
           </form>
         </DialogPanel>
         <DialogFooter>

@@ -15,6 +15,7 @@ import {
   ProviderInstanceId,
   type ScientPluginSummary,
   type ServerProvider,
+  ServerSettingsError,
   type ProviderStoreEntry,
   type ProviderRuntimeSummary,
   type WhatsAppStatus,
@@ -1531,16 +1532,14 @@ describe("Installed", () => {
       transport: { type: "stdio" as const, command: "uvx", args: ["papers", "my lab"], env: [] },
     };
     state.sharedServers = { papers, mail };
-    state.commands.settingsUpdate.mockImplementation(async ({ input }) => ({
-      _tag: "Success",
-      value: { mcpServers: { ...state.sharedServers, ...input.patch.mcpServers } },
-    }));
-    await fixture.render(
+    state.commands.settingsUpdate.mockResolvedValue({ _tag: "Success" });
+    const installed = (
       <>
         <style>{appCss}</style>
         <InstalledPage />
-      </>,
+      </>
     );
+    await fixture.render(installed);
     const yours = page.getByRole("list", { name: "Yours" });
     await expect.element(yours.getByText("uvx papers my lab")).toBeVisible();
     await expect
@@ -1586,18 +1585,35 @@ describe("Installed", () => {
     await expect.element(command).not.toBeInTheDocument();
     expect(state.commands.add).not.toHaveBeenCalled();
 
-    // The server keeps what another client saved, so the form stays open and says so.
-    state.commands.settingsUpdate.mockResolvedValue({
-      _tag: "Success",
-      value: { mcpServers: { papers: { ...papers, enabled: true } } },
-    });
+    // Another client adds a key while the form is open: the form keeps what was typed, sends the
+    // server it was opened on, and reports the refusal.
     await userEvent.click(papersRow.getByRole("menuitem", { name: "Edit" }));
     await userEvent.fill(command, "uvx other");
+    const env = [{ name: "TOKEN", sensitive: true, value: "", valueRedacted: true }];
+    state.sharedServers = { mail, papers: { ...papers, transport: { ...papers.transport, env } } };
+    await fixture.render(installed);
+    state.commands.settingsUpdate.mockResolvedValue({
+      _tag: "Failure",
+      cause: Cause.fail(
+        new ServerSettingsError({ settingsPath: "settings.json", operation: "mcp-server-changed" }),
+      ),
+    });
     await userEvent.click(page.getByRole("button", { name: "Save", exact: true }));
     await expect
-      .element(page.getByText("This server changed elsewhere. Try again."))
+      .element(page.getByText("This server changed elsewhere, so nothing was saved."))
       .toBeInTheDocument();
     await expect.element(command).toHaveValue("uvx other");
+    expect(state.commands.settingsUpdate).toHaveBeenLastCalledWith({
+      environmentId: "remote",
+      input: {
+        patch: {
+          mcpServers: {
+            papers: { ...papers, transport: { ...papers.transport, args: ["other"] } },
+          },
+          mcpServersExpected: { papers },
+        },
+      },
+    });
   });
 
   it("shows settings servers without actions when the connection cannot manage providers", async () => {

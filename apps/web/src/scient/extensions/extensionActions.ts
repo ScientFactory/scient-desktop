@@ -19,7 +19,6 @@ import type {
   ServerProviderPlugin,
 } from "@t3tools/contracts";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
-import * as Equal from "effect/Equal";
 import type { AtomRegistry } from "effect/reactivity";
 import { msg } from "gt-react";
 import { useContext, useEffect, useRef, useState } from "react";
@@ -51,7 +50,7 @@ import {
   entryAddTarget,
   entryName,
   installableRemotes,
-  settingsServerHasSecrets,
+  settingsServerHasStoredKey,
 } from "./extensionsView";
 import { openAuthorizationPage, type SignInOpening } from "./openAuthorizationPage";
 import { useWindowFocusRefresh } from "./useWindowFocusRefresh";
@@ -104,7 +103,8 @@ export interface SettingsServerActionsState extends ItemActionsState {
   /** Whether this connection may change the servers agents run. */
   readonly canManage: boolean;
   readonly setEnabled: (enabled: boolean) => Promise<unknown>;
-  readonly setTransport: (transport: McpServerTransport) => Promise<boolean>;
+  /** Whether it was saved over `seen`, the server as it was when the edit began. */
+  readonly setTransport: (seen: McpServerConfig, transport: McpServerTransport) => Promise<boolean>;
   readonly remove: () => Promise<void>;
 }
 
@@ -327,32 +327,29 @@ export function useSettingsServerActions(
   const canManage = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const lock = useActionLock(`settings-server:${name}`, canManage);
   const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
-  /** Whether it was saved; false when it failed or the server had changed meanwhile. */
-  const write = async (action: string, next: McpServerConfig | null) => {
+  /** Whether it was saved; false when it failed or the server is no longer as in `seen`. */
+  const write = async (action: string, seen: McpServerConfig, next: McpServerConfig | null) => {
     const result = await lock.run(action, () =>
       update({
         environmentId,
         input: {
-          patch: { mcpServers: { [name]: next }, mcpServersExpected: { [name]: server } },
+          patch: { mcpServers: { [name]: next }, mcpServersExpected: { [name]: seen } },
         },
       }),
     );
-    if (result?._tag !== "Success") return false;
-    const saved = Equal.equals(result.value.mcpServers[name] ?? null, next);
-    if (!saved) lock.setError(m(msg("This server changed elsewhere. Try again.")));
-    return saved;
+    return result?._tag === "Success";
   };
   return {
     busy: lock.busy,
     locked: lock.locked,
     feedback: lock.feedback,
     canManage,
-    setEnabled: (enabled) => write("enable", { ...server, enabled }),
-    setTransport: (transport) => write("edit", { ...server, transport }),
+    setEnabled: (enabled) => write("enable", server, { ...server, enabled }),
+    setTransport: (seen, transport) => write("edit", seen, { ...seen, transport }),
     remove: async () => {
       if (lock.locked) return;
       const confirmed = await confirmDestructive(
-        settingsServerHasSecrets(server)
+        settingsServerHasStoredKey(server)
           ? m(
               msg(
                 "Remove {name}? Its stored sign-in or key is deleted and agents stop receiving it.",
@@ -361,7 +358,7 @@ export function useSettingsServerActions(
             )
           : m(msg("Remove {name}? Agents stop receiving it.", { name })),
       );
-      if (confirmed) await write("remove", null);
+      if (confirmed) await write("remove", server, null);
     },
   };
 }

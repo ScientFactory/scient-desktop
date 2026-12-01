@@ -508,8 +508,8 @@ Claude and Codex format connectors with T3's formatter for settings servers
 `settings.mcpServers`. Adding always makes a connector, because Muse, Pi and the
 OMP adapter never receive settings servers; `takesSettingsServers` lists the
 agents that do. Each change there sends the entry the client saw
-(`mcpServersExpected`), and the server drops it inside the settings write lock
-when that entry has changed. Otherwise an old copy could pair a new key with an
+(`mcpServersExpected`), and the server refuses it inside the settings write lock
+(`mcp-server-changed`) when that entry has changed. Otherwise an old copy could pair a new key with an
 old address. Edit is not offered where a key would follow the new destination.
 
 Reserved server names: `scient`, `t3-code`, `t3_code`, `t3code`. Connector names

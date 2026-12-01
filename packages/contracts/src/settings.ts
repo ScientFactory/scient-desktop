@@ -2100,6 +2100,8 @@ export const ServerSettingsOperation = Schema.Literals([
   // SCIENT-FORK:START — Scient Accounts: keep a removed agent's keys before its secrets are deleted.
   "keep-removed-agent-keys",
   // SCIENT-FORK:END
+  // SCIENT-FORK: only a patch with `mcpServersExpected` gets this.
+  "mcp-server-changed",
 ]);
 export type ServerSettingsOperation = typeof ServerSettingsOperation.Type;
 
@@ -2125,6 +2127,10 @@ export class ServerSettingsError extends Schema.TaggedError<ServerSettingsError>
   override get message(): string {
     if (this.operation === "write-managed-setting") {
       return `${this.managedSetting ?? "This setting"} is managed by ${this.managedBy ?? "your organization"} and cannot be changed.`;
+    }
+    // SCIENT-FORK: an edit based on an older copy of an MCP server.
+    if (this.operation === "mcp-server-changed") {
+      return "This server changed elsewhere, so nothing was saved.";
     }
     // SCIENT-FORK:START — Scient Accounts: keep a removed agent's keys before its secrets are deleted.
     if (this.operation === "keep-removed-agent-keys") {
@@ -2165,7 +2171,7 @@ export const ServerSettingsPatch = Schema.Struct({
   threadSections: Schema.optionalKey(ThreadSections),
   threadSectionsGeneralIndex: Schema.optionalKey(NonNegativeInt),
   threadSectionsExpected: Schema.optionalKey(ThreadSectionsPrecondition),
-  /** Each `mcpServers` entry lands only while its server is still as the client saw it here. */
+  /** Fails the patch with `mcp-server-changed` unless each server is still as the client saw it. */
   mcpServersExpected: Schema.optionalKey(McpServers),
   threadSectionsDeleteEmptyAfterDays: Schema.optionalKey(Schema.NullOr(SidebarAutoSettleAfterDays)),
   scientCloudSyncEnabled: Schema.optionalKey(Schema.Boolean),

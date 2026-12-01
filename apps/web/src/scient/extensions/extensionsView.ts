@@ -930,11 +930,16 @@ const SETTINGS_SERVER_DRIVERS: ReadonlySet<string> = new Set([
 
 export const takesSettingsServers = (driver: string) => SETTINGS_SERVER_DRIVERS.has(driver);
 
-/** Whether a settings server sends keys or a sign-in client to its address or command. */
-export function settingsServerHasSecrets({ transport }: McpServerConfig): boolean {
-  return transport.type === "stdio"
-    ? transport.env.length > 0
-    : transport.headers.length > 0 || transport.oauth !== undefined;
+/** Whether removing a settings server also deletes a key Scient stores for it. */
+export function settingsServerHasStoredKey({ transport }: McpServerConfig): boolean {
+  const values =
+    transport.type === "stdio"
+      ? transport.env
+      : [
+          ...transport.headers,
+          ...(transport.oauth?.clientSecret ? [transport.oauth.clientSecret] : []),
+        ];
+  return values.some((value) => value.valueRedacted === true);
 }
 
 /**
@@ -942,10 +947,12 @@ export function settingsServerHasSecrets({ transport }: McpServerConfig): boolea
  * destination, including a `${NAME}` filled in when a session starts, and nothing a one-line
  * field would drop.
  */
-export function canEditSettingsServer(server: McpServerConfig): boolean {
-  return (
-    !settingsServerHasSecrets(server) && !/\$\{|[\r\n]/u.test(serverTransportText(server.transport))
-  );
+export function canEditSettingsServer({ transport }: McpServerConfig): boolean {
+  const hasValues =
+    transport.type === "stdio"
+      ? transport.env.length > 0
+      : transport.headers.length > 0 || transport.oauth !== undefined;
+  return !hasValues && !/\$\{|[\r\n]/u.test(serverTransportText(transport));
 }
 
 /** A server's URL, or its command line quoted so `splitCommandLine` reads it back unchanged. */

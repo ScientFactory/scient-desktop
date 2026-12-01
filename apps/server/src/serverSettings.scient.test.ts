@@ -343,11 +343,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("MCP server edits
       // Another client moves the server and replaces its key before this one turns it off.
       yield* service.updateSettings({ mcpServers: { mail: mail("https://new.example", "key-2") } });
       for (const next of [{ ...opened, enabled: false }, null]) {
-        const kept = yield* service.updateSettings({
-          mcpServers: { mail: next },
-          mcpServersExpected: { mail: opened },
-        });
-        assert.deepEqual(destination(kept), [true, "https://new.example", "key-2"]);
+        const refused = yield* service
+          .updateSettings({ mcpServers: { mail: next }, mcpServersExpected: { mail: opened } })
+          .pipe(Effect.flip);
+        assert.equal(refused.operation, "mcp-server-changed");
+        assert.deepEqual(destination(yield* service.getSettings), [
+          true,
+          "https://new.example",
+          "key-2",
+        ]);
       }
 
       // A replaced key alone is no conflict, and turning the server off keeps it.

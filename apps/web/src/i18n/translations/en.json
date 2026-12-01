@@ -16841,7 +16841,7 @@
   "046e593d4980a674": "Host",
   "885a8b3714f09e46": "Signed in as {account}",
   "e045877433b84b08": "Enter an https address matching {template}.",
-  "afea1a99d7c7f7de": "This server changed elsewhere. Try again.",
+  "9323c021f7a2c5da": "This server changed elsewhere, so nothing was saved.",
   "a6918b53783696b8": "Agent extensions have not been checked yet.",
   "f8f87dc3623ca191": "Checking agent extensions across your projects…",
   "0c3c2d66a315c939": "Could not load agent extensions.",
