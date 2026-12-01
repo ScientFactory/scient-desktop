@@ -19,9 +19,9 @@ import { ActionFeedback, hasFeedback, ItemMenu } from "./ExtensionItems";
 import { ActionError } from "./ExtensionsFeedback";
 import { ExtensionRow } from "./ExtensionRow";
 import {
+  canEditSettingsServer,
   editedServerTransport,
   serverTransportText,
-  settingsServerHasSecrets,
 } from "./extensionsView";
 
 /** An MCP server from this environment's settings, which agents receive without a connector. */
@@ -35,12 +35,14 @@ export function SettingsServerItem({
   const gt = useGT();
   const actions = useSettingsServerActions(name, server);
   const [editing, setEditing] = useState(false);
-  // A new address or command would receive the keys saved for the old one.
-  const canEdit = !settingsServerHasSecrets(server);
+  const canEdit = actions.canManage && canEditSettingsServer(server);
+  const showsDialog = editing && canEdit;
   return (
     <>
       <ExtensionRow
         target={null}
+        // Not every agent takes these, so this is not "All agents".
+        audience={null}
         type={gt("MCP server")}
         name={name}
         tagline={mcpServerTransportSummary(server.transport)}
@@ -71,12 +73,12 @@ export function SettingsServerItem({
           ) : null
         }
         feedback={
-          !editing && hasFeedback(actions.feedback, false) ? (
+          !showsDialog && hasFeedback(actions.feedback, false) ? (
             <ActionFeedback feedback={actions.feedback} />
           ) : null
         }
       />
-      {editing && canEdit && actions.canManage ? (
+      {showsDialog ? (
         <EditServerDialog
           // A change made elsewhere starts the form again from the saved server.
           key={JSON.stringify(server.transport)}
@@ -109,8 +111,7 @@ function EditServerDialog({
     const transport = editedServerTransport(server.transport, text, messages);
     if (typeof transport === "string") return setInvalid(transport);
     setInvalid(null);
-    const result = await actions.setTransport(transport);
-    if (result?._tag === "Success") onClose();
+    if (await actions.setTransport(transport)) onClose();
   };
   return (
     <Dialog

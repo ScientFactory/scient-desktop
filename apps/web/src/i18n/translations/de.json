@@ -16830,6 +16830,7 @@
   "046e593d4980a674": "Host",
   "885a8b3714f09e46": "Angemeldet als {account}",
   "e045877433b84b08": "Gib eine https-Adresse ein, die {template} entspricht.",
+  "afea1a99d7c7f7de": "Dieser Server wurde an anderer Stelle geändert. Versuche es erneut.",
   "a6918b53783696b8": "Agentenerweiterungen wurden noch nicht geprüft.",
   "f8f87dc3623ca191": "Agentenerweiterungen in deinen Projekten werden geprüft…",
   "0c3c2d66a315c939": "Agentenerweiterungen konnten nicht geladen werden.",

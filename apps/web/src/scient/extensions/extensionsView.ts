@@ -911,11 +911,41 @@ export function splitCommandLine(text: string): ReadonlyArray<string> | null {
   return parts;
 }
 
+/**
+ * The agents sent the environment's settings servers; the rest take connectors only. Some take
+ * URL servers only in certain sessions, like an agent whose connector support is conditional.
+ */
+const SETTINGS_SERVER_DRIVERS: ReadonlySet<string> = new Set([
+  "acpRegistry",
+  "antigravity",
+  "claudeAgent",
+  "codex",
+  "cursor",
+  "droid",
+  "fx",
+  "grok",
+  "kiro",
+  "opencode",
+]);
+
+export const takesSettingsServers = (driver: string) => SETTINGS_SERVER_DRIVERS.has(driver);
+
 /** Whether a settings server sends keys or a sign-in client to its address or command. */
 export function settingsServerHasSecrets({ transport }: McpServerConfig): boolean {
   return transport.type === "stdio"
     ? transport.env.length > 0
     : transport.headers.length > 0 || transport.oauth !== undefined;
+}
+
+/**
+ * Whether its URL or command can change by itself: no keys that would follow it to a new
+ * destination, including a `${NAME}` filled in when a session starts, and nothing a one-line
+ * field would drop.
+ */
+export function canEditSettingsServer(server: McpServerConfig): boolean {
+  return (
+    !settingsServerHasSecrets(server) && !/\$\{|[\r\n]/u.test(serverTransportText(server.transport))
+  );
 }
 
 /** A server's URL, or its command line quoted so `splitCommandLine` reads it back unchanged. */
@@ -934,8 +964,7 @@ export function editedServerTransport(
 ): McpServerTransport | string {
   const typed = text.trim();
   if (transport.type === "http") {
-    // Scient fills in `${NAME}` when a session starts, so it can hold the whole address.
-    return /^(?:https?:\/\/\S|\$\{)/iu.test(typed)
+    return /^https?:$/u.test(parseUrl(typed)?.protocol ?? "")
       ? { ...transport, url: typed }
       : resolve(msg("Enter an http or https URL."));
   }
@@ -943,7 +972,7 @@ export function editedServerTransport(
   if (parts === null) return resolve(msg("A quote in the command is not closed."));
   const [command, ...args] = parts;
   return command?.trim()
-    ? { ...transport, command, args }
+    ? { ...transport, command: command.trim(), args }
     : resolve(msg("Enter the command that starts the server."));
 }
 

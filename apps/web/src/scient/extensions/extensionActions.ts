@@ -19,6 +19,7 @@ import type {
   ServerProviderPlugin,
 } from "@t3tools/contracts";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
+import * as Equal from "effect/Equal";
 import type { AtomRegistry } from "effect/reactivity";
 import { msg } from "gt-react";
 import { useContext, useEffect, useRef, useState } from "react";
@@ -103,9 +104,7 @@ export interface SettingsServerActionsState extends ItemActionsState {
   /** Whether this connection may change the servers agents run. */
   readonly canManage: boolean;
   readonly setEnabled: (enabled: boolean) => Promise<unknown>;
-  readonly setTransport: (
-    transport: McpServerTransport,
-  ) => Promise<AtomCommandResult<unknown, unknown> | null>;
+  readonly setTransport: (transport: McpServerTransport) => Promise<boolean>;
   readonly remove: () => Promise<void>;
 }
 
@@ -141,9 +140,9 @@ function finishSignIn(patch: OperationPatch, opening: SignInOpening, startedAt: 
  * One action at a time for `item` (a connector, entry or plugin key), with its
  * outcome. The state is shared per environment and item, so it survives the
  * component that started the action being replaced by another view of the
- * same item.
+ * same item. `permitted` replaces the plugin permission for an item that needs a different one.
  */
-export function useActionLock(item: string) {
+export function useActionLock(item: string, permitted?: boolean) {
   const { environmentId, canWrite } = useExtensionsEnvironment();
   const registry = useContext(RegistryContext);
   const operation = useAtomValue(
@@ -151,7 +150,7 @@ export function useActionLock(item: string) {
   );
   const patch = operationPatch(registry, environmentId, item);
   const allowed = useAtomValue(actOnProviderPlugin.permissionAtom(environmentId));
-  const locked = !canWrite || !allowed || operation.busy !== null;
+  const locked = !(permitted ?? (canWrite && allowed)) || operation.busy !== null;
 
   /** Runs one command for this item; the item unlocks whatever happens. */
   const run = async <A>(
@@ -325,13 +324,24 @@ export function useSettingsServerActions(
   server: McpServerConfig,
 ): SettingsServerActionsState {
   const { environmentId } = useExtensionsEnvironment();
-  const lock = useActionLock(`settings-server:${name}`);
   const canManage = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const lock = useActionLock(`settings-server:${name}`, canManage);
   const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
-  const write = (action: string, next: McpServerConfig | null) =>
-    lock.run(action, () =>
-      update({ environmentId, input: { patch: { mcpServers: { [name]: next } } } }),
+  /** Whether it was saved; false when it failed or the server had changed meanwhile. */
+  const write = async (action: string, next: McpServerConfig | null) => {
+    const result = await lock.run(action, () =>
+      update({
+        environmentId,
+        input: {
+          patch: { mcpServers: { [name]: next }, mcpServersExpected: { [name]: server } },
+        },
+      }),
     );
+    if (result?._tag !== "Success") return false;
+    const saved = Equal.equals(result.value.mcpServers[name] ?? null, next);
+    if (!saved) lock.setError(m(msg("This server changed elsewhere. Try again.")));
+    return saved;
+  };
   return {
     busy: lock.busy,
     locked: lock.locked,

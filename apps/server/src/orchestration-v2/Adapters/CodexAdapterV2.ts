@@ -1944,7 +1944,9 @@ export function codexThreadRuntimeParams(input: {
             // SCIENT-FORK:START Scient Extensions connectors (same session bearer, Scient proxy URL).
             // Each connector is its own `mcp_servers.<name>` override, like the owned server
             // above, so the user's MCP configuration stays in place beside them.
-            ...codexUserMcpServers(McpProviderSession.connectorMcpServers(mcpSession)),
+            ...codexUserMcpServers(
+              McpProviderSession.connectorMcpServers(mcpSession, (name) => JSON.stringify(name)),
+            ),
             ...Object.fromEntries(
               (mcpSession.pluginKeyStdioServers ?? []).map(({ serverName, ...config }) => [
                 `mcp_servers.${JSON.stringify(serverName)}`,
@@ -1972,7 +1974,7 @@ function codexUserMcpServers(
 ): Record<string, Schema.Json> {
   return Object.fromEntries(
     servers.map((server) => [
-      `mcp_servers.${/^[A-Za-z0-9_-]+$/.test(server.name) ? server.name : JSON.stringify(server.name)}`,
+      `mcp_servers.${server.name}`,
       server.transport.type === "stdio"
         ? {
             command: server.transport.command,

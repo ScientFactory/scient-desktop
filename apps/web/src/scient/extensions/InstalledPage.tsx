@@ -42,6 +42,7 @@ import {
   providerAvailable,
   providerExtensionAudience,
   showsKind,
+  takesSettingsServers,
   worksWithOptions,
 } from "./extensionsView";
 import { useInstalledEntries } from "./installedEntries";
@@ -155,7 +156,7 @@ function YoursTable({
   const gt = useGT();
   const messages = useMessages();
   const [expanded, setExpanded] = useState(false);
-  const { environmentId, canWrite, inventory, inventoryError, providerInventory } =
+  const { environmentId, canWrite, inventory, inventoryError, providers, providerInventory } =
     useExtensionsEnvironment();
   const { status: whatsApp } = useWhatsAppStatus(canWrite ? environmentId : null);
   const scientServices = ACCOUNT_SERVICES.filter(
@@ -193,8 +194,13 @@ function YoursTable({
           entry={curated.find((entry) => entry.installedConnectorId === connector.connectorId)}
         />
       )),
-    // Which agents take these varies by session, so one agent's list leaves them out.
-    ...(selected === null ? Object.entries(settingsServers) : [])
+    ...(selected === null ||
+    providers.some(
+      (provider) => provider.instanceId === selected && takesSettingsServers(provider.driver),
+    )
+      ? Object.entries(settingsServers)
+      : []
+    )
       .toSorted(([left], [right]) => left.localeCompare(right))
       .map(([name, server]) => (
         <SettingsServerItem key={`settings:${name}`} name={name} server={server} />

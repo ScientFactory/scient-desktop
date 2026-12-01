@@ -335,8 +335,11 @@ export function ExtensionRow({
   audience,
   type,
 }: {
-  /** Which agents use it: the table's Works with column; a card leaves it to the item's page. */
-  readonly audience?: ExtensionAudience;
+  /**
+   * Which agents use it: the table's Works with column, blank for null; a card leaves it to the
+   * item's page.
+   */
+  readonly audience?: ExtensionAudience | null;
   /** The table's Type column, when the target alone does not say it. */
   readonly type?: string | undefined;
   /** Null when it has no page of its own. */
@@ -386,7 +389,7 @@ export function ExtensionRow({
             {type ?? (target ? rowType(target, messages) : null)}
           </span>
           <div className="relative z-10 hidden min-w-0 overflow-hidden @min-[720px]/extensions:block">
-            <WorksWithAgents audience={audience} />
+            {audience === null ? null : <WorksWithAgents audience={audience} />}
           </div>
           <div className="relative z-10 flex shrink-0 justify-end">{trailing}</div>
         </div>

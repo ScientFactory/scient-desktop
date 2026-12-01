@@ -7,6 +7,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   type AccountKeyLink,
+  type ServerSettings,
 } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -311,5 +312,52 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agent feedback h
         }),
       ),
     ),
+  );
+});
+
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("MCP server edits", (it) => {
+  it.effect("never pairs a new key with the address an older copy of the server had", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const mail = (url: string, value: string, enabled = true) => ({
+        enabled,
+        transport: {
+          type: "http" as const,
+          url,
+          headers: [{ name: "Authorization", value, sensitive: true }],
+        },
+      });
+      const forClient = Effect.map(
+        service.getSettings,
+        (settings) =>
+          ServerSettingsModule.redactServerSettingsForClient(settings, { secretReferences: true })
+            .mcpServers.mail!,
+      );
+      const destination = ({ mcpServers: { mail: saved } }: ServerSettings) =>
+        saved?.transport.type === "http"
+          ? [saved.enabled, saved.transport.url, saved.transport.headers[0]?.value]
+          : undefined;
+      yield* service.updateSettings({ mcpServers: { mail: mail("https://old.example", "key-1") } });
+      const opened = yield* forClient;
+
+      // Another client moves the server and replaces its key before this one turns it off.
+      yield* service.updateSettings({ mcpServers: { mail: mail("https://new.example", "key-2") } });
+      for (const next of [{ ...opened, enabled: false }, null]) {
+        const kept = yield* service.updateSettings({
+          mcpServers: { mail: next },
+          mcpServersExpected: { mail: opened },
+        });
+        assert.deepEqual(destination(kept), [true, "https://new.example", "key-2"]);
+      }
+
+      // A replaced key alone is no conflict, and turning the server off keeps it.
+      const current = yield* forClient;
+      yield* service.updateSettings({ mcpServers: { mail: mail("https://new.example", "key-3") } });
+      const off = yield* service.updateSettings({
+        mcpServers: { mail: { ...current, enabled: false } },
+        mcpServersExpected: { mail: current },
+      });
+      assert.deepEqual(destination(off), [false, "https://new.example", "key-3"]);
+    }).pipe(Effect.provide(layerSettings)),
   );
 });

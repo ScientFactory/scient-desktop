@@ -80,6 +80,7 @@ import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
 // SCIENT-FORK:START
+import { applyMcpServersPrecondition } from "./scient/extensions/mcpServersPrecondition.ts";
 import { applyThreadSectionsPrecondition } from "./scient/threadSections/settingsPrecondition.ts";
 // SCIENT-FORK:END
 import {
@@ -2275,11 +2276,11 @@ const make = Effect.gen(function* () {
     updateSettings: (patch) =>
       updateAndPersistSettings(patch, (current) =>
         ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
-          // SCIENT-FORK:START — thread-section edits apply only to the catalog they were based on.
+          // SCIENT-FORK:START — section and MCP server edits apply only to what they were based on.
           Effect.andThen(
             translateLegacyProviderSettingsPatch(
               current,
-              applyThreadSectionsPrecondition(current, patch),
+              applyMcpServersPrecondition(current, applyThreadSectionsPrecondition(current, patch)),
               settingsPath,
             ),
           ),

@@ -2156,6 +2156,8 @@ export const ServerSettingsPatch = Schema.Struct({
   threadSections: Schema.optionalKey(ThreadSections),
   threadSectionsGeneralIndex: Schema.optionalKey(NonNegativeInt),
   threadSectionsExpected: Schema.optionalKey(ThreadSectionsPrecondition),
+  /** Each `mcpServers` entry lands only while its server is still as the client saw it here. */
+  mcpServersExpected: Schema.optionalKey(McpServers),
   threadSectionsDeleteEmptyAfterDays: Schema.optionalKey(Schema.NullOr(SidebarAutoSettleAfterDays)),
   scientCloudSyncEnabled: Schema.optionalKey(Schema.Boolean),
   // SCIENT-FORK:END
@@ -2462,7 +2464,8 @@ export function requiredScopesForServerSettingsPatch(
       key === "textGenerators" ||
       key === "secretProviders" ||
       // A server is a command T3 runs for every agent, like a provider binary.
-      key === "mcpServers"
+      key === "mcpServers" ||
+      key === "mcpServersExpected" // SCIENT-FORK
     ) {
       changesProviders = true;
     } else {

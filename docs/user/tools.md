@@ -1,15 +1,15 @@
 # MCP servers and skills
 
 Scient can add MCP servers to agent sessions on an environment and hide skills from its
-agents. To add a server yourself, use **Add your own** in [Extensions](./extensions.md#add-a-local-connector).
-It creates a connector, which reaches more agents than the settings described here.
+agents. To add a server yourself, choose **Add** in
+[Extensions](./extensions.md#add-a-local-connector). It creates a connector, which reaches more
+agents than the settings described here.
 
 You can also ask an agent to add a server to this environment's settings. It asks for any key in a
 private card and stores it in Scient's secret store. These servers are listed under **Yours** in
-**Settings → Extensions → Installed** when **Works with any agent** is selected. With permission to
-manage providers, use **⋯** to turn one off or on, or to remove it. **Edit** changes the URL or
-command of a server that has no headers, environment variables or `oauth`. For the others, ask an
-agent, so the connection and its keys change together. You can also edit
+**Settings → Extensions → Installed**. With permission to manage providers, use **⋯** to turn one off or on, or to remove it. **Edit** changes the URL or
+command of a server that has no headers, environment variables, `oauth` or `${NAME}`. For the
+others, ask an agent, so the connection and its keys change together. You can also edit
 the environment's `<scient-home>/userdata/settings.json` (`~/.scient-next/userdata/settings.json` by default)
 yourself. Scient reads the file as soon as it's saved. Agent sessions get the change when they
 next start.
