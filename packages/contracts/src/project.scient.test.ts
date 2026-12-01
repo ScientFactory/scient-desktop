@@ -308,6 +308,9 @@ describe("project file paths", () => {
   const decodeReadFileInput = Schema.decodeUnknownSync(ProjectReadFileInput);
   const encodeReadFileInput = Schema.encodeSync(ProjectReadFileInput);
   const decodeRenameFileInput = Schema.decodeUnknownSync(ProjectRenameFileInput);
+  const decodeDeleteFileInput = Schema.decodeUnknownSync(ProjectDeleteFileInput);
+  const deepDirectory = `${"d".repeat(127)}/`.repeat(31);
+  const documentStem = `${deepDirectory}${"n".repeat(125)}`;
 
   it("keeps whitespace that is part of a file name, in both directions", () => {
     const input = { cwd: "/workspace", relativePath: " drafts/notes.md " };
@@ -326,6 +329,53 @@ describe("project file paths", () => {
       "notes.md ",
       "notes.md",
     ]);
+  });
+
+  it("accepts rename source and destination paths up to 4096 characters", () => {
+    const input = {
+      cwd: "/workspace",
+      relativePath: `${documentStem}.md`,
+      destinationRelativePath: `${documentStem}.ts`,
+      expectedRevision: "sha256:abc",
+      mutationId: "rename-1",
+      removeEmptyFolders: true,
+    };
+
+    expect(decodeRenameFileInput(input)).toEqual(input);
+    expect(() =>
+      decodeRenameFileInput({ ...input, relativePath: `${documentStem}x.md` }),
+    ).toThrow();
+    expect(() =>
+      decodeRenameFileInput({ ...input, destinationRelativePath: `${documentStem}x.ts` }),
+    ).toThrow();
+  });
+
+  it("can save a revision-checked edit at the rename path limit", () => {
+    const write = Schema.decodeUnknownSync(ProjectWriteFileInput);
+    const input = {
+      cwd: "/workspace",
+      relativePath: `${documentStem}.md`,
+      contents: "Edited after rename",
+      expectedRevision: "sha256:abc",
+    };
+
+    expect(write(input)).toEqual(input);
+    expect(() => write({ ...input, relativePath: `${documentStem}x.md` })).toThrow();
+  });
+
+  it("accepts a revision-guarded delete path up to 4096 characters", () => {
+    const input = {
+      cwd: "/workspace",
+      relativePath: `${documentStem}.md`,
+      expectedRevision: "sha256:abc",
+      mutationId: "delete-1",
+      removeEmptyFolders: true,
+    };
+
+    expect(decodeDeleteFileInput(input)).toEqual(input);
+    expect(() =>
+      decodeDeleteFileInput({ ...input, relativePath: `${documentStem}x.md` }),
+    ).toThrow();
   });
 
   it("rejects a blank path instead of trimming it into something else", () => {
