@@ -1,10 +1,11 @@
-import { fakeTimers, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import "../../index.css";
 
 import type {
   EnvironmentId,
   ScientSourcesBackupStatus,
   ScientSourcesJoinStatus,
+  ScientSourcesLibraryCopies,
   ScientSourcesRestoreStatus,
 } from "@t3tools/contracts";
 import { useState } from "react";
@@ -29,6 +30,7 @@ const environmentId = "environment-1" as EnvironmentId;
 
 function Harness(props: {
   readonly enabled?: boolean;
+  readonly copyOperationId?: string;
   readonly onAdded?: () => void;
   readonly onEnded?: (ending: LibraryCopyEnding) => boolean;
 }) {
@@ -42,7 +44,12 @@ function Harness(props: {
   });
   return (
     <>
-      <button type="button" onClick={() => void backup.start("/Users/ada/Backups", "op-backup")}>
+      <button
+        type="button"
+        onClick={() =>
+          void backup.start("/Users/ada/Backups", props.copyOperationId ?? "op-backup")
+        }
+      >
         Back up
       </button>
       <button type="button" onClick={() => setRoot("/other-project")}>
@@ -51,7 +58,10 @@ function Harness(props: {
       <button type="button" onClick={() => void backup.restoreFrom("/Users/ada/Backups/One")}>
         Restore
       </button>
-      <button type="button" onClick={() => void backup.addFrom("/Users/ada/Backups/One")}>
+      <button
+        type="button"
+        onClick={() => void backup.addFrom("/Users/ada/Backups/One", props.copyOperationId)}
+      >
         Add from
       </button>
       {libraryBackupActivity(backup).map((item) => (
@@ -189,35 +199,137 @@ describe("backing up the Library from the panel", () => {
     );
   });
 
-  it("says a second backup asked for while one runs started nothing, and gives it no result", async ({
-    signal,
-  }) => {
-    using _timers = fakeTimers();
-    const running: ScientSourcesBackupStatus = { state: "running", done: 1, total: 4 };
-    setup([{ state: "none" }, running, running, done]);
-    const ended: LibraryCopyEnding[] = [];
-    await using screen = await render(
-      <Harness
-        onEnded={(ending) => {
-          ended.push(ending);
-          return true;
-        }}
-      />,
-      { router: false },
-    );
+  const running = { state: "running", done: 1, total: 4 } as const;
+  const backupCopy = {
+    kind: "backup",
+    button: "Back up",
+    started: "backup-started",
+    refused: "backup-running",
+    runningText: "Backing up the Library: 1 of 4 files.",
+    refusedTitle: "An earlier backup is still running",
+    finishedTitle: "Library backed up",
+    terminal: done,
+  } as const;
+  const joined: ScientSourcesJoinStatus = {
+    state: "done",
+    joinId: "join-late-refusal",
+    finishedAt: "2026-11-15T11:00:00.000Z",
+    added: 4,
+    skipped: 0,
+    different: 0,
+    removedHere: 0,
+    removedThere: 0,
+    missingPdfs: 0,
+    unplacedIn: [],
+  };
+  const joinCopy = {
+    kind: "join",
+    button: "Add from",
+    started: "join-started",
+    refused: "join-running",
+    runningText: "Adding sources from the other Library: 1 of 4 done.",
+    refusedTitle: "Sources are still being added from another Library",
+    finishedTitle: "Sources added from the other Library",
+    terminal: joined,
+  } as const;
+
+  it.for([
+    { copy: backupCopy, order: "before" },
+    { copy: backupCopy, order: "after" },
+    { copy: joinCopy, order: "after" },
+  ] as const)(
+    "reports the $copy.kind refusal $order completion without giving it the result",
+    async ({ copy, order }, { signal }) => {
+      using _timers = fakeTimers();
+      setup([{ state: "none" }]);
+      let copies: ScientSourcesLibraryCopies = {
+        backup: { state: "none" },
+        restore: { state: "none" },
+        join: { state: "none" },
+      };
+      mocks.readLibraryBackupStatus.mockImplementation(async () => copies);
+      const refusal = Promise.withResolvers<{ outcome: typeof copy.refused }>();
+      mocks.organizeScientSources.mockImplementation(async () => {
+        if (copies[copy.kind].state === "running") return refusal.promise;
+        copies = { ...copies, [copy.kind]: running };
+        return { outcome: copy.started };
+      });
+      const ended: LibraryCopyEnding[] = [];
+      const onAdded = vi.fn();
+      const onEnded = (ending: LibraryCopyEnding) => {
+        ended.push(ending);
+        return true;
+      };
+      const view = (operationId: string) => (
+        <Harness copyOperationId={operationId} onAdded={onAdded} onEnded={onEnded} />
+      );
+      await using screen = await render(view(`op-${copy.kind}`), { router: false });
+      await vi.waitFor(() => expect(mocks.readLibraryBackupStatus).toHaveBeenCalledTimes(1));
+      const button = screen.getByRole("button", { name: copy.button });
+      await userEvent.click(button);
+      await expect.element(screen.getByText(copy.runningText)).toBeVisible();
+      await screen.rerender(view(`op-${copy.kind}-again`));
+      await userEvent.click(button);
+      expect(mocks.organizeScientSources).toHaveBeenCalledTimes(2);
+
+      const completed = {
+        title: copy.finishedTitle,
+        operationId: `op-${copy.kind}`,
+        failed: false,
+      };
+      const refused = {
+        title: copy.refusedTitle,
+        operationId: `op-${copy.kind}-again`,
+        failed: true,
+      };
+      const complete = async () => {
+        copies = { ...copies, [copy.kind]: copy.terminal };
+        await advanceTestClock(signal, 1_000);
+      };
+      const refuse = () => act(() => refusal.resolve({ outcome: copy.refused }));
+
+      if (order === "before") {
+        await refuse();
+        expect(ended).toMatchObject([refused]);
+        await complete();
+        expect(ended).toMatchObject([refused, completed]);
+      } else {
+        await complete();
+        expect(ended).toMatchObject([completed]);
+        await refuse();
+        expect(ended).toMatchObject([completed, refused]);
+      }
+      expect(onAdded).toHaveBeenCalledTimes(copy.kind === "join" ? 1 : 0);
+    },
+  );
+
+  it("reports a backup started elsewhere if it finishes before its first status read", async () => {
+    setup([{ state: "none" }]);
+    mocks.organizeScientSources.mockImplementation(async () => {
+      mocks.readLibraryBackupStatus.mockResolvedValue({
+        backup: { ...done, finishedAt: "2026-11-15T12:00:00.000Z" },
+        restore: { state: "none" },
+        join: { state: "none" },
+      });
+      return { outcome: "backup-running" };
+    });
+    const onEnded = vi.fn(() => true);
+    await using screen = await render(<Harness onEnded={onEnded} />, { router: false });
     await vi.waitFor(() => expect(mocks.readLibraryBackupStatus).toHaveBeenCalledTimes(1));
-    await userEvent.click(screen.getByRole("button", { name: "Back up" }));
-    await expect.element(screen.getByText(/1 of 4 files/u)).toBeVisible();
 
-    mocks.organizeScientSources.mockResolvedValueOnce({ outcome: "backup-running" });
     await userEvent.click(screen.getByRole("button", { name: "Back up" }));
-    await vi.waitFor(() => expect(ended).toHaveLength(1));
-    expect(ended[0]).toMatchObject({ title: "An earlier backup is still running", failed: true });
-
-    await advanceTestClock(signal, 1_000);
-    await vi.waitFor(() => expect(ended).toHaveLength(2));
-    // The first request's result slot gets the backup's ending.
-    expect(ended[1]).toMatchObject({ title: "Library backed up", operationId: "op-backup" });
+    await vi.waitFor(() => expect(onEnded).toHaveBeenCalledTimes(2));
+    expect(onEnded).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        title: "An earlier backup is still running",
+        operationId: "op-backup",
+      }),
+    );
+    expect(onEnded).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ title: "Library backed up", operationId: null }),
+    );
   });
 
   it("says how a backup ended after a switch to another project", async ({ signal }) => {
