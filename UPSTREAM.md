@@ -731,6 +731,14 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`0a5e0e3660e383a9bf224d935d32c082a6ebd03b` is recorded in
+[the 2026-12-01 0a5e0e3660e receipt](docs/internals/t3-upstream-sync-20261201-0a5e0e3660e.md).
+Literal merge `2a17c830647327e1327192306e51012a270472da` retains the 253 official commits after
+`0f7ae4e8aea`, starting from owned base `0aa188fdf0dde6061452e0ac07ae278f338fd8af`.
+Scient's Grok CLI paths stay, and the move to the Cursor SDK is a separate change.
+Account-deletion email is included with sending off.
+
+The previous committed alignment through
 `0f7ae4e8aea9be49497376b6b3494519b5eb8b74` is recorded in
 [the 2026-12-01 0f7ae4e8aea receipt](docs/internals/t3-upstream-sync-20261201-0f7ae4e8aea.md), Scient PR #1206.
 Literal merge `1ad755dd903f9ccccb43318764f202544c85106a` retains the 50 official commits after
