@@ -67,6 +67,9 @@ The server owns execution/workspace access, including for remote clients. Client
 paths and credentials are not server paths and credentials.
 Before a security audit or triaging a vulnerability report, read [SECURITY.md](SECURITY.md)
 for the trust model and what is intended.
+Agents get at least T3's access. A stricter limit, or a limit in a Scient-only tool that people
+don't have, needs the owner's recorded decision, even as a security fix. Review findings
+don't count. Compare with T3, and tell the owner before narrowing access.
 Orchestration V2 owns live execution. `Orchestrator` serializes commands per thread
 and owns queue admission, order, holds and advancement. `EventSink` commits facts,
 projections, receipts and outbox effects transactionally; workers execute after

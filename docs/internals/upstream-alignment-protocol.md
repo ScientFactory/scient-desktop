@@ -29,6 +29,11 @@ mobile activation, or a product-policy change.
 8. Evidence can improve the plan. This protocol is a strong default, not permission to ignore the
    actual range. If implementation evidence invalidates a decision, stop, explain it, and update the
    protocol through review rather than working around it.
+9. Agents get at least the access T3 gives them. When T3 loosens a limit, Scient loosens it in the
+   same alignment. This covers permission modes, projects, linked machines, tool grants, approval
+   prompts and agent instructions. A limit stricter than T3's needs a recorded owner decision that
+   names it. Existing code, tests, comments, earlier receipts and review findings do not count.
+   Never extend a stricter limit to a new T3 feature.
 
 ## Cadence
 
@@ -144,6 +149,7 @@ Classify each overlap before resolving it:
 - **Scient-owned policy:** retain the existing Scient decision and its guard.
   Distinguish an approved product decision from an implementation limitation or an earlier agent's
   assumption; existing code or a historical receipt alone does not establish user intent.
+  An agent limit is Scient-owned policy only with the owner's recorded decision (principle 9).
   `AGENTS.md` and Scient policy in linked guides are Scient-owned. Review upstream
   changes to those policies even when Git merges them without conflicts; moving
   a rule into a guide does not transfer policy authority to upstream. Incorporate
@@ -224,6 +230,10 @@ Every alignment explicitly reviews:
 - provider inventory, model selection, agent awareness, system-installed and Scient-managed runtime
   paths, assisted sign-in/install/repair/update/remove/sign-out capabilities, and passive-probe safety;
 - browser/preview authorization, file and attachment schemas, asset access, and old-client replay;
+- agent limits (principle 9): compare Scient's access checks, tool grants, approval prompts and agent
+  instructions with T3's, including any the range loosens. List each stricter limit in the receipt,
+  with the owner's decision. Remove any without one, unless that would expose a secret, lose data
+  or override a choice the user made; report those to the owner;
 - analytics allowlists and consent, provider identity, OTLP, and mobile release holds;
 - Scient Connect's relay and hosted app, which are live: follow
   [Aligning with T3](../operations/scient-connect.md#aligning-with-t3) when a range touches them;
@@ -584,6 +594,10 @@ Create a dated receipt under `docs/internals/` that records:
 Generate the boundary facts with `pnpm alignment:facts --merge <upstream-merge>` instead of
 copying them by hand.
 
+Tell reviewers about principle 9. A review finding that would narrow what agents can do must say so
+and compare it with T3. If T3 allows the action, do not apply the fix, whatever its severity; report
+it to the owner.
+
 Once the upstream merge is committed, push it as a draft pull request so hosted CI runs while
 local qualification and review continue, and read that first hosted result. Only after the
 history-preserving merge exists and its gate passes should `upstream-state.json` and the current
@@ -604,7 +618,8 @@ Stop and ask for a product decision when the clean composition would:
 - remove an intentionally supported system-managed or Scient-managed provider path;
 - require destructive user-data migration or reinterpret an existing migration;
 - weaken a Scient-owned authorization, privacy, sandbox, or supply-chain control beyond what
-  upstream itself now does; or
+  upstream itself now does (matching T3's agent access is never a reason to stop, unless it would
+  expose a secret, lose data or override a choice the user made); or
 - demand a large Scient redesign rather than a bounded alignment.
 
 When upstream itself changes an authorization, dependency or supply-chain behavior (a wider default
