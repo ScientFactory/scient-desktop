@@ -81,6 +81,8 @@ export interface RestartTiming {
       readonly interaction?: WorkspaceInteraction;
     },
   ) => Effect.Effect<boolean>;
+  /** When Restart now was chosen, once this launch is known to be the restart's. */
+  readonly confirmedAt: Effect.Effect<number | undefined>;
   /**
    * From Restart now to the usable workspace, once this launch's workspace completed it. Each
    * process times its own part on its monotonic clock, so a clock correction while either runs
@@ -122,6 +124,7 @@ export const makeRestartTiming = Effect.fn("desktop.restartTiming.make")(functio
   let confirmedMonotonic: number | null = null;
   let launched = false;
   let backendAfterLaunch: number | undefined;
+  let launchedConfirmedAt: number | undefined;
   let completedMs: number | undefined;
   let settling: { readonly attempt: Attempt; readonly readyMonotonic: number } | null = null;
   const emit = Effect.fn("desktop.restartTiming.emit")(function* (
@@ -226,6 +229,7 @@ export const makeRestartTiming = Effect.fn("desktop.restartTiming.make")(functio
         attempt = { ...attempt, phase: "launched" };
         launched = true;
         if (!(yield* persist())) return yield* abandon("persistence-failed");
+        launchedConfirmedAt = attempt.confirmedAt;
         yield* emit("launched", {
           confirmToLaunchMs: elapsedWall(input.processStartedAt, attempt.confirmedAt),
           ...(attempt.handoffAt === undefined
@@ -294,6 +298,7 @@ export const makeRestartTiming = Effect.fn("desktop.restartTiming.make")(functio
           }),
         ),
     ),
+    confirmedAt: Effect.sync(() => launchedConfirmedAt),
     confirmToReadyMs: Effect.sync(() => completedMs),
     workspaceSettled: Effect.fn("DesktopRestartTiming.workspaceSettled")(
       (ack: RestartReadinessToken & { readonly interaction: WorkspaceInteraction }) =>

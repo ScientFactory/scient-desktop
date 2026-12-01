@@ -8,6 +8,7 @@ vi.mock("electron", () => ({}));
 
 import { DesktopRestartTiming } from "../../app/DesktopRestartTiming.ts";
 import { ElectronWindow } from "../../electron/ElectronWindow.ts";
+import { DesktopInstallTiming } from "../../scient/installTiming/DesktopInstallTiming.ts";
 import type { DesktopUpdateFactProperties } from "../../scient/updateOutcomes/DesktopUpdateFacts.ts";
 import {
   DesktopStartupTiming,
@@ -42,6 +43,7 @@ function fixture(
           clock.now += 100;
           return true;
         }),
+      confirmedAt: Effect.succeed(1_000),
       confirmToReadyMs: Effect.succeed(75_000),
       workspaceSettled: (ack) =>
         Effect.sync(() => {
@@ -184,6 +186,29 @@ it.effect("takes both ready times on receipt, before either measurement logs or 
       recorded.map((properties) => [properties.uiReadyBucket, properties.restartReadyBucket]),
       [["under-2s", "1-3m"]],
     );
+  }),
+);
+
+it.effect("starts install timing only after startup timing is journaled", () =>
+  Effect.gen(function* () {
+    const steps: unknown[] = [];
+    const f = fixture(false, () =>
+      makeStartupTiming({
+        launchKind: "first-after-update",
+        platform: "win32",
+        architecture: "x64",
+        sinceProcessStart: Effect.succeed(1_000),
+        record: () => Effect.sync(() => void steps.push("startup")),
+      }),
+    );
+    const install = Layer.mock(DesktopInstallTiming, {
+      workspaceReady: (input) => Effect.sync(() => void steps.push(input)),
+    });
+    const event = { sender: { id: 41 }, senderFrame: f.mainFrame };
+    yield* reportReady
+      .handler({ projectRestored: false }, event)
+      .pipe(Effect.provide(Layer.merge(f.layer, install)));
+    assert.deepEqual(steps, ["startup", { restartConfirmedAt: 1_000 }]);
   }),
 );
 
