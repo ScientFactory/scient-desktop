@@ -1,3 +1,4 @@
+import { composerPromptTypographyClassName } from "~/components/chat/ComposerSurface";
 import { useNativeFileDrag } from "../useNativeFileDrag";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { useAtomValue } from "@effect/atom-react";
@@ -2188,7 +2189,8 @@ function ComposerPromptEditorTiptapInner(
             }
             // SCIENT-FORK:END
             className={cn(
-              "relative grid grid-cols-[minmax(0,1fr)] font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) max-sm:pointer-coarse:text-(length:--font-size-prompt-touch)",
+              "relative grid grid-cols-[minmax(0,1fr)]",
+              composerPromptTypographyClassName,
               containerClassName,
             )}
           >

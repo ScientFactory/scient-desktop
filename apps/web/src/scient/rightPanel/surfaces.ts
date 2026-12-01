@@ -23,6 +23,7 @@ type GeneratedPdfSourceDescriptor = Extract<
 const isPdfSourceDescriptor = Schema.is(PdfSourceDescriptor);
 
 export type ScientRightPanelSurface =
+  | { readonly id: "scient:podcast"; readonly kind: "scient"; readonly module: "podcast" }
   | { readonly id: "scient:sources"; readonly kind: "scient"; readonly module: "sources" }
   | {
       readonly id: "scient:recordings";
@@ -237,10 +238,17 @@ export function scientOverleafReviewSurface(input: {
   };
 }
 
+export const scientPodcastSurface = {
+  id: "scient:podcast",
+  kind: "scient",
+  module: "podcast",
+} as const;
+
 export function normalizeScientRightPanelSurface(value: unknown): ScientRightPanelSurface | null {
   if (typeof value !== "object" || value === null) return null;
   const surface = value as Record<string, unknown>;
   if (surface.kind !== "scient") return null;
+  if (surface.id === "scient:podcast" && surface.module === "podcast") return scientPodcastSurface;
   if (
     surface.id === "scient:recordings" &&
     surface.module === "recordings" &&
@@ -383,6 +391,8 @@ export function scientRightPanelSurfaceTitle(
   resolve: MessageResolver = m,
 ): string {
   switch (surface.module) {
+    case "podcast":
+      return resolve(msg("Podcast"));
     case "recording":
       return surface.title;
     case "recordings":

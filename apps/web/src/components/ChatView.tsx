@@ -290,6 +290,7 @@ import { previewRuntimeTabId } from "../browser/previewRuntimeTabId";
 import { useBrowserHistoryProjectLink } from "~/scient/browser/useBrowserHistoryProjectLink";
 import { renameInTabHistory, useRightPanelTabHistory } from "~/scient/rightPanel/tabHistory";
 import { PanelFilesLayout } from "~/scient/rightPanel/PanelFilesColumn";
+import { PodcastDialogHost, PodcastPanelContent } from "~/scient/podcast/PodcastDialog";
 import { usePanelTabShortcuts } from "~/scient/rightPanel/usePanelTabShortcuts";
 import { PanelTabNewWindowProvider } from "~/scient/multiWindow/PanelTabNewWindowItem";
 import { ThreadTasksBar } from "~/scient/threadTasks/ThreadTasksBar";
@@ -4348,6 +4349,8 @@ function ChatViewContent(props: ChatViewProps) {
         environmentId={activeThreadRef.environmentId}
         threadId={activeThreadRef.threadId}
       />
+    ) : renderedRightPanelSurface?.id === "scient:podcast" ? (
+      <PodcastPanelContent />
     ) : renderedRightPanelSurface?.kind === "scient" ? (
       <ScientRightPanelContent
         surface={renderedRightPanelSurface}
@@ -5201,10 +5204,7 @@ function ChatViewContent(props: ChatViewProps) {
                         </div>
                       ) : null}
                     </div>
-                    <div
-                      aria-hidden
-                      className="h-[calc(env(safe-area-inset-bottom)+1rem)] sm:h-[calc(env(safe-area-inset-bottom)+1.25rem)]"
-                    />
+                    <ComposerSurface.BottomInset />
                   </div>
                 </div>
               </div>
@@ -5341,117 +5341,133 @@ function ChatViewContent(props: ChatViewProps) {
         )}
       </div>
 
-      {rightPanelPresent && activeThreadRef && !embedded ? (
-        <ChatRightPanel
-          ref={rightPanelTabsRef}
-          sheet={shouldUsePlanSidebarSheet}
-          workspaceLayoutElement={workspaceLayoutElement}
-          widthStorageKey={`t3code:preview-panel-width:${activeThreadKey}`}
-          sheetAnimationDurationMs={panelAnimationsActive ? panelAnimationDurationMs : 0}
-          onCloseSheet={closePreviewPanelStable}
-          open={rightPanelOpen}
-          keybindings={keybindings}
-          getShortcutContext={getShortcutContextStable}
-          maximized={rightPanelMaximized}
-          layoutControls={
-            rightPanelOpen ? (
-              <div className="mr-px flex items-center gap-1">
-                <RightPanelMaximizeControl
-                  maximized={rightPanelMaximized}
-                  onToggle={toggleRightPanelMaximizedStable}
-                  shortcutLabel={rightPanelMaximizeShortcutLabel}
-                />
-                {panelToggleControls}
-              </div>
-            ) : null
-          }
-          surfaces={renderedRightPanelSurfaces}
-          selectionScope={activeThreadKey}
+      {activeThreadRef && !embedded ? (
+        <PodcastDialogHost
+          key={activeThreadKey}
           environmentId={activeThreadRef.environmentId}
-          activeSurfaceId={renderedRightPanelSurface?.id ?? null}
-          pendingSurfaceIds={genericPendingFileSurfaceIds}
-          attentionSurfaceIds={markdownAttentionSurfaceIds}
-          previewSessions={activePreviewState.sessions}
-          desktopByTabId={activePreviewState.desktopByTabId}
-          previewRuntimeTabId={resolvePreviewRuntimeTabId}
-          terminalLabelsById={activeTerminalLabelsById}
-          onActivate={activateRightPanelSurfaceStable}
-          onCloseSurface={closeRightPanelSurfaceStable}
-          onCloseSelectedSurfaces={closeSelectedRightPanelSurfaces}
-          onOpenInMainView={openSurfaceInMainView}
-          onRenameDevice={(surfaceId, title) => {
-            if (activeThreadRef)
-              useRightPanelStore.getState().renameDevice(activeThreadRef, surfaceId, title);
-          }}
-          onCloseOtherSurfaces={closeOtherRightPanelSurfacesStable}
-          onCloseSurfacesToRight={closeRightPanelSurfacesToRightStable}
-          onCloseAllSurfaces={closeAllRightPanelSurfacesStable}
-          onMoveSurfaces={moveRightPanelSurfacesStable}
-          onCopyFilePath={copyRightPanelFilePathStable}
-          onAddBrowser={() => createBrowserSurface()}
-          onAddBrowserInProfile={createBrowserSurfaceStable}
-          onAddTerminal={addTerminalSurfaceStable}
-          onAddDiff={addDiffSurfaceStable}
-          onAddFiles={addFilesSurfaceStable}
-          onAddPullRequest={addPullRequestSurfaceStable}
-          onAddPullRequests={addPullRequestsSurfaceStable}
-          onAddAgents={addAgentsSurface}
-          onAddSources={addSourcesSurface}
-          onAddRecordings={
-            activeProject &&
-            activeThreadRef &&
-            activeProject.environmentId === primaryEnvironment?.environmentId
-              ? () =>
-                  useRightPanelStore
-                    .getState()
-                    .openScient(activeThreadRef, scientRecordingsSurface(activeProject.id))
-              : undefined
-          }
-          // SCIENT-FORK:START — "+" and its shortcut open the launcher as a tab
-          onAddNewTab={addNewTabSurface}
-          onDuplicateSurface={panelTabs.duplicateSurface}
-          onOpenSurfaceInNewWindow={panelTabs.openSurfaceInNewWindow}
-          // SCIENT-FORK:END
-          onAddDocuments={addDocumentsSurface}
-          documentsAvailable={activeWorkspaceRoot !== undefined}
-          onAddCompute={addComputeSurface}
-          onAddDevice={addDeviceSurfaceStable}
-          onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
-          browserAvailable={canOperatePreview && browserAvailable}
-          terminalAvailable={activeProject !== null && canOperateTerminal}
-          diffAvailable={diffAvailable}
-          filesAvailable={activeWorkspaceRoot !== undefined}
-          pullRequestAvailable={pullRequestSurfaceAvailable}
-          pullRequestsAvailable={linkedItemsSurfaceAvailable}
-          agentsAvailable
-          liveAgentCount={agentPanelModel.liveCount}
-          sourcesAvailable={activeProject !== null && activeWorkspaceRoot !== undefined}
-          computeAvailable={activeProject !== null && activeWorkspaceRoot !== undefined}
-          deviceAvailable={activeThreadRef !== null}
-          sideChatAvailable={sideChat.available}
-          sideChatDisabledReason={sideChatDisabledReason}
+          cwd={activeWorkspaceRoot}
+          projectId={activeProject?.id}
+          threadRef={activeThreadRef}
+          keybindings={keybindings}
+          terminalOpen={Boolean(terminalUiState.terminalOpen)}
+          panelVisible={rightPanelOpen && activeRightPanelSurface?.id === "scient:podcast"}
+          branch={activeThread?.branch ?? null}
+          worktreePath={activeThreadWorktreePath}
+          onOpenFile={openFileSurfaceStable}
         >
-          {/* SCIENT-FORK:START — the project's file list can sit beside any tab, whose page can open it in a new window */}
-          {rightPanelContentShown ? (
-            <PanelFilesLayout
-              surface={renderedRightPanelSurface}
+          {rightPanelPresent ? (
+            <ChatRightPanel
+              ref={rightPanelTabsRef}
+              sheet={shouldUsePlanSidebarSheet}
+              workspaceLayoutElement={workspaceLayoutElement}
+              widthStorageKey={`t3code:preview-panel-width:${activeThreadKey}`}
+              sheetAnimationDurationMs={panelAnimationsActive ? panelAnimationDurationMs : 0}
+              onCloseSheet={closePreviewPanelStable}
+              open={rightPanelOpen}
+              keybindings={keybindings}
+              getShortcutContext={getShortcutContextStable}
+              maximized={rightPanelMaximized}
+              layoutControls={
+                rightPanelOpen ? (
+                  <div className="mr-px flex items-center gap-1">
+                    <RightPanelMaximizeControl
+                      maximized={rightPanelMaximized}
+                      onToggle={toggleRightPanelMaximizedStable}
+                      shortcutLabel={rightPanelMaximizeShortcutLabel}
+                    />
+                    {panelToggleControls}
+                  </div>
+                ) : null
+              }
+              surfaces={renderedRightPanelSurfaces}
+              selectionScope={activeThreadKey}
               environmentId={activeThreadRef.environmentId}
-              cwd={activeWorkspaceRoot}
-              projectName={activeProject?.title ?? null}
-              workspaceMutationId={workspaceMutationId}
-              onOpenFile={openFileSurfaceStable}
-              onOpenFileSource={openFileSourceSurface}
+              activeSurfaceId={renderedRightPanelSurface?.id ?? null}
+              pendingSurfaceIds={genericPendingFileSurfaceIds}
+              attentionSurfaceIds={markdownAttentionSurfaceIds}
+              previewSessions={activePreviewState.sessions}
+              desktopByTabId={activePreviewState.desktopByTabId}
+              previewRuntimeTabId={resolvePreviewRuntimeTabId}
+              terminalLabelsById={activeTerminalLabelsById}
+              onActivate={activateRightPanelSurfaceStable}
+              onCloseSurface={closeRightPanelSurfaceStable}
+              onCloseSelectedSurfaces={closeSelectedRightPanelSurfaces}
+              onOpenInMainView={openSurfaceInMainView}
+              onRenameDevice={(surfaceId, title) => {
+                if (activeThreadRef)
+                  useRightPanelStore.getState().renameDevice(activeThreadRef, surfaceId, title);
+              }}
+              onCloseOtherSurfaces={closeOtherRightPanelSurfacesStable}
+              onCloseSurfacesToRight={closeRightPanelSurfacesToRightStable}
+              onCloseAllSurfaces={closeAllRightPanelSurfacesStable}
+              onMoveSurfaces={moveRightPanelSurfacesStable}
+              onCopyFilePath={copyRightPanelFilePathStable}
+              onAddBrowser={() => createBrowserSurface()}
+              onAddBrowserInProfile={createBrowserSurfaceStable}
+              onAddTerminal={addTerminalSurfaceStable}
+              onAddDiff={addDiffSurfaceStable}
+              onAddFiles={addFilesSurfaceStable}
+              onAddPullRequest={addPullRequestSurfaceStable}
+              onAddPullRequests={addPullRequestsSurfaceStable}
+              onAddAgents={addAgentsSurface}
+              onAddSources={addSourcesSurface}
+              onAddRecordings={
+                activeProject &&
+                activeThreadRef &&
+                activeProject.environmentId === primaryEnvironment?.environmentId
+                  ? () =>
+                      useRightPanelStore
+                        .getState()
+                        .openScient(activeThreadRef, scientRecordingsSurface(activeProject.id))
+                  : undefined
+              }
+              // SCIENT-FORK:START — "+" and its shortcut open the launcher as a tab
+              onAddNewTab={addNewTabSurface}
+              onDuplicateSurface={panelTabs.duplicateSurface}
+              onOpenSurfaceInNewWindow={panelTabs.openSurfaceInNewWindow}
+              // SCIENT-FORK:END
+              onAddDocuments={addDocumentsSurface}
+              documentsAvailable={activeWorkspaceRoot !== undefined}
+              onAddCompute={addComputeSurface}
+              onAddDevice={addDeviceSurfaceStable}
+              onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
+              browserAvailable={canOperatePreview && browserAvailable}
+              terminalAvailable={activeProject !== null && canOperateTerminal}
+              diffAvailable={diffAvailable}
+              filesAvailable={activeWorkspaceRoot !== undefined}
+              pullRequestAvailable={pullRequestSurfaceAvailable}
+              pullRequestsAvailable={linkedItemsSurfaceAvailable}
+              agentsAvailable
+              liveAgentCount={agentPanelModel.liveCount}
+              sourcesAvailable={activeProject !== null && activeWorkspaceRoot !== undefined}
+              computeAvailable={activeProject !== null && activeWorkspaceRoot !== undefined}
+              deviceAvailable={activeThreadRef !== null}
+              sideChatAvailable={sideChat.available}
+              sideChatDisabledReason={sideChatDisabledReason}
             >
-              <PanelTabNewWindowProvider
-                surface={renderedRightPanelSurface}
-                onOpen={panelTabs.openSurfaceInNewWindow}
-              >
-                {rightPanelContent}
-              </PanelTabNewWindowProvider>
-            </PanelFilesLayout>
+              {/* SCIENT-FORK:START — the project's file list can sit beside any tab, whose page can open it in a new window */}
+              {rightPanelContentShown ? (
+                <PanelFilesLayout
+                  surface={renderedRightPanelSurface}
+                  environmentId={activeThreadRef.environmentId}
+                  cwd={activeWorkspaceRoot}
+                  projectName={activeProject?.title ?? null}
+                  workspaceMutationId={workspaceMutationId}
+                  onOpenFile={openFileSurfaceStable}
+                  onOpenFileSource={openFileSourceSurface}
+                >
+                  <PanelTabNewWindowProvider
+                    surface={renderedRightPanelSurface}
+                    onOpen={panelTabs.openSurfaceInNewWindow}
+                  >
+                    {rightPanelContent}
+                  </PanelTabNewWindowProvider>
+                </PanelFilesLayout>
+              ) : null}
+              {/* SCIENT-FORK:END */}
+            </ChatRightPanel>
           ) : null}
-          {/* SCIENT-FORK:END */}
-        </ChatRightPanel>
+        </PodcastDialogHost>
       ) : null}
 
       <RevertConfirmHost

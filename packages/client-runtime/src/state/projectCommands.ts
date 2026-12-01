@@ -318,6 +318,10 @@ export function createProjectEnvironmentAtoms<R, E>(
             fileMetadata.refreshPath(environmentId, path, registry);
         }),
     }),
+    savePodcast: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:projects:save-podcast",
+      tag: WS_METHODS.projectsSavePodcast,
+    }),
     renameFile: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:projects:rename-file",
       tag: WS_METHODS.projectsRenameFile,

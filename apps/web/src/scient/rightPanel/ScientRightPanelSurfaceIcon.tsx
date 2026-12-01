@@ -33,6 +33,7 @@ function ComputeSurfaceIcon(props: { readonly contextId: ComputeContextId | unde
 
 export function ScientRightPanelSurfaceIcon(props: { readonly surface: ScientRightPanelSurface }) {
   switch (props.surface.module) {
+    case "podcast":
     case "recording":
     case "recordings":
       return <AudioLines className="size-3 shrink-0" />;

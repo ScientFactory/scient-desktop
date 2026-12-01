@@ -463,6 +463,8 @@ export type ModelPreferences = {
   readonly providerModelPreferences: typeof ProviderModelPreferences.Type;
 };
 
+const PodcastSpeechModel = Schema.Literals(["q8", "fp32"]);
+
 export const VoiceShortcutMode = Schema.Literals(["auto", "hold", "toggle"]);
 export type VoiceShortcutMode = typeof VoiceShortcutMode.Type;
 
@@ -705,6 +707,9 @@ export const ClientSettingsSchema = Schema.Struct({
   voiceChatGptInstanceId: Schema.optionalKey(Schema.NullOr(ProviderInstanceId)),
   voiceCatalogModelId: Schema.NullOr(Schema.String).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  podcastSpeechModel: PodcastSpeechModel.pipe(
+    Schema.withDecodingDefault(Effect.succeed("q8" as const)),
   ),
   voiceDictationEngine: VoiceDictationEngine.pipe(
     Schema.withDecodingDefault(Effect.succeed("auto" as const)),
@@ -2615,6 +2620,7 @@ export const ClientSettingsPatch = Schema.Struct({
   voiceCatalogDictated: Schema.optionalKey(Schema.Boolean),
   voiceChatGptInstanceId: Schema.optionalKey(Schema.NullOr(ProviderInstanceId)),
   voiceCatalogModelId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  podcastSpeechModel: Schema.optionalKey(PodcastSpeechModel),
   voiceDictationEngine: Schema.optionalKey(VoiceDictationEngine),
   // SCIENT-FORK:END
   voiceMicrophone: Schema.optionalKey(Schema.String),

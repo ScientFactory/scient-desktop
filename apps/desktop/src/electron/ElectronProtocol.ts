@@ -13,6 +13,8 @@ import * as Scope from "effect/Scope";
 import * as Electron from "electron";
 import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
 
+import { makePodcastModelAssetHandler, podcastAssetPrefix } from "./PodcastModelAssets.ts";
+
 export const DESKTOP_HOST = "app";
 const DESKTOP_PRODUCTION_SCHEME = SCIENT_DESKTOP_IDENTITY.productionScheme;
 const DESKTOP_DEVELOPMENT_SCHEME = SCIENT_DESKTOP_IDENTITY.developmentScheme;
@@ -251,6 +253,10 @@ const serveDesktopAsset = Effect.fn("desktop.protocol.serveAsset")(function* (
 /** @public */
 export const make = Effect.gen(function* () {
   const registered = yield* Ref.make(false);
+  const servePodcastModelRequest = makePodcastModelAssetHandler(
+    yield* FileSystem.FileSystem,
+    yield* Path.Path,
+  );
   const context = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
   const runPromise = Effect.runPromiseWith(context);
 
@@ -264,6 +270,10 @@ export const make = Effect.gen(function* () {
         Effect.try({
           try: () => {
             Electron.protocol.handle(input.scheme, async (request) => {
+              const url = new URL(request.url);
+              if (url.host === DESKTOP_HOST && url.pathname.startsWith(podcastAssetPrefix)) {
+                return servePodcastModelRequest(request, url);
+              }
               if ("assetDirectory" in input) {
                 return withContentSecurityPolicy(
                   await runPromise(serveDesktopAsset(request, input.assetDirectory)),

@@ -259,6 +259,7 @@ import * as LayoutCommandApprovalWrites from "./workspace/LayoutCommandApprovalW
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import * as KnownWorkspaces from "./workspace/KnownWorkspaces.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
+import { saveWorkspacePodcast } from "./scient/podcast/saveWorkspacePodcast.ts";
 import { readWorkflowScript } from "./orchestration-v2/workflowScriptQuery.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
@@ -4031,6 +4032,12 @@ export const layerWsRpc = (
                 ),
               );
             }),
+            { "rpc.aggregate": "workspace" },
+          ),
+        [WS_METHODS.projectsSavePodcast]: (input) =>
+          observeRpcEffect(
+            WS_METHODS.projectsSavePodcast,
+            saveWorkspacePodcast(workspaceFileSystem, input),
             { "rpc.aggregate": "workspace" },
           ),
         [WS_METHODS.projectsListDirectory]: (input) =>

@@ -57,7 +57,7 @@ async function chooseNew(
   screen: Awaited<ReturnType<typeof folderActions>>["screen"],
   format: string,
 ) {
-  await userEvent.click(screen.getByRole("button", { name: "New document" }));
+  await userEvent.click(screen.getByRole("button", { name: "New", exact: true }));
   await userEvent.click(screen.getByRole("menuitem", { name: new RegExp(format) }));
 }
 

@@ -75,7 +75,7 @@ export function NewDocumentButton(props: {
   const gt = useGT();
   return (
     <MenuButton
-      label={gt("New document")}
+      label={gt("New")}
       icon={<FilePlus2Icon aria-hidden className="scient-quiet-icon size-4" />}
     >
       <MenuPopup align="start" sideOffset={6} className="min-w-48">

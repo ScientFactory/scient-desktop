@@ -29,6 +29,9 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "./WorkspaceFileSystem.ts";
+// SCIENT-FORK:START — exercise podcast publication with this suite's real workspace.
+import { saveWorkspacePodcast } from "../scient/podcast/saveWorkspacePodcast.ts";
+// SCIENT-FORK:END
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import { filePublicationTestHelper } from "../scient/workspace/fileExchange.testkit.ts";
@@ -180,6 +183,35 @@ const makeWslHost = Effect.gen(function* () {
 });
 
 it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (it) => {
+  // SCIENT-FORK:START — retry a podcast save after losing its success response.
+  it.effect("replays a podcast save without replacing either file", () =>
+    Effect.gen(function* () {
+      const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* makeTempDir;
+      const input = {
+        cwd,
+        stem: "episode",
+        transcript: "Episode script",
+        audio: Uint8Array.of(1, 2, 3),
+      };
+      const saved = yield* saveWorkspacePodcast(files, input);
+      expect(yield* saveWorkspacePodcast(files, input)).toEqual(saved);
+      expect(
+        yield* Effect.isFailure(
+          saveWorkspacePodcast(files, { ...input, transcript: "Other script" }),
+        ),
+      ).toBe(true);
+      expect(yield* fs.readFileString(path.join(cwd, "Podcasts", "episode.md"))).toBe(
+        input.transcript,
+      );
+      expect(Array.from(yield* fs.readFile(path.join(cwd, "Podcasts", "episode.mp3")))).toEqual([
+        1, 2, 3,
+      ]);
+    }),
+  );
+  // SCIENT-FORK:END
   describe("readFile", () => {
     // Windows cannot hold a file name that ends in a space.
     it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
