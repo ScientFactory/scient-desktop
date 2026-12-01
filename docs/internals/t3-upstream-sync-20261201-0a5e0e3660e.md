@@ -118,7 +118,7 @@ Ten test jobs failed on `def178569bb`. Besides the Markdown hook above, the caus
 - The recorded agent text sizes change by T3's own amounts: +496 bytes for MCP tools and -3 for
   Codex context. Scient added no text.
 
-## Verification so far
+## Local verification
 
 On macOS arm64 with Node 26.13.1 and no live-profile variables:
 
@@ -144,6 +144,50 @@ On macOS arm64 with Node 26.13.1 and no live-profile variables:
 - On `63cf3806219`, before the driver check, 57 hosted checks had passed and none had failed when
   last read. Linux packaging was still running, and `Check` had not reported.
 
-Not yet done: hosted qualification of the final head and the live app check. Native Windows,
-Linux and mobile were not run locally. No real rclone drive was used; the test makes the native
+## Live check
+
+The managed macOS dev app ran `27609faedc7` with fresh state for this worktree, a made-up Git
+project and shared identity off. It detected this Mac's Codex login, so no message was sent.
+
+- A browser capture was saved and attached to the chat draft, through the repaired import.
+- The side panel kept Scient's New tab page and tools, and files opened in their own tabs. An AIFF
+  file showed the advice to save it, with no player.
+- 41 Settings and Workflows routes opened with no error page and no visible "T3" text. No page or
+  console errors were recorded while the check scripts were connected.
+- The debugging tool drew the live browser page too large. Measurements inside the page (539 px
+  wide, the same as its frame) and the app's own 1078 × 1792 capture show that it fits.
+
+Agent turns, live rewinds, search results in long threads, workflow runs, multi-repository
+worktrees, remote machines, SSH and deletion emails were not tested live.
+
+## Windows packaging
+
+On `27609faedc7`, every other check that ran passed, except the two summary checks that depend on
+Windows packaging. Windows packaging failed twice, on different machines, in the packaged Overleaf
+check: `Native parent binding refused (win32:536870918)`. That is `0x20000006`, the helper's "not
+NTFS" result. The install, upgrade and packaged terminal checks before it passed, and the backend
+did not crash.
+
+GitHub is moving the runners' `D:` drive, where CI keeps `TEMP`, from NTFS to ReFS
+([notice](https://github.com/actions/runner-images/issues/15315)). Scient PR #1215, which has none
+of this alignment, failed the same way. A rerun of `63cf3806219` without a fix passed, which
+settles nothing during a gradual rollout. Scient PR #1216 moved only that check's folder to the
+user's own temporary folder. It is on main as `5080379b2b6`, and its Windows job passed. The logs
+do not name any machine's file system. The NTFS requirement is unchanged.
+
+Main's only change since the owned base is that fix, and it combines cleanly with this branch.
+Hosted CI tests the branch combined with main, and so does the merge queue, so no owned-main
+catch-up was made.
+
+## Thread transfer
+
+The report for `27609faedc7` is within every ceiling. Its "long turn finished, work page" row
+falls from 150 rows to 75 because T3's integration test now passes `workMode`. Before that, the
+test measured an ordinary older page. The line that gives work pages the 75-row policy is the same
+in T3 and on main, before and after this range. No history is lost, and it is not a real saving.
+
+## Limits
+
+Hosted CI on the final head is the remaining gate. Native Windows, Linux and mobile were not run
+locally. No real rclone drive was used; the test makes the native
 lookup fail.
