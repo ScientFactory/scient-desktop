@@ -47,8 +47,12 @@ describe("startupBucket", () => {
     [29_999, "15-30s"],
     [30_000, "30-60s"],
     [59_999, "30-60s"],
-    [60_000, "over-60s"],
-    [3_600_000, "over-60s"],
+    [60_000, "1-3m"],
+    [179_999, "1-3m"],
+    [180_000, "3-10m"],
+    [599_999, "3-10m"],
+    [600_000, "over-10m"],
+    [3_600_000, "over-10m"],
     [-1, "unknown"],
     [Number.NaN, "unknown"],
     [Number.POSITIVE_INFINITY, "unknown"],
@@ -80,9 +84,10 @@ describe("makeStartupTiming", () => {
       now = 16_200;
       const record = yield* timing.workspaceReady({ projectRestored: true });
       now = 45_000;
-      yield* yield* timing.workspaceReady({ projectRestored: false });
+      yield* (yield* timing.workspaceReady({ projectRestored: false }))(9_000);
       assert.deepEqual(recorded, []);
-      yield* record;
+      // This report also completed an update restart, clicked before this process started.
+      yield* record(75_000);
 
       assert.deepEqual(recorded, [
         {
@@ -92,6 +97,7 @@ describe("makeStartupTiming", () => {
           uiReadyBucket: "15-30s",
           backendReadyBucket: "8-15s",
           windowShownBucket: "8-15s",
+          restartReadyBucket: "1-3m",
           projectRestored: true,
         },
       ]);
@@ -108,7 +114,7 @@ describe("makeStartupTiming", () => {
         sinceProcessStart: Effect.succeed(1_500),
         record: (properties) => Effect.sync(() => recorded.push(properties)),
       });
-      yield* yield* timing.workspaceReady({ projectRestored: false });
+      yield* (yield* timing.workspaceReady({ projectRestored: false }))(undefined);
       assert.deepEqual(recorded, [
         {
           launchKind: "later",
@@ -164,8 +170,8 @@ function launch(home: string, appVersion: string, analytics: "true" | "false") {
       appVersion,
     );
     yield* timing.windowShown;
-    yield* yield* timing.workspaceReady({ projectRestored: false });
-    yield* yield* timing.workspaceReady({ projectRestored: false });
+    yield* (yield* timing.workspaceReady({ projectRestored: false }))(undefined);
+    yield* (yield* timing.workspaceReady({ projectRestored: false }))(undefined);
     const facts = yield* (yield* DesktopUpdateFacts.DesktopUpdateFacts).pending;
     // The next launch starts from what this one leaves; delivery is the journal's own concern.
     yield* (yield* DesktopUpdateFacts.DesktopUpdateFacts).acknowledge(facts.map((f) => f.id));
@@ -197,7 +203,7 @@ describe("DesktopStartupTiming layer", () => {
           assert.equal(facts[0]?.properties.platform, "windows");
           // Only buckets reach the journal, never a raw time.
           assert.include(
-            ["under-2s", "2-4s", "4-8s", "8-15s", "15-30s", "30-60s", "over-60s"],
+            ["under-2s", "2-4s", "4-8s", "8-15s", "15-30s", "30-60s", "1-3m"],
             facts[0]?.properties.uiReadyBucket,
           );
           assert.isEmpty(Object.keys(facts[0]?.properties ?? {}).filter((k) => k.endsWith("Ms")));

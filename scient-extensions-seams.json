@@ -600,6 +600,11 @@
       "purpose": "Generated conformance fixture for the tool-server owner on failed turns."
     },
     {
+      "path": "packages/scient-analytics/fixtures/contract-v12.json",
+      "anchor": "toolServerOwner",
+      "purpose": "Generated revision-12 conformance fixture, including the tool-server owner on failed turns."
+    },
+    {
       "path": "apps/web/src/scient/accounts/keyUses.ts",
       "anchor": "connector.auth.accountId",
       "purpose": "A key's Used by names the connectors bound to it."
