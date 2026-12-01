@@ -1593,8 +1593,8 @@ describe("Installed", () => {
     await expect.element(command).not.toBeInTheDocument();
     expect(state.commands.add).not.toHaveBeenCalled();
 
-    // Another client adds a key while the form is open: the form keeps what was typed, sends the
-    // server it was opened on, and reports the refusal.
+    // Another client adds a key, then removes the server, while the form is open: the form keeps
+    // what was typed, sends the server it was opened on, and reports the refusal.
     await userEvent.click(papersRow.getByRole("menuitem", { name: "Edit" }));
     await userEvent.fill(command, "uvx other");
     const env = [{ name: "TOKEN", sensitive: true, value: "", valueRedacted: true }];
@@ -1611,6 +1611,13 @@ describe("Installed", () => {
       .element(page.getByText("This server changed elsewhere, so nothing was saved."))
       .toBeInTheDocument();
     await expect.element(command).toHaveValue("uvx other");
+    state.sharedServers = { mail };
+    await fixture.render(installed);
+    await expect.element(command).toHaveValue("uvx other");
+    await userEvent.click(page.getByRole("button", { name: "Save", exact: true }));
+    await expect
+      .element(page.getByText("This server changed elsewhere, so nothing was saved."))
+      .toBeInTheDocument();
     expect(state.commands.settingsUpdate).toHaveBeenLastCalledWith({
       environmentId: "remote",
       input: {

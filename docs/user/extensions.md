@@ -43,9 +43,9 @@ agents over the internet.
 3. If the service asks you to sign in, Scient opens its sign-in page in your
    browser. Complete it there, then return to Scient.
 
-To add a service that is not listed, open **Installed** and choose **Add by
-URL** beside **Connected services**. Enter the server's URL and, optionally, a
-name. Under **Authentication**, keep **Sign in if the server asks**, or choose
+To add a service that is not listed, choose **Add** at the top of **Extensions**, then
+**Add from a file, folder or link** if a menu opens. Paste the server's URL, choose
+**Open**, and, optionally, enter a name. Under **Authentication**, keep **Sign in if the server asks**, or choose
 **API key** when the service gives you a key instead of a sign-in page. With
 sign-in, **Advanced** lets you use an OAuth client that you registered with the
 service yourself.

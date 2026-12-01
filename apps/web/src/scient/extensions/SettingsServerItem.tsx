@@ -14,7 +14,7 @@ import {
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
 import { MenuItem, MenuSeparator } from "../../components/ui/menu";
-import { type SettingsServerActionsState, useSettingsServerActions } from "./extensionActions";
+import { useSettingsServerActions } from "./extensionActions";
 import { ActionFeedback, hasFeedback, ItemMenu } from "./ExtensionItems";
 import { ActionError } from "./ExtensionsFeedback";
 import { ExtensionRow } from "./ExtensionRow";
@@ -28,90 +28,84 @@ import {
 export function SettingsServerItem({
   name,
   server,
+  editing,
+  onEdit,
 }: {
   readonly name: string;
   readonly server: McpServerConfig;
+  /** Its form is open, and shows its errors. */
+  readonly editing: boolean;
+  readonly onEdit: () => void;
 }) {
   const gt = useGT();
   const actions = useSettingsServerActions(name, server);
-  // The server as it was when Edit opened; a change made elsewhere leaves the form as typed.
-  const [editing, setEditing] = useState<McpServerConfig | null>(null);
-  const canEdit = actions.canManage && canEditSettingsServer(server);
-  const edited = actions.canManage ? editing : null;
   return (
-    <>
-      <ExtensionRow
-        target={null}
-        // Not every agent takes these, so this is not "All agents".
-        audience={null}
-        type={gt("MCP server")}
-        name={name}
-        tagline={mcpServerTransportSummary(server.transport)}
-        status={
-          [
-            server.enabled ? null : gt("Off", { $context: "connector status, turned off" }),
-            actions.managedBy === undefined
-              ? null
-              : gt("Managed by {organization}.", { organization: actions.managedBy }),
-          ]
-            .filter((text) => text !== null)
-            .join(" · ") || null
-        }
-        trailing={
-          actions.canManage ? (
-            <ItemMenu name={name} target={null}>
-              <MenuItem
-                disabled={actions.locked}
-                onClick={() => void actions.setEnabled(!server.enabled)}
-              >
-                {server.enabled ? gt("Turn off") : gt("Turn on")}
+    <ExtensionRow
+      target={null}
+      // Not every agent takes these, so this is not "All agents".
+      audience={null}
+      type={gt("MCP server")}
+      name={name}
+      tagline={mcpServerTransportSummary(server.transport)}
+      status={
+        [
+          server.enabled ? null : gt("Off", { $context: "connector status, turned off" }),
+          actions.managedBy === undefined
+            ? null
+            : gt("Managed by {organization}.", { organization: actions.managedBy }),
+        ]
+          .filter((text) => text !== null)
+          .join(" · ") || null
+      }
+      trailing={
+        actions.canManage ? (
+          <ItemMenu name={name} target={null}>
+            <MenuItem
+              disabled={actions.locked}
+              onClick={() => void actions.setEnabled(!server.enabled)}
+            >
+              {server.enabled ? gt("Turn off") : gt("Turn on")}
+            </MenuItem>
+            {canEditSettingsServer(server) ? (
+              <MenuItem disabled={actions.locked} onClick={onEdit}>
+                <T>Edit</T>
               </MenuItem>
-              {canEdit ? (
-                <MenuItem disabled={actions.locked} onClick={() => setEditing(server)}>
-                  <T>Edit</T>
-                </MenuItem>
-              ) : null}
-              <MenuSeparator />
-              <MenuItem
-                variant="destructive"
-                disabled={actions.locked}
-                onClick={() => void actions.remove()}
-              >
-                <T>Remove</T>
-              </MenuItem>
-            </ItemMenu>
-          ) : null
-        }
-        feedback={
-          edited === null && hasFeedback(actions.feedback, false) ? (
-            <ActionFeedback feedback={actions.feedback} />
-          ) : null
-        }
-      />
-      {edited !== null ? (
-        <EditServerDialog
-          name={name}
-          server={edited}
-          actions={actions}
-          onClose={() => setEditing(null)}
-        />
-      ) : null}
-    </>
+            ) : null}
+            <MenuSeparator />
+            <MenuItem
+              variant="destructive"
+              disabled={actions.locked}
+              onClick={() => void actions.remove()}
+            >
+              <T>Remove</T>
+            </MenuItem>
+          </ItemMenu>
+        ) : null
+      }
+      feedback={
+        !editing && hasFeedback(actions.feedback, false) ? (
+          <ActionFeedback feedback={actions.feedback} />
+        ) : null
+      }
+    />
   );
 }
 
-function EditServerDialog({
+/**
+ * Edits `server` as it was when Edit opened. It sits outside the rows, so a change or removal made
+ * elsewhere keeps what was typed and the save is refused.
+ */
+export function EditSettingsServerDialog({
   name,
   server,
-  actions,
   onClose,
 }: {
   readonly name: string;
   readonly server: McpServerConfig;
-  readonly actions: SettingsServerActionsState;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
+  const actions = useSettingsServerActions(name, server);
   const messages = useMessages();
   const [text, setText] = useState(() => serverTransportText(server.transport));
   const [invalid, setInvalid] = useState<string | null>(null);
@@ -122,7 +116,7 @@ function EditServerDialog({
     if (typeof transport === "string") return setInvalid(transport);
     setInvalid(null);
     setSubmitted(true);
-    if (await actions.setTransport(server, transport)) onClose();
+    if (await actions.setTransport(transport)) onClose();
   };
   return (
     <Dialog

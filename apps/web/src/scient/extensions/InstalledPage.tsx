@@ -1,4 +1,5 @@
 import type {
+  McpServerConfig,
   ProviderInstanceId,
   ScientPluginSummary,
   ServerProviderMcpServer,
@@ -15,7 +16,7 @@ import { openAuthorizationPage } from "./openAuthorizationPage";
 import { Button } from "../../components/ui/button";
 import { NativeSelect } from "../../components/ui/select";
 import { useEnvironment } from "../../state/environments";
-import { SettingsServerItem } from "./SettingsServerItem";
+import { EditSettingsServerDialog, SettingsServerItem } from "./SettingsServerItem";
 import { AddYourOwn } from "./AddYourOwn";
 import {
   ConnectorItem,
@@ -156,6 +157,10 @@ function YoursTable({
   const gt = useGT();
   const messages = useMessages();
   const [expanded, setExpanded] = useState(false);
+  const [edited, setEdited] = useState<{
+    readonly name: string;
+    readonly server: McpServerConfig;
+  } | null>(null);
   const { environmentId, canWrite, inventory, inventoryError, providers, providerInventory } =
     useExtensionsEnvironment();
   const { status: whatsApp } = useWhatsAppStatus(canWrite ? environmentId : null);
@@ -203,7 +208,13 @@ function YoursTable({
     )
       .toSorted(([left], [right]) => left.localeCompare(right))
       .map(([name, server]) => (
-        <SettingsServerItem key={`settings:${name}`} name={name} server={server} />
+        <SettingsServerItem
+          key={`settings:${name}`}
+          name={name}
+          server={server}
+          editing={edited?.name === name}
+          onEdit={() => setEdited({ name, server })}
+        />
       )),
     ...plugins
       .filter((plugin) => plugin.origin !== "built-in")
@@ -280,6 +291,9 @@ function YoursTable({
             {expanded ? rows : rows.slice(0, PREVIEW_ROWS)}
           </ExtensionTable>
         )}
+        {edited !== null ? (
+          <EditSettingsServerDialog {...edited} onClose={() => setEdited(null)} />
+        ) : null}
         {chatGptApps || claudeConnectors ? (
           <div className="flex flex-wrap gap-2">
             {chatGptApps ? (

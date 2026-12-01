@@ -107,8 +107,8 @@ export interface SettingsServerActionsState extends ItemActionsState {
   /** The organization whose policy locks it, or part of it. */
   readonly managedBy: string | undefined;
   readonly setEnabled: (enabled: boolean) => Promise<unknown>;
-  /** Whether it was saved over `seen`, the server as it was when the edit began. */
-  readonly setTransport: (seen: McpServerConfig, transport: McpServerTransport) => Promise<boolean>;
+  /** Whether it was saved. */
+  readonly setTransport: (transport: McpServerTransport) => Promise<boolean>;
   readonly remove: () => Promise<void>;
 }
 
@@ -322,7 +322,7 @@ export function useConnectorActions(connector: ConnectorSummary): ConnectorActio
   };
 }
 
-/** Changes one server in the environment's settings; the others stay as they are. */
+/** Changes one server in the environment's settings, only while it is still `server`. */
 export function useSettingsServerActions(
   name: string,
   server: McpServerConfig,
@@ -340,13 +340,13 @@ export function useSettingsServerActions(
     managedBy === undefined;
   const lock = useActionLock(`settings-server:${name}`, canManage);
   const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
-  /** Whether it was saved; false when it failed or the server is no longer as in `seen`. */
-  const write = async (action: string, seen: McpServerConfig, next: McpServerConfig | null) => {
+  /** Whether it was saved; false when it failed or the saved server is no longer `server`. */
+  const write = async (action: string, next: McpServerConfig | null) => {
     const result = await lock.run(action, () =>
       update({
         environmentId,
         input: {
-          patch: { mcpServers: { [name]: next }, mcpServersExpected: { [name]: seen } },
+          patch: { mcpServers: { [name]: next }, mcpServersExpected: { [name]: server } },
         },
       }),
     );
@@ -358,8 +358,8 @@ export function useSettingsServerActions(
     feedback: lock.feedback,
     canManage,
     managedBy,
-    setEnabled: (enabled) => write("enable", server, { ...server, enabled }),
-    setTransport: (seen, transport) => write("edit", seen, { ...seen, transport }),
+    setEnabled: (enabled) => write("enable", { ...server, enabled }),
+    setTransport: (transport) => write("edit", { ...server, transport }),
     remove: async () => {
       if (lock.locked) return;
       const confirmed = await confirmDestructive(
@@ -372,7 +372,7 @@ export function useSettingsServerActions(
             )
           : m(msg("Remove {name}? Agents stop receiving it.", { name })),
       );
-      if (confirmed) await write("remove", server, null);
+      if (confirmed) await write("remove", null);
     },
   };
 }
