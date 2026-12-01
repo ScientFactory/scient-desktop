@@ -186,7 +186,7 @@ vi.mock("../../state/environments", () => ({
       ? null
       : {
           connection: { phase: "connected" },
-          serverConfig: { mcpServerSettings: true, settings: { mcpServers: state.sharedServers } },
+          serverConfig: { settings: { mcpServers: state.sharedServers } },
         };
   },
   useEnvironmentHttpBaseUrl: (environmentId: string | null) =>
@@ -1509,16 +1509,26 @@ describe("Discover", () => {
 });
 
 describe("Installed", () => {
-  it("writes plain command servers once to the selected environment and preserves stored headers on edits", async () => {
+  it("lists and changes settings servers beside connectors, with one way to add", async () => {
     await using fixture = setup();
     state.scopeEnvironmentId = "remote";
-    const headers = [{ name: "Authorization", sensitive: true, value: "", valueRedacted: true }];
-    state.sharedServers = {
-      docs: {
-        enabled: true,
-        transport: { type: "http", url: "${DOCS_MCP_URL}", headers },
+    const mail = {
+      enabled: true,
+      transport: {
+        type: "http" as const,
+        url: "${MAIL_MCP_URL}",
+        headers: [{ name: "Authorization", sensitive: true, value: "", valueRedacted: true }],
+        oauth: {
+          clientId: "client",
+          clientSecret: { value: "", sensitive: true, valueRedacted: true },
+        },
       },
     };
+    const papers = {
+      enabled: false,
+      transport: { type: "stdio" as const, command: "uvx", args: ["papers", "my lab"], env: [] },
+    };
+    state.sharedServers = { papers, mail };
     state.commands.settingsUpdate.mockResolvedValue({ _tag: "Success" });
     await fixture.render(
       <>
@@ -1526,53 +1536,57 @@ describe("Installed", () => {
         <InstalledPage />
       </>,
     );
-    await userEvent.click(page.getByRole("button", { name: "Add MCP server" }));
-    await userEvent.fill(page.getByLabelText("Server name"), "papers");
-    await userEvent.selectOptions(page.getByLabelText("Connection", { exact: true }), "stdio");
-    await userEvent.fill(page.getByLabelText("Command", { exact: true }), "uvx");
-    await userEvent.fill(
-      page.getByLabelText("Arguments (JSON list)"),
-      '["papers", "one argument"]',
-    );
+    const yours = page.getByRole("list", { name: "Yours" });
+    await expect.element(yours.getByText("uvx papers my lab")).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Add MCP server" }))
+      .not.toBeInTheDocument();
+
+    const mailRow = page.elementLocator(fixture.row("mail"));
+    await expect.element(mailRow.getByRole("menuitem", { name: "Remove" })).toBeVisible();
+    await expect.element(mailRow.getByRole("menuitem", { name: "Edit" })).not.toBeInTheDocument();
+    await userEvent.click(mailRow.getByRole("menuitem", { name: "Turn off" }));
+    expect(state.commands.settingsUpdate).toHaveBeenLastCalledWith({
+      environmentId: "remote",
+      input: { patch: { mcpServers: { mail: { ...mail, enabled: false } } } },
+    });
+
+    const papersRow = page.elementLocator(fixture.row("papers"));
+    await userEvent.click(papersRow.getByRole("menuitem", { name: "Edit" }));
+    const command = page.getByLabelText("Command", { exact: true });
+    await expect.element(command).toHaveValue("uvx papers 'my lab'");
+    await userEvent.fill(command, "uvx papers 'other lab'");
     await userEvent.click(page.getByRole("button", { name: "Save", exact: true }));
-    expect(state.commands.settingsUpdate).toHaveBeenCalledWith({
+    expect(state.commands.settingsUpdate).toHaveBeenLastCalledWith({
       environmentId: "remote",
       input: {
         patch: {
           mcpServers: {
             papers: {
-              enabled: true,
-              transport: {
-                type: "stdio",
-                command: "uvx",
-                args: ["papers", "one argument"],
-                env: [],
-              },
+              ...papers,
+              transport: { ...papers.transport, args: ["papers", "other lab"] },
             },
           },
         },
       },
     });
     expect(state.commands.add).not.toHaveBeenCalled();
-    await userEvent.click(page.getByRole("button", { name: "Edit docs" }));
-    await expect.element(page.getByLabelText("Server URL")).toHaveAttribute("readonly");
-    await userEvent.click(page.getByLabelText("Enabled on this environment"));
-    await userEvent.click(page.getByRole("button", { name: "Save", exact: true }));
-    expect(state.commands.settingsUpdate).toHaveBeenLastCalledWith({
-      environmentId: "remote",
-      input: { patch: { mcpServers: { docs: { ...state.sharedServers.docs, enabled: false } } } },
-    });
+  });
+
+  it("shows settings servers without actions when the connection cannot manage providers", async () => {
+    await using fixture = setup();
     state.canManageProviders = false;
-    await fixture.render(
-      <>
-        <style>{appCss}</style>
-        <InstalledPage />
-      </>,
-    );
+    state.sharedServers = {
+      docs: {
+        enabled: true,
+        transport: { type: "http", url: "https://docs.example/mcp", headers: [] },
+      },
+    };
+    await fixture.render(<InstalledPage />);
+    await expect.element(page.getByText("https://docs.example/mcp")).toBeInTheDocument();
     await expect
-      .element(page.getByRole("button", { name: "Add MCP server" }))
+      .element(page.getByRole("button", { name: "More for docs" }))
       .not.toBeInTheDocument();
-    expect(fixture.section("Environment MCP servers")?.textContent).toContain("docs");
   });
 
   it("lists WhatsApp while linking or linked and removes it when unlinked", async () => {

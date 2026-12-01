@@ -1,0 +1,161 @@
+import { mcpServerTransportSummary, type McpServerConfig } from "@t3tools/contracts";
+import { T, useGT, useMessages } from "gt-react";
+import { useState } from "react";
+
+import { Button } from "../../components/ui/button";
+import {
+  Dialog,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../../components/ui/dialog";
+import { Input } from "../../components/ui/input";
+import { Label } from "../../components/ui/label";
+import { MenuItem, MenuSeparator } from "../../components/ui/menu";
+import { type SettingsServerActionsState, useSettingsServerActions } from "./extensionActions";
+import { ActionFeedback, hasFeedback, ItemMenu } from "./ExtensionItems";
+import { ActionError } from "./ExtensionsFeedback";
+import { ExtensionRow } from "./ExtensionRow";
+import {
+  editedServerTransport,
+  serverTransportText,
+  settingsServerHasSecrets,
+} from "./extensionsView";
+
+/** An MCP server from this environment's settings, which agents receive without a connector. */
+export function SettingsServerItem({
+  name,
+  server,
+}: {
+  readonly name: string;
+  readonly server: McpServerConfig;
+}) {
+  const gt = useGT();
+  const actions = useSettingsServerActions(name, server);
+  const [editing, setEditing] = useState(false);
+  // A new address or command would receive the keys saved for the old one.
+  const canEdit = !settingsServerHasSecrets(server);
+  return (
+    <>
+      <ExtensionRow
+        target={null}
+        type={gt("MCP server")}
+        name={name}
+        tagline={mcpServerTransportSummary(server.transport)}
+        status={server.enabled ? null : gt("Off", { $context: "connector status, turned off" })}
+        trailing={
+          actions.canManage ? (
+            <ItemMenu name={name} target={null}>
+              <MenuItem
+                disabled={actions.locked}
+                onClick={() => void actions.setEnabled(!server.enabled)}
+              >
+                {server.enabled ? gt("Turn off") : gt("Turn on")}
+              </MenuItem>
+              {canEdit ? (
+                <MenuItem disabled={actions.locked} onClick={() => setEditing(true)}>
+                  <T>Edit</T>
+                </MenuItem>
+              ) : null}
+              <MenuSeparator />
+              <MenuItem
+                variant="destructive"
+                disabled={actions.locked}
+                onClick={() => void actions.remove()}
+              >
+                <T>Remove</T>
+              </MenuItem>
+            </ItemMenu>
+          ) : null
+        }
+        feedback={
+          !editing && hasFeedback(actions.feedback, false) ? (
+            <ActionFeedback feedback={actions.feedback} />
+          ) : null
+        }
+      />
+      {editing && canEdit && actions.canManage ? (
+        <EditServerDialog
+          // A change made elsewhere starts the form again from the saved server.
+          key={JSON.stringify(server.transport)}
+          name={name}
+          server={server}
+          actions={actions}
+          onClose={() => setEditing(false)}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function EditServerDialog({
+  name,
+  server,
+  actions,
+  onClose,
+}: {
+  readonly name: string;
+  readonly server: McpServerConfig;
+  readonly actions: SettingsServerActionsState;
+  readonly onClose: () => void;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const [text, setText] = useState(() => serverTransportText(server.transport));
+  const [invalid, setInvalid] = useState<string | null>(null);
+  const save = async () => {
+    const transport = editedServerTransport(server.transport, text, messages);
+    if (typeof transport === "string") return setInvalid(transport);
+    setInvalid(null);
+    const result = await actions.setTransport(transport);
+    if (result?._tag === "Success") onClose();
+  };
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && actions.busy === null) onClose();
+      }}
+    >
+      <DialogPopup className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>{gt("Edit {name}", { name })}</DialogTitle>
+        </DialogHeader>
+        <DialogPanel>
+          <form
+            id="settings-server"
+            className="grid gap-1.5"
+            noValidate
+            onSubmit={(event) => {
+              event.preventDefault();
+              void save();
+            }}
+          >
+            <Label htmlFor="settings-server-target">
+              {server.transport.type === "http" ? gt("Server URL") : gt("Command")}
+            </Label>
+            <Input
+              id="settings-server-target"
+              value={text}
+              autoFocus
+              spellCheck={false}
+              aria-invalid={invalid !== null || undefined}
+              onChange={(event) => setText(event.target.value)}
+            />
+            <ActionError message={invalid ?? actions.feedback.error} />
+          </form>
+        </DialogPanel>
+        <DialogFooter>
+          <Button size="sm" variant="outline" disabled={actions.busy !== null} onClick={onClose}>
+            <T>Cancel</T>
+          </Button>
+          <Button size="sm" type="submit" form="settings-server" disabled={actions.locked}>
+            <T>Save</T>
+          </Button>
+        </DialogFooter>
+      </DialogPopup>
+    </Dialog>
+  );
+}

@@ -1,4 +1,9 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import {
+  AuthProvidersManageScope,
+  type McpServerConfig,
+  type McpServerTransport,
+} from "@t3tools/contracts";
 import type {
   ConnectorAddInput,
   ConnectorAddResult,
@@ -21,6 +26,8 @@ import { useContext, useEffect, useRef, useState } from "react";
 import { toastManager } from "../../components/ui/toast";
 import { m } from "../../i18n/messages";
 import { ensureLocalApi } from "../../localApi";
+import { serverEnvironment } from "../../state/server";
+import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { commandFailureMessage } from "./ExtensionsFeedback";
 import { useExtensionsEnvironment } from "./ExtensionsPage";
@@ -39,7 +46,12 @@ import {
   undoConnector,
   updateConnector,
 } from "./extensionsState";
-import { entryAddTarget, entryName, installableRemotes } from "./extensionsView";
+import {
+  entryAddTarget,
+  entryName,
+  installableRemotes,
+  settingsServerHasSecrets,
+} from "./extensionsView";
 import { openAuthorizationPage, type SignInOpening } from "./openAuthorizationPage";
 import { useWindowFocusRefresh } from "./useWindowFocusRefresh";
 
@@ -84,6 +96,16 @@ export interface ConnectorActionsState extends ItemActionsState {
 
 export interface PluginActionsState extends ItemActionsState {
   readonly setEnabled: (enabled: boolean) => Promise<unknown>;
+  readonly remove: () => Promise<void>;
+}
+
+export interface SettingsServerActionsState extends ItemActionsState {
+  /** Whether this connection may change the servers agents run. */
+  readonly canManage: boolean;
+  readonly setEnabled: (enabled: boolean) => Promise<unknown>;
+  readonly setTransport: (
+    transport: McpServerTransport,
+  ) => Promise<AtomCommandResult<unknown, unknown> | null>;
   readonly remove: () => Promise<void>;
 }
 
@@ -293,6 +315,43 @@ export function useConnectorActions(connector: ConnectorSummary): ConnectorActio
       );
       if (exported?._tag === "Success")
         downloadFile(exported.value.fileName, exported.value.base64);
+    },
+  };
+}
+
+/** Changes one server in the environment's settings; the others stay as they are. */
+export function useSettingsServerActions(
+  name: string,
+  server: McpServerConfig,
+): SettingsServerActionsState {
+  const { environmentId } = useExtensionsEnvironment();
+  const lock = useActionLock(`settings-server:${name}`);
+  const canManage = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
+  const write = (action: string, next: McpServerConfig | null) =>
+    lock.run(action, () =>
+      update({ environmentId, input: { patch: { mcpServers: { [name]: next } } } }),
+    );
+  return {
+    busy: lock.busy,
+    locked: lock.locked,
+    feedback: lock.feedback,
+    canManage,
+    setEnabled: (enabled) => write("enable", { ...server, enabled }),
+    setTransport: (transport) => write("edit", { ...server, transport }),
+    remove: async () => {
+      if (lock.locked) return;
+      const confirmed = await confirmDestructive(
+        settingsServerHasSecrets(server)
+          ? m(
+              msg(
+                "Remove {name}? Its stored sign-in or key is deleted and agents stop receiving it.",
+                { name },
+              ),
+            )
+          : m(msg("Remove {name}? Agents stop receiving it.", { name })),
+      );
+      if (confirmed) await write("remove", null);
     },
   };
 }

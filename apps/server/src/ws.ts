@@ -2304,7 +2304,6 @@ export const layerWsRpc = (
           threadFind: true,
           threadFindProgressive: true,
           secretProviderSettings: true,
-          mcpServerSettings: true,
           secretReferences: true,
           secretRequestReferences: true,
           featureFlags: {

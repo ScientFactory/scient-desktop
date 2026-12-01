@@ -8,6 +8,8 @@ import {
   type DiscoverCatalog,
   type DiscoverEntry,
   ExtensionCategory,
+  type McpServerConfig,
+  type McpServerTransport,
   supportsScientClaudePlugins,
   type ExtensionAudience,
   type ExtensionDeliverySkipReason,
@@ -907,6 +909,42 @@ export function splitCommandLine(text: string): ReadonlyArray<string> | null {
   if (quote !== null) return null;
   if (started) parts.push(current);
   return parts;
+}
+
+/** Whether a settings server sends keys or a sign-in client to its address or command. */
+export function settingsServerHasSecrets({ transport }: McpServerConfig): boolean {
+  return transport.type === "stdio"
+    ? transport.env.length > 0
+    : transport.headers.length > 0 || transport.oauth !== undefined;
+}
+
+/** A server's URL, or its command line quoted so `splitCommandLine` reads it back unchanged. */
+export function serverTransportText(transport: McpServerTransport): string {
+  if (transport.type === "http") return transport.url;
+  return [transport.command, ...transport.args]
+    .map((part) => (/^[^\s'"]+$/u.test(part) ? part : `'${part.replaceAll("'", `'"'"'`)}'`))
+    .join(" ");
+}
+
+/** `transport` with its URL or command replaced by what was typed, or why it can't be. */
+export function editedServerTransport(
+  transport: McpServerTransport,
+  text: string,
+  resolve: MessageResolver = m,
+): McpServerTransport | string {
+  const typed = text.trim();
+  if (transport.type === "http") {
+    // Scient fills in `${NAME}` when a session starts, so it can hold the whole address.
+    return /^(?:https?:\/\/\S|\$\{)/iu.test(typed)
+      ? { ...transport, url: typed }
+      : resolve(msg("Enter an http or https URL."));
+  }
+  const parts = splitCommandLine(typed);
+  if (parts === null) return resolve(msg("A quote in the command is not closed."));
+  const [command, ...args] = parts;
+  return command?.trim()
+    ? { ...transport, command, args }
+    : resolve(msg("Enter the command that starts the server."));
 }
 
 function canonicalUrl(value: string): string {

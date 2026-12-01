@@ -14,7 +14,8 @@ import { actOnProviderPlugin } from "./extensionsState";
 import { openAuthorizationPage } from "./openAuthorizationPage";
 import { Button } from "../../components/ui/button";
 import { NativeSelect } from "../../components/ui/select";
-import { SharedMcpServers } from "./SharedMcpServers";
+import { useEnvironment } from "../../state/environments";
+import { SettingsServerItem } from "./SettingsServerItem";
 import { AddYourOwn } from "./AddYourOwn";
 import {
   ConnectorItem,
@@ -160,6 +161,7 @@ function YoursTable({
   const scientServices = ACCOUNT_SERVICES.filter(
     (service) => service.scientSetup === "whatsapp" && isWhatsAppInstalled(whatsApp?.state),
   );
+  const settingsServers = useEnvironment(environmentId)?.serverConfig?.settings.mcpServers ?? {};
   const act = useAtomCommand(actOnProviderPlugin, { reportFailure: true });
   const waitingForConnection = useRef(false);
   const refreshAgents = () => {
@@ -190,6 +192,12 @@ function YoursTable({
           connector={connector}
           entry={curated.find((entry) => entry.installedConnectorId === connector.connectorId)}
         />
+      )),
+    // Which agents take these varies by session, so one agent's list leaves them out.
+    ...(selected === null ? Object.entries(settingsServers) : [])
+      .toSorted(([left], [right]) => left.localeCompare(right))
+      .map(([name, server]) => (
+        <SettingsServerItem key={`settings:${name}`} name={name} server={server} />
       )),
     ...plugins
       .filter((plugin) => plugin.origin !== "built-in")
@@ -394,8 +402,6 @@ function Installed({ kind }: { readonly kind: ExtensionKind | undefined }) {
           plugins={plugins}
         />
       ) : null}
-
-      {showsKind(kind, "plugins") && selected === null ? <SharedMcpServers /> : null}
 
       {showsKind(kind, "skills") ? (
         <>

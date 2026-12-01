@@ -14,6 +14,9 @@ import {
   validateConnectorUrl,
   validateHeaderName,
   validateCuratedAddress,
+  editedServerTransport,
+  serverTransportText,
+  settingsServerHasSecrets,
 } from "./extensionsView";
 
 const provider = (driver: string, id = driver) =>
@@ -205,5 +208,43 @@ describe("curated tenant addresses", () => {
     ]) {
       expect(validateCuratedAddress(url, template), url).not.toBeNull();
     }
+  });
+});
+
+describe("settings servers", () => {
+  it("reads back every command it shows for editing unchanged", () => {
+    const transport = {
+      type: "stdio" as const,
+      command: "C:\\Program Files\\mcp.exe",
+      args: ["", "it's", 'say "hi"', "C:\\data\\", '\\"', "--flag=a b", "--root=C:\\x"],
+      env: [],
+    };
+    expect(editedServerTransport(transport, serverTransportText(transport))).toEqual(transport);
+  });
+
+  it("takes a URL or a variable that holds one, and refuses anything agents cannot start", () => {
+    const http = { type: "http" as const, url: "https://old.example/mcp", headers: [] };
+    const stdio = { type: "stdio" as const, command: "uvx", args: [], env: [] };
+    expect(editedServerTransport(http, " https://new.example/mcp ")).toEqual({
+      ...http,
+      url: "https://new.example/mcp",
+    });
+    expect(editedServerTransport(http, "${DOCS_URL}/mcp")).toMatchObject({
+      url: "${DOCS_URL}/mcp",
+    });
+    expect(typeof editedServerTransport(http, "ftp://new.example")).toBe("string");
+    expect(typeof editedServerTransport(stdio, "uvx 'open")).toBe("string");
+    expect(typeof editedServerTransport(stdio, "''")).toBe("string");
+  });
+
+  it("treats a registered OAuth client as bound to its server", () => {
+    const transport = { type: "http" as const, url: "https://mail.example/mcp", headers: [] };
+    expect(settingsServerHasSecrets({ enabled: true, transport })).toBe(false);
+    expect(
+      settingsServerHasSecrets({
+        enabled: true,
+        transport: { ...transport, oauth: { clientId: "client" } },
+      }),
+    ).toBe(true);
   });
 });

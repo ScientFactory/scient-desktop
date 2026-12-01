@@ -144,12 +144,12 @@ export function ActionFeedback({
   );
 }
 
-function hasFeedback(feedback: ActionFeedbackState, extra: boolean): boolean {
+export function hasFeedback(feedback: ActionFeedbackState, extra: boolean): boolean {
   return feedback.error !== null || feedback.blockedSignInUrl !== null || extra;
 }
 
 /** The "⋯" of an added item. Open always works; changes need settings permission. */
-function ItemMenu({
+export function ItemMenu({
   name,
   target,
   children,
