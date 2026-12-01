@@ -355,6 +355,11 @@
   ],
   "scientMounts": [
     {
+      "path": ".github/workflows/managed-provider-runtime-update-provider.yml",
+      "anchor": "apps/server/src/scient/extensions/mcpServersPrecondition.ts",
+      "purpose": "Void provider runtime publications when the MCP server edit check their qualifications load changes."
+    },
+    {
       "path": "apps/server/src/orchestration-v2/Adapters/OmpAdapterV2.ts",
       "anchor": "mcp.connectors",
       "purpose": "Pass delivered connectors to the Oh My Pi bootstrap."

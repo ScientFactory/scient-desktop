@@ -362,6 +362,7 @@ jobs:
             apps/server/src/scient/accounts/clientLeases.ts \
             apps/server/src/scient/accounts/removedAgentKeys.ts \
             apps/server/src/auth \
+            apps/server/src/scient/extensions/mcpServersPrecondition.ts \
             apps/server/src/scient/threadSections \
             apps/server/src/sourceControl/sourceControlDefinitions.ts \
             apps/server/src/sourceControl/sourceControlHostSecrets.ts \
@@ -453,6 +454,7 @@ jobs:
             apps/server/src/scient/observability/ResourceRecord.ts \
             apps/server/src/scient/providerLifecycle \
             apps/server/src/scient/sourceControl \
+            apps/server/src/scient/extensions/mcpServersPrecondition.ts \
             apps/server/src/scient/threadSections \
             apps/server/src/scient/workspace/CheckoutBarrier.ts \
             apps/server/src/scient/workspace/NativeFilePublication.ts \
@@ -525,6 +527,7 @@ jobs:
             apps/server/src/auth \
             apps/server/src/provider \
             apps/server/src/scient/providerLifecycle \
+            apps/server/src/scient/extensions/mcpServersPrecondition.ts \
             apps/server/src/scient/threadSections \
             apps/server/src/sourceControl/sourceControlDefinitions.ts \
             apps/server/src/sourceControl/sourceControlHostSecrets.ts \
@@ -641,6 +644,7 @@ jobs:
             apps/server/src/scient/providerLifecycle/ProviderConnectionActions.ts \
             apps/server/src/scient/providerLifecycle/QualifiedRpcManagedRuntime.ts \
             apps/server/src/scient/providerLifecycle/codexSubscriptionSharingPolicy.ts \
+            apps/server/src/scient/extensions/mcpServersPrecondition.ts \
             apps/server/src/scient/threadSections/settingsGate.ts \
             apps/server/src/scient/threadSections/settingsPrecondition.ts \
             apps/server/src/sourceControl/sourceControlDefinitions.ts \
