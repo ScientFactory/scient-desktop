@@ -16,6 +16,13 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
 import * as DesktopUpdateFacts from "./DesktopUpdateFacts.ts";
+import {
+  addProgress,
+  downloadTransferProperties,
+  offeredPackageSizes,
+  type DownloadTransfer,
+  type DownloadTransferProperties,
+} from "./updateDownloadTransfer.ts";
 import { classifyUpdateFailure, type UpdateFailureClass } from "./updateFailureClass.ts";
 
 export type UpdateTrigger = "user" | "background";
@@ -114,6 +121,11 @@ export const make = Effect.fn("DesktopUpdateOutcomes.make")(function* (options: 
     Option.none<{ readonly ok: boolean; readonly at: number }>(),
   );
   const lastSuccessfulCheckAtRef = yield* Ref.make(Option.none<number>());
+  const packageSizesRef = yield* Ref.make<ReadonlyArray<number>>([]);
+  const downloadRef = yield* Ref.make<{
+    readonly startedAtNanos: bigint;
+    readonly transfer: DownloadTransfer | undefined;
+  }>({ startedAtNanos: 0n, transfer: undefined });
   const context = options.sourceKind.pipe(
     Effect.map((sourceKind) => ({
       ...(options.packageKind === undefined ? {} : { packageKind: options.packageKind }),
@@ -155,6 +167,7 @@ export const make = Effect.fn("DesktopUpdateOutcomes.make")(function* (options: 
       readonly targetVersion?: string | null;
       readonly failureClass?: UpdateFailureClass;
       readonly durationMs?: number;
+      readonly transfer?: DownloadTransferProperties;
     } = {},
   ) {
     const targetVersion = details.targetVersion ?? attempt.targetVersion;
@@ -167,6 +180,21 @@ export const make = Effect.fn("DesktopUpdateOutcomes.make")(function* (options: 
       ...(targetVersion === null ? {} : { targetVersion }),
       ...(details.failureClass === undefined ? {} : { failureClass: details.failureClass }),
       ...(details.durationMs === undefined ? {} : { durationMs: details.durationMs }),
+      ...details.transfer,
+    });
+  });
+
+  const downloadTransfer = Effect.fn("DesktopUpdateOutcomes.downloadTransfer")(function* (
+    completed: boolean,
+  ) {
+    const { startedAtNanos, transfer } = yield* Ref.get(downloadRef);
+    return downloadTransferProperties({
+      transfer,
+      packageKind: options.packageKind,
+      packageSizes: yield* Ref.get(packageSizesRef),
+      startedAtNanos,
+      completed,
+      sourceKind: yield* options.sourceKind,
     });
   });
 
@@ -192,6 +220,7 @@ export const make = Effect.fn("DesktopUpdateOutcomes.make")(function* (options: 
       ...(details.targetVersion === undefined ? {} : { targetVersion: details.targetVersion }),
       ...(result === "failed" ? { failureClass: classifyFailure(details.cause) } : {}),
       ...(step === "install" ? {} : { durationMs: Math.max(0, now - attempt.startedAt) }),
+      ...(step === "download" ? { transfer: yield* downloadTransfer(result === "completed") } : {}),
     });
   });
 
@@ -252,9 +281,27 @@ export const make = Effect.fn("DesktopUpdateOutcomes.make")(function* (options: 
         targetVersion: state.availableVersion,
       }),
     checkFailed: (cause: unknown) => finish("check", "failed", { cause }),
-    downloadStarted: (targetVersion: string | null) =>
-      begin("download", targetVersion).pipe(
-        Effect.flatMap((attempt) => outcome("download", attempt, "started")),
+    /** The update electron-updater would download next. */
+    updateOffered: (updateInfo: unknown) =>
+      Ref.set(packageSizesRef, offeredPackageSizes(updateInfo, options.packageKind)),
+    downloadStarted: Effect.fn("DesktopUpdateOutcomes.downloadStarted")(function* (
+      targetVersion: string | null,
+    ) {
+      const attempt = yield* begin("download", targetVersion);
+      yield* outcome("download", attempt, "started");
+      yield* Ref.set(downloadRef, {
+        startedAtNanos: yield* Clock.monotonicTimeNanos,
+        transfer: undefined,
+      });
+    }),
+    downloadProgress: (progress: unknown) =>
+      Clock.monotonicTimeNanos.pipe(
+        Effect.flatMap((now) =>
+          Ref.update(downloadRef, (current) => ({
+            ...current,
+            transfer: addProgress(current.transfer, progress, now),
+          })),
+        ),
       ),
     downloadCompleted: finish("download", "completed"),
     downloadFailed: (cause: unknown) => finish("download", "failed", { cause }),

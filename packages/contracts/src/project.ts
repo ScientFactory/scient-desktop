@@ -288,6 +288,7 @@ export const ProjectSearchEntriesInput = Schema.Struct({
 });
 export type ProjectSearchEntriesInput = typeof ProjectSearchEntriesInput.Type;
 
+// Paths keep the spaces a file name has, as in the file read and write results.
 export const ProjectEntry = Schema.Struct({
   path: FilePathString,
   kind: ProjectEntryKind,
@@ -405,7 +406,7 @@ export const ProjectListIgnoredFilesInput = Schema.Struct({
 export type ProjectListIgnoredFilesInput = typeof ProjectListIgnoredFilesInput.Type;
 
 export const ProjectIgnoredFile = Schema.Struct({
-  path: TrimmedNonEmptyString,
+  path: Schema.NonEmptyString,
   byteLength: NonNegativeInt,
 });
 export type ProjectIgnoredFile = typeof ProjectIgnoredFile.Type;

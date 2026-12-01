@@ -2341,7 +2341,7 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
 
-    let cwd = resolveProjectPathForDispatch(rawCwd, input.currentProjectCwd);
+    let cwd = resolveProjectPathForDispatch(rawCwd, input.currentProjectCwd, input.platform);
     if (cwd.length === 0) return;
 
     // SCIENT-FORK:START — prepare the folder while the chat code loads
@@ -2526,7 +2526,7 @@ function OpenCommandPaletteDialog(props: {
     await runProjectOpening(
       JSON.stringify([
         input.environmentId,
-        resolveProjectPathForDispatch(input.rawCwd, input.currentProjectCwd),
+        resolveProjectPathForDispatch(input.rawCwd, input.currentProjectCwd, input.platform),
       ]),
       // Claim before inspection or registration yields, but only once for
       // repeated submissions of the same pending folder selection.
@@ -2786,6 +2786,7 @@ function OpenCommandPaletteDialog(props: {
       const destinationPath = resolveProjectPathForDispatch(
         rawDestination,
         currentProjectCwdForBrowse,
+        browseEnvironmentPlatform,
       );
       if (destinationPath.length === 0) {
         return;
@@ -3161,7 +3162,11 @@ function OpenCommandPaletteDialog(props: {
 
     if (initialPath.length === 0) return undefined;
 
-    const resolvedPath = resolveProjectPathForDispatch(initialPath, currentProjectCwdForBrowse);
+    const resolvedPath = resolveProjectPathForDispatch(
+      initialPath,
+      currentProjectCwdForBrowse,
+      browseEnvironmentPlatform,
+    );
     return resolvedPath.length > 0 ? resolvedPath : undefined;
   })();
 

@@ -348,6 +348,70 @@ describe("DesktopUpdates outcomes", () => {
     ).pipe(Effect.provide(layer));
   });
 
+  it.effect("says what each download transferred, however it ended", () => {
+    const offer = {
+      version: "1.2.4",
+      files: [
+        { url: "Scient-1.2.4-arm64.zip", size: 303_000_000 },
+        { url: "Scient-1.2.4-x64.zip", size: 313_000_000 },
+      ],
+    };
+    const progress = (total: number, transferred: number, delta: number) => {
+      harness.emit("download-progress", {
+        total,
+        transferred,
+        delta,
+        percent: (transferred / total) * 100,
+        bytesPerSecond: 1,
+      });
+    };
+    let attempt = 0;
+    const { harness, outcomes, layer } = recordingHarness({
+      downloadUpdate: Effect.gen(function* () {
+        attempt += 1;
+        yield* TestClock.adjust(Duration.seconds(10));
+        if (attempt === 1) {
+          progress(313_000_000, 5_000_000, 5_000_000);
+          yield* TestClock.adjust(Duration.minutes(2));
+          return yield* new ElectronUpdater.ElectronUpdaterDownloadUpdateError({
+            channel: "latest",
+            cause: new Error("net::ERR_TIMED_OUT"),
+          });
+        }
+        progress(313_000_000, 313_000_000, 313_000_000);
+        // Verifying the package afterwards does not count against its speed.
+        yield* TestClock.adjust(Duration.minutes(2));
+        harness.emit("update-downloaded", offer);
+      }),
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        harness.emit("update-available", offer);
+        yield* flushCallbacks;
+        assert.isFalse((yield* updates.download).completed);
+        assert.isTrue((yield* updates.download).completed);
+        const downloads = outcomes("download");
+        assert.deepEqual(
+          downloads.map((download) => download.outcome),
+          ["started", "failed", "started", "completed"],
+        );
+        assert.include(downloads[1], {
+          downloadMode: "full",
+          downloadedBytes: 5_000_000,
+          bytesPerSecond: 500_000,
+        });
+        assert.include(downloads[3], {
+          downloadMode: "full",
+          downloadedBytes: 313_000_000,
+          bytesPerSecond: 31_300_000,
+        });
+        assert.notProperty(downloads[2], "downloadMode");
+      }),
+    ).pipe(Effect.provide(layer));
+  });
+
   it.effect("does not label an approved downgrade or an unreachable feed as behind", () => {
     const { facts, recorded, layer } = recordingHarness();
     return Effect.gen(function* () {

@@ -5587,7 +5587,6 @@
   "be755794314f7b37": "Entrada en caché",
   "5d177ec0d4e89cde": "{share} de la entrada observada",
   "1c69c1b0ae721e62": "Entrada sin caché",
-  "032c2af56f844329": "{tokens} escrituras de caché",
   "a35786495a908d4a": "Salida",
   "9d2acf4bdab6d880": "incl. {tokens} de razonamiento",
   "4a71eca9a6fe0137": "Sin precio",
@@ -6055,5 +6054,11 @@
   "ad208e3e32c85029": "Ocultar todo",
   "3328503592789bed": "Zen",
   "856812e7e1fc445e": "Llamadas a herramientas en el chat",
-  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran."
+  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran.",
+  "59dd8214466eb9f2": "Asunto",
+  "a315f1af55e1949b": "No se pudieron cargar los comentarios.",
+  "4c31c24e9cbabe31": "Bifurcación de {title}",
+  "0c15d90f20cb2f51": "Cargando actividad omitida…",
+  "65ae00fc71156f86": "Cargar actividad omitida",
+  "4ab74446797722c5": "{n, plural, one {{tokens} token escrito en caché} other {{tokens} tokens escritos en caché}}"
 }

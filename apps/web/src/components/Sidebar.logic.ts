@@ -661,6 +661,7 @@ type ThreadStatusInput = Pick<
   | "latestRun"
   | "runtime"
   | "connectionPhase"
+  | "remoteWorking"
 > &
   // Present on the shell but absent on older servers, and every read of it
   // below already treats undefined as "no answer".
@@ -959,6 +960,7 @@ type SidebarThreadStatusInput = Pick<
   | "runtime"
   | "blockedOnThreadWait"
   | "connectionPhase"
+  | "remoteWorking"
 > & {
   readonly pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"];
 };
@@ -991,6 +993,7 @@ export function resolveSidebarThreadStatus(thread: SidebarThreadStatusInput): Si
   if (thread.runtime?.status === "idle") {
     return "waiting";
   }
+  if (thread.remoteWorking) return "working";
   if (thread.runtime?.status === "failed") {
     return thread.runtime.lastErrorClass === "usage_limit" ? "limited" : "failed";
   }
@@ -1282,6 +1285,7 @@ export function resolveThreadStatusPill(input: {
   }
 
   if (
+    thread.remoteWorking ||
     (thread.runtime?.status === "running" && thread.blockedOnThreadWait !== true) ||
     thread.runtime?.status === "waiting"
   ) {

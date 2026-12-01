@@ -229,6 +229,7 @@ function layerSessions(
       resolveMcpInvocationPolicy: () =>
         Effect.die("MCP invocation policy is not used in this fixture."),
       shutdown: Effect.void,
+      checkCompatible: () => Effect.void,
       open: () => Effect.die("unused open"),
       get: (providerSessionId) =>
         Effect.succeed(providerSessionId === liveSessionId ? Option.some(runtime) : Option.none()),

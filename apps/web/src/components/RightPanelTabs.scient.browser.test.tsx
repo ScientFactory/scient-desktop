@@ -82,6 +82,7 @@ function overlay(
   audio?: { audible?: boolean; audioMuted?: boolean },
 ) {
   return {
+    viewerSize: null,
     hasWebContents: true,
     navStatus: { _tag: "Idle" } as const,
     canGoBack: false,

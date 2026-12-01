@@ -656,6 +656,104 @@ describe("Scient analytics contract", () => {
     expect(sparse?.properties).not.toHaveProperty("uiReadyMs");
     expect(sparse?.properties).not.toHaveProperty("backendReadyBucket");
     expect(sparse?.properties).not.toHaveProperty("windowShownBucket");
+    expect(sparse?.properties).not.toHaveProperty("restartReadyBucket");
+  });
+
+  it("sends slow startups and update restarts in minutes, and keeps earlier builds' over-60s", () => {
+    const startup = (input: Record<string, unknown>) =>
+      normalizeInheritedEvent("app.startup.timing", input, context)?.properties;
+    expect(
+      startup({
+        uiReadyBucket: "3-10m",
+        backendReadyBucket: "over-60s",
+        windowShownBucket: "1-3m",
+        restartReadyBucket: "over-10m",
+      }),
+    ).toMatchObject({
+      uiReadyBucket: "3-10m",
+      backendReadyBucket: "over-60s",
+      windowShownBucket: "1-3m",
+      restartReadyBucket: "over-10m",
+    });
+    for (const restartReadyBucket of ["over-60s", "74.9s", 75_000, null])
+      expect(startup({ restartReadyBucket })).not.toHaveProperty("restartReadyBucket");
+  });
+
+  it("sends what an update download transferred only in buckets, and only for a download", () => {
+    const measured = {
+      downloadMode: "differential",
+      downloadedBytes: 25_165_825,
+      bytesPerSecond: 1_797_559,
+    };
+    const outcome = (input: Record<string, unknown>) =>
+      normalizeInheritedEvent("app.update.outcome", input, context)?.properties;
+    for (const result of ["completed", "failed"]) {
+      const sent = outcome({ step: "download", outcome: result, ...measured });
+      expect(sent).toMatchObject({
+        downloadMode: "differential",
+        downloadSizeBucket: "10-50mb",
+        throughputBucket: "5-20mbps",
+      });
+      expect(JSON.stringify(sent)).not.toMatch(/25165825|1797559/);
+    }
+    const unsent = ["downloadMode", "downloadSizeBucket", "throughputBucket"];
+    const apply = outcome({ step: "apply", outcome: "completed", ...measured });
+    const garbled = outcome({
+      step: "download",
+      outcome: "completed",
+      downloadMode: "/private/blockmap",
+      downloadedBytes: -1,
+      bytesPerSecond: Number.NaN,
+    });
+    for (const key of unsent) {
+      expect(apply).not.toHaveProperty(key);
+      expect(garbled).not.toHaveProperty(key);
+    }
+  });
+
+  it("sends the Windows installer's times as closed buckets, leaving out a doubtful one", () => {
+    const install = (input: Record<string, unknown>) =>
+      normalizeInheritedEvent("app.install.timing", input, context);
+    const times = {
+      installerRunBucket: "1-3m",
+      restartToInstallerBucket: "4-8s",
+      installerToLaunchBucket: "under-2s",
+    };
+    const event = install({
+      platform: "windows",
+      architecture: "arm64",
+      installKind: "update",
+      installerStartedAt: 1_764_500_000_000,
+      ...times,
+    });
+    expect(event).toMatchObject({ privacyLevel: "essential", priority: "core" });
+    expect(event?.properties).toEqual({
+      appVersion: "0.0.32",
+      buildChannel: "development",
+      contractRevision: ANALYTICS_CONTRACT_REVISION,
+      platform: "windows",
+      architecture: "arm64",
+      installKind: "update",
+      ...times,
+    });
+    // No restart led to a fresh install.
+    expect(install({ installKind: "fresh", ...times })?.properties).not.toHaveProperty(
+      "restartToInstallerBucket",
+    );
+    expect(
+      install({
+        installKind: "PRIVATE",
+        installerRunBucket: 75_000,
+        installerToLaunchBucket: "over-60s",
+      })?.properties,
+    ).toEqual({
+      appVersion: "0.0.32",
+      buildChannel: "development",
+      contractRevision: ANALYTICS_CONTRACT_REVISION,
+      platform: "unknown",
+      architecture: "unknown",
+      installKind: "unknown",
+    });
   });
 
   it("sends background-running summaries with closed values, counts only daily and at Quit", () => {

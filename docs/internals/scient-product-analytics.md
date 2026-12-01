@@ -118,6 +118,8 @@ code passes keep their names even when no list names them yet, and model names a
 ids (aliases and pinned versions still fold into one key), as in T3. Free text and custom build
 labels still become `other` or `unknown`. New events and fields need no revision and no gateway
 deploy, so desktop and gateway releases no longer have to ship in order.
+Revision 12 adds what update downloads transferred, slower startup buckets, update restart time
+and `app.install.timing`; the gateway accepts them unchanged.
 Legacy events may omit `contractRevision`; new events carry the revision.
 
 The conformance corpus contains ordinary and hostile-input cases for each
@@ -127,8 +129,8 @@ event with a normalizer. Each event's ordinary case supplies only the fields its
 ```sh
 node packages/scient-analytics/src/generateConformance.ts \
   --wire=/absolute/website/workers/events/src/eventContract.ts \
-  packages/scient-analytics/fixtures/contract-v11.json \
-  /absolute/website/workers/events/fixtures/contract-v11.json
+  packages/scient-analytics/fixtures/contract-v12.json \
+  /absolute/website/workers/events/fixtures/contract-v12.json
 # Repeat with --check to verify exact source/corpus parity without writing.
 ```
 
@@ -913,6 +915,26 @@ over; the next launch reports `apply` with the same `attemptRef`: `completed` wh
 runs, `not-applied` when the old version runs again (once, not at every launch), `superseded`
 when another build runs. A handoff without a later outcome is unresolved, not a failure; there is
 no timer that restarts servers after the handoff.
+A finished download also says what it transferred, from electron-updater's own progress events
+([`updateDownloadTransfer.ts`](../../apps/desktop/src/scient/updateOutcomes/updateDownloadTransfer.ts)),
+whether it completed or failed: `downloadSizeBucket` (bytes received, over every transfer of the
+attempt), `downloadMode` and `throughputBucket` (bytes over the time from the download's start to
+the last bytes reported, on a monotonic clock, so checking the package or a final stall is not
+counted). The updater's own speed is not used: after a resumed download it counts the bytes
+already on disk. `downloadMode` is `full` when the last transfer's total is the size of an offered
+package, `differential` when a completed download ended on a smaller one, so a differential
+download that fell back to the whole package is `full`. A failed download last seen in a smaller
+transfer is `unknown`: electron-updater falls back, and the whole package can fail before its first
+report. So is a smaller one from an administrator's feed: a differential download that fails its
+checksum falls back to the whole package, and a server that sends that without a `Content-Length`
+gets no report of it. Scient's mirror and GitHub send one. It is also `unknown`, with no size or
+speed, when there was no progress event: a package already in the cache or a failure within the
+first second. Size and speed are also absent when the
+reports do not cover the download: a transfer first reported with bytes already held, a completed
+one whose end was not reported, and any administrator's feed, where electron-updater can request
+several ranges at once and report none of them. A failed whole package's size runs to its last
+report. Reports come about once a second, so up to about a second of data can be missing before a
+failure or a fallback. Block maps are not counted.
 An `apply` outcome omits `sourceKind`: the install record does not retain the previous
 process's feed. Its `attemptRef` links to the original handoff instead of guessing from
 the new process's configured feed.
@@ -963,6 +985,15 @@ analytics is off for that launch) and the same delivery to one backend.
   The desktop takes the restart's ready time before startup timing writes its journal.
 - `backendReadyBucket` and `windowShownBucket`: the primary backend's first readiness and the
   first main window shown; a stage the launch never reached is absent.
+- `restartReadyBucket`: after an update restart, from Restart now in the old version to the usable
+  workspace in the new one. It comes from the update restart measurement (`DesktopRestartTiming`),
+  so it covers saving, preparing, quitting, installing and starting on every platform. Each version
+  times its own part on its monotonic clock, so a clock correction while either runs does not
+  change it. Only the gap between them, from the old version's handoff to the new one's start, is
+  wall time: a correction inside that gap cannot be told from a longer or shorter install unless
+  the gap becomes negative or passes 15 minutes. It is absent on other launches, when that
+  measurement is abandoned (over 15 minutes, or a clock that moved that far or backwards past the
+  click), and when Getting Started opened first, where the time would include the person's own.
 - `launchKind`: `first-after-install`, `first-after-update`, `later` or `unknown`, from the version
   startup recovery records in `desktop-last-started-version` once a launch's primary backend is
   ready (whether or not analytics is on), read before this launch overwrites it. With no record and
@@ -974,17 +1005,55 @@ analytics is off for that launch) and the same delivery to one backend.
   `app.session.started`, and `projectRestored` (a project opened rather than the no-project screen).
 
 Times reach the journal, and leave the computer, only as buckets: `under-2s`, `2-4s`, `4-8s`,
-`8-15s`, `15-30s`, `30-60s`, `over-60s`. The desktop buckets them (`startupBucket` in
-`DesktopStartupTiming.ts`) and the contract accepts only those values. Steps roughly double, so each
-is equally coarse relative to the time; a warm launch lands under 2 s, while a first open that the
-operating system scans or reads from a cold disk can take a minute, so the slow end keeps its own
-steps. The event is sent with its time floored to the hour (`exportedOccurredAtMs` in the contract):
+`8-15s`, `15-30s`, `30-60s`, `1-3m`, `3-10m`, `over-10m`. The desktop buckets them
+(`startupBucket` in `DesktopStartupTiming.ts`) and the contract accepts only those values, plus
+`over-60s` for the three startup stages: builds before revision 12 sent it for anything over a
+minute. Steps roughly double, so each is equally coarse relative to the time; a warm launch lands
+under 2 s, while a first open that the operating system scans or reads from a cold disk, or an
+update restart, can take minutes, so the slow end keeps its own steps. The event is sent with its time floored to the hour (`exportedOccurredAtMs` in the contract):
 it shares a session with `app.session.started`, whose exact time would otherwise give a
 millisecond interval. A launch that never reaches readiness (quit or crashed first, a remote-only
 primary, or a first screen such as Settings) records nothing, so this event does not count
 launches. Neither does `app.session.started`: it marks each backend analytics session
 (`ScientAnalytics.ts`), so a desktop process that exits before its backend starts analytics adds
 none, and a backend restart within one launch adds another.
+
+## Windows install timing
+
+`app.install.timing` splits a Windows install into parts. The installer
+([`installTiming.ts`](../../scripts/scient/installTiming.ts)) keeps its start time in memory in
+`.onInit`. As the last step before it may start the app, it writes one small file,
+`com.scientfactory.scient.install-timing.json` in `%LOCALAPPDATA%`: its start and end times, the
+version it installed, whether the app's updater started it (`--updated`), and whether it replaced
+an app (`update`, also for a reinstall of the same version) or not (`fresh`). A registration whose
+app is gone counts as `fresh`. It starts no process and ignores every error, so an error cannot
+fail an install. The write is synchronous and has no time limit of its own, like the template's
+own copy of the whole installer into the same folder just before. The folder is outside the install folder, which
+an update empties and whose permissions the installer restricts.
+
+[`DesktopInstallTiming.ts`](../../apps/desktop/src/scient/installTiming/DesktopInstallTiming.ts)
+does nothing until the workspace is first usable. It then reads the file in the background, deletes
+it and records one fact, under the same gate as startup timing; with analytics off it only deletes
+the file. It records only after the delete succeeds, so a crash can lose the report but never
+repeat it. Only a packaged Windows app does this.
+
+- `installerRunBucket`: installer start to end.
+- `restartToInstallerBucket`: Restart now to installer start, for an update this launch finished
+  and the updater started. An installer the person ran, such as after a failed update, has none.
+- `installerToLaunchBucket`: installer end to this process's start. If an earlier launch never
+  became usable, this covers that launch too.
+
+The app deletes a file for another version and reports nothing. It also reports nothing when the
+times it uses are out of order (a clock that moved). A part that lasted over an hour, such as an app
+opened the next day, or whose time is missing or unreadable is left out; with none left, nothing is
+recorded. The buckets and
+hour-floored send time are startup timing's.
+
+## macOS first install
+
+macOS download-to-first-open time is not measured. The quarantine and `kMDItemDownloadedDate`
+attributes that could date it are missing from many installed apps (an update installs without
+them), and Node reads extended attributes only through a subprocess or a native module.
 
 ## Background running
 

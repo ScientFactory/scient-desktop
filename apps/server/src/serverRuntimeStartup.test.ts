@@ -649,6 +649,8 @@ it.effect.each([
               Effect.die("Bootstrap fixture does not check project Git state."),
             resolveClientWorkspaceStrategy: () =>
               Effect.die("Bootstrap fixture does not resolve client workspace strategy."),
+            childWorktreeRepositories: () =>
+              Effect.die("Bootstrap fixture does not resolve child repositories."),
             launch: (input) =>
               createBootstrapThread(input).pipe(
                 Effect.provideService(ThreadManagement.ThreadManagementService, threads),

@@ -1,7 +1,7 @@
 import type { BrowserSearchEngine } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
-import { isLocalLoopbackHost, normalizeHostname } from "./hostClassification.ts";
+import { isLocalLoopbackHost, isWildcardHost, normalizeHostname } from "./hostClassification.ts";
 // SCIENT-FORK:START — typed hosts lose characters no domain can hold.
 import { cleanTypedHost } from "./scientAddressInput.ts";
 // SCIENT-FORK:END
@@ -81,7 +81,7 @@ function previewUrlProtocol(rawUrl: string): string | undefined {
   return /^([A-Za-z][A-Za-z\d+.-]*):/.exec(rawUrl)?.[1]?.toLowerCase().concat(":");
 }
 
-const ADDRESS_HOST_PATTERN = /^(?:localhost|\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:.]+\])$/i;
+const ADDRESS_HOST_PATTERN = /^(?:localhost\.?|\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:.]+\])$/i;
 const BARE_HOST_PORT_PATTERN = /^[^/?#:@]+:\d+(?:[/?#]|$)/;
 // SCIENT-FORK:START — paper IDs open the paper, and a bare name needs a real domain ending.
 const DOI_INPUT = /^(?:doi:\s*)?(10\.\d{4,9}\/\S+)$/iu;
@@ -112,7 +112,7 @@ function paperIdAddress(input: string): string | undefined {
   return undefined;
 }
 // SCIENT-FORK:END
-const URL_SCHEME_WITH_AUTHORITY_PATTERN = /^[a-z][a-z\d+.-]*:\/\//i;
+const URL_SCHEME_WITH_AUTHORITY_PATTERN = /^(?:[a-z][a-z\d+.-]*:\/\/|https?:\/)/i;
 const KNOWN_NON_WEB_SCHEMES: ReadonlySet<string> = new Set([
   "about:",
   "blob:",
@@ -195,7 +195,16 @@ export function resolveAddressBarInput(
   const paper = paperIdAddress(trimmed);
   if (paper) return paper;
   // SCIENT-FORK:END
-  if (!/\s/.test(trimmed)) {
+  if (/\s/.test(trimmed)) {
+    // Text with spaces is a search unless it starts with localhost or an IP address, a port and a
+    // path. A bare IP is not enough ("10.0.0.0/8 vs 172.16.0.0/12"), nor a port ("16:9/4:3 ratio").
+    const [, host] = /^([^/?#:@]+|\[[^/?#@]+\]):\d+\//.exec(trimmed) ?? [];
+    if (host !== undefined && ADDRESS_HOST_PATTERN.test(host)) {
+      try {
+        return normalizePreviewUrl(trimmed);
+      } catch {}
+    }
+  } else {
     // Reject explicit schemes before URL normalization can misread mailto as bare-host credentials.
     const protocol = previewUrlProtocol(trimmed);
     if (
@@ -264,6 +273,7 @@ export function normalizePreviewUrl(rawUrl: string): string {
   // RFC 6761 keeps every *.localhost name on loopback, and Chromium resolves them there.
   const loopback =
     isLocalLoopbackHost(parsed.hostname) ||
+    isWildcardHost(parsed.hostname) ||
     normalizeHostname(parsed.hostname).endsWith(".localhost");
   // Re-parse rather than swap the protocol so an explicit :443 survives as a non-default HTTP port.
   if (!hasExplicitScheme && !useHttp && loopback) {
