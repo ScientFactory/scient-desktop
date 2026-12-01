@@ -1371,7 +1371,7 @@
   "90adc194b2b0dd10": "Manifest licencji open source ma nieobsługiwany format.",
   "38444760dd2d533d": "Manifest licencji open source zawiera zduplikowany wpis: {key}",
   "3b343f492b261db1": "Zasoby",
-  "f6445a8627bd1674": "Desktop",
+  "f6445a8627bd1674": "Aplikacja desktopowa",
   "473e894125a6ac11": "Narzędzia urządzenia",
   "253dba75f81779d6": "Mobilne",
   "2416e6e5fb5efe36": "Serwer",
@@ -5595,7 +5595,6 @@
   "be755794314f7b37": "Wejście z cache",
   "5d177ec0d4e89cde": "{share} zaobserwowanego wejścia",
   "1c69c1b0ae721e62": "Wejście bez cache",
-  "032c2af56f844329": "{tokens} zapisów cache",
   "a35786495a908d4a": "Wyjście",
   "9d2acf4bdab6d880": "w tym {tokens} rozumowania",
   "4a71eca9a6fe0137": "Niewycenione",
@@ -6063,5 +6062,11 @@
   "ad208e3e32c85029": "Ukryj wszystko",
   "3328503592789bed": "Zen",
   "856812e7e1fc445e": "Wywołania narzędzi na czacie",
-  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne."
+  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne.",
+  "59dd8214466eb9f2": "Temat",
+  "a315f1af55e1949b": "Nie udało się wczytać komentarzy.",
+  "4c31c24e9cbabe31": "Fork: {title}",
+  "0c15d90f20cb2f51": "Wczytywanie pominiętej aktywności…",
+  "65ae00fc71156f86": "Wczytaj pominiętą aktywność",
+  "4ab74446797722c5": "Tokeny zapisane w cache: {tokens}"
 }

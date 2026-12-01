@@ -6,23 +6,23 @@
   "officialDefaultBranch": "main",
   "updateMode": "thin-fork-merge",
   "candidateStatus": "active-public-desktop",
-  "integrationBase": "0f7ae4e8aea9be49497376b6b3494519b5eb8b74",
-  "reviewedThrough": "0f7ae4e8aea9be49497376b6b3494519b5eb8b74",
+  "integrationBase": "0a5e0e3660e383a9bf224d935d32c082a6ebd03b",
+  "reviewedThrough": "0a5e0e3660e383a9bf224d935d32c082a6ebd03b",
   "reviewedAt": "2026-12-01",
-  "reviewRecord": "docs/internals/t3-upstream-sync-20261201-0f7ae4e8aea.md",
+  "reviewRecord": "docs/internals/t3-upstream-sync-20261201-0a5e0e3660e.md",
   "verifiedBaseline": "a2ca89aa10f13a2222e08afd98c66285121d5ba2",
   "observedOfficialTipAtBootstrap": "a2ca89aa10f13a2222e08afd98c66285121d5ba2",
   "observedOfficialTagAtBootstrap": "v0.0.32-nightly.20260806.1012",
   "bootstrapBranch": "agent/d4-bootstrap-20260806",
   "bootstrapMerge": "3e8f7bc0e18be4a42c23b021e68bf30e3690bc4d",
   "bootstrapRecord": "docs/internals/scient-next-d4-bootstrap.md",
-  "lastRefreshBase": "143994cc7068fd86ef0206f256829b6371d87d00",
-  "lastRefreshPreviousOfficialTip": "e18269f9377a07437fe77a95676a6ac6c437eae2",
-  "lastRefreshOfficialTip": "0f7ae4e8aea9be49497376b6b3494519b5eb8b74",
+  "lastRefreshBase": "0aa188fdf0dde6061452e0ac07ae278f338fd8af",
+  "lastRefreshPreviousOfficialTip": "0f7ae4e8aea9be49497376b6b3494519b5eb8b74",
+  "lastRefreshOfficialTip": "0a5e0e3660e383a9bf224d935d32c082a6ebd03b",
   "lastRefreshOfficialTag": null,
-  "lastRefreshRangeCount": 50,
-  "lastRefreshMerge": "1ad755dd903f9ccccb43318764f202544c85106a",
-  "lastRefreshBranch": "codex/t3-sync-0f7ae4e8aea-20261201",
+  "lastRefreshRangeCount": 253,
+  "lastRefreshMerge": "2a17c830647327e1327192306e51012a270472da",
+  "lastRefreshBranch": "codex/t3-sync-0a5e0e3660e-20261201",
   "historicalExceptions": [
     {
       "id": "t3-pr-5822-projectless-threads",
@@ -43,5 +43,5 @@
       "replacementMerge": null
     }
   ],
-  "lastRefreshVerifiedAt": "2026-12-01T04:33:40Z"
+  "lastRefreshVerifiedAt": "2026-12-01T18:49:46Z"
 }

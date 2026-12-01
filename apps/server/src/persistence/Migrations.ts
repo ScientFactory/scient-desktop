@@ -175,6 +175,8 @@ import Migration0124 from "./Migrations/124_GuardMessageSearchTriggers.ts";
 import Migration0125 from "./Migrations/125_PeerLinkReachabilityErrors.ts";
 // T3's migration 121 follows Scient's immutable migration sequence.
 import Migration0126 from "./Migrations/126_AgentFeedbackErrorCode.ts";
+// T3 migration 122 follows the immutable Scient ledger.
+import Migration0127 from "./Migrations/127_WorkflowOpenedRunReceipts.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — immutable owned migration identities.
 import { validateScientMigrationLedger } from "./scientMigrationLedger.ts";
@@ -344,6 +346,7 @@ export const migrationEntries = [
   [125, "PeerLinkReachabilityErrors", Migration0125],
   // T3's migration 121 follows Scient's immutable migration sequence.
   [126, "AgentFeedbackErrorCode", Migration0126],
+  [127, "WorkflowOpenedRunReceipts", Migration0127],
   // SCIENT-FORK:END
 ] as const;
 

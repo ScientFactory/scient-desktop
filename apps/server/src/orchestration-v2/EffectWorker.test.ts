@@ -125,6 +125,7 @@ function makeExecutorLayer(input: {
         resolveMcpInvocationPolicy: () =>
           Effect.die("MCP invocation policy is not used in this fixture."),
         shutdown: Effect.void,
+        checkCompatible: () => Effect.void,
         open: () => Effect.die("unused open"),
         get: () => Effect.succeedNone,
         isLive: () => Effect.succeed(false),

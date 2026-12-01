@@ -5593,7 +5593,6 @@
   "be755794314f7b37": "Cachad indata",
   "5d177ec0d4e89cde": "{share} av observerad indata",
   "1c69c1b0ae721e62": "Ej cachad indata",
-  "032c2af56f844329": "{tokens} cacheskrivningar",
   "a35786495a908d4a": "Utdata",
   "9d2acf4bdab6d880": "inkl. {tokens} resonerande",
   "4a71eca9a6fe0137": "Utan pris",
@@ -6061,5 +6060,11 @@
   "ad208e3e32c85029": "Dölj alla",
   "3328503592789bed": "Zen",
   "856812e7e1fc445e": "Verktygsanrop i chatten",
-  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid."
+  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid.",
+  "59dd8214466eb9f2": "Ämne",
+  "a315f1af55e1949b": "Kommentarerna kunde inte läsas in.",
+  "4c31c24e9cbabe31": "Fork av {title}",
+  "0c15d90f20cb2f51": "Läser in överhoppad aktivitet…",
+  "65ae00fc71156f86": "Läs in överhoppad aktivitet",
+  "4ab74446797722c5": "{n, plural, one {{tokens} token skriven till cachen} other {{tokens} token skrivna till cachen}}"
 }
