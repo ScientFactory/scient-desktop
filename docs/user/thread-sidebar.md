@@ -342,8 +342,8 @@ section list shows where a section was created and which projects actually use i
 count includes every non-archived thread that isn't settled, including pinned and snoozed threads.
 
 Agents can move threads in any project, on this machine or a linked one. A chat's agent can't move
-a thread that has more access than its own chat, and a linked machine must be paired with full
-access. Creating, renaming, reordering or deleting sections also needs full access. Deleting a
+a thread that has more access than its own chat. A machine linked without full access can only
+move threads it started. Creating, renaming, reordering or deleting sections also needs full access. Deleting a
 section never deletes its threads: they move to **General**. Any agent with full access can undo the
 deletion for 30 days, even from a new conversation or after restarting Scient, which brings the
 section and its threads back.

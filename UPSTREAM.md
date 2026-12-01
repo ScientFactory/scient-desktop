@@ -2812,8 +2812,22 @@ threads, scheduled tasks, issues and pull requests, and the launch limit. T3 had
 loosened its own project and launch limits in #15219 and #16335, but Scient kept them.
 
 Do not bring them back when resolving conflicts. `McpToolAccess.ts`, `threadAccess.ts` and the issue
-tools should differ from T3 only in names and wording. Not every remaining difference is settled;
-each new alignment checks them.
+tools should differ from T3 only in names and wording. Scient's handoff-summary reader reads any
+project and withholds webhook tokens, as T3's thread reads do.
+
+Known limits still to remove, each after its check:
+
+- **Browser tabs without a profile:** first protect tabs where a connector waits for the user to
+  sign in.
+- **Thread moves** with several repositories, no commits, or a missing or unreadable checkout: first
+  prove that source cleanup cannot delete what did not move.
+- **Plugin MCP servers turned off for a plugin key:** test Claude and Codex live.
+- **Queue and message sizes:** edit drafts and captured text rely on them.
+- **OpenCode 1.x permission read-back, Pi-started work, and stopping Claude or its workflows:** keep
+  the checks for the right session, process or run.
+- **Undeclared local servers missing from the list:** still send no request to them.
+
+Other Scient-only limits and differences may remain; each alignment checks what it touches.
 
 These stricter checks in code T3 also has stay for now, each for a concrete reason:
 

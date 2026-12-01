@@ -146,7 +146,8 @@ as people can: the threads keep its ID and show under General until it is restor
 - **After the commit:** an agent's filing restarts the section's empty count under that gate, so a
   refused move leaves it alone.
 - **Linked environments:** list, manage and move can target one. A link paired below full access can
-  only list, because the other tools change the shared catalog.
+  list sections and move only the threads it started, as T3 lets it organize those. Section changes
+  still need full access.
 - **Forks and unarchives need no gate:** if their section was deleted, they keep its ID and show
   under General.
 - **Undo:** the settings write that deletes a section also saves it, with its two neighbors, to
