@@ -509,8 +509,10 @@ Claude and Codex format connectors with T3's formatter for settings servers
 OMP adapter never receive settings servers; `takesSettingsServers` lists the
 agents that do. Each change there sends the entry the client saw
 (`mcpServersExpected`), and the server refuses it inside the settings write lock
-(`mcp-server-changed`) when that entry has changed. Otherwise an old copy could pair a new key with an
-old address. Edit is not offered where a key would follow the new destination.
+(`mcp-server-changed`) when that entry has changed. Otherwise an old copy could
+pair a new key with an old address. A server whose config lacks
+`mcpServersExpected` ignores the check, so its rows are read-only. Edit is not
+offered where a key would follow the new destination.
 
 Reserved server names: `scient`, `t3-code`, `t3_code`, `t3code`. Connector names
 are `[a-z0-9_-]{1,48}`, unique, and suffixed `_2`, `_3` on collision. Planning

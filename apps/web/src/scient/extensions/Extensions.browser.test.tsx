@@ -60,6 +60,7 @@ vi.mock("../../components/ChatMarkdown", () => ({
 
 const state = vi.hoisted(() => ({
   sharedServers: null as McpServers | null,
+  refusesStaleServers: true,
   primaryEnvironmentId: "local" as string | null,
   /** The environment the settings scope picker selected; undefined means no scope. */
   scopeEnvironmentId: undefined as string | null | undefined,
@@ -187,7 +188,10 @@ vi.mock("../../state/environments", () => ({
       ? null
       : {
           connection: { phase: "connected" },
-          serverConfig: { settings: { mcpServers: state.sharedServers } },
+          serverConfig: {
+            mcpServersExpected: state.refusesStaleServers,
+            settings: { mcpServers: state.sharedServers },
+          },
         };
   },
   useEnvironmentHttpBaseUrl: (environmentId: string | null) =>
@@ -758,6 +762,7 @@ function setup() {
   state.scopeEnvironmentId = undefined;
   state.httpBaseUrls = { local: "http://127.0.0.1:3773/" };
   state.sharedServers = null;
+  state.refusesStaleServers = true;
   state.canWrite = true;
   state.canRead = true;
   state.refreshInventory
@@ -1616,9 +1621,12 @@ describe("Installed", () => {
     });
   });
 
-  it("shows settings servers without actions when the connection cannot manage providers", async () => {
+  it.each([
+    ["the connection cannot manage providers", { canManageProviders: false }],
+    ["the server would save a stale change", { refusesStaleServers: false }],
+  ])("shows settings servers without actions when %s", async (_reason, limits) => {
     await using fixture = setup();
-    state.canManageProviders = false;
+    Object.assign(state, limits);
     state.sharedServers = {
       docs: {
         enabled: true,

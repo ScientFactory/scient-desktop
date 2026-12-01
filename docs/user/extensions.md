@@ -88,8 +88,9 @@ running this environment, for example a connector for your university's
 course site or for files on your disk. Scient starts it and every agent can
 use its tools, exactly like a connected service.
 
-Choose **Add your own** at the top of **Extensions** (on Discover or Installed,
-or **Not here? Add your own** under search results), then:
+Choose **Add** at the top of **Extensions** (on Discover or Installed), then **Add from a
+file, folder or link** if a menu opens. Under search results, choose **Not here? Add your
+own**. Then:
 
 - Drop a file or folder on the dialog, or use **Choose…** (a `.mcpb` bundle, the
   format Claude Desktop uses for its extensions, a `.zip`, or a folder). You can

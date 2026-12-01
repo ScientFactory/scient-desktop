@@ -26,6 +26,7 @@ import { useContext, useEffect, useRef, useState } from "react";
 import { toastManager } from "../../components/ui/toast";
 import { m } from "../../i18n/messages";
 import { ensureLocalApi } from "../../localApi";
+import { useEnvironment } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -100,7 +101,7 @@ export interface PluginActionsState extends ItemActionsState {
 }
 
 export interface SettingsServerActionsState extends ItemActionsState {
-  /** Whether this connection may change the servers agents run. */
+  /** Whether this connection may change them, on a server that refuses stale changes. */
   readonly canManage: boolean;
   readonly setEnabled: (enabled: boolean) => Promise<unknown>;
   /** Whether it was saved over `seen`, the server as it was when the edit began. */
@@ -324,7 +325,10 @@ export function useSettingsServerActions(
   server: McpServerConfig,
 ): SettingsServerActionsState {
   const { environmentId } = useExtensionsEnvironment();
-  const canManage = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const refusesStaleChanges =
+    useEnvironment(environmentId)?.serverConfig?.mcpServersExpected === true;
+  const canManage =
+    useEnvironmentScope(environmentId, AuthProvidersManageScope) && refusesStaleChanges;
   const lock = useActionLock(`settings-server:${name}`, canManage);
   const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   /** Whether it was saved; false when it failed or the server is no longer as in `seen`. */
