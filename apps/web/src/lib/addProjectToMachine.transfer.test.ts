@@ -241,7 +241,8 @@ describe("ignored-file transfer preflight", () => {
 
   it("refuses a destination path exceeding the write contract before reading", async () => {
     using fixture = setup();
-    await expectRefused({ ...fixture.input, subdirectory: "x".repeat(510) }, "inside");
+    const subdirectory = Array.from({ length: 17 }, () => "x".repeat(250)).join("/");
+    await expectRefused({ ...fixture.input, subdirectory }, "inside");
     expect(transport.query).not.toHaveBeenCalled();
   });
 

@@ -200,7 +200,12 @@ it("previews Steer only for the modifier that sends the alternate action on macO
     const spy = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
     return { [Symbol.dispose]: () => spy.mockRestore() };
   })();
-  const props = { ...setup(), followUpBehavior: "queue" as const, hasSendableContent: true };
+  const props = {
+    ...setup(),
+    followUpBehavior: "queue" as const,
+    hasSendableContent: true,
+    showSendWhileRunning: true,
+  };
   await using screen = await render(<ComposerPrimaryActions {...props} />);
   const press = (type: "keydown" | "keyup", key: string) =>
     act(() => {
@@ -216,4 +221,14 @@ it("previews Steer only for the modifier that sends the alternate action on macO
   await press("keydown", "Meta");
   await expect.element(screen.getByRole("button", { name: "Steer message" })).toBeVisible();
   await press("keyup", "Meta");
+
+  // SCIENT-FORK:START — the room action follows the same modifier as the actual send.
+  await screen.rerender(<ComposerPrimaryActions {...props} sendsToRoom />);
+  await press("keydown", "Control");
+  await expect.element(screen.getByRole("button", { name: "Send to room" })).toBeVisible();
+  await press("keyup", "Control");
+  await press("keydown", "Meta");
+  await expect.element(screen.getByRole("button", { name: "Steer message" })).toBeVisible();
+  await press("keyup", "Meta");
+  // SCIENT-FORK:END
 });

@@ -307,6 +307,8 @@ describe("watchAntigravityPromptOutcome", () => {
             class: "provider_error",
             message: "Requested entity was not found.",
             code: "NOT_FOUND",
+            // SCIENT-FORK: preserve the structured HTTP status on recovery.
+            httpStatus: 404,
             retryable: true,
           }),
           resumeWith: "continue",
