@@ -693,8 +693,9 @@ literal merge `0ebeec9e509336fc22bb107148dbecf64d9e9163`, whose parents are the
 target, retaining all 176 further donor commits. Scient keeps its labels, product
 name and Stable/Beta channels, its publication workflows and CI structure, archived
 and queued work out of settled-worktree cleanup, mode authority across steering,
-write authority capped by the thread's current modes as upstream does (and, during an
-active run, additionally by the run's captured modes), and older clients' pull-request
+write authority capped by the thread's current modes as upstream does (the extra cap by
+a run's captured modes was removed on 2026-12-02; see
+[Agent access](#agent-access)), and older clients' pull-request
 views by gating branch deletion until clients decode actions forward-compatibly.
 Release remains separate.
 
@@ -2802,6 +2803,31 @@ gate), `UsageService.ts` (`grantOf`, so `accessRequests` stays empty and no clie
 saves `"denied"`). T3's question UI stays in place and unused. When T3 changes the grant, keep
 unanswered as allowed. Tests: the usage-access cases in `UsageService.test.ts` and
 `ProviderInstanceRegistry.test.ts`.
+
+## Agent access
+
+Agents get at least T3's access; the rule is principle 9 of the alignment protocol. On 2026-12-02 the
+owner had Scient's stricter limits removed: the cap on a running turn, the own-project limits on
+threads, scheduled tasks, issues and pull requests, and the launch limit. T3 had removed or
+loosened its own project and launch limits in #15219 and #16335, but Scient kept them.
+
+Do not bring them back when resolving conflicts. `McpToolAccess.ts`, `threadAccess.ts` and the issue
+tools should differ from T3 only in names and wording. Not every remaining difference is settled;
+each new alignment checks them.
+
+These stricter checks in code T3 also has stay for now, each for a concrete reason:
+
+- **Browser profiles and tabs:** a profile the user turned off or limited is the user's choice. A tab
+  where the user is signing in, or one filled with a sign-in the agent may not use, could show a
+  password.
+- **Reserved `scient-account:` request IDs:** an ordinary secret request must not be treated as an
+  Accounts card.
+- **A browser profile that will not close:** reopening it could corrupt it or bring back cleared
+  sign-ins.
+- **Compute's private ports:** HTTP requests can disrupt them, so local server discovery skips them.
+
+`SessionAuthority.withProviderWorkAdmission` is not an agent limit. It keeps work that a provider
+starts by itself out of the wrong session.
 
 ## Security policy
 

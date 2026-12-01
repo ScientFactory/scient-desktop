@@ -491,7 +491,6 @@
   "src/orchestration-v2/scient-fork/stress/Running.native.test.ts": 3.722,
   "src/orchestration-v2/scient-fork/stress/WindowPayloads.native.test.ts": 1.24,
   "src/orchestration-v2/scient-provider/ProviderTextSnapshots.test.ts": 0.045,
-  "src/orchestration-v2/scient-provider/SessionAuthority.test.ts": 0.022,
   "src/orchestration-v2/scient-provider/StalledRetryFailure.test.ts": 0.005,
   "src/orchestration-v2/scient-provider/StartupSessionHold.test.ts": 0.024,
   "src/orchestration-v2/scient-provider/SupersededSessionDispatch.integration.test.ts": 2.014,
