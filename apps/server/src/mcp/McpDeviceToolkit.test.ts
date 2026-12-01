@@ -524,12 +524,9 @@ describe("device targeting across hosts", () => {
         McpHttpServer.layerDeviceToolkit.pipe(
           Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
           Layer.provideMerge(
-            Layer.merge(
-              McpToolAccessTestkit.fullAccessCapturedPolicyLayer,
-              Layer.mock(ThreadManagementService.ThreadManagementService)({
-                getThreadShell: (id) => Effect.succeed(shell(id)),
-              }),
-            ),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              getThreadShell: (id) => Effect.succeed(shell(id)),
+            }),
           ),
           Layer.provide(layerDevices),
           Layer.provide(layerProjectsMock),

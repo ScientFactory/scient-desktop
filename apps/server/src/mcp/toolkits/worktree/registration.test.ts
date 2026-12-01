@@ -23,7 +23,6 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as Effect from "effect/Effect";
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
-import { ProviderSessionManagerV2 } from "../../../orchestration-v2/ProviderSessionManager.ts";
 import { EnvironmentThemeService } from "../../../environmentTheme.ts";
 import * as Schema from "effect/Schema";
 import { HttpBody, HttpClient, HttpRouter } from "effect/http";
@@ -97,9 +96,6 @@ const StubServicesLive = Layer.mergeAll(
   Layer.mock(EnvironmentThemeService)({}),
   // The environment read tool reports machine load; tool listing never reads it.
   Layer.mock(HostResources.HostResources)({}),
-  Layer.mock(ProviderSessionManagerV2)({
-    resolveMcpInvocationPolicy: () => Effect.die("Tool listing cannot grant mutation authority."),
-  }),
   Layer.mock(WorkspaceBindingResolver.WorkspaceBindingResolver)({
     // This fixture has no verified Scient project workspace. Host tools keep
     // their own invocation checks rather than obtaining a workspace grant.

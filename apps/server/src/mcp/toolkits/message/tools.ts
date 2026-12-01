@@ -3,8 +3,6 @@ import { SEND_TO_USER_MAX_LENGTH, SEND_TO_USER_TOOL_NAME } from "@t3tools/shared
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
-// SCIENT-FORK: Scient's caller checks read the live owner's invocation policy.
-import { ProviderSessionManagerV2 } from "../../../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
@@ -26,8 +24,6 @@ const SendToUserTool = Tool.make(SEND_TO_USER_TOOL_NAME, {
   failure: OrchestratorMcpFailure,
   failureMode: "return",
   dependencies: [
-    // SCIENT-FORK: Scient's caller checks read the live owner's invocation policy.
-    ProviderSessionManagerV2,
     McpInvocationContext.McpInvocationContext,
     ThreadManagementService.ThreadManagementService,
   ],

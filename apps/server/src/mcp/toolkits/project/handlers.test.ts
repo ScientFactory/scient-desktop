@@ -28,8 +28,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-// SCIENT-FORK: a thread caller's launch policy.
-import { ProviderSessionManagerV2 } from "../../../orchestration-v2/ProviderSessionManager.ts";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
@@ -118,15 +116,6 @@ const clientLaunchHarness = (input: {
     }),
     // SCIENT-FORK:START — a launch checks the target's clone state; a thread caller's policy.
     Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({ get: () => Effect.succeed(null) }),
-    Layer.mock(ProviderSessionManagerV2)({
-      resolveMcpInvocationPolicy: () =>
-        input.callerThread === undefined
-          ? Effect.succeedNone
-          : Effect.succeedSome({
-              runtimeMode: input.callerThread.runtimeMode,
-              interactionMode: input.callerThread.interactionMode,
-            }),
-    }),
     // SCIENT-FORK:END
     Layer.succeed(McpInvocationContext.McpInvocationContext, {
       environmentId: EnvironmentId.make("environment"),
@@ -1742,13 +1731,6 @@ it.effect("attributes a launched thread's first message to the calling thread", 
     } as OrchestrationV2ThreadShell;
     let launchedSender: ThreadId | undefined;
     const dependencies = Layer.mergeAll(
-      Layer.mock(ProviderSessionManagerV2)({
-        resolveMcpInvocationPolicy: () =>
-          Effect.succeedSome({
-            runtimeMode: "full-access" as const,
-            interactionMode: "default" as const,
-          }),
-      }),
       ServerSettings.layerTest(),
       Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
       NodeCrypto.layer,
@@ -1829,13 +1811,6 @@ it.effect("launches a scratch thread into the Scratch project", () =>
     } as OrchestrationV2ThreadShell;
     const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
     const dependencies = Layer.mergeAll(
-      Layer.mock(ProviderSessionManagerV2)({
-        resolveMcpInvocationPolicy: () =>
-          Effect.succeedSome({
-            runtimeMode: "full-access" as const,
-            interactionMode: "default" as const,
-          }),
-      }),
       ServerSettings.layerTest(),
       Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
       NodeCrypto.layer,
@@ -1946,13 +1921,6 @@ it.effect("refuses name-only projects through the real service while the Scient 
       deletedAt: null,
     };
     const dependencies = Layer.mergeAll(
-      Layer.mock(ProviderSessionManagerV2)({
-        resolveMcpInvocationPolicy: () =>
-          Effect.succeedSome({
-            runtimeMode: "full-access" as const,
-            interactionMode: "default" as const,
-          }),
-      }),
       ServerSettings.layerTest(),
       Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
       NodeCrypto.layer,

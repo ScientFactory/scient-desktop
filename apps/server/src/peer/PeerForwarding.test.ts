@@ -42,7 +42,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as RemoteDelegation from "./RemoteDelegation.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
-// SCIENT-FORK:START — Scient MCP tools also require native-owner policy and clone guard.
+// SCIENT-FORK:START — Scient MCP tools also require the clone guard.
 import { liveThreadShell, scientToolServicesLayer } from "../mcp/McpToolAccess.testkit.ts";
 // SCIENT-FORK:END
 import * as PeerForwarding from "./PeerForwarding.ts";
@@ -249,7 +249,7 @@ const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
     ).pipe(
       Layer.provide(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
       Layer.provide(NodeCrypto.layer),
-      // SCIENT-FORK:START — Scient MCP tools also require native-owner policy and clone guard.
+      // SCIENT-FORK:START — Scient MCP tools also require the clone guard.
       Layer.provide(scientToolServicesLayer),
       // SCIENT-FORK:END
       Layer.provide(boxThreads(seen, linkSession)),
@@ -327,7 +327,7 @@ const makeLaptop = Effect.gen(function* () {
     Layer.provide(PeerForwarding.layer),
     Layer.provide(Layer.succeedContext(linking)),
     Layer.provide(NodeCrypto.layer),
-    // SCIENT-FORK:START — Scient MCP tools also require native-owner policy and clone guard.
+    // SCIENT-FORK:START — Scient MCP tools also require the clone guard.
     Layer.provide(scientToolServicesLayer),
     // SCIENT-FORK:END
     Layer.provideMerge(

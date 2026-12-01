@@ -743,7 +743,7 @@ describe("orchestrator MCP thread operations", () => {
   );
 
   it.live(
-    "refuses another project's thread without changing it and lists only this project's ordinary threads",
+    "changes a thread in another project, and lists this project's ordinary threads by default",
     () =>
       withToolkit((fx) =>
         Effect.gen(function* () {
@@ -756,37 +756,32 @@ describe("orchestrator MCP thread operations", () => {
             timeoutMs: 10_000,
             clientRequestId: "listed-subagent",
           });
-          const foreignThreadId = ThreadId.make("thread:mcp-foreign-project");
+          const otherThreadId = ThreadId.make("thread:mcp-other-project");
           yield* fx.orchestrator.dispatch({
             type: "thread.create",
             createdBy: "user",
             creationSource: "web",
-            commandId: CommandId.make("command:mcp-foreign-project:create"),
-            threadId: foreignThreadId,
-            projectId: ProjectId.make("project:mcp-foreign"),
-            title: "Foreign project thread",
+            commandId: CommandId.make("command:mcp-other-project:create"),
+            threadId: otherThreadId,
+            projectId: ProjectId.make("project:mcp-other"),
+            title: "Other project thread",
             modelSelection: { instanceId: codexInstanceId, model: codexModel },
             runtimeMode: "full-access",
             interactionMode: "default",
             branch: null,
             worktreePath: fx.cwd,
           });
-          const foreignSequence = yield* fx.orchestrator.getThreadEventSequence(foreignThreadId);
           for (const [name, args] of [
             ["scient_thread_organize", { action: "pin" }],
             ["scient_thread_inspect", {}],
-            ["scient_thread_update", { action: "rename", title: "Should stay foreign" }],
+            ["scient_thread_update", { action: "rename", title: "Renamed from afar" }],
           ] as const) {
-            expect(
-              declaredFailure(yield* fx.invoke(name, { threadId: foreignThreadId, ...args })),
-            ).toMatchObject({ _tag: "OrchestratorMcpFailure", code: "thread_not_found" });
+            const call = yield* fx.invoke(name, { threadId: otherThreadId, ...args });
+            expect(call.isError).toBe(false);
           }
-          const foreignShell = yield* fx.orchestrator.getThreadShell(foreignThreadId);
-          expect(foreignShell?.pinnedAt).toBeNull();
-          expect(foreignShell?.title).toBe("Foreign project thread");
-          expect(yield* fx.orchestrator.getThreadEventSequence(foreignThreadId)).toBe(
-            foreignSequence,
-          );
+          const otherShell = yield* fx.orchestrator.getThreadShell(otherThreadId);
+          expect(otherShell?.pinnedAt).not.toBeNull();
+          expect(otherShell?.title).toBe("Renamed from afar");
 
           const listed = yield* fx
             .invoke("scient_thread_list", { includeSubagents: false, limit: 100 })

@@ -1927,15 +1927,6 @@ it.effect(
           assert.isTrue(Option.isNone(yield* manager.get(id)));
           assert.isUndefined(yield* mcp.resolve(token));
           assert.isUndefined(yield* mcpSessions.read(threadId));
-          assert.isTrue(
-            Option.isNone(
-              yield* manager.resolveMcpInvocationPolicy({
-                threadId,
-                providerInstanceId: modelSelection.instanceId,
-                providerSessionId: credential!.providerSessionId,
-              }),
-            ),
-          );
           assert.equal(
             (yield* projections.getThreadProjection(threadId)).providerSessions.at(-1)?.status,
             "stopped",

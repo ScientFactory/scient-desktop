@@ -30,7 +30,7 @@ import {
 import { makePiSessionFileLeases } from "./scient-provider/PiSessionFileLeases.ts";
 // SCIENT-FORK: a stalled retry keeps its provider code, or names the stall.
 import { stalledRetryFailure } from "./scient-provider/StalledRetryFailure.ts";
-import { makeSessionAuthority, POLICY_RUN_STATUSES } from "./scient-provider/SessionAuthority.ts";
+import { makeSessionAuthority } from "./scient-provider/SessionAuthority.ts";
 import {
   makeStartupSessionReservations,
   registerStartupSessionReservations,
@@ -95,7 +95,6 @@ import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import type { McpThreadCaller } from "../mcp/McpInvocationContext.ts";
 import {
   EMPTY_MCP_PROVIDER_SESSION_TOOLS,
   type McpProviderSessionTools,
@@ -354,15 +353,6 @@ export interface ProviderSessionManagerV2Shape extends ProviderTextSnapshotManag
     providerSessionId: ProviderSessionId,
   ) => Effect.Effect<
     Option.Option<ProviderAdapter.ProviderAdapterV2SessionRuntime>,
-    ProviderSessionManagerV2Error
-  >;
-  /** Resolve execution authority only for the live native owner of this MCP credential. */
-  readonly resolveMcpInvocationPolicy: (
-    scope: Pick<McpThreadCaller, "threadId" | "providerInstanceId" | "providerSessionId">,
-  ) => Effect.Effect<
-    Option.Option<
-      Pick<ProviderAdapter.ProviderAdapterV2RuntimePolicy, "runtimeMode" | "interactionMode">
-    >,
     ProviderSessionManagerV2Error
   >;
   readonly isLive: (providerSessionId: ProviderSessionId) => Effect.Effect<boolean>;
@@ -4238,27 +4228,10 @@ export const layerWithOptions = (
       );
 
       // SCIENT-FORK:START — execution authority of the exact live native owner.
-      const authorityLookupError =
-        (invocation: { readonly providerSessionId: string }) => (cause: unknown) =>
-          new ProviderSessionLookupError({
-            providerSessionId: ProviderSessionId.make(invocation.providerSessionId),
-            cause,
-          });
       const sessionAuthority = makeSessionAuthority({
         sessions,
         sessionKey,
         releasingRuntimes,
-        readThreadRecords: (invocation) =>
-          projectionStore
-            // Runs on every thread-caller MCP call; only an active run can carry the policy.
-            .getThreadRecords(invocation.threadId, ["runs", "attempts", "providerThreads"], {
-              runStatuses: POLICY_RUN_STATUSES,
-            })
-            .pipe(Effect.mapError(authorityLookupError(invocation))),
-        readThreadShell: (invocation) =>
-          projectionStore
-            .getThreadShell(invocation.threadId)
-            .pipe(Effect.mapError(authorityLookupError(invocation))),
       });
       // SCIENT-FORK:END
 
@@ -4300,7 +4273,6 @@ export const layerWithOptions = (
         shutdown,
         // SCIENT-FORK:START — execution authority of the exact live native owner.
         withProviderWorkAdmission: sessionAuthority.withProviderWorkAdmission,
-        resolveMcpInvocationPolicy: sessionAuthority.resolveMcpInvocationPolicy,
         // SCIENT-FORK:END
         checkCompatible: Effect.fn("ProviderSessionManagerV2.checkCompatible")(function* (input) {
           const live = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));

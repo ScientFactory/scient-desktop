@@ -70,7 +70,6 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import {
   approveLayoutCommands,
@@ -4956,22 +4955,6 @@ it.effect.each(
               ),
       });
       const layerService = OrchestratorMcpService.layer.pipe(
-        // This suite controls invocation policy; credential ownership is exercised by the toolkit integration.
-        Layer.provide(
-          Layer.mock(ProviderSessionManagerV2)({
-            resolveMcpInvocationPolicy: (caller) =>
-              Effect.succeed(
-                caller.threadId === "thread:delegated-worktree-parent" &&
-                  caller.providerInstanceId === modelSelection.instanceId &&
-                  caller.providerSessionId === "parent-session"
-                  ? Option.some({
-                      runtimeMode: "full-access" as const,
-                      interactionMode: "default" as const,
-                    })
-                  : Option.none(),
-              ),
-          }),
-        ),
         Layer.provide(NodeCrypto.layer),
         Layer.provide(harness.layer),
         Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({ resolveCommit })),

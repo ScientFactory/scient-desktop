@@ -382,11 +382,7 @@ const make = Effect.gen(function* () {
       Effect.map(Option.fromNullishOr),
       Effect.mapError((cause) => new Failure({ cause })),
     );
-    if (
-      Option.isNone(thread) ||
-      thread.value.deletedAt !== null ||
-      thread.value.projectId === null
-    ) {
+    if (Option.isNone(thread) || thread.value.deletedAt !== null) {
       return yield* threadNotFound(engine, scope, threadId, `Thread ${threadId} was not found.`);
     }
     return thread.value;
@@ -437,31 +433,26 @@ const make = Effect.gen(function* () {
       );
   });
 
-  /**
-   * Resolves each requested pull request and the project it is read through. The caller's own
-   * project is the only checkout a native thread credential may use; an external client can use
-   * any project its environment grant allows.
-   */
   const locateAll = Effect.fn("PullRequestsToolkit.locateAll")(function* (
     targets: ReadonlyArray<Omit<PullRequestTargetInput, "threadId">>,
   ) {
     const scope = yield* McpInvocationContext.requireMcpCapability("pull-requests");
-    // SCIENT-FORK:START — a native thread credential reads only its own project.
-    let callerProject: OrchestrationProjectShell | undefined;
-    let known: ReadonlyArray<OrchestrationProjectShell>;
-    if (scope.thread !== undefined) {
-      const caller = yield* requireThread(PullRequestListFailedError, scope.thread.threadId);
-      // The refined forge the caller's tools are exposed for addresses its pull requests.
-      callerProject = yield* pullRequests
-        .addressedProject(caller.projectId)
-        .pipe(Effect.mapError((cause) => new PullRequestListFailedError({ cause })));
-      known = callerProject === undefined ? [] : [callerProject];
-    } else {
-      known = yield* projects
-        .listShells()
-        .pipe(Effect.mapError((cause) => new PullRequestListFailedError({ cause })));
-    }
-    // SCIENT-FORK:END
+    const callerThread =
+      scope.thread === undefined
+        ? undefined
+        : yield* engine.getThreadShell(scope.thread.threadId).pipe(
+            Effect.orElseSucceed(() => null),
+            Effect.map((shell) => shell ?? undefined),
+          );
+    const known = yield* projects
+      .listShells()
+      .pipe(Effect.mapError((cause) => new PullRequestListFailedError({ cause })));
+    const callerProject =
+      callerThread === undefined
+        ? undefined
+        : yield* pullRequests
+            .addressedProject(callerThread.projectId)
+            .pipe(Effect.mapError((cause) => new PullRequestListFailedError({ cause })));
     // A pull request named by host and repository builds its URL through the project that holds
     // it, which need not be the caller's.
     const urlProject = (input: PullRequestTargetInput) =>

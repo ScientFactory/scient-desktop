@@ -1,4 +1,3 @@
-import { ProviderSessionManagerV2 } from "../../../orchestration-v2/ProviderSessionManager.ts";
 import { McpAttachmentInput } from "../attachment/input.ts";
 import {
   clampedPositiveInt,
@@ -50,9 +49,7 @@ const shared = {
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,
   dependencies: [
-    ProviderSessionManagerV2,
     McpInvocationContext.McpInvocationContext,
-    ProviderSessionManagerV2,
     ThreadManagementService.ThreadManagementService,
     ProjectService.ProjectService,
     ServerSettings.ServerSettingsService,
@@ -129,7 +126,6 @@ const ProjectCloneTool = Tool.make("scient_project_clone", {
   }),
   success: SourceControlCloneRepositoryResult,
   dependencies: [
-    ProviderSessionManagerV2,
     ...shared.dependencies,
     SourceControlRepositoryService.SourceControlRepositoryService,
   ],
@@ -186,7 +182,6 @@ const ThreadLaunchTool = Tool.make("scient_thread_launch", {
     status: Schema.NullOr(OrchestrationV2RunStatus),
   }),
   dependencies: [
-    ProviderSessionManagerV2,
     ...shared.dependencies,
     ThreadLaunchService.ThreadLaunchService,
     ProjectCloneTracker.ProjectCloneTracker,

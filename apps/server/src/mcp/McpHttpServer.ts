@@ -45,7 +45,6 @@ import {
 import packageJson from "../../package.json" with { type: "json" };
 import { dispatchScientOperation } from "../scient/operations/AgentOperationDispatcher.ts";
 import { AgentInvocationContext } from "../scient/operations/AgentInvocationContext.ts";
-import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionManager.ts";
 import {
   scientOperationCatalog,
   scientTools,
@@ -846,9 +845,6 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
   const server = yield* McpServer.McpServer;
   const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
   const threads = yield* ThreadManagementService.ThreadManagementService;
-  // SCIENT-FORK:START — acting tools read the live owner's invocation policy.
-  const sessions = yield* ProviderSessionManagerV2;
-  // SCIENT-FORK:END
   const saveServices = yield* Effect.context<
     ServerConfig.ServerConfig | FileSystem.FileSystem | Path.Path | SecureRandom.SecureRandom
   >();
@@ -883,9 +879,6 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
           Effect.flatMap(Effect.fromOption),
           Effect.provideService(PreviewAutomationBroker.PreviewAutomationBroker, broker),
           Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
-          // SCIENT-FORK:START — acting tools read the live owner's invocation policy.
-          Effect.provideService(ProviderSessionManagerV2, sessions),
-          // SCIENT-FORK:END
           Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
           Effect.flatMap(({ encodedResult }) =>
             Effect.gen(function* () {
@@ -1331,7 +1324,6 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
 const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreenshot")(function* () {
   const devices = yield* DeviceService.DeviceService;
   const threads = yield* ThreadManagementService.ThreadManagementService;
-  const sessions = yield* ProviderSessionManagerV2;
   const built = yield* decodeAsAdvertised(DeviceScreenshotToolkit);
   yield* registerImageTool(
     DeviceScreenshotTool,
@@ -1342,7 +1334,6 @@ const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreensh
     (effect) =>
       effect.pipe(
         Effect.provideService(DeviceService.DeviceService, devices),
-        Effect.provideService(ProviderSessionManagerV2, sessions),
         Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
       ),
     "screenshot",
@@ -1364,7 +1355,6 @@ const isDeviceToolError = Schema.is(DeviceToolError);
 
 const registerHtmlPreview = Effect.fn("McpHttpServer.registerHtmlPreview")(function* () {
   const htmlRender = yield* HtmlRender.HtmlRender;
-  const sessions = yield* ProviderSessionManagerV2;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const built = yield* decodeAsAdvertised(HtmlPreviewToolkit);
   yield* registerImageTool(
@@ -1376,7 +1366,6 @@ const registerHtmlPreview = Effect.fn("McpHttpServer.registerHtmlPreview")(funct
     (effect) =>
       effect.pipe(
         Effect.provideService(HtmlRender.HtmlRender, htmlRender),
-        Effect.provideService(ProviderSessionManagerV2, sessions),
         Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
       ),
     "preview",

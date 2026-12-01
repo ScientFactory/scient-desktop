@@ -112,24 +112,15 @@ const writesThread = <P extends { readonly threadId?: ThreadId | undefined }, A,
 ) => McpToolAccess.writesThreads((params: P) => [params.threadId], handle);
 
 export const layer = McpToolAccess.toLayer(ThreadToolkit, {
-  run_scheduled_task_now: McpToolAccess.writesEnvironment((input, check) =>
+  run_scheduled_task_now: McpToolAccess.writesEnvironment((input) =>
     Effect.gen(function* () {
       const scheduler = yield* ScheduledTasks.ScheduledTaskService;
       const { tasks } = yield* scheduler.list().pipe(Effect.mapError(unavailable));
-      // SCIENT-FORK:START — Thread credentials cannot execute another project's tasks.
-      const { caller } = yield* check;
-      if (
-        !tasks.some(
-          (task) =>
-            task.id === input.taskId &&
-            (caller === undefined || task.projectId === caller.projectId),
-        )
-      )
+      if (!tasks.some((task) => task.id === input.taskId))
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
           message: "The scheduled task was not found.",
         });
-      // SCIENT-FORK:END
       const { task, threadId } = yield* scheduler
         .runNow({ id: input.taskId })
         .pipe(
@@ -157,19 +148,10 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
   scient_thread_search: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
       const { caller } = yield* readCaller();
-      const { projectId: requested, ...query } = input;
-      // SCIENT-FORK:START — Explicit targets never widen a thread credential's project scope.
-      if (caller !== undefined && requested !== undefined && requested !== caller.projectId)
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message: "The project was not found.",
-        });
-      const projectId = caller?.projectId ?? requested;
-      // SCIENT-FORK:END
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const threadSearch = yield* ThreadSearch.ThreadSearch;
       const { matches } = yield* threadSearch
-        .searchThreads({ ...query, projectId })
+        .searchThreads({ ...input, projectId: input.projectId ?? caller?.projectId })
         .pipe(Effect.mapError(unavailable));
       return {
         currentThreadId: scope.thread?.threadId ?? null,

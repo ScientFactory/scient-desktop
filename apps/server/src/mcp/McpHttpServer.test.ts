@@ -65,9 +65,6 @@ import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
 // SCIENT-FORK:START — discovery only lists declared host tools.
 import { makeScientToolListLayer } from "./ScientMcpProtocol.ts";
 // SCIENT-FORK:END
-// SCIENT-FORK:START — startsThreads consults the native owner's invocation policy.
-import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
-// SCIENT-FORK:END
 import * as McpClientInput from "./McpClientInput.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -2679,9 +2676,6 @@ it.effect(
             failure: OrchestratorMcpFailure,
             failureMode: "return",
             dependencies: [
-              // SCIENT-FORK:START — startsThreads consults the native owner's invocation policy.
-              ProviderSessionManager.ProviderSessionManagerV2,
-              // SCIENT-FORK:END
               McpInvocationContext.McpInvocationContext,
               ThreadManagementService.ThreadManagementService,
             ],
@@ -2827,13 +2821,14 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
           { ...scopeFor("previewOnly"), capabilities: new Set(["preview"] as const) },
         ],
       ]);
-      const threadCopy =
-        "Read a thread in this project, or one the user attached as context, by id.";
+      const threadCopy = "Read a Scient thread by id.";
       const tool = (name: string, description: string) =>
         Tool.make(name, {
           description,
           parameters: Schema.Struct({
-            url: Schema.optional(Schema.String.annotate({ description: "Read any thread by id." })),
+            url: Schema.optional(
+              Schema.String.annotate({ description: "Read a T3 Code thread by id." }),
+            ),
           }),
           success: Schema.Struct({ ok: Schema.Boolean }),
           failure: OrchestratorMcpFailure,
@@ -2863,7 +2858,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       });
       const OptionalToolkit = Toolkit.make(
         tool("delegate_task", "Delegates a task."),
-        tool("preview_open", "Opens a browser preview. Read any thread by id."),
+        tool("preview_open", "Opens a browser preview. Read a T3 Code thread by id."),
         tool("schedule_task", "Schedules a task."),
         oversizedTool,
         smallBudgetTool,

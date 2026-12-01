@@ -3,7 +3,6 @@ import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
-import { ProviderSessionManagerV2 } from "../../../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as Workflows from "../../../workflows/Workflows.ts";
 import { WorkflowRun, WorkflowRunStatus, WorkflowStep } from "../../../workflows/WorkflowStore.ts";
@@ -65,8 +64,6 @@ const WorkflowTool = Tool.make("scient_workflow", {
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,
   dependencies: [
-    // SCIENT-FORK: thread callers' writes resolve the live owner's invocation policy.
-    ProviderSessionManagerV2,
     McpInvocationContext.McpInvocationContext,
     Workflows.Workflows,
     ThreadManagementService.ThreadManagementService,

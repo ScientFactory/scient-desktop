@@ -223,7 +223,6 @@ it.effect("checks capability through the production registration", () =>
       layerThreadToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
-        Layer.provide(McpToolAccessTestkit.fullAccessCapturedPolicyLayer),
         Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
       ),
     ),
@@ -265,7 +264,6 @@ it.effect("returns a bounded public failure without serializing storage causes",
       layerThreadToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
-        Layer.provide(McpToolAccessTestkit.fullAccessCapturedPolicyLayer),
         Layer.provide(
           Layer.mock(ThreadManagement.ThreadManagementService)({
             getThreadShell: () =>
@@ -311,7 +309,6 @@ it.effect("an answered question reports already answered instead of not found", 
       layerThreadToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
-        Layer.provide(McpToolAccessTestkit.fullAccessCapturedPolicyLayer),
         Layer.provide(
           Layer.mock(ThreadManagement.ThreadManagementService)({
             getThreadShell: () => Effect.succeed(shell),
@@ -388,7 +385,6 @@ it.effect("a pending question read keeps option previews", () => {
       layerThreadToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
-        Layer.provide(McpToolAccessTestkit.fullAccessCapturedPolicyLayer),
         Layer.provide(
           Layer.mock(ThreadManagement.ThreadManagementService)({
             getThreadShell: () => Effect.succeed(shell),
@@ -524,7 +520,6 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
   }).pipe(
     Effect.provide(
       McpHttpServer.layerHtmlToolkit.pipe(
-        Layer.provide(McpToolAccessTestkit.fullAccessCapturedPolicyLayer),
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(McpProviderSessions.layer),
         Layer.provide(ThreadViewers.layer),
@@ -571,7 +566,6 @@ it.effect("returns invalid parameter errors through the production registration"
       layerThreadToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
-        Layer.provide(McpToolAccessTestkit.fullAccessCapturedPolicyLayer),
         Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
       ),
     ),
@@ -663,7 +657,6 @@ it.effect("records only failed calls of tools that hand off no work", () => {
       layerThreadToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
-        Layer.provide(McpToolAccessTestkit.fullAccessCapturedPolicyLayer),
         Layer.provide(
           Layer.mock(ThreadManagement.ThreadManagementService)({
             getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
@@ -760,8 +753,6 @@ it.effect("t3_queue list and read load only the queued runs and their messages",
       layerThreadToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
-        // SCIENT-FORK: Scient's caller tools also check the live owner's invocation policy.
-        Layer.provide(McpToolAccessTestkit.fullAccessCapturedPolicyLayer),
         Layer.provide(historyReads(reads)),
       ),
     ),
@@ -806,8 +797,6 @@ it.effect("handoff analytics read only the caller's active run and its message",
       layerThreadToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
-        // SCIENT-FORK: Scient's caller tools also check the live owner's invocation policy.
-        Layer.provide(McpToolAccessTestkit.fullAccessCapturedPolicyLayer),
         Layer.provide(historyReads(reads, { attachments, dispatched })),
         Layer.provide(
           Layer.succeed(
@@ -851,8 +840,6 @@ it.effect("rejects an unknown organize target instead of archiving the calling t
       layerThreadToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
-        // SCIENT-FORK: Scient thread tools read the caller's captured policy.
-        Layer.provide(McpToolAccessTestkit.fullAccessCapturedPolicyLayer),
         Layer.provide(
           Layer.mock(ThreadManagement.ThreadManagementService)({
             getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
@@ -890,7 +877,6 @@ it.effect("keeps unexpected handler defects private through the production regis
       layerThreadToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
-        Layer.provide(McpToolAccessTestkit.fullAccessCapturedPolicyLayer),
         Layer.provide(
           Layer.mock(ThreadManagement.ThreadManagementService)({
             getThreadShell: () => Effect.die(new Error("private-storage-path")),
@@ -999,7 +985,6 @@ it.effect("records the calling agent and the agent a tool acted on", () => {
           ]),
         }),
       ).pipe(
-        Layer.provide(McpToolAccessTestkit.fullAccessCapturedPolicyLayer),
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
         Layer.provide(
@@ -1148,7 +1133,6 @@ it.effect("a client caller targets any thread within its ceiling and cannot act 
       layerThreadToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
-        Layer.provide(McpToolAccessTestkit.fullAccessCapturedPolicyLayer),
         Layer.provide(
           Layer.mock(ThreadManagement.ThreadManagementService)({
             getThreadShell: (id) =>
@@ -1213,8 +1197,6 @@ it.effect("an MCP pin lands above every existing pin, as a client pin does", () 
       layerThreadToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
-        // SCIENT-FORK: Scient's tools read the live owner's policy.
-        Layer.provide(McpToolAccessTestkit.fullAccessCapturedPolicyLayer),
         Layer.provide(
           Layer.mock(ThreadManagement.ThreadManagementService)({
             getThreadShell: (id) =>
@@ -1338,7 +1320,6 @@ it.effect("a read-only client reads threads and is refused every write before it
       layerThreadToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
-        Layer.provide(McpToolAccessTestkit.fullAccessCapturedPolicyLayer),
         Layer.provide(
           Layer.mock(ThreadManagement.ThreadManagementService)({
             getThreadShell: () =>
@@ -1439,7 +1420,6 @@ it.effect("only a full-access client may change a thread's own agent mode", () =
   }).pipe(
     Effect.provide(
       layerThreadToolkit.pipe(
-        Layer.provide(McpToolAccessTestkit.fullAccessCapturedPolicyLayer), // SCIENT-FORK
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
         Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
@@ -1470,7 +1450,6 @@ it.effect("hides act-as-caller tools from a client caller", () =>
       layerOrchestratorToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
-        Layer.provide(McpToolAccessTestkit.fullAccessCapturedPolicyLayer),
         Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
@@ -1526,7 +1505,6 @@ it.effect("a caller cannot rewrite a scheduled task that runs above its own mode
       layerOrchestratorToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
-        Layer.provide(McpToolAccessTestkit.fullAccessCapturedPolicyLayer),
         Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
@@ -1607,7 +1585,6 @@ it.effect.each([
         Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
-        Layer.provide(McpToolAccessTestkit.fullAccessCapturedPolicyLayer),
         Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
         Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
         Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
@@ -1648,8 +1625,6 @@ it.effect("run_scheduled_task_now reports why a started run failed to dispatch",
         Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
-        // SCIENT-FORK: Scient's tools read the live owner's policy.
-        Layer.provide(McpToolAccessTestkit.fullAccessCapturedPolicyLayer),
         Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
         Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
         Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
@@ -1724,7 +1699,6 @@ it.effect.each(["scient_thread_interrupt", "scient_workflow_stop"])(
         layerOrchestratorToolkit.pipe(
           Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
           Layer.provide(NodeCrypto.layer),
-          Layer.provide(McpToolAccessTestkit.fullAccessCapturedPolicyLayer),
           Layer.provide(
             Layer.mock(ThreadManagement.ThreadManagementService)({
               getThreadShell: () =>
@@ -1795,8 +1769,6 @@ it.effect(
         layerOrchestratorToolkit.pipe(
           Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
           Layer.provide(NodeCrypto.layer),
-          // SCIENT-FORK: Scient's caller tools also check the live owner's invocation policy.
-          Layer.provide(McpToolAccessTestkit.fullAccessCapturedPolicyLayer),
           Layer.provide(
             Layer.mock(ThreadManagement.ThreadManagementService)({
               getThreadShell: (id) =>
@@ -1894,7 +1866,6 @@ it.effect("discovers workflow stop targets and requires orchestration capability
       layerOrchestratorToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
-        Layer.provide(McpToolAccessTestkit.fullAccessCapturedPolicyLayer),
         Layer.provide(
           Layer.mock(ThreadManagement.ThreadManagementService)({
             getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
@@ -2101,7 +2072,6 @@ it.effect.each([
             sendToThread: () => Effect.fail(refusal),
           }),
         ),
-        Layer.provide(McpToolAccessTestkit.fullAccessCapturedPolicyLayer),
         Layer.provide(AssetSigner.layer.pipe(Layer.provideMerge(ServerSecretStore.layer))),
         Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-attachment-" })),
         Layer.provide(
@@ -2156,7 +2126,6 @@ it.effect(
           Layer.provide(ServerSettings.layerTest()),
           Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
           Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
-          Layer.provide(McpToolAccessTestkit.fullAccessCapturedPolicyLayer),
           Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
           Layer.provide(
             Layer.mock(ProjectService.ProjectService)({
