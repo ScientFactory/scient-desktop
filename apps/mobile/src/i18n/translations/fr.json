@@ -1371,7 +1371,7 @@
   "90adc194b2b0dd10": "Le manifeste des licences open source a un format non pris en charge.",
   "38444760dd2d533d": "Le manifeste des licences open source contient une entrée en double : {key}",
   "3b343f492b261db1": "Ressources",
-  "f6445a8627bd1674": "Ordinateur de bureau",
+  "f6445a8627bd1674": "Application de bureau",
   "473e894125a6ac11": "Outils de l’appareil",
   "253dba75f81779d6": "Mobile",
   "2416e6e5fb5efe36": "Serveur",
@@ -2338,7 +2338,7 @@
   "d571d60b694abe9b": "Reculer de 15 secondes",
   "2ca561694eb0463f": "Pause",
   "4ff72c2acc7f6656": "Chargement…",
-  "2172bc45e188ef06": "Lancer",
+  "2172bc45e188ef06": "Lire",
   "5cf78d0a83b217d7": "Avancer de 15 secondes",
   "393214c42bc1b7a0": "Cet audio n’a pas pu être lu. Réessayez ou enregistrez-le pour l’ouvrir dans une autre app.",
   "3cef81faa5462c62": "Tableau limité aux 100 premières lignes et 30 premières colonnes. La vue Source affiche le reste.",
@@ -5587,7 +5587,6 @@
   "be755794314f7b37": "Entrée en cache",
   "5d177ec0d4e89cde": "{share} de l’entrée observée",
   "1c69c1b0ae721e62": "Entrée hors cache",
-  "032c2af56f844329": "{tokens} écritures en cache",
   "a35786495a908d4a": "Sortie",
   "9d2acf4bdab6d880": "dont {tokens} de raisonnement",
   "4a71eca9a6fe0137": "Sans prix",
@@ -6055,5 +6054,11 @@
   "ad208e3e32c85029": "Tout masquer",
   "3328503592789bed": "Zen",
   "856812e7e1fc445e": "Appels d’outils dans la discussion",
-  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours."
+  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
+  "59dd8214466eb9f2": "Sujet",
+  "a315f1af55e1949b": "Impossible de charger les commentaires.",
+  "4c31c24e9cbabe31": "Fork de {title}",
+  "0c15d90f20cb2f51": "Chargement de l’activité ignorée…",
+  "65ae00fc71156f86": "Charger l’activité ignorée",
+  "4ab74446797722c5": "{n, plural, one {{tokens} token écrit en cache} other {{tokens} tokens écrits en cache}}"
 }

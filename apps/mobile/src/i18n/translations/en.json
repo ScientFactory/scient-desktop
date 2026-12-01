@@ -5595,7 +5595,6 @@
   "be755794314f7b37": "Cached input",
   "5d177ec0d4e89cde": "{share} of observed input",
   "1c69c1b0ae721e62": "Uncached input",
-  "032c2af56f844329": "{tokens} cache writes",
   "a35786495a908d4a": "Output",
   "9d2acf4bdab6d880": "incl. {tokens} reasoning",
   "4a71eca9a6fe0137": "Unpriced",
@@ -6063,5 +6062,11 @@
   "ad208e3e32c85029": "Hide all",
   "3328503592789bed": "Zen",
   "856812e7e1fc445e": "Tool calls in chat",
-  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show."
+  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
+  "59dd8214466eb9f2": "About",
+  "a315f1af55e1949b": "Comments could not be loaded.",
+  "4c31c24e9cbabe31": "{title} fork",
+  "0c15d90f20cb2f51": "Loading skipped activity…",
+  "65ae00fc71156f86": "Load skipped activity",
+  "4ab74446797722c5": "{n, plural, one {{tokens} token written to cache} other {{tokens} tokens written to cache}}"
 }

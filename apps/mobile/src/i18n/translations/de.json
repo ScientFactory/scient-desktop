@@ -5593,7 +5593,6 @@
   "be755794314f7b37": "Gecachte Eingabe",
   "5d177ec0d4e89cde": "{share} der beobachteten Eingabe",
   "1c69c1b0ae721e62": "Nicht gecachte Eingabe",
-  "032c2af56f844329": "{tokens} Cache-Schreibvorgänge",
   "a35786495a908d4a": "Ausgabe",
   "9d2acf4bdab6d880": "inkl. {tokens} Reasoning",
   "4a71eca9a6fe0137": "Ohne Preis",
@@ -6061,5 +6060,11 @@
   "ad208e3e32c85029": "Alle ausblenden",
   "3328503592789bed": "Zen",
   "856812e7e1fc445e": "Tool-Aufrufe im Chat",
-  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt."
+  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
+  "59dd8214466eb9f2": "Betreff",
+  "a315f1af55e1949b": "Kommentare konnten nicht geladen werden.",
+  "4c31c24e9cbabe31": "Fork von {title}",
+  "0c15d90f20cb2f51": "Übersprungene Aktivität wird geladen…",
+  "65ae00fc71156f86": "Übersprungene Aktivität laden",
+  "4ab74446797722c5": "{n, plural, one {{tokens} Token in den Cache geschrieben} other {{tokens} Tokens in den Cache geschrieben}}"
 }

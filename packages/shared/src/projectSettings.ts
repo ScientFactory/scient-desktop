@@ -21,7 +21,7 @@ import {
   type WorktreeCleanupRules,
 } from "@t3tools/contracts";
 import { readCustomModelEntries } from "./model.ts";
-import { normalizeProjectPathForComparison } from "./path.ts";
+import { isWindowsAbsolutePath, normalizeProjectPathForComparison } from "./path.ts";
 // SCIENT-FORK:START — project and environment share the shipped writer fallback policy.
 import { fallbackScientTextGenerationModelSelection } from "./scientTextGenerationSelection.ts";
 // SCIENT-FORK:END
@@ -262,7 +262,7 @@ export function resolveNewThreadEnvMode(input: {
   }
   const root = normalizeProjectPathForComparison(input.newProjectsRoot);
   const folder = normalizeProjectPathForComparison(input.workspaceRoot);
-  const separator = root.includes("\\") ? "\\" : "/";
+  const separator = isWindowsAbsolutePath(root) ? "\\" : "/";
   const prefix = root.endsWith(separator) ? root : `${root}${separator}`;
   const isNewProjectFolder =
     folder.startsWith(prefix) &&

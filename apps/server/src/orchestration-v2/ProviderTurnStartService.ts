@@ -1238,6 +1238,7 @@ export const layer: Layer.Layer<
               // SCIENT-FORK:END
               modelSelection: run.modelSelection,
               runtimePolicy: resolvedRuntimePolicy,
+              expectedDriver: providerThread.nativeThreadRef?.driver ?? providerThread.driver,
               ...(existingSessionProjection === undefined
                 ? {}
                 : { resumeFromSession: existingSessionProjection }),

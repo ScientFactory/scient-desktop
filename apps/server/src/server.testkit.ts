@@ -296,7 +296,10 @@ const TRANSFER_CLIENT_BOUNDED_OPT_INS = {
   deferWork: "1",
 } satisfies Required<typeof EnvironmentOrchestrationThreadBoundedSnapshotQuery.Type>;
 const TRANSFER_CLIENT_HISTORY_OPT_INS = { compactIds: "1", deferWork: "1" } satisfies Required<
-  Omit<typeof EnvironmentOrchestrationThreadHistoryQuery.Type, "cursor" | "throughEntryId" | "view">
+  Omit<
+    typeof EnvironmentOrchestrationThreadHistoryQuery.Type,
+    "cursor" | "throughEntryId" | "view" | "detach"
+  >
 >;
 const TRANSFER_CLIENT_SHELL_OPT_INS = {
   omitIdleSubagents: "1",

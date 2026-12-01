@@ -11,6 +11,7 @@ const resolve = (width: number, height: number, previewY: number | null = null) 
       height,
     },
     lane,
+    width: 280,
     frame:
       previewY === null
         ? null
