@@ -695,7 +695,7 @@ const make = Effect.gen(function* () {
 
   const readSections = Effect.fn("PullRequestsToolkit.readSections")(function* (
     ref: PullRequestRef,
-    cwd: string,
+    cwd: string | undefined, // SCIENT-FORK: an external pull request has no local checkout.
     sections: ReadonlyArray<PullRequestReadSection>,
     includeResolved: boolean,
     cursor: ReadCursor | undefined,
@@ -704,9 +704,13 @@ const make = Effect.gen(function* () {
     const diffCursor = cursor !== undefined && "diff" in cursor ? cursor.diff : undefined;
     // Detail first: when the checkout's own push left its cached head behind, the read that
     // refreshes it also clears the activity and diff read after it.
-    const detail = yield* git
-      .pullRequestDetail({ cwd, reference: ref })
-      .pipe(Effect.mapError(forgeFailure));
+    // SCIENT-FORK:START — other repositories do not share this checkout's remote refs.
+    const detail = yield* (
+      cwd === undefined
+        ? pullRequests.detail({ ...ref, allowStale: false })
+        : git.pullRequestDetail({ cwd, reference: ref })
+    ).pipe(Effect.mapError(forgeFailure));
+    // SCIENT-FORK:END
     const [activity, diff] = yield* Effect.all(
       [
         pullRequests.activity(ref),
@@ -1100,7 +1104,14 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const cursor =
           input.cursor === undefined ? undefined : yield* readCursors.decode(input.cursor);
-        const { thread, project, target, ref } = yield* locate(input, input.url); // SCIENT-FORK: explicit PR URLs.
+        // SCIENT-FORK:START — explicit URLs can name repositories outside the checkout.
+        const { thread, project, target, ref } = yield* locate(input, input.url);
+        const localCheckout =
+          input.url === undefined ||
+          ownPullRequestRepositories(project.repositoryIdentity).some(
+            ({ key }) => key.host === target.host && key.repository === target.repository,
+          );
+        // SCIENT-FORK:END
         // A cursor continues the one section it came from, with that read's options.
         const sections: ReadonlyArray<PullRequestReadSection> =
           cursor === undefined
@@ -1119,7 +1130,7 @@ const make = Effect.gen(function* () {
           ...identityOf(target),
           ...(yield* readSections(
             ref,
-            thread.worktreePath ?? project.workspaceRoot,
+            localCheckout ? (thread.worktreePath ?? project.workspaceRoot) : undefined,
             sections,
             includeResolved,
             cursor,

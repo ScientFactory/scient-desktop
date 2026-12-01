@@ -42,11 +42,8 @@ export function getFileMetadataQueryAtom(
           ? hostPath
           : joinPath(cwd, hostPath.replace(/^(?:\.\/)+/, ""), "/")
         : resolvePathLinkTarget(hostPath, cwd);
-  // SCIENT-FORK:START — normalization trims meaningful whitespace from POSIX file names.
-  const targetPath =
-    literal && !isWindowsAbsolutePath(cwd ?? "")
-      ? resolvedPath
-      : normalizeProjectPathForComparison(resolvedPath);
+  // SCIENT-FORK:START — keep meaningful whitespace and case when the chip names a literal file.
+  const targetPath = literal ? resolvedPath : normalizeProjectPathForComparison(resolvedPath);
   const absolute =
     isAbsolutePath(targetPath) || targetPath.startsWith("~/") || targetPath.startsWith("~\\");
   // SCIENT-FORK:END

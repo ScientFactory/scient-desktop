@@ -1877,8 +1877,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       let hostReads = 0;
       const { manager } = yield* makeManager({
         pullRequests: {
-          detail: () =>
+          detail: ({ allowStale }) =>
             Effect.map(Clock.currentTimeMillis, (observedAt) => {
+              expect(allowStale).toBe(false);
               if (held === undefined) {
                 hostReads += 1;
                 held = {
