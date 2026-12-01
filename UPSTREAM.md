@@ -732,7 +732,7 @@ allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
 `0a5e0e3660e383a9bf224d935d32c082a6ebd03b` is recorded in
-[the 2026-12-01 0a5e0e3660e receipt](docs/internals/t3-upstream-sync-20261201-0a5e0e3660e.md).
+[the 2026-12-01 0a5e0e3660e receipt](docs/internals/t3-upstream-sync-20261201-0a5e0e3660e.md), Scient PR #1214.
 Literal merge `2a17c830647327e1327192306e51012a270472da` retains the 253 official commits after
 `0f7ae4e8aea`, starting from owned base `0aa188fdf0dde6061452e0ac07ae278f338fd8af`.
 Scient's Grok CLI paths stay, and the move to the Cursor SDK is a separate change.

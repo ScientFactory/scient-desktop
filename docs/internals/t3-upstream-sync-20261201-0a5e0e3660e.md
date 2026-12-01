@@ -1,6 +1,6 @@
 # T3 alignment through 0a5e0e3660e
 
-This alignment integrates 253 official commits after `0f7ae4e8aea`.
+Scient PR #1214 integrates 253 official commits after `0f7ae4e8aea`.
 
 ## Git boundary
 
@@ -26,8 +26,9 @@ T3 commits after the frozen target belong to the next alignment.
   deployment sets `SCIENT_ACCOUNT_DELETION_EMAIL`. While it is off, the relay provisions no
   sending domain and stores no address. T3's notice and retry rules are unchanged. The email uses
   Scient's name and reply address and leaves out T3's 30-day promise about logs and backups.
-  Before turning it on, confirm the sender, reply address and wording, and that the deployed
-  worker itself receives the setting.
+  The worker reads the setting when a deploy is planned and when it starts. Planning passes a
+  value given to the deploy command on to the worker. `deploy-relay.yml` does not pass it yet.
+  Before turning it on, add it there and confirm the sender, reply address and wording.
 
 Merging deploys the relay and applies `20261130210101_account_deletion_notice`, which adds two
 nullable columns and changes no existing data.
@@ -50,8 +51,17 @@ nullable columns and changes no existing data.
 - The side panel takes T3's tab strip and workflow-run tabs and keeps Scient's new-tab button, tab
   list, hover cards and drag-out windows. Saved captures attach through Scient's staged intake,
   which now also reports how many attachments were added.
-- Scient's server names web forks, so T3's web string for a fork title (#46840) is unused and
-  removed. Mobile keeps it.
+- Scient's web fork dialog proposes a numbered title with nothing to translate, such as
+  `Notizen (2)`. T3's web string for a fork title (#46840) is unused, so it and T3's scenario for
+  it are removed. Mobile keeps T3's change.
+- T3 #46363 also changed when **Edit from here** deletes files it set aside. Scient now keeps them
+  until the provider session opens and puts them back if anything fails first. This does not
+  depend on the Grok change. A new test failed on the old order: after a failed open,
+  `unsaved.txt` was gone. Scient's main had the same fault. T3's check for a retired or replaced
+  provider stays with the Grok migration.
+- When a Claude workspace probe fails, the machine's slash commands stay (#46795).
+- Scient's tests render chat Markdown to static markup, so T3's syntax-theme hook gets a server
+  snapshot.
 - The desktop preview manager needs its `node:fs/promises` import again to read saved captures.
   Scient had removed the import, and Git kept the removal without a conflict.
 - The Cursor SDK patch is now `1.5.3`, and the extension seam manifest names it.
@@ -64,8 +74,34 @@ A line audit listed every T3-added line missing from the result. It left out tra
 lockfile, migrations and the Grok change's own lines. The remaining differences were traced to a
 decision above, except for the ACP test agent's `_t3/empty` choice, which was restored.
 
-`d8f3c9c078a` holds the repairs. It also returned two unneeded changes to T3's behavior: the
+`d8f3c9c078a` holds the first repairs. It also returned two unneeded changes to T3's behavior: the
 one-day limit on deletion emails, and the path lookup for saves.
+
+Codex reviewed `def178569bb` independently, from source. Of its five findings:
+
+- The rewind fault is fixed as described above.
+- The fork title explanation and scenario, and the missing workflow setting, are corrected above.
+- Task-folder cleanup is kept as T3 ships it (#46527). If a branch is renamed and cleanup removes
+  its checkout, a resumed thread can recreate the old branch name from the default base. The
+  commits stay on the renamed branch. A proper fix records each repository's own branch; this is
+  a candidate to report to T3.
+- Cancelling a linked workflow can still miss an agent that restarted. Scient's main and T3 both
+  do this, so it is another candidate to report and is not part of this alignment.
+
+## First hosted run
+
+Ten test jobs failed on `def178569bb`. Besides the Markdown hook above, the causes were in tests:
+
+- Two T3 layout cases that Scient had moved to its own file came back in the merge.
+- T3's bounded history tests looked for T3's query. They now read Scient's query and keep the same
+  limits, and they pass.
+- The SSH disconnect test wrote its record under `~/.t3`. It now uses `~/.scient-next` and passes.
+- The multi-repository test lacked Scient's captured policy. The capture test's preview mock did
+  not accept a missing thread, although the app's hook does.
+- Two tests expected Scient's earlier behavior or T3's wording: Claude commands after a failed
+  probe, and the title for a file with no preview.
+- The recorded agent text sizes change by T3's own amounts: +496 bytes for MCP tools and -3 for
+  Codex context. Scient added no text.
 
 ## Verification so far
 
@@ -83,6 +119,10 @@ On macOS arm64 with Node 26.13.1 and no live-profile variables:
   relay's five account tests.
 - Hosted CI is the full test gate for this alignment.
 
-Not yet done: hosted qualification, independent review and the live app check. Native Windows,
+- After the first hosted run, the affected test files were run whole. The server, web and capture
+  files pass. In the SSH file, the disconnect test passes, but two others hit their five-second
+  limit on this Mac. Both passed on the hosted runner.
+
+Not yet done: hosted qualification of the final head and the live app check. Native Windows,
 Linux and mobile were not run locally. No real rclone drive was used; the test makes the native
 lookup fail.
