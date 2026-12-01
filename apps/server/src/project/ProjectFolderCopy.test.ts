@@ -19,8 +19,9 @@ const fixture = Effect.fn("ProjectFolderCopy.testFixture")(function* () {
     ),
     (root) => Effect.promise(() => NodeFSP.rm(root, { recursive: true, force: true })),
   );
-  const source = makeProjectFolderCopy();
-  const target = makeProjectFolderCopy();
+  const staging = NodePath.join(root, "staging");
+  const source = makeProjectFolderCopy(staging);
+  const target = makeProjectFolderCopy(staging);
   yield* Effect.addFinalizer(() => Effect.all([source.close, target.close], { discard: true }));
   const id = NodeCrypto.randomUUID();
   const from = NodePath.join(root, "original");
@@ -116,6 +117,30 @@ describe("project folder copy", () => {
           expect(NodeFSP.readdir(to)).rejects.toMatchObject({ code: "ENOENT" }),
         );
       }),
+  );
+
+  it.effect("accepts a retry that repeats received bytes and adds more, but not altered ones", () =>
+    Effect.gen(function* () {
+      const { source, target, id, from, to } = yield* fixture();
+      const contents = NodeCrypto.randomBytes(4_096);
+      yield* Effect.promise(() => NodeFSP.writeFile(NodePath.join(from, "data"), contents));
+      const { size, unpackedSize, digest } = yield* source.prepare(id, from);
+      yield* target.begin(id, to, size, unpackedSize, digest);
+      const { bytes } = yield* source.read(id, 0);
+      yield* target.write(id, 0, bytes.subarray(0, 1_000));
+      yield* target.write(id, 0, bytes.subarray(0, 600));
+      const altered = Uint8Array.from(bytes.subarray(600, 1_800));
+      altered[0] = altered[0]! ^ 1;
+      expect((yield* Effect.flip(target.write(id, 600, altered))).message).toMatch(
+        /did not match/u,
+      );
+      yield* target.write(id, 600, bytes.subarray(600, 1_800));
+      yield* target.write(id, 1_800, bytes.subarray(1_800));
+      expect(yield* target.finish(id)).toBe(to);
+      expect(yield* Effect.promise(() => NodeFSP.readFile(NodePath.join(to, "data")))).toEqual(
+        contents,
+      );
+    }),
   );
 
   it.effect("does not publish a destination when a transferred chunk changes", () =>

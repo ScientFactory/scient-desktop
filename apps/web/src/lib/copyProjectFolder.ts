@@ -1,6 +1,7 @@
 import {
   createEnvironmentRpcCommand,
   type AtomCommandResult,
+  isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
@@ -26,14 +27,22 @@ const writeFolderCopy = createEnvironmentRpcCommand(connectionAtomRuntime, {
   tag: WS_METHODS.projectsFolderCopyWrite,
 });
 
-function retryDisposition(error: unknown): "connection" | "in-progress" | null {
+// The client drops a socket after 15 seconds without a reply, and one upload frame blocks its
+// pings. Uploads start small and grow only while each one finishes well inside that limit.
+const MIN_WRITE_BYTES = 256 * 1024;
+const GROW_WRITE_BELOW_MS = 1_000;
+const SHRINK_WRITE_ABOVE_MS = 4_000;
+
+function retryDisposition(error: unknown, admitted: boolean): "connection" | "in-progress" | null {
   if (typeof error !== "object" || error === null || !("_tag" in error)) return null;
   if (error._tag === "ProjectFolderCopyError" && "retryable" in error && error.retryable === true)
     return "in-progress";
   if (
     error._tag === "ConnectionTransientError" ||
     error._tag === "EnvironmentRpcUnavailableError" ||
-    error._tag === "RpcClientError"
+    error._tag === "RpcClientError" ||
+    // The client also denies a request when it cannot look up its grants, such as mid-reconnect.
+    (admitted && error._tag === "EnvironmentAuthorizationError")
   )
     return "connection";
   return null;
@@ -42,14 +51,19 @@ function retryDisposition(error: unknown): "connection" | "in-progress" | null {
 async function withReconnect<A>(
   run: () => Promise<AtomCommandResult<A, unknown>>,
   signal: AbortSignal,
+  admitted = true,
 ): Promise<A> {
   let connectionFailures = 0;
   for (;;) {
     signal.throwIfAborted();
     const result = await run();
     if (result._tag === "Success") return result.value;
+    signal.throwIfAborted();
     const error = squashAtomCommandFailure(result);
-    const disposition = retryDisposition(error);
+    // Replacing a connection, such as after sleep or a route change, interrupts its requests.
+    const disposition = isAtomCommandInterrupted(result)
+      ? "connection"
+      : retryDisposition(error, admitted);
     if (disposition === null) throw error;
     if (disposition === "connection" && connectionFailures >= 19) throw error;
     const delay =
@@ -90,6 +104,7 @@ export async function copyProjectFolder(input: {
           options,
         ),
       signal,
+      false,
     );
     if (prepared._tag !== "prepared" || prepared.size === 0) {
       throw new Error("The source did not prepare a project copy.");
@@ -116,6 +131,7 @@ export async function copyProjectFolder(input: {
           options,
         ),
       signal,
+      false,
     );
     input.onProgress({ phase: "copying", percent: 0 });
     const readChunk = (offset: number) =>
@@ -135,6 +151,34 @@ export async function copyProjectFolder(input: {
         (chunk) => ({ chunk }),
         (error: unknown) => ({ error }),
       );
+    let writeBytes = MIN_WRITE_BYTES;
+    const writePart = async (offset: number, bytes: Uint8Array) => {
+      let length = 0;
+      let startedAt = 0;
+      let retrying = false;
+      await withReconnect(() => {
+        if (retrying) writeBytes = MIN_WRITE_BYTES;
+        retrying = true;
+        length = Math.min(writeBytes, bytes.length);
+        startedAt = performance.now();
+        return runAtomCommand(
+          appAtomRegistry,
+          writeFolderCopy,
+          {
+            environmentId: input.target,
+            input: { _tag: "chunk", copyId, offset, bytes: bytes.subarray(0, length) },
+          },
+          options,
+        );
+      }, signal);
+      const elapsed = performance.now() - startedAt;
+      if (elapsed > SHRINK_WRITE_ABOVE_MS) {
+        writeBytes = Math.max(MIN_WRITE_BYTES, writeBytes / 2);
+      } else if (elapsed < GROW_WRITE_BELOW_MS) {
+        writeBytes = Math.min(PROJECT_FOLDER_COPY_CHUNK_BYTES, writeBytes * 2);
+      }
+      return length;
+    };
     let nextRead = readChunk(0);
     let percent = 0;
     for (let offset = 0; offset < size;) {
@@ -149,24 +193,14 @@ export async function copyProjectFolder(input: {
       signal.throwIfAborted();
       const nextOffset = offset + expectedBytes;
       if (nextOffset < size) nextRead = readChunk(nextOffset);
-      await withReconnect(
-        () =>
-          runAtomCommand(
-            appAtomRegistry,
-            writeFolderCopy,
-            {
-              environmentId: input.target,
-              input: { _tag: "chunk", copyId, offset, bytes: chunk.bytes },
-            },
-            options,
-          ),
-        signal,
-      );
-      offset = nextOffset;
-      const nextPercent = Math.floor((offset / size) * 100);
-      if (percent !== nextPercent) {
-        percent = nextPercent;
-        input.onProgress({ phase: "copying", percent });
+      while (offset < nextOffset) {
+        const remaining = chunk.bytes.subarray(expectedBytes - (nextOffset - offset));
+        offset += await writePart(offset, remaining);
+        const nextPercent = Math.floor((offset / size) * 100);
+        if (percent !== nextPercent) {
+          percent = nextPercent;
+          input.onProgress({ phase: "copying", percent });
+        }
       }
     }
     signal.throwIfAborted();

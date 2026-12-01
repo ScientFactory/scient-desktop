@@ -1,7 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Staging uses positional file handles on the host.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -59,16 +58,17 @@ async function readArchiveSlice(archive: Archive, offset: number, length: number
   }
 }
 
-async function reserveArchive(id: string, size: number): Promise<Archive> {
+async function reserveArchive(stagingRoot: string, id: string, size: number): Promise<Archive> {
   if (stagedArchives >= MAX_STAGED_ARCHIVES) {
     throw new Error("Too many project copies are in progress on this machine. Try again later.");
   }
   stagedArchives++;
   try {
+    await NodeFSP.mkdir(stagingRoot, { recursive: true, mode: 0o700 });
     return {
       id,
       size,
-      directory: await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-project-copy-")),
+      directory: await NodeFSP.mkdtemp(NodePath.join(stagingRoot, "copy-")),
     };
   } catch (error) {
     stagedArchives--;
@@ -96,7 +96,7 @@ function requireArchive<A extends Archive>(archive: A | undefined, id: string): 
 }
 
 /** A transfer lease owns its archives until completion, cancellation, or idle expiry. */
-export function makeProjectFolderCopy() {
+export function makeProjectFolderCopy(stagingRoot: string) {
   type Outgoing = Archive & { prepared?: Awaited<ReturnType<typeof packFolder>> };
   let outgoing: Outgoing | undefined;
   let incoming: Incoming | undefined;
@@ -150,7 +150,7 @@ export function makeProjectFolderCopy() {
           return { _tag: "prepared", ...outgoing.prepared } as const;
         }
         if (outgoing) throw new Error("Another project copy is already active on this connection.");
-        const archive: Outgoing = await reserveArchive(id, 0);
+        const archive: Outgoing = await reserveArchive(stagingRoot, id, 0);
         outgoing = archive;
         try {
           const prepared = await packFolder(root, archivePath(archive), signal);
@@ -198,7 +198,7 @@ export function makeProjectFolderCopy() {
         ) {
           throw new Error("The destination folder already exists. Choose a new folder.");
         }
-        const archive = await reserveArchive(id, size);
+        const archive = await reserveArchive(stagingRoot, id, size);
         incoming = {
           ...archive,
           destination: resolved,
@@ -249,32 +249,33 @@ export function makeProjectFolderCopy() {
         ) {
           throw new Error("The project copy received an invalid chunk.");
         }
-        if (offset < archive.received) {
-          if (offset + bytes.length > archive.received) {
-            throw new Error("The project copy received an overlapping chunk.");
-          }
-          const previous = await readArchiveSlice(archive, offset, bytes.length);
-          if (!previous.equals(bytes)) {
+        // A retry can use another chunk size, so it may repeat some bytes and add others.
+        const repeated = Math.min(bytes.length, archive.received - offset);
+        if (repeated > 0) {
+          const previous = await readArchiveSlice(archive, offset, repeated);
+          if (!previous.equals(bytes.subarray(0, repeated))) {
             throw new Error("The retried project chunk did not match the received bytes.");
           }
-          return { _tag: "accepted" } as const;
         }
-        if (offset % DISK_CHECK_INTERVAL < bytes.length) {
+        const added = bytes.subarray(repeated);
+        if (added.length === 0) return { _tag: "accepted" } as const;
+        const start = archive.received;
+        if (start % DISK_CHECK_INTERVAL < added.length) {
           await requireFreeSpace(
             archive.directory,
-            BigInt(bytes.length),
+            BigInt(added.length),
             "stage the project archive on the destination",
           );
         }
         const file = await NodeFSP.open(archivePath(archive), "r+");
         try {
           let written = 0;
-          while (written < bytes.length) {
+          while (written < added.length) {
             const { bytesWritten } = await file.write(
-              bytes,
+              added,
               written,
-              bytes.length - written,
-              offset + written,
+              added.length - written,
+              start + written,
             );
             if (bytesWritten === 0) throw new Error("Could not write the project chunk.");
             written += bytesWritten;
@@ -282,8 +283,8 @@ export function makeProjectFolderCopy() {
         } finally {
           await file.close();
         }
-        archive.hash.update(bytes);
-        archive.received += bytes.length;
+        archive.hash.update(added);
+        archive.received += added.length;
         return { _tag: "accepted" } as const;
       }),
     finish: (id: string) =>

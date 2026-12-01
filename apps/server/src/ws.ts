@@ -3943,8 +3943,8 @@ export const layerWsRpc = (
             { "rpc.aggregate": "workspace" },
           ),
         // SCIENT-FORK:START — authenticated cross-machine folder copies.
-        [WS_METHODS.projectsFolderCopyRead]: (input) => folderCopy.read(currentSessionId, input),
-        [WS_METHODS.projectsFolderCopyWrite]: (input) => folderCopy.write(currentSessionId, input),
+        [WS_METHODS.projectsFolderCopyRead]: (input) => folderCopy.read(currentSession, input),
+        [WS_METHODS.projectsFolderCopyWrite]: (input) => folderCopy.write(currentSession, input),
         // SCIENT-FORK:END
         [WS_METHODS.projectsListIgnoredFiles]: (input) =>
           // SCIENT-FORK:START — ignored-file discovery uses the same settled authority as listing.

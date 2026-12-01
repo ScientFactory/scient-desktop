@@ -1,7 +1,6 @@
 import {
   CommandId,
   ProjectFolderCopyError,
-  type AuthSessionId,
   type ProjectFolderCopyRead,
   type ProjectFolderCopyReadResult,
   type ProjectFolderCopyWrite,
@@ -14,11 +13,15 @@ import { isWslSharePath } from "@t3tools/shared/path";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 
+import type * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as ServerConfig from "../config.ts";
 import { makeProjectFolderCopy, retryFolderCopyCleanup } from "./ProjectFolderCopy.ts";
 import * as ProjectService from "./ProjectService.ts";
 
@@ -34,17 +37,33 @@ type Lease = {
   cancelled?: true;
   finishing?: true;
   receipt?: Extract<typeof ProjectFolderCopyWriteResult.Type, { _tag: "finished" }>;
+  failure?: ProjectFolderCopyError;
 };
+
+type CopySession = Pick<EnvironmentAuth.AuthenticatedSession, "sessionId" | "proofKeyThumbprint">;
+
+// Scient Connect replaces its session hourly. The proof key stays with the device.
+const ownerOf = (session: CopySession) =>
+  session.proofKeyThumbprint === undefined
+    ? `session:${session.sessionId}`
+    : `dpop:${session.proofKeyThumbprint}`;
+
+// The system temp folder can be memory-backed on Linux and is shared between servers.
+const stagingDirectory = Effect.gen(function* () {
+  const path = yield* Path.Path;
+  const config = yield* ServerConfig.ServerConfig;
+  return path.join(config.stateDir, "project-folder-copies");
+});
 
 export class ProjectFolderCopyService extends Context.Service<
   ProjectFolderCopyService,
   {
     readonly read: (
-      owner: AuthSessionId,
+      session: CopySession,
       input: ProjectFolderCopyRead,
     ) => Effect.Effect<typeof ProjectFolderCopyReadResult.Type, ProjectFolderCopyError>;
     readonly write: (
-      owner: AuthSessionId,
+      session: CopySession,
       input: ProjectFolderCopyWrite,
     ) => Effect.Effect<typeof ProjectFolderCopyWriteResult.Type, ProjectFolderCopyError>;
   }
@@ -55,6 +74,8 @@ export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const home = yield* HostProcess.HomeDirectory;
   const isWindows = yield* HostProcess.isWindows;
+  const stagingRoot = yield* stagingDirectory;
+  const scope = yield* Effect.scope;
   const leases = new Map<string, Lease>();
 
   const reap = Effect.fnUntraced(function* () {
@@ -78,7 +99,7 @@ export const make = Effect.gen(function* () {
     operation: (lease: Lease) => Effect.Effect<A, ProjectFolderCopyError>,
     cancelResult?: A,
   ): Effect.Effect<A, ProjectFolderCopyError> =>
-    Effect.uninterruptible(
+    Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         let lease = leases.get(key);
         if (!lease) {
@@ -92,7 +113,7 @@ export const make = Effect.gen(function* () {
             return yield* new ProjectFolderCopyError({
               message: "Too many project copies are active. Try again in a few minutes.",
             });
-          lease = { copy: makeProjectFolderCopy(), lastUse: 0, users: 0 };
+          lease = { copy: makeProjectFolderCopy(stagingRoot), lastUse: 0, users: 0 };
           leases.set(key, lease);
         }
         if (lease.cancelled) {
@@ -101,23 +122,28 @@ export const make = Effect.gen(function* () {
         }
         if (action === "cancel") lease.cancelled = true;
         lease.users++;
-        return yield* operation(lease).pipe(
+        const held = lease;
+        // A dropped socket only stops waiting. The server scope stops the operation itself.
+        const fiber = yield* operation(held).pipe(
+          Effect.interruptible,
           Effect.onExit(() =>
             Effect.gen(function* () {
-              lease.lastUse = yield* Clock.currentTimeMillis;
-              lease.users--;
-              if (lease.cancelled && lease.users === 0) {
-                yield* lease.copy.close;
+              held.lastUse = yield* Clock.currentTimeMillis;
+              held.users--;
+              if (held.cancelled && held.users === 0) {
+                yield* held.copy.close;
                 leases.delete(key);
               }
             }),
           ),
+          Effect.forkIn(scope, { startImmediately: true }),
         );
+        return yield* restore(Fiber.join(fiber));
       }),
     );
 
-  const read = Effect.fnUntraced(function* (owner: AuthSessionId, input: ProjectFolderCopyRead) {
-    const key = `${owner}:source:${input.copyId}`;
+  const read = Effect.fnUntraced(function* (session: CopySession, input: ProjectFolderCopyRead) {
+    const key = `${ownerOf(session)}:source:${input.copyId}`;
     switch (input._tag) {
       case "prepare":
         return yield* withLease(
@@ -160,8 +186,8 @@ export const make = Effect.gen(function* () {
     }
   });
 
-  const write = Effect.fnUntraced(function* (owner: AuthSessionId, input: ProjectFolderCopyWrite) {
-    const key = `${owner}:destination:${input.copyId}`;
+  const write = Effect.fnUntraced(function* (session: CopySession, input: ProjectFolderCopyWrite) {
+    const key = `${ownerOf(session)}:destination:${input.copyId}`;
     switch (input._tag) {
       case "begin":
         return yield* withLease(
@@ -210,6 +236,7 @@ export const make = Effect.gen(function* () {
           "use",
           Effect.fnUntraced(function* (lease: Lease) {
             if (lease.receipt) return lease.receipt;
+            if (lease.failure) return yield* lease.failure;
             if (lease.finishing)
               return yield* new ProjectFolderCopyError({
                 message: "The copied project is still opening.",
@@ -221,8 +248,7 @@ export const make = Effect.gen(function* () {
                 message: "The project copy destination is unavailable.",
               });
             lease.finishing = true;
-            const finish = Effect.gen(function* () {
-              const workspaceRoot = yield* lease.copy.finish(input.copyId);
+            const finish = Effect.fnUntraced(function* (workspaceRoot: string) {
               yield* projectService
                 .create({
                   commandId: CommandId.make(`project-folder-copy:${target.projectId}`),
@@ -241,7 +267,16 @@ export const make = Effect.gen(function* () {
               lease.receipt = { _tag: "finished", projectId: target.projectId };
               return lease.receipt;
             });
-            return yield* finish.pipe(
+            // Once extraction commits, shutdown waits for the registration too.
+            return yield* Effect.uninterruptibleMask((restore) =>
+              restore(lease.copy.finish(input.copyId)).pipe(Effect.flatMap(finish)),
+            ).pipe(
+              // A failed finish is final. A retry after a lost reply still reports why.
+              Effect.tapError((error) =>
+                Effect.sync(() => {
+                  if (!error.retryable) lease.failure = error;
+                }),
+              ),
               Effect.ensuring(
                 Effect.sync(() => {
                   delete lease.finishing;
@@ -261,4 +296,17 @@ export const make = Effect.gen(function* () {
   return ProjectFolderCopyService.of({ read, write });
 });
 
-export const layer = Layer.effect(ProjectFolderCopyService, make);
+// The server holds its state directory's ownership lock, so anything staged here is left over.
+const removeAbandonedArchives = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  yield* fs.remove(yield* stagingDirectory, { recursive: true, force: true });
+}).pipe(
+  Effect.catchCause((cause) =>
+    Effect.logWarning("Could not remove unfinished project copies.", { cause }),
+  ),
+);
+
+export const layer = Layer.effect(
+  ProjectFolderCopyService,
+  removeAbandonedArchives.pipe(Effect.andThen(make)),
+);
