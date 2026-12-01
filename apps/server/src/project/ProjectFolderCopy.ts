@@ -205,7 +205,7 @@ async function packFolder(rootPath: string, outputPath: string, abortSignal: Abo
   zip.on("error", (error: Error) => archiveStream.destroy(error));
   try {
     await visit("");
-    zip.end({ forceZip64Format: true });
+    zip.end({ forceZip64Format: true, comment: "" });
     await transfer;
   } catch (error) {
     archiveStream.destroy();
@@ -292,7 +292,9 @@ async function unpackFolder(archive: Incoming, signal: AbortSignal) {
         const file = await NodeFSP.open(target, "wx", 0o600 | (mode & 0o111));
         try {
           const stream = await zip.openReadStreamPromise(entry);
-          await file.writeFile(guardWrites(stream), { signal });
+          for await (const bytes of guardWrites(stream)) {
+            await file.writeFile(bytes, { signal });
+          }
           const modified = entry.getLastModDate();
           await file.utimes(modified, modified);
         } finally {

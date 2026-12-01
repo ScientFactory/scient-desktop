@@ -7,6 +7,7 @@ import {
   CommandId,
   DEFAULT_SERVER_SETTINGS,
   ORCHESTRATION_V2_WS_METHODS,
+  PROJECT_FOLDER_COPY_CHUNK_BYTES,
   EnvironmentFilePath,
   ThreadSectionId,
   GitCommandError,
@@ -863,7 +864,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         const sourceId = ProjectId.make("folder-copy-source");
         const targetId = ProjectId.make("folder-copy-target");
         const copyId = NodeCrypto.randomUUID();
-        const contents = Uint8Array.of(0, 15, 91, 255);
+        const contents = Uint8Array.from(
+          NodeCrypto.randomBytes(PROJECT_FOLDER_COPY_CHUNK_BYTES + 17),
+        );
         yield* fs.makeDirectory(sourceRoot);
         yield* fs.writeFile(path.join(sourceRoot, ".sample.bin"), contents);
 
@@ -901,18 +904,25 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
                 size: prepared.size,
                 unpackedSize: prepared.unpackedSize,
               });
-              const chunk = yield* source[WS_METHODS.projectsFolderCopyRead]({
-                _tag: "chunk",
-                copyId,
-                offset: 0,
-              });
-              if (chunk._tag !== "chunk") return assert.fail("Expected archive bytes.");
-              yield* target[WS_METHODS.projectsFolderCopyWrite]({
-                _tag: "chunk",
-                copyId,
-                offset: 0,
-                bytes: chunk.bytes,
-              });
+              let offset = 0;
+              let chunkCount = 0;
+              while (offset < prepared.size) {
+                const chunk = yield* source[WS_METHODS.projectsFolderCopyRead]({
+                  _tag: "chunk",
+                  copyId,
+                  offset,
+                });
+                if (chunk._tag !== "chunk") return assert.fail("Expected archive bytes.");
+                yield* target[WS_METHODS.projectsFolderCopyWrite]({
+                  _tag: "chunk",
+                  copyId,
+                  offset,
+                  bytes: chunk.bytes,
+                });
+                offset += chunk.bytes.length;
+                chunkCount++;
+              }
+              assert.isAbove(chunkCount, 1);
               assert.deepEqual(
                 yield* target[WS_METHODS.projectsFolderCopyWrite]({ _tag: "finish", copyId }),
                 {
