@@ -51,8 +51,10 @@ describe("project folder copy", () => {
       expect(size).toBeGreaterThan(PROJECT_FOLDER_COPY_CHUNK_BYTES);
       yield* target.begin(id, to, size, unpackedSize, digest);
 
-      for (let offset = 0; offset < size;) {
-        const { bytes } = yield* source.read(id, offset);
+      for (let offset = 0, length = 40_001; offset < size; length *= 3) {
+        const limit = Math.min(length, PROJECT_FOLDER_COPY_CHUNK_BYTES);
+        const { bytes } = yield* source.read(id, offset, limit);
+        expect(bytes.length).toBe(Math.min(limit, size - offset));
         yield* target.write(id, offset, bytes);
         offset += bytes.length;
       }

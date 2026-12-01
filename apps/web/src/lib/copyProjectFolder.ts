@@ -27,11 +27,12 @@ const writeFolderCopy = createEnvironmentRpcCommand(connectionAtomRuntime, {
   tag: WS_METHODS.projectsFolderCopyWrite,
 });
 
-// The client drops a socket after 15 seconds without a reply, and one upload frame blocks its
-// pings. Uploads start small and grow only while each one finishes well inside that limit.
-const MIN_WRITE_BYTES = 256 * 1024;
-const GROW_WRITE_BELOW_MS = 1_000;
-const SHRINK_WRITE_ABOVE_MS = 4_000;
+// The connection supervisor can replace a socket about 1.5 seconds (LAN) or 3.5 seconds after an
+// unanswered request, and health checks wait behind a chunk in either direction. Chunks start
+// small, and a doubled one should still finish inside the shorter limit.
+const MIN_CHUNK_BYTES = 32 * 1024;
+const GROW_CHUNK_BELOW_MS = 700;
+const SHRINK_CHUNK_ABOVE_MS = 1_500;
 
 function retryDisposition(error: unknown, admitted: boolean): "connection" | "in-progress" | null {
   if (typeof error !== "object" || error === null || !("_tag" in error)) return null;
@@ -71,6 +72,34 @@ async function withReconnect<A>(
     connectionFailures = disposition === "in-progress" ? 0 : connectionFailures + 1;
     await Effect.runPromise(Effect.sleep(delay), { signal });
   }
+}
+
+/** Sizes one direction's chunks to its link. A retried chunk starts again at the smallest size. */
+function makeChunkPacer(signal: AbortSignal) {
+  let limit = MIN_CHUNK_BYTES;
+  return async <A>(
+    available: number,
+    request: (length: number) => Promise<AtomCommandResult<A, unknown>>,
+  ) => {
+    let length = 0;
+    let startedAt = 0;
+    let retrying = false;
+    const value = await withReconnect(() => {
+      if (retrying) limit = MIN_CHUNK_BYTES;
+      retrying = true;
+      length = Math.min(limit, available);
+      startedAt = performance.now();
+      return request(length);
+    }, signal);
+    const elapsed = performance.now() - startedAt;
+    if (elapsed > SHRINK_CHUNK_ABOVE_MS) {
+      limit = Math.max(MIN_CHUNK_BYTES, Math.floor(length / 2));
+    } else if (elapsed < GROW_CHUNK_BELOW_MS && length === limit) {
+      // A shorter chunk says nothing about whether the link can carry a larger one.
+      limit = Math.min(PROJECT_FOLDER_COPY_CHUNK_BYTES, limit * 2);
+    }
+    return { value, length };
+  };
 }
 
 export type FolderCopyProgress =
@@ -134,34 +163,26 @@ export async function copyProjectFolder(input: {
       false,
     );
     input.onProgress({ phase: "copying", percent: 0 });
+    const pacedRead = makeChunkPacer(signal);
+    const pacedWrite = makeChunkPacer(signal);
     const readChunk = (offset: number) =>
-      withReconnect(
-        () =>
-          runAtomCommand(
-            appAtomRegistry,
-            readFolderCopy,
-            {
-              environmentId: input.source.environmentId,
-              input: { _tag: "chunk", copyId, offset },
-            },
-            options,
-          ),
-        signal,
+      pacedRead(size - offset, (length) =>
+        runAtomCommand(
+          appAtomRegistry,
+          readFolderCopy,
+          {
+            environmentId: input.source.environmentId,
+            input: { _tag: "chunk", copyId, offset, length },
+          },
+          options,
+        ),
       ).then(
-        (chunk) => ({ chunk }),
+        ({ value }) => ({ chunk: value }),
         (error: unknown) => ({ error }),
       );
-    let writeBytes = MIN_WRITE_BYTES;
     const writePart = async (offset: number, bytes: Uint8Array) => {
-      let length = 0;
-      let startedAt = 0;
-      let retrying = false;
-      await withReconnect(() => {
-        if (retrying) writeBytes = MIN_WRITE_BYTES;
-        retrying = true;
-        length = Math.min(writeBytes, bytes.length);
-        startedAt = performance.now();
-        return runAtomCommand(
+      const { length } = await pacedWrite(bytes.length, (length) =>
+        runAtomCommand(
           appAtomRegistry,
           writeFolderCopy,
           {
@@ -169,14 +190,8 @@ export async function copyProjectFolder(input: {
             input: { _tag: "chunk", copyId, offset, bytes: bytes.subarray(0, length) },
           },
           options,
-        );
-      }, signal);
-      const elapsed = performance.now() - startedAt;
-      if (elapsed > SHRINK_WRITE_ABOVE_MS) {
-        writeBytes = Math.max(MIN_WRITE_BYTES, writeBytes / 2);
-      } else if (elapsed < GROW_WRITE_BELOW_MS) {
-        writeBytes = Math.min(PROJECT_FOLDER_COPY_CHUNK_BYTES, writeBytes * 2);
-      }
+        ),
+      );
       return length;
     };
     let nextRead = readChunk(0);
@@ -186,16 +201,20 @@ export async function copyProjectFolder(input: {
       const result = await nextRead;
       if ("error" in result) throw result.error;
       const { chunk } = result;
-      const expectedBytes = Math.min(PROJECT_FOLDER_COPY_CHUNK_BYTES, size - offset);
-      if (chunk._tag !== "chunk" || chunk.bytes.length !== expectedBytes) {
+      // A pre-release source ignores the requested length, so the chunk sets the next offset.
+      if (
+        chunk._tag !== "chunk" ||
+        chunk.bytes.length === 0 ||
+        chunk.bytes.length > size - offset
+      ) {
         throw new Error("The source sent an incomplete project copy.");
       }
       signal.throwIfAborted();
-      const nextOffset = offset + expectedBytes;
+      const { bytes } = chunk;
+      const nextOffset = offset + bytes.length;
       if (nextOffset < size) nextRead = readChunk(nextOffset);
       while (offset < nextOffset) {
-        const remaining = chunk.bytes.subarray(expectedBytes - (nextOffset - offset));
-        offset += await writePart(offset, remaining);
+        offset += await writePart(offset, bytes.subarray(bytes.length - (nextOffset - offset)));
         const nextPercent = Math.floor((offset / size) * 100);
         if (percent !== nextPercent) {
           percent = nextPercent;

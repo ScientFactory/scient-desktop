@@ -162,14 +162,14 @@ export function makeProjectFolderCopy(stagingRoot: string) {
           throw error;
         }
       }),
-    read: (id: string, offset: number) =>
+    read: (id: string, offset: number, length = PROJECT_FOLDER_COPY_CHUNK_BYTES) =>
       run(id, async () => {
         const archive = requireArchive(outgoing, id);
         if (offset >= archive.size) throw new Error("Invalid project copy offset.");
         const bytes = await readArchiveSlice(
           archive,
           offset,
-          Math.min(PROJECT_FOLDER_COPY_CHUNK_BYTES, archive.size - offset),
+          Math.min(length, archive.size - offset),
         );
         return { _tag: "chunk", bytes } as const;
       }),

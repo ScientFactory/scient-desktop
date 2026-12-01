@@ -916,15 +916,29 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
             }),
           ),
         );
+        const firstLength = 32 * 1024;
         let offset = 0;
         let count = 0;
         while (offset < prepared.size) {
           const chunk = yield* Effect.scoped(
             withWsRpcClient(sourceUrl, (source) =>
-              source[WS_METHODS.projectsFolderCopyRead]({ _tag: "chunk", copyId, offset }),
+              source[WS_METHODS.projectsFolderCopyRead]({
+                _tag: "chunk",
+                copyId,
+                offset,
+                // Pre-release clients send no length and expect a full chunk.
+                ...(offset === 0 ? { length: firstLength } : {}),
+              }),
             ),
           );
           if (chunk._tag !== "chunk") return assert.fail("Expected archive bytes.");
+          assert.equal(
+            chunk.bytes.length,
+            Math.min(
+              offset === 0 ? firstLength : PROJECT_FOLDER_COPY_CHUNK_BYTES,
+              prepared.size - offset,
+            ),
+          );
           const request = { _tag: "chunk", copyId, offset, bytes: chunk.bytes } as const;
           yield* Effect.scoped(
             withWsRpcClient(targetUrl, (target) =>

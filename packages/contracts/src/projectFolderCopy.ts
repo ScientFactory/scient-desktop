@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { NonNegativeInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NonNegativeInt, PositiveInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 export const PROJECT_FOLDER_COPY_CHUNK_BYTES = 2 * 1024 ** 2;
 
@@ -14,7 +14,14 @@ const Cancel = Schema.TaggedStruct("cancel", { copyId: CopyId });
 
 export const ProjectFolderCopyRead = Schema.Union([
   Schema.TaggedStruct("prepare", { copyId: CopyId, projectId: ProjectId }),
-  Schema.TaggedStruct("chunk", { copyId: CopyId, offset: ArchiveSize }),
+  Schema.TaggedStruct("chunk", {
+    copyId: CopyId,
+    offset: ArchiveSize,
+    /** The most bytes to return. Pre-release clients omit it, and pre-release servers ignore it. */
+    length: Schema.optionalKey(
+      PositiveInt.check(Schema.isLessThanOrEqualTo(PROJECT_FOLDER_COPY_CHUNK_BYTES)),
+    ),
+  }),
   Cancel,
 ]);
 export type ProjectFolderCopyRead = typeof ProjectFolderCopyRead.Type;

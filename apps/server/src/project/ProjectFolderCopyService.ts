@@ -178,7 +178,9 @@ export const make = Effect.gen(function* () {
           }),
         );
       case "chunk":
-        return yield* withLease(key, "use", (lease) => lease.copy.read(input.copyId, input.offset));
+        return yield* withLease(key, "use", (lease) =>
+          lease.copy.read(input.copyId, input.offset, input.length),
+        );
       case "cancel":
         return yield* withLease(key, "cancel", (lease) => lease.copy.cancelRead(input.copyId), {
           _tag: "cancelled",

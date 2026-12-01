@@ -47,6 +47,7 @@ it("overlaps the next source read with the current write and commits in byte ord
             });
           if (input._tag === "chunk") {
             reads.push(input.offset);
+            // Like a pre-release source, this one ignores the requested length.
             return AsyncResult.success({
               _tag: "chunk",
               bytes: new Uint8Array(input.offset === 0 ? chunkSize : 1),
@@ -149,7 +150,15 @@ it("allows another reconnect window when the destination confirms it is still fi
 });
 
 type Payload = { input: ProjectFolderCopyRead | ProjectFolderCopyWrite };
+type Direction = "reads" | "uploads";
 const failed = (error: unknown) => AsyncResult.failure(Cause.fail(error));
+
+function chunkRequest(direction: Direction, input: Payload["input"]) {
+  if (input._tag !== "chunk" || "bytes" in input !== (direction === "uploads")) return;
+  const length =
+    "bytes" in input ? input.bytes.length : (input.length ?? PROJECT_FOLDER_COPY_CHUNK_BYTES);
+  return { offset: input.offset, length };
+}
 
 /** A copy of `size` bytes. `intercept` may answer a request in place of the healthy servers. */
 function startCopy(
@@ -173,7 +182,7 @@ function startCopy(
     if (method === WS_METHODS.projectsFolderCopyRead && input._tag === "chunk")
       return AsyncResult.success({
         _tag: "chunk",
-        bytes: new Uint8Array(Math.min(PROJECT_FOLDER_COPY_CHUNK_BYTES, size - input.offset)),
+        bytes: new Uint8Array(Math.min(chunkRequest("reads", input)!.length, size - input.offset)),
       });
     if (input._tag === "finish") return AsyncResult.success({ _tag: "finished", projectId });
     return AsyncResult.success({ _tag: "accepted" });
@@ -242,51 +251,55 @@ it("stops and cleans up both machines instead of retrying when the user cancels"
   ]);
 });
 
-it("grows uploads on a fast link and retries a dropped one at the smallest size", async () => {
-  vi.useFakeTimers();
-  try {
-    const size = 3 * PROJECT_FOLDER_COPY_CHUNK_BYTES;
-    const uploads: { offset: number; length: number }[] = [];
-    let dropped: { offset: number; length: number } | undefined;
-    const { result, projectId } = startCopy(size, (_method, input) => {
-      if (input._tag !== "chunk" || !("bytes" in input)) return;
-      const upload = { offset: input.offset, length: input.bytes.length };
-      if (!dropped && upload.length === PROJECT_FOLDER_COPY_CHUNK_BYTES) {
-        dropped = upload;
-        return failed({ _tag: "RpcClientError" });
+const directions: Direction[] = ["reads", "uploads"];
+
+it.each(directions)(
+  "grows %s to full size on a fast link and retries a dropped one at the smallest size",
+  async (direction) => {
+    vi.useFakeTimers();
+    try {
+      const size = 8 * PROJECT_FOLDER_COPY_CHUNK_BYTES;
+      const full = PROJECT_FOLDER_COPY_CHUNK_BYTES;
+      const chunks: { offset: number; length: number }[] = [];
+      let dropped: { offset: number; length: number } | undefined;
+      const { result, projectId } = startCopy(size, (_method, input) => {
+        const chunk = chunkRequest(direction, input);
+        if (!chunk) return;
+        if (!dropped && chunks.at(-1)?.length === full) {
+          dropped = chunk;
+          return failed({ _tag: "RpcClientError" });
+        }
+        chunks.push(chunk);
+      });
+      await Promise.all([expect(result).resolves.toBe(projectId), vi.runAllTimersAsync()]);
+
+      expect(dropped?.length).toBe(full);
+      const retried = chunks.findIndex((chunk) => chunk.offset === dropped!.offset);
+      expect(chunks[retried]!.length).toBe(chunks[0]!.length);
+      expect(chunks[0]!.length).toBeLessThan(full);
+      expect(chunks.slice(retried).some((chunk) => chunk.length === full)).toBe(true);
+      let copied = 0;
+      for (const chunk of chunks) {
+        expect(chunk.offset).toBe(copied);
+        copied += chunk.length;
       }
-      uploads.push(upload);
-    });
-    await Promise.all([expect(result).resolves.toBe(projectId), vi.runAllTimersAsync()]);
-
-    expect(dropped).toBeDefined();
-    const retried = uploads.find((upload) => upload.offset === dropped!.offset)!;
-    expect(retried.length).toBe(uploads[0]!.length);
-    expect(retried.length).toBeLessThan(dropped!.length);
-    let received = 0;
-    for (const upload of uploads) {
-      expect(upload.offset).toBe(received);
-      received += upload.length;
+      expect(copied).toBe(size);
+    } finally {
+      vi.useRealTimers();
     }
-    expect(received).toBe(size);
-  } finally {
-    vi.useRealTimers();
-  }
-});
+  },
+);
 
-it("shrinks uploads that take too long", async () => {
+it.each(directions)("shrinks %s that take too long", async (direction) => {
   vi.useFakeTimers();
   try {
     const lengths: number[] = [];
-    const { result, projectId } = startCopy(
-      2 * PROJECT_FOLDER_COPY_CHUNK_BYTES,
-      (_method, input) => {
-        if (input._tag !== "chunk" || !("bytes" in input)) return;
-        lengths.push(input.bytes.length);
-        // The second upload leaves room in its 2 MiB chunk, so only pacing can shrink the third.
-        if (lengths.length === 2) vi.advanceTimersByTime(8_000);
-      },
-    );
+    const { result, projectId } = startCopy(PROJECT_FOLDER_COPY_CHUNK_BYTES, (_method, input) => {
+      const chunk = chunkRequest(direction, input);
+      if (!chunk) return;
+      lengths.push(chunk.length);
+      if (lengths.length === 2) vi.advanceTimersByTime(8_000);
+    });
     await Promise.all([expect(result).resolves.toBe(projectId), vi.runAllTimersAsync()]);
     expect(lengths[1]).toBeGreaterThan(lengths[0]!);
     expect(lengths[2]).toBeLessThan(lengths[1]!);
@@ -294,3 +307,33 @@ it("shrinks uploads that take too long", async () => {
     vi.useRealTimers();
   }
 });
+
+// Limits from the connection supervisor: an upload gets no frame until it ends, so a silent socket
+// is replaced. A read's parts keep its socket alive, but a health check's reply waits behind it.
+it.each([
+  { direction: "uploads", route: "LAN", bitsPerSecond: 1_000_000, limitMs: 1_500 },
+  { direction: "uploads", route: "remote", bitsPerSecond: 500_000, limitMs: 3_500 },
+  { direction: "reads", route: "remote", bitsPerSecond: 1_000_000, limitMs: 15_000 },
+] as const)(
+  "keeps $direction inside the $limitMs ms limit of a slow $route link",
+  async ({ direction, bitsPerSecond, limitMs }) => {
+    vi.useFakeTimers();
+    try {
+      let drops = 0;
+      const { result, projectId } = startCopy(PROJECT_FOLDER_COPY_CHUNK_BYTES, (_method, input) => {
+        const chunk = chunkRequest(direction, input);
+        if (!chunk) return;
+        const encodedBits = (chunk.length * 8 * 4) / 3;
+        const elapsedMs = (encodedBits / bitsPerSecond) * 1_000;
+        vi.advanceTimersByTime(Math.min(elapsedMs, limitMs));
+        if (elapsedMs < limitMs) return;
+        drops++;
+        return failed({ _tag: "ConnectionTransientError" });
+      });
+      await Promise.all([expect(result).resolves.toBe(projectId), vi.runAllTimersAsync()]);
+      expect(drops).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
