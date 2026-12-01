@@ -3267,7 +3267,7 @@ const make = Effect.gen(function* () {
         if (input.target !== undefined && environmentId !== undefined) {
           yield* requireCapability(callerScope);
           const scope = yield* requireThreadScope(callerScope, "delegate_task");
-          // SCIENT-FORK: the turn must still be live, but a newer one cannot widen what was checked.
+          // SCIENT-FORK: the caller must still have a live policy; a newer turn cannot widen `checked`.
           const policy = yield* invocationPolicy(scope);
           // The task's child runs as an ordinary thread there; this thread keeps the task.
           const { taskId } = yield* remoteDelegation.delegate(
