@@ -1618,7 +1618,7 @@ export const ServerSettings = Schema.Struct({
   // Where the built-in General group (unsectioned threads) sits among the
   // sections: 0 is first.
   threadSectionsGeneralIndex: NonNegativeInt.pipe(Schema.withDecodingDefault(Effect.succeed(0))),
-  // Sections agents deleted in the last 30 days, saved with the catalog for Undo.
+  // Sections agents deleted, saved with the catalog for Undo. Clients never see or write these.
   threadSectionsDeleted: Schema.Array(DeletedThreadSection).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
@@ -2164,7 +2164,6 @@ export const ServerSettingsPatch = Schema.Struct({
   // SCIENT-FORK:START — replaces the whole catalog; omitted leaves it alone.
   threadSections: Schema.optionalKey(ThreadSections),
   threadSectionsGeneralIndex: Schema.optionalKey(NonNegativeInt),
-  threadSectionsDeleted: Schema.optionalKey(Schema.Array(DeletedThreadSection)),
   threadSectionsExpected: Schema.optionalKey(ThreadSectionsPrecondition),
   threadSectionsDeleteEmptyAfterDays: Schema.optionalKey(Schema.NullOr(SidebarAutoSettleAfterDays)),
   scientCloudSyncEnabled: Schema.optionalKey(Schema.Boolean),

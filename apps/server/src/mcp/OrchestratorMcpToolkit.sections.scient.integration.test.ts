@@ -115,9 +115,9 @@ it.live("lists actual non-archived membership and refuses occupied deletion", ()
         thread: undefined,
         client: { sessionId: "outside-reader", label: "Reader", access: "read-only" as const },
       };
-      const listed = yield* fx.invokeAs(readOnly, tools.scient_thread_sections_list.name, {
-        projectId,
-      });
+      const outside = yield* fx.invokeAs(readOnly, tools.scient_thread_sections_list.name, {});
+      expect((yield* decodeList(outside.structuredContent)).projectId).toBeNull();
+      const listed = yield* fx.invoke(tools.scient_thread_sections_list.name, {});
       expect(listed.isError).toBe(false);
       const { sections } = yield* decodeList(listed.structuredContent);
       const own = {
@@ -157,10 +157,12 @@ it.live("lists actual non-archived membership and refuses occupied deletion", ()
         action: "delete",
         sectionId: section,
       });
-      expect(yield* decodeManage(refused.structuredContent)).toMatchObject({
-        status: "occupied",
-        blockers: [{ ...own, threadIds: [parentThreadId] }, other],
-      });
+      // Exact, so another project's thread IDs cannot appear.
+      const blocked = yield* decodeManage(refused.structuredContent);
+      expect(blocked.status === "occupied" && blocked.blockers).toEqual([
+        { ...own, threadIds: [parentThreadId] },
+        other,
+      ]);
     }),
   ),
 );
@@ -235,16 +237,35 @@ it.live(
           payload: { sectionId, updatedAt: before[0]!.thread.updatedAt },
         });
         expect((yield* fx.orchestrator.getThreadShell(foreign))?.sectionId ?? null).toBeNull();
+        // A wholly refused move leaves its empty section's cleanup date alone.
+        const empty = yield* createSection(fx, "Empty");
+        const emptySince = "2026-11-01T00:00:00.000Z";
+        const settings = yield* ServerSettings.ServerSettingsService;
+        yield* settings.updateSettings({
+          threadSections: (yield* settings.getSettings).threadSections.map((section) =>
+            section.id === empty ? { ...section, emptySince } : section,
+          ),
+        });
+        const limitedClient = {
+          ...(yield* fx.callerScopeFor(parentThreadId)),
+          thread: undefined,
+          client: { sessionId: "limited", label: "Limited", access: "approval-required" as const },
+        };
+        const refused = yield* fx.invokeAs(limitedClient, tools.scient_thread_sections_move.name, {
+          sectionId: empty,
+          threadIds: [pinned],
+        });
+        expect(yield* decodeMove(refused.structuredContent)).toMatchObject({
+          results: [{ threadId: pinned, status: "failed" }],
+        });
+        expect(
+          (yield* settings.getSettings).threadSections.find(({ id }) => id === empty)?.emptySince,
+        ).toBe(emptySince);
         // A thread above the caller's mode limit fails alone; the one after it still moves.
-        const limited = yield* fx.invokeAs(
-          {
-            ...(yield* fx.callerScopeFor(parentThreadId)),
-            thread: undefined,
-            client: { sessionId: "limited", label: "Limited", access: "approval-required" },
-          },
-          tools.scient_thread_sections_move.name,
-          { sectionId: general, threadIds: [pinned, supervised] },
-        );
+        const limited = yield* fx.invokeAs(limitedClient, tools.scient_thread_sections_move.name, {
+          sectionId: general,
+          threadIds: [pinned, supervised],
+        });
         expect(yield* decodeMove(limited.structuredContent)).toMatchObject({
           results: [
             {
@@ -342,16 +363,19 @@ it.live(
         const settings = yield* ServerSettings.ServerSettingsService;
         const expiredId = ThreadSectionId.make("expired-section");
         const now = yield* DateTime.now;
-        yield* settings.updateSettings({
-          threadSectionsDeleted: [
-            ...(yield* settings.getSettings).threadSectionsDeleted,
-            {
-              section: { id: expiredId, name: "Expired", order: 0 },
-              orderedIds: [expiredId, general],
-              deletedAt: DateTime.formatIso(DateTime.subtract(now, { days: 31 })),
-            },
-          ],
-        });
+        const expired = {
+          section: { id: expiredId, name: "Expired", order: 0 },
+          previousId: null,
+          nextId: general,
+          deletedAt: DateTime.formatIso(DateTime.subtract(now, { days: 31 })),
+        };
+        yield* settings.withThreadSectionCatalog(({ read, write }) =>
+          read.pipe(
+            Effect.flatMap(({ threadSections, threadSectionsDeleted }) =>
+              write({ threadSections }, [...threadSectionsDeleted, expired]),
+            ),
+          ),
+        );
         // A fresh CLI credential: no thread and a new session.
         const freshCli = {
           ...(yield* fx.callerScopeFor(parentThreadId)),

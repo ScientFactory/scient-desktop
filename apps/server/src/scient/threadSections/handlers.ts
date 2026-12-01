@@ -29,12 +29,14 @@ import * as Result from "effect/Result";
 import * as McpToolAccess from "../../mcp/McpToolAccess.ts";
 import { assertNotLinked } from "../../mcp/linkOrigin.ts";
 import {
+  assertTargetWithinLimits,
   dispatchFailure,
   newCommandId,
   readCaller,
   type Caller,
   unavailable,
 } from "../../mcp/threadAccess.ts";
+import { DispatchModeLimit } from "../../orchestration-v2/DispatchModeLimit.ts";
 import * as Project from "../../project/ProjectService.ts";
 import * as ServerSettingsService from "../../serverSettings.ts";
 import { catalogMembership } from "./catalogMembership.ts";
@@ -68,21 +70,23 @@ const projectScope = Effect.fn("ThreadSections.projectScope")(function* (
 const saveLayout = Effect.fn("ThreadSections.saveLayout")(function* <E, R>(
   write: (
     patch: ThreadSectionsPrecondition & {
-      readonly threadSectionsDeleted?: ReadonlyArray<DeletedThreadSection>;
       readonly threadSectionsExpected: ThreadSectionsPrecondition;
     },
+    deleted?: ReadonlyArray<DeletedThreadSection>,
   ) => Effect.Effect<ServerSettings, E, R>,
   current: ThreadSectionsPrecondition,
   layout: SectionLayout,
   // Saved in the same write, so a deletion and its Undo never part.
   deleted?: ReadonlyArray<DeletedThreadSection>,
 ) {
-  const saved = yield* write({
-    threadSections: layout.catalog,
-    threadSectionsGeneralIndex: layout.generalIndex,
-    ...(deleted === undefined ? {} : { threadSectionsDeleted: deleted }),
-    threadSectionsExpected: current,
-  });
+  const saved = yield* write(
+    {
+      threadSections: layout.catalog,
+      threadSectionsGeneralIndex: layout.generalIndex,
+      threadSectionsExpected: current,
+    },
+    deleted,
+  );
   if (
     saved.threadSectionsGeneralIndex !== layout.generalIndex ||
     !threadSectionCatalogsEqual(saved.threadSections, layout.catalog) ||
@@ -115,21 +119,18 @@ const restorable = Effect.fn("ThreadSections.restorable")(function* (
   );
 });
 
-/** Restore beside a surviving neighbor without undoing any later reorder. */
+/** Restore beside a surviving neighbor, or last, without undoing any later reorder. */
 function restoreLayout(
   current: ThreadSectionsPrecondition,
-  { section, orderedIds }: DeletedThreadSection,
+  { section, previousId, nextId }: DeletedThreadSection,
 ): SectionLayout {
   const catalog = readThreadSections(current.threadSections);
   const order = sectionLayoutOrder(catalog, current.threadSectionsGeneralIndex);
-  const oldIndex = orderedIds.indexOf(section.id);
-  const next = orderedIds.slice(oldIndex + 1).find((id) => order.includes(id));
-  const previous = orderedIds.slice(0, oldIndex).findLast((id) => order.includes(id));
   const index =
-    next !== undefined
-      ? order.indexOf(next)
-      : previous !== undefined
-        ? order.indexOf(previous) + 1
+    nextId !== null && order.includes(nextId)
+      ? order.indexOf(nextId)
+      : previousId !== null && order.includes(previousId)
+        ? order.indexOf(previousId) + 1
         : order.length;
   // A restored section starts a fresh empty-section clock.
   const { emptySince: _emptySince, ...restored } = section;
@@ -144,10 +145,10 @@ const moveTargetFailure = (threadId: ThreadId) =>
 
 export const layer = McpToolAccess.toLayer(ThreadSectionsToolkit, {
   scient_thread_sections_list: McpToolAccess.reads(
-    Effect.fnUntraced(function* (input) {
+    Effect.fnUntraced(function* () {
       const context = yield* readCaller();
       yield* assertNotLinked(context, "list this environment's section catalog and project usage");
-      const projectId = yield* projectScope(context, input.projectId);
+      const projectId = context.caller?.projectId ?? null;
       const { environmentId } = context.scope;
       const settings = yield* ServerSettingsService.ServerSettingsService;
       return yield* settings
@@ -203,8 +204,8 @@ export const layer = McpToolAccess.toLayer(ThreadSectionsToolkit, {
           Effect.fnUntraced(function* ({ read, write: persist }) {
             const current = yield* read;
             const context = yield* check;
-            const write = (patch: Parameters<typeof persist>[0]) =>
-              check.pipe(Effect.andThen(persist(patch)));
+            const write = (...edit: Parameters<typeof persist>) =>
+              check.pipe(Effect.andThen(persist(...edit)));
             const projectId = yield* projectScope(context, input.projectId);
             const { environmentId } = context.scope;
             const catalog = readThreadSections(current.threadSections);
@@ -325,7 +326,8 @@ export const layer = McpToolAccess.toLayer(ThreadSectionsToolkit, {
               ...(yield* restorable(current)),
               {
                 section: layout.removed.section,
-                orderedIds: order,
+                previousId: order[order.indexOf(sectionId) - 1] ?? null,
+                nextId: order[order.indexOf(sectionId) + 1] ?? null,
                 deletedAt: DateTime.formatIso(yield* DateTime.now),
               },
             ]);
@@ -344,6 +346,7 @@ export const layer = McpToolAccess.toLayer(ThreadSectionsToolkit, {
       const ids = input.threadIds ?? (context.caller === undefined ? [] : [context.caller.id]);
       if (ids.length === 0)
         return yield* invalid("Pass threadIds when calling from outside a thread.");
+      const limits = (yield* DispatchModeLimit) ?? context.limits;
       const targets = yield* Effect.forEach(
         new Set(ids),
         Effect.fnUntraced(function* (threadId) {
@@ -363,7 +366,9 @@ export const layer = McpToolAccess.toLayer(ThreadSectionsToolkit, {
               failure: invalid("Unarchive this thread before moving it to another section."),
             };
           }
-          return { threadId, failure: undefined };
+          // Checked before the section is marked occupied, and again under the thread's lock.
+          const limited = yield* assertTargetWithinLimits(limits, shell).pipe(Effect.result);
+          return { threadId, failure: Result.isFailure(limited) ? limited.failure : undefined };
         }),
       );
       const sectionId = input.sectionId === general ? null : input.sectionId;
@@ -413,7 +418,8 @@ export const layer = McpToolAccess.toLayer(ThreadSectionsToolkit, {
                       error.mode === "runtime"
                         ? "runtime_mode_escalation_denied"
                         : "interaction_mode_escalation_denied",
-                    message: error.message,
+                    // The thread may have left this project, so its modes stay private.
+                    message: "This thread's mode is above this caller's limit.",
                   })
                 : dispatchFailure(error),
             ),

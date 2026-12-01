@@ -26,14 +26,19 @@ export function applyThreadSectionsPrecondition(
           threadSections: keepCreatedInProjects(current.threadSections, rest.threadSections),
         };
   }
-  const {
-    threadSections: _sections,
-    threadSectionsGeneralIndex: _generalIndex,
-    threadSectionsDeleted: _deleted,
-    ...others
-  } = rest;
+  const { threadSections: _sections, threadSectionsGeneralIndex: _generalIndex, ...others } = rest;
   return others;
 }
+
+/** Saves Undo history only with the catalog edit it belongs to; a dropped stale edit keeps it. */
+export const withDeletedSections = (
+  next: ServerSettings,
+  applied: ServerSettingsPatch,
+  deleted: ServerSettings["threadSectionsDeleted"] | undefined,
+): ServerSettings =>
+  deleted === undefined || applied.threadSections === undefined
+    ? next
+    : { ...next, threadSectionsDeleted: deleted };
 
 /**
  * createdInProjects is add-only and excluded from preconditions for old-client compatibility. Merge

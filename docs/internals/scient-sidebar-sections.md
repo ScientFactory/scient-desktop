@@ -142,12 +142,17 @@ Deletion refuses an occupied section and names the projects that use it.
 - **One gate:** filing and catalog edits share it, so a deletion and a new filing cannot both win.
   Filing takes it inside the thread's lock. Waiting for that lock while holding the gate would let
   one slow fork stall every section operation.
-- **Forks and unarchives need no gate:** one that overlaps a deletion ends as if it ran afterwards,
-  with a retained section ID that shows under General.
-- **Undo:** the settings write that deletes a section also saves it to `threadSectionsDeleted` for
-  30 days, so a restart or a new session cannot lose it. Any full-access caller may undo, since each
-  could already recreate the section. Restoring keeps the ID, so retained members return, and puts
-  the section beside a surviving neighbor without undoing later reorders.
+- **Forks and unarchives need no gate:** if deletion sees the thread, it refuses. Otherwise the
+  result matches a deletion that ran first: the thread keeps its section ID and shows under General.
+- **Undo:** the settings write that deletes a section also saves it, with its two neighbors, to
+  `threadSectionsDeleted`. It can be undone for 30 days, so a restart or a new session cannot lose
+  it. The history stays on the server: clients neither receive nor write it, and a stale edit leaves
+  it alone. Any full-access caller may undo, since each could already recreate the section. Restoring
+  keeps the ID, so retained members return, and puts the section beside a surviving neighbor, or
+  last, without undoing later reorders. An older server version drops the history when it saves
+  settings.
+- **Locked settings:** a catalog edit is compared with the settings callers see, which include the
+  administrator's locks.
 
 **General is built in.**
 

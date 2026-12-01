@@ -80,10 +80,14 @@ import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
 // SCIENT-FORK:START
-import { applyThreadSectionsPrecondition } from "./scient/threadSections/settingsPrecondition.ts";
+import {
+  applyThreadSectionsPrecondition,
+  withDeletedSections,
+} from "./scient/threadSections/settingsPrecondition.ts";
 import {
   makeThreadSectionSettingsGate,
   type WithThreadSectionCatalog,
+  type WriteCatalog,
 } from "./scient/threadSections/settingsGate.ts";
 // SCIENT-FORK:END
 import {
@@ -222,6 +226,8 @@ export function redactServerSettingsForClient(
   return redactMcpServerSecrets({
     ...shaped,
     legacyProjectSpeechWordWrites: {},
+    // SCIENT-FORK: section Undo history stays on the server.
+    threadSectionsDeleted: [],
     ...(LEGACY_WORDS_TRANSITION_ENABLED
       ? {}
       : {
@@ -547,14 +553,20 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   });
   // SCIENT-FORK:END
 
-  const updateSettings = (patch: ServerSettingsPatch) =>
+  const updateSettings: WriteCatalog<ServerSettingsPatch> = (patch, deletedSections) =>
     updateTestSettings((currentSettings) =>
       translateLegacyProviderSettingsPatch(
         currentSettings,
         applyThreadSectionsPrecondition(currentSettings, patch),
         "test settings",
       ).pipe(
-        Effect.map((translatedPatch) => applyServerSettingsPatch(currentSettings, translatedPatch)),
+        Effect.map((translatedPatch) =>
+          withDeletedSections(
+            applyServerSettingsPatch(currentSettings, translatedPatch),
+            translatedPatch,
+            deletedSections,
+          ),
+        ),
       ),
     );
 
@@ -2247,18 +2259,25 @@ const make = Effect.gen(function* () {
   });
   // SCIENT-FORK:END
 
-  const updateSettings = (patch: ServerSettingsPatch) =>
+  const updateSettings: WriteCatalog<ServerSettingsPatch> = (patch, deletedSections) =>
     updateAndPersistSettings(patch, (current) =>
       ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
         // SCIENT-FORK:START — thread-section edits apply only to the catalog they were based on.
         Effect.andThen(
           translateLegacyProviderSettingsPatch(
             current,
-            applyThreadSectionsPrecondition(current, patch),
+            // Callers read the catalog with the administrator's locks applied.
+            applyThreadSectionsPrecondition(managed.applyLocks(current), patch),
             settingsPath,
           ),
         ),
-        Effect.map((translatedPatch) => applyServerSettingsPatch(current, translatedPatch)),
+        Effect.map((translatedPatch) =>
+          withDeletedSections(
+            applyServerSettingsPatch(current, translatedPatch),
+            translatedPatch,
+            deletedSections,
+          ),
+        ),
         // SCIENT-FORK:END
       ),
     );
@@ -2329,7 +2348,7 @@ const make = Effect.gen(function* () {
             yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
             const translatedPatch = yield* translateLegacyProviderSettingsPatch(
               current,
-              applyThreadSectionsPrecondition(current, patch),
+              applyThreadSectionsPrecondition(managed.applyLocks(current), patch),
               settingsPath,
             );
             const patched = applyServerSettingsPatch(current, translatedPatch);

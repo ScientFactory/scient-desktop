@@ -43,11 +43,12 @@ export type ThreadSection = typeof ThreadSection.Type;
 export const ThreadSections = Schema.Array(ThreadSection);
 export type ThreadSections = typeof ThreadSections.Type;
 
-/** A section an agent deleted, kept for Undo with the display order it was in. */
+/** A section an agent deleted, kept on the server for Undo beside its old neighbors. */
 export const DeletedThreadSection = Schema.Struct({
   section: ThreadSection,
-  /** Every group ID, General included, before the deletion. */
-  orderedIds: Schema.Array(Schema.String),
+  /** The groups before and after it, General included; null at either end. */
+  previousId: Schema.NullOr(Schema.String),
+  nextId: Schema.NullOr(Schema.String),
   deletedAt: IsoDateTime,
 });
 export type DeletedThreadSection = typeof DeletedThreadSection.Type;
