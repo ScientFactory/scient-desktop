@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ThreadSectionId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -11,16 +12,17 @@ import { layerMemory as SqlitePersistenceMemory } from "../../persistence/Sqlite
 import * as ServerSettingsModule from "../../serverSettings.ts";
 import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
 
-const settingsLayer = ServerSettingsModule.layer.pipe(
+const liveSettings = ServerSettingsModule.layer.pipe(
   Layer.provide(ServerSecretStore.layer),
   Layer.provide(ManagedPolicy.layerTest()),
-  Layer.provideMerge(Layer.fresh(SqlitePersistenceMemory)),
-  Layer.provideMerge(
-    Layer.fresh(
-      ServerConfig.layerTest(process.cwd(), { prefix: "scient-thread-sections-settings-test-" }),
-    ),
+);
+const stateLayer = Layer.mergeAll(
+  Layer.fresh(SqlitePersistenceMemory),
+  Layer.fresh(
+    ServerConfig.layerTest(process.cwd(), { prefix: "scient-thread-sections-settings-test-" }),
   ),
 );
+const settingsLayer = liveSettings.pipe(Layer.provideMerge(stateLayer));
 
 const alpha = { id: ThreadSectionId.make("alpha"), name: "Alpha", order: 0 };
 const beta = { id: ThreadSectionId.make("beta"), name: "Beta", order: 0 };
@@ -60,6 +62,27 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           [alpha.id],
         );
       }).pipe(Effect.provide(settingsLayer)),
+    );
+
+    it.effect("keeps deleted sections for Undo across a server restart", () =>
+      Effect.gen(function* () {
+        const deleted = [
+          { section: alpha, orderedIds: ["alpha", "beta"], deletedAt: "2026-12-01T00:00:00.000Z" },
+        ];
+        // Each build is a new server process on the same state directory.
+        const start = Layer.build(Layer.fresh(liveSettings)).pipe(
+          Effect.map(Context.get(ServerSettingsModule.ServerSettingsService)),
+        );
+        yield* start.pipe(
+          Effect.flatMap((settings) =>
+            settings.updateSettings({ threadSections: [beta], threadSectionsDeleted: deleted }),
+          ),
+          Effect.scoped,
+        );
+        const restarted = yield* (yield* start).getSettings;
+        assert.deepStrictEqual(restarted.threadSections, [beta]);
+        assert.deepStrictEqual(restarted.threadSectionsDeleted, deleted);
+      }).pipe(Effect.scoped, Effect.provide(stateLayer)),
     );
   },
 );

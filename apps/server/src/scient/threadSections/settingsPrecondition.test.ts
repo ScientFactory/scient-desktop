@@ -27,6 +27,7 @@ describe("applyThreadSectionsPrecondition", () => {
       applyThreadSectionsPrecondition(current, {
         threadSections: [beta],
         threadSectionsGeneralIndex: 1,
+        threadSectionsDeleted: [],
         threadSectionsDeleteEmptyAfterDays: 7,
         threadSectionsExpected: { threadSections: [], threadSectionsGeneralIndex: 0 },
       }),

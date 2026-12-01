@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  IsoDateTime,
   NonNegativeInt,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
@@ -35,7 +36,7 @@ const common = {
 const List = Tool.make("scient_thread_sections_list", {
   ...common,
   description:
-    "List the environment's sidebar sections, including General (__general__), in display order. Counts cover all non-archived threads, including older settled threads. Omit projectId to report cross-project usage relative to this thread's project. Outside a thread, an omitted project shows environment totals without a project comparison.",
+    "List sidebar sections, their thread counts per project, and deletions you can undo. `__general__` holds unsectioned threads.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
@@ -55,6 +56,13 @@ const List = Tool.make("scient_thread_sections_list", {
         usedByOtherProjects: Schema.NullOr(Schema.Boolean),
       }),
     ),
+    deleted: Schema.Array(
+      Schema.Struct({
+        sectionId: ThreadSectionId,
+        name: Schema.String,
+        deletedAt: IsoDateTime,
+      }),
+    ),
   }),
   dependencies: [...common.dependencies, ProjectService],
 })
@@ -66,7 +74,7 @@ const List = Tool.make("scient_thread_sections_list", {
 const Manage = Tool.make("scient_thread_sections_manage", {
   ...common,
   description:
-    "Manage the environment's sidebar sections with full access. Use create with name and optional projectId, which defaults to this thread's project. Use rename with sectionId and name. For reorder, pass every section and __general__ once in orderedSectionIds. Delete requires an empty sectionId, so refile all non-archived threads first. Use undo_delete with the returned undoToken within 10 minutes in this session. General can only be reordered.",
+    "Change sidebar sections. Needs full access. reorder: pass every ID, with `__general__`. delete: only a section without unarchived threads. undo_delete: within 30 days.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     action: Schema.Literals(["create", "rename", "reorder", "delete", "undo_delete"]),
@@ -74,13 +82,11 @@ const Manage = Tool.make("scient_thread_sections_manage", {
     sectionId: Schema.optional(ThreadSectionId),
     name: Schema.optional(TrimmedNonEmptyString),
     orderedSectionIds: Schema.optional(Schema.Array(ThreadSectionId)),
-    undoToken: Schema.optional(TrimmedNonEmptyString),
   }),
   success: Schema.Union([
     Schema.Struct({
       status: Schema.Literals(["updated", "unchanged"]),
       sectionId: Schema.optionalKey(ThreadSectionId),
-      undoToken: Schema.optionalKey(Schema.String),
     }),
     Schema.Struct({
       status: Schema.Literal("occupied"),
@@ -107,7 +113,7 @@ const Manage = Tool.make("scient_thread_sections_manage", {
 const Move = Tool.make("scient_thread_sections_move", {
   ...common,
   description:
-    "Move threads into sectionId, or use __general__ for General. Omit threadIds to move this thread. Targets must live on one environment and thread callers can only move threads in their own project. Returns the outcome of each distinct thread ID. Filing keeps pin, settle, snooze, and activity state.",
+    "Move this project's threads to a sidebar section, or out with `__general__`. Omit `threadIds` for this thread.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     sectionId: ThreadSectionId,

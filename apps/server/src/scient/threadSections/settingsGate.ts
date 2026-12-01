@@ -1,4 +1,5 @@
 import type {
+  OrchestrationV2ServerCommand,
   ProjectId,
   ServerSettings,
   ServerSettingsError,
@@ -16,25 +17,52 @@ export const SectionFilingProject = Context.Reference<ProjectId | undefined>(
 
 type CatalogPatch = Pick<
   ServerSettingsPatch,
-  "threadSections" | "threadSectionsGeneralIndex" | "threadSectionsExpected"
+  | "threadSections"
+  | "threadSectionsGeneralIndex"
+  | "threadSectionsDeleted"
+  | "threadSectionsExpected"
 >;
+
+type ReadCatalog = Effect.Effect<
+  Pick<ServerSettings, "threadSections" | "threadSectionsGeneralIndex" | "threadSectionsDeleted">,
+  ServerSettingsError
+>;
+
+/** The catalog a filing checks its target against, read under the gate it holds. */
+export const FilingCatalog = Context.Reference<ReadCatalog>("scient/threadSections/FilingCatalog", {
+  defaultValue: () => Effect.die("A section filing dispatched without its catalog."),
+});
 
 export type WithThreadSectionCatalog = <A, E, R>(
   use: (access: {
-    readonly read: Effect.Effect<
-      Pick<ServerSettings, "threadSections" | "threadSectionsGeneralIndex">,
-      ServerSettingsError
-    >;
+    readonly read: ReadCatalog;
     readonly write: (patch: CatalogPatch) => Effect.Effect<ServerSettings, ServerSettingsError>;
   }) => Effect.Effect<A, E, R>,
 ) => Effect.Effect<A, E, R>;
+
+/**
+ * Holds the gate through a filing's commit, so its section cannot be deleted first. Run this
+ * inside the thread's lock: waiting for that lock while holding the gate would stall every
+ * section operation. Forks and unarchives need no gate, since one that overlaps a deletion ends
+ * as if it ran afterwards, with a retained section ID that shows under General.
+ */
+export const withFilingCatalog = <A, E, R>(
+  command: OrchestrationV2ServerCommand,
+  withCatalog: WithThreadSectionCatalog,
+  commit: Effect.Effect<A, E, R>,
+) =>
+  command.type === "thread.section.set" && command.sectionId !== null
+    ? withCatalog(({ read }) => commit.pipe(Effect.provideService(FilingCatalog, read)))
+    : commit;
 
 /** Serializes explicit filing with catalog writes without holding the general settings write lock. */
 export const makeThreadSectionSettingsGate = Effect.fn("ThreadSections.settingsGate")(function* () {
   const gate = yield* Semaphore.make(1);
   return {
     write<A, E, R>(patch: ServerSettingsPatch, run: Effect.Effect<A, E, R>) {
-      return patch.threadSections !== undefined || patch.threadSectionsGeneralIndex !== undefined
+      return patch.threadSections !== undefined ||
+        patch.threadSectionsGeneralIndex !== undefined ||
+        patch.threadSectionsDeleted !== undefined
         ? gate.withPermit(run)
         : run;
     },

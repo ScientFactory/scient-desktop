@@ -26,7 +26,12 @@ export function applyThreadSectionsPrecondition(
           threadSections: keepCreatedInProjects(current.threadSections, rest.threadSections),
         };
   }
-  const { threadSections: _sections, threadSectionsGeneralIndex: _generalIndex, ...others } = rest;
+  const {
+    threadSections: _sections,
+    threadSectionsGeneralIndex: _generalIndex,
+    threadSectionsDeleted: _deleted,
+    ...others
+  } = rest;
   return others;
 }
 

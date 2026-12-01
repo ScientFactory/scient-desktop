@@ -325,8 +325,12 @@ import {
   isRichWorkflowMemberOwnedBy,
 } from "./scient-fork/NativeWorkflowOwnership.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-// SCIENT-FORK: sidebar filing rechecks project scope under the command lock.
-import { SectionFilingProject } from "../scient/threadSections/settingsGate.ts";
+// SCIENT-FORK: sidebar filing checks its project and target section under the command lock.
+import {
+  FilingCatalog,
+  SectionFilingProject,
+  withFilingCatalog,
+} from "../scient/threadSections/settingsGate.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
 const isMessageQuestionAnswer = Schema.is(
@@ -5478,7 +5482,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} is archived.`,
       });
     }
-    // SCIENT-FORK:START — filing keeps its project fence and elides unchanged metadata.
+    // SCIENT-FORK:START — filing needs a current section and elides unchanged metadata.
     if (command.type === "thread.section.set") {
       const projectId = yield* SectionFilingProject;
       if (projectId !== undefined && projectId !== thread.projectId) {
@@ -5487,6 +5491,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandType: command.type,
           cause: "The thread is no longer in the calling project.",
         });
+      }
+      if (command.sectionId !== null) {
+        const { threadSections } = yield* (yield* FilingCatalog).pipe(mapDispatchError(command));
+        if (!threadSections.some(({ id }) => id === command.sectionId)) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause:
+              "That thread section no longer exists. List sections and choose a current target.",
+          });
+        }
       }
       if ((thread.sectionId ?? null) === command.sectionId) return;
     }
@@ -19545,7 +19560,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // SCIENT-FORK:END
     const dispatch = ids.reduceRight(
       (effect, id) => threadDispatch.withLock(id, effect),
-      dispatchWithReceiptEffect(command),
+      // SCIENT-FORK: filing takes the section catalog's gate inside its thread lock.
+      withFilingCatalog(
+        command,
+        serverSettings.withThreadSectionCatalog,
+        dispatchWithReceiptEffect(command),
+      ),
     );
     // SCIENT-FORK:START — a conversation fork's attempt owns its checkpoint reservation until it
     // commits; a running-turn fork captures the turn's unsaved text before it locks.
@@ -19577,13 +19597,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         Effect.gen(function* () {
           const scope = yield* Effect.scope;
           return yield* conversationForks.withRunningCapture(command, (capture) =>
-            // A fork can restore an archived thread's membership. Order its commit with section deletion.
-            serverSettings
-              .withThreadSectionCatalog(() => dispatch)
-              .pipe(
-                Effect.provideService(RunningForkCapture, capture),
-                Effect.provideService(ForkAttemptScope, scope),
-              ),
+            dispatch.pipe(
+              Effect.provideService(RunningForkCapture, capture),
+              Effect.provideService(ForkAttemptScope, scope),
+            ),
           );
         }),
       );
@@ -19617,11 +19634,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.targetThreadId,
         dispatchWithReceiptEffect(command),
       );
-      return yield* serverSettings.withThreadSectionCatalog(() =>
-        source === null || source.lineage.sideChat === true || target !== null
-          ? targetLocked
-          : threadDispatch.withLock(command.sourceThreadId, targetLocked),
-      );
+      return yield* source === null || source.lineage.sideChat === true || target !== null
+        ? targetLocked
+        : threadDispatch.withLock(command.sourceThreadId, targetLocked);
       // SCIENT-FORK:END
     }
     // SCIENT-FORK:START — a child can start another subagent while deletion waits for its lock.
@@ -19646,7 +19661,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     // SCIENT-FORK:END
     if (command.type === "thread.archive" || command.type === "thread.unarchive") {
-      const commit = threadDispatch.withLock(
+      return yield* threadDispatch.withLock(
         command.threadId,
         liveSideChatIds(command.threadId).pipe(
           Effect.flatMap((cascadeIds) =>
@@ -19658,10 +19673,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ),
         ),
       );
-      // SCIENT-FORK: unarchiving can make retained section membership active again.
-      return yield* command.type === "thread.unarchive"
-        ? serverSettings.withThreadSectionCatalog(() => commit)
-        : commit;
     }
     // Taken before the lineage read, so a message whose read yields keeps its
     // place ahead of later messages to the same thread.

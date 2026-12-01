@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   CommandId,
+  DEFAULT_SERVER_SETTINGS,
   ORCHESTRATION_V2_WS_METHODS,
   EnvironmentFilePath,
   ThreadSectionId,
@@ -2158,7 +2159,21 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       "dispatches V2 creation, section assignment and exact-boundary forks through the real shared websocket RPC",
       () =>
         Effect.gen(function* () {
-          const app = yield* buildAppUnderTest();
+          const sectionId = ThreadSectionId.make("section:ws-native");
+          const app = yield* buildAppUnderTest({
+            layers: {
+              serverSettings: {
+                withThreadSectionCatalog: (use) =>
+                  use({
+                    read: Effect.succeed({
+                      ...DEFAULT_SERVER_SETTINGS,
+                      threadSections: [{ id: sectionId, name: "Native", order: 0 }],
+                    }),
+                    write: () => Effect.die("Filing must not write the catalog"),
+                  }),
+              },
+            },
+          });
           const fs = yield* FileSystem.FileSystem;
           const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "scient-ws-v2-fork-" });
           const projectId = ProjectId.make("transfer-project");
@@ -2184,10 +2199,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
                 worktreePath: null,
                 createdBy: "user",
                 creationSource: "web",
-              });
-              const sectionId = ThreadSectionId.make("section:ws-native");
-              yield* client[WS_METHODS.serverUpdateSettings]({
-                patch: { threadSections: [{ id: sectionId, name: "Native", order: 0 }] },
               });
               yield* client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
                 type: "thread.section.set",

@@ -343,8 +343,8 @@ count includes every non-archived thread that isn't settled, including pinned an
 
 A thread's agent can move threads in that project on the same machine. Catalog changes require
 full access. To delete a section from chat, first move its non-archived threads elsewhere in every
-project that uses it. Ask the same agent to undo the deletion within 10 minutes, while its session
-and the server are still running.
+project that uses it. You can ask any agent with full access to undo the deletion for 30 days, even
+from a new conversation or after restarting Scient.
 
 ### Removing empty sections
 

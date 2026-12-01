@@ -80,8 +80,6 @@ import { withProjectCloneGuard } from "./scient-fork/ThreadDispatchCloneGuard.ts
 import { cancelledBeforeStart, latestRestartContinuation } from "./RestartBackgroundNote.ts";
 import { contextBoundaryOrdinal } from "./contextBoundary.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
-// SCIENT-FORK: validate the catalog target before committing a section move.
-import { dispatchWithCatalog } from "../scient/threadSections/dispatchWithCatalog.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
@@ -886,23 +884,11 @@ const make = Effect.gen(function* () {
     }
   };
 
-  const dispatch: ThreadManagementServiceShape["dispatch"] = (command) => {
-    const commit = orchestrator.dispatch(command);
-    return ensureCommandTranscripts(command).pipe(
+  const dispatch: ThreadManagementServiceShape["dispatch"] = (command) =>
+    ensureCommandTranscripts(command).pipe(
       Effect.andThen(assertDispatchTargetEnabled(command)),
-      // SCIENT-FORK: commit explicit filing under the same gate as catalog deletion.
-      Effect.andThen(
-        command.type === "thread.section.set" && command.sectionId !== null
-          ? dispatchWithCatalog(
-              command,
-              commit,
-              serverSettings.withThreadSectionCatalog,
-              hasReceipt,
-            )
-          : commit,
-      ),
+      Effect.andThen(orchestrator.dispatch(command)),
     );
-  };
 
   const getProjectThreadRecords: ThreadManagementServiceShape["getProjectThreadRecords"] = (
     input,
