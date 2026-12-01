@@ -34,10 +34,7 @@ import * as ServerConfig from "../config.ts";
 import { mcpToolSession, type McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
 import { expandHomePath } from "../os-jank.ts";
 import * as ProcessRunner from "../processRunner.ts";
-import {
-  readLiveServerRuntimeState,
-  type PersistedServerRuntimeState,
-} from "../serverRuntimeState.ts";
+import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
 import { unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 
@@ -109,36 +106,6 @@ export class ThreadUsageError extends Schema.TaggedError<ThreadUsageError>()("Th
     return this.detail;
   }
 }
-
-// SCIENT-FORK:START — local credentials never leave the running local authority.
-export const resolveThreadServerOrigin = Effect.fn("cli.thread.resolveServerOrigin")(function* (
-  state: Pick<PersistedServerRuntimeState, "origin" | "port">,
-) {
-  const invalid = () =>
-    new ThreadUsageError({
-      detail:
-        "The saved server address is not a local HTTP origin with the recorded port. Restart Scient with a loopback listener before using thread commands.",
-    });
-  const url = yield* Effect.try({ try: () => new URL(state.origin), catch: invalid });
-  if (
-    url.protocol !== "http:" ||
-    !(
-      url.hostname === "localhost" ||
-      url.hostname === "[::1]" ||
-      /^127\.\d+\.\d+\.\d+$/.test(url.hostname)
-    ) ||
-    url.username !== "" ||
-    url.password !== "" ||
-    url.pathname !== "/" ||
-    url.search !== "" ||
-    url.hash !== "" ||
-    Number(url.port || "80") !== state.port
-  ) {
-    return yield* invalid();
-  }
-  return url.origin;
-});
-// SCIENT-FORK:END
 
 export class ThreadProjectNotFoundError extends Schema.TaggedError<ThreadProjectNotFoundError>()(
   "ThreadProjectNotFoundError",
@@ -299,7 +266,7 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
     if (Option.isNone(runtimeState)) {
       return yield* new ThreadServerNotRunningError({ baseDir: config.baseDir });
     }
-    const origin = yield* resolveThreadServerOrigin(runtimeState.value);
+    const origin = runtimeState.value.origin;
     const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
     const issued = yield* Effect.acquireRelease(
       environmentAuth.issueMcpClientSession({

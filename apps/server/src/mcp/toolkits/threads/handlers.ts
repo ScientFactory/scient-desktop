@@ -17,9 +17,9 @@ const readFailed = (threadId: ThreadId) => () =>
   toolError("orchestration_error", `Thread ${threadId} could not be read.`);
 
 /**
- * Authority comes from the host-issued invocation, never from the input. Scoping
- * follows upstream's `readThread`: a live caller reads live threads in its own
- * project, and a missing, deleted or other-project thread reads the same.
+ * Authority comes from the host-issued invocation, never from the input. As with
+ * upstream's `readThread`, a caller reads threads in every project, and a missing
+ * or deleted thread reads the same.
  */
 export const readHandoffSummaryForInvocation = Effect.fn("ScientThreadsToolkit.readHandoffSummary")(
   function* (input: ScientHandoffSummaryReadInput) {
@@ -31,7 +31,7 @@ export const readHandoffSummaryForInvocation = Effect.fn("ScientThreadsToolkit.r
     if (caller === null || caller.deletedAt !== null)
       return yield* toolError("thread_not_found", "The calling thread was not found.");
     const target = input.threadId === caller.id ? caller : yield* shell(input.threadId);
-    if (target === null || target.deletedAt !== null || target.projectId !== caller.projectId)
+    if (target === null || target.deletedAt !== null)
       return yield* toolError("thread_not_found", "The thread was not found.");
     const page = yield* projections
       .getContextHandoffSummaryPage(

@@ -2966,10 +2966,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
     openSession: Effect.fn("AcpAdapterV2.openSession")(
       function* (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) {
         const sessionScope = yield* Effect.scope;
-        // SCIENT-FORK:START — Scient Extensions connectors: once any connector reaches this
-        // provider session, its MCP approval prompts can no longer be attributed to Scient.
-        let sessionHasConnectors = false;
-        // SCIENT-FORK:END
         const readMcpContext = (threadId: ThreadId | null) =>
           threadId === null || input.configureMcp === false
             ? Effect.succeed(
@@ -2981,29 +2977,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   callLauncher,
                 ),
               )
-            : // SCIENT-FORK:START — Scient Extensions connectors (see `sessionHasConnectors`).
-              mcpSessions.read(threadId).pipe(
-                Effect.flatMap((session) =>
-                  resolveCommands(session).pipe(
-                    Effect.map((commands) =>
-                      acpMcpContext(
-                        session,
-                        self,
-                        flavor.mcpOverHttp,
-                        flavor.deferMcpTools,
-                        callLauncher,
-                        (server, command) => commands.get(server) ?? command,
-                      ),
-                    ),
-                  ),
-                ),
-                Effect.tap((context) =>
-                  Effect.sync(() => {
-                    if ((context.connectorMcpServers?.length ?? 0) > 0) sessionHasConnectors = true;
-                  }),
-                ),
-              );
-        // SCIENT-FORK:END
+            : Effect.gen(function* () {
+                const session = yield* mcpSessions.read(threadId);
+                const commands = yield* resolveCommands(session);
+                return acpMcpContext(
+                  session,
+                  self,
+                  flavor.mcpOverHttp,
+                  flavor.deferMcpTools,
+                  callLauncher,
+                  (server, command) => commands.get(server) ?? command,
+                );
+              });
         let itemIdentityVersion: 2 | undefined =
           input.initialProviderItemIdentityVersion ??
           (input.initialNativeThreadId === undefined ? 2 : undefined);
@@ -9413,9 +9398,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       context.input.runtimePolicy,
                       params,
                       transportRequestId,
-                      // SCIENT-FORK:START — Scient Extensions connectors (see `sessionHasConnectors`).
-                      sessionHasConnectors,
-                      // SCIENT-FORK:END
                     );
                     if (disposition === undefined || disposition === "ask") {
                       return disposition;

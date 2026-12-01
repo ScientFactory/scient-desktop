@@ -969,17 +969,10 @@ export const layerWithOptions = (
       const prepareMcpSession = (
         threadId: ThreadId,
         providerInstanceId: ProviderInstanceId,
-        // SCIENT-FORK:START — background-wait recovery: the credential records wait support.
-        adapter:
-          | Pick<
-              ProviderAdapter.ProviderAdapterV2["Service"],
-              "driver" | "mcpSessionInjection" | "backgroundWait"
-            >
-          | Pick<
-              ProviderAdapter.ProviderAdapterV2SessionRuntime,
-              "driver" | "mcpSessionInjection" | "awaitBackgroundTasks"
-            >,
-        // SCIENT-FORK:END
+        adapter: Pick<
+          ProviderAdapter.ProviderAdapterV2["Service"],
+          "driver" | "mcpSessionInjection"
+        >,
         // SCIENT-FORK:START Scient Extensions: receipts name sessions without a credential.
         providerSessionId: ProviderSessionId,
         cwd?: string | null,
@@ -1130,15 +1123,14 @@ export const layerWithOptions = (
               Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
               Effect.orElseSucceed(() => false),
             );
-            // SCIENT-FORK:START — background-wait recovery: a session whose runtime can wait gets the grant.
-            const backgroundWait =
-              "awaitBackgroundTasks" in adapter
-                ? adapter.awaitBackgroundTasks !== undefined
-                : "backgroundWait" in adapter && adapter.backgroundWait !== undefined
-                  ? yield* adapter.backgroundWait
-                  : false;
-            if (backgroundWait) capabilities.add("background-wait");
-            // SCIENT-FORK:END
+            const backgroundWait = yield* registry.get(providerInstanceId).pipe(
+              Effect.flatMap((registered) => registered.getCapabilities()),
+              Effect.map((registered) => registered.tools.supportsBackgroundWait === true),
+              Effect.option,
+            );
+            if (Option.getOrElse(backgroundWait, () => false)) {
+              capabilities.add("background-wait");
+            }
             const existing = yield* mcpSessions.read(threadId);
             if (existing !== undefined) {
               // Reserve before async validation so release cannot revoke between validation and reservation.
@@ -1153,6 +1145,9 @@ export const layerWithOptions = (
                     ),
                   ),
                 );
+              // SCIENT-FORK: as in T3, an unread capability keeps the credential in use.
+              if (Option.isNone(backgroundWait) && resolved?.capabilities.has("background-wait"))
+                capabilities.add("background-wait");
               if (
                 resolved !== undefined &&
                 resolved.thread.threadId === threadId &&

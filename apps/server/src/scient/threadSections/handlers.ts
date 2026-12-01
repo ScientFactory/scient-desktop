@@ -138,7 +138,6 @@ export const layer = McpToolAccess.toLayer(ThreadSectionsToolkit, {
   scient_thread_sections_list: McpToolAccess.reads(
     Effect.fnUntraced(function* () {
       const context = yield* readCaller();
-      yield* assertNotLinked(context, "list this environment's section catalog and project usage");
       const projectId = context.caller?.projectId ?? null;
       const { environmentId } = context.scope;
       const settings = yield* ServerSettingsService.ServerSettingsService;

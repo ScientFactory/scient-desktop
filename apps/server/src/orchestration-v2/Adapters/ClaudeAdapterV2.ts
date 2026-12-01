@@ -6959,9 +6959,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
     instanceId: adapterOptions.instanceId,
     driver: CLAUDE_PROVIDER,
     mcpSessionInjection: true,
-    // SCIENT-FORK:START — background-wait recovery: sessions implement awaitBackgroundTasks.
-    backgroundWait: Effect.succeed(true),
-    // SCIENT-FORK:END
     getCapabilities: Effect.fn("ClaudeAdapterV2.getCapabilities")(function () {
       return Effect.succeed(ClaudeProviderCapabilitiesV2);
     }),

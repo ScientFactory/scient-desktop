@@ -145,7 +145,7 @@ describe("Scient awareness", () => {
     expect(wordCount(compute)).toBeLessThanOrEqual(50);
     expect(compute).toContain("saved project scripts with `scient_compute_run_file`");
     expect(compute).toContain("analysis snippets with `scient_compute_run`");
-    expect(compute).toContain("never through the shell");
+    expect(compute).toContain("instead of the shell");
   });
 
   it("adds compact, truthful PDF build guidance", () => {

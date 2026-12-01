@@ -998,10 +998,6 @@ export class ProviderAdapterV2 extends Context.Service<
   {
     /** This configured adapter can inject a host-issued MCP session. Independent of native tools. */
     readonly mcpSessionInjection?: boolean;
-    // SCIENT-FORK:START — background-wait recovery: offer the wait tool only where it works.
-    /** Whether a session opened now implements `awaitBackgroundTasks`. */
-    readonly backgroundWait?: Effect.Effect<boolean>;
-    // SCIENT-FORK:END
     readonly instanceId: ProviderInstanceId;
     readonly driver: ProviderDriverKind;
     /**

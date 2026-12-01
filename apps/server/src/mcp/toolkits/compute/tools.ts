@@ -909,7 +909,7 @@ const ScientResultsExportTool = Tool.make("scient_results_export", {
 
 const ScientResultsVerifyTool = Tool.make("scient_results_verify", {
   description:
-    "Verify a result package inside this project. This runs someone else’s code on the Compute computer. Set allowExecution only when the user agrees. The full report is saved beside the package.",
+    "Verify a result package inside this project. This runs someone else’s code on the Compute computer. Set allowExecution only if the task needs it. The full report is saved beside the package.",
   parameters: ResultHandoffVerifyInput,
   success: ResultHandoffVerifyResult,
   failure: ScientComputeToolError,

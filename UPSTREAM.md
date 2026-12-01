@@ -2725,9 +2725,10 @@ T3's background wait and `delegate_task` refuse calls an agent cannot repair, so
 `background-wait recovery`, `delegate target recovery` and `ID recovery` seams until T3 takes the
 same behaviour (the upstream issue draft is in the analytics-failures review folder).
 
-- **Background wait.** `ProviderAdapterV2.backgroundWait` (Claude, OpenCode v2) is stamped on the
-  MCP credential in `ProviderSessionManager.prepareMcpSession`; `shownWithBackgroundWait` hides
-  `scient_background_wait` from every other provider. The adapters remember finished task ids
+- **Background wait.** As in T3, adapters that declare `supportsBackgroundWait` get the grant in
+  `ProviderSessionManager.prepareMcpSession`, and `shownWithBackgroundWait` hides
+  `scient_background_wait` from every other provider. Scient once used its own flag, which left out
+  Cursor and Antigravity. The Claude and OpenCode v2 adapters remember finished task ids
   (`scientBackgroundWait.ts`, 64 per session) and return them as `settled`, and a registration
   that matches nothing lists up to 5 running, unawaited ids through
   `ThreadManagementBackgroundWaitError.running`. The tool, Claude note and OpenCode instruction say
@@ -2739,8 +2740,7 @@ same behaviour (the upstream issue draft is in the analytics-failures review fol
   capabilities description no longer promises that any catalog model works. `t3_thread_launch`
   keeps T3's exact-model check and message.
 - **IDs.** `task_status` and `task_cancel` misses name the owning thread and its child, from
-  `orchestration_v2_projection_subagents`, each only when it is in the caller's project
-  (`DelegatedTaskOwner.ts`). The task and thread inputs say which ID they take.
+  `orchestration_v2_projection_subagents`, in any project (`DelegatedTaskOwner.ts`). The task and thread inputs say which ID they take.
 
 When T3 ships any of these, take its version and delete the matching seam, helper and test.
 

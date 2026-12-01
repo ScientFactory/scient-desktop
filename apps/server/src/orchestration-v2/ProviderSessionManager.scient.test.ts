@@ -96,7 +96,10 @@ import { BUILT_IN_SKILL_RELEASES } from "../scient/skills/BuiltInSkillReleases.t
 import { ScientSkillSessionPlanner } from "../scient/skills/ScientSkillSession.ts";
 import { prepareScientV2SkillScope } from "../scient/skills/ScientV2SkillTurn.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { codexThreadRuntimeParams } from "./Adapters/CodexAdapterV2.ts";
+import {
+  CodexProviderCapabilitiesV2,
+  codexThreadRuntimeParams,
+} from "./Adapters/CodexAdapterV2.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import { reserveSessionForStartup } from "./scient-provider/StartupSessionHold.ts";
 import {
@@ -213,6 +216,44 @@ it.effect.each(
             enableAgentBrowserAccess: false,
             enableAgentDeviceAccess: false,
           }),
+        }),
+      ),
+    );
+  }),
+);
+
+it.effect.each([
+  { declared: true, title: "grants background waits to an adapter that declares them" },
+  { declared: false, title: "leaves background waits out when the adapter does not" },
+])("ProviderSessionManagerV2 $title", ({ declared }) =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    yield* Effect.gen(function* () {
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const ids = yield* IdAllocator.IdAllocatorV2;
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const threadId = ThreadId.make(`thread-background-wait-${declared}`);
+      const open = Effect.gen(function* () {
+        const providerSessionId = yield* ids.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        return yield* mcpSessions.read(threadId);
+      });
+      const first = yield* open;
+      assert.equal(first?.capabilities.has("background-wait"), declared);
+      // A second session on the thread keeps using the same credential.
+      assert.equal((yield* open)?.authorizationHeader, first?.authorizationHeader);
+    }).pipe(
+      Effect.provide(
+        makeTestLayer({
+          state,
+          idleTimeoutMs: 1000,
+          capabilities: {
+            ...CodexProviderCapabilitiesV2,
+            tools: { ...CodexProviderCapabilitiesV2.tools, supportsBackgroundWait: declared },
+          },
         }),
       ),
     );
