@@ -135,8 +135,9 @@ describe("DesktopInstallTiming", () => {
           },
         },
       ]);
+      // Another window's report does not look for the file again.
       yield* reportReady();
-      assert.lengthOf(f.recorded, 1);
+      assert.lengthOf(f.io, 4);
     }).pipe(Effect.provide(f.layer));
   });
 
