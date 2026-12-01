@@ -63,7 +63,7 @@ export const reportReady = DesktopIpc.makeIpcMethod({
     // Both take their ready time before either logs or writes, so neither counts the other's I/O.
     const recordStartup = Option.isSome(startup)
       ? yield* startup.value.workspaceReady({ projectRestored })
-      : Effect.void;
+      : () => Effect.void;
     const restartCompleted =
       attemptId !== undefined && launchId !== undefined && Option.isSome(timing)
         ? yield* timing.value.workspaceReady({
@@ -73,7 +73,9 @@ export const reportReady = DesktopIpc.makeIpcMethod({
             ...(interaction === undefined ? {} : { interaction }),
           })
         : false;
-    yield* recordStartup;
+    yield* recordStartup(
+      restartCompleted && Option.isSome(timing) ? yield* timing.value.confirmToReadyMs : undefined,
+    );
     return restartCompleted;
   }),
 });

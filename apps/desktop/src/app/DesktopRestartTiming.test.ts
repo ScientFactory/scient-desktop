@@ -5,6 +5,7 @@ import { makeRestartTiming, type RestartTimingEvent } from "./DesktopRestartTimi
 function fixture() {
   const state = { text: null as string | null, writable: true, sequence: 0 };
   const events: RestartTimingEvent[] = [];
+  const io: string[] = [];
   const process = (version: string, launchId: string, processStartedAt = 1_100) => {
     const clock = { wall: processStartedAt + 20, monotonic: 20 };
     const make = makeRestartTiming({
@@ -14,14 +15,19 @@ function fixture() {
       now: Effect.sync(() => ({ ...clock })),
       processId: launchId === "source" ? 100 : 200,
       randomId: Effect.sync(() => `attempt-${++state.sequence}`),
-      read: Effect.sync(() => state.text),
+      read: Effect.sync(() => {
+        io.push("read");
+        return state.text;
+      }),
       write: (text) =>
         Effect.sync(() => {
+          io.push("write");
           if (!state.writable) return false;
           state.text = text;
           return true;
         }),
       remove: Effect.sync(() => {
+        io.push("remove");
         state.text = null;
       }),
       emit: (event) =>
@@ -45,7 +51,7 @@ function fixture() {
     yield* timing.nativeHandoff;
     return timing;
   });
-  return { state, events, process, handoff };
+  return { state, events, io, process, handoff };
 }
 
 it.effect(
@@ -65,7 +71,12 @@ it.effect(
       yield* timing.backendReady;
       next.clock.wall = 1_180;
       next.clock.monotonic = 80;
+      assert.isUndefined(yield* timing.confirmToReadyMs);
+      // The quit's three phases, then this launch's read and claim: nothing else before readiness.
+      assert.deepEqual(f.io.splice(0), ["write", "write", "write", "read", "write"]);
       assert.isTrue(yield* timing.workspaceReady(ack));
+      assert.equal(yield* timing.confirmToReadyMs, 180);
+      assert.deepEqual(f.io, ["remove"]);
       assert.deepEqual(
         f.events.map((event) => event.event),
         [

@@ -33,10 +33,9 @@ export function classifyLaunch(input: {
 }
 
 /**
- * How long a launch took to reach a stage. Steps roughly double, so each one is equally coarse
- * relative to the time: a warm launch on a fast computer lands under 2 s, while a first open the
- * operating system scans or reads from a cold disk can take a minute, so the slow end keeps steps
- * of its own rather than one "over 15 s".
+ * How long a launch or restart took to reach a stage. Steps roughly double, so each one is equally
+ * coarse relative to the time: a warm launch on a fast computer lands under 2 s, while a first open
+ * the operating system scans or reads from a cold disk, or an update restart, can take minutes.
  */
 export function startupBucket(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return "unknown";
@@ -46,7 +45,9 @@ export function startupBucket(ms: number): string {
   if (ms < 15_000) return "8-15s";
   if (ms < 30_000) return "15-30s";
   if (ms < 60_000) return "30-60s";
-  return "over-60s";
+  if (ms < 180_000) return "1-3m";
+  if (ms < 600_000) return "3-10m";
+  return "over-10m";
 }
 
 /** The platform as the analytics contract names it. */
@@ -68,11 +69,12 @@ export class DesktopStartupTiming extends Context.Service<
     readonly windowShown: Effect.Effect<void>;
     /**
      * The renderer reports a connected, hydrated local workspace; only the first report counts.
-     * Takes the ready time when run; the returned effect journals it.
+     * Takes the ready time when run; the returned function journals it, with the update restart
+     * the same report completed, if any.
      */
     readonly workspaceReady: (input: {
       readonly projectRestored: boolean;
-    }) => Effect.Effect<Effect.Effect<void>>;
+    }) => Effect.Effect<(restartReadyMs: number | undefined) => Effect.Effect<void>>;
   }
 >()("@t3tools/desktop/scient/startupTiming/DesktopStartupTiming") {}
 
@@ -99,23 +101,29 @@ export const makeStartupTiming = (input: {
     workspaceReady: Effect.fn("DesktopStartupTiming.workspaceReady")(function* ({
       projectRestored,
     }) {
-      if (reported) return Effect.void;
+      if (reported) return () => Effect.void;
       reported = true;
       const uiReadyMs = yield* input.sinceProcessStart;
-      return input.record({
-        launchKind: input.launchKind,
-        platform: analyticsPlatform(input.platform),
-        architecture:
-          input.architecture === "arm64" || input.architecture === "x64"
-            ? input.architecture
-            : "other",
-        uiReadyBucket: startupBucket(uiReadyMs),
-        ...(backendReadyMs === undefined
-          ? {}
-          : { backendReadyBucket: startupBucket(backendReadyMs) }),
-        ...(windowShownMs === undefined ? {} : { windowShownBucket: startupBucket(windowShownMs) }),
-        projectRestored,
-      });
+      return (restartReadyMs) =>
+        input.record({
+          launchKind: input.launchKind,
+          platform: analyticsPlatform(input.platform),
+          architecture:
+            input.architecture === "arm64" || input.architecture === "x64"
+              ? input.architecture
+              : "other",
+          uiReadyBucket: startupBucket(uiReadyMs),
+          ...(backendReadyMs === undefined
+            ? {}
+            : { backendReadyBucket: startupBucket(backendReadyMs) }),
+          ...(windowShownMs === undefined
+            ? {}
+            : { windowShownBucket: startupBucket(windowShownMs) }),
+          ...(restartReadyMs === undefined
+            ? {}
+            : { restartReadyBucket: startupBucket(restartReadyMs) }),
+          projectRestored,
+        });
     }),
   });
 };

@@ -81,6 +81,8 @@ export interface RestartTiming {
       readonly interaction?: WorkspaceInteraction;
     },
   ) => Effect.Effect<boolean>;
+  /** From Restart now to the usable workspace, once this launch's workspace completed it. */
+  readonly confirmToReadyMs: Effect.Effect<number | undefined>;
   /** The workspace that completed this launch's restart, observed again once it has settled. */
   readonly workspaceSettled: (
     input: RestartReadinessToken & { readonly interaction: WorkspaceInteraction },
@@ -116,6 +118,7 @@ export const makeRestartTiming = Effect.fn("desktop.restartTiming.make")(functio
   let confirmedMonotonic: number | null = null;
   let launched = false;
   let backendAfterLaunch: number | undefined;
+  let completedMs: number | undefined;
   let settling: { readonly attempt: Attempt; readonly readyMonotonic: number } | null = null;
   const emit = Effect.fn("desktop.restartTiming.emit")(function* (
     event: RestartTimingEvent["event"],
@@ -259,12 +262,14 @@ export const makeRestartTiming = Effect.fn("desktop.restartTiming.make")(functio
             )
               return false;
             const now = yield* input.now;
-            if (elapsedWall(now.wall, attempt.confirmedAt) === undefined) {
+            const confirmToReadyMs = elapsedWall(now.wall, attempt.confirmedAt);
+            if (confirmToReadyMs === undefined) {
               yield* abandon("expired-or-clock-changed");
               return false;
             }
+            completedMs = confirmToReadyMs;
             yield* emit("workspace-ready", {
-              confirmToReadyMs: elapsedWall(now.wall, attempt.confirmedAt),
+              confirmToReadyMs,
               launchToReadyMs: Math.max(0, now.monotonic),
               launchToBackendMs: backendAfterLaunch,
               projectRestored: ack.projectRestored,
@@ -278,6 +283,7 @@ export const makeRestartTiming = Effect.fn("desktop.restartTiming.make")(functio
           }),
         ),
     ),
+    confirmToReadyMs: Effect.sync(() => completedMs),
     workspaceSettled: Effect.fn("DesktopRestartTiming.workspaceSettled")(
       (ack: RestartReadinessToken & { readonly interaction: WorkspaceInteraction }) =>
         mutex.withPermits(1)(
