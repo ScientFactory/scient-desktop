@@ -14,7 +14,6 @@ import {
   ModelSelection,
   ProjectId,
   ProjectScript,
-  PROVIDER_DISPLAY_NAMES,
   keepUnknownOverrideKeys,
   ProjectSettingsOverrides,
   type ProviderInstanceConfig,
@@ -140,17 +139,10 @@ const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
 // Conflicting flags resolve to false to preserve user disables.
-const normalizeProviderInstances = (settings: ServerSettings): ServerSettings => {
+const foldProviderInstanceEnabledFlags = (settings: ServerSettings): ServerSettings => {
   let changed = false;
   const providerInstances: Record<string, ProviderInstanceConfig> = {};
-  for (const [instanceId, stored] of Object.entries(settings.providerInstances)) {
-    const hasOldDefaultName =
-      (stored.driver === "cursor" && stored.displayName === "Cursor") ||
-      (stored.driver === "grok" && stored.displayName === "Grok");
-    const instance = hasOldDefaultName
-      ? { ...stored, displayName: PROVIDER_DISPLAY_NAMES[stored.driver] ?? stored.displayName }
-      : stored;
-    changed ||= instance !== stored;
+  for (const [instanceId, instance] of Object.entries(settings.providerInstances)) {
     const config = instance.config;
     // Leave malformed flags for driver schema validation rather than silently repairing them.
     if (
@@ -190,7 +182,7 @@ const normalizeServerSettings = (
 ): Effect.Effect<ServerSettings, ServerSettingsError> =>
   encodeServerSettings(settings).pipe(
     Effect.flatMap(decodeServerSettings),
-    Effect.map(normalizeProviderInstances),
+    Effect.map(foldProviderInstanceEnabledFlags),
     Effect.map((next) => withIdleCompaction(next, globalIdleCompaction(next))),
     Effect.map((next) => ({ ...next, ...deriveLegacyProjectOverrides(next) })),
     Effect.mapError(
@@ -1466,7 +1458,7 @@ const make = Effect.gen(function* () {
     // Preserve the prior runtime behavior where historical use opts a
     // default-off provider instance back in after settings have moved to the
     // provider-instance schema. Explicit disables still take precedence.
-    const providerFolded = normalizeProviderInstances(
+    const providerFolded = foldProviderInstanceEnabledFlags(
       migrateLegacyProviderSettings(settings, legacyProviders ?? {}, providerHistory),
     );
     // SCIENT-FORK:START — the one-time switch-on runs only on a readable settings file, and

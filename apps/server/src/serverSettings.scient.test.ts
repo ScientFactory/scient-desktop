@@ -315,7 +315,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agent feedback h
 });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Grok Build names", (it) => {
-  it.effect("renames saved default names and keeps ids, settings and both providers on", () =>
+  it.effect("keeps the names people gave, ids, settings and both providers on", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const { settingsPath } = yield* ServerConfig.ServerConfig;
@@ -330,7 +330,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Grok Build names
               enabled: true,
               config: { customModels: ["saved-sdk-model"] },
             },
-            cursor_work: { driver: "cursor", displayName: "Work account", enabled: true },
             grok_work: {
               driver: "grok",
               displayName: "Grok",
@@ -345,14 +344,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Grok Build names
       const instance = (id: string) => settings.providerInstances[ProviderInstanceId.make(id)];
       assert.deepInclude(instance("cursor"), {
         driver: ProviderDriverKind.make("cursor"),
-        displayName: "Grok Build",
+        displayName: "Cursor",
         enabled: true,
         config: { customModels: ["saved-sdk-model"] },
       });
-      assert.equal(instance("cursor_work")?.displayName, "Work account");
       assert.deepInclude(instance("grok_work"), {
         driver: ProviderDriverKind.make("grok"),
-        displayName: "Grok CLI (legacy)",
+        displayName: "Grok",
         enabled: true,
         config: { binaryPath: "/opt/grok" },
       });
