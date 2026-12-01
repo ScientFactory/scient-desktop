@@ -1116,8 +1116,9 @@ describe("managed runtime release discovery", () => {
     expect(Object.keys(result.catalog.providers.omp!.artifacts)).toHaveLength(6);
   });
 
-  it("accepts only a strict Grok stable version", () => {
+  it("accepts only a strict Grok 1.x stable version", () => {
     expect(parseGrokStableVersion("1.0.13\n")).toBe("1.0.13");
+    expect(() => parseGrokStableVersion("2.0.6")).toThrow(/only Grok 1\.x/u);
     expect(() => parseGrokStableVersion("latest")).toThrow(/invalid/u);
   });
 
