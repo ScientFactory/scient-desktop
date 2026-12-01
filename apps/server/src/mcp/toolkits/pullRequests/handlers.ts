@@ -612,7 +612,12 @@ const make = Effect.gen(function* () {
   });
 
   /** The thread's checkout, its project, and the PR the input names (default: the branch's). */
-  const locate = Effect.fn("PullRequestsToolkit.locate")(function* (input: ThreadPullRequestInput) {
+  // SCIENT-FORK:START — only read callers pass an explicit URL.
+  const locate = Effect.fn("PullRequestsToolkit.locate")(function* (
+    input: ThreadPullRequestInput,
+    url?: string,
+  ) {
+    // SCIENT-FORK:END
     const thread = yield* requireThread(PullRequestForgeError, undefined);
     const project = yield* projectOf(thread, PullRequestForgeError);
     if (project === undefined) {
@@ -639,15 +644,23 @@ const make = Effect.gen(function* () {
         : branchPullRequest === null
           ? null
           : { number: branchPullRequest.number, repository: branchPullRequest.repository };
-    if (named === null) return yield* new PullRequestBranchHasNoneError();
-    const target = yield* resolveTarget(named, project);
+    // SCIENT-FORK:START — explicit URLs go through the same target resolver.
+    const selected = url === undefined ? named : { url };
+    if (selected === null) return yield* new PullRequestBranchHasNoneError();
+    const target = yield* resolveTarget(selected, project);
+    // SCIENT-FORK:END
     const ref: PullRequestRef = {
       projectId: project.id,
       host: target.host,
       repository: target.repository,
       number: target.number,
     };
-    if (input.number === undefined && opened !== undefined && opened.snapshot === null) {
+    if (
+      url === undefined && // SCIENT-FORK: explicit URLs do not need branch verification.
+      input.number === undefined &&
+      opened !== undefined &&
+      opened.snapshot === null
+    ) {
       // Not synced yet, so only the host knows which branch it was opened from.
       const summary = yield* pullRequests.summary(ref).pipe(Effect.mapError(forgeFailure));
       if (summary.headBranch !== thread.branch) return yield* new PullRequestBranchHasNoneError();
@@ -1083,7 +1096,7 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const cursor =
           input.cursor === undefined ? undefined : yield* readCursors.decode(input.cursor);
-        const { target, ref } = yield* locate(input);
+        const { target, ref } = yield* locate(input, input.url); // SCIENT-FORK: explicit PR URLs.
         // A cursor continues the one section it came from, with that read's options.
         const sections: ReadonlyArray<PullRequestReadSection> =
           cursor === undefined
@@ -1406,7 +1419,7 @@ const make = Effect.gen(function* () {
     ),
     ci_logs: McpToolAccess.reads((input) =>
       Effect.gen(function* () {
-        const { target, ref } = yield* locate(input);
+        const { target, ref } = yield* locate(input, input.url); // SCIENT-FORK: explicit PR URLs.
         const checks = yield* pullRequests
           .checkLogs({
             ...ref,

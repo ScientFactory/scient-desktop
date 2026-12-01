@@ -510,6 +510,17 @@ export const ThreadPullRequestInput = Schema.Struct({
 });
 export type ThreadPullRequestInput = typeof ThreadPullRequestInput.Type;
 
+// SCIENT-FORK:START — these read tools accept explicit PR URLs alongside branch defaults.
+const readThreadPullRequestFields = {
+  ...ThreadPullRequestInput.fields,
+  url: Schema.optional(
+    TrimmedNonEmptyString.annotate({
+      description: "Full pull request URL. Takes precedence over repository and number.",
+    }),
+  ),
+};
+// SCIENT-FORK:END
+
 export const PullRequestReadSection = Schema.Literals([
   "body",
   "checks",
@@ -641,9 +652,9 @@ export const MergePullRequestResult = Schema.Struct({
 export type MergePullRequestResult = typeof MergePullRequestResult.Type;
 
 const ReadPullRequestTool = Tool.make("pull_request_read", {
-  description: "Read a PR's state and check counts. `include` adds detail.",
+  description: "PR state and check counts. `include` for more.",
   parameters: Schema.Struct({
-    ...ThreadPullRequestInput.fields,
+    ...readThreadPullRequestFields, // SCIENT-FORK: explicit PR URLs.
     include: Schema.optional(
       Schema.Array(PullRequestReadSection).annotate({
         description: "threads: unresolved review threads.",
@@ -660,8 +671,7 @@ const ReadPullRequestTool = Tool.make("pull_request_read", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
-  .annotate(Tool.OpenWorld, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
+  .annotate(Tool.OpenWorld, true); // SCIENT-FORK: explicit URLs can route without a project remote.
 
 const ListPullRequestsTool = Tool.make("pull_request_list", {
   description: "List PRs in this thread's repository, recently updated first.",
@@ -850,9 +860,9 @@ export const RerunChecksResult = Schema.Struct({
 export type RerunChecksResult = typeof RerunChecksResult.Type;
 
 const CheckLogsTool = Tool.make("ci_logs", {
-  description: "Read the tail of a PR's failing check logs, or one named check's.",
+  description: "Tail failing or named checks.",
   parameters: Schema.Struct({
-    ...ThreadPullRequestInput.fields,
+    ...readThreadPullRequestFields, // SCIENT-FORK: explicit PR URLs.
     check: Schema.optional(TrimmedNonEmptyString),
     tailLines: Schema.optional(
       Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2000 })).annotate({
@@ -868,8 +878,7 @@ const CheckLogsTool = Tool.make("ci_logs", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
-  .annotate(Tool.OpenWorld, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
+  .annotate(Tool.OpenWorld, true); // SCIENT-FORK: explicit URLs can route without a project remote.
 
 const RerunChecksTool = Tool.make("ci_rerun", {
   description: "Re-run a PR's failing checks, or one named check.",
