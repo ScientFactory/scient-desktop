@@ -1,5 +1,4 @@
 import {
-  ALargeSmall,
   Bold,
   Code,
   Italic,
@@ -11,8 +10,6 @@ import {
   Redo2,
   RemoveFormatting,
   Strikethrough,
-  Subscript,
-  Superscript,
   TextInitial,
   TextQuote,
   Underline,
@@ -40,12 +37,6 @@ export function WritingCommandIcon(props: {
       return <Underline className={className} />;
     case "strikethrough":
       return <Strikethrough className={className} />;
-    case "subscript":
-      return <Subscript className={className} />;
-    case "superscript":
-      return <Superscript className={className} />;
-    case "smallCaps":
-      return <ALargeSmall className={className} />;
     case "inlineCode":
       return <Code className={className} />;
     case "clearFormatting":
