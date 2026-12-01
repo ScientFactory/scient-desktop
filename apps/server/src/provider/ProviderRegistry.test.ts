@@ -479,6 +479,7 @@ function makeMutableServerSettingsService(
           return next;
         }),
       updateProjectMcpServer: () => Effect.die("Unexpected MCP server update"),
+      withThreadSectionCatalog: () => Effect.die("unused in this fixture"),
       withSettingsSnapshot: (use) => Ref.get(settingsRef).pipe(Effect.flatMap(use)),
       get streamChanges() {
         return Stream.fromPubSub(changes);
@@ -5987,6 +5988,7 @@ it.layer(
             : settings.getSettings;
         }),
         streamChanges: Stream.empty,
+        withThreadSectionCatalog: () => Effect.die("unused in this fixture"),
         withSettingsSnapshot: (use, options) =>
           Effect.suspend(() => {
             assert.deepStrictEqual(options, { allowUnresolvedSecrets: true });

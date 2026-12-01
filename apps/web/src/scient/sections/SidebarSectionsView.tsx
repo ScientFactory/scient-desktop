@@ -55,7 +55,6 @@ import { useUiStateStore } from "../../uiStateStore";
 import { readEnvironmentSupportsThreadReorder, useThreadSectionActions } from "./actions";
 import { FadeTruncate } from "./FadeTruncate";
 import {
-  GENERAL_SECTION_GROUP_ID,
   type SectionGroup,
   type SectionsDropTarget,
   type SectionsDropPlacement,
@@ -72,6 +71,7 @@ import {
   sectionHeaderItemId,
   sectionRefFromGroupId,
 } from "./logic";
+import { GENERAL_SECTION_GROUP_ID } from "@t3tools/shared/threadSectionCatalog";
 import type { SectionCreateAnchor } from "./NewSectionPopover";
 import { readTypedSectionName } from "./sectionNameInput";
 import { type SectionStatusKind, summarizeSectionStatus } from "./sectionStatus";

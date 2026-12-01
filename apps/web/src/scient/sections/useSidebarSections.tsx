@@ -41,7 +41,6 @@ import {
 import { useThreadSectionCatalogs } from "./catalog";
 import {
   environmentGroupOrder,
-  GENERAL_SECTION_GROUP_ID,
   groupThreadsBySection,
   type SectionGroup,
   type SectionRef,
@@ -50,6 +49,7 @@ import {
   sectionRefFromGroupId,
   SidebarViewMode,
 } from "./logic";
+import { GENERAL_SECTION_GROUP_ID } from "@t3tools/shared/threadSectionCatalog";
 import {
   rememberSectionForNewThread,
   useApplyPendingNewThreadSections,

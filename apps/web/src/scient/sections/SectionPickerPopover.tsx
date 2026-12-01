@@ -16,12 +16,8 @@ import { Popover, PopoverPopup, PopoverTitle } from "../../components/ui/popover
 import { readThreadShell, useQuietThreadShells } from "../../state/entities";
 import { useThreadSectionCatalogs } from "./catalog";
 import { loadedThreadEnvironmentsKeyAtom } from "./loadedEnvironments";
-import {
-  GENERAL_SECTION_GROUP_ID,
-  type SectionRef,
-  sectionGroupId,
-  sectionGroupIdsInProjectScope,
-} from "./logic";
+import { type SectionRef, sectionGroupId, sectionGroupIdsInProjectScope } from "./logic";
+import { GENERAL_SECTION_GROUP_ID } from "@t3tools/shared/threadSectionCatalog";
 import type { SectionCreateAnchor } from "./NewSectionPopover";
 import { type SectionPickerEntry, sectionPickerList } from "./picker";
 import { readSidebarSectionScope } from "./sidebarScope";

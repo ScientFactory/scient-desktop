@@ -119,7 +119,8 @@ vi.mock("../../components/ui/toast", () => ({
 }));
 vi.mock("../../localApi", () => ({ readLocalApi: () => null }));
 
-import { GENERAL_SECTION_GROUP_ID, sectionGroupId } from "./logic";
+import { sectionGroupId } from "./logic";
+import { GENERAL_SECTION_GROUP_ID } from "@t3tools/shared/threadSectionCatalog";
 import { projectRefForSection, useSidebarSections } from "./useSidebarSections";
 
 const LOCAL = EnvironmentId.make("local");

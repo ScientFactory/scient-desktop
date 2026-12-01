@@ -4063,6 +4063,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       });
       assert.equal((yield* orchestrator.getThreadProjection(threadId)).thread.activeOrderKey, "a0");
 
+      yield* (yield* ServerSettings.ServerSettingsService).updateSettings({
+        threadSections: [{ id: ThreadSectionId.make("research"), name: "Research", order: 0 }],
+      });
       const beforeFiling = (yield* orchestrator.getThreadProjection(threadId)).thread;
       yield* orchestrator.dispatch({
         type: "thread.section.set",

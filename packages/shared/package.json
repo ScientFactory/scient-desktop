@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./threadSectionCatalog": {
+      "types": "./src/threadSectionCatalog.ts",
+      "import": "./src/threadSectionCatalog.ts"
+    },
     "./savedDataView": {
       "types": "./src/savedDataView.ts",
       "import": "./src/savedDataView.ts"

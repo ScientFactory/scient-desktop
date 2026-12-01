@@ -325,6 +325,12 @@ import {
   isRichWorkflowMemberOwnedBy,
 } from "./scient-fork/NativeWorkflowOwnership.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+// SCIENT-FORK: sidebar filing checks its project and target section under the command lock.
+import {
+  FilingCatalog,
+  SectionFiling,
+  withFilingCatalog,
+} from "../scient/threadSections/settingsGate.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
 const isMessageQuestionAnswer = Schema.is(
@@ -5476,6 +5482,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} is archived.`,
       });
     }
+    // SCIENT-FORK:START — filing needs a current section and elides unchanged metadata.
+    if (command.type === "thread.section.set") {
+      if (command.sectionId !== null) {
+        const { threadSections } = yield* (yield* FilingCatalog).pipe(mapDispatchError(command));
+        if (!threadSections.some(({ id }) => id === command.sectionId)) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause:
+              "That thread section no longer exists. List sections and choose a current target.",
+          });
+        }
+      }
+      if ((thread.sectionId ?? null) === command.sectionId) return;
+    }
+    // SCIENT-FORK:END
     // Reject reorder after unpin so a raced request cannot restore a cleared pin.
     if (command.type === "thread.pin.reorder" && thread.pinnedAt == null) {
       return yield* new OrchestratorDispatchError({
@@ -19128,6 +19150,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const shell = yield* projectionStore
         .getThreadShell(threadId)
         .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+      // SCIENT-FORK:START — a filing is refused outside its project before its thread's modes show.
+      const filing = command.type === "thread.section.set" ? yield* SectionFiling : undefined;
+      if (filing?.projectId !== undefined && shell !== null && shell.projectId !== filing.projectId)
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The thread is no longer in the calling project.",
+        });
+      // SCIENT-FORK:END
       if (shell !== null) yield* refuseAboveDispatchModeLimit(command, threadId, shell);
     }
 
@@ -19179,6 +19210,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // SCIENT-FORK:START — a refusal already shown, or for a deleted thread, changes nothing.
           command.type === "steer-input.refuse" ||
           // SCIENT-FORK:END
+          // SCIENT-FORK: a thread already in the requested section needs no event.
+          command.type === "thread.section.set" ||
           // A stale visit changes no read state.
           command.type === "thread.visit" ||
           // A read can answer a watch again before a push's reopen lands; nothing is left to clear.
@@ -19528,7 +19561,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // SCIENT-FORK:END
     const dispatch = ids.reduceRight(
       (effect, id) => threadDispatch.withLock(id, effect),
-      dispatchWithReceiptEffect(command),
+      // SCIENT-FORK: filing takes the section catalog's gate inside its thread lock.
+      withFilingCatalog(
+        command,
+        serverSettings.withThreadSectionCatalog,
+        dispatchWithReceiptEffect(command),
+      ),
     );
     // SCIENT-FORK:START — a conversation fork's attempt owns its checkpoint reservation until it
     // commits; a running-turn fork captures the turn's unsaved text before it locks.
