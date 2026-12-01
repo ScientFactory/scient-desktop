@@ -23,7 +23,6 @@ const PROJECT_SEARCH_ENTRIES_MAX_LIMIT = 200;
 const PROJECT_SEARCH_CONTENTS_MAX_LIMIT = 500;
 export const PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH = 256;
 const PROJECT_FILE_PATH_MAX_LENGTH = 4096;
-const PROJECT_OTHER_MUTATION_PATH_MAX_LENGTH = 512;
 const PROJECT_DIRECTORY_PATH_MAX_LENGTH = 512;
 
 export const ProjectScriptIcon = Schema.Literals([
@@ -815,10 +814,8 @@ export class ProjectWriteFileError extends Schema.TaggedError<ProjectWriteFileEr
 
 export const ProjectRenameFileInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
-  relativePath: FilePathString.check(Schema.isMaxLength(PROJECT_OTHER_MUTATION_PATH_MAX_LENGTH)),
-  destinationRelativePath: FilePathString.check(
-    Schema.isMaxLength(PROJECT_OTHER_MUTATION_PATH_MAX_LENGTH),
-  ),
+  relativePath: FilePathString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),
+  destinationRelativePath: FilePathString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),
   /**
    * The revision the client last read. Omitted only for a file it cannot read
    * whole (binary or truncated), which is then renamed without a content check.
@@ -871,7 +868,7 @@ export class ProjectRenameFileError extends Schema.TaggedError<ProjectRenameFile
 
 export const ProjectDeleteFileInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
-  relativePath: FilePathString.check(Schema.isMaxLength(PROJECT_OTHER_MUTATION_PATH_MAX_LENGTH)),
+  relativePath: FilePathString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),
   /** The revision the client last read: a file changed since then is never deleted. */
   expectedRevision: TrimmedNonEmptyString,
   mutationId: Schema.optional(TrimmedNonEmptyString),

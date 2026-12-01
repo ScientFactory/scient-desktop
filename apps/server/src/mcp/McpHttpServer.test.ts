@@ -2452,7 +2452,9 @@ it.effect("hides agent feedback tools from every client, even with the setting o
 );
 
 it.effect(
-  "lists watch tools only to threads that are not delegated children, and forge tools only where the project has a forge",
+  // SCIENT-FORK:START — explicit PR reads are discoverable without a forge.
+  "lists watch tools for parent threads and only URL-capable forge tools without a forge",
+  // SCIENT-FORK:END
   () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -2567,9 +2569,13 @@ it.effect(
         expect(noForgeTools).toEqual(
           expect.arrayContaining(["link_pull_request", "watch_pull_request"]),
         );
+        // SCIENT-FORK:START — explicit PR reads are discoverable without a forge.
         expect(
-          noForgeTools.filter((name) => name.startsWith("pull_request_") || name.startsWith("ci_")),
-        ).toEqual([]);
+          noForgeTools
+            .filter((name) => name.startsWith("pull_request_") || name.startsWith("ci_"))
+            .sort(),
+        ).toEqual(["ci_logs", "pull_request_read"]);
+        // SCIENT-FORK:END
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

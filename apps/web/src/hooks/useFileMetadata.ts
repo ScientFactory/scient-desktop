@@ -72,11 +72,9 @@ export function useFileMetadata(
 ) {
   const canRead = useEnvironmentScope(environmentId ?? null, AuthFilesystemReadScope);
   const threadRef = useContext(FileMetadataThreadContext);
-  // SCIENT-FORK:START — chips stat their literal file name.
   return useEnvironmentQuery(
     environmentId && canRead
       ? getFileMetadataQueryAtom(environmentId, path, cwd, threadRef, true)
       : null,
   ).data;
-  // SCIENT-FORK:END
 }
