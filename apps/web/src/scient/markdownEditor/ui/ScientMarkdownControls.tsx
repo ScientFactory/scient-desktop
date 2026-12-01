@@ -1340,6 +1340,14 @@ function SelectionToolbar({
       />
       <CommandButton
         controller={controller}
+        command="underline"
+        label={messages(WRITING_COMMAND_LABELS.underline)}
+        icon={<WritingCommandIcon command="underline" />}
+        active={active.has("underline")}
+        shortcut="underline"
+      />
+      <CommandButton
+        controller={controller}
         command="inline-code"
         label={messages(WRITING_COMMAND_LABELS.inlineCode)}
         icon={<WritingCommandIcon command="inlineCode" />}

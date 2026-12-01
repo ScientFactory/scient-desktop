@@ -513,6 +513,30 @@ describe("formatting menu focus", () => {
     expect([view.state.selection.from, view.state.selection.to]).toEqual([1, 6]);
   });
 
+  it("underlines from the selection toolbar, whose Underline button then shows pressed", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+    const { view, controller } = await fixture(_fixture, "Hello world.\n");
+    await act(() =>
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1, 6))),
+    );
+    const underline = () =>
+      document.body.querySelector<HTMLButtonElement>(
+        '[role="toolbar"][aria-label="Text formatting"] button[aria-label="Underline"]',
+      );
+    const button = await vi.waitFor(() => {
+      expect(underline()).not.toBeNull();
+      return underline()!;
+    });
+    expect(button.getAttribute("aria-pressed")).toBe("false");
+    await act(() => button.click());
+    await vi.waitFor(() =>
+      expect(controller.session.session.draftSource).toBe("<u>Hello</u> world.\n"),
+    );
+    await vi.waitFor(() => expect(underline()?.getAttribute("aria-pressed")).toBe("true"));
+  });
+
   it("keeps the selection toolbar's size panel open while plus is clicked, with Alt and Shift steps", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
