@@ -60,6 +60,11 @@ export function analyticsPlatform(
   return "other";
 }
 
+/** The architecture as the analytics contract names it. */
+export function analyticsArchitecture(architecture: string): "arm64" | "x64" | "other" {
+  return architecture === "arm64" || architecture === "x64" ? architecture : "other";
+}
+
 export class DesktopStartupTiming extends Context.Service<
   DesktopStartupTiming,
   {
@@ -108,10 +113,7 @@ export const makeStartupTiming = (input: {
         input.record({
           launchKind: input.launchKind,
           platform: analyticsPlatform(input.platform),
-          architecture:
-            input.architecture === "arm64" || input.architecture === "x64"
-              ? input.architecture
-              : "other",
+          architecture: analyticsArchitecture(input.architecture),
           uiReadyBucket: startupBucket(uiReadyMs),
           ...(backendReadyMs === undefined
             ? {}

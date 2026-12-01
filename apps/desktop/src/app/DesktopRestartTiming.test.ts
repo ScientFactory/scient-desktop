@@ -62,7 +62,9 @@ it.effect(
       yield* f.handoff;
       const next = f.process("1.1.0", "target");
       const timing = yield* next.make;
+      assert.isUndefined(yield* timing.confirmedAt);
       yield* timing.launch;
+      assert.equal(yield* timing.confirmedAt, 1_000);
       const token = yield* timing.readinessToken;
       assert.deepEqual(token, { attemptId: "attempt-1", launchId: "target" });
       assert.isNotNull(token);

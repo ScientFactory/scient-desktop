@@ -1018,6 +1018,39 @@ launches. Neither does `app.session.started`: it marks each backend analytics se
 (`ScientAnalytics.ts`), so a desktop process that exits before its backend starts analytics adds
 none, and a backend restart within one launch adds another.
 
+## Windows install timing
+
+`app.install.timing` splits a Windows install into parts. The installer
+([`installTiming.ts`](../../scripts/scient/installTiming.ts)) keeps its start time in memory in
+`.onInit`. As the last step before it may start the app, it writes one small file,
+`com.scientfactory.scient.install-timing.json` in `%LOCALAPPDATA%`: its start and end times, the
+version it installed, whether the app's updater started it (`--updated`), and whether it replaced
+an app (`update`, also for a reinstall of the same version) or not (`fresh`). A registration whose
+app is gone counts as `fresh`. It starts no process and ignores every error, so an error cannot
+fail an install. The write is synchronous and has no time limit of its own, like the template's
+own copy of the whole installer into the same folder just before. The folder is outside the install folder, which
+an update empties and whose permissions the installer restricts.
+
+[`DesktopInstallTiming.ts`](../../apps/desktop/src/scient/installTiming/DesktopInstallTiming.ts)
+does nothing until the workspace is first usable. It then reads the file in the background, deletes
+it and records one fact, under the same gate as startup timing; with analytics off it only deletes
+the file. It records only after the delete succeeds, so a crash can lose the report but never
+repeat it. Only a packaged Windows app does this.
+
+- `installerRunBucket`: installer start to end.
+- `restartToInstallerBucket`: Restart now to installer start, for an update this launch finished
+  and the updater started. An installer the person ran, such as after a failed update, has none.
+- `installerToLaunchBucket`: installer end to this process's start. If an earlier launch never
+  became usable, this covers that launch too.
+
+The app deletes a file for another version and reports nothing. It also reports nothing when the
+times it uses are out of order (a clock that moved). A part that lasted over an hour, such as an app
+opened the next day, or whose time is missing or unreadable is left out; with none left, nothing is
+recorded. The buckets and
+hour-floored send time are startup timing's.
+
+## macOS first install
+
 macOS download-to-first-open time is not measured. The quarantine and `kMDItemDownloadedDate`
 attributes that could date it are missing from many installed apps (an update installs without
 them), and Node reads extended attributes only through a subprocess or a native module.

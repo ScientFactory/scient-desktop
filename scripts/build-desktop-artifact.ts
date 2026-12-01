@@ -1223,6 +1223,7 @@ import {
 } from "./scient/conversationAssociation.ts";
 export { renderWindowsConversationAssociationInclude, WINDOWS_CONVERSATION_ASSOCIATION_INCLUDE };
 import { renderWindowsInstallFolderMacros } from "./scient/installFolderProtection.ts";
+import { renderWindowsInstallTimingMacros } from "./scient/installTiming.ts";
 // SCIENT-FORK:END
 export const DESKTOP_FILE_EXCLUSIONS = [
   "!apps/desktop/resources/file-exchange",
@@ -4928,6 +4929,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     yield* fs.writeFileString(
       path.join(stageResourcesDir, WINDOWS_CONVERSATION_ASSOCIATION_INCLUDE),
       renderWindowsInstallFolderMacros() +
+        renderWindowsInstallTimingMacros() +
         renderWindowsConversationAssociationInclude(
           previewChannel,
           nativePreviewPath !== undefined,

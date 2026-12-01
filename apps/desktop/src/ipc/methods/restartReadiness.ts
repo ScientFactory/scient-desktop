@@ -3,6 +3,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as DesktopRestartTiming from "../../app/DesktopRestartTiming.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
+import * as DesktopInstallTiming from "../../scient/installTiming/DesktopInstallTiming.ts";
 import * as DesktopStartupTiming from "../../scient/startupTiming/DesktopStartupTiming.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
 import * as IpcChannels from "../channels.ts";
@@ -76,6 +77,12 @@ export const reportReady = DesktopIpc.makeIpcMethod({
     yield* recordStartup(
       restartCompleted && Option.isSome(timing) ? yield* timing.value.confirmToReadyMs : undefined,
     );
+    const install = yield* Effect.serviceOption(DesktopInstallTiming.DesktopInstallTiming);
+    if (Option.isSome(install)) {
+      yield* install.value.workspaceReady({
+        restartConfirmedAt: Option.isSome(timing) ? yield* timing.value.confirmedAt : undefined,
+      });
+    }
     return restartCompleted;
   }),
 });
