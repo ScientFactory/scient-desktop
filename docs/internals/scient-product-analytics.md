@@ -1022,10 +1022,13 @@ none, and a backend restart within one launch adds another.
 
 `app.install.timing` splits a Windows install into parts. The installer
 ([`installTiming.ts`](../../scripts/scient/installTiming.ts)) keeps its start time in memory in
-`.onInit`. As the last step before it may start the app, it writes its start and end times and
-whether it found a registered install (`update`) or none (`fresh`) to
-`com.scientfactory.scient.install-timing.json` in `%LOCALAPPDATA%`. It starts no process and
-ignores every error, so it cannot fail an install. The folder is outside the install folder, which
+`.onInit`. As the last step before it may start the app, it writes one small file,
+`com.scientfactory.scient.install-timing.json` in `%LOCALAPPDATA%`: its start and end times, the
+version it installed, whether the app's updater started it (`--updated`), and whether it replaced
+an app (`update`, also for a reinstall of the same version) or not (`fresh`). A registration whose
+app is gone counts as `fresh`. It starts no process and ignores every error, so an error cannot
+fail an install. The write is synchronous and has no time limit of its own, like the template's
+own copy of the whole installer into the same folder just before. The folder is outside the install folder, which
 an update empties and whose permissions the installer restricts.
 
 [`DesktopInstallTiming.ts`](../../apps/desktop/src/scient/installTiming/DesktopInstallTiming.ts)
@@ -1035,12 +1038,15 @@ the file. It records only after the delete succeeds, so a crash can lose the rep
 repeat it. Only a packaged Windows app does this.
 
 - `installerRunBucket`: installer start to end.
-- `restartToInstallerBucket`: Restart now to installer start, for an update this launch finished.
+- `restartToInstallerBucket`: Restart now to installer start, for an update this launch finished
+  and the updater started. An installer the person ran, such as after a failed update, has none.
 - `installerToLaunchBucket`: installer end to this process's start. If an earlier launch never
   became usable, this covers that launch too.
 
-A time that is missing, unreadable, out of order or more than an hour long is left out (an app
-opened the next day, or a clock that moved); with none left, nothing is recorded. The buckets and
+The app deletes a file for another version and reports nothing. It also reports nothing when the
+times it uses are out of order (a clock that moved). A part that lasted over an hour, such as an app
+opened the next day, or whose time is missing or unreadable is left out; with none left, nothing is
+recorded. The buckets and
 hour-floored send time are startup timing's.
 
 ## macOS first install

@@ -13,11 +13,13 @@ import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopUpdateFacts from "../updateOutcomes/DesktopUpdateFacts.ts";
 import * as DesktopInstallTiming from "./DesktopInstallTiming.ts";
 
-function written(processStartedAt = performance.timeOrigin) {
-  const endedAt = Math.floor(processStartedAt) - 1_000;
+function written(appVersion = "1.2.3") {
+  const endedAt = Math.floor(performance.timeOrigin) - 1_000;
   return JSON.stringify({
     version: 1,
+    appVersion,
     kind: "update",
+    fromUpdater: true,
     startedAt: String(endedAt - 75_000),
     endedAt: String(endedAt),
   });
@@ -154,8 +156,15 @@ describe("DesktopInstallTiming", () => {
     { name: "a garbled file", options: { text: "{" }, io: [STAT, "read", "remove"] },
     { name: "a file too large to be its own", options: { size: 5_000 }, io: [STAT, "remove"] },
     {
+      name: "another version's file",
+      options: { text: written("1.2.2") },
+      io: [STAT, "read", "remove"],
+    },
+    {
       name: "a file with no usable time",
-      options: { text: '{"version":1,"kind":"fresh","startedAt":"","endedAt":""}' },
+      options: {
+        text: JSON.stringify({ ...JSON.parse(written()), startedAt: "", endedAt: "" }),
+      },
       io: [STAT, "read", "remove"],
     },
   ])("deletes $name and reports nothing", ({ options, io }) => {

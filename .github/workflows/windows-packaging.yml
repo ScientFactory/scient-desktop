@@ -396,12 +396,6 @@ jobs:
           }
           node scripts/qualify-windows-install-folder.mjs installed "$installDir" "$folderId"
           if ($LASTEXITCODE -ne 0) { throw 'The installer did not protect the upgraded folder' }
-          # SCIENT-FORK:START — the installer's times, read and deleted by the app it installed.
-          node scripts/qualify-windows-install-timing.mjs written update
-          if ($LASTEXITCODE -ne 0) { throw 'The upgrade left no usable install times' }
-          node scripts/qualify-windows-install-timing.mjs consumed "$installDir"
-          if ($LASTEXITCODE -ne 0) { throw 'The upgraded app did not consume the install times' }
-          # SCIENT-FORK:END
           node scripts/qualify-windows-packaged-runtime.mjs "$installDir" --launch-smoke
       - name: Require the upgraded app to accept its server bytecode
         if: ${{ inputs.tier != 'pr' }}
@@ -424,21 +418,20 @@ jobs:
         run: |
           $installDir = 'C:\scient-install-fresh'
           if (Test-Path $installDir) { Remove-Item -Recurse -Force $installDir }
-          # SCIENT-FORK:START — a new user has no registered install; the fixtures above leave one.
-          Get-ChildItem 'HKCU:\Software', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' |
-            Where-Object { $_.GetValue('ShortcutName') -eq 'Scient' -or "$($_.GetValue('DisplayName'))" -like 'Scient *' } |
-            ForEach-Object { Write-Host "Removing $($_.Name)"; Remove-Item -LiteralPath $_.PSPath -Recurse -Force }
-          # SCIENT-FORK:END
           $process = Start-Process (Resolve-Path 'release/Scient-0.6.22-x64.exe').Path -ArgumentList '/S', "/D=$installDir" -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "Installer failed with exit $($process.ExitCode)" }
-          # SCIENT-FORK:START — the installer's times on a first install.
-          node scripts/qualify-windows-install-timing.mjs written fresh
-          if ($LASTEXITCODE -ne 0) { throw 'The first install left no usable install times' }
-          # SCIENT-FORK:END
           node scripts/qualify-windows-packaged-runtime.mjs "$installDir" --launch-smoke
       - name: Require the fresh install to accept its server bytecode
         shell: pwsh
         run: node scripts/native-server-compile-cache.mjs check 'C:\scient-install-fresh' Scient.exe
+      # SCIENT-FORK:START — the installer's times, on installs of their own after the checks above,
+      # so none of those runs differently. It deletes the fresh install and replaces its registration.
+      - name: Time a first install and an update
+        if: ${{ inputs.tier != 'pr' }}
+        shell: pwsh
+        timeout-minutes: 15
+        run: node scripts/qualify-windows-install-timing.mjs (Resolve-Path 'release/Scient-0.6.22-x64.exe').Path 0.6.22 'C:\scient-install-fresh'
+      # SCIENT-FORK:END
       # SCIENT-FORK:START — the full installer with the WSL runtime, on nightly and manual runs
       # only. These steps run despite an earlier failure, so a waived failure never leaves the
       # full package unqualified; each needs the step before it to have succeeded. Last: its

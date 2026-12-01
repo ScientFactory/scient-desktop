@@ -15,7 +15,11 @@ export const decodeInstallerTimes = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
       version: Schema.Literal(1),
+      /** The version it installed: another version's app must not report its times. */
+      appVersion: Schema.String,
       kind: Schema.Literals(["fresh", "update"]),
+      /** Whether the app's updater started it, rather than the person. */
+      fromUpdater: Schema.Boolean,
       startedAt: Schema.String,
       endedAt: Schema.String,
     }),
@@ -23,6 +27,7 @@ export const decodeInstallerTimes = Schema.decodeUnknownOption(
 );
 type InstallerTimes = {
   readonly kind: "fresh" | "update";
+  readonly fromUpdater: boolean;
   readonly startedAt: string;
   readonly endedAt: string;
 };
@@ -30,10 +35,13 @@ type InstallerTimes = {
 function elapsed(start: number | undefined, end: number | undefined): number | undefined {
   if (start === undefined || end === undefined) return undefined;
   const ms = end - start;
-  return Number.isFinite(ms) && ms >= 0 && ms <= MAX_ELAPSED_MS ? ms : undefined;
+  return ms <= MAX_ELAPSED_MS ? ms : undefined;
 }
 
-/** How long each part took; undefined where its times are missing, out of order or too far apart. */
+/**
+ * How long each part took; undefined where its times are missing or too far apart. Times out of
+ * order contradict each other (a clock that moved, or another install), so none is used.
+ */
 export function installerDurations(input: {
   readonly times: InstallerTimes;
   /** When the person chose Restart now for the update this launch finished. */
@@ -43,10 +51,22 @@ export function installerDurations(input: {
   const epochMs = (text: string) => (/^\d{13}$/u.test(text) ? Number(text) : undefined);
   const startedAt = epochMs(input.times.startedAt);
   const endedAt = epochMs(input.times.endedAt);
+  // An installer the person ran is not the one a restart handed off to.
+  const restartConfirmedAt =
+    input.times.kind === "update" && input.times.fromUpdater ? input.restartConfirmedAt : undefined;
+  const known = [restartConfirmedAt, startedAt, endedAt, input.processStartedAt].filter(
+    (time) => time !== undefined,
+  );
+  if (known.some((time, index) => index > 0 && time < known[index - 1]!)) {
+    return {
+      installerRunMs: undefined,
+      restartToInstallerMs: undefined,
+      installerToLaunchMs: undefined,
+    };
+  }
   return {
     installerRunMs: elapsed(startedAt, endedAt),
-    restartToInstallerMs:
-      input.times.kind === "update" ? elapsed(input.restartConfirmedAt, startedAt) : undefined,
+    restartToInstallerMs: elapsed(restartConfirmedAt, startedAt),
     installerToLaunchMs: elapsed(endedAt, input.processStartedAt),
   };
 }

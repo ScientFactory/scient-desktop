@@ -12,14 +12,18 @@ describe("Windows install timing", () => {
   const macros = renderWindowsInstallTimingMacros();
 
   it("writes what the app reads", () => {
-    const line = /FileWrite \$1 '(.*)'/u.exec(macros)?.[1] ?? "";
+    const line = /FileWrite \$2 '(.*)'/u.exec(macros)?.[1] ?? "";
     const text = line
-      .replace("$2", "update")
+      .replace("${VERSION}", "0.6.36-beta.1")
+      .replace("$scientInstallKind", "update")
+      .replace("$1", "true")
       .replace("$scientInstallStartedAt", "1764500000000")
       .replace("$0", "1764500018000");
     assert.deepEqual(Option.getOrUndefined(decodeInstallerTimes(text)), {
       version: 1,
+      appVersion: "0.6.36-beta.1",
       kind: "update",
+      fromUpdater: true,
       startedAt: "1764500000000",
       endedAt: "1764500018000",
     });
@@ -34,18 +38,29 @@ describe("Windows install timing", () => {
     const install = macros.slice(macros.indexOf("!macro scientInstallTimingInstall"));
     assert.match(
       install,
-      /^!macro \w+\n(?: {2}Push \$\d\n){3}[^]*ClearErrors\n {2}Pop \$2\n {2}Pop \$1\n {2}Pop \$0\n!macroend/u,
+      /^!macro \w+\n(?: {2}Push \$\d\n){3} {2}Push \$R9\n[^]*ClearErrors\n {2}Pop \$R9\n {2}Pop \$2\n {2}Pop \$1\n {2}Pop \$0\n!macroend/u,
     );
     // Unused in the uninstaller's build, where NSIS's warning would fail it.
     assert.match(macros, /^!ifndef BUILD_UNINSTALLER\nVar [^]*\n!endif\n$/u);
   });
 
-  it("is the only preInit, and the last step of customInstall", () => {
+  it("calls it an update only when the registered app is there, before it is replaced", () => {
+    const init = /!macro customInit\n([^]*?)!macroend/u.exec(macros)?.[1] ?? "";
+    assert.match(
+      init,
+      /\$PerUserInstallationFolder != ""\n[^]*FileExists\} "\$PerUserInstallationFolder\\\$\{APP_EXECUTABLE_FILENAME\}"/u,
+    );
+  });
+
+  it("is the only preInit and customInit, and the last step of customInstall", () => {
     const installer = NodeFS.readFileSync(
       new URL("../../apps/desktop/resources/installer.nsh", import.meta.url),
       "utf8",
     );
-    assert.notInclude(installer + renderWindowsInstallFolderMacros(), "!macro preInit");
+    assert.notMatch(
+      installer + renderWindowsInstallFolderMacros(),
+      /!macro (?:preInit|customInit)\b/u,
+    );
     assert.deepEqual(
       installer.match(/!insertmacro scient\w+/gu)?.at(-1),
       "!insertmacro scientInstallTimingInstall",

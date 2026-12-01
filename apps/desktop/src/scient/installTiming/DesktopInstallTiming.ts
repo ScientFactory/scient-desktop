@@ -60,7 +60,7 @@ const make = Effect.gen(function* () {
     restartConfirmedAt: number | undefined,
   ) {
     const times = decodeInstallerTimes(yield* take(file));
-    if (Option.isNone(times)) return;
+    if (Option.isNone(times) || times.value.appVersion !== environment.appVersion) return;
     const durations = installerDurations({
       times: times.value,
       restartConfirmedAt,
