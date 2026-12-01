@@ -50,18 +50,12 @@ const projectScope = Effect.fn("ThreadSections.projectScope")(function* (
   { caller }: Caller,
   projectId: ProjectId | undefined,
 ) {
-  if (caller !== undefined) {
-    if (projectId !== undefined && projectId !== caller.projectId) {
-      return yield* invalid("The project was not found.");
-    }
-    return caller.projectId;
-  }
   if (projectId !== undefined) {
     const projects = yield* Project.ProjectService;
     const project = yield* projects.getShell(projectId).pipe(Effect.mapError(unavailable));
     if (Option.isNone(project)) return yield* invalid("The project was not found.");
   }
-  return projectId ?? null;
+  return projectId ?? caller?.projectId ?? null;
 });
 
 const saveLayout = Effect.fn("ThreadSections.saveLayout")(function* <E, R>(
@@ -137,7 +131,7 @@ function restoreLayout(
 const moveTargetFailure = (threadId: ThreadId) =>
   new OrchestratorMcpFailure({
     code: "thread_not_found",
-    message: `Thread ${threadId} was not found in the allowed project and environment.`,
+    message: `Thread ${threadId} was not found.`,
   });
 
 export const layer = McpToolAccess.toLayer(ThreadSectionsToolkit, {
@@ -290,35 +284,6 @@ export const layer = McpToolAccess.toLayer(ThreadSectionsToolkit, {
             }
             const layout = catalogWithoutSection(catalog, generalIndex, sectionId);
             if (layout.removed === null) return yield* sectionMissing();
-            const threads = yield* context.threads
-              .listActiveShellIndex()
-              .pipe(Effect.mapError(unavailable));
-            const members = threads.filter((thread) => thread.sectionId === sectionId);
-            const blockers = catalogMembership(
-              environmentId,
-              new Set([sectionId]),
-              members,
-            )(sectionId).map((blocker) => ({
-              ...blocker,
-              ...(projectId !== null &&
-              blocker.projectId !== projectId &&
-              context.caller !== undefined
-                ? {}
-                : {
-                    threadIds: members
-                      .filter((thread) => thread.projectId === blocker.projectId)
-                      .slice(0, 100)
-                      .map(({ id }) => id),
-                  }),
-            }));
-            if (blockers.length > 0) {
-              return {
-                status: "occupied" as const,
-                sectionId,
-                blockers,
-                next: "Refile the non-archived threads in each listed project, then retry deletion. Open that project in the sidebar or use a credential authorized to move its threads.",
-              };
-            }
             yield* saveLayout(write, current, layout, [
               ...(yield* restorable(current)),
               {
@@ -335,7 +300,7 @@ export const layer = McpToolAccess.toLayer(ThreadSectionsToolkit, {
     }),
   ),
   scient_thread_sections_move: McpToolAccess.writesThreads(
-    // Each target's project and modes are checked under its lock, so one refusal leaves the rest.
+    // Each target's modes are checked under its lock, so one refusal leaves the rest.
     () => [],
     Effect.fnUntraced(function* (input) {
       const context = yield* readCaller();
@@ -349,11 +314,7 @@ export const layer = McpToolAccess.toLayer(ThreadSectionsToolkit, {
           const shell = yield* context.threads
             .getThreadShell(threadId)
             .pipe(Effect.mapError(unavailable));
-          if (
-            shell === null ||
-            shell.deletedAt !== null ||
-            (context.caller !== undefined && shell.projectId !== context.caller.projectId)
-          ) {
+          if (shell === null || shell.deletedAt !== null) {
             return { threadId, failure: moveTargetFailure(threadId) };
           }
           if (shell.archivedAt !== null) {
@@ -389,7 +350,6 @@ export const layer = McpToolAccess.toLayer(ThreadSectionsToolkit, {
           .pipe(
             Effect.provideService(SectionFiling, {
               environmentId: context.scope.environmentId,
-              projectId: context.caller?.projectId,
             }),
             Effect.mapError((error) =>
               error._tag === "OrchestratorThreadAboveModeLimitError"

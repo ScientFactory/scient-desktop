@@ -1,7 +1,6 @@
 import type {
   EnvironmentId,
   OrchestrationV2ServerCommand,
-  ProjectId,
   ServerSettings,
   ServerSettingsError,
   ServerSettingsPatch,
@@ -12,9 +11,9 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Semaphore from "effect/Semaphore";
 
-/** An agent's filing: its project fence, and the environment its section records once filed. */
+/** The environment that a section records once an agent files a thread in it. */
 export const SectionFiling = Context.Reference<
-  { readonly environmentId: EnvironmentId; readonly projectId: ProjectId | undefined } | undefined
+  { readonly environmentId: EnvironmentId } | undefined
 >("scient/threadSections/SectionFiling", { defaultValue: () => undefined });
 
 type CatalogPatch = Pick<

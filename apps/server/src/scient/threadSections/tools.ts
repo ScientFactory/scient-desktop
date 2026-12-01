@@ -15,7 +15,6 @@ import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
 
 import { McpInvocationContext } from "../../mcp/McpInvocationContext.ts";
-import { ProviderSessionManagerV2 } from "../../orchestration-v2/ProviderSessionManager.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
@@ -35,8 +34,7 @@ const common = {
 
 const List = Tool.make("scient_thread_sections_list", {
   ...common,
-  description:
-    "List sidebar sections, their thread counts per project, and deletions you can undo.",
+  description: "List sidebar sections, thread counts per project, and undoable deletions.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
   }),
@@ -72,7 +70,7 @@ const List = Tool.make("scient_thread_sections_list", {
 const Manage = Tool.make("scient_thread_sections_manage", {
   ...common,
   description:
-    "Change sidebar sections. Needs full access. reorder: pass every ID, with `__general__`. delete: only a section without unarchived threads. undo_delete: by `sectionId`, within 30 days.",
+    "Change sidebar sections. Needs full access. reorder: every ID and `__general__`. delete: its threads go to General. undo_delete: by `sectionId`, within 30 days.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     action: Schema.Literals(["create", "rename", "reorder", "delete", "undo_delete"]),
@@ -81,29 +79,11 @@ const Manage = Tool.make("scient_thread_sections_manage", {
     name: Schema.optional(TrimmedNonEmptyString),
     orderedSectionIds: Schema.optional(Schema.Array(ThreadSectionId)),
   }),
-  success: Schema.Union([
-    Schema.Struct({
-      status: Schema.Literals(["updated", "unchanged"]),
-      sectionId: Schema.optionalKey(ThreadSectionId),
-    }),
-    Schema.Struct({
-      status: Schema.Literal("occupied"),
-      sectionId: ThreadSectionId,
-      blockers: Schema.Array(
-        Schema.Struct({
-          ...projectMembership.fields,
-          threadIds: Schema.optionalKey(Schema.Array(ThreadId)),
-        }),
-      ),
-      next: Schema.String,
-    }),
-  ]),
-  dependencies: [
-    ...common.dependencies,
-    ProjectService,
-    SecureRandom.SecureRandom,
-    ProviderSessionManagerV2,
-  ],
+  success: Schema.Struct({
+    status: Schema.Literals(["updated", "unchanged"]),
+    sectionId: Schema.optionalKey(ThreadSectionId),
+  }),
+  dependencies: [...common.dependencies, ProjectService, SecureRandom.SecureRandom],
 })
   .annotate(Tool.Title, "Manage thread sections")
   .annotate(Tool.Destructive, true);
@@ -111,9 +91,9 @@ const Manage = Tool.make("scient_thread_sections_manage", {
 const Move = Tool.make("scient_thread_sections_move", {
   ...common,
   description:
-    "Move this project's threads to a sidebar section, or out with `__general__`. Omit `threadIds` for this thread.",
-  // No environmentId: a forwarded call carries the thread's current modes, not its running turn's.
+    "Move threads to a sidebar section, or out with `__general__`. Locally, omit `threadIds` for this thread.",
   parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
     sectionId: ThreadSectionId,
     threadIds: Schema.optional(
       Schema.Array(ThreadId).check(Schema.isMinLength(1), Schema.isMaxLength(100)),
@@ -132,7 +112,7 @@ const Move = Tool.make("scient_thread_sections_move", {
       ]),
     ),
   }),
-  dependencies: [...common.dependencies, SecureRandom.SecureRandom, ProviderSessionManagerV2],
+  dependencies: [...common.dependencies, SecureRandom.SecureRandom],
 })
   .annotate(Tool.Title, "Move threads to a section")
   .annotate(Tool.Destructive, true);
