@@ -89,11 +89,13 @@ export const liveThreadsLayer = Layer.merge(
 type ResolveMcpInvocationPolicy =
   ProviderSessionManager.ProviderSessionManagerV2["Service"]["resolveMcpInvocationPolicy"];
 
-/** The modes the calling turn captured, when its thread has since changed. */
+/** Read on each policy lookup: the running turn's modes, when they differ from its thread's. */
 export const CapturedTurnModes = Context.Reference<
-  | { readonly runtimeMode: RuntimeMode; readonly interactionMode: ProviderInteractionMode }
-  | undefined
->("test/mcp/CapturedTurnModes", { defaultValue: () => undefined });
+  Effect.Effect<
+    | { readonly runtimeMode: RuntimeMode; readonly interactionMode: ProviderInteractionMode }
+    | undefined
+  >
+>("test/mcp/CapturedTurnModes", { defaultValue: () => Effect.undefined });
 
 // Deferred to call time: the thread service is built by sibling layers, so
 // the lookup runs in the caller's context rather than at layer build.
@@ -101,7 +103,7 @@ const resolvePolicyFromThreadShell = ((caller: Parameters<ResolveMcpInvocationPo
   ThreadManagement.ThreadManagementService.pipe(
     Effect.flatMap((threads) => threads.getThreadShell(caller.threadId)),
     Effect.orDie,
-    Effect.zip(Effect.service(CapturedTurnModes)),
+    Effect.zip(Effect.flatten(Effect.service(CapturedTurnModes))),
     Effect.map(([shell, captured]) =>
       shell === null || !isLiveCallerShell(shell, caller.providerInstanceId)
         ? Option.none()

@@ -71,7 +71,7 @@ const List = Tool.make("scient_thread_sections_list", {
 const Manage = Tool.make("scient_thread_sections_manage", {
   ...common,
   description:
-    "Change sidebar sections. Needs full access. reorder: every ID, with `__general__`. delete: only without unarchived threads. undo_delete: by `sectionId`, within 30 days.",
+    "Change sidebar sections. Needs full access. reorder: every ID and `__general__`. delete: only if no unarchived threads. undo_delete: by `sectionId`, within 30 days.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     action: Schema.Literals(["create", "rename", "reorder", "delete", "undo_delete"]),
@@ -110,7 +110,7 @@ const Manage = Tool.make("scient_thread_sections_manage", {
 const Move = Tool.make("scient_thread_sections_move", {
   ...common,
   description:
-    "Move threads to a sidebar section, or out with `__general__`. Omit `threadIds` for this thread.",
+    "Move threads to a sidebar section, or out with `__general__`. Locally, omit `threadIds` for this thread.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     sectionId: ThreadSectionId,

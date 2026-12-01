@@ -27,10 +27,11 @@ side lists and revokes it in Sharing & access like any other session, and owns i
 
 - **Mode ceilings always narrow.** Forwarded calls carry the calling agent's modes in
   `T3-Mode-Limit`, which the receiving `/mcp` can only intersect downward with the link's approved
-  access. An agent's write or delegated task carries the narrower of its running turn's modes and its
-  thread's current ones. The turn's modes are resolved by the check before the call, so a turn that
-  ends first cannot widen them. Reads, and calls the server makes itself (following or stopping a
-  task, or a user's handoff), carry the thread's current modes.
+  access. An agent's tool write or delegated task carries the narrower of its running turn's modes
+  and its thread's current ones. The turn's modes come from the check that admitted the call, so a
+  turn that ends, or a newer one, cannot widen them. Reads, stopping a delegated task (including
+  `task_cancel`, as for a local task), and calls the server makes itself (following a task, or a
+  user's handoff) carry the thread's current modes.
 - **Non-full-access links are fenced by `linkOrigin`.** Threads launched by a peer link (and their
   derived forks, subagents, and spawned threads) carry an immutable `linkOrigin` stamp enforced in
   shared access rules ([`mcp/linkOrigin.ts`](../../apps/server/src/mcp/linkOrigin.ts)). Below full

@@ -24,11 +24,12 @@ const handlers = {
       return yield* service.capabilities(scope, input);
     }),
   ),
-  delegate_task: McpToolAccess.actsAsCaller((input) =>
+  // SCIENT-FORK: a task in a linked environment is held to the limits that admitted the call.
+  delegate_task: McpToolAccess.actsAsCaller((input, checked) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-      return yield* service.delegateTask(scope, input);
+      return yield* service.delegateTask(scope, input, checked);
     }),
   ),
   task_status: McpToolAccess.actsAsCaller(({ taskId }) =>

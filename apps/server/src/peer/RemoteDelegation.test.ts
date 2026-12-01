@@ -1525,19 +1525,19 @@ it.effect("a task keeps its parent turn's modes after the user raises the thread
       const mode = { id: "_t3/session-mode", value: "yolo" };
       // The thread now has full access; the turn still running does not.
       yield* seedParent(a, { ...modelSelection, options: [effort, mode] });
-      const delegate = (modes: Record<string, unknown>) =>
+      const planTurn = { runtimeMode: "approval-required", interactionMode: "plan" } as const;
+      const nextTurn = { runtimeMode: "full-access", interactionMode: "default" } as const;
+      const delegate = (
+        modes: Record<string, unknown>,
+        turn: Effect.Effect<typeof planTurn | typeof nextTurn> = Effect.succeed(planTurn),
+      ) =>
         a
           .call("delegate_task", {
             task: "Run the suite on the box.",
             target: { environmentId: box.environmentId },
             ...modes,
           })
-          .pipe(
-            Effect.provideService(CapturedTurnModes, {
-              runtimeMode: "approval-required",
-              interactionMode: "plan",
-            }),
-          );
+          .pipe(Effect.provideService(CapturedTurnModes, turn));
 
       for (const modes of [{ runtimeMode: "full-access" }, { interactionMode: "default" }])
         expect((yield* delegate(modes)).isError, JSON.stringify(modes)).toBe(true);
@@ -1548,9 +1548,19 @@ it.effect("a task keeps its parent turn's modes after the user raises the thread
       // Nor does the agent's own mode, which only full access may carry there.
       expect(yield* Ref.get(thread.launchedWith)).toEqual({
         modelSelection: { ...modelSelection, options: [effort] },
-        runtimeMode: "approval-required",
-        interactionMode: "plan",
+        ...planTurn,
       });
+
+      // A broader turn that starts right after the call was admitted lends it nothing.
+      const lookups = yield* Ref.make(0);
+      const replaced = yield* delegate(
+        {},
+        Ref.getAndUpdate(lookups, (count) => count + 1).pipe(
+          Effect.map((count) => (count === 0 ? planTurn : nextTurn)),
+        ),
+      );
+      expect(replaced.isError, JSON.stringify(replaced.content)).toBe(false);
+      expect(yield* Ref.get(thread.launchedWith)).toMatchObject(planTurn);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

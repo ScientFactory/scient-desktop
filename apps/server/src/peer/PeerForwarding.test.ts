@@ -619,14 +619,14 @@ it.effect("holds a forwarded write to the narrower of its turn and its thread", 
           threadId: boxThread,
           message: "Change course.",
         });
-      const planTurn = Effect.provideService(CapturedTurnModes, {
-        runtimeMode: "approval-required",
-        interactionMode: "plan",
-      });
-      const fullTurn = Effect.provideService(CapturedTurnModes, {
-        runtimeMode: "full-access",
-        interactionMode: "default",
-      });
+      const planTurn = Effect.provideService(
+        CapturedTurnModes,
+        Effect.succeed({ runtimeMode: "approval-required", interactionMode: "plan" } as const),
+      );
+      const fullTurn = Effect.provideService(
+        CapturedTurnModes,
+        Effect.succeed({ runtimeMode: "full-access", interactionMode: "default" } as const),
+      );
 
       // The user raised the thread to full access while this plan turn ran.
       expect(failureOf(yield* send("thread:laptop-full").pipe(planTurn))).toMatchObject({
