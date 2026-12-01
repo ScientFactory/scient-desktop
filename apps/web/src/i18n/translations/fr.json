@@ -23398,5 +23398,22 @@
   "5fa1bf9356566f49": "Ouvrez le chat d’où provient cette capture, puis réessayez.",
   "fe58cbefbe807434": "Réessayez ou supprimez les téléversements de fichiers échoués avant de mettre ce prompt de côté",
   "987dc6b9898eff50": "Exécution du workflow",
-  "cc33fdbe7deb587e": "Sélectionnez d’abord une exécution"
+  "cc33fdbe7deb587e": "Sélectionnez d’abord une exécution",
+  "85f71fc3d3ccb668": "Impossible de copier le dossier du projet.",
+  "576e7d6938e4550f": "Annulation de la copie…",
+  "0af13df3901b53af": "Préparation des fichiers du projet…",
+  "4fbaf41b77fe3d0a": "Copie des fichiers… {percent} %",
+  "366c61d57ae517fc": "Ouverture du projet copié…",
+  "a23713fb407aba1e": "Copier vers {machine}",
+  "47119c709a1703cb": "Copier vers un ordinateur",
+  "d08ef7840de04658": "Copier les fichiers",
+  "c84b9bc8f4516b73": [
+    "Copiez ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " dans un nouveau dossier. La copie inclut les fichiers masqués et ignorés, qui peuvent contenir des données confidentielles. L’historique Git reste sur la machine source. Les dossiers contenant des liens symboliques ou des fichiers spéciaux ne peuvent pas être copiés."
+  ]
 }

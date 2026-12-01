@@ -140,6 +140,7 @@ import {
   rememberCheckoutIsRepo,
 } from "./ChatView.logic";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
+import { useAddProjectTargets } from "../hooks/useAddProjectTargets";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
 import { RightPanelSurfaceContent } from "./chat/RightPanelSurfaceContent";
@@ -1710,6 +1711,7 @@ function ChatViewContent(props: ChatViewProps) {
     activeProject,
     activeProjectIsScratch && draftId !== null,
   );
+  const addProjectTargets = useAddProjectTargets(activeProject, logicalProjectEnvironments);
   const hasMultipleEnvironments = logicalProjectEnvironments.length > 1;
   const canAutoBalanceEnvironments = hasMultipleEnvironments && !activeProjectIsScratch;
   const activeEnvironmentOption =
@@ -1718,7 +1720,7 @@ function ChatViewContent(props: ChatViewProps) {
     ) ?? null;
   const showComposerEnvironmentIndicator = shouldShowEnvironmentIndicator({
     activeEnvironment: activeEnvironmentOption,
-    canPickEnvironment: hasMultipleEnvironments,
+    canPickEnvironment: hasMultipleEnvironments || addProjectTargets.length > 0,
   });
 
   const pullRequestLinking = usePullRequestLinking(environmentId);

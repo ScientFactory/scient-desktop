@@ -23387,5 +23387,22 @@
   "5fa1bf9356566f49": "Otwórz czat, z którego pochodzi ten zrzut ekranu lub nagranie, i spróbuj ponownie.",
   "fe58cbefbe807434": "Ponów albo usuń nieudane przesyłanie plików przed odłożeniem tego promptu",
   "987dc6b9898eff50": "Uruchomienie przepływu pracy",
-  "cc33fdbe7deb587e": "Najpierw wybierz uruchomienie"
+  "cc33fdbe7deb587e": "Najpierw wybierz uruchomienie",
+  "85f71fc3d3ccb668": "Nie udało się skopiować folderu projektu.",
+  "576e7d6938e4550f": "Anulowanie kopiowania…",
+  "0af13df3901b53af": "Przygotowywanie plików projektu…",
+  "4fbaf41b77fe3d0a": "Kopiowanie plików… {percent}%",
+  "366c61d57ae517fc": "Otwieranie skopiowanego projektu…",
+  "a23713fb407aba1e": "Kopiuj na {machine}",
+  "47119c709a1703cb": "Kopiuj na komputer",
+  "d08ef7840de04658": "Kopiuj pliki",
+  "c84b9bc8f4516b73": [
+    "Skopiuj projekt ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " do nowego folderu. Kopia obejmuje pliki ukryte i ignorowane, które mogą zawierać poufne dane. Historia Git pozostaje na komputerze źródłowym. Foldery zawierające dowiązania symboliczne lub pliki specjalne nie mogą być kopiowane."
+  ]
 }

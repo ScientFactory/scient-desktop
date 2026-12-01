@@ -118,7 +118,10 @@ const PROJECT = {
   id: projectRef.projectId,
   title: "Repo",
   workspaceRoot: "/repo",
-  repositoryIdentity: null,
+  repositoryIdentity: {
+    rootPath: "/repo",
+    locator: { remoteUrl: "https://example.com/repo.git" },
+  },
 };
 
 function CloneDialogWithToasts() {

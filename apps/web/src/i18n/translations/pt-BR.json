@@ -23394,5 +23394,22 @@
   "5fa1bf9356566f49": "Abra o chat de onde veio esta captura e tente novamente.",
   "fe58cbefbe807434": "Tente novamente ou remova os uploads de arquivos que falharam antes de guardar este prompt",
   "987dc6b9898eff50": "Execução do fluxo de trabalho",
-  "cc33fdbe7deb587e": "Selecione uma execução primeiro"
+  "cc33fdbe7deb587e": "Selecione uma execução primeiro",
+  "85f71fc3d3ccb668": "Não foi possível copiar a pasta do projeto.",
+  "576e7d6938e4550f": "Cancelando a cópia…",
+  "0af13df3901b53af": "Preparando os arquivos do projeto…",
+  "4fbaf41b77fe3d0a": "Copiando arquivos… {percent}%",
+  "366c61d57ae517fc": "Abrindo o projeto copiado…",
+  "a23713fb407aba1e": "Copiar para {machine}",
+  "47119c709a1703cb": "Copiar para o computador",
+  "d08ef7840de04658": "Copiar arquivos",
+  "c84b9bc8f4516b73": [
+    "Copie ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " para uma nova pasta. Isso inclui arquivos ocultos e ignorados, que podem conter informações confidenciais. O histórico do Git permanece no computador de origem. Pastas com links simbólicos ou arquivos especiais não podem ser copiadas."
+  ]
 }

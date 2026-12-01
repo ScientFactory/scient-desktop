@@ -23394,5 +23394,22 @@
   "5fa1bf9356566f49": "Abre el chat del que procede esta captura e inténtalo de nuevo.",
   "fe58cbefbe807434": "Reintenta o elimina las cargas de archivos fallidas antes de guardar este prompt",
   "987dc6b9898eff50": "Ejecución del flujo de trabajo",
-  "cc33fdbe7deb587e": "Selecciona primero una ejecución"
+  "cc33fdbe7deb587e": "Selecciona primero una ejecución",
+  "85f71fc3d3ccb668": "No se pudo copiar la carpeta del proyecto.",
+  "576e7d6938e4550f": "Cancelando la copia…",
+  "0af13df3901b53af": "Preparando los archivos del proyecto…",
+  "4fbaf41b77fe3d0a": "Copiando archivos… {percent} %",
+  "366c61d57ae517fc": "Abriendo el proyecto copiado…",
+  "a23713fb407aba1e": "Copiar a {machine}",
+  "47119c709a1703cb": "Copiar al equipo",
+  "d08ef7840de04658": "Copiar archivos",
+  "c84b9bc8f4516b73": [
+    "Copia ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " a una carpeta nueva. Esto incluye archivos ocultos e ignorados, que pueden contener datos confidenciales. El historial de Git se queda en el equipo de origen. Las carpetas con enlaces simbólicos o archivos especiales no se pueden copiar."
+  ]
 }
