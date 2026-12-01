@@ -41,10 +41,9 @@ import { m } from "~/i18n/messages";
 import { openProfileId } from "~/scient/accounts/openProfile";
 // SCIENT-FORK:END
 
-/** Classifies a link target; host-file authorization keeps literal extensions. */
-export const isBrowserPreviewFile = (path: string): boolean =>
-  isWorkspaceBrowserPreviewPath(path.split(/[?#]/u, 1)[0] ?? "");
+export const isBrowserPreviewFile = (path: string): boolean => /\.(?:html?|pdf)$/i.test(path);
 
+// SCIENT-FORK:START — HTML stays browser-first; PDFs route to the Scient file surface.
 export function isTrackableWorkspaceHtml(path: string): boolean {
   return isWorkspaceBrowserPreviewPath(path) && !isWorkspacePdfPreviewPath(path);
 }
@@ -60,6 +59,7 @@ export function resolveWorkspaceFileLinkOpenTarget(path: string): "browser" | "f
     ? "browser"
     : "file";
 }
+// SCIENT-FORK:END
 
 export class BrowserPreviewUnavailableError extends Schema.TaggedError<BrowserPreviewUnavailableError>()(
   "BrowserPreviewUnavailableError",

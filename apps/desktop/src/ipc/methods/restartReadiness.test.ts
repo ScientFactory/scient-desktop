@@ -8,6 +8,7 @@ vi.mock("electron", () => ({}));
 
 import { DesktopRestartTiming } from "../../app/DesktopRestartTiming.ts";
 import { ElectronWindow } from "../../electron/ElectronWindow.ts";
+import { DesktopInstallTiming } from "../../scient/installTiming/DesktopInstallTiming.ts";
 import type { DesktopUpdateFactProperties } from "../../scient/updateOutcomes/DesktopUpdateFacts.ts";
 import {
   DesktopStartupTiming,
@@ -42,6 +43,8 @@ function fixture(
           clock.now += 100;
           return true;
         }),
+      confirmedAt: Effect.succeed(1_000),
+      confirmToReadyMs: Effect.succeed(75_000),
       workspaceSettled: (ack) =>
         Effect.sync(() => {
           settlements.push(ack);
@@ -53,7 +56,7 @@ function fixture(
           workspaceReady: (input) =>
             Effect.sync(() => {
               startupReports.push(input);
-              return Effect.void;
+              return () => Effect.void;
             }),
         })
       : Layer.succeed(DesktopStartupTiming, startup(clock)),
@@ -180,8 +183,54 @@ it.effect("takes both ready times on receipt, before either measurement logs or 
     );
     assert.deepEqual(f.restartSampledAt, [1_950]);
     assert.deepEqual(
-      recorded.map((properties) => properties.uiReadyBucket),
-      ["under-2s"],
+      recorded.map((properties) => [properties.uiReadyBucket, properties.restartReadyBucket]),
+      [["under-2s", "1-3m"]],
     );
+  }),
+);
+
+it.effect("starts install timing only after startup timing is journaled", () =>
+  Effect.gen(function* () {
+    const steps: unknown[] = [];
+    const f = fixture(false, () =>
+      makeStartupTiming({
+        launchKind: "first-after-update",
+        platform: "win32",
+        architecture: "x64",
+        sinceProcessStart: Effect.succeed(1_000),
+        record: () => Effect.sync(() => void steps.push("startup")),
+      }),
+    );
+    const install = Layer.mock(DesktopInstallTiming, {
+      workspaceReady: (input) => Effect.sync(() => void steps.push(input)),
+    });
+    const event = { sender: { id: 41 }, senderFrame: f.mainFrame };
+    yield* reportReady
+      .handler({ projectRestored: false }, event)
+      .pipe(Effect.provide(Layer.merge(f.layer, install)));
+    assert.deepEqual(steps, ["startup", { restartConfirmedAt: 1_000 }]);
+  }),
+);
+
+it.effect("reports no restart time for a startup that did not complete a restart", () =>
+  Effect.gen(function* () {
+    const recorded: DesktopUpdateFactProperties[] = [];
+    const f = fixture(false, () =>
+      makeStartupTiming({
+        launchKind: "first-after-update",
+        platform: "win32",
+        architecture: "x64",
+        sinceProcessStart: Effect.succeed(1_000),
+        record: (properties) => Effect.sync(() => void recorded.push(properties)),
+      }),
+    );
+    const event = { sender: { id: 41 }, senderFrame: f.mainFrame };
+    // Getting Started reports first, without the restart's token.
+    yield* reportReady.handler({ projectRestored: false }, event).pipe(Effect.provide(f.layer));
+    yield* reportReady
+      .handler({ ...f.token, projectRestored: true }, event)
+      .pipe(Effect.provide(f.layer));
+    assert.lengthOf(recorded, 1);
+    assert.notProperty(recorded[0], "restartReadyBucket");
   }),
 );

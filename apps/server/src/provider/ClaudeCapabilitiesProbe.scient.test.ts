@@ -199,7 +199,7 @@ it.layer(NodeServices.layer)("Claude capability probe SDK boundary", (it) => {
       const failed = yield* probeClaudeWorkspaceSnapshot(settings, machineSnapshot, cwd);
       assert.deepEqual(failed, {
         ...machineSnapshot,
-        slashCommands: [COMPACT_SLASH_COMMAND],
+        slashCommands: [COMPACT_SLASH_COMMAND, ...machineSnapshot.slashCommands],
         slashCommandsPending: true,
         skills: [
           {

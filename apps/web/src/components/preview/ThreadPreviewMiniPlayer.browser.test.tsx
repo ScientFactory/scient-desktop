@@ -190,6 +190,13 @@ it("measures and mounts a browser surface when its session arrives after the fir
   expect(parseFloat(player()!.style.top) + parseFloat(player()!.style.height)).toBeLessThanOrEqual(
     500,
   );
+  (page.getByRole("toolbar").element() as HTMLElement).focus();
+  await page.getByRole("button", { name: "Close floating preview" }).click();
+  await render(_fixture);
+  expect(player()).toBeNull();
+  expect(
+    selectThreadPreviewMiniPlayer(usePreviewMiniPlayerStore.getState().byThreadKey, threadRef),
+  ).toBeNull();
 });
 
 it("keeps artifact sizing independent and supports keyboard move, resize, and panel handoff", async () => {

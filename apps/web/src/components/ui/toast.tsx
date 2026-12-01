@@ -427,7 +427,7 @@ function ToastBodyContent({
         <div
           className={cn(
             "flex items-center gap-1.5",
-            stackedActionLayout ? "w-full justify-end" : "shrink-0",
+            stackedActionLayout ? "w-full flex-wrap justify-end" : "shrink-0",
           )}
         >
           {stackedActionLayout && toastData?.actionLeadingContent ? (
@@ -578,6 +578,14 @@ function ThreadToastVisibleAutoDismiss({
   return null;
 }
 
+const consumeToastEscape: NonNullable<Toast.Root.Props["onKeyDown"]> = (event) => {
+  if (event.key !== "Escape" || !event.currentTarget.contains(document.activeElement)) return;
+  if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229)
+    return event.preventBaseUIHandler();
+  event.preventDefault();
+  event.nativeEvent.stopPropagation();
+};
+
 // SCIENT-FORK:START — the root shell retains notice stores across route recovery.
 export function AppToastProviders({ children }: { children: ReactNode }) {
   return (
@@ -689,6 +697,7 @@ function Toasts({ position }: { position: ToastPosition }) {
               )}
               data-position={position}
               key={toast.id}
+              onKeyDown={toast.transitionStatus === "ending" ? undefined : consumeToastEscape}
               style={
                 {
                   "--toast-index": visibleIndex,
@@ -797,6 +806,7 @@ function AnchoredToasts() {
                     tooltipStyle ? "rounded-md" : "rounded-lg",
                   )}
                   data-slot="toast-popup"
+                  onKeyDown={toast.transitionStatus === "ending" ? undefined : consumeToastEscape}
                   toast={toast}
                 >
                   {tooltipStyle ? (

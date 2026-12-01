@@ -381,7 +381,7 @@ describe("ChatMarkdown Mermaid streaming", () => {
       selection.setAppearanceMode("dark");
     });
     const savedStorage = Object.fromEntries(Object.entries(localStorage));
-    await act(() => applyThemeColorPreview(getStandardThemeColors("light"), "light"));
+    await act(() => applyThemeColorPreview(getStandardThemeColors("light"), "light", undefined));
     expect(selection).toMatchObject({ theme: "dark", resolvedTheme: "dark" });
     expect(document.documentElement.classList.contains("dark")).toBe(false);
     expect(Object.fromEntries(Object.entries(localStorage))).toEqual(savedStorage);

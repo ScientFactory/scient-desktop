@@ -67,6 +67,7 @@ const layer = Layer.mergeAll(
   layerHost,
   Layer.succeed(HostProcess.Platform, "linux"),
   Layer.succeed(HostProcess.Architecture, "x64"),
+  Layer.succeed(HostProcess.LinuxLibc, "gnu"),
   Layer.succeed(
     HttpClient.HttpClient,
     HttpClient.make((request) =>

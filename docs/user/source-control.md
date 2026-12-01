@@ -522,6 +522,9 @@ through Scient's own tools, which use the same sign-in as the Pull requests page
 only the commit it last read: if someone pushed since, the merge is refused. On github.com an
 agent can also land a GitHub stack in one merge, like **Merge stack** below.
 
+Give the agent a full pull request URL to read the review or its CI logs from a project without a
+Git remote. The host still needs to support the read and grant access.
+
 Use **Link pull request to thread** in the command palette to keep a pull request with the thread. From a review
 on the Pull requests page, **Link to thread** lets you search for an active thread. The review header
 also lists the threads that link to it, including archived threads, so you can return to their context.

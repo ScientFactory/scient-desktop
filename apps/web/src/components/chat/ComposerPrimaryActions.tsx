@@ -284,18 +284,19 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     : undefined;
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
   const shortcutModifiers = useShortcutModifierState();
+  const isMac = isMacPlatform(navigator.platform);
+  const alternateModifier = isMac ? shortcutModifiers.metaKey : shortcutModifiers.ctrlKey;
   const isQueuing =
     !isEditingQueuedMessage &&
     resolveComposerDispatchMode({
       running: isRunning,
       activeTurnDefault: followUpBehavior,
       canSteer,
-      alternateModifier: shortcutModifiers.metaKey || shortcutModifiers.ctrlKey,
+      alternateModifier,
     }) === "queue";
   const alternateAction = alternateComposerDispatchAction(followUpBehavior);
   // A modifier click while the agent runs is the alternate send, which never goes to the room.
-  const showsRoomSend =
-    sendsToRoom && !(isRunning && (shortcutModifiers.metaKey || shortcutModifiers.ctrlKey));
+  const showsRoomSend = sendsToRoom && !(isRunning && alternateModifier);
   const sendDisabledReason =
     sendsToRoom && !showsRoomSend && agentSendDisabledReason !== undefined
       ? agentSendDisabledReason
@@ -442,7 +443,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
               ? gt("Updating queued message")
               : gt("Submitting message")
             : null));
-  const modifier = isMacPlatform(navigator.platform) ? "⌘" : "Ctrl";
+  const modifier = isMac ? "⌘" : "Ctrl";
   const dispatchTooltip =
     alternateAction === "queue"
       ? alternateShortcutLabel

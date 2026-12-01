@@ -9,8 +9,14 @@ import * as NodePath from "node:path";
  * restart, then refuse with the helper held aside when the caller names the installed helper.
  */
 export function qualifyPackagedOverleaf({ executable, entry, helper, electron = false }) {
+  // Overleaf needs NTFS on Windows. CI points TEMP at D:, which GitHub's runners format with ReFS.
+  const temporary =
+    // eslint-disable-next-line t3code/no-global-process-runtime -- Standalone target-host qualification runs outside the Effect application.
+    process.platform === "win32" && process.env.LOCALAPPDATA
+      ? NodePath.join(process.env.LOCALAPPDATA, "Temp")
+      : NodeOS.tmpdir();
   const root = NodeFS.realpathSync(
-    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-overleaf-package-")),
+    NodeFS.mkdtempSync(NodePath.join(temporary, "scient-overleaf-package-")),
   );
   const env = { ...process.env, HOME: root, USERPROFILE: root, NODE_PATH: "" };
   for (const key of Object.keys(env))

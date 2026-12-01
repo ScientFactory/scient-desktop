@@ -175,7 +175,10 @@ export function threadShellFromProjection(
     latestRunStopRequested:
       latestRun != null &&
       projection.turnItems.some(
-        (item) => item.runId === latestRun.id && item.type === "run_interrupt_request",
+        (item) =>
+          item.runId === latestRun.id &&
+          item.type === "run_interrupt_request" &&
+          item.status !== "cancelled",
       ),
     latestRunBackgroundWake:
       latestRun != null && isBackgroundWakeRunForShell(latestRun, projection),

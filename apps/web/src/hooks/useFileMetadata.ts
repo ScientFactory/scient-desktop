@@ -4,6 +4,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import {
+  joinPath,
   parseFileUrlHref,
   resolvePathLinkTarget,
   splitFilePathPosition,
@@ -11,10 +12,8 @@ import {
 import {
   isAbsolutePath,
   isNetworkPath,
+  isWindowsAbsolutePath,
   normalizeProjectPathForComparison,
-  // SCIENT-FORK:START — a chip names a literal file, not a positioned Markdown link.
-  resolveWorkspaceFilePath,
-  // SCIENT-FORK:END
 } from "@t3tools/shared/path";
 import { safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";
 import { useContext } from "react";
@@ -29,24 +28,22 @@ export function getFileMetadataQueryAtom(
   path: string,
   cwd?: string,
   threadRef?: ScopedThreadRef | null,
-  // SCIENT-FORK:START — a chip names a literal file; only terminal links carry positions.
   literal = false,
-  // SCIENT-FORK:END
 ) {
-  const uri = /^file:\/\//iu.test(path) ? parseFileUrlHref(path) : null;
-  const hostPath = splitFilePathPosition(path).path;
-  // SCIENT-FORK:START — a chip names a literal file, not a positioned Markdown link.
-  const targetPath = literal
-    ? cwd
-      ? resolveWorkspaceFilePath(path, cwd)
-      : path
-    : normalizeProjectPathForComparison(
-        uri
-          ? safeDecodeURIComponent(uri.path)
-          : hostPath.startsWith("~/") || !cwd
-            ? hostPath
-            : resolvePathLinkTarget(hostPath, cwd),
-      );
+  const uri = !literal && /^file:\/\//iu.test(path) ? parseFileUrlHref(path) : null;
+  const hostPath = literal ? path : splitFilePathPosition(path).path;
+  const resolvedPath = uri
+    ? safeDecodeURIComponent(uri.path)
+    : hostPath.startsWith("~/") || !cwd
+      ? hostPath
+      : // A POSIX name may end in `:<digits>`; Windows names cannot contain `:`.
+        literal && !isWindowsAbsolutePath(cwd)
+        ? isAbsolutePath(hostPath)
+          ? hostPath
+          : joinPath(cwd, hostPath.replace(/^(?:\.\/)+/, ""), "/")
+        : resolvePathLinkTarget(hostPath, cwd);
+  // SCIENT-FORK:START — keep meaningful whitespace and case when the chip names a literal file.
+  const targetPath = literal ? resolvedPath : normalizeProjectPathForComparison(resolvedPath);
   const absolute =
     isAbsolutePath(targetPath) || targetPath.startsWith("~/") || targetPath.startsWith("~\\");
   // SCIENT-FORK:END
@@ -72,11 +69,9 @@ export function useFileMetadata(
 ) {
   const canRead = useEnvironmentScope(environmentId ?? null, AuthFilesystemReadScope);
   const threadRef = useContext(FileMetadataThreadContext);
-  // SCIENT-FORK:START — chips stat their literal file name.
   return useEnvironmentQuery(
     environmentId && canRead
       ? getFileMetadataQueryAtom(environmentId, path, cwd, threadRef, true)
       : null,
   ).data;
-  // SCIENT-FORK:END
 }

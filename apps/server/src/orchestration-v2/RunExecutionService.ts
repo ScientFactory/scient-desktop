@@ -242,6 +242,33 @@ function streamedThreadId(event: ProviderAdapter.ProviderAdapterV2Event): Thread
   return null;
 }
 
+// SCIENT-FORK:START — use the same app-thread targets as the provider-frame normalizer.
+function targetsUnavailableChild(
+  event: ProviderAdapter.ProviderAdapterV2Event,
+  unavailable: ReadonlySet<ThreadId>,
+): boolean {
+  if (unavailable.size === 0) return false;
+  const matches = (threadId: ThreadId | null | undefined) =>
+    threadId != null && unavailable.has(threadId);
+  switch (event.type) {
+    case "provider_thread.updated":
+      return matches(event.providerThread.appThreadId);
+    case "node.updated":
+      return matches(event.node.threadId);
+    case "subagent.updated":
+      return matches(event.subagent.threadId);
+    case "message.updated":
+      return matches(event.message.threadId);
+    case "turn_item.updated":
+      return matches(event.turnItem.threadId);
+    case "plan.updated":
+      return matches(event.plan.threadId);
+    default:
+      return "threadId" in event && matches(event.threadId);
+  }
+}
+// SCIENT-FORK:END
+
 function childTurnsContinue(terminal: RunTerminalOutcome): boolean {
   return terminal.status === "failed" && terminal.childTurnsContinue === true;
 }
@@ -717,6 +744,8 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly relatedThreadIds?: ReadonlyArray<ThreadId>;
   readonly relatedProviderThreadIds?: ReadonlyArray<ProviderThreadId>;
   readonly shouldStartProviderTurn?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
+  // SCIENT-FORK: distinguish a duplicate child snapshot from creation refused after deletion.
+  readonly isLiveThread?: (threadId: ThreadId) => Effect.Effect<boolean, ProjectionStoreV2Error>;
   // SCIENT-FORK:START — the local checkpoint stage can observe Stop before native admission.
   readonly prepareBeforeProviderTurn?: PendingStartPreparation;
   // SCIENT-FORK:END
@@ -1923,6 +1952,8 @@ export const layer: Layer.Layer<
         // Held text writes nothing, so its item would take a position only
         // when finally written, behind every item that began after it.
         const reservedHeldTurnItemIds = new Set<TurnItemId>();
+        // SCIENT-FORK: a child whose creation was refused cannot leave new run-owned snapshots.
+        const unavailableChildThreads = new Set<ThreadId>();
         const endPreviewActivity = yield* previewAgentActivity.begin(input.run.threadId);
         // SCIENT-FORK:START — a running fork reads this live root's streamed text.
         const runningForkText = makeRunningForkTextSnapshots({
@@ -2064,6 +2095,8 @@ export const layer: Layer.Layer<
           if (idleFlushClosed) return;
           const rootSettled = yield* Ref.get(rootRunFinalized);
           for (const event of assistantStreaming.takeIdleFlushes(now)) {
+            // SCIENT-FORK: a refused child cannot flush held output or keep pending work alive.
+            if (targetsUnavailableChild(event, unavailableChildThreads)) continue;
             // Settling the root run closed its messages; only children may still stream.
             if (rootSettled && streamedThreadId(event) === input.run.threadId) continue;
             // The held text's child may have been handed to another run since it arrived.
@@ -2098,6 +2131,22 @@ export const layer: Layer.Layer<
                   return;
                   // SCIENT-FORK:END
                 }
+                // SCIENT-FORK:START — do not let refused children reserve positions or add work
+                // that root finalization could later write outside the provider ingestion path.
+                if (event.type === "app_thread.created") {
+                  const { id, lineage } = event.appThread;
+                  if (
+                    lineage.relationshipToParent === "subagent" &&
+                    lineage.parentThreadId !== null &&
+                    unavailableChildThreads.has(lineage.parentThreadId)
+                  ) {
+                    unavailableChildThreads.add(id);
+                    return;
+                  }
+                } else if (targetsUnavailableChild(event, unavailableChildThreads)) {
+                  return;
+                }
+                // SCIENT-FORK:END
                 const [accepted, revoked] = yield* Ref.modify(eventRouting, (state) => {
                   const [accepted, next] = routeProviderEvent(event, routeIdentity, state);
                   // SCIENT-FORK:START — a workflow ownership transfer revokes rows this run tracked.
@@ -2216,6 +2265,20 @@ export const layer: Layer.Layer<
                   });
                   reservedHeldTurnItemIds.add(event.turnItem.id);
                 }
+                // SCIENT-FORK:START — creation can be an idempotent no-op for a live child.
+                if (
+                  event.type === "app_thread.created" &&
+                  event.appThread.id !== input.run.threadId &&
+                  input.isLiveThread !== undefined
+                ) {
+                  const childId = event.appThread.id;
+                  if (storedEventCount > 0 || (yield* input.isLiveThread(childId))) {
+                    unavailableChildThreads.delete(childId);
+                  } else {
+                    unavailableChildThreads.add(childId);
+                  }
+                }
+                // SCIENT-FORK:END
                 if (event.type === "provider_thread.updated") {
                   if (event.providerThread.id === input.providerThread.id && storedEventCount > 0) {
                     // SCIENT-FORK: finalization writes this row; keep the recorded workspace.

@@ -416,6 +416,7 @@ const cleanupFixture = (
     let fullStatusCalls = 0;
     let statusCommands = 0;
     let gitInspections = 0;
+    const worktreeListCalls: Array<string> = [];
     let snapshotReads = 0;
     let terminals: TerminalSummary[] = [];
     let taskFolders: Pick<TaskFolders.TaskFolders["Service"], "find" | "remove"> = {
@@ -469,6 +470,10 @@ const cleanupFixture = (
         statusDetailsLocal: (...args) => {
           fullStatusCalls++;
           return git.statusDetailsLocal(...args);
+        },
+        listWorktreePaths: (cwd) => {
+          worktreeListCalls.push(cwd);
+          return git.listWorktreePaths(cwd);
         },
       }),
       Effect.provideService(Settings.ServerSettingsService, {
@@ -784,6 +789,7 @@ const cleanupFixture = (
           ];
         }),
       gitInspections: () => gitInspections,
+      worktreeListCalls: () => [...worktreeListCalls],
       fullStatusCalls: () => fullStatusCalls,
       statusCommands: () => statusCommands,
       snapshotReads: () => snapshotReads,
@@ -1592,6 +1598,25 @@ const taskFolderEntries = (report: StorageCleanupReport, root: string) =>
     .filter((entry) => entry.path?.startsWith(root))
     .map(({ path, outcome, reason }) => ({ path, outcome, reason }))
     .toSorted((left, right) => left.path!.localeCompare(right.path!));
+
+it.live("removes a task folder's clean checkout whose branch was renamed", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { service, fs, repo, command, root } = yield* taskFolderCleanupFixture;
+      yield* command(`${root}/dist/api`, ["branch", "-m", "task-renamed"]);
+
+      const report = yield* service.runNow;
+
+      expect(report.entries.find((entry) => entry.path === `${root}/dist/api`)).toMatchObject({
+        outcome: "removed",
+      });
+      expect(yield* fs.exists(`${root}/dist/api`)).toBe(false);
+      expect(
+        (yield* command(repo + "/dist/api", ["branch", "--list", "task-renamed"])).stdout.trim(),
+      ).not.toBe("");
+    }),
+  ),
+);
 
 it.live("keeps a task folder's checkout while its Overleaf sync needs recovery", () =>
   runCleanupTest(
@@ -3414,6 +3439,46 @@ describe("orphan worktree reports", () => {
         yield* fixture.command(fixture.repo, ["worktree", "add", "-b", "nested", worktree]);
         for (const folder of [worktree, project]) yield* fixture.fs.utimes(folder, 1, 1);
         expect((yield* fixture.service.runNow).entries).toEqual([]);
+      }),
+    ),
+  );
+
+  it.live("lists worktrees once per enclosing repository and skips non-Git project roots", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const fixture = yield* cleanupFixture();
+        fixture.setThreads([]);
+        const nonGitRoot = yield* fixture.fs.realPath(
+          yield* fixture.fs.makeTempDirectoryScoped({ prefix: "cleanup-non-git-" }),
+        );
+        const repoSubdir = path.join(fixture.repo, "packages", "app");
+        yield* fixture.fs.makeDirectory(repoSubdir, { recursive: true });
+        const symlinkParent = yield* fixture.fs.realPath(
+          yield* fixture.fs.makeTempDirectoryScoped({ prefix: "cleanup-symlink-" }),
+        );
+        const repoSymlink = path.join(symlinkParent, "repo-link");
+        yield* fixture.fs.symlink(fixture.repo, repoSymlink);
+
+        const replay = path.join(fixture.config.worktreesDir, "repository", "replay");
+        const repoWorktree = path.join(replay, "repo-wt");
+        yield* fixture.command(fixture.repo, ["worktree", "add", "-b", "nested", repoWorktree]);
+        for (const folder of [repoWorktree, replay]) {
+          yield* fixture.fs.utimes(folder, 1, 1);
+        }
+
+        fixture.setProjectRoots([nonGitRoot, repoSubdir, repoSymlink]);
+
+        const report = yield* fixture.service.runNow;
+        expect(fixture.worktreeListCalls().map((called) => path.resolve(called))).toEqual([
+          path.resolve(repoSubdir),
+        ]);
+        expect(
+          report.entries.map((entry) => ({
+            path: entry.path === null ? null : path.resolve(entry.path),
+            reason: entry.reason,
+          })),
+        ).toEqual([{ path: path.resolve(repoWorktree), reason: "No thread uses this worktree" }]);
       }),
     ),
   );
@@ -5387,8 +5452,8 @@ describe("storage cleanup reports and local file policies", () => {
     ),
   );
   it.live.each([
-    { kind: "logs", name: "server.log.1", label: "rotated logs" },
-    { kind: "browser-artifacts", name: "capture.png", label: "browser artifacts" },
+    { kind: "logs", name: "server.log.1", label: "rotated log" },
+    { kind: "browser-artifacts", name: "capture.png", label: "browser artifact" },
   ] as const)("skips dangling symlinks during $kind cleanup", ({ kind, name, label }) =>
     runCleanupTest(
       Effect.gen(function* () {
@@ -5417,7 +5482,7 @@ describe("storage cleanup reports and local file policies", () => {
     ),
   );
   it.live.each([
-    { linked: "home", outcome: "removed", reason: "Removed 1 rotated logs" },
+    { linked: "home", outcome: "removed", reason: "Removed 1 rotated log" },
     { linked: "logs folder", outcome: "kept", reason: "No expired files" },
   ] as const)(
     "rotated logs behind a symlinked $linked are $outcome",

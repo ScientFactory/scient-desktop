@@ -547,7 +547,7 @@
   "f5bf314f4bd18441": "Este dispositivo está aguardando aprovação no host.",
   "94c2caab0a9d17a6": "O ambiente não conseguiu autorizar a conexão.",
   "d084f7f88e5bf041": "{host} travou por {seconds}s",
-  "ca97b6934f016952": "A CPU está sobrecarregada (carga {load} em {cpuCount} núcleos).",
+  "08b9f06856f3c309": "A CPU está sobrecarregada (carga {load} em {cpuCount, plural, one {{cpuCount} núcleo} other {{cpuCount} núcleos}}).",
   "b9b1e1870931db44": "O Scient em {host} estava ocupado demais para responder.",
   "5c5941732d5dfac6": "Os detalhes de pareamento são inválidos.",
   "b8ca23ad7dda376e": "Esse endereço leva a {host}, outra máquina. Adicione-a como um ambiente próprio.",
@@ -2031,8 +2031,8 @@
   "c2f0e285ba21bf0f": "Fechar a pré-visualização flutuante",
   "2f38f2e60ed18790": "{count, plural, =1 {Ver navegador} one {Ver {count} aba do navegador} other {Ver {count} abas do navegador}}",
   "50abaf3c0482c1fb": "Acompanhe e controle as abas do navegador abertas nesta thread",
-  "a210f8081a5d0e42": {
-    "t": "Plural",
+  "be8cbe3b104ce8c6": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -2050,7 +2050,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "4d1f68ef069c7a0b": "Nova aba",
@@ -2277,8 +2277,8 @@
   "2301668017451371": "Conectando ao dispositivo...",
   "763b01de7b957db6": "{count, plural, =1 {Ver dispositivo} one {Ver {count} dispositivo} other {Ver {count} dispositivos}}",
   "1fce83f5af71f632": "Acompanhe e controle os dispositivos abertos nesta thread",
-  "459a156e0efc23f2": {
-    "t": "Plural",
+  "bf40ed08f61a3624": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -2296,7 +2296,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "9ecbf9cadd5bbf7f": "Falhas na inicialização",
@@ -2338,7 +2338,7 @@
   "d571d60b694abe9b": "Voltar 15 segundos",
   "2ca561694eb0463f": "Pausar",
   "4ff72c2acc7f6656": "Carregando…",
-  "2172bc45e188ef06": "Executar",
+  "2172bc45e188ef06": "Reproduzir",
   "5cf78d0a83b217d7": "Avançar 15 segundos",
   "393214c42bc1b7a0": "Não foi possível reproduzir este áudio. Tente novamente ou salve-o para abrir em outro app.",
   "3cef81faa5462c62": "Tabela limitada às primeiras 100 linhas e 30 colunas. Código-fonte mostra o restante.",
@@ -2526,6 +2526,7 @@
   "0828126ed7f9d3f5": "Esta thread está trabalhando. Interrompa-a primeiro e tente novamente.",
   "3e36eba09bae8803": "Excluir thread?",
   "f648c00c1c86f594": "“{title}” será excluída permanentemente, incluindo o histórico do terminal.",
+  "f0a1b2f676e8b6fb": "Os chats secundários e as conversas dos subagentes também serão excluídos.",
   "7089864a172bd9e3": "Excluir",
   "4ef62b5dbba907d2": "Não foi possível desfazer o desafixar",
   "f8b89d159e44c512": "Não foi possível desfazer a conclusão",
@@ -5035,6 +5036,10 @@
   "38785e57e9d383b9": "Adicionar projeto e mover",
   "ebf7cdb4da8f6c59": "Não há projetos disponíveis nesta máquina.",
   "a0e0e2640219f1b0": "Escolha um projeto",
+  "f8cfb0a4af931a49": "Favoritos",
+  "47d674b1232b75b5": "{count, plural, =1 {Pull requests buscados} other {Pull requests buscados {count} vezes}}",
+  "bd9130b2a7ca2500": "{count, plural, =1 {Tentou buscar pull requests} other {Tentou buscar pull requests {count} vezes}}",
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Pull requests buscados} failed {Falha ao buscar pull requests} declined {Busca de pull requests recusada} stopped {Busca de pull requests interrompida} other {Buscando pull requests}}",
   "740ee1b96278f02f": "Áudio · {size}",
   "93ade1a4fd485bc3": "Áudio",
   "e8043d133bb85048": "Pausar áudio",
@@ -5114,7 +5119,17 @@
   "ef11869d5d8ba3cf": "Excluir",
   "7d625e55c0e59b1d": "Enviar ao agente",
   "9a62f694ba5c35c5": "Abrindo thread…",
-  "bb24a2960c689a20": "Esta thread não está disponível no snapshot móvel atual.",
+  "8b07116d3502d01d": "Ambiente não adicionado",
+  "01b15b01b63e66c4": "Adicione-o para abrir esta thread.",
+  "8a9fd44539c96376": "{environment} está desativado",
+  "cc4f72bc59354e2e": "Thread não encontrada",
+  "ef9ea9003dc0a8db": "Ative-o para abrir esta thread.",
+  "7016fc23e61e3575": "Ela pode ter sido excluída ou não estar em {environment}.",
+  "1acc1aa4f6d58bd2": "Ativar",
+  "64f95b70a04aef95": "Conectando a {environment}",
+  "d1c609a7014144ce": "Não foi possível alcançar {environment}",
+  "e23ad820b25becae": "A thread abre quando a conexão for feita.",
+  "c8d660336f72b272": "Tentando novamente…",
   "41ca8f475c481866": "Subagente de {title}",
   "f3e00e6c416eab38": "De {origin}",
   "bdfb9e7660ab25d3": "Não foi possível retomar a thread",
@@ -5194,7 +5209,7 @@
   "c6339e4d34ec73c1": "Mostra o status completo do Pi",
   "18c6460bce3132af": "Abrir agentes, {agents}",
   "5e3c9bba8874ee07": "Abre os subagentes deste turno",
-  "033b171a794d21df": "{count, plural, one {Abrir fila, {count} mensagem} other {Abrir fila, {count} mensagens}}",
+  "ef04b61d1fb828c5": "{count, plural, one {Abrir fila, {count} mensagem} other {Abrir fila, {count} mensagens}}",
   "8b860386e64fd37e": "Abre as mensagens da fila para enviar agora, editar ou remover",
   "9d95dabc4cf982ea": "{count, plural, one {{count} na fila} other {{count} na fila}}",
   "9073907c0a93baa1": "Rolar até o fim",
@@ -5561,7 +5576,7 @@
   "ea4beda46b22b8b0": "Tokens processados",
   "212d974007cacf3f": "* se cobrado pela taxa cheia da API",
   "45340a7dc1f89d51": "{count, plural, one {Em {sessions} sessão} other {Em {sessions} sessões}}",
-  "2a57181a9d128463": "{share} do custo · {tokens} tokens",
+  "1f72a25fddc7ab59": "{share} do custo · {tokens} {n, plural, one {token} other {tokens}}",
   "d8a6a99fbdda0d3e": "{share} dos tokens · {cost}",
   "19a3f4f2ba09e787": "Totais",
   "fcc03ac164ca00af": "{tokens} por hora ativa",
@@ -5572,7 +5587,6 @@
   "be755794314f7b37": "Entrada em cache",
   "5d177ec0d4e89cde": "{share} da entrada observada",
   "1c69c1b0ae721e62": "Entrada sem cache",
-  "032c2af56f844329": "{tokens} gravações de cache",
   "a35786495a908d4a": "Saída",
   "9d2acf4bdab6d880": "incl. {tokens} de raciocínio",
   "4a71eca9a6fe0137": "Sem preço",
@@ -5590,7 +5604,7 @@
   "acdde9c11660b3e7": "{cost} de adicional",
   "52eb4ae22e3de46b": "Por modelo",
   "0f806caee7d50d39": "{share} dos tokens · sem taxas conhecidas",
-  "fa8c94215417c702": "sem taxas conhecidas · {tokens} tokens",
+  "dcd7939cdfa2b1d1": "sem taxas conhecidas · {tokens} {n, plural, one {token} other {tokens}}",
   "77798cfa0f392e89": "Sem preço",
   "ab4208cfa3aa2c7c": [
     "Contado uma vez entre ambientes que compartilham um diretório de transcrições:",
@@ -5982,7 +5996,6 @@
   "b294ba924b8cd9c1": "{term, select, mr {Anexar um merge request por URL ou número} cr {Anexar uma solicitação de alteração por URL ou número} other {Anexar um pull request por URL ou número}}",
   "a7ae53d702ca2548": "Remover desta thread",
   "ae76dd262f9f5a43": "O repositório continua rastreado pelo projeto",
-  "518ca475a032d313": "{terms} vinculados",
   "28dd3410a8843fed": "Worktree",
   "a46d99e72af41cd4": "Atualizar status do repositório",
   "94662355bd93e456": "Não é um repositório Git",
@@ -6041,5 +6054,11 @@
   "ad208e3e32c85029": "Ocultar todas",
   "3328503592789bed": "Zen",
   "856812e7e1fc445e": "Chamadas de ferramentas no chat",
-  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem."
+  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem.",
+  "59dd8214466eb9f2": "Assunto",
+  "a315f1af55e1949b": "Não foi possível carregar os comentários.",
+  "4c31c24e9cbabe31": "Fork de {title}",
+  "0c15d90f20cb2f51": "Carregando atividade ignorada…",
+  "65ae00fc71156f86": "Carregar atividade ignorada",
+  "4ab74446797722c5": "{n, plural, one {{tokens} token gravado em cache} other {{tokens} tokens gravados em cache}}"
 }

@@ -1,10 +1,11 @@
-import type {
-  EnvironmentId,
-  ProjectFilePublicationAttention,
-  ProjectListFileVersionsResult,
-  ProjectReadFileResult,
+import {
   ProjectWriteFileInput,
+  type EnvironmentId,
+  type ProjectFilePublicationAttention,
+  type ProjectListFileVersionsResult,
+  type ProjectReadFileResult,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import type { DocumentPersistenceCurrentReview } from "@scientfactory/scient-document";
 import { History } from "lucide-react";
 import { msg, T, useGT, Var } from "gt-react";
@@ -23,6 +24,8 @@ import { documentCurrentMissingReview } from "~/scient/markdownEditor/persistenc
 import { m } from "~/i18n/messages";
 import { randomUUID } from "~/lib/utils";
 import { OverleafKeptCopies } from "~/scient/overleaf/OverleafKeptCopies";
+
+const isWritableFilePath = Schema.is(ProjectWriteFileInput.fields.relativePath);
 
 type Version = ProjectListFileVersionsResult["versions"][number];
 type CurrentReview =
@@ -377,7 +380,7 @@ function ScientFileVersionHistoryPanel(props: {
           onSubmit={(event) => {
             event.preventDefault();
             const path = normalizeRenamePath(destination, props.relativePath);
-            if (path === null) {
+            if (!isWritableFilePath(path)) {
               setInvalidPath(true);
               return;
             }

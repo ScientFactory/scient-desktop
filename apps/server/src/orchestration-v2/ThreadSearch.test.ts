@@ -1086,6 +1086,7 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
       const cited = ThreadId.make("thread:bittern-cited");
       const titled = ThreadId.make("thread:bittern-titled");
       const escaped = ThreadId.make("thread:bittern-escaped");
+      const parenthesised = ThreadId.make("thread:bittern-parenthesised");
       yield* createProject(project);
       yield* Effect.forEach(
         [
@@ -1110,6 +1111,13 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
             "assistant",
             "Open [\\_\\_wader\\_\\_.py](</Users/me/Bittern Notes/__wader__.py>) now",
           ),
+          thread(parenthesised, project),
+          message(
+            parenthesised,
+            "bittern-parenthesised",
+            "user",
+            "Deploy [the runbook](https://x.dev/a (Bittern runbook))",
+          ),
         ],
         projections.apply,
         { discard: true },
@@ -1127,6 +1135,10 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
       assert.deepEqual(
         (yield* search.search({ query: "__wader__" })).matches.map((match) => match.snippet),
         ["Open __wader__.py now"],
+      );
+      assert.deepEqual(
+        (yield* search.search({ query: "runbook" })).matches.map((match) => match.snippet),
+        ["Deploy the runbook"],
       );
     }),
   );

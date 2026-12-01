@@ -65,11 +65,16 @@ export function markdownLinkLookupKey(href: string): string {
 export function rewriteMarkdownFileUriHref(href: string | undefined): string | null {
   if (!href) return null;
   // SCIENT-FORK:START — Chromium on Windows can parse d:alert as a file URL.
-  const normalizedHref = normalizeMarkdownLinkDestination(href);
-  if (!/^file:/i.test(normalizedHref)) return null;
-  const target = parseFileUrlHref(normalizedHref);
+  const normalized = normalizeMarkdownLinkDestination(href);
+  if (!/^file:/i.test(normalized)) return null;
   // SCIENT-FORK:END
-  return target ? `${target.path}${target.hash}` : null;
+  const target = parseFileUrlHref(normalized);
+  if (!target) return null;
+  const rewritten = `${target.path}${target.hash}`;
+  // Only the scheme marks some host paths, like `/nix/store/x/bin/tool`, as files.
+  return parseMarkdownFileLink(rewritten) || !parseMarkdownFileLink(normalized)
+    ? rewritten
+    : normalized;
 }
 
 export function isLocalEditorFileHref(href: string): boolean {

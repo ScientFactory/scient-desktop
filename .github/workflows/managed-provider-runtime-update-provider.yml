@@ -418,6 +418,7 @@ jobs:
             apps/server/vite.config.ts \
             infra/task-cache/src/remoteCache.ts \
             scripts/lib/cached-tests.ts \
+            scripts/lib/cli-test-files.ts \
             scripts/lib/cli-bundle-aliases.ts \
             scripts/lib/cli-external-packages.ts \
             scripts/lib/managed-runtime-live-tests.ts \
@@ -573,6 +574,7 @@ jobs:
             apps/server/src/testUtils \
             infra/task-cache/src/remoteCache.ts \
             scripts/lib/cached-tests.ts \
+            scripts/lib/cli-test-files.ts \
             scripts/lib/cli-bundle-aliases.ts \
             scripts/lib/cli-external-packages.ts \
             scripts/lib/managed-runtime-live-tests.ts \

@@ -70,7 +70,6 @@ interface Props {
   captureDisabled?: boolean | undefined;
   recording?: boolean | undefined;
   onPictureInPicture?: (() => void) | undefined;
-  pictureInPicture?: boolean | undefined;
   pictureInPictureDisabled?: boolean | undefined;
   onPickElement?: (() => void) | undefined;
   pickActive?: boolean | undefined;
@@ -109,7 +108,6 @@ export function PreviewChromeRow({
   captureDisabled,
   recording,
   onPictureInPicture,
-  pictureInPicture,
   pictureInPictureDisabled,
   onPickElement,
   pickActive,
@@ -350,20 +348,17 @@ export function PreviewChromeRow({
           <SharedTooltipTrigger
             render={
               <Button
-                variant={pictureInPicture ? "secondary" : "ghost"}
+                variant="ghost"
                 size="icon-xs"
                 onClick={onPictureInPicture}
-                aria-label={
-                  pictureInPicture ? gt("Close floating preview") : gt("Float preview over chat")
-                }
-                aria-pressed={pictureInPicture ? "true" : "false"}
+                aria-label={gt("Float preview over chat")}
                 type="button"
                 disabled={pictureInPictureDisabled}
               />
             }
-            label={pictureInPicture ? gt("Close floating preview") : gt("Float preview over chat")}
+            label={gt("Float preview over chat")}
           >
-            <PictureInPicture2 className={cn(pictureInPicture && "text-primary")} />
+            <PictureInPicture2 />
           </SharedTooltipTrigger>
         ) : null}
         {trailingActions}

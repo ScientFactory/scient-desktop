@@ -41,6 +41,8 @@ it.effect("refreshes installed search triggers on a profile already at migration
     assert.deepEqual(yield* runMigrations(), [
       [124, "GuardMessageSearchTriggers"],
       [125, "PeerLinkReachabilityErrors"],
+      [126, "AgentFeedbackErrorCode"],
+      [127, "WorkflowOpenedRunReceipts"],
     ]);
     yield* insertMessage("new", "unreadable");
     assert.deepEqual(

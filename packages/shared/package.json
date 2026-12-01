@@ -43,6 +43,10 @@
       "types": "./src/scientSetupPage.ts",
       "import": "./src/scientSetupPage.ts"
     },
+    "./scientInstallerTimes": {
+      "types": "./src/scientInstallerTimes.ts",
+      "import": "./src/scientInstallerTimes.ts"
+    },
     "./scientPageSeal": {
       "types": "./src/scientPageSeal.ts",
       "import": "./src/scientPageSeal.ts"
@@ -774,6 +778,10 @@
     "./markdownLinks": {
       "types": "./src/markdownLinks.ts",
       "import": "./src/markdownLinks.ts"
+    },
+    "./markdownScriptPunctuationAutolinks": {
+      "types": "./src/markdownScriptPunctuationAutolinks.ts",
+      "import": "./src/markdownScriptPunctuationAutolinks.ts"
     },
     "./fileLinks": {
       "types": "./src/fileLinks.ts",

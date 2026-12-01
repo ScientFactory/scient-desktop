@@ -105,6 +105,7 @@ import { liftScientToolImages } from "./scientToolImages.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
+import * as ToolFailures from "./ToolFailures.ts";
 import * as McpWebhookTransport from "./McpWebhookTransport.ts";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import {
@@ -1456,6 +1457,7 @@ const withToolAnalytics =
     const threads = yield* Effect.serviceOption(ThreadManagementService.ThreadManagementService);
     // SCIENT-FORK: browser calls are counted per turn instead of recorded one by one.
     const browserCalls = yield* BrowserToolCalls;
+    const failures = yield* ToolFailures.ToolFailures;
     const shellOf = (threadId: string) =>
       Option.isNone(threads)
         ? Effect.succeed(null)
@@ -1516,6 +1518,14 @@ const withToolAnalytics =
           const invocation = Option.getOrUndefined(
             yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
           )?.thread;
+          if (invocation !== undefined && "errorCode" in outcome) {
+            failures.note(
+              invocation.threadId,
+              tool,
+              outcome.errorCode,
+              yield* Clock.currentTimeMillis,
+            );
+          }
           // Agents call status, read, and preview tools in tight loops, so an
           // event per successful call floods analytics. Only failures count there.
           // SCIENT-FORK:START — Scient's tools that do work count every call
@@ -1580,8 +1590,10 @@ const withToolAnalytics =
               const startedAt = yield* Clock.currentTimeMillis;
               // SCIENT-FORK: the handler notes its typed failure here.
               const failure: ToolFailureFacts = {};
+              const declared: { code?: string } = {};
               return yield* options.handle(payload).pipe(
                 Effect.provideService(ToolFailureNote, failure),
+                Effect.provideService(ToolFailures.ToolCallFailure, declared),
                 Effect.onExit((exit) => {
                   const result = exit._tag === "Success" ? exit.value : undefined;
                   // A call that asks for input is retried with it, and that call is the one counted.
@@ -1592,6 +1604,10 @@ const withToolAnalytics =
                   // Handoff tools look up threads to record; the response must not wait on them.
                   return Effect.gen(function* () {
                     const endedAt = yield* Clock.currentTimeMillis;
+                    // SCIENT-FORK:START — the handler's declared code backs the failure note.
+                    if (failure.tag === undefined && declared.code !== undefined)
+                      failure.tag = declared.code;
+                    // SCIENT-FORK:END
                     const { tool, result: analyticsResult } = scientMcpAnalyticsInput(
                       options.tool.name,
                       result,
@@ -2484,5 +2500,7 @@ export const layerMilestoneEvents = Layer.effectDiscard(
 );
 
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents),
+  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents).pipe(
+    Layer.provide(ToolFailures.layer),
+  ),
 );
