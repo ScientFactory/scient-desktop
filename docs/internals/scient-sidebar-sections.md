@@ -13,12 +13,14 @@ User-facing behavior is described in
 Scient-owned code lives in:
 
 - `apps/web/src/scient/sections/`:
-  - `logic.ts`: catalog edits, grouping, drop rules and cleanup sweeps;
+  - `logic.ts`: grouping and drop rules;
   - `catalogWrite.ts`: conditional catalog writes;
   - the Sections view, menus and settings rows;
   - `useSidebarSections`, which gives `Sidebar.tsx` everything it needs.
 - `apps/web/src/scient/sidebar/SidebarNewThreadRow.tsx`: the New thread row.
-- `apps/server/src/scient/threadSections/`: the catalog write precondition.
+- `packages/shared/src/threadSectionCatalog.ts`: catalog edits, name normalization and cleanup sweeps.
+- `apps/server/src/scient/threadSections/`: the catalog write precondition and gate, plus the sidebar
+  section MCP tools.
 - `apps/server/src/orchestration-v2/Orchestrator.ts` and `ProjectionStore.ts`: native membership
   command and shell/detail projection. Immutable migration
   `apps/server/src/persistence/Migrations/058_ProjectionThreadSections.ts` remains for old data;
@@ -131,6 +133,31 @@ clients editing at once could each overwrite the other's edit.
   can still write. The server merges the stored refs back into every written
   catalog instead, so neither those clients nor a write from a trailing copy
   can erase them.
+
+**Agent edits use the same catalog and membership command.** The MCP tools count every
+non-archived thread, from the untrimmed shell index, and catalog edits need full access. A thread's
+agent can file its own project's threads, and each thread in a batch succeeds or fails on its own.
+Deletion refuses an occupied section and names the projects that use it.
+
+- **One gate:** filing and catalog edits share it, so a deletion and a new filing cannot both win.
+  Filing takes it inside the thread's lock. Waiting for that lock while holding the gate would let
+  one slow fork stall every section operation.
+- **After the commit:** an agent's filing restarts the section's empty count under that gate, so a
+  refused move leaves it alone. Its project is checked before the thread's modes, so a thread that
+  left the project does not reveal them.
+- **Linked environments:** list and manage can target one. Move cannot, because a forwarded call
+  carries the thread's current modes, not its running turn's.
+- **Forks and unarchives need no gate:** if deletion sees the thread, it refuses. Otherwise the
+  result matches a deletion that ran first: the thread keeps its section ID and shows under General.
+- **Undo:** the settings write that deletes a section also saves it, with its two neighbors, to
+  `threadSectionsDeleted`. It can be undone for 30 days, so a restart or a new session cannot lose
+  it. The history stays on the server: clients neither receive nor write it, and a stale edit leaves
+  it alone. Any full-access caller may undo, since each could already recreate the section. Restoring
+  keeps the ID, so retained members return, and puts the section beside a surviving neighbor, or
+  last, without undoing later reorders. An older server version drops the history when it saves
+  settings.
+- **Locked settings:** a catalog edit is compared with the settings callers see, which include the
+  administrator's locks.
 
 **General is built in.**
 
@@ -460,11 +487,12 @@ Upstream-owned files touched. JavaScript mounts are additive and carry
 | `packages/contracts/src/baseSchemas.ts`                                                                                                    | `ThreadSectionId`                                                                                                                                                                                                                                                                                                                                                                          |
 | `packages/contracts/src/orchestrationV2.ts`                                                                                                | Native thread/shell `sectionId`, `thread.metadata-updated`, and `thread.section.set`; legacy schema decoding stays compatible                                                                                                                                                                                                                                                              |
 | `packages/contracts/src/environment.ts`                                                                                                    | `threadSections` capability                                                                                                                                                                                                                                                                                                                                                                |
-| `packages/contracts/src/settings.ts`                                                                                                       | `ThreadSection` (with `emptySince`, `environmentIds`, `createdInProjects`), `ThreadSectionProjectRef`, `ThreadSectionsPrecondition`, `threadSectionCatalogsEqual`; `threadSections`, `threadSectionsGeneralIndex`, `threadSectionsDeleteEmptyAfterDays`, `threadSectionsExpected`                                                                                                          |
+| `packages/contracts/src/settings.ts`                                                                                                       | `ThreadSection` (with `emptySince`, `environmentIds`, `createdInProjects`), `ThreadSectionProjectRef`, `ThreadSectionsPrecondition`, `threadSectionCatalogsEqual`; `threadSections`, `threadSectionsGeneralIndex`, `threadSectionsDeleted`, `threadSectionsDeleteEmptyAfterDays`, `threadSectionsExpected`                                                                                 |
 | `packages/client-runtime/src/operations/commands.ts`, `state/threadCommands.ts`                                                            | `setThreadSection` command and its optimistic patch                                                                                                                                                                                                                                                                                                                                        |
 | `packages/client-runtime/src/state/threadDetail.ts`, `shellReducer.ts`                                                                     | Native event reduction and shell–detail merge preserve membership                                                                                                                                                                                                                                                                                                                          |
-| `apps/server/src/serverSettings.ts`                                                                                                        | `applyThreadSectionsPrecondition` inside `updateSettings`'s write lock                                                                                                                                                                                                                                                                                                                     |
-| `apps/server/src/orchestration-v2/Orchestrator.ts`                                                                                         | Native `thread.section.set` admission and `thread.metadata-updated` without activity timestamp changes                                                                                                                                                                                                                                                                                     |
+| `apps/server/src/serverSettings.ts`                                                                                                        | Conditional settings writes and the gate shared with membership commands                                                                                                                                                                                                                                                                                                                   |
+| `apps/server/src/orchestration-v2/Orchestrator.ts`                                                                                         | Native `thread.section.set` and `thread.metadata-updated` without activity timestamp changes, successful no-ops, and the current-section check with the catalog gate inside the thread lock                                                                                                                                                                                                |
+| `apps/server/src/mcp/McpHttpServer.ts`                                                                                                     | Orchestration-tool registration                                                                                                                                                                                                                                                                                                                                                            |
 | `apps/server/src/orchestration-v2/ProjectionStore.ts`, `WireProjection.ts`                                                                 | Persist and expose `sectionId` in native shell/detail views                                                                                                                                                                                                                                                                                                                                |
 | `apps/server/src/orchestration-v2/legacy/LegacyV1ThreadImporter.ts`                                                                        | Preserve legacy `projection_threads.section_id` in native imported thread facts                                                                                                                                                                                                                                                                                                            |
 | `apps/server/src/persistence/Migrations.ts`                                                                                                | migration 058                                                                                                                                                                                                                                                                                                                                                                              |

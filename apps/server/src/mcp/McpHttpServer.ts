@@ -137,6 +137,10 @@ import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import * as ProjectHandlers from "./toolkits/project/handlers.ts";
 import { AttachmentToolkit } from "./toolkits/attachment/tools.ts";
 import * as AttachmentHandlers from "./toolkits/attachment/handlers.ts";
+// SCIENT-FORK:START — sidebar thread sections.
+import { ThreadSectionsToolkit } from "../scient/threadSections/tools.ts";
+import * as ThreadSectionHandlers from "../scient/threadSections/handlers.ts";
+// SCIENT-FORK:END
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
 import { WorkflowToolkit } from "./toolkits/workflow/tools.ts";
 import * as WorkflowHandlers from "./toolkits/workflow/handlers.ts";
@@ -1984,6 +1988,11 @@ export const layerOrchestratorToolkit = toolkitRegistration(
 ).pipe(Layer.provide(OrchestratorMcpService.layer), Layer.provide(ThreadMetadataMcpService.layer));
 
 export const layerThreadToolkit = toolkitRegistration(ThreadToolkit, ThreadHandlers.layer);
+// SCIENT-FORK: sidebar thread sections share the authenticated orchestration tool transport.
+export const layerThreadSectionsToolkit = toolkitRegistration(
+  ThreadSectionsToolkit,
+  ThreadSectionHandlers.layer,
+);
 const layerWorkflowToolkit = toolkitRegistration(WorkflowToolkit, WorkflowHandlers.layer);
 
 export const layerMessageToolkit = toolkitRegistration(MessageToolkit, MessageHandlers.layer);
@@ -2066,6 +2075,7 @@ const orchestrationTools = [
   // Durable workflow runs, shown to clients outside a thread (EnabledWhen), as the CLI.
   ...Object.values(WorkflowToolkit.tools),
   ...Object.values(ThreadToolkit.tools),
+  ...Object.values(ThreadSectionsToolkit.tools),
   ...Object.values(AttachmentToolkit.tools),
   ...Object.values(ProjectToolkit.tools),
   ...Object.values(EnvironmentToolkit.tools),
@@ -2207,6 +2217,8 @@ export const layerTools = Layer.mergeAll(
   layerPreviewToolkit,
   layerOrchestratorToolkit,
   layerThreadToolkit,
+  // SCIENT-FORK: sidebar thread section list and mutations.
+  layerThreadSectionsToolkit,
   layerWorkflowToolkit,
   layerAttachmentToolkit,
   layerProjectRegistration,

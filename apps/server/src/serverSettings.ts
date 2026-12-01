@@ -81,7 +81,15 @@ import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
 // SCIENT-FORK:START
 import { applyMcpServersPrecondition } from "./scient/extensions/mcpServersPrecondition.ts";
-import { applyThreadSectionsPrecondition } from "./scient/threadSections/settingsPrecondition.ts";
+import {
+  applyThreadSectionsPrecondition,
+  withDeletedSections,
+} from "./scient/threadSections/settingsPrecondition.ts";
+import {
+  makeThreadSectionSettingsGate,
+  type WithThreadSectionCatalog,
+  type WriteCatalog,
+} from "./scient/threadSections/settingsGate.ts";
 // SCIENT-FORK:END
 import {
   CODEX_SUBSCRIPTION_SHARING_UNAVAILABLE,
@@ -219,6 +227,8 @@ export function redactServerSettingsForClient(
   return redactMcpServerSecrets({
     ...shaped,
     legacyProjectSpeechWordWrites: {},
+    // SCIENT-FORK: section Undo history stays on the server.
+    threadSectionsDeleted: [],
     ...(LEGACY_WORDS_TRANSITION_ENABLED
       ? {}
       : {
@@ -280,6 +290,10 @@ export function applyProviderInstanceMutation(
   }
   return { ...settings, providerInstances };
 }
+
+// SCIENT-FORK: section and MCP server edits apply only to what they were based on.
+const applyEditPreconditions = (current: ServerSettings, patch: ServerSettingsPatch) =>
+  applyMcpServersPrecondition(current, applyThreadSectionsPrecondition(current, patch));
 
 /** `settings` with one server in a project's overrides set, or removed with `null`; the rest is kept. */
 function setProjectMcpServer(
@@ -400,6 +414,9 @@ export class ServerSettingsService extends Context.Service<
       patch: ServerSettingsPatch,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
+    // SCIENT-FORK: serialize thread filing with catalog edits from clients and agents.
+    readonly withThreadSectionCatalog: WithThreadSectionCatalog;
+
     readonly updateProviderInstance: (
       mutation: ProviderInstanceMutation,
       patch?: ServerSettingsPatch,
@@ -507,6 +524,8 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   });
   const currentSettingsRef = yield* Ref.make<ServerSettings>(initialSettings);
   const writeSemaphore = yield* Semaphore.make(1);
+  // SCIENT-FORK: serialize thread filing with catalog edits.
+  const sectionSettings = yield* makeThreadSectionSettingsGate();
   // SCIENT-FORK:START — agent feedback reads as off, as in the live service.
   const toTestEffective = (settings: ServerSettings) =>
     withScientAgentFeedbackOff(resolveTextGenerationProvider(settings));
@@ -539,6 +558,23 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   });
   // SCIENT-FORK:END
 
+  const updateSettings: WriteCatalog<ServerSettingsPatch> = (patch, deletedSections) =>
+    updateTestSettings((currentSettings) =>
+      translateLegacyProviderSettingsPatch(
+        currentSettings,
+        applyEditPreconditions(currentSettings, patch),
+        "test settings",
+      ).pipe(
+        Effect.map((translatedPatch) =>
+          withDeletedSections(
+            applyServerSettingsPatch(currentSettings, translatedPatch),
+            translatedPatch,
+            deletedSections,
+          ),
+        ),
+      ),
+    );
+
   const service = {
     managedPolicy,
     start: Effect.void,
@@ -559,26 +595,29 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
         ),
       ),
     getSettings,
-    updateSettings: (patch) =>
-      updateTestSettings((currentSettings) =>
-        translateLegacyProviderSettingsPatch(currentSettings, patch, "test settings").pipe(
-          Effect.map((translatedPatch) =>
-            applyServerSettingsPatch(currentSettings, translatedPatch),
-          ),
-        ),
-      ),
+    // SCIENT-FORK:START — catalog settings and membership use the same gate.
+    withThreadSectionCatalog: sectionSettings.withCatalog(getSettings, updateSettings),
+    updateSettings: (patch) => sectionSettings.write(patch, updateSettings(patch)),
+    // SCIENT-FORK:END
     updateProviderInstance: (mutation, patch = {}) =>
-      updateTestSettings((currentSettings) =>
-        Effect.gen(function* () {
-          yield* ensureProviderInstanceMutationAllowed(currentSettings, mutation, "test settings");
-          const translatedPatch = yield* translateLegacyProviderSettingsPatch(
-            currentSettings,
-            patch,
-            "test settings",
-          );
-          const patched = applyServerSettingsPatch(currentSettings, translatedPatch);
-          return applyProviderInstanceMutation(patched, mutation);
-        }),
+      sectionSettings.write(
+        patch,
+        updateTestSettings((currentSettings) =>
+          Effect.gen(function* () {
+            yield* ensureProviderInstanceMutationAllowed(
+              currentSettings,
+              mutation,
+              "test settings",
+            );
+            const translatedPatch = yield* translateLegacyProviderSettingsPatch(
+              currentSettings,
+              applyEditPreconditions(currentSettings, patch),
+              "test settings",
+            );
+            const patched = applyServerSettingsPatch(currentSettings, translatedPatch);
+            return applyProviderInstanceMutation(patched, mutation);
+          }),
+        ),
       ),
     updateProjectMcpServer: (projectId, name, server) =>
       updateTestSettings((currentSettings) =>
@@ -1234,6 +1273,8 @@ const make = Effect.gen(function* () {
       ),
     );
   const writeSemaphore = yield* Semaphore.make(1);
+  // SCIENT-FORK: serialize thread filing with catalog edits.
+  const sectionSettings = yield* makeThreadSectionSettingsGate();
   const cacheKey = "settings" as const;
   const changesPubSub = yield* PubSub.unbounded<ServerSettings>();
   const startedRef = yield* Ref.make(false);
@@ -2223,6 +2264,29 @@ const make = Effect.gen(function* () {
   });
   // SCIENT-FORK:END
 
+  const updateSettings: WriteCatalog<ServerSettingsPatch> = (patch, deletedSections) =>
+    updateAndPersistSettings(patch, (current) =>
+      ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
+        // SCIENT-FORK:START — thread-section edits apply only to the catalog they were based on.
+        Effect.andThen(
+          translateLegacyProviderSettingsPatch(
+            current,
+            // Callers read the catalog with the administrator's locks applied.
+            applyEditPreconditions(managed.applyLocks(current), patch),
+            settingsPath,
+          ),
+        ),
+        Effect.map((translatedPatch) =>
+          withDeletedSections(
+            applyServerSettingsPatch(current, translatedPatch),
+            translatedPatch,
+            deletedSections,
+          ),
+        ),
+        // SCIENT-FORK:END
+      ),
+    );
+
   const service = {
     managedPolicy,
     start,
@@ -2273,34 +2337,29 @@ const make = Effect.gen(function* () {
     ),
     // SCIENT-FORK:END
     getSettings: getMaterializedSettings,
-    updateSettings: (patch) =>
-      updateAndPersistSettings(patch, (current) =>
-        ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
-          // SCIENT-FORK:START — section and MCP server edits apply only to what they were based on.
-          Effect.andThen(
-            translateLegacyProviderSettingsPatch(
-              current,
-              applyMcpServersPrecondition(current, applyThreadSectionsPrecondition(current, patch)),
-              settingsPath,
-            ),
-          ),
-          Effect.map((translatedPatch) => applyServerSettingsPatch(current, translatedPatch)),
-          // SCIENT-FORK:END
-        ),
-      ),
+    // SCIENT-FORK:START — catalog settings and membership use the same gate.
+    withThreadSectionCatalog: sectionSettings.withCatalog(
+      getSettingsFromCache.pipe(Effect.map(managed.applyLocks)),
+      updateSettings,
+    ),
+    updateSettings: (patch) => sectionSettings.write(patch, updateSettings(patch)),
+    // SCIENT-FORK:END
     updateProviderInstance: (mutation, patch = {}) =>
-      updateAndPersistSettings(patch, (current) =>
-        Effect.gen(function* () {
-          yield* ensureSecretProviderWritesAllowed(patch, settingsPath);
-          yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
-          const translatedPatch = yield* translateLegacyProviderSettingsPatch(
-            current,
-            patch,
-            settingsPath,
-          );
-          const patched = applyServerSettingsPatch(current, translatedPatch);
-          return applyProviderInstanceMutation(patched, mutation);
-        }),
+      sectionSettings.write(
+        patch,
+        updateAndPersistSettings(patch, (current) =>
+          Effect.gen(function* () {
+            yield* ensureSecretProviderWritesAllowed(patch, settingsPath);
+            yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
+            const translatedPatch = yield* translateLegacyProviderSettingsPatch(
+              current,
+              applyEditPreconditions(managed.applyLocks(current), patch),
+              settingsPath,
+            );
+            const patched = applyServerSettingsPatch(current, translatedPatch);
+            return applyProviderInstanceMutation(patched, mutation);
+          }),
+        ),
       ),
     updateProjectMcpServer: (projectId, name, server) =>
       updateAndPersistSettings({}, (current) =>

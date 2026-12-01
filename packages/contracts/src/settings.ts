@@ -10,7 +10,11 @@ import {
   ScientificComputingSettings,
   ScientificComputingSettingsPatch,
 } from "./scient/scientificComputingSettings.ts";
-import { ThreadSections, ThreadSectionsPrecondition } from "./scient/threadSections.ts";
+import {
+  DeletedThreadSection,
+  ThreadSections,
+  ThreadSectionsPrecondition,
+} from "./scient/threadSections.ts";
 export {
   DEFAULT_SCIENTIFIC_COMPUTING_LANGUAGE_SETTINGS,
   resolveScientificComputingExecutable,
@@ -20,6 +24,7 @@ export {
   ScientificComputingSettings,
 } from "./scient/scientificComputingSettings.ts";
 export {
+  DeletedThreadSection,
   threadSectionCatalogsEqual,
   ThreadSection,
   ThreadSectionProjectRef,
@@ -1613,6 +1618,10 @@ export const ServerSettings = Schema.Struct({
   // Where the built-in General group (unsectioned threads) sits among the
   // sections: 0 is first.
   threadSectionsGeneralIndex: NonNegativeInt.pipe(Schema.withDecodingDefault(Effect.succeed(0))),
+  // Sections agents deleted, saved with the catalog for Undo. Clients never see or write these.
+  threadSectionsDeleted: Schema.Array(DeletedThreadSection).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
   // Delete a section after it has held no threads for this many days; null
   // (the default) keeps empty sections. Same range as auto-settle.
   threadSectionsDeleteEmptyAfterDays: Schema.NullOr(SidebarAutoSettleAfterDays).pipe(

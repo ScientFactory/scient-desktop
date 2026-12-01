@@ -6,7 +6,7 @@ import {
 import { describe, expect, it } from "vitest";
 
 import { type LiveLayout, writeCatalog } from "./catalogWrite";
-import { catalogWithCreatedSection } from "./logic";
+import { catalogWithCreatedSection } from "@t3tools/shared/threadSectionCatalog";
 
 /** A primary server applying the section precondition, as serverSettings does. */
 function makeServer(initial: readonly ThreadSection[] = []) {

@@ -31,7 +31,8 @@ vi.mock("./actions", () => ({
 }));
 
 const { SidebarSectionsView } = await import("./SidebarSectionsView");
-const { GENERAL_SECTION_GROUP_ID, groupThreadsBySection, sectionGroupId } = await import("./logic");
+const { GENERAL_SECTION_GROUP_ID } = await import("@t3tools/shared/threadSectionCatalog");
+const { groupThreadsBySection, sectionGroupId } = await import("./logic");
 
 /** The group id of section `id` on the test environment; General stays General. */
 const groupKey = (id: string) =>

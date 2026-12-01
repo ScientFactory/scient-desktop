@@ -934,6 +934,7 @@ const makeLayerTest = (state: FixtureState) => {
   return Layer.mergeAll(
     layerOrchestratorToolkit,
     McpHttpServer.layerThreadToolkit,
+    McpHttpServer.layerThreadSectionsToolkit,
     projectGuardRegistration,
   ).pipe(
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
@@ -961,6 +962,8 @@ const makeLayerTest = (state: FixtureState) => {
               ? Option.some({ id, defaultModelSelection: null } as never)
               : Option.none(),
           ),
+        getShell: (id) =>
+          Effect.succeed(id === projectId ? Option.some({ id } as never) : Option.none()),
         // Upstream c0b1d32c97: capabilities and delegation scan the caller's own folder.
         workspaceScanDirectory: Effect.succeed,
       }),
