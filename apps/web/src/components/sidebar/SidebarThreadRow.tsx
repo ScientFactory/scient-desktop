@@ -650,6 +650,7 @@ const dropVerbBadge: Record<SidebarDropVerb, ReactNode> = {
 };
 
 const TOP_STATUS_ICONS = {
+  rendering: LoaderCircleIcon,
   connection: UnplugIcon,
   working: CircleDashedIcon,
   waiting: CircleDotDashedIcon,
@@ -663,7 +664,16 @@ const TOP_STATUS_ICONS = {
 
 function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: string }) {
   const Icon = TOP_STATUS_ICONS[props.icon];
-  return <Icon aria-hidden className={cn("shrink-0", props.className)} />;
+  return (
+    <Icon
+      aria-hidden
+      className={cn(
+        "shrink-0",
+        props.icon === "rendering" && "motion-safe:animate-spin",
+        props.className,
+      )}
+    />
+  );
 }
 
 type SidebarThreadRowProps = {
@@ -974,6 +984,27 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
                           className: "text-success-foreground",
                         }
                       : null;
+  const render = usePodcastActivity(threadRef).renders.at(-1);
+  const podcastStatus = render && {
+    label:
+      render.status === "ready"
+        ? gt("Audio ready · v{number}", { number: render.number })
+        : render.status === "failed"
+          ? gt("Audio failed · v{number}", { number: render.number })
+          : gt("Rendering v{number}", { number: render.number }),
+    icon:
+      render.status === "ready"
+        ? ("done" as const)
+        : render.status === "failed"
+          ? ("failed" as const)
+          : ("rendering" as const),
+    className:
+      render.status === "failed"
+        ? "text-error-foreground"
+        : render.status === "ready"
+          ? "text-success-foreground"
+          : "text-secondary-label",
+  };
   const topStatus =
     status === "connecting" || status === "reconnecting" || status === "offline"
       ? {
@@ -986,7 +1017,7 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
           icon: "connection" as const,
           className: "text-muted-foreground",
         }
-      : runStatus;
+      : (podcastStatus ?? runStatus);
   const isWokeStatus = topStatus?.icon === "woke";
 
   const branchMismatch = resolveLocalCheckoutBranchMismatch({
@@ -1030,7 +1061,6 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
   const threadPrefetch = useThreadIntentPrefetch(threadRef);
   // A preview's sample thread does not exist on the server, so hovering it fetches nothing.
   const intentPrefetch = props.preview ? NO_INTENT_PREFETCH : threadPrefetch;
-  const render = usePodcastActivity(threadRef).renders.at(-1);
   const revealPodcast = () => {
     if (!render) return;
     openPodcastRender(threadRef, render);
@@ -1270,18 +1300,6 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
       )}
       dir={textDirection(thread.title)}
     >
-      {render && (
-        <span className="me-1 inline-flex items-center gap-1 text-xs text-muted-foreground">
-          {render.status === "rendering" && (
-            <LoaderCircleIcon aria-hidden="true" className="size-3 motion-safe:animate-spin" />
-          )}
-          {render.status === "ready"
-            ? gt("Audio ready · v{number}", { number: render.number })
-            : render.status === "failed"
-              ? gt("Audio failed · v{number}", { number: render.number })
-              : gt("Rendering v{number}", { number: render.number })}
-        </span>
-      )}
       {thread.title}
       {isRegeneratingTitle ? (
         <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
@@ -1564,14 +1582,14 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
             BackgroundThreadAnnouncer and the open thread's
             timeline speak status changes instead. */}
         {topStatus.label}
-        {status === "preparing" || status === "working" ? (
+        {!render && (status === "preparing" || status === "working") ? (
           <span aria-hidden>
             <WorkingDuration
               environmentId={thread.environmentId}
               startedAt={resolveWorkingStartedAt(thread)}
             />
           </span>
-        ) : status === "waiting" ? (
+        ) : !render && status === "waiting" ? (
           <span aria-hidden>
             <WorkingDuration
               environmentId={thread.environmentId}
@@ -1887,7 +1905,7 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
                         </>
                       }
                     />
-                  ) : inFolder && topStatus ? (
+                  ) : (inFolder || render) && topStatus ? (
                     // Folder rows have no status line, so the status takes the time slot.
                     <span
                       className={cn(
