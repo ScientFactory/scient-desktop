@@ -849,7 +849,17 @@ describe("CodexAdapterV2 post-settle continuation (GuidanceCompaction)", () => {
           );
           assert.equal(scope?.thread.threadId, harness.threadId);
           assert.equal(scope?.thread.providerInstanceId, modelSelection.instanceId);
-          assert.deepEqual(scope?.capabilities, capabilities);
+          // Every issued credential also has T3's basic grants.
+          assert.deepEqual(
+            scope?.capabilities,
+            new Set([
+              "orchestration",
+              "worktree",
+              "pull-requests",
+              "issues",
+              ...capabilities,
+            ] as const),
+          );
           yield* sessions.set(issued.config);
           yield* Effect.addFinalizer(() =>
             registry
