@@ -211,7 +211,7 @@ export function makeGrokDriver<Requirements = never, Extension extends object = 
   return {
     driverKind: DRIVER_KIND,
     metadata: {
-      displayName: "Grok",
+      displayName: "Grok CLI (legacy)", // SCIENT-FORK
       supportsMultipleInstances: true,
     },
     configSchema: GrokSettings,

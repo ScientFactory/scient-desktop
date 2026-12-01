@@ -97,7 +97,7 @@ describe("CursorInlineSetup", () => {
   it("offers the single truthful browser sign-in flow", () => {
     const markup = render(provider());
 
-    expect(markup).toContain("Sign in to Cursor");
+    expect(markup).toContain("Sign in to Grok Build");
     expect(markup).toContain("Scient never sees your password.");
     expect(markup).toContain("border-transparent");
     expect(markup).toContain("text-primary");
@@ -124,7 +124,7 @@ describe("CursorInlineSetup", () => {
     // CLI management never becomes a remedy for SDK account sign-in.
     expect(render(provider())).not.toContain("Runtime diagnostics");
     expect(render(failedSignIn)).not.toContain("Use Scient-managed Cursor");
-    expect(render(failedSignIn)).toContain("Cursor sign-in didn’t finish");
+    expect(render(failedSignIn)).toContain("Grok Build sign-in didn’t finish");
     expect(render(failedSignIn, true)).not.toContain("Use Scient-managed Cursor");
   });
 
@@ -145,7 +145,7 @@ describe("CursorInlineSetup", () => {
         },
       }),
     );
-    expect(markup).toContain("Cursor needs attention");
+    expect(markup).toContain("Grok Build needs attention");
     expect(markup).toContain("Cursor model lookup failed: network unavailable.");
     expect(markup).not.toContain("Repair Cursor");
     expect(markup).not.toContain("Use Scient-managed");
@@ -231,7 +231,7 @@ describe("CursorInlineSetup", () => {
       />,
     );
 
-    expect(markup).toContain("Cursor is ready");
+    expect(markup).toContain("Grok Build is ready");
     expect(markup).toContain("cursor@example.com · Cursor Pro Subscription");
     expect(markup).toContain(">Sign out<");
   });
@@ -246,8 +246,8 @@ describe("CursorInlineSetup", () => {
       }),
     );
 
-    expect(markup).toContain("Custom Cursor setup");
-    expect(markup).not.toContain("Sign in to Cursor");
+    expect(markup).toContain("Custom Grok Build setup");
+    expect(markup).not.toContain("Sign in to Grok Build");
   });
 
   it("offers the captured Cursor page without claiming this client opened it", () => {
@@ -270,7 +270,7 @@ describe("CursorInlineSetup", () => {
     );
 
     expect(markup).toContain("Finish signing in");
-    expect(markup).toContain("Open Cursor sign-in");
+    expect(markup).toContain("Open Grok Build sign-in");
     expect(markup).toContain("Open the sign-in page to continue.");
     expect(markup).toContain(">Cancel<");
     // Waiting on the user, not on Scient: a still icon, and the open action leads.

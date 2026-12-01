@@ -34,7 +34,7 @@ export const makeCursorSdkConnectionActions = Effect.fn("makeCursorSdkConnection
       methods: ["cursor_browser"],
       start: Effect.fnUntraced(function* (method) {
         if (method !== "cursor_browser")
-          return yield* failure("Cursor does not support this sign-in method.", "start_failed");
+          return yield* failure("Grok Build does not support this sign-in method.", "start_failed");
         const owner = `scient-cursor-${yield* random.uuidV4()}`;
         const started = yield* Effect.acquireRelease(
           controller
@@ -44,7 +44,8 @@ export const makeCursorSdkConnectionActions = Effect.fn("makeCursorSdkConnection
             state.flowId ? controller.cancel(owner, state.flowId).pipe(Effect.ignore) : Effect.void,
         );
         const flowId = started.flowId;
-        if (!flowId) return yield* failure("Cursor did not start a sign-in flow.", "start_failed");
+        if (!flowId)
+          return yield* failure("Grok Build did not start a sign-in flow.", "start_failed");
 
         const readState = (ready: (state: ProviderAuthState) => boolean) =>
           controller.subscribe(owner).pipe(
@@ -52,7 +53,7 @@ export const makeCursorSdkConnectionActions = Effect.fn("makeCursorSdkConnection
               state.flowId === flowId
                 ? Effect.succeed(state)
                 : Effect.fail(
-                    failure("This Cursor sign-in flow is no longer active.", "flow_stopped"),
+                    failure("This Grok Build sign-in flow is no longer active.", "flow_stopped"),
                   ),
             ),
             Stream.filter(ready),
@@ -60,7 +61,7 @@ export const makeCursorSdkConnectionActions = Effect.fn("makeCursorSdkConnection
             Effect.flatMap(
               Option.match({
                 onNone: () =>
-                  Effect.fail(failure("The Cursor sign-in flow stopped.", "flow_stopped")),
+                  Effect.fail(failure("The Grok Build sign-in flow stopped.", "flow_stopped")),
                 onSome: Effect.succeed,
               }),
             ),
@@ -70,7 +71,7 @@ export const makeCursorSdkConnectionActions = Effect.fn("makeCursorSdkConnection
             ? Effect.void
             : Effect.fail(
                 failure(
-                  state.message ?? "Cursor sign-in did not finish.",
+                  state.message ?? "Grok Build sign-in did not finish.",
                   state.phase === "failed"
                     ? (state.failureReason ?? "provider_failed")
                     : "flow_stopped",
@@ -86,7 +87,7 @@ export const makeCursorSdkConnectionActions = Effect.fn("makeCursorSdkConnection
             duration: "30 seconds",
             orElse: () =>
               Effect.fail(
-                failure("Cursor did not provide a sign-in page. Try again.", "no_signin_page"),
+                failure("Grok Build did not provide a sign-in page. Try again.", "no_signin_page"),
               ),
           }),
         );

@@ -83,7 +83,7 @@ export function usageAccessReadsLabel(driver: string, resolve: MFunctionType = m
     case "antigravity":
       return resolve(msg("Conversation history"));
     case "cursor":
-      return resolve(msg("Account usage from Cursor"));
+      return resolve(msg("Account usage from Grok Build"));
     default:
       return resolve(msg("Session history"));
   }

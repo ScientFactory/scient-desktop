@@ -313,3 +313,53 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agent feedback h
     ),
   );
 });
+
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Grok Build names", (it) => {
+  it.effect("renames saved default names and keeps ids, settings and both providers on", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const { settingsPath } = yield* ServerConfig.ServerConfig;
+      yield* fileSystem.writeFileString(
+        settingsPath,
+        JSON.stringify({
+          defaultModelSelection: { instanceId: "grok_work", model: "grok-4.7" },
+          providerInstances: {
+            cursor: {
+              driver: "cursor",
+              displayName: "Cursor",
+              enabled: true,
+              config: { customModels: ["saved-sdk-model"] },
+            },
+            cursor_work: { driver: "cursor", displayName: "Work account", enabled: true },
+            grok_work: {
+              driver: "grok",
+              displayName: "Grok",
+              enabled: true,
+              config: { binaryPath: "/opt/grok" },
+            },
+          },
+        }),
+      );
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const settings = yield* service.getSettings;
+      const instance = (id: string) => settings.providerInstances[ProviderInstanceId.make(id)];
+      assert.deepInclude(instance("cursor"), {
+        driver: ProviderDriverKind.make("cursor"),
+        displayName: "Grok Build",
+        enabled: true,
+        config: { customModels: ["saved-sdk-model"] },
+      });
+      assert.equal(instance("cursor_work")?.displayName, "Work account");
+      assert.deepInclude(instance("grok_work"), {
+        driver: ProviderDriverKind.make("grok"),
+        displayName: "Grok CLI (legacy)",
+        enabled: true,
+        config: { binaryPath: "/opt/grok" },
+      });
+      assert.deepInclude(settings.defaultModelSelection, {
+        instanceId: ProviderInstanceId.make("grok_work"),
+        model: "grok-4.7",
+      });
+    }).pipe(Effect.provide(layerSettings)),
+  );
+});

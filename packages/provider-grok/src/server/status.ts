@@ -53,7 +53,7 @@ import { discoverGrokSkills } from "./skills.ts";
 import { grokProbeEnvironment } from "./probeEnvironment.ts";
 
 const GROK_PRESENTATION = {
-  displayName: "Grok",
+  displayName: "Grok CLI (legacy)", // SCIENT-FORK
   supportsConversationRollback: false,
   showInteractionModeToggle: false,
   supportedRuntimeModes: GROK_SUPPORTED_RUNTIME_MODES,

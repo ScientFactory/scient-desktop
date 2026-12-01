@@ -594,7 +594,7 @@ describe("readCursorAccountUsage", () => {
         [() => Response.json(fullPage), "Cursor account usage could not be read."],
         [
           () => new Response(null, { status: 401 }),
-          "Sign in to Cursor again to read account usage.",
+          "Sign in to Grok Build again to read account usage.",
         ],
       ] as const) {
         let open = 0;

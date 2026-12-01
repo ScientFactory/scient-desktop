@@ -474,7 +474,7 @@ describe("buildCursorProviderSnapshot", () => {
         parsed: {
           version: null,
           status: "ready",
-          auth: { status: "authenticated", type: "api-key", label: "Cursor API key" },
+          auth: { status: "authenticated", type: "api-key", label: "Grok Build API key" },
         },
         discoveryWarning: "Cursor SDK model discovery returned no built-in models.",
       }),
@@ -570,7 +570,7 @@ describe("checkCursorProviderStatus", () => {
         auth: {
           status: "authenticated",
           type: "api-key",
-          label: "Cursor API key (test-key)",
+          label: "Grok Build API key (test-key)",
           email: "cursor@example.com",
         },
         models: [
@@ -637,12 +637,12 @@ describe("checkCursorProviderStatus", () => {
     {
       authenticationType: "browser" as const,
       message:
-        "Cursor needs a paid plan to run in Scient. Upgrade this account or sign in with a different one.",
+        "Grok Build needs a paid plan to run in Scient. Upgrade this account or sign in with a different one.",
     },
     {
       authenticationType: "api-key" as const,
       message:
-        "Cursor needs a paid plan to run in Scient. Upgrade the account that owns CURSOR_API_KEY or use a key from a paid account.",
+        "Grok Build needs a paid plan to run in Scient. Upgrade the account that owns CURSOR_API_KEY or use a key from a paid account.",
     },
   ])(
     "explains a rejected plan for $authenticationType authentication",
@@ -686,7 +686,7 @@ describe("checkCursorProviderStatus", () => {
       }),
       expected: {
         status: "ready",
-        auth: { status: "authenticated", type: "api-key", label: "Cursor API key" },
+        auth: { status: "authenticated", type: "api-key", label: "Grok Build API key" },
         models: [{ slug: "claude-opus-4-8", isCustom: false }],
       },
     },
@@ -695,7 +695,7 @@ describe("checkCursorProviderStatus", () => {
       meFailure: new CursorSdkError("[unknown] Forbidden", { code: "unknown", status: 403 }),
       expected: {
         status: "ready",
-        auth: { status: "authenticated", type: "api-key", label: "Cursor API key" },
+        auth: { status: "authenticated", type: "api-key", label: "Grok Build API key" },
         models: [{ slug: "claude-opus-4-8", isCustom: false }],
       },
     },
@@ -709,7 +709,7 @@ describe("checkCursorProviderStatus", () => {
         status: "error",
         auth: { status: "unknown" },
         message:
-          "Cursor needs a paid plan to run in Scient. Upgrade the account that owns CURSOR_API_KEY or use a key from a paid account.",
+          "Grok Build needs a paid plan to run in Scient. Upgrade the account that owns CURSOR_API_KEY or use a key from a paid account.",
       },
     },
     {
@@ -811,7 +811,7 @@ describe("checkCursorProviderStatus", () => {
         installed: true,
         status: "error",
         auth: { status: "unauthenticated" },
-        message: "Sign in with Cursor or add CURSOR_API_KEY in provider settings.",
+        message: "Sign in with Grok Build or add CURSOR_API_KEY in provider settings.",
       });
     }),
   );

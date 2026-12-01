@@ -272,7 +272,7 @@ function AssistedProviderConnectionDialog(props: ProviderConnectionDialogContent
                     : isDroid
                       ? gt("Install Droid and connect your Factory account.")
                       : isCursor
-                        ? gt("Connect and manage your Cursor account.")
+                        ? gt("Connect and manage your Grok Build account.")
                         : props.provider.driver === "codex"
                           ? gt("Connect and manage your existing ChatGPT subscription.")
                           : gt("Manage {provider}''s runtime and model connections.", {
