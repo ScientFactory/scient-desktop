@@ -1,4 +1,8 @@
-import { EnvironmentAuthorizationError, ExtensionsError } from "@t3tools/contracts";
+import {
+  EnvironmentAuthorizationError,
+  ExtensionsError,
+  ServerSettingsError,
+} from "@t3tools/contracts";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -14,6 +18,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../../components/ui/popov
 
 const isExtensionsError = Schema.is(ExtensionsError);
 const isAuthorizationError = Schema.is(EnvironmentAuthorizationError);
+const isSettingsError = Schema.is(ServerSettingsError);
 
 /**
  * What a failed extensions command tells the user, or null for success and
@@ -24,6 +29,11 @@ export function commandFailureMessage(result: AtomCommandResult<unknown, unknown
   if (result._tag === "Success" || isAtomCommandInterrupted(result)) return null;
   const error = squashAtomCommandFailure(result);
   if (isExtensionsError(error)) return error.message;
+  if (isSettingsError(error)) {
+    if (error.operation === "mcp-server-changed")
+      return m(msg("This server changed elsewhere, so nothing was saved."));
+    if (error.operation === "write-managed-setting") return error.message;
+  }
   if (isAuthorizationError(error))
     return m(msg("This connection is not allowed to change extensions."));
   return m(msg("Scient could not complete this request. Try again."));

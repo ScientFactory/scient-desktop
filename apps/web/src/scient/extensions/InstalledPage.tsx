@@ -1,4 +1,5 @@
 import type {
+  McpServerConfig,
   ProviderInstanceId,
   ScientPluginSummary,
   ServerProviderMcpServer,
@@ -14,6 +15,8 @@ import { actOnProviderPlugin } from "./extensionsState";
 import { openAuthorizationPage } from "./openAuthorizationPage";
 import { Button } from "../../components/ui/button";
 import { NativeSelect } from "../../components/ui/select";
+import { useEnvironment } from "../../state/environments";
+import { EditSettingsServerDialog, SettingsServerItem } from "./SettingsServerItem";
 import { AddYourOwn } from "./AddYourOwn";
 import {
   ConnectorItem,
@@ -40,6 +43,7 @@ import {
   providerAvailable,
   providerExtensionAudience,
   showsKind,
+  takesSettingsServers,
   worksWithOptions,
 } from "./extensionsView";
 import { useInstalledEntries } from "./installedEntries";
@@ -153,12 +157,17 @@ function YoursTable({
   const gt = useGT();
   const messages = useMessages();
   const [expanded, setExpanded] = useState(false);
-  const { environmentId, canWrite, inventory, inventoryError, providerInventory } =
+  const [edited, setEdited] = useState<{
+    readonly name: string;
+    readonly server: McpServerConfig;
+  } | null>(null);
+  const { environmentId, canWrite, inventory, inventoryError, providers, providerInventory } =
     useExtensionsEnvironment();
   const { status: whatsApp } = useWhatsAppStatus(canWrite ? environmentId : null);
   const scientServices = ACCOUNT_SERVICES.filter(
     (service) => service.scientSetup === "whatsapp" && isWhatsAppInstalled(whatsApp?.state),
   );
+  const settingsServers = useEnvironment(environmentId)?.serverConfig?.settings.mcpServers ?? {};
   const act = useAtomCommand(actOnProviderPlugin, { reportFailure: true });
   const waitingForConnection = useRef(false);
   const refreshAgents = () => {
@@ -188,6 +197,23 @@ function YoursTable({
           key={connector.connectorId}
           connector={connector}
           entry={curated.find((entry) => entry.installedConnectorId === connector.connectorId)}
+        />
+      )),
+    ...(selected === null ||
+    providers.some(
+      (provider) => provider.instanceId === selected && takesSettingsServers(provider.driver),
+    )
+      ? Object.entries(settingsServers)
+      : []
+    )
+      .toSorted(([left], [right]) => left.localeCompare(right))
+      .map(([name, server]) => (
+        <SettingsServerItem
+          key={`settings:${name}`}
+          name={name}
+          server={server}
+          editing={edited?.name === name}
+          onEdit={() => setEdited({ name, server })}
         />
       )),
     ...plugins
@@ -265,6 +291,9 @@ function YoursTable({
             {expanded ? rows : rows.slice(0, PREVIEW_ROWS)}
           </ExtensionTable>
         )}
+        {edited !== null ? (
+          <EditSettingsServerDialog {...edited} onClose={() => setEdited(null)} />
+        ) : null}
         {chatGptApps || claudeConnectors ? (
           <div className="flex flex-wrap gap-2">
             {chatGptApps ? (

@@ -3205,16 +3205,7 @@ export function claudeMcpQueryOverrides(input: {
         timeout: CLAUDE_T3_MCP_TOOL_TIMEOUT_MS,
       },
       // SCIENT-FORK:START Scient Extensions connectors (same session bearer, Scient proxy URL)
-      ...Object.fromEntries(
-        session.connectors.map((connector) => [
-          session.pluginKeyServerNames?.[connector.serverName] ?? connector.serverName,
-          {
-            type: "http" as const,
-            url: connector.url,
-            headers: { Authorization: session.authorizationHeader },
-          },
-        ]),
-      ),
+      ...claudeUserMcpServers(McpProviderSession.connectorMcpServers(session)),
       ...Object.fromEntries(
         (session.pluginKeyStdioServers ?? []).map(({ serverName, ...config }) => [
           serverName,

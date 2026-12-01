@@ -503,6 +503,18 @@ On command runtimes, use bash to run `<command> --help` and then
 `<command> <args>` or `<command> -j '<json>'`. Disabling tool commands or
 running without bash exposes the enabled tools directly.
 
+Claude and Codex format connectors with T3's formatter for settings servers
+(`connectorMcpServers`). Installed also lists the environment's
+`settings.mcpServers`. Adding always makes a connector, because Muse, Pi and the
+OMP adapter never receive settings servers; `takesSettingsServers` lists the
+agents that do. Each change there sends the entry the client saw
+(`mcpServersExpected`), and the server refuses it inside the settings write lock
+(`mcp-server-changed`) when that entry has changed. Otherwise an old copy could
+pair a new key with an old address. A server whose config lacks
+`mcpServersExpected` ignores the check, so its rows are read-only, as is a row
+whose server a managed policy locks in whole or in part. Edit is not
+offered where a key would follow the new destination.
+
 Reserved server names: `scient`, `t3-code`, `t3_code`, `t3code`. Connector names
 are `[a-z0-9_-]{1,48}`, unique, and suffixed `_2`, `_3` on collision. Planning
 skips a connector whose name the provider instance last reported as one of its
