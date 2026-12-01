@@ -25,7 +25,12 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
-import { DraftId, useComposerDraftStore } from "../composerDraftStore";
+import {
+  COMPOSER_DRAFT_STORAGE_KEY,
+  DraftId,
+  flushComposerDraftPersistence,
+  useComposerDraftStore,
+} from "../composerDraftStore";
 import { makeThreadFixture } from "../test-fixtures";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -87,6 +92,24 @@ vi.mock("./sidebar/SidebarChrome", () => ({
   SidebarChromeHeader: () => null,
   SidebarChromeFooter: () => null,
 }));
+
+// SCIENT-FORK:START — these cases depend on the exact set of visible drafts.
+function isolateComposerDrafts(): Disposable {
+  flushComposerDraftPersistence();
+  const previousState = useComposerDraftStore.getState();
+  const previousStorage = localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
+  useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
+  useComposerDraftStore.persist.clearStorage();
+  return {
+    [Symbol.dispose]: () => {
+      useComposerDraftStore.setState(previousState, true);
+      flushComposerDraftPersistence();
+      if (previousStorage === null) localStorage.removeItem(COMPOSER_DRAFT_STORAGE_KEY);
+      else localStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, previousStorage);
+    },
+  };
+}
+// SCIENT-FORK:END
 
 function project(id: string): Project {
   return {
@@ -234,9 +257,8 @@ describe("sidebar project folder new thread", () => {
 // regression: #38623 unsent drafts are listed above threads but mod+1..9 skipped them
 describe("sidebar numbered jumps", () => {
   it("numbers the unsent draft at the top before the threads below it", async () => {
-    const initial = useComposerDraftStore.getState();
+    using _drafts = isolateComposerDrafts();
     using stack = new DisposableStack();
-    stack.defer(() => useComposerDraftStore.setState(initial, true));
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
     __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
@@ -257,11 +279,12 @@ describe("sidebar numbered jumps", () => {
       routeThreadRef: threadRef,
     });
     const draftId = DraftId.make("unsent-draft");
-    initial.setProjectDraftThreadId(scopeProjectRef(web.environmentId, web.id), draftId, {
+    const drafts = useComposerDraftStore.getState();
+    drafts.setProjectDraftThreadId(scopeProjectRef(web.environmentId, web.id), draftId, {
       threadId: ThreadId.make("unsent-draft-thread"),
       createdAt: "2026-01-02T00:00:00.000Z",
     });
-    initial.setPrompt(draftId, "Unsent prompt");
+    drafts.setPrompt(draftId, "Unsent prompt");
 
     await using screen = await render(
       <SidebarProvider>
@@ -355,6 +378,7 @@ describe("sidebar project labels for older records", () => {
 describe("sidebar render isolation", () => {
   // regression: #33100 Cmd+J re-rendered every sidebar row, which took hundreds of ms with many threads
   it("does not re-render thread rows when a quick Mod shortcut opens and focuses the terminal", async () => {
+    using _drafts = isolateComposerDrafts();
     using stack = new DisposableStack();
     const activeProject = project("active");
     const threads = Array.from({ length: 5 }, (_, index) => threadShell(activeProject.id, index));
@@ -628,6 +652,7 @@ describe("sidebar thread menu on a phone", () => {
   });
 
   it("closes the sheet when Add project opens the picker, as New thread does", async () => {
+    using _drafts = isolateComposerDrafts();
     await using _viewport = await usePhoneViewport();
     vi.mocked(useProjects).mockReturnValue([]);
     vi.mocked(useQuietThreadShells).mockReturnValue([]);

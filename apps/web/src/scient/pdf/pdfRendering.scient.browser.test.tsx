@@ -68,7 +68,8 @@ it("saves a copy with what was typed into the PDF's form fields", async () => {
     _tag: "saved" as const,
     path: "/synthetic/form copy.pdf",
   }));
-  using _bridge = stubGlobal("desktopBridge", { savePdfBytesCopy: saved });
+  const saveAssetCopy = vi.fn(async () => ({ _tag: "cancelled" as const }));
+  using _bridge = stubGlobal("desktopBridge", { saveAssetCopy, savePdfBytesCopy: saved });
   try {
     const source = workspacePdfSource({
       environmentId: EnvironmentId.make("synthetic-pdf-form"),
@@ -89,12 +90,25 @@ it("saves a copy with what was typed into the PDF's form fields", async () => {
         <ScientPdfReader source={source} resolver={resolver} readerScope="form-save-copy" />
       </div>,
     );
-    const field = screen.container.querySelector.bind(screen.container, ".annotationLayer input");
-    await vi.waitFor(() => expect(field()).not.toBeNull(), { timeout: 15_000 });
-    await page.elementLocator(field()!).fill("Ada Lovelace");
+    // PDF.js creates form fields before the reader publishes the interactive surface.
+    const field = await vi.waitFor(
+      () => {
+        const input = screen.container.querySelector<HTMLInputElement>(
+          '.scient-pdf-viewer-container:not([inert]) .annotationLayer input[name="name"]',
+        );
+        expect(input).not.toBeNull();
+        return input!;
+      },
+      { timeout: 15_000 },
+    );
+    await page.elementLocator(field).fill("Ada Lovelace");
+    expect(field.value).toBe("Ada Lovelace");
     await screen.getByRole("button", { name: "More PDF actions" }).click();
     await page.getByRole("menuitem", { name: "Save a copy" }).click();
-    await vi.waitFor(() => expect(saved).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => {
+      expect(saveAssetCopy, "Save a copy used the original PDF").not.toHaveBeenCalled();
+      expect(saved).toHaveBeenCalledTimes(1);
+    });
     expect(new TextDecoder().decode(saved.mock.calls[0]![0].bytes)).toContain("Ada Lovelace");
   } finally {
     URL.revokeObjectURL(url);
