@@ -6,7 +6,7 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import type { UpdatePackageKind } from "./DesktopUpdateOutcomes.ts";
+import type { UpdatePackageKind, UpdateSourceKind } from "./DesktopUpdateOutcomes.ts";
 
 const Bytes = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 const decodeProgress = Schema.decodeUnknownOption(
@@ -48,6 +48,8 @@ export function offeredPackageSizes(
 export interface DownloadTransfer {
   /** Bytes received across this download's transfers. */
   readonly bytes: number;
+  /** Whether `bytes` covers every transfer from its start. */
+  readonly accounted: boolean;
   /** The current transfer's last report. */
   readonly total: number;
   readonly transferred: number;
@@ -55,9 +57,8 @@ export interface DownloadTransfer {
 }
 
 /**
- * Adds one progress event. Only growth counts: `delta` repeats across a differential download's
- * ranges, and a resumed transfer's `transferred` starts at the bytes it already had. A changed
- * total or a drop in `transferred` is another transfer, whose first `delta` is what it received.
+ * Only growth counts: `delta` repeats across differential ranges, and a resumed `transferred`
+ * starts at the bytes already held. A first report above its `delta` hides earlier bytes.
  */
 export function addProgress(
   previous: DownloadTransfer | undefined,
@@ -71,6 +72,7 @@ export function addProgress(
         previous !== undefined && previous.total === total && transferred >= previous.transferred;
       return {
         bytes: (previous?.bytes ?? 0) + (continues ? transferred - previous.transferred : delta),
+        accounted: (previous?.accounted ?? true) && (continues || transferred === delta),
         total,
         transferred,
         reportedAtNanos: nowNanos,
@@ -86,26 +88,32 @@ export type DownloadTransferProperties = {
 };
 
 /**
- * A transfer of a whole offered package is full; a smaller one is differential, except a deb,
- * which is always whole. The last transfer decides, so a fallback counts as full. Without
- * progress (a cached package, a failure in the first second, or a feed that serves several ranges
- * per request) the mode is unknown and the rest is absent.
+ * The last transfer decides the mode, but an unfinished differential one fell back unreported.
+ * Size and speed need reports covering the download; an administrator's feed can hide ranges.
  */
 export function downloadTransferProperties(input: {
   readonly transfer: DownloadTransfer | undefined;
   readonly packageKind: UpdatePackageKind | undefined;
   readonly packageSizes: ReadonlyArray<number>;
   readonly startedAtNanos: bigint;
+  readonly completed: boolean;
+  readonly sourceKind: UpdateSourceKind | undefined;
 }): DownloadTransferProperties {
   const { transfer, packageSizes } = input;
   if (transfer === undefined) return { downloadMode: "unknown" };
+  const full = packageSizes.includes(transfer.total);
+  const finished = input.completed && transfer.transferred === transfer.total;
+  const downloadMode = full
+    ? "full"
+    : finished && input.packageKind !== "deb" && transfer.total < Math.max(0, ...packageSizes)
+      ? "differential"
+      : "unknown";
+  const covered = finished || (full && !input.completed);
+  if (!covered || !transfer.accounted || input.sourceKind === "administrator")
+    return { downloadMode };
   const elapsedSeconds = Number(transfer.reportedAtNanos - input.startedAtNanos) / 1e9;
   return {
-    downloadMode: packageSizes.includes(transfer.total)
-      ? "full"
-      : input.packageKind !== "deb" && transfer.total < Math.max(0, ...packageSizes)
-        ? "differential"
-        : "unknown",
+    downloadMode,
     downloadedBytes: transfer.bytes,
     // To the last bytes reported, so checking the finished package does not slow the average.
     ...(transfer.bytes > 0 && elapsedSeconds > 0

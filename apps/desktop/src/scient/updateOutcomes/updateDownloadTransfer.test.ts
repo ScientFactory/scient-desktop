@@ -12,7 +12,12 @@ const FULL = 300_000_000;
 /** Progress as electron-updater reports it: `[seconds, total, transferred, delta]`. */
 function download(
   events: ReadonlyArray<readonly [number, unknown, unknown, unknown]>,
-  options: { packageKind?: "zip" | "deb"; packageSizes?: ReadonlyArray<number> } = {},
+  options: {
+    packageKind?: "zip" | "deb";
+    packageSizes?: ReadonlyArray<number>;
+    completed?: boolean;
+    sourceKind?: "github" | "administrator";
+  } = {},
 ) {
   let transfer: DownloadTransfer | undefined;
   for (const [seconds, total, transferred, delta] of events)
@@ -26,6 +31,8 @@ function download(
     packageKind: options.packageKind ?? "zip",
     packageSizes: options.packageSizes ?? [FULL, 310_000_000],
     startedAtNanos: 0n,
+    completed: options.completed ?? true,
+    sourceKind: options.sourceKind ?? "github",
   });
 }
 
@@ -76,13 +83,37 @@ describe("download transfer", () => {
       events: [
         [10, FULL, 150_000_000, 150_000_000],
         [20, FULL, 50_000_000, 50_000_000],
+        [45, FULL, FULL, 250_000_000],
       ],
-      expected: { downloadMode: "full", downloadedBytes: 200_000_000, bytesPerSecond: 10_000_000 },
+      expected: { downloadMode: "full", downloadedBytes: 450_000_000, bytesPerSecond: 10_000_000 },
     },
     {
-      name: "a download already under way, counting only what arrived since",
-      events: [[10, FULL, 250_000_000, 20_000_000]],
-      expected: { downloadMode: "full", downloadedBytes: 20_000_000, bytesPerSecond: 2_000_000 },
+      // Bytes from a stalled first try no report covered, or from before this attempt.
+      name: "no size or speed for a transfer first reported with bytes already held",
+      events: [
+        [10, FULL, 250_000_000, 20_000_000],
+        [20, FULL, FULL, 50_000_000],
+      ],
+      expected: { downloadMode: "full" },
+    },
+    {
+      name: "no size or speed after a fallback first reported with bytes already held",
+      events: [
+        [2, 24_000_000, 8_000_000, 8_000_000],
+        [9, FULL, 20_000_000, 8_000_000],
+        [44, FULL, FULL, 280_000_000],
+      ],
+      expected: { downloadMode: "full" },
+    },
+    {
+      name: "no size or speed when a completed package's last bytes were never reported",
+      events: [[10, FULL, 290_000_000, 290_000_000]],
+      expected: { downloadMode: "full" },
+    },
+    {
+      name: "an unknown mode when a completed differential never finished: it fell back unseen",
+      events: [[2, 24_000_000, 8_000_000, 8_000_000]],
+      expected: { downloadMode: "unknown" },
     },
     {
       name: "an update whose changed blocks were all on disk",
@@ -91,8 +122,8 @@ describe("download transfer", () => {
     },
     {
       name: "no speed when no time passed",
-      events: [[0, FULL, 1_000, 1_000]],
-      expected: { downloadMode: "full", downloadedBytes: 1_000 },
+      events: [[0, FULL, FULL, FULL]],
+      expected: { downloadMode: "full", downloadedBytes: FULL },
     },
     {
       name: "garbled reports",
@@ -105,6 +136,26 @@ describe("download transfer", () => {
     },
   ] as const)("$name", ({ events, expected }) => {
     assert.deepEqual(download(events), expected);
+  });
+
+  it("says how far a failed whole package got, but not a failed differential", () => {
+    assert.deepEqual(download([[10, FULL, 50_000_000, 50_000_000]], { completed: false }), {
+      downloadMode: "full",
+      downloadedBytes: 50_000_000,
+      bytesPerSecond: 5_000_000,
+    });
+    // The updater falls back to the whole package, which failed before its first report.
+    for (const transferred of [8_000_000, 24_000_000])
+      assert.deepEqual(
+        download([[2, 24_000_000, transferred, transferred]], { completed: false }),
+        { downloadMode: "unknown" },
+      );
+  });
+
+  it("gives no size or speed from an administrator's feed, which can hide a differential", () => {
+    assert.deepEqual(download([[10, FULL, FULL, FULL]], { sourceKind: "administrator" }), {
+      downloadMode: "full",
+    });
   });
 
   it("leaves the mode unknown when the package size cannot tell", () => {

@@ -109,6 +109,36 @@ it.effect(
     }),
 );
 
+it.effect("times a restart the same when the clock is corrected while either version runs", () =>
+  Effect.gen(function* () {
+    const restartMs = Effect.fn("restartMs")(function* (correction: {
+      readonly source: number;
+      readonly target: number;
+    }) {
+      const f = fixture();
+      const source = f.process("1.0.0", "source", 980);
+      const old = yield* source.make;
+      yield* old.begin("1.1.0");
+      source.clock.monotonic += 30;
+      source.clock.wall += 30 + correction.source;
+      yield* old.shutdownStarted;
+      yield* old.nativeHandoff;
+      const next = f.process("1.1.0", "target", source.clock.wall + 70);
+      const timing = yield* next.make;
+      yield* timing.launch;
+      yield* timing.backendReady;
+      next.clock.monotonic = 80;
+      next.clock.wall += 60 + correction.target;
+      const token = { attemptId: "attempt-1", launchId: "target" };
+      assert.isTrue(yield* timing.workspaceReady({ ...token, projectRestored: true }));
+      return yield* timing.confirmToReadyMs;
+    });
+    assert.equal(yield* restartMs({ source: 0, target: 0 }), 180);
+    assert.equal(yield* restartMs({ source: 120_000, target: 0 }), 180);
+    assert.equal(yield* restartMs({ source: 0, target: 120_000 }), 180);
+  }),
+);
+
 it.effect("records what the restored workspace let the user reach, at readiness and settled", () =>
   Effect.gen(function* () {
     const f = fixture();

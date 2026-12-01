@@ -184,13 +184,17 @@ export const make = Effect.fn("DesktopUpdateOutcomes.make")(function* (options: 
     });
   });
 
-  const downloadTransfer = Effect.gen(function* () {
+  const downloadTransfer = Effect.fn("DesktopUpdateOutcomes.downloadTransfer")(function* (
+    completed: boolean,
+  ) {
     const { startedAtNanos, transfer } = yield* Ref.get(downloadRef);
     return downloadTransferProperties({
       transfer,
       packageKind: options.packageKind,
       packageSizes: yield* Ref.get(packageSizesRef),
       startedAtNanos,
+      completed,
+      sourceKind: yield* options.sourceKind,
     });
   });
 
@@ -216,7 +220,7 @@ export const make = Effect.fn("DesktopUpdateOutcomes.make")(function* (options: 
       ...(details.targetVersion === undefined ? {} : { targetVersion: details.targetVersion }),
       ...(result === "failed" ? { failureClass: classifyFailure(details.cause) } : {}),
       ...(step === "install" ? {} : { durationMs: Math.max(0, now - attempt.startedAt) }),
-      ...(step === "download" ? { transfer: yield* downloadTransfer } : {}),
+      ...(step === "download" ? { transfer: yield* downloadTransfer(result === "completed") } : {}),
     });
   });
 

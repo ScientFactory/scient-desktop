@@ -922,10 +922,16 @@ attempt), `downloadMode` and `throughputBucket` (bytes over the time from the do
 the last bytes reported, on a monotonic clock, so checking the package or a final stall is not
 counted). The updater's own speed is not used: after a resumed download it counts the bytes
 already on disk. `downloadMode` is `full` when the last transfer's total is the size of an offered
-package, `differential` when it is smaller, so a differential download that fell back to the whole
-package is `full`. It is `unknown`, with no size or speed, when there was no progress event: a
-package already in the cache, a failure within the first second, or an administrator's feed, where
-electron-updater requests several ranges at once and reports none. Block maps are not counted.
+package, `differential` when a completed download ended on a smaller one, so a differential
+download that fell back to the whole package is `full`. A failed download last seen in a smaller
+transfer is `unknown`: electron-updater falls back, and the whole package can fail before its first
+report. It is also `unknown`, with no size or speed, when there was no progress event: a package
+already in the cache or a failure within the first second. Size and speed are also absent when the
+reports do not cover the download: a transfer first reported with bytes already held, a completed
+one whose end was not reported, and any administrator's feed, where electron-updater can request
+several ranges at once and report none of them. A failed whole package's size runs to its last
+report. Reports come about once a second, so up to about a second of data can be missing before a
+failure or a fallback. Block maps are not counted.
 An `apply` outcome omits `sourceKind`: the install record does not retain the previous
 process's feed. Its `attemptRef` links to the original handoff instead of guessing from
 the new process's configured feed.
@@ -977,11 +983,14 @@ analytics is off for that launch) and the same delivery to one backend.
 - `backendReadyBucket` and `windowShownBucket`: the primary backend's first readiness and the
   first main window shown; a stage the launch never reached is absent.
 - `restartReadyBucket`: after an update restart, from Restart now in the old version to the usable
-  workspace in the new one. It is the time update restart measurement already logs
-  (`DesktopRestartTiming`), not a second one, so it covers saving, preparing, quitting, installing
-  and starting on every platform. It is absent on other launches, when the restart took over 15
-  minutes or the clock moved (that measurement is abandoned), and when Getting Started opened
-  first, where the time would include the person's own.
+  workspace in the new one. It comes from the update restart measurement (`DesktopRestartTiming`),
+  so it covers saving, preparing, quitting, installing and starting on every platform. Each version
+  times its own part on its monotonic clock, so a clock correction while either runs does not
+  change it. Only the gap between them, from the old version's handoff to the new one's start, is
+  wall time: a correction inside that gap cannot be told from a longer or shorter install unless
+  the gap becomes negative or passes 15 minutes. It is absent on other launches, when that
+  measurement is abandoned (over 15 minutes, or a clock that moved that far or backwards past the
+  click), and when Getting Started opened first, where the time would include the person's own.
 - `launchKind`: `first-after-install`, `first-after-update`, `later` or `unknown`, from the version
   startup recovery records in `desktop-last-started-version` once a launch's primary backend is
   ready (whether or not analytics is on), read before this launch overwrites it. With no record and

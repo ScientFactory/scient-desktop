@@ -81,7 +81,11 @@ export interface RestartTiming {
       readonly interaction?: WorkspaceInteraction;
     },
   ) => Effect.Effect<boolean>;
-  /** From Restart now to the usable workspace, once this launch's workspace completed it. */
+  /**
+   * From Restart now to the usable workspace, once this launch's workspace completed it. Each
+   * process times its own part on its monotonic clock, so a clock correction while either runs
+   * does not change it; only the gap between them is wall time.
+   */
   readonly confirmToReadyMs: Effect.Effect<number | undefined>;
   /** The workspace that completed this launch's restart, observed again once it has settled. */
   readonly workspaceSettled: (
@@ -267,7 +271,14 @@ export const makeRestartTiming = Effect.fn("desktop.restartTiming.make")(functio
               yield* abandon("expired-or-clock-changed");
               return false;
             }
-            completedMs = confirmToReadyMs;
+            const gapMs =
+              attempt.handoffAt === undefined
+                ? undefined
+                : elapsedWall(input.processStartedAt, attempt.handoffAt);
+            completedMs =
+              gapMs === undefined || attempt.handoffAfterConfirmMs === undefined
+                ? undefined
+                : attempt.handoffAfterConfirmMs + gapMs + Math.max(0, now.monotonic);
             yield* emit("workspace-ready", {
               confirmToReadyMs,
               launchToReadyMs: Math.max(0, now.monotonic),

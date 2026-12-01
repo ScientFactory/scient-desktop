@@ -371,7 +371,7 @@ describe("DesktopUpdates outcomes", () => {
         attempt += 1;
         yield* TestClock.adjust(Duration.seconds(10));
         if (attempt === 1) {
-          progress(24_000_000, 5_000_000, 5_000_000);
+          progress(313_000_000, 5_000_000, 5_000_000);
           yield* TestClock.adjust(Duration.minutes(2));
           return yield* new ElectronUpdater.ElectronUpdaterDownloadUpdateError({
             channel: "latest",
@@ -398,7 +398,7 @@ describe("DesktopUpdates outcomes", () => {
           ["started", "failed", "started", "completed"],
         );
         assert.include(downloads[1], {
-          downloadMode: "differential",
+          downloadMode: "full",
           downloadedBytes: 5_000_000,
           bytesPerSecond: 500_000,
         });
