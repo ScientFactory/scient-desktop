@@ -57,8 +57,11 @@ nullable columns and changes no existing data.
 - T3 #46363 also changed when **Edit from here** deletes files it set aside. Scient now keeps them
   until the provider session opens and puts them back if anything fails first. This does not
   depend on the Grok change. A new test failed on the old order: after a failed open,
-  `unsaved.txt` was gone. Scient's main had the same fault. T3's check for a retired or replaced
-  provider stays with the Grok migration.
+  `unsaved.txt` was gone. Scient's main had the same fault.
+- T3 #46363 also refuses to open a saved session when its instance ID now has another driver. Turn
+  start and rewinds name the saved driver, and a rewind asks before it changes files. This is
+  included too. T3's message that the Grok CLI integration was retired is not. Scient Agent and
+  Oh My Pi save the same driver they run.
 - When a Claude workspace probe fails, the machine's slash commands stay (#46795).
 - Scient's tests render chat Markdown to static markup, so T3's syntax-theme hook gets a server
   snapshot.
@@ -87,6 +90,18 @@ Codex reviewed `def178569bb` independently, from source. Of its five findings:
   a candidate to report to T3.
 - Cancelling a linked workflow can still miss an agent that restarted. Scient's main and T3 both
   do this, so it is another candidate to report and is not part of this alignment.
+
+A second Codex source review covered the rewind fix at `63cf3806219` and the rest of #46363. It
+found the missing driver check, which is now included. It also found two ways a rewind can still
+lose files, which need their own change:
+
+- The set-aside files are deleted once the session opens, before the provider rewind, file restore
+  and event commit finish. T3 does the same, and Scient's main deletes them earlier. By then the
+  provider's conversation may already be rewound, so putting the folder back is not enough.
+- Putting the folder back first deletes whatever is at that path, including files written there
+  since. If the move back then fails, the originals stay set aside but the newer files are gone.
+  Scient's main and T3 can also do this. Here, as in T3, it can happen until the session opens, not
+  only while the checkout is recreated.
 
 ## First hosted run
 
@@ -122,6 +137,12 @@ On macOS arm64 with Node 26.13.1 and no live-profile variables:
 - After the first hosted run, the affected test files were run whole. The server, web and capture
   files pass. In the SSH file, the disconnect test passes, but two others hit their five-second
   limit on this Mac. Both passed on the hosted runner.
+
+- With the driver check, 1,437 tests pass in 80 server files. They cover rewinds, sessions, turn
+  start, restarts, forks, Oh My Pi and Scient Agent. The server typecheck passes. The new rewind
+  test also checks the restored file's contents.
+- On `63cf3806219`, before the driver check, 57 hosted checks had passed and none had failed when
+  last read. Linux packaging was still running, and `Check` had not reported.
 
 Not yet done: hosted qualification of the final head and the live app check. Native Windows,
 Linux and mobile were not run locally. No real rclone drive was used; the test makes the native
