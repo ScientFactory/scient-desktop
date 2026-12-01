@@ -266,11 +266,10 @@ it.effect.each(
       const payload = yield* decodeToolsListPayload(bodyText.match(/\{.*\}/s)![0]);
       const tools = payload.result.tools;
       const toolNames = tools.map((tool) => tool.name);
-      // Device and issue tools need missing grants; tool_search is for deferring clients;
+      // Device tools need a missing grant; tool_search is for deferring clients;
       // scient_background_wait needs background-wait; scient_workflow is hiddenFromThreads.
       const unlisted = new Set([
         ...McpHttpServer.hostMcpToolGrants.device.map((tool) => tool.name),
-        ...McpHttpServer.hostMcpToolGrants.issues.map((tool) => tool.name),
         // SCIENT-FORK: WhatsApp tools need the whatsapp grant.
         ...McpHttpServer.hostMcpToolGrants.whatsapp.map((tool) => tool.name),
         "tool_search",
