@@ -9,8 +9,10 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import { DispatchModeLimit } from "../orchestration-v2/DispatchModeLimit.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { SectionFiling } from "../scient/threadSections/settingsGate.ts";
 import { ThreadSectionsToolkit } from "../scient/threadSections/tools.ts";
 import {
   codexSelection,
@@ -237,7 +239,7 @@ it.live(
           payload: { sectionId, updatedAt: before[0]!.thread.updatedAt },
         });
         expect((yield* fx.orchestrator.getThreadShell(foreign))?.sectionId ?? null).toBeNull();
-        // A wholly refused move leaves its empty section's cleanup date alone.
+        // Only a filing that commits restarts an empty section's cleanup date.
         const empty = yield* createSection(fx, "Empty");
         const emptySince = "2026-11-01T00:00:00.000Z";
         const settings = yield* ServerSettings.ServerSettingsService;
@@ -246,35 +248,60 @@ it.live(
             section.id === empty ? { ...section, emptySince } : section,
           ),
         });
-        const limitedClient = {
-          ...(yield* fx.callerScopeFor(parentThreadId)),
-          thread: undefined,
-          client: { sessionId: "limited", label: "Limited", access: "approval-required" as const },
+        const readEmpty = settings.getSettings.pipe(
+          Effect.map(({ threadSections }) => threadSections.find(({ id }) => id === empty)),
+        );
+        const scope = yield* fx.callerScopeFor(parentThreadId);
+        const moveLimited = (threadIds: ReadonlyArray<ThreadId>) =>
+          fx
+            .invokeAs(
+              {
+                ...scope,
+                thread: undefined,
+                client: { sessionId: "limited", label: "Limited", access: "approval-required" },
+              },
+              tools.scient_thread_sections_move.name,
+              { sectionId: empty, threadIds },
+            )
+            .pipe(Effect.flatMap((call) => decodeMove(call.structuredContent)));
+        const aboveLimit = {
+          threadId: pinned,
+          status: "failed",
+          failure: { code: "runtime_mode_escalation_denied" },
         };
-        const refused = yield* fx.invokeAs(limitedClient, tools.scient_thread_sections_move.name, {
-          sectionId: empty,
-          threadIds: [pinned],
-        });
-        expect(yield* decodeMove(refused.structuredContent)).toMatchObject({
-          results: [{ threadId: pinned, status: "failed" }],
-        });
-        expect(
-          (yield* settings.getSettings).threadSections.find(({ id }) => id === empty)?.emptySince,
-        ).toBe(emptySince);
+        expect((yield* moveLimited([pinned])).results).toMatchObject([aboveLimit]);
+        expect((yield* readEmpty)?.emptySince).toBe(emptySince);
         // A thread above the caller's mode limit fails alone; the one after it still moves.
-        const limited = yield* fx.invokeAs(limitedClient, tools.scient_thread_sections_move.name, {
-          sectionId: general,
-          threadIds: [pinned, supervised],
-        });
-        expect(yield* decodeMove(limited.structuredContent)).toMatchObject({
-          results: [
-            {
-              threadId: pinned,
-              status: "failed",
-              failure: { code: "runtime_mode_escalation_denied" },
-            },
-            { threadId: supervised, status: "unchanged" },
-          ],
+        expect((yield* moveLimited([pinned, supervised])).results).toMatchObject([
+          aboveLimit,
+          { threadId: supervised, status: "moved" },
+        ]);
+        const filed = yield* readEmpty;
+        expect(filed).not.toHaveProperty("emptySince");
+        expect(filed?.environmentIds).toEqual([scope.environmentId]);
+        // A thread that left the project after preflight is refused before its modes are compared.
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const left = yield* threads
+          .dispatch({
+            type: "thread.section.set",
+            commandId: CommandId.make("section:left-project"),
+            threadId: foreign,
+            sectionId: empty,
+          })
+          .pipe(
+            Effect.provideService(SectionFiling, {
+              environmentId: scope.environmentId,
+              projectId,
+            }),
+            Effect.provideService(DispatchModeLimit, {
+              runtimeMode: "approval-required",
+              interactionMode: "plan",
+            }),
+            Effect.flip,
+          );
+        expect(left).toMatchObject({
+          _tag: "OrchestratorDispatchError",
+          cause: "The thread is no longer in the calling project.",
         });
         const missingTarget = yield* fx.invoke(tools.scient_thread_sections_move.name, {
           sectionId: "missing-section",

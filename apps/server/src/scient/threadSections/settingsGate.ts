@@ -1,19 +1,21 @@
 import type {
+  EnvironmentId,
   OrchestrationV2ServerCommand,
   ProjectId,
   ServerSettings,
   ServerSettingsError,
   ServerSettingsPatch,
+  ThreadSectionId,
 } from "@t3tools/contracts";
+import { catalogWithOccupiedSection } from "@t3tools/shared/threadSectionCatalog";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Semaphore from "effect/Semaphore";
 
-/** Recheck an agent's project fence inside the native command lock. */
-export const SectionFilingProject = Context.Reference<ProjectId | undefined>(
-  "scient/threadSections/SectionFilingProject",
-  { defaultValue: () => undefined },
-);
+/** An agent's filing: its project fence, and the environment its section records once filed. */
+export const SectionFiling = Context.Reference<
+  { readonly environmentId: EnvironmentId; readonly projectId: ProjectId | undefined } | undefined
+>("scient/threadSections/SectionFiling", { defaultValue: () => undefined });
 
 type CatalogPatch = Pick<
   ServerSettingsPatch,
@@ -43,6 +45,22 @@ export type WithThreadSectionCatalog = <A, E, R>(
   }) => Effect.Effect<A, E, R>,
 ) => Effect.Effect<A, E, R>;
 
+/** Only a filing that committed restarts its section's empty-section count. */
+const recordFiling = Effect.fn("ThreadSections.recordFiling")(function* (
+  sectionId: ThreadSectionId | null,
+  { read, write }: { readonly read: ReadCatalog; readonly write: WriteCatalog },
+) {
+  const filing = yield* SectionFiling;
+  if (filing === undefined || sectionId === null) return;
+  const { threadSections, threadSectionsGeneralIndex } = yield* read;
+  const catalog = catalogWithOccupiedSection(threadSections, sectionId, filing.environmentId);
+  if (catalog !== null)
+    yield* write({
+      threadSections: catalog,
+      threadSectionsExpected: { threadSections, threadSectionsGeneralIndex },
+    });
+});
+
 /**
  * Holds the gate through a filing's commit, so its section cannot be deleted first. Run this
  * inside the thread's lock: waiting for that lock while holding the gate would stall every
@@ -55,7 +73,14 @@ export const withFilingCatalog = <A, E, R>(
   commit: Effect.Effect<A, E, R>,
 ) =>
   command.type === "thread.section.set" && command.sectionId !== null
-    ? withCatalog(({ read }) => commit.pipe(Effect.provideService(FilingCatalog, read)))
+    ? withCatalog(({ read, write }) =>
+        commit.pipe(
+          Effect.provideService(FilingCatalog, read),
+          Effect.tap(() =>
+            recordFiling(command.sectionId, { read, write }).pipe(Effect.ignore({ log: true })),
+          ),
+        ),
+      )
     : commit;
 
 /** Serializes explicit filing with catalog writes without holding the general settings write lock. */

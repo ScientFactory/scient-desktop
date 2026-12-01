@@ -112,8 +112,8 @@ const Move = Tool.make("scient_thread_sections_move", {
   ...common,
   description:
     "Move this project's threads to a sidebar section, or out with `__general__`. Omit `threadIds` for this thread.",
+  // No environmentId: a forwarded call carries the thread's current modes, not its running turn's.
   parameters: Schema.Struct({
-    environmentId: OrchestratorMcpEnvironmentTarget,
     sectionId: ThreadSectionId,
     threadIds: Schema.optional(
       Schema.Array(ThreadId).check(Schema.isMinLength(1), Schema.isMaxLength(100)),

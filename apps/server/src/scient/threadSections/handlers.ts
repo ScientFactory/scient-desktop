@@ -11,7 +11,6 @@ import {
 import {
   GENERAL_SECTION_GROUP_ID,
   catalogWithCreatedSection,
-  catalogWithOccupiedSection,
   catalogWithRenamedSection,
   catalogWithoutSection,
   layoutFromGroupOrder,
@@ -29,18 +28,16 @@ import * as Result from "effect/Result";
 import * as McpToolAccess from "../../mcp/McpToolAccess.ts";
 import { assertNotLinked } from "../../mcp/linkOrigin.ts";
 import {
-  assertTargetWithinLimits,
   dispatchFailure,
   newCommandId,
   readCaller,
   type Caller,
   unavailable,
 } from "../../mcp/threadAccess.ts";
-import { DispatchModeLimit } from "../../orchestration-v2/DispatchModeLimit.ts";
 import * as Project from "../../project/ProjectService.ts";
 import * as ServerSettingsService from "../../serverSettings.ts";
 import { catalogMembership } from "./catalogMembership.ts";
-import { SectionFilingProject } from "./settingsGate.ts";
+import { SectionFiling } from "./settingsGate.ts";
 import { ThreadSectionsToolkit } from "./tools.ts";
 
 const general = ThreadSectionId.make(GENERAL_SECTION_GROUP_ID);
@@ -338,7 +335,7 @@ export const layer = McpToolAccess.toLayer(ThreadSectionsToolkit, {
     }),
   ),
   scient_thread_sections_move: McpToolAccess.writesThreads(
-    // Each target is checked below and under its lock, so one refusal leaves the rest of the batch.
+    // Each target's project and modes are checked under its lock, so one refusal leaves the rest.
     () => [],
     Effect.fnUntraced(function* (input) {
       const context = yield* readCaller();
@@ -346,7 +343,6 @@ export const layer = McpToolAccess.toLayer(ThreadSectionsToolkit, {
       const ids = input.threadIds ?? (context.caller === undefined ? [] : [context.caller.id]);
       if (ids.length === 0)
         return yield* invalid("Pass threadIds when calling from outside a thread.");
-      const limits = (yield* DispatchModeLimit) ?? context.limits;
       const targets = yield* Effect.forEach(
         new Set(ids),
         Effect.fnUntraced(function* (threadId) {
@@ -366,35 +362,16 @@ export const layer = McpToolAccess.toLayer(ThreadSectionsToolkit, {
               failure: invalid("Unarchive this thread before moving it to another section."),
             };
           }
-          // Checked before the section is marked occupied, and again under the thread's lock.
-          const limited = yield* assertTargetWithinLimits(limits, shell).pipe(Effect.result);
-          return { threadId, failure: Result.isFailure(limited) ? limited.failure : undefined };
+          return { threadId, failure: undefined };
         }),
       );
       const sectionId = input.sectionId === general ? null : input.sectionId;
       if (sectionId !== null) {
         const settings = yield* ServerSettingsService.ServerSettingsService;
-        yield* settings
-          .withThreadSectionCatalog(
-            Effect.fnUntraced(function* ({ read, write }) {
-              const current = yield* read;
-              const { threadSections, threadSectionsGeneralIndex } = current;
-              if (!threadSections.some(({ id }) => id === sectionId))
-                return yield* sectionMissing();
-              if (targets.every(({ failure }) => failure !== undefined)) return;
-              const catalog = catalogWithOccupiedSection(
-                threadSections,
-                sectionId,
-                context.scope.environmentId,
-              );
-              if (catalog !== null)
-                yield* saveLayout(write, current, {
-                  catalog,
-                  generalIndex: threadSectionsGeneralIndex,
-                });
-            }),
-          )
+        const { threadSections } = yield* settings
+          .withThreadSectionCatalog(({ read }) => read)
           .pipe(Effect.catchTags({ ServerSettingsError: () => Effect.fail(unavailable()) }));
+        if (!threadSections.some(({ id }) => id === sectionId)) return yield* sectionMissing();
       }
       const results = [];
       for (const { threadId, failure } of targets) {
@@ -410,7 +387,10 @@ export const layer = McpToolAccess.toLayer(ThreadSectionsToolkit, {
             sectionId,
           })
           .pipe(
-            Effect.provideService(SectionFilingProject, context.caller?.projectId),
+            Effect.provideService(SectionFiling, {
+              environmentId: context.scope.environmentId,
+              projectId: context.caller?.projectId,
+            }),
             Effect.mapError((error) =>
               error._tag === "OrchestratorThreadAboveModeLimitError"
                 ? new OrchestratorMcpFailure({
@@ -418,8 +398,7 @@ export const layer = McpToolAccess.toLayer(ThreadSectionsToolkit, {
                       error.mode === "runtime"
                         ? "runtime_mode_escalation_denied"
                         : "interaction_mode_escalation_denied",
-                    // The thread may have left this project, so its modes stay private.
-                    message: "This thread's mode is above this caller's limit.",
+                    message: error.message,
                   })
                 : dispatchFailure(error),
             ),

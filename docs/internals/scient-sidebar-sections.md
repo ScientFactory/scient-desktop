@@ -142,6 +142,11 @@ Deletion refuses an occupied section and names the projects that use it.
 - **One gate:** filing and catalog edits share it, so a deletion and a new filing cannot both win.
   Filing takes it inside the thread's lock. Waiting for that lock while holding the gate would let
   one slow fork stall every section operation.
+- **After the commit:** an agent's filing restarts the section's empty count under that gate, so a
+  refused move leaves it alone. Its project is checked before the thread's modes, so a thread that
+  left the project does not reveal them.
+- **Linked environments:** list and manage can target one. Move cannot, because a forwarded call
+  carries the thread's current modes, not its running turn's.
 - **Forks and unarchives need no gate:** if deletion sees the thread, it refuses. Otherwise the
   result matches a deletion that ran first: the thread keeps its section ID and shows under General.
 - **Undo:** the settings write that deletes a section also saves it, with its two neighbors, to
