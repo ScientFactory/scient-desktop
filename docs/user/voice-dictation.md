@@ -139,7 +139,8 @@ the paperclip also copies files from your computer into the project. The selecte
 chat model reads the sources and writes the script. Choose **Generate audio**
 to narrate it locally. The episode player and the project's `Podcasts/` folder
 give you access to the saved MP3. The Markdown transcript is saved alongside it.
-The default target is 20 minutes. Creating a revision preserves the previous version.
+The default target is 20 minutes. Custom duration accepts 1–60 minutes and sets higher entries to 60.
+Creating a revision preserves the previous version.
 While audio renders, you can work in another thread. Click the episode’s sidebar
 row to return to the version it names. The row clears the result once you view it.
 If the transcript is missing, you can play the MP3 and choose **Restore transcript**.

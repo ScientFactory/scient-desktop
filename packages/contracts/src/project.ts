@@ -748,12 +748,14 @@ export const ProjectWriteFileResult = Schema.Struct({
 });
 export type ProjectWriteFileResult = typeof ProjectWriteFileResult.Type;
 
+export const MAX_PODCAST_AUDIO_BYTES = 48 * 1024 * 1024;
+
 export const ProjectSavePodcastInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
   stem: Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9_-]{0,179}$/u)),
   audio: Schema.Uint8ArrayFromBase64.check(
     Schema.makeFilter(
-      (audio: Uint8Array) => audio.byteLength > 0 && audio.byteLength <= 48 * 1024 * 1024,
+      (audio: Uint8Array) => audio.byteLength > 0 && audio.byteLength <= MAX_PODCAST_AUDIO_BYTES,
     ),
   ),
   transcript: Schema.String.check(Schema.isMaxLength(64_000)),

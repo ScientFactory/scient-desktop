@@ -1,5 +1,7 @@
 import type { ClientSettings } from "@t3tools/contracts";
 
+export const PODCAST_MP3_KBPS = 96;
+
 export const PODCAST_VOICES = {
   af_heart: "Heart",
   am_adam: "Adam",

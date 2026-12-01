@@ -86,6 +86,7 @@ import { PODCAST_VOICES, type PodcastVoice } from "./podcastModels";
 import {
   defaultEpisode,
   isTargetMinutes,
+  MAX_PODCAST_MINUTES,
   podcastVersions,
   revisionRequest,
   scriptRequest,
@@ -991,19 +992,25 @@ export function PodcastDialogHost({
                             </label>
                             {isTargetMinutes(episode.length) && (
                               <label className="grid grid-cols-1 gap-1 text-xs">
-                                <T>Approximate minutes</T>
+                                <span>
+                                  <T>Approximate minutes</T> (1–{MAX_PODCAST_MINUTES})
+                                </span>
                                 <Input
                                   type="number"
                                   min={1}
-                                  max={40}
+                                  max={MAX_PODCAST_MINUTES}
                                   step={1}
                                   key={podcast?.id ?? "draft"}
                                   defaultValue={episode.length}
+                                  onChange={(event) => {
+                                    const input = event.currentTarget;
+                                    if (input.valueAsNumber > MAX_PODCAST_MINUTES)
+                                      input.value = String(MAX_PODCAST_MINUTES);
+                                    if (isTargetMinutes(input.value))
+                                      setDraftEpisode({ ...episode, length: input.value });
+                                  }}
                                   onBlur={(event) => {
-                                    const value = event.currentTarget.value;
-                                    if (isTargetMinutes(value))
-                                      setDraftEpisode({ ...episode, length: value });
-                                    else event.currentTarget.value = episode.length;
+                                    event.currentTarget.value = episode.length;
                                   }}
                                 />
                               </label>

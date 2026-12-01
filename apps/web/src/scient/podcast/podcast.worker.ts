@@ -3,7 +3,12 @@ import { Mp3Encoder } from "@breezystack/lamejs";
 import { env as kokoroEnv, KokoroTTS } from "kokoro-js";
 import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
 
-import { type PodcastRequest, type PodcastVoice, type PodcastWorkerMessage } from "./podcastModels";
+import {
+  PODCAST_MP3_KBPS,
+  type PodcastRequest,
+  type PodcastVoice,
+  type PodcastWorkerMessage,
+} from "./podcastModels";
 
 import ortModuleUrl from "../../../node_modules/@huggingface/transformers/dist/ort-wasm-simd-threaded.jsep.mjs?url";
 import ortBinaryUrl from "../../../node_modules/@huggingface/transformers/dist/ort-wasm-simd-threaded.jsep.wasm?url";
@@ -118,7 +123,7 @@ async function generate({ input, speech, voice, secondVoice }: PodcastRequest) {
     dtype: speech,
     device: "wasm",
   });
-  const encoder = new Mp3Encoder(1, 24_000, 96);
+  const encoder = new Mp3Encoder(1, 24_000, PODCAST_MP3_KBPS);
   const chunks: Uint8Array<ArrayBuffer>[] = [];
   const encode = (pcm: Int16Array) => {
     for (let offset = 0; offset < pcm.length; offset += 1152) {

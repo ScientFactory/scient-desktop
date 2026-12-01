@@ -1,13 +1,22 @@
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
-import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import { MAX_PODCAST_AUDIO_BYTES, type OrchestrationV2ThreadProjection } from "@t3tools/contracts";
 import { composerFileLinkPath } from "@t3tools/shared/composerTrigger";
 import { parseMarkdownFileLink } from "@t3tools/shared/markdownLinks";
-import { PODCAST_VOICES, type PodcastRequest, type PodcastVoice } from "./podcastModels";
+import {
+  PODCAST_MP3_KBPS,
+  PODCAST_VOICES,
+  type PodcastRequest,
+  type PodcastVoice,
+} from "./podcastModels";
 
 type Length = "quick" | "standard" | "deep" | "auto" | `${number}`;
+export const MAX_PODCAST_MINUTES = Math.min(
+  60,
+  Math.floor((MAX_PODCAST_AUDIO_BYTES * 8) / (PODCAST_MP3_KBPS * 1_000 * 60)),
+);
 export function isTargetMinutes(value: string): value is `${number}` {
-  return /^(?:[1-9]|[1-3]\d|40)$/u.test(value);
+  return /^[1-9]\d*$/u.test(value) && Number(value) <= MAX_PODCAST_MINUTES;
 }
 export const defaultEpisode = {
   voice: "af_heart",
