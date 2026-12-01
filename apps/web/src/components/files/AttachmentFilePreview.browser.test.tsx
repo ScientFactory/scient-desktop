@@ -2959,6 +2959,6 @@ it("offers to save audio the browser cannot decode instead of a player that alwa
       file={aiff}
     />,
   );
-  await expect.element(screen.getByText("No preview for this file")).toBeVisible();
+  await expect.element(screen.getByText("Preview unavailable", { exact: true })).toBeVisible();
   expect(screen.container.querySelector("audio")).toBeNull();
 });

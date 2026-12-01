@@ -885,6 +885,18 @@ describe("V2 thread find", () => {
   );
 });
 
+// SCIENT-FORK:START — the rows one full payload read asks for, or null for any other query.
+const timelinePayloadSources = (query: string, params: ReadonlyArray<unknown>) => {
+  if (!query.includes("scient_fork_frozen_items") || !query.includes("wanted.value, '$.at'"))
+    return null;
+  const sources = params.find(
+    (param): param is string => typeof param === "string" && param.startsWith("["),
+  );
+  if (sources === undefined) throw new Error("A payload read names no rows.");
+  return JSON.parse(sources) as ReadonlyArray<{ readonly id: string }>;
+};
+// SCIENT-FORK:END
+
 describe("V2 history materialization", () => {
   it.effect(
     "keeps Find and older history on the fork's frozen version after source mutation and deletion",
@@ -1301,9 +1313,10 @@ describe("V2 history materialization", () => {
       const page = yield* projection.getThreadHistoryPage(threadId, cursor, "wide:0").pipe(
         Effect.provideService(Statement.CurrentTransformer, (statement) => {
           const [query, params] = statement.compile();
-          if (query.includes("SELECT item.thread_id, item.turn_item_id, item.payload_json")) {
-            fullPayloadReads.push((JSON.parse(String(params[0])) as unknown[]).length);
-          }
+          // SCIENT-FORK:START — Scient reads payloads through its kept-version query.
+          const sources = timelinePayloadSources(query, params);
+          if (sources !== null) fullPayloadReads.push(sources.length);
+          // SCIENT-FORK:END
           return Effect.succeed(statement);
         }),
       );
@@ -1345,10 +1358,10 @@ describe("V2 history materialization", () => {
           .pipe(
             Effect.provideService(Statement.CurrentTransformer, (statement) => {
               const [query, params] = statement.compile();
-              if (query.includes("SELECT item.thread_id, item.turn_item_id, item.payload_json")) {
-                for (const source of JSON.parse(String(params[0])) as Array<{ id: string }>)
-                  payloadIds.add(source.id);
-              }
+              // SCIENT-FORK:START — Scient reads payloads through its kept-version query.
+              for (const source of timelinePayloadSources(query, params) ?? [])
+                payloadIds.add(source.id);
+              // SCIENT-FORK:END
               return Effect.succeed(statement);
             }),
           );

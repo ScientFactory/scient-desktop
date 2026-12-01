@@ -85,7 +85,13 @@ export function resolveDiffThemeName(theme: "light" | "dark"): DiffThemeName {
 }
 
 export function useDiffThemeName(theme: "light" | "dark"): DiffThemeName {
-  return useSyncExternalStore(subscribeToThemeSyntax, () => resolveDiffThemeName(theme));
+  return useSyncExternalStore(
+    subscribeToThemeSyntax,
+    () => resolveDiffThemeName(theme),
+    // SCIENT-FORK:START — Scient's tests render chat Markdown to static markup.
+    () => DIFF_THEME_NAMES[theme],
+    // SCIENT-FORK:END
+  );
 }
 
 const FNV_OFFSET_BASIS_32 = 0x811c9dc5;

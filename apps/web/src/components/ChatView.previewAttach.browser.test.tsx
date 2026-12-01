@@ -75,7 +75,8 @@ vi.mock(import("~/previewStateStore"), async (original) => {
   return {
     ...actual,
     isPreviewSupportedInRuntime: () => true,
-    useThreadPreviewState: ((ref: { threadId: string }) => ({
+    // SCIENT-FORK: Scient also reads this while no thread is open.
+    useThreadPreviewState: ((ref: { threadId: string } | null | undefined) => ({
       ...actual.useThreadPreviewState(ref as never),
       activeTabId: "tab-1",
       desktopByTabId: {
@@ -95,7 +96,7 @@ vi.mock(import("~/previewStateStore"), async (original) => {
       },
       sessions: {
         "tab-1": {
-          threadId: ref.threadId,
+          threadId: ref?.threadId,
           tabId: "tab-1",
           runtime: "desktop",
           navStatus: { _tag: "Success", url: "http://example.com/", title: "Example" },

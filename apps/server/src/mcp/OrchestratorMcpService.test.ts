@@ -3514,7 +3514,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                 } as never;
               }),
           }),
-          Layer.mock(ProviderSessionManagerV2)({}),
+          fullAccessCapturedPolicyLayer,
           ServerSettings.layerTest(),
           providerRegistryLayer([
             providerSnapshot({
