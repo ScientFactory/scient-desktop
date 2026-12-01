@@ -1,6 +1,6 @@
 import type { ChangeEvent } from "react";
 
-import { capitalizeSectionName } from "./logic";
+import { capitalizeSectionName } from "@t3tools/shared/threadSectionCatalog";
 
 /**
  * The value to keep after a section-name input changes, capitalized by the

@@ -1,6 +1,6 @@
 import { type ThreadSection, threadSectionCatalogsEqual } from "@t3tools/contracts";
 
-import { readThreadSections, type SectionLayout } from "./logic";
+import { readThreadSections, type SectionLayout } from "@t3tools/shared/threadSectionCatalog";
 
 /** The catalog as stored on its environment's server. */
 export type LiveLayout = {

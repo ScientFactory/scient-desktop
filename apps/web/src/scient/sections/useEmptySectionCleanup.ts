@@ -12,7 +12,7 @@ import {
   omittedSectionsKeyAtom,
   UNKNOWN_OMITTED_SECTIONS,
 } from "./loadedEnvironments";
-import type { SectionOccupancy } from "./logic";
+import type { SectionOccupancy } from "@t3tools/shared/threadSectionCatalog";
 
 const SWEEP_INTERVAL_MS = 5 * 60 * 1000;
 // Debounce cleanup after an environment's complete thread list becomes live.
