@@ -2822,10 +2822,25 @@ Known limits still to remove, each after its check:
 - **Thread moves** with several repositories, no commits, or a missing or unreadable checkout: first
   prove that source cleanup cannot delete what did not move.
 - **Plugin MCP servers turned off for a plugin key:** test Claude and Codex live.
-- **Queue and message sizes:** edit drafts and captured text rely on them.
+- **Queue and message sizes:** edit drafts and captured text rely on them. Before changing the
+  attachment ownership check, make sure cleanup keeps queued attachments.
 - **OpenCode 1.x permission read-back, Pi-started work, and stopping Claude or its workflows:** keep
   the checks for the right session, process or run.
 - **Undeclared local servers missing from the list:** still send no request to them.
+
+Waiting for the owner's decision. Report these and don't change them; only the owner adds to this
+list:
+
+- modes saved with queued messages;
+- mode changes while Pi works by itself;
+- queued work after its provider is turned off;
+- university and OpenAthens pages;
+- moving a project inside a larger repository;
+- ChatGPT subscription sharing;
+- using the Library before the web for literature work;
+- Accounts, connectors and WhatsApp for outside clients and linked machines;
+- the 15-minute wait between password fills; and
+- agents adding GitHub and other connectors they can't add now.
 
 Other Scient-only limits and differences may remain; each alignment checks what it touches.
 

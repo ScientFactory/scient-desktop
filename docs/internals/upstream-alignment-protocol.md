@@ -36,7 +36,8 @@ mobile activation, or a product-policy change.
    Scient-only tool that people don't have. Existing code, tests, comments, seam records, earlier
    receipts and review findings do not count. A seam or gate may require a limit only with that
    decision or exception. Extending a limit to a new T3 feature needs its own. Principle 5 alone
-   doesn't justify a limit. Scient may give agents more access than T3.
+   doesn't justify a limit. Scient features may give agents more access than T3,
+   without lifting T3's own limits.
 
 ## Cadence
 
@@ -237,8 +238,8 @@ Every alignment explicitly reviews:
 - agent limits (principle 9): compare Scient's access checks, tool grants, approval prompts and agent
   instructions with T3's, including any the range loosens. Check Scient-only tools the range touches
   for limits people don't have. List each stricter limit in the receipt, with the owner's decision.
-  Remove any without a decision, unless an `AGENTS.md` exception applies. Report each exception to
-  the owner with its evidence. If removal needs a check first, report that check and the next step;
+  Remove any without a decision, unless an `AGENTS.md` exception applies or `UPSTREAM.md` lists it
+  as waiting for the owner. Report each exception to the owner with its evidence. If removal needs a check first, report that check and the next step;
 - analytics allowlists and consent, provider identity, OTLP, and mobile release holds;
 - Scient Connect's relay and hosted app, which are live: follow
   [Aligning with T3](../operations/scient-connect.md#aligning-with-t3) when a range touches them;
