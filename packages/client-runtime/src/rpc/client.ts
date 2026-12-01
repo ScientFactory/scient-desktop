@@ -277,6 +277,11 @@ export const requestInSession = Effect.fn("EnvironmentRpc.request")(function* <
     method: tag,
     // SCIENT-FORK:START — Julia startup and result verification have their own status.
     ...(tag === WS_METHODS.computeResultsVerify ||
+    ((tag === WS_METHODS.projectsFolderCopyRead || tag === WS_METHODS.projectsFolderCopyWrite) &&
+      typeof input === "object" &&
+      input !== null &&
+      "_tag" in input &&
+      (input._tag === "prepare" || input._tag === "finish")) ||
     (tag === WS_METHODS.computeStartSession &&
       typeof input === "object" &&
       input !== null &&

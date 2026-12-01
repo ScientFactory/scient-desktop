@@ -34,7 +34,8 @@ describe("project folder copy", () => {
     Effect.gen(function* () {
       const { source, target, id, from, to } = yield* fixture();
       const platform = yield* HostProcess.Platform;
-      const binary = NodeCrypto.randomBytes(PROJECT_FOLDER_COPY_CHUNK_BYTES + 512);
+      const binary = NodeCrypto.randomBytes(2 * PROJECT_FOLDER_COPY_CHUNK_BYTES + 512);
+      const repetitive = Buffer.alloc(3 * PROJECT_FOLDER_COPY_CHUNK_BYTES, 83);
       yield* Effect.promise(async () => {
         await NodeFSP.mkdir(NodePath.join(from, "nested", "empty-directory"), { recursive: true });
         await NodeFSP.mkdir(NodePath.join(from, ".git"));
@@ -42,11 +43,12 @@ describe("project folder copy", () => {
         await NodeFSP.writeFile(NodePath.join(from, ".hidden"), "local settings");
         await NodeFSP.writeFile(NodePath.join(from, "empty-file"), "");
         await NodeFSP.writeFile(NodePath.join(from, "nested", "image.bin"), binary);
+        await NodeFSP.writeFile(NodePath.join(from, "nested", "repetitive.bin"), repetitive);
         await NodeFSP.writeFile(NodePath.join(from, "run.sh"), "#!/bin/sh\n", { mode: 0o700 });
       });
-      const { size, unpackedSize } = yield* source.prepare(id, from);
+      const { size, unpackedSize, digest } = yield* source.prepare(id, from);
       expect(size).toBeGreaterThan(PROJECT_FOLDER_COPY_CHUNK_BYTES);
-      yield* target.begin(id, to, size, unpackedSize);
+      yield* target.begin(id, to, size, unpackedSize, digest);
 
       for (let offset = 0; offset < size;) {
         const { bytes } = yield* source.read(id, offset);
@@ -57,6 +59,9 @@ describe("project folder copy", () => {
       expect(yield* target.finish(id)).toBe(to);
       yield* Effect.promise(async () => {
         expect(await NodeFSP.readFile(NodePath.join(to, "nested", "image.bin"))).toEqual(binary);
+        expect(await NodeFSP.readFile(NodePath.join(to, "nested", "repetitive.bin"))).toEqual(
+          repetitive,
+        );
         expect(await NodeFSP.readdir(NodePath.join(to, "nested", "empty-directory"))).toEqual([]);
         expect(await NodeFSP.readFile(NodePath.join(to, ".hidden"), "utf8")).toBe("local settings");
         expect(await NodeFSP.readFile(NodePath.join(to, "empty-file"), "utf8")).toBe("");
@@ -71,15 +76,15 @@ describe("project folder copy", () => {
   it.effect("leaves an existing destination alone and lets an interrupted copy start again", () =>
     Effect.gen(function* () {
       const { source, target, id, from, to } = yield* fixture();
-      const { size, unpackedSize } = yield* source.prepare(id, from);
-      yield* target.begin(id, to, size, unpackedSize);
+      const { size, unpackedSize, digest } = yield* source.prepare(id, from);
+      yield* target.begin(id, to, size, unpackedSize, digest);
       expect((yield* Effect.flip(target.finish(id))).message).toMatch(/incomplete/u);
       yield* target.cancelWrite(id);
       yield* Effect.promise(() =>
         expect(NodeFSP.readdir(to)).rejects.toMatchObject({ code: "ENOENT" }),
       );
 
-      yield* target.begin(id, to, size, unpackedSize);
+      yield* target.begin(id, to, size, unpackedSize, digest);
       const { bytes } = yield* source.read(id, 0);
       yield* target.write(id, 0, bytes);
       yield* Effect.promise(async () => {
@@ -99,11 +104,11 @@ describe("project folder copy", () => {
       Effect.gen(function* () {
         const { source, target, id, from, to } = yield* fixture();
         yield* Effect.promise(() => NodeFSP.writeFile(NodePath.join(from, "data"), "sample"));
-        const { size, unpackedSize } = yield* source.prepare(id, from);
+        const { size, unpackedSize, digest } = yield* source.prepare(id, from);
         expect(
-          (yield* Effect.flip(target.begin(id, to, size, Number.MAX_SAFE_INTEGER))).message,
+          (yield* Effect.flip(target.begin(id, to, size, Number.MAX_SAFE_INTEGER, digest))).message,
         ).toMatch(/free disk space/u);
-        yield* target.begin(id, to, size, unpackedSize + 1);
+        yield* target.begin(id, to, size, unpackedSize + 1, digest);
         const { bytes } = yield* source.read(id, 0);
         yield* target.write(id, 0, bytes);
         expect((yield* Effect.flip(target.finish(id))).message).toMatch(/reported size/u);
@@ -111,6 +116,22 @@ describe("project folder copy", () => {
           expect(NodeFSP.readdir(to)).rejects.toMatchObject({ code: "ENOENT" }),
         );
       }),
+  );
+
+  it.effect("does not publish a destination when a transferred chunk changes", () =>
+    Effect.gen(function* () {
+      const { source, target, id, from, to } = yield* fixture();
+      yield* Effect.promise(() => NodeFSP.writeFile(NodePath.join(from, "data"), "sample"));
+      const { size, unpackedSize, digest } = yield* source.prepare(id, from);
+      yield* target.begin(id, to, size, unpackedSize, digest);
+      const { bytes } = yield* source.read(id, 0);
+      bytes[bytes.length - 1] = bytes[bytes.length - 1]! ^ 1;
+      yield* target.write(id, 0, bytes);
+      expect((yield* Effect.flip(target.finish(id))).message).toMatch(/did not match the source/u);
+      yield* Effect.promise(() =>
+        expect(NodeFSP.readdir(to)).rejects.toMatchObject({ code: "ENOENT" }),
+      );
+    }),
   );
 
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(

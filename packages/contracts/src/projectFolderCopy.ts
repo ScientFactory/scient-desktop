@@ -4,6 +4,7 @@ import { NonNegativeInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.
 
 export const PROJECT_FOLDER_COPY_CHUNK_BYTES = 2 * 1024 ** 2;
 
+const CopyDigest = Schema.String.check(Schema.isPattern(/^sha256:[a-f0-9]{64}$/));
 const CopyId = Schema.String.check(Schema.isUUID());
 const ArchiveSize = NonNegativeInt.check(Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER));
 const Bytes = Schema.Uint8ArrayFromBase64.check(
@@ -19,7 +20,11 @@ export const ProjectFolderCopyRead = Schema.Union([
 export type ProjectFolderCopyRead = typeof ProjectFolderCopyRead.Type;
 
 export const ProjectFolderCopyReadResult = Schema.Union([
-  Schema.TaggedStruct("prepared", { size: ArchiveSize, unpackedSize: ArchiveSize }),
+  Schema.TaggedStruct("prepared", {
+    size: ArchiveSize,
+    unpackedSize: ArchiveSize,
+    digest: CopyDigest,
+  }),
   Schema.TaggedStruct("chunk", { bytes: Bytes }),
   Schema.TaggedStruct("cancelled", {}),
 ]);
@@ -32,6 +37,7 @@ export const ProjectFolderCopyWrite = Schema.Union([
     destinationPath: TrimmedNonEmptyString,
     size: ArchiveSize,
     unpackedSize: ArchiveSize,
+    digest: CopyDigest,
   }),
   Schema.TaggedStruct("chunk", { copyId: CopyId, offset: ArchiveSize, bytes: Bytes }),
   Schema.TaggedStruct("finish", { copyId: CopyId }),
@@ -47,4 +53,7 @@ export const ProjectFolderCopyWriteResult = Schema.Union([
 export class ProjectFolderCopyError extends Schema.TaggedError<
   ProjectFolderCopyError,
   { readonly brand: unique symbol }
->()("ProjectFolderCopyError", { message: Schema.String }) {}
+>()("ProjectFolderCopyError", {
+  message: Schema.String,
+  retryable: Schema.optionalKey(Schema.Boolean),
+}) {}

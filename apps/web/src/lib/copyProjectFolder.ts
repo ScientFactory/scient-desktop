@@ -1,14 +1,17 @@
 import {
   createEnvironmentRpcCommand,
+  type AtomCommandResult,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  PROJECT_FOLDER_COPY_CHUNK_BYTES,
   type EnvironmentId,
   type ProjectId,
   type ScopedProjectRef,
   WS_METHODS,
 } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -22,6 +25,39 @@ const writeFolderCopy = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-command:projects:folder-copy-write",
   tag: WS_METHODS.projectsFolderCopyWrite,
 });
+
+function retryDisposition(error: unknown): "connection" | "in-progress" | null {
+  if (typeof error !== "object" || error === null || !("_tag" in error)) return null;
+  if (error._tag === "ProjectFolderCopyError" && "retryable" in error && error.retryable === true)
+    return "in-progress";
+  if (
+    error._tag === "ConnectionTransientError" ||
+    error._tag === "EnvironmentRpcUnavailableError" ||
+    error._tag === "RpcClientError"
+  )
+    return "connection";
+  return null;
+}
+
+async function withReconnect<A>(
+  run: () => Promise<AtomCommandResult<A, unknown>>,
+  signal: AbortSignal,
+): Promise<A> {
+  let connectionFailures = 0;
+  for (;;) {
+    signal.throwIfAborted();
+    const result = await run();
+    if (result._tag === "Success") return result.value;
+    const error = squashAtomCommandFailure(result);
+    const disposition = retryDisposition(error);
+    if (disposition === null) throw error;
+    if (disposition === "connection" && connectionFailures >= 19) throw error;
+    const delay =
+      disposition === "in-progress" ? 2_000 : Math.min(500 * 2 ** connectionFailures, 8_000);
+    connectionFailures = disposition === "in-progress" ? 0 : connectionFailures + 1;
+    await Effect.runPromise(Effect.sleep(delay), { signal });
+  }
+}
 
 export type FolderCopyProgress =
   | { phase: "preparing" | "finishing" }
@@ -37,88 +73,121 @@ export async function copyProjectFolder(input: {
   onProgress: (progress: FolderCopyProgress) => void;
 }): Promise<ProjectId> {
   const copyId = randomUUID();
+  const controller = new AbortController();
+  const signal = AbortSignal.any([input.signal, controller.signal]);
+  const options = { reportFailure: false, signal };
   try {
     input.onProgress({ phase: "preparing" });
-    const prepared = await runAtomCommand(
-      appAtomRegistry,
-      readFolderCopy,
-      {
-        environmentId: input.source.environmentId,
-        input: { _tag: "prepare", copyId, projectId: input.source.projectId },
-      },
-      { reportFailure: false, signal: input.signal },
+    const prepared = await withReconnect(
+      () =>
+        runAtomCommand(
+          appAtomRegistry,
+          readFolderCopy,
+          {
+            environmentId: input.source.environmentId,
+            input: { _tag: "prepare", copyId, projectId: input.source.projectId },
+          },
+          options,
+        ),
+      signal,
     );
-    if (prepared._tag === "Failure") throw squashAtomCommandFailure(prepared);
-    if (prepared.value._tag !== "prepared" || prepared.value.size === 0) {
+    if (prepared._tag !== "prepared" || prepared.size === 0) {
       throw new Error("The source did not prepare a project copy.");
     }
-    const { size, unpackedSize } = prepared.value;
-    input.signal.throwIfAborted();
-    const started = await runAtomCommand(
-      appAtomRegistry,
-      writeFolderCopy,
-      {
-        environmentId: input.target,
-        input: {
-          _tag: "begin",
-          copyId,
-          projectId: input.projectId,
-          title: input.title,
-          destinationPath: input.destinationPath,
-          size,
-          unpackedSize,
-        },
-      },
-      { reportFailure: false },
+    const { size, unpackedSize, digest } = prepared;
+    await withReconnect(
+      () =>
+        runAtomCommand(
+          appAtomRegistry,
+          writeFolderCopy,
+          {
+            environmentId: input.target,
+            input: {
+              _tag: "begin",
+              copyId,
+              projectId: input.projectId,
+              title: input.title,
+              destinationPath: input.destinationPath,
+              size,
+              unpackedSize,
+              digest,
+            },
+          },
+          options,
+        ),
+      signal,
     );
-    if (started._tag === "Failure") throw squashAtomCommandFailure(started);
     input.onProgress({ phase: "copying", percent: 0 });
-    let offset = 0;
-    while (offset < size) {
-      input.signal.throwIfAborted();
-      const read = await runAtomCommand(
-        appAtomRegistry,
-        readFolderCopy,
-        {
-          environmentId: input.source.environmentId,
-          input: { _tag: "chunk", copyId, offset },
-        },
-        { reportFailure: false, signal: input.signal },
+    const readChunk = (offset: number) =>
+      withReconnect(
+        () =>
+          runAtomCommand(
+            appAtomRegistry,
+            readFolderCopy,
+            {
+              environmentId: input.source.environmentId,
+              input: { _tag: "chunk", copyId, offset },
+            },
+            options,
+          ),
+        signal,
+      ).then(
+        (chunk) => ({ chunk }),
+        (error: unknown) => ({ error }),
       );
-      if (read._tag === "Failure") throw squashAtomCommandFailure(read);
-      if (read.value._tag !== "chunk" || read.value.bytes.length === 0) {
+    let nextRead = readChunk(0);
+    let percent = 0;
+    for (let offset = 0; offset < size;) {
+      signal.throwIfAborted();
+      const result = await nextRead;
+      if ("error" in result) throw result.error;
+      const { chunk } = result;
+      const expectedBytes = Math.min(PROJECT_FOLDER_COPY_CHUNK_BYTES, size - offset);
+      if (chunk._tag !== "chunk" || chunk.bytes.length !== expectedBytes) {
         throw new Error("The source sent an incomplete project copy.");
       }
-      input.signal.throwIfAborted();
-      const written = await runAtomCommand(
-        appAtomRegistry,
-        writeFolderCopy,
-        {
-          environmentId: input.target,
-          input: { _tag: "chunk", copyId, offset, bytes: read.value.bytes },
-        },
-        { reportFailure: false },
+      signal.throwIfAborted();
+      const nextOffset = offset + expectedBytes;
+      if (nextOffset < size) nextRead = readChunk(nextOffset);
+      await withReconnect(
+        () =>
+          runAtomCommand(
+            appAtomRegistry,
+            writeFolderCopy,
+            {
+              environmentId: input.target,
+              input: { _tag: "chunk", copyId, offset, bytes: chunk.bytes },
+            },
+            options,
+          ),
+        signal,
       );
-      if (written._tag === "Failure") throw squashAtomCommandFailure(written);
-      offset += read.value.bytes.length;
-      input.onProgress({ phase: "copying", percent: Math.floor((offset / size) * 100) });
+      offset = nextOffset;
+      const nextPercent = Math.floor((offset / size) * 100);
+      if (percent !== nextPercent) {
+        percent = nextPercent;
+        input.onProgress({ phase: "copying", percent });
+      }
     }
-    input.signal.throwIfAborted();
+    signal.throwIfAborted();
     input.onProgress({ phase: "finishing" });
-    const done = await runAtomCommand(
-      appAtomRegistry,
-      writeFolderCopy,
-      {
-        environmentId: input.target,
-        input: { _tag: "finish", copyId },
-      },
-      { reportFailure: false },
+    const done = await withReconnect(
+      () =>
+        runAtomCommand(
+          appAtomRegistry,
+          writeFolderCopy,
+          {
+            environmentId: input.target,
+            input: { _tag: "finish", copyId },
+          },
+          options,
+        ),
+      signal,
     );
-    if (done._tag === "Failure") throw squashAtomCommandFailure(done);
-    if (done.value._tag !== "finished") throw new Error("The destination did not open the copy.");
-    return done.value.projectId;
+    if (done._tag !== "finished") throw new Error("The destination did not open the copy.");
+    return done.projectId;
   } finally {
-    // Each socket also owns cleanup if the client leaves or its route drops.
+    controller.abort();
     const cleanupSignal = AbortSignal.timeout(5_000);
     await Promise.allSettled([
       runAtomCommand(

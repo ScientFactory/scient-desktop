@@ -1,10 +1,4 @@
-import { makeProjectFolderCopy } from "./project/ProjectFolderCopy.ts";
-import {
-  ProjectFolderCopyError,
-  type ProjectFolderCopyWrite,
-  type ProjectId,
-} from "@t3tools/contracts";
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import * as ProjectFolderCopyService from "./project/ProjectFolderCopyService.ts";
 import { TranscriptionJobs } from "./transcription/TranscriptionJobs.ts";
 import {
   AgentToolsListError,
@@ -1666,6 +1660,7 @@ export const layerWsRpc = (
     speech: Speech.SpeechService["Service"];
     cloud: SpeechCloud.CloudEngines["Service"];
   },
+  sharedFolderCopy?: ProjectFolderCopyService.ProjectFolderCopyService["Service"],
 ) =>
   Layer.unwrap(
     Effect.gen(function* () {
@@ -2384,69 +2379,8 @@ export const layerWsRpc = (
         return yield* mutateProjectWithClone(projectService, projectCloneTracker, mutation);
       });
 
-      // SCIENT-FORK:START — folder copies are bound to the authenticated socket.
-      const folderCopy = makeProjectFolderCopy();
-      yield* Effect.addFinalizer(() => folderCopy.close);
-      let folderCopyTarget: Extract<ProjectFolderCopyWrite, { _tag: "begin" }> | undefined;
-      const prepareFolderCopy = Effect.fn("ws.projects.prepareFolderCopy")(function* (
-        copyId: string,
-        projectId: ProjectId,
-      ) {
-        const project = yield* projectService
-          .getById(projectId)
-          .pipe(Effect.mapError((error) => new ProjectFolderCopyError({ message: error.message })));
-        if (Option.isNone(project)) {
-          return yield* new ProjectFolderCopyError({ message: "The project is unavailable." });
-        }
-        return yield* folderCopy.prepare(copyId, project.value.workspaceRoot);
-      });
-      const beginFolderCopy = Effect.fn("ws.projects.beginFolderCopy")(function* (
-        input: Extract<ProjectFolderCopyWrite, { _tag: "begin" }>,
-      ) {
-        const path = yield* Path.Path;
-        const home = yield* HostProcess.HomeDirectory;
-        const requestedPath = expandHomePath(input.destinationPath, home);
-        if (!path.isAbsolute(requestedPath)) {
-          return yield* new ProjectFolderCopyError({
-            message: "Choose an absolute folder path on the destination machine.",
-          });
-        }
-        const result = yield* folderCopy.begin(
-          input.copyId,
-          path.resolve(requestedPath),
-          input.size,
-          input.unpackedSize,
-        );
-        folderCopyTarget = input;
-        return result;
-      });
-      const finishFolderCopy = Effect.fn("ws.projects.finishFolderCopy")(function* (
-        copyId: string,
-      ) {
-        const target = folderCopyTarget;
-        if (!target || target.copyId !== copyId) {
-          return yield* new ProjectFolderCopyError({ message: "Start the project copy again." });
-        }
-        const workspaceRoot = yield* folderCopy.finish(copyId);
-        folderCopyTarget = undefined;
-        yield* projectService
-          .create({
-            commandId: CommandId.make(`project-folder-copy:${target.projectId}`),
-            projectId: target.projectId,
-            title: target.title,
-            workspaceRoot,
-          })
-          .pipe(
-            Effect.mapError(
-              (cause) =>
-                new ProjectFolderCopyError({
-                  message: `Files were copied to "${workspaceRoot}". Could not open the project: ${cause.message}`,
-                }),
-            ),
-          );
-        return { _tag: "finished", projectId: target.projectId } as const;
-      });
-      // SCIENT-FORK:END
+      // SCIENT-FORK: folder copies outlive socket reconnects.
+      const folderCopy = sharedFolderCopy ?? (yield* ProjectFolderCopyService.make);
 
       const handlers0 = WsWorkspaceRpcGroup.of({
         [WS_METHODS.documentsHostConnect]: (input) =>
@@ -4009,34 +3943,8 @@ export const layerWsRpc = (
             { "rpc.aggregate": "workspace" },
           ),
         // SCIENT-FORK:START — authenticated cross-machine folder copies.
-        [WS_METHODS.projectsFolderCopyRead]: (input) => {
-          switch (input._tag) {
-            case "prepare":
-              return prepareFolderCopy(input.copyId, input.projectId);
-            case "chunk":
-              return folderCopy.read(input.copyId, input.offset);
-            case "cancel":
-              return folderCopy.cancelRead(input.copyId);
-          }
-        },
-        [WS_METHODS.projectsFolderCopyWrite]: (input) => {
-          switch (input._tag) {
-            case "begin":
-              return beginFolderCopy(input);
-            case "chunk":
-              return folderCopy.write(input.copyId, input.offset, input.bytes);
-            case "finish":
-              return finishFolderCopy(input.copyId).pipe(Effect.uninterruptible);
-            case "cancel":
-              return folderCopy.cancelWrite(input.copyId).pipe(
-                Effect.tap(() =>
-                  Effect.sync(() => {
-                    if (folderCopyTarget?.copyId === input.copyId) folderCopyTarget = undefined;
-                  }),
-                ),
-              );
-          }
-        },
+        [WS_METHODS.projectsFolderCopyRead]: (input) => folderCopy.read(currentSessionId, input),
+        [WS_METHODS.projectsFolderCopyWrite]: (input) => folderCopy.write(currentSessionId, input),
         // SCIENT-FORK:END
         [WS_METHODS.projectsListIgnoredFiles]: (input) =>
           // SCIENT-FORK:START — ignored-file discovery uses the same settled authority as listing.
@@ -4950,6 +4858,7 @@ export const layer = Layer.unwrap(
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
     const sql = yield* SqlClient.SqlClient;
+    const folderCopy = yield* ProjectFolderCopyService.ProjectFolderCopyService;
     return HttpRouter.add(
       "GET",
       "/ws",
@@ -5024,6 +4933,7 @@ export const layer = Layer.unwrap(
               reportProfiles,
               readSettingsClient(url.value),
               { speech, cloud },
+              folderCopy,
             ).pipe(
               Layer.provideMerge(RpcSerialization.layerJson),
               // Handler-context reporters see only request defects, not server-wide defects.
@@ -5120,4 +5030,4 @@ export const layer = Layer.unwrap(
       ),
     );
   }),
-).pipe(Layer.provide(NpmRelease.layer));
+).pipe(Layer.provide(NpmRelease.layer), Layer.provide(ProjectFolderCopyService.layer));

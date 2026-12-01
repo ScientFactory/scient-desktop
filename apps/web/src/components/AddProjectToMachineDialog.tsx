@@ -26,7 +26,7 @@ import { T, useGT, Var } from "gt-react";
 import { create } from "zustand";
 
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
-import { useAddProjectTargets } from "../hooks/useAddProjectTargets";
+import { useAddProjectTargets, type AddProjectTarget } from "../hooks/useAddProjectTargets";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
 import {
@@ -113,7 +113,9 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
     ? availableTargets.filter((target) => target.environmentId === request.targetEnvironmentId)
     : availableTargets;
   const [targetId, setTargetId] = useState(request.targetEnvironmentId);
-  const target = targets.find((t) => t.environmentId === targetId) ?? targets[0] ?? null;
+  const [copyTarget, setCopyTarget] = useState<AddProjectTarget | null>(null);
+  const target =
+    copyTarget ?? targets.find((t) => t.environmentId === targetId) ?? targets[0] ?? null;
   const source = environments.find((env) => env.environmentId === request.projectRef.environmentId);
   // An environment on an older version reports the remote URL as configured, login included.
   const sourceUrl = withoutRemoteUrlCredentials(
@@ -266,6 +268,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
     if (copyFolder) {
       const controller = new AbortController();
       pendingFolderCopy.current = controller;
+      setCopyTarget(target);
       try {
         const projectId = await copyProjectFolder({
           source: request.projectRef,
@@ -276,6 +279,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
           signal: controller.signal,
           onProgress: setProgress,
         });
+        pendingFolderCopy.current = null;
         if (useRequest.getState().request === request) {
           const targetRef = scopeProjectRef(target.environmentId, projectId);
           close();
@@ -283,16 +287,16 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
           else openClonedProject(targetRef);
         }
       } catch (cause) {
+        pendingFolderCopy.current = null;
         if (useRequest.getState().request === request) {
           if (controller.signal.aborted) close();
           else {
             setError(thrownErrorMessage(cause, m) ?? gt("Could not copy the project folder."));
             setSubmitting(false);
             setProgress(null);
+            setCopyTarget(null);
           }
         }
-      } finally {
-        pendingFolderCopy.current = null;
       }
       return;
     }
@@ -408,7 +412,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                 )}
               </div>
               <div className="flex min-w-0 flex-col gap-1">
-                {targets.length > 1 ? (
+                {targets.length > 1 && copyTarget === null ? (
                   <Select
                     value={target?.environmentId ?? null}
                     onValueChange={(value) => {

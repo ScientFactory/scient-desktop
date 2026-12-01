@@ -23405,5 +23405,22 @@
   "5fa1bf9356566f49": "Öppna chatten som den här skärmbilden eller inspelningen kommer från och försök igen.",
   "fe58cbefbe807434": "Försök igen eller ta bort misslyckade filuppladdningar innan du sparar denna prompt",
   "987dc6b9898eff50": "Arbetsflödeskörning",
-  "cc33fdbe7deb587e": "Välj en körning först"
+  "cc33fdbe7deb587e": "Välj en körning först",
+  "85f71fc3d3ccb668": "Det gick inte att kopiera projektmappen.",
+  "576e7d6938e4550f": "Avbryter kopieringen…",
+  "0af13df3901b53af": "Förbereder projektfiler…",
+  "4fbaf41b77fe3d0a": "Kopierar filer… {percent} %",
+  "366c61d57ae517fc": "Öppnar det kopierade projektet…",
+  "a23713fb407aba1e": "Kopiera till {machine}",
+  "47119c709a1703cb": "Kopiera till dator",
+  "d08ef7840de04658": "Kopiera filer",
+  "c84b9bc8f4516b73": [
+    "Kopiera ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " till en ny mapp. Dolda och ignorerade filer följer med och kan innehålla känsliga uppgifter. Git-historiken stannar på källdatorn. Mappar med symboliska länkar eller specialfiler kan inte kopieras."
+  ]
 }

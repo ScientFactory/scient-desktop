@@ -216,6 +216,10 @@ it("copies a project with no Git remote and opens the project only after the fil
     .toHaveValue("/projects/repo");
   await page.getByRole("button", { name: "Copy to Machine A" }).click();
   await expect.element(page.getByRole("status")).toHaveTextContent("Copying files… 65%");
+  await expect.element(page.getByRole("textbox", { name: "Folder on Machine A" })).toBeDisabled();
+  await expect
+    .element(page.getByRole("combobox", { name: "Machine to add the project to" }))
+    .not.toBeInTheDocument();
   expect(mocks.newThread).not.toHaveBeenCalled();
   expect(mocks.clone).not.toHaveBeenCalled();
   await act(() => finish());

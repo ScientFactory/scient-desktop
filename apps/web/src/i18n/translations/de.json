@@ -23392,5 +23392,22 @@
   "5fa1bf9356566f49": "Öffne den Chat, aus dem diese Aufnahme stammt, und versuche es erneut.",
   "fe58cbefbe807434": "Versuche fehlgeschlagene Datei-Uploads erneut oder entferne sie, bevor du diesen Prompt ablegst",
   "987dc6b9898eff50": "Workflow-Lauf",
-  "cc33fdbe7deb587e": "Wähle zuerst einen Lauf aus"
+  "cc33fdbe7deb587e": "Wähle zuerst einen Lauf aus",
+  "85f71fc3d3ccb668": "Der Projektordner konnte nicht kopiert werden.",
+  "576e7d6938e4550f": "Kopiervorgang wird abgebrochen…",
+  "0af13df3901b53af": "Projektdateien werden vorbereitet…",
+  "4fbaf41b77fe3d0a": "Dateien werden kopiert… {percent} %",
+  "366c61d57ae517fc": "Kopiertes Projekt wird geöffnet…",
+  "a23713fb407aba1e": "Nach {machine} kopieren",
+  "47119c709a1703cb": "Auf Computer kopieren",
+  "d08ef7840de04658": "Dateien kopieren",
+  "c84b9bc8f4516b73": [
+    "Projekt ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " in einen neuen Ordner kopieren. Versteckte und ignorierte Dateien werden ebenfalls kopiert und können vertrauliche Daten enthalten. Der Git-Verlauf bleibt auf dem Quellcomputer. Ordner mit symbolischen Links oder Spezialdateien können nicht kopiert werden."
+  ]
 }

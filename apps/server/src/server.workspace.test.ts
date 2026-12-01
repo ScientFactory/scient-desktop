@@ -854,7 +854,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
     registerComputeRpcTests(it, scientRpcHarness);
     registerMarkdownTransportTests(it, scientRpcHarness);
 
-    it.effect("copies and registers a plain project through two authenticated sockets", () =>
+    // SCIENT-FORK:START — qualify the archive bytes across authenticated sockets.
+    it.effect("copies and registers a plain project across authenticated socket reconnects", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
@@ -871,9 +872,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         yield* fs.writeFile(path.join(sourceRoot, ".sample.bin"), contents);
 
         yield* buildAppUnderTest();
-        const wsUrl = yield* getWsServerUrl("/ws");
-        yield* withWsRpcClient(wsUrl, (source) =>
-          withWsRpcClient(wsUrl, (target) =>
+        const sourceUrl = yield* getWsServerUrl("/ws");
+        const targetUrl = yield* getWsServerUrl("/ws");
+        const prepared = yield* Effect.scoped(
+          withWsRpcClient(sourceUrl, (source) =>
             Effect.gen(function* () {
               yield* source[WS_METHODS.projectsMutate]({
                 type: "project.create",
@@ -882,12 +884,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
                 title: "Source project",
                 workspaceRoot: sourceRoot,
               });
-              const prepared = yield* source[WS_METHODS.projectsFolderCopyRead]({
+              return yield* source[WS_METHODS.projectsFolderCopyRead]({
                 _tag: "prepare",
                 copyId,
                 projectId: sourceId,
               });
-              if (prepared._tag !== "prepared") return assert.fail("Expected a prepared copy.");
+            }),
+          ),
+        );
+        if (prepared._tag !== "prepared") return assert.fail("Expected a prepared copy.");
+        yield* Effect.scoped(
+          withWsRpcClient(targetUrl, (target) =>
+            Effect.gen(function* () {
               const foreign = yield* target[WS_METHODS.projectsFolderCopyRead]({
                 _tag: "chunk",
                 copyId,
@@ -903,39 +911,53 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
                 destinationPath: targetRoot,
                 size: prepared.size,
                 unpackedSize: prepared.unpackedSize,
+                digest: prepared.digest,
               });
-              let offset = 0;
-              let chunkCount = 0;
-              while (offset < prepared.size) {
-                const chunk = yield* source[WS_METHODS.projectsFolderCopyRead]({
-                  _tag: "chunk",
-                  copyId,
-                  offset,
-                });
-                if (chunk._tag !== "chunk") return assert.fail("Expected archive bytes.");
-                yield* target[WS_METHODS.projectsFolderCopyWrite]({
-                  _tag: "chunk",
-                  copyId,
-                  offset,
-                  bytes: chunk.bytes,
-                });
-                offset += chunk.bytes.length;
-                chunkCount++;
-              }
-              assert.isAbove(chunkCount, 1);
-              assert.deepEqual(
-                yield* target[WS_METHODS.projectsFolderCopyWrite]({ _tag: "finish", copyId }),
-                {
-                  _tag: "finished",
-                  projectId: targetId,
-                },
-              );
             }),
           ),
         );
+        let offset = 0;
+        let count = 0;
+        while (offset < prepared.size) {
+          const chunk = yield* Effect.scoped(
+            withWsRpcClient(sourceUrl, (source) =>
+              source[WS_METHODS.projectsFolderCopyRead]({ _tag: "chunk", copyId, offset }),
+            ),
+          );
+          if (chunk._tag !== "chunk") return assert.fail("Expected archive bytes.");
+          const request = { _tag: "chunk", copyId, offset, bytes: chunk.bytes } as const;
+          yield* Effect.scoped(
+            withWsRpcClient(targetUrl, (target) =>
+              target[WS_METHODS.projectsFolderCopyWrite](request),
+            ),
+          );
+          // Simulate losing the acknowledgement after the bytes were committed.
+          if (offset === 0) {
+            yield* Effect.scoped(
+              withWsRpcClient(targetUrl, (target) =>
+                target[WS_METHODS.projectsFolderCopyWrite](request),
+              ),
+            );
+          }
+          offset += chunk.bytes.length;
+          count++;
+        }
+        assert.isAbove(count, 1);
+        for (const attempt of [0, 1]) {
+          assert.deepEqual(
+            yield* Effect.scoped(
+              withWsRpcClient(targetUrl, (target) =>
+                target[WS_METHODS.projectsFolderCopyWrite]({ _tag: "finish", copyId }),
+              ),
+            ),
+            { _tag: "finished", projectId: targetId },
+            `Finish attempt ${attempt}`,
+          );
+        }
         assert.deepEqual(yield* fs.readFile(path.join(targetRoot, ".sample.bin")), contents);
       }).pipe(Effect.provide(NodeHttpServerTest)),
     );
+    // SCIENT-FORK:END
 
     it.effect("creates a missing workspace root during native websocket project mutation", () =>
       Effect.gen(function* () {

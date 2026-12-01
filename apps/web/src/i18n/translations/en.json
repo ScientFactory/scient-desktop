@@ -23408,5 +23408,22 @@
   "5fa1bf9356566f49": "Open the chat this capture came from and try again.",
   "fe58cbefbe807434": "Retry or remove failed file uploads before stashing this prompt",
   "987dc6b9898eff50": "Workflow run",
-  "cc33fdbe7deb587e": "Select a run first"
+  "cc33fdbe7deb587e": "Select a run first",
+  "85f71fc3d3ccb668": "Could not copy the project folder.",
+  "576e7d6938e4550f": "Cancelling copy…",
+  "0af13df3901b53af": "Preparing project files…",
+  "4fbaf41b77fe3d0a": "Copying files… {percent}%",
+  "366c61d57ae517fc": "Opening the copied project…",
+  "a23713fb407aba1e": "Copy to {machine}",
+  "47119c709a1703cb": "Copy to machine",
+  "d08ef7840de04658": "Copy files",
+  "c84b9bc8f4516b73": [
+    "Copy ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " to a new folder. This includes hidden and ignored files, which may contain secrets. Git history stays on the source. Folders with symbolic links or special files cannot be copied."
+  ]
 }
