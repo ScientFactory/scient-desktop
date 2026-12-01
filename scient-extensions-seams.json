@@ -329,7 +329,7 @@
     },
     {
       "path": "apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.ts",
-      "anchor": "watchAntigravityPromptOutcome(profileDirectory, sessionId, delivery)",
+      "anchor": "watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart, delivery)",
       "purpose": "Hand the session's delivered connector names to the Antigravity outcome watcher, so a tool server that stopped a turn is attributed to Scient, a connector or the user."
     },
     {

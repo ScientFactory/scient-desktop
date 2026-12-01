@@ -226,7 +226,12 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       addressedProject: () => Effect.succeed(project ?? undefined),
       ...options.pullRequests,
     }),
-    Layer.mock(GitManager.GitManager)(options.git ?? {}),
+    Layer.mock(GitManager.GitManager)({
+      pullRequestDetail: ({ reference }) =>
+        options.pullRequests?.detail?.({ ...reference, allowStale: false }) ??
+        Effect.die("pullRequests.detail is not mocked"),
+      ...options.git,
+    }),
     Layer.succeed(SecureRandom.SecureRandom, testCrypto),
     ServerSettings.layerTest({}, options.managedPolicy),
     McpToolAccessTestkit.liveThreadsLayer,
@@ -1048,12 +1053,11 @@ describe("source control tools", () => {
       expect(compact.conversation).toBeUndefined();
       expect(compact.unresolvedThreadsTruncated).toBeUndefined();
       const result = yield* harness.call("pull_request_read", { include: ["body", "threads"] });
-      expect(asked[1]).toEqual({
+      expect(asked[1]).toMatchObject({
         projectId: PROJECT_ID,
         host: "github.com",
         repository: "t3tools/t3code",
         number: 42,
-        allowStale: false,
       });
       expect(result.body).toBe("Adds tools.");
       expect(result.checkRuns).toBeUndefined();
@@ -1071,6 +1075,24 @@ describe("source control tools", () => {
       expect(commentsOnly.conversation?.truncated).toBe(false);
       const threadsOnly = yield* harness.call("pull_request_read", { include: ["threads"] });
       expect(threadsOnly.conversation?.truncated).toBe(true);
+    }),
+  );
+
+  it.effect("reads the detail through the thread's checkout", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        thread: branchThread,
+        pullRequests: { activity: () => Effect.succeed(activity) },
+        git: {
+          pullRequestDetail: ({ cwd }) =>
+            Effect.succeed({ ...detail, headSha: cwd === "/workspace/worktree" ? "def456" : "" }),
+        },
+      });
+      expect((yield* harness.call("pull_request_read", {})).headSha).toBe("def456");
+      expect(
+        (yield* harness.call("pull_request_read", { url: branchThread.branchPullRequest.url }))
+          .headSha,
+      ).toBe("def456");
     }),
   );
 
@@ -1118,6 +1140,9 @@ describe("source control tools", () => {
       const harness = yield* makeHarness({
         project: makeProject(null),
         thread: makeThread([makeLink(42, { source: "created" })]),
+        git: {
+          pullRequestDetail: () => Effect.die("An external PR read must not inspect the checkout"),
+        },
         pullRequests: {
           detail: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as(detail)),
           activity: () => Effect.succeed(activity),

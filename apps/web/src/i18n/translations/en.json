@@ -22899,8 +22899,6 @@
   "6f7a040ff9765c38": "The selected cells could not be copied.",
   "628799e25f2ae9fd": "Sheets",
   "60aa1b1bd2558b88": "{count}+ pages",
-  "16929a241a6bc9e3": "{total, plural, one {removed code, showing {shown} of {total} diff lines} other {removed code, showing {shown} of {total} diff lines}}",
-  "f21833072d416544": "{total, plural, one {showing {shown} of {total} diff lines} other {showing {shown} of {total} diff lines}}",
   "26db306011e06483": "Open {path} in Code",
   "c55ca84447d16b92": "Ask the agent about these lines…",
   "dd4d954561a97a95": "Ask agent",
@@ -23392,5 +23390,7 @@
   "b62d0f87e5795776": "Can use agent",
   "4e953cff0756d467": "Expired",
   "af96d13065c3b2ce": "{days}d left",
-  "e5efdfa2c982cace": "Could not reach the server. Try again."
+  "e5efdfa2c982cace": "Could not reach the server. Try again.",
+  "64d9fbe4f194dd7b": "{total, plural, one {showing {shown} of {total} diff line} other {showing {shown} of {total} diff lines}}",
+  "a71b4e5963ed76b1": "{total, plural, one {removed code, showing {shown} of {total} diff line} other {removed code, showing {shown} of {total} diff lines}}"
 }

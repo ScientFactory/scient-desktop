@@ -22878,8 +22878,6 @@
   "6f7a040ff9765c38": "Nie udało się skopiować zaznaczonych komórek.",
   "628799e25f2ae9fd": "Arkusze",
   "60aa1b1bd2558b88": "{count}+ stron",
-  "16929a241a6bc9e3": "{total, plural, one {usunięty kod, pokazano {shown} z {total} linii diffa} few {usunięty kod, pokazano {shown} z {total} linii diffa} many {usunięty kod, pokazano {shown} z {total} linii diffa} other {usunięty kod, pokazano {shown} z {total} linii diffa}}",
-  "f21833072d416544": "{total, plural, one {pokazano {shown} z {total} linii diffa} few {pokazano {shown} z {total} linii diffa} many {pokazano {shown} z {total} linii diffa} other {pokazano {shown} z {total} linii diffa}}",
   "26db306011e06483": "Otwórz {path} w Code",
   "c55ca84447d16b92": "Zapytaj agenta o te linie…",
   "dd4d954561a97a95": "Zapytaj agenta",
@@ -23371,5 +23369,7 @@
   "b62d0f87e5795776": "Może używać agenta",
   "4e953cff0756d467": "Wygasło",
   "af96d13065c3b2ce": "{days, plural, one {Pozostał {days} dzień} few {Pozostały {days} dni} many {Pozostało {days} dni} other {Pozostało {days} dnia}}",
-  "e5efdfa2c982cace": "Nie można połączyć się z serwerem. Spróbuj ponownie."
+  "e5efdfa2c982cace": "Nie można połączyć się z serwerem. Spróbuj ponownie.",
+  "64d9fbe4f194dd7b": "{total, plural, one {pokazano {shown} z {total} linii diffa} few {pokazano {shown} z {total} linii diffa} many {pokazano {shown} z {total} linii diffa} other {pokazano {shown} z {total} linii diffa}}",
+  "a71b4e5963ed76b1": "{total, plural, one {usunięty kod, pokazano {shown} z {total} linii diffa} few {usunięty kod, pokazano {shown} z {total} linii diffa} many {usunięty kod, pokazano {shown} z {total} linii diffa} other {usunięty kod, pokazano {shown} z {total} linii diffa}}"
 }

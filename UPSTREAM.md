@@ -731,6 +731,15 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`0f7ae4e8aea9be49497376b6b3494519b5eb8b74` is recorded in
+[the 2026-12-01 0f7ae4e8aea receipt](docs/internals/t3-upstream-sync-20261201-0f7ae4e8aea.md), Scient PR #1206.
+Literal merge `1ad755dd903f9ccccb43318764f202544c85106a` retains the 50 official commits after
+`e18269f9377`, starting from owned base `143994cc7068fd86ef0206f256829b6371d87d00`.
+The range improves thread reconnects, composer behavior, and file handling. The
+owned-main catch-up includes Scient's long-path editor and PR URL fixes.
+The next account-deletion email service and Grok transition require owner decisions.
+
+The previous committed alignment through
 `e18269f9377a07437fe77a95676a6ac6c437eae2` is recorded in
 [the 2026-11-30 e18269f9377 receipt](docs/internals/t3-upstream-sync-20261130-e18269f9377.md), Scient PR #1204.
 Literal merge `ecaa83ff19f27714c2b86849e25e2c7179d71f87` has owned base
