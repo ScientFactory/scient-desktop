@@ -258,7 +258,29 @@ providers, show a labeled Manage button; updates, repairs, and enablement remain
 according to the server's advertised capabilities. Version update indicators stay visible in the
 provider list.
 
-Cursor's account actions adapt the instance's SDK authentication controller to this shared
+The `cursor` driver is presented as Grok Build, and `grok` as Grok CLI (legacy). Their driver and
+instance IDs, credentials, settings and native session references keep the original names. The
+`cursor` runtime is an optional CLI beside the bundled SDK, so a missing one never reads as "Not
+installed". A `grok` chat moves to Grok Build only through the V2 provider switch: a new SDK session
+with a portable handoff, while the CLI's native session stays on its own provider thread for a
+return. Scient never starts xAI's account unification, which is permanent and cancels the old plans.
+
+Scient does not manage Grok 2, the unified terminal tool. Grok Build does not need it. Its MCP
+sign-ins are stored in `~/.grok/mcp_credentials.json`, while `@cursor/sdk` 1.5.3 reads
+`mcp-auth.json` in Cursor's project folder and never mentions that file. Its installer also takes
+over `grok`, `agent` and `~/.grok/config.toml`. It is published in a separate feed
+(`x.ai/cli/unified`). The legacy catalog reads `x.ai/cli/stable` and rejects any version that is not
+1.x, because Grok 2 has not been qualified with the ACP driver. Reconsider if the SDK reads Grok 2's
+sign-ins.
+
+On Windows, `@cursor/sdk` has no file sandbox: its support check returns false there even though
+the package includes `cursorsandbox.exe`, which only proxies network access. The adapter refuses any
+policy that needs a sandbox before it opens the SDK, and reports the refused modes through
+`runtimeModeLimitsForCwd`. Never put this limit in `supportedRuntimeModes`: `RuntimePolicy` would
+replace Auto-accept edits with Supervised, which is unsandboxed on Windows. There is no
+`@cursor/sdk-win32-arm64` package.
+
+Grok Build's account actions adapt the instance's SDK authentication controller to this shared
 connection lifecycle. The connection attempt owns SDK cancellation through its scope, including
 startup before a browser URL arrives. The SDK retains credential storage, verification, and
 session cleanup; the shared manager does not invoke the retained Cursor CLI for sign-in.

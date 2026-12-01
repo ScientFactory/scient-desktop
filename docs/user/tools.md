@@ -66,7 +66,7 @@ Set `"enabled": false` on a server to switch it off without removing it. Scient 
 These servers come on top of the ones each agent loads from its own config, which Scient never
 edits. Use a different name from your Extensions connectors if you want an agent to receive both.
 Where both would register under one name, a supported settings server gets that name.
-Claude, Codex, Cursor, OpenCode and the ACP agents (such as Grok, Kiro and Antigravity) get
+Claude, Codex, Grok Build, OpenCode and the ACP agents (such as the Grok CLI, Kiro and Antigravity) get
 them; an ACP agent that doesn't support URL servers gets only the command ones. OpenCode 1.x gets
 them only when Scient starts the OpenCode server, not on one set by URL. Muse Code and Pi aren't
 supported yet.

@@ -1,7 +1,11 @@
-# Grok in Scient
+# Grok CLI (legacy) in Scient
 
-Grok Build is xAI's agent for working with project files, code, and commands.
-Scient can use it through an existing Grok subscription or supported API-key
+This option runs xAI's Grok CLI. It keeps working, but Scient's newer
+[Grok Build](./providers-cursor.md) option doesn't need a CLI. To move a chat, see
+[Move from the Grok CLI](./providers-cursor.md#move-from-the-grok-cli). If you don't move, your
+chats, settings and sign-in stay as they are.
+
+The Grok CLI uses an existing Grok subscription or supported API-key
 environment. Grok owns the account session and credentials; Scient starts the
 official sign-in flow without receiving your password or tokens.
 
@@ -9,15 +13,18 @@ For the behavior shared by all assisted providers, see [Providers in Scient](./p
 
 ## Enable and install
 
-Grok is off by default. Enable it from the provider lifecycle
+Grok CLI (legacy) is off by default. Enable it from the provider lifecycle
 surface or in **Settings > Providers**.
 
-In the local desktop app, choose **Install** to add Scient's qualified Grok Build runtime. This copy
+In the local desktop app, choose **Install** to add Scient's qualified Grok CLI 1.x. This copy
 lives in Scient's private app data. Repair, update, and remove actions affect only that private copy;
 a custom path or system installation is left untouched.
 
-You can instead install Grok Build yourself from [xAI's Grok CLI page](https://x.ai/cli) and set its
+You can instead install the Grok CLI yourself from [xAI's Grok CLI page](https://x.ai/cli) and set its
 binary path in the provider settings when it is not available as `grok` on the server's `PATH`.
+
+xAI's newer [Grok 2](https://docs.grok.com/build/whats-new) also uses the name `grok` but runs a
+different agent. Scient's private copy stays on 1.x. Grok 2 hasn't been tested with this option.
 
 ## Connect a subscription
 

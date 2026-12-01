@@ -25,7 +25,7 @@ without prompting; commands and anything else still stop for approval.
 **Auto**: routine actions proceed without you; risky ones still ask. Providers enforce permissions
 differently, and some read-only actions can proceed in **Supervised**. How this is enforced depends
 on the provider: Codex delegates routine approvals to an AI reviewer, Claude uses its own auto
-permission mode, Cursor uses Smart Auto review, Grok reviews automatically and sends you the
+permission mode, Grok Build uses Smart Auto review, the Grok CLI reviews automatically and sends you the
 commands its review blocks, Antigravity uses its own Auto review and sends you the actions it does
 not approve, and fx handles routine actions itself and sends you anything it still asks about.
 Providers without an equivalent (such as OpenCode) fall back to asking, like Supervised.
@@ -70,7 +70,11 @@ you can respond without switching threads.
 Scient offers no **Auto-accept edits** for fx, and **Full access** only with fx 0.0.14 or later. An fx
 thread set to a mode its fx lacks runs in **Supervised**.
 
-Grok offers no **Auto-accept edits**. A Grok thread already set to it runs in **Supervised**. Its
+Grok Build can't restrict file access on Windows, so **Auto-accept edits** can't start there and is
+marked unavailable. A thread already set to it keeps that mode and says why it can't start. See
+[Grok Build on Windows](./providers-cursor.md#windows).
+
+The Grok CLI offers no **Auto-accept edits**. A Grok CLI thread already set to it runs in **Supervised**. Its
 file-change approvals offer **Allow all edits this session**, while its command approvals have no
 session-wide choice, because Grok would remember that command for the whole project. Remembering
 an approval that way still leaves other actions asking for approval, and it does not change the
@@ -122,7 +126,7 @@ providers cannot support every mode exactly and fall back to asking. The labels
 above describe the behavior Scient requests; a provider can still ask for an
 additional approval when its own safety rules require one.
 
-Codex, for example, translates the mode into its approval policy and sandbox level. Grok threads
+Codex, for example, translates the mode into its approval policy and sandbox level. Grok CLI threads
 similarly use ask mode for **Supervised** and always-approve for **Full access**, regardless of a
 different default in the standalone Grok CLI configuration.
 

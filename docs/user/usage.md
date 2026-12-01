@@ -12,7 +12,7 @@ On mobile, choose **Usage** in the workspace navigation.
 
 ## Understand your usage
 
-**Usage** combines Codex, Claude Code, Grok Build, OpenCode, Antigravity, Pi, Muse Code, and Cursor history
+**Usage** combines Codex, Claude Code, Grok Build, the Grok CLI, OpenCode, Antigravity, Pi, and Muse Code history
 from your connected environments. It shows token use, cache savings, model breakdowns, and estimated API-equivalent
 cost, split by token type and by speed. These estimates are not your subscription bill.
 **Premium** is what Fast and Ultrafast requests cost above standard rates. Cost that cannot be
@@ -27,7 +27,7 @@ billing API unless you explicitly connect one under **Provider billing**.
 
 Scient reads the local history of the agents you have turned on, unless you turn that off for an
 agent with **Usage access** under **Settings → Providers → Configuration**. Scient Agent's usage is
-part of Scient's own data, so it has no switch. Grok and OpenCode Go limits, Claude reset credits,
+part of Scient's own data, so it has no switch. Grok CLI and OpenCode Go limits, Claude reset credits,
 and matching Claude limits to your account read the agent's sign-in, so they also stop when Usage
 access is off. On the welcome page, clearing **Also show my usage stats** before **Find my
 projects** turns Usage access off for those agents.
@@ -53,7 +53,7 @@ OpenCode reads its SQLite database and older JSON history. Antigravity reads loc
 databases, including Scient-managed profiles. Set `OPENCODE_DATA_DIR` or `ANTIGRAVITY_DATA_DIR` on
 the server to read a different data directory; comma-separated paths read multiple directories.
 
-Cursor reads account usage from Cursor's API for the account you signed in with in Scient or set as
+Grok Build reads account usage from its API for the account you signed in with in Scient or set as
 `CURSOR_API_KEY`. This includes headless Scient sessions and desktop usage across machines; the same
 account counts once across connected environments. Scient does not estimate missing tokens from
 conversation text.
@@ -80,10 +80,10 @@ your app understands. Update the app to include newly supported providers.
 
 On web and desktop, use the environment dropdown to filter costs, tokens, and limits. All
 environments are selected by default. The dropdown shows which environments are still scanning;
-results appear as each one responds, and figures still updating are dimmed. Cursor shows its last
-saved totals first, then updates them when Cursor's API responds.
+results appear as each one responds, and figures still updating are dimmed. Grok Build shows its last
+saved totals first, then updates them when its API responds.
 
-A Grok turn appears only after the provider writes a completed usage record.
+A Grok CLI turn appears only after the provider writes a completed usage record.
 Unfinished turns may not appear.
 
 ## Review OpenRouter spend
@@ -206,13 +206,13 @@ the environment. Scient cannot report limits for external OpenCode servers becau
 belong to the remote server. Limits need an OpenCode Go API key, or an OpenCode Console connected
 in OpenCode with an API key. A Console browser sign-in alone does not report them. You can also add
 your Go API key as `OPENCODE_API_KEY` in the OpenCode instance's **Environment variables**, then
-refresh provider status. Cursor reports
+refresh provider status. Grok Build reports
 its monthly allowance, including separate Auto and API usage, for `CURSOR_AUTH_TOKEN` when it is set,
 otherwise for the account you signed in with in Scient or set as `CURSOR_API_KEY`.
-Sign-in and API keys report limits only with Cursor's default API endpoint. If you configure a custom
+Sign-in and API keys report limits only with the default Cursor API endpoint. If you configure a custom
 Cursor endpoint, use an explicit `CURSOR_AUTH_TOKEN` for limits.
 
-Grok reports the remaining subscription allowance and reset time for its current billing period
+The Grok CLI reports the remaining subscription allowance and reset time for its current billing period
 after signing in with `grok login`. Explicit `XAI_API_KEY` connections and custom authentication
 or endpoint configurations do not report subscription limits.
 
