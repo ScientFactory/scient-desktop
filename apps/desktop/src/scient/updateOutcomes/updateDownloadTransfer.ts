@@ -89,7 +89,8 @@ export type DownloadTransferProperties = {
 
 /**
  * The last transfer decides the mode, but an unfinished differential one fell back unreported.
- * Size and speed need reports covering the download; an administrator's feed can hide ranges.
+ * Size and speed need reports covering the download. An administrator's feed can hide ranges, or
+ * a whole package sent without a length, which Scient's mirror and GitHub always send.
  */
 export function downloadTransferProperties(input: {
   readonly transfer: DownloadTransfer | undefined;
@@ -101,16 +102,19 @@ export function downloadTransferProperties(input: {
 }): DownloadTransferProperties {
   const { transfer, packageSizes } = input;
   if (transfer === undefined) return { downloadMode: "unknown" };
+  const administrator = input.sourceKind === "administrator";
   const full = packageSizes.includes(transfer.total);
   const finished = input.completed && transfer.transferred === transfer.total;
   const downloadMode = full
     ? "full"
-    : finished && input.packageKind !== "deb" && transfer.total < Math.max(0, ...packageSizes)
+    : finished &&
+        !administrator &&
+        input.packageKind !== "deb" &&
+        transfer.total < Math.max(0, ...packageSizes)
       ? "differential"
       : "unknown";
   const covered = finished || (full && !input.completed);
-  if (!covered || !transfer.accounted || input.sourceKind === "administrator")
-    return { downloadMode };
+  if (!covered || !transfer.accounted || administrator) return { downloadMode };
   const elapsedSeconds = Number(transfer.reportedAtNanos - input.startedAtNanos) / 1e9;
   return {
     downloadMode,

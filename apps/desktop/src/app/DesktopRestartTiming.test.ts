@@ -114,6 +114,7 @@ it.effect("times a restart the same when the clock is corrected while either ver
     const restartMs = Effect.fn("restartMs")(function* (correction: {
       readonly source: number;
       readonly target: number;
+      readonly readyMs?: number;
     }) {
       const f = fixture();
       const source = f.process("1.0.0", "source", 980);
@@ -127,7 +128,7 @@ it.effect("times a restart the same when the clock is corrected while either ver
       const timing = yield* next.make;
       yield* timing.launch;
       yield* timing.backendReady;
-      next.clock.monotonic = 80;
+      next.clock.monotonic = correction.readyMs ?? 80;
       next.clock.wall += 60 + correction.target;
       const token = { attemptId: "attempt-1", launchId: "target" };
       assert.isTrue(yield* timing.workspaceReady({ ...token, projectRestored: true }));
@@ -136,6 +137,8 @@ it.effect("times a restart the same when the clock is corrected while either ver
     assert.equal(yield* restartMs({ source: 0, target: 0 }), 180);
     assert.equal(yield* restartMs({ source: 120_000, target: 0 }), 180);
     assert.equal(yield* restartMs({ source: 0, target: 120_000 }), 180);
+    // Past the limit, though a clock moved back leaves the wall-clock time within it.
+    assert.isUndefined(yield* restartMs({ source: 0, target: 0, readyMs: 15 * 60_000 }));
   }),
 );
 

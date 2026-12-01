@@ -925,8 +925,11 @@ already on disk. `downloadMode` is `full` when the last transfer's total is the 
 package, `differential` when a completed download ended on a smaller one, so a differential
 download that fell back to the whole package is `full`. A failed download last seen in a smaller
 transfer is `unknown`: electron-updater falls back, and the whole package can fail before its first
-report. It is also `unknown`, with no size or speed, when there was no progress event: a package
-already in the cache or a failure within the first second. Size and speed are also absent when the
+report. So is a smaller one from an administrator's feed: a differential download that fails its
+checksum falls back to the whole package, and a server that sends that without a `Content-Length`
+gets no report of it. Scient's mirror and GitHub send one. It is also `unknown`, with no size or
+speed, when there was no progress event: a package already in the cache or a failure within the
+first second. Size and speed are also absent when the
 reports do not cover the download: a transfer first reported with bytes already held, a completed
 one whose end was not reported, and any administrator's feed, where electron-updater can request
 several ranges at once and report none of them. A failed whole package's size runs to its last

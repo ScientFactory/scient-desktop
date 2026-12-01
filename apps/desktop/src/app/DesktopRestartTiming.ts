@@ -278,7 +278,7 @@ export const makeRestartTiming = Effect.fn("desktop.restartTiming.make")(functio
             completedMs =
               gapMs === undefined || attempt.handoffAfterConfirmMs === undefined
                 ? undefined
-                : attempt.handoffAfterConfirmMs + gapMs + Math.max(0, now.monotonic);
+                : elapsedWall(attempt.handoffAfterConfirmMs + gapMs + now.monotonic, 0);
             yield* emit("workspace-ready", {
               confirmToReadyMs,
               launchToReadyMs: Math.max(0, now.monotonic),

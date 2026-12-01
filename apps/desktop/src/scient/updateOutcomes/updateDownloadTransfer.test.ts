@@ -156,6 +156,10 @@ describe("download transfer", () => {
     assert.deepEqual(download([[10, FULL, FULL, FULL]], { sourceKind: "administrator" }), {
       downloadMode: "full",
     });
+    assert.deepEqual(
+      download([[2, 24_000_000, 24_000_000, 24_000_000]], { sourceKind: "administrator" }),
+      { downloadMode: "unknown" },
+    );
   });
 
   it("leaves the mode unknown when the package size cannot tell", () => {
