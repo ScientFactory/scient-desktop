@@ -253,6 +253,8 @@ export const writesWithCapability = <P, A, E, R>(handle: (params: P) => Effect.E
 export const writesThreads = <P, A, E, R>(
   threads: (params: P) => ReadonlyArray<ThreadId | undefined>,
   handle: (params: P) => Effect.Effect<A, E, R>,
+  // SCIENT-FORK: project-scoped tools check foreign IDs before exposing their modes.
+  options?: { readonly callerProjectOnly: boolean },
 ) =>
   declare(
     (params: P) =>
@@ -264,6 +266,18 @@ export const writesThreads = <P, A, E, R>(
             .getThreadShell(threadId)
             .pipe(Effect.mapError(unavailable));
           if (target !== null && target.deletedAt === null) {
+            // SCIENT-FORK:START — project-scoped tools refuse foreign IDs before reporting their modes.
+            if (
+              options?.callerProjectOnly &&
+              caller.caller !== undefined &&
+              target.projectId !== caller.caller.projectId
+            ) {
+              return yield* new OrchestratorMcpFailure({
+                code: "thread_not_found",
+                message: `Thread ${threadId} was not found in the calling project.`,
+              });
+            }
+            // SCIENT-FORK:END
             yield* assertTargetWithinLimits(caller.limits, target);
             yield* assertSameLink(caller, target);
           }

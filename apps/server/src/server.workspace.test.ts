@@ -2186,6 +2186,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
                 creationSource: "web",
               });
               const sectionId = ThreadSectionId.make("section:ws-native");
+              yield* client[WS_METHODS.serverUpdateSettings]({
+                patch: { threadSections: [{ id: sectionId, name: "Native", order: 0 }] },
+              });
               yield* client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
                 type: "thread.section.set",
                 commandId: CommandId.make("ws-native-section"),

@@ -818,13 +818,19 @@ export const buildAppUnderTest = (options?: {
         }),
       ...options?.layers?.vcsDriverRegistry,
     });
+    // SCIENT-FORK: the settings stub shares a real section catalog and writer with orchestration.
+    const settings = Context.get(
+      yield* Layer.build(ServerSettings.layerTest()),
+      ServerSettings.ServerSettingsService,
+    );
     const serverSettingsLayer = Layer.merge(
       Layer.mock(ServerSettings.ServerSettingsService)({
         managedPolicy: undefined,
         start: Effect.void,
         ready: Effect.void,
-        getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
-        updateSettings: () => Effect.succeed(DEFAULT_SERVER_SETTINGS),
+        getSettings: settings.getSettings,
+        updateSettings: settings.updateSettings,
+        withThreadSectionCatalog: settings.withThreadSectionCatalog,
         streamChanges: Stream.empty,
         subscribeChanges: Effect.succeed(Stream.empty),
         ...options?.layers?.serverSettings,

@@ -13,12 +13,14 @@ User-facing behavior is described in
 Scient-owned code lives in:
 
 - `apps/web/src/scient/sections/`:
-  - `logic.ts`: catalog edits, grouping, drop rules and cleanup sweeps;
+  - `logic.ts`: grouping and drop rules;
   - `catalogWrite.ts`: conditional catalog writes;
   - the Sections view, menus and settings rows;
   - `useSidebarSections`, which gives `Sidebar.tsx` everything it needs.
 - `apps/web/src/scient/sidebar/SidebarNewThreadRow.tsx`: the New thread row.
-- `apps/server/src/scient/threadSections/`: the catalog write precondition.
+- `packages/shared/src/threadSectionCatalog.ts`: catalog edits, name normalization and cleanup sweeps.
+- `apps/server/src/scient/threadSections/`: the catalog write precondition and gate, plus the sidebar
+  section MCP tools.
 - `apps/server/src/orchestration-v2/Orchestrator.ts` and `ProjectionStore.ts`: native membership
   command and shell/detail projection. Immutable migration
   `apps/server/src/persistence/Migrations/058_ProjectionThreadSections.ts` remains for old data;
@@ -131,6 +133,14 @@ clients editing at once could each overwrite the other's edit.
   can still write. The server merges the stored refs back into every written
   catalog instead, so neither those clients nor a write from a trailing copy
   can erase them.
+
+**Agent edits use the same catalog and membership command.** The authenticated MCP toolkit lists
+all non-archived memberships from the untrimmed shell index and checks full-access authorization
+before catalog edits. A thread credential can file its own project's threads. Deletion refuses
+any occupied section and names the projects that need refiling. Filing into a section, reactivating retained membership by unarchiving or forking, and conditional
+catalog edits share one gate. Deletion and a new filing cannot both win. Undo uses a short-lived receipt scoped to the deleting credential. It restores the same
+section ID beside a surviving neighbor, preserving subsequent changes to other sections' order.
+The client continues to receive ordinary settings and shell updates.
 
 **General is built in.**
 
@@ -463,8 +473,10 @@ Upstream-owned files touched. JavaScript mounts are additive and carry
 | `packages/contracts/src/settings.ts`                                                                                                       | `ThreadSection` (with `emptySince`, `environmentIds`, `createdInProjects`), `ThreadSectionProjectRef`, `ThreadSectionsPrecondition`, `threadSectionCatalogsEqual`; `threadSections`, `threadSectionsGeneralIndex`, `threadSectionsDeleteEmptyAfterDays`, `threadSectionsExpected`                                                                                                          |
 | `packages/client-runtime/src/operations/commands.ts`, `state/threadCommands.ts`                                                            | `setThreadSection` command and its optimistic patch                                                                                                                                                                                                                                                                                                                                        |
 | `packages/client-runtime/src/state/threadDetail.ts`, `shellReducer.ts`                                                                     | Native event reduction and shell–detail merge preserve membership                                                                                                                                                                                                                                                                                                                          |
-| `apps/server/src/serverSettings.ts`                                                                                                        | `applyThreadSectionsPrecondition` inside `updateSettings`'s write lock                                                                                                                                                                                                                                                                                                                     |
-| `apps/server/src/orchestration-v2/Orchestrator.ts`                                                                                         | Native `thread.section.set` admission and `thread.metadata-updated` without activity timestamp changes                                                                                                                                                                                                                                                                                     |
+| `apps/server/src/serverSettings.ts`                                                                                                        | Conditional settings writes and the gate shared with membership commands                                                                                                                                                                                                                                                                                                                   |
+| `apps/server/src/orchestration-v2/ThreadManagementService.ts`                                                                              | Check that a filing target is current and hold the catalog gate through its commit                                                                                                                                                                                                                                                                                                         |
+| `apps/server/src/orchestration-v2/Orchestrator.ts`                                                                                         | Native `thread.section.set` and `thread.metadata-updated` without activity timestamp changes, successful no-ops and the gate for forks and unarchive                                                                                                                                                                                                                                       |
+| `apps/server/src/mcp/McpHttpServer.ts`, `McpToolAccess.ts`                                                                                 | Orchestration-tool registration and caller-project checks before reporting thread modes                                                                                                                                                                                                                                                                                                    |
 | `apps/server/src/orchestration-v2/ProjectionStore.ts`, `WireProjection.ts`                                                                 | Persist and expose `sectionId` in native shell/detail views                                                                                                                                                                                                                                                                                                                                |
 | `apps/server/src/orchestration-v2/legacy/LegacyV1ThreadImporter.ts`                                                                        | Preserve legacy `projection_threads.section_id` in native imported thread facts                                                                                                                                                                                                                                                                                                            |
 | `apps/server/src/persistence/Migrations.ts`                                                                                                | migration 058                                                                                                                                                                                                                                                                                                                                                                              |

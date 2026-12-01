@@ -331,6 +331,18 @@ Before this, one section list served every environment. A thread on another envi
 filed into that list now shows in **General**; file it again into a section of its own machine.
 Update Scient everywhere you use it, since older versions still file every thread into one list.
 
+### Organize sections from chat
+
+Ask the agent to list sections, create or rename one, change their order, or move threads to a
+section or back to **General**. Moving a thread keeps its pin, snooze, and settled state. The
+section list shows where a section was created and which projects actually use it. Its active
+count includes every non-archived thread that isn't settled, including pinned and snoozed threads.
+
+A thread's agent can move threads in that project on the same machine. Catalog changes require
+full access. To delete a section from chat, first move its non-archived threads elsewhere in every
+project that uses it. Ask the same agent to undo the deletion within 10 minutes, while its session
+and the server are still running.
+
 ### Removing empty sections
 
 To remove sections you no longer use, turn on **Settings → General → Delete empty sections** and

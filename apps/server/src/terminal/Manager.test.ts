@@ -3305,6 +3305,7 @@ it.layer(
         updateSettings: () => Effect.fail(settingsError),
         updateProviderInstance: () => Effect.fail(settingsError),
         updateProjectMcpServer: () => Effect.fail(settingsError),
+        withThreadSectionCatalog: () => Effect.die("unused in this fixture"),
         withSettingsSnapshot: () => Effect.fail(settingsError),
         streamChanges: Stream.empty,
         subscribeChanges: Effect.succeed(Stream.empty),
