@@ -1,8 +1,13 @@
-import type { EnvironmentId, ProjectReadFileResult } from "@t3tools/contracts";
+import {
+  ProjectRenameFileInput,
+  type EnvironmentId,
+  type ProjectReadFileResult,
+} from "@t3tools/contracts";
 import type { DocumentPersistenceCurrentReview } from "@scientfactory/scient-document";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { FilePenLine } from "lucide-react";
+import * as Schema from "effect/Schema";
 import {
   useEffect,
   useEffectEvent,
@@ -65,6 +70,8 @@ function failureCode(cause: unknown): string | null {
   return typeof cause.failure === "string" ? cause.failure : null;
 }
 
+const isRenameDestination = Schema.is(ProjectRenameFileInput.fields.destinationRelativePath);
+
 function extension(path: string): string {
   const name = path.slice(path.lastIndexOf("/") + 1);
   const dot = name.lastIndexOf(".");
@@ -89,7 +96,7 @@ export function normalizeRenamePath(input: string, original: string): string | n
   if (name.endsWith(".")) return null;
   // A dotfile such as `.env` is a whole name, not an extension to add to.
   if (extension(path) === "" && !name.startsWith(".")) path += extension(original);
-  return path.length <= 512 ? path : null;
+  return path;
 }
 
 interface FileRenameButtonProps {
@@ -398,7 +405,7 @@ export function FileRenameButton(props: FileRenameButtonProps) {
     const destinationRelativePath =
       pendingRename?.destination.relativePath ??
       (props.normalize ? props.normalize(path) : normalizeRenamePath(path, props.relativePath));
-    if (!destinationRelativePath) {
+    if (!isRenameDestination(destinationRelativePath)) {
       setError(props.invalidMessage ?? gt("Enter a relative path inside this workspace."));
       return;
     }
