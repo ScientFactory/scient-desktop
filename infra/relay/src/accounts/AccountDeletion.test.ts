@@ -170,25 +170,12 @@ const params = (condition: SQL | undefined) =>
 
 describe("AccountDeletion", () => {
   // SCIENT-FORK:START — the relay can run with email sending disabled.
-  it.effect("leaves no recipient in the deletion queue when sending is disabled", () => {
+  it.effect("stores no address for a deletion notice while sending is off", () => {
     const inserted: Array<unknown> = [];
-    const updated: Array<unknown> = [];
     const fakeDb = {
       insert: () => ({
         values: (row: unknown) => ({
           onConflictDoNothing: () => Effect.sync(() => void inserted.push(row)),
-        }),
-      }),
-      select: () => ({
-        from: () => ({
-          where: () => ({
-            orderBy: () => ({ limit: () => Effect.succeed([]) }),
-          }),
-        }),
-      }),
-      update: () => ({
-        set: (row: unknown) => ({
-          where: () => Effect.sync(() => void updated.push(row)),
         }),
       }),
     } as unknown as RelayDb.RelayDb["Service"];
@@ -197,8 +184,6 @@ describe("AccountDeletion", () => {
       const accounts = yield* AccountDeletion.AccountDeletion;
       yield* accounts.request({ userId: "user_1", notifyEmail: "primary@example.com" });
       expect(inserted).toEqual([expect.objectContaining({ userId: "user_1", notifyEmail: null })]);
-      yield* accounts.processPending;
-      expect(updated).toEqual([{ notifyEmail: null }]);
     }).pipe(Effect.provide(layerAccountDeletionTest(fakeDb, [], false)));
   });
   // SCIENT-FORK:END

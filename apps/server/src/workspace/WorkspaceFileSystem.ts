@@ -883,7 +883,7 @@ export const make = Effect.gen(function* () {
         for (let depth = segments.length; depth > 0; depth--) {
           const candidate = path.join(realWorkspaceRoot, ...segments.slice(0, depth));
           try {
-            return path.join(await realpathWithFallback(candidate), ...segments.slice(depth));
+            return path.join(await NodeFSP.realpath(candidate), ...segments.slice(depth));
           } catch (error) {
             // Only a missing entry is skipped; one that exists but cannot resolve is a dangling link.
             const exists = await NodeFSP.lstat(candidate).then(
@@ -996,6 +996,7 @@ export const make = Effect.gen(function* () {
     },
     resolveRetentionStorageDirectory,
     retentionDirectoryFor,
+    realpathForRead: realpathWithFallback,
     retentionLimitBytes: config.filePublicationRetentionLimitBytes ?? null,
     fileHistoryDirectory: path.join(config.baseDir, "file-history"),
     // Sources' content-addressed files are shared by every attachment with their bytes.

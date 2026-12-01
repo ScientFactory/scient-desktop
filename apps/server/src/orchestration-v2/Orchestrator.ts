@@ -3052,7 +3052,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.thread.projectId,
         queuedRun.providerInstanceId,
       );
+      // SCIENT-FORK:START — Scient holds no queue on a provider failure, so no buffered wake
+      // is left unheld for a second pass.
       if (worktreeMissing || instanceDisabled) {
+        // SCIENT-FORK:END
         const now = yield* DateTime.now;
         yield* writeSystemEvents(
           projection.runs

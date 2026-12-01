@@ -265,8 +265,9 @@ const make = Effect.gen(function* () {
       .values({
         userId: input.userId,
         requestedAt: now,
-        // SCIENT-FORK: accept a recipient only when this deployment can send notices.
-        notifyEmail: emails.sendDeletionNotice === undefined ? null : (input.notifyEmail ?? null),
+        // SCIENT-FORK:START — keep no address while this deployment sends no notices.
+        notifyEmail: emails.enabled === false ? null : (input.notifyEmail ?? null),
+        // SCIENT-FORK:END
       })
       .onConflictDoNothing()
       .pipe(
@@ -275,83 +276,6 @@ const make = Effect.gen(function* () {
             new AccountDeletionFailed({ userId: input.userId, stage: "record-request", cause }),
         ),
       );
-  });
-
-  const processNotices = Effect.fn("relay.account_deletion.process_notices")(function* () {
-    const { sendDeletionNotice } = emails;
-    // SCIENT-FORK: disabling sending also clears any recipients left by an earlier deployment.
-    if (sendDeletionNotice === undefined) {
-      yield* db
-        .update(relayAccountDeletions)
-        .set({ notifyEmail: null })
-        .where(isNotNull(relayAccountDeletions.notifyEmail))
-        .pipe(Effect.mapError((cause) => new AccountDeletionQueueFailed({ cause })));
-      return 0;
-    }
-    const giveUpBefore = DateTime.formatIso(
-      DateTime.subtractDuration(yield* DateTime.now, NOTICE_GIVE_UP),
-    );
-    // SCIENT-FORK: pending cleanup can stall too, so expire addresses from the request time.
-    // Try the untried notices first, then the least recently failed.
-    const expired = yield* db
-      .update(relayAccountDeletions)
-      .set({ notifyEmail: null })
-      .where(
-        and(
-          isNotNull(relayAccountDeletions.notifyEmail),
-          lte(relayAccountDeletions.requestedAt, giveUpBefore),
-        ),
-      )
-      .returning({ userId: relayAccountDeletions.userId })
-      .pipe(Effect.mapError((cause) => new AccountDeletionQueueFailed({ cause })));
-    for (const notice of expired) {
-      yield* Effect.logWarning("Gave up on an account deletion notice", {
-        "relay.user_id": notice.userId,
-      });
-    }
-    const notices = yield* db
-      .select({
-        userId: relayAccountDeletions.userId,
-        notifyEmail: relayAccountDeletions.notifyEmail,
-      })
-      .from(relayAccountDeletions)
-      .where(
-        and(
-          isNotNull(relayAccountDeletions.notifyEmail),
-          isNotNull(relayAccountDeletions.completedAt),
-          gt(relayAccountDeletions.requestedAt, giveUpBefore),
-        ),
-      )
-      .orderBy(
-        sql`${relayAccountDeletions.notifyFailedAt} asc nulls first`,
-        relayAccountDeletions.completedAt,
-      )
-      .limit(PENDING_BATCH_SIZE)
-      .pipe(Effect.mapError((cause) => new AccountDeletionQueueFailed({ cause })));
-    let noticesSent = 0;
-    for (const notice of notices) {
-      if (notice.notifyEmail === null) continue;
-      const sent = yield* Effect.exit(sendDeletionNotice({ to: notice.notifyEmail }));
-      if (sent._tag === "Failure") {
-        yield* Effect.logWarning("Account deletion notice failed; retrying next sweep", {
-          "relay.user_id": notice.userId,
-        });
-        yield* db
-          .update(relayAccountDeletions)
-          .set({ notifyFailedAt: DateTime.formatIso(yield* DateTime.now) })
-          .where(eq(relayAccountDeletions.userId, notice.userId))
-          .pipe(Effect.mapError((cause) => new AccountDeletionQueueFailed({ cause })));
-        continue;
-      }
-      noticesSent += 1;
-      yield* db
-        .update(relayAccountDeletions)
-        .set({ notifyEmail: null })
-        .where(eq(relayAccountDeletions.userId, notice.userId))
-        .pipe(Effect.mapError((cause) => new AccountDeletionQueueFailed({ cause })));
-    }
-
-    return noticesSent;
   });
 
   const processPending = Effect.gen(function* () {
@@ -394,7 +318,68 @@ const make = Effect.gen(function* () {
       }
     }
 
-    const noticesSent = yield* processNotices();
+    const giveUpBefore = DateTime.formatIso(
+      DateTime.subtractDuration(yield* DateTime.now, NOTICE_GIVE_UP),
+    );
+    // Give up on notices that kept failing for a day, then try the rest, untried ones first and
+    // then the least recently failed, so failing notices can't hold back the others.
+    const expired = yield* db
+      .update(relayAccountDeletions)
+      .set({ notifyEmail: null })
+      .where(
+        and(
+          isNotNull(relayAccountDeletions.notifyEmail),
+          lte(relayAccountDeletions.completedAt, giveUpBefore),
+        ),
+      )
+      .returning({ userId: relayAccountDeletions.userId })
+      .pipe(Effect.mapError((cause) => new AccountDeletionQueueFailed({ cause })));
+    for (const notice of expired) {
+      yield* Effect.logWarning("Gave up on an account deletion notice", {
+        "relay.user_id": notice.userId,
+      });
+    }
+    const notices = yield* db
+      .select({
+        userId: relayAccountDeletions.userId,
+        notifyEmail: relayAccountDeletions.notifyEmail,
+      })
+      .from(relayAccountDeletions)
+      .where(
+        and(
+          isNotNull(relayAccountDeletions.notifyEmail),
+          gt(relayAccountDeletions.completedAt, giveUpBefore),
+        ),
+      )
+      .orderBy(
+        sql`${relayAccountDeletions.notifyFailedAt} asc nulls first`,
+        relayAccountDeletions.completedAt,
+      )
+      .limit(PENDING_BATCH_SIZE)
+      .pipe(Effect.mapError((cause) => new AccountDeletionQueueFailed({ cause })));
+    let noticesSent = 0;
+    for (const notice of notices) {
+      if (notice.notifyEmail === null) continue;
+      const sent = yield* Effect.exit(emails.sendDeletionNotice({ to: notice.notifyEmail }));
+      if (sent._tag === "Failure") {
+        yield* Effect.logWarning("Account deletion notice failed; retrying next sweep", {
+          "relay.user_id": notice.userId,
+          cause: sent.cause,
+        });
+        yield* db
+          .update(relayAccountDeletions)
+          .set({ notifyFailedAt: DateTime.formatIso(yield* DateTime.now) })
+          .where(eq(relayAccountDeletions.userId, notice.userId))
+          .pipe(Effect.mapError((cause) => new AccountDeletionQueueFailed({ cause })));
+        continue;
+      }
+      noticesSent += 1;
+      yield* db
+        .update(relayAccountDeletions)
+        .set({ notifyEmail: null })
+        .where(eq(relayAccountDeletions.userId, notice.userId))
+        .pipe(Effect.mapError((cause) => new AccountDeletionQueueFailed({ cause })));
+    }
 
     yield* Effect.annotateCurrentSpan({
       "relay.account_deletion.pending": pending.length,

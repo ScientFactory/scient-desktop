@@ -89,7 +89,7 @@ const deletionNoticeHtml = `<!doctype html>
                       <a href="https://scientfactory.com" style="color:#8e8e93;text-decoration:none;">ScientFactory</a>
                     </td>
                     <td align="right" style="padding:20px 0 0;font-size:13px;line-height:1.6;white-space:nowrap;">
-                      <a href="https://scientfactory.com/privacy/" style="color:#8e8e93;text-decoration:none;">Privacy</a><span style="color:#3f3f46;">&nbsp;&nbsp;&middot;&nbsp;&nbsp;</span><a href="https://scientfactory.com/terms-of-service" style="color:#8e8e93;text-decoration:none;">Terms</a>
+                      <a href="https://scientfactory.com/privacy/" style="color:#8e8e93;text-decoration:none;">Privacy</a><span style="color:#3f3f46;">&nbsp;&nbsp;&middot;&nbsp;&nbsp;</span><a href="https://scientfactory.com/terms/" style="color:#8e8e93;text-decoration:none;">Terms</a>
                     </td>
                   </tr>
                   <tr>
@@ -118,7 +118,10 @@ export const deletionNotice = (input: { readonly from: string; readonly to: stri
 export class AccountEmails extends Context.Service<
   AccountEmails,
   {
-    readonly sendDeletionNotice?: (input: {
+    // SCIENT-FORK:START — false when the deployment sends no account email.
+    readonly enabled?: boolean;
+    // SCIENT-FORK:END
+    readonly sendDeletionNotice: (input: {
       readonly to: string;
     }) => Effect.Effect<void, AccountEmailFailed>;
   }
@@ -136,5 +139,12 @@ export const layer = (options: {
     }),
   });
 
-// SCIENT-FORK: the deployment may leave the email resource unbound.
-export const layerDisabled = Layer.succeed(AccountEmails, {});
+// SCIENT-FORK:START — sending is off unless the deployment opts in. An address stored before it
+// was turned off is never sent to, and T3's one-day limit clears it.
+export const layerDisabled = Layer.succeed(AccountEmails, {
+  enabled: false,
+  sendDeletionNotice: Effect.fn("relay.account_emails.send_deletion_notice_disabled")(function* () {
+    return yield* new AccountEmailFailed({ cause: new Error("Account email is turned off.") });
+  }),
+});
+// SCIENT-FORK:END

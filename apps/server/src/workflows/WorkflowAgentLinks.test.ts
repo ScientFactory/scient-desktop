@@ -336,10 +336,10 @@ it.effect(
 it.effect("a restarted turn there gives the result of the turn that continued it", () =>
   Effect.gen(function* () {
     const there = peer({
-      t3_thread_wait: [
+      scient_thread_wait: [
         { ...waited, runId: "turn-2", status: "completed", timedOut: false, output: { pr: 7 } },
       ],
-      t3_thread_read: [
+      scient_thread_read: [
         {
           recentRuns: [
             { runId: "turn-2", status: "completed" },
@@ -472,7 +472,7 @@ it.effect("a cancellation stop asks once and distinguishes missing turns from li
     ] as const;
     for (const { code, ended, final } of cases) {
       const there = peer({
-        t3_thread_interrupt: [new OrchestratorMcpFailure({ code, message: code })],
+        scient_thread_interrupt: [new OrchestratorMcpFailure({ code, message: code })],
       });
       const stop = Effect.flatMap(WorkflowAgentLinks.make, (links) =>
         links.interrupt("thread-1", "env-b", "turn-1", { once: true }),

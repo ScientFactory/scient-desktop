@@ -8700,8 +8700,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 while (start > 0) {
                   const row = candidates[start - 1]!;
                   const bytes = rawSizes.get(`${row.sourceThreadId}:${row.sourceItemId}`) ?? 0;
+                  // SCIENT-FORK:START — Scient decodes each row in its own step, so cap a batch.
                   if (start < end && (end - start >= 128 || rawBytes + bytes > remainingBytes))
                     break;
+                  // SCIENT-FORK:END
                   rawBytes += bytes;
                   start -= 1;
                 }

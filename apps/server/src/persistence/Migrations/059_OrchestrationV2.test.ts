@@ -16,7 +16,7 @@ layer("059_OrchestrationV2", (it) => {
     Effect.sync(() => {
       assert.deepStrictEqual(
         migrationEntries.map(([id]) => id),
-        Array.from({ length: 126 }, (_, index) => index + 1).filter((id) => id !== 50),
+        Array.from({ length: 127 }, (_, index) => index + 1).filter((id) => id !== 50),
       );
     }),
   );
