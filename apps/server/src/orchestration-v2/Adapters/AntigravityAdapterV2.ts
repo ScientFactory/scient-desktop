@@ -488,9 +488,8 @@ export function makeAntigravityAcpAdapterFlavor(
     ...(profileDirectory === undefined
       ? {}
       : {
-          // SCIENT-FORK: the session's delivered connectors say whose tool server failed.
-          watchPromptOutcome: (sessionId: string, delivery) =>
-            watchAntigravityPromptOutcome(profileDirectory, sessionId, delivery),
+          watchPromptOutcome: (sessionId, turnStart, delivery) =>
+            watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart, delivery),
           subagentsOutlivingPrompt: ({ sessionId, nativeTaskIds }) =>
             readAntigravityChildrenAtWork({
               profileDirectory,

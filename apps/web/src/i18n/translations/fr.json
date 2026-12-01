@@ -22888,8 +22888,6 @@
   "6f7a040ff9765c38": "Les cellules sélectionnées n’ont pas pu être copiées.",
   "628799e25f2ae9fd": "Feuilles",
   "60aa1b1bd2558b88": "{count}+ pages",
-  "16929a241a6bc9e3": "{total, plural, one {code supprimé, {shown} ligne de diff affichée sur {total}} other {code supprimé, {shown} lignes de diff affichées sur {total}}}",
-  "f21833072d416544": "{total, plural, one {{shown} ligne de diff affichée sur {total}} other {{shown} lignes de diff affichées sur {total}}}",
   "26db306011e06483": "Ouvrir {path} dans Code",
   "c55ca84447d16b92": "Interrogez l’agent sur ces lignes…",
   "dd4d954561a97a95": "Demander à l’agent",
@@ -23382,5 +23380,7 @@
   "b62d0f87e5795776": "Peut utiliser l’agent",
   "4e953cff0756d467": "Expiré",
   "af96d13065c3b2ce": "{days} j restants",
-  "e5efdfa2c982cace": "Impossible de joindre le serveur. Réessayez."
+  "e5efdfa2c982cace": "Impossible de joindre le serveur. Réessayez.",
+  "64d9fbe4f194dd7b": "{total, plural, one {{shown} ligne de diff affichée sur {total}} other {{shown} lignes de diff affichées sur {total}}}",
+  "a71b4e5963ed76b1": "{total, plural, one {code supprimé, {shown} ligne de diff affichée sur {total}} other {code supprimé, {shown} lignes de diff affichées sur {total}}}"
 }

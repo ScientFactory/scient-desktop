@@ -22885,8 +22885,6 @@
   "6f7a040ff9765c38": "Não foi possível copiar as células selecionadas.",
   "628799e25f2ae9fd": "Planilhas",
   "60aa1b1bd2558b88": "{count}+ páginas",
-  "16929a241a6bc9e3": "{total, plural, one {código removido, mostrando {shown} de {total} linha do diff} other {código removido, mostrando {shown} de {total} linhas do diff}}",
-  "f21833072d416544": "{total, plural, one {mostrando {shown} de {total} linha do diff} other {mostrando {shown} de {total} linhas do diff}}",
   "26db306011e06483": "Abrir {path} em Código",
   "c55ca84447d16b92": "Pergunte ao agente sobre estas linhas…",
   "dd4d954561a97a95": "Perguntar ao agente",
@@ -23378,5 +23376,7 @@
   "b62d0f87e5795776": "Pode usar o agente",
   "4e953cff0756d467": "Expirado",
   "af96d13065c3b2ce": "{days} d restantes",
-  "e5efdfa2c982cace": "Não foi possível alcançar o servidor. Tente novamente."
+  "e5efdfa2c982cace": "Não foi possível alcançar o servidor. Tente novamente.",
+  "64d9fbe4f194dd7b": "{total, plural, one {mostrando {shown} de {total} linha do diff} other {mostrando {shown} de {total} linhas do diff}}",
+  "a71b4e5963ed76b1": "{total, plural, one {código removido, mostrando {shown} de {total} linha do diff} other {código removido, mostrando {shown} de {total} linhas do diff}}"
 }

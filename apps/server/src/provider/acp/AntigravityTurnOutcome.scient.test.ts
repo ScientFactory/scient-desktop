@@ -170,9 +170,14 @@ describe("watchAntigravityPromptOutcome (Scient)", () => {
       );
       const failedServer = (server: string, detail: string) =>
         Effect.gen(function* () {
-          const check = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId, {
-            connectorServerNames: new Set(["lab-notes", "shared"]),
-          });
+          const check = yield* watchAntigravityPromptOutcome(
+            profileDirectory,
+            sessionId,
+            undefined,
+            {
+              connectorServerNames: new Set(["lab-notes", "shared"]),
+            },
+          );
           const database = new NodeSqlite.DatabaseSync(path.join(conversations, `${sessionId}.db`));
           try {
             database.exec(

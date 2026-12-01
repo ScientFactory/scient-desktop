@@ -22911,8 +22911,6 @@
   "6f7a040ff9765c38": "无法复制所选单元格。",
   "628799e25f2ae9fd": "工作表",
   "60aa1b1bd2558b88": "{count}+ 页",
-  "16929a241a6bc9e3": "{total, plural, other {已移除代码，显示 {total} 行差异中的 {shown} 行}}",
-  "f21833072d416544": "{total, plural, other {显示 {total} 行差异中的 {shown} 行}}",
   "26db306011e06483": "在“代码”标签页中打开 {path}",
   "c55ca84447d16b92": "就这些代码行询问智能体…",
   "dd4d954561a97a95": "询问智能体",
@@ -23405,5 +23403,7 @@
   "b62d0f87e5795776": "可使用智能体",
   "4e953cff0756d467": "已过期",
   "af96d13065c3b2ce": "剩余 {days} 天",
-  "e5efdfa2c982cace": "无法访问服务器。请重试。"
+  "e5efdfa2c982cace": "无法访问服务器。请重试。",
+  "64d9fbe4f194dd7b": "{total, plural, other {显示 {total} 行差异中的 {shown} 行}}",
+  "a71b4e5963ed76b1": "{total, plural, other {已移除代码，显示 {total} 行差异中的 {shown} 行}}"
 }

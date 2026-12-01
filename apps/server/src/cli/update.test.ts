@@ -703,7 +703,7 @@ it.layer(NodeServices.layer)("t3 update with a background service", (it) => {
       yield* withoutTerminals;
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3 update " });
       const version = packageJson.version;
       const runtime = pinnedRuntimePaths(path, baseDir, version);
       // SCIENT-FORK:START — Scient's pinned runtime keeps its entry inside an npm package.
@@ -786,8 +786,9 @@ it.layer(NodeServices.layer)("t3 update with a background service", (it) => {
       // SCIENT-FORK:START — the restart hint names this installation and profile, not a bare `t3`.
       assert.include(
         output,
-        `service restart --base-dir ${baseDir}\` when you are ready to switch it to ${version}.`,
+        `service restart --base-dir '${baseDir}'\` when you are ready to switch it to ${version}.`,
       );
+      assert.include(output, `'${runtime.entryPath}' --base-dir '${baseDir}'`);
       // SCIENT-FORK:END
     }).pipe(
       Effect.provideService(HostProcess.Platform, "linux"),
