@@ -52,7 +52,7 @@ export async function copyProjectFolder(input: {
     if (prepared.value._tag !== "prepared" || prepared.value.size === 0) {
       throw new Error("The source did not prepare a project copy.");
     }
-    const size = prepared.value.size;
+    const { size, unpackedSize } = prepared.value;
     input.signal.throwIfAborted();
     const started = await runAtomCommand(
       appAtomRegistry,
@@ -66,6 +66,7 @@ export async function copyProjectFolder(input: {
           title: input.title,
           destinationPath: input.destinationPath,
           size,
+          unpackedSize,
         },
       },
       { reportFailure: false },

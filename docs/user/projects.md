@@ -58,8 +58,9 @@ that supports folder copies.
 For a project without a Git remote, Scient copies binary files, hidden files and
 empty folders, then opens the copy as a project. Review the folder before
 copying because it can contain local secrets or data. Git metadata and history
-stay on the source. A copy can contain up to 2 GiB and 50,000 entries. If any
-entry is a symbolic link, a special file, or has a name that cannot be used
+stay on the source. A copy can contain up to 50,000 entries. Large projects need
+free space for a temporary archive on both computers and for the extracted
+files on the destination. If any entry is a symbolic link, a special file, or has a name that cannot be used
 across supported platforms, the copy stops with the path.
 
 This is a one-time copy. Threads and later edits stay with the computer where

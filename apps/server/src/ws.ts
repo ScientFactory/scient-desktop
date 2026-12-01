@@ -2415,6 +2415,7 @@ export const layerWsRpc = (
           input.copyId,
           path.resolve(requestedPath),
           input.size,
+          input.unpackedSize,
         );
         folderCopyTarget = input;
         return result;

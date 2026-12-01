@@ -899,6 +899,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
                 title: "Copied project",
                 destinationPath: targetRoot,
                 size: prepared.size,
+                unpackedSize: prepared.unpackedSize,
               });
               const chunk = yield* source[WS_METHODS.projectsFolderCopyRead]({
                 _tag: "chunk",
