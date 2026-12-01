@@ -46,6 +46,8 @@ import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 // SCIENT-FORK:START — Scient MCP tools also require native-owner policy and clone guard.
 import {
+  // SCIENT-FORK: a turn whose modes differ from its thread's.
+  CapturedTurnModes,
   idleThreadProjection,
   liveThreadShell,
   scientToolServicesLayer,
@@ -1506,6 +1508,53 @@ it.effect.each([
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
+
+// SCIENT-FORK:START — a remote task is held to its parent's running turn.
+it.effect("a task keeps its parent turn's modes after the user raises the thread", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const b = yield* serveBox(thread);
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const a = yield* makeLaptop(database, offers);
+      yield* linkTo(a.links, b, "full-access");
+      const effort = { id: "reasoningEffort", value: "high" };
+      const mode = { id: "_t3/session-mode", value: "yolo" };
+      // The thread now has full access; the turn still running does not.
+      yield* seedParent(a, { ...modelSelection, options: [effort, mode] });
+      const delegate = (modes: Record<string, unknown>) =>
+        a
+          .call("delegate_task", {
+            task: "Run the suite on the box.",
+            target: { environmentId: box.environmentId },
+            ...modes,
+          })
+          .pipe(
+            Effect.provideService(CapturedTurnModes, {
+              runtimeMode: "approval-required",
+              interactionMode: "plan",
+            }),
+          );
+
+      for (const modes of [{ runtimeMode: "full-access" }, { interactionMode: "default" }])
+        expect((yield* delegate(modes)).isError, JSON.stringify(modes)).toBe(true);
+      expect(yield* Ref.get(thread.launchedWith)).toBeNull();
+
+      const inherited = yield* delegate({});
+      expect(inherited.isError, JSON.stringify(inherited.content)).toBe(false);
+      // Nor does the agent's own mode, which only full access may carry there.
+      expect(yield* Ref.get(thread.launchedWith)).toEqual({
+        modelSelection: { ...modelSelection, options: [effort] },
+        runtimeMode: "approval-required",
+        interactionMode: "plan",
+      });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+// SCIENT-FORK:END
 
 it.effect("a task naming another driver there never runs its model on the parent's instance", () =>
   Effect.scoped(

@@ -68,7 +68,12 @@ let declare: <P, A, E, R>(
  */
 type RemoteCheck<P> = (
   params: P,
-) => Effect.Effect<unknown, OrchestratorMcpFailure, Effect.Services<typeof writingCaller>>;
+  // SCIENT-FORK: a write returns the limits it checked, which the forwarded call then carries.
+) => Effect.Effect<
+  Pick<Caller, "limits"> | void,
+  OrchestratorMcpFailure,
+  Effect.Services<typeof writingCaller>
+>;
 let remoteCheckOf: <Handler>(declaration: Declaration<Handler>) => RemoteCheck<never> | undefined;
 
 /** What a call answered in a linked environment does here before it returns. */
@@ -331,7 +336,8 @@ export const startsThreads = <P, A, E, R>(
         if (linked !== "stamped") yield* assertNotLinked(caller, linked.refused);
         return yield* handle(params, yield* started(caller, params));
       }),
-    (params: P) => Effect.flatMap(writingCaller, (caller) => started(caller, params)),
+    // SCIENT-FORK: the caller's own limits, not the modes this call asks for.
+    (params: P) => Effect.tap(writingCaller, (caller) => started(caller, params)),
   );
 };
 
@@ -510,12 +516,17 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         const target = PeerForwarding.remoteTarget(scope, environmentId);
         if (target === undefined) return yield* here(params);
         if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
-        yield* (remote as RemoteCheck<typeof params>)(params);
+        // SCIENT-FORK:START — carry the checked limits; the turn can end before the call leaves.
+        const checked = yield* (remote as RemoteCheck<typeof params>)(params);
         if (Option.isNone(forwarding)) return yield* linksUnavailable;
-        const result = yield* forwarding.value.call(scope, tool, target, {
-          ...params,
-          environmentId,
-        });
+        const result = yield* forwarding.value.call(
+          scope,
+          tool,
+          target,
+          { ...params, environmentId },
+          checked?.limits,
+        );
+        // SCIENT-FORK:END
         return forwarded === undefined ? result : yield* forwarded(params, target, result);
       });
   }

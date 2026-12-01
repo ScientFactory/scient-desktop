@@ -24,7 +24,9 @@ import type * as Tool from "effect/ai/Tool";
 import { runtimeModeRank } from "../mcp/delegatedTaskModes.ts";
 import { assertNotLinked } from "../mcp/linkOrigin.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
-import { readCaller, unavailable } from "../mcp/threadAccess.ts";
+import { type CallerLimits, readCaller, unavailable } from "../mcp/threadAccess.ts";
+// SCIENT-FORK: a forwarded write carries its running turn's modes.
+import { narrowerModes } from "../orchestration-v2/scient-provider/SessionAuthority.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
@@ -54,6 +56,11 @@ export class PeerForwarding extends Context.Service<
       tool: T,
       environmentId: EnvironmentId,
       params: Tool.Parameters<T>,
+      /**
+       * What the caller's check allowed, such as its running turn's modes. The call carries the
+       * narrower of these and the thread's current modes, or only the latter when omitted.
+       */
+      checked?: CallerLimits,
     ) => Effect.Effect<Tool.Success<T>, OrchestratorMcpFailure>;
     /** `scient_thread_inspect` there. */
     readonly readThread: (
@@ -175,6 +182,8 @@ const make = Effect.gen(function* () {
     success: Schema.Top,
     environmentId: EnvironmentId,
     params: unknown,
+    // SCIENT-FORK: modes a check already resolved, which the turn's end cannot widen.
+    checked?: CallerLimits,
   ) {
     const { caller, limits } = yield* forwardingCaller(scope);
     const encoded = (yield* Schema.encodeUnknownEffect(parameters as Schema.Encoder<unknown>)(
@@ -205,7 +214,8 @@ const make = Effect.gen(function* () {
       environmentId,
       tool: toolName,
       arguments: args,
-      limits,
+      // SCIENT-FORK: the narrower of the checked modes and the thread's current ones.
+      limits: checked === undefined ? limits : narrowerModes(checked, limits),
       ...(sender === undefined ? {} : { sender }),
       success: success as Schema.Decoder<A>,
     });
@@ -273,11 +283,26 @@ const make = Effect.gen(function* () {
       : undefined;
   };
 
-  const call: PeerForwarding["Service"]["call"] = (scope, tool, environmentId, params) => {
+  const call: PeerForwarding["Service"]["call"] = (
+    scope,
+    tool,
+    environmentId,
+    params,
+    // SCIENT-FORK: modes the caller's check allowed.
+    checked,
+  ) => {
     const forwardTool = (
       args: unknown,
     ): Effect.Effect<Tool.Success<typeof tool>, OrchestratorMcpFailure> =>
-      forward(scope, tool.name, tool.parametersSchema, tool.successSchema, environmentId, args);
+      forward(
+        scope,
+        tool.name,
+        tool.parametersSchema,
+        tool.successSchema,
+        environmentId,
+        args,
+        checked,
+      );
     const newest = newestPage(tool.name, params);
     // SCIENT-FORK:START — Scient MCP tool names.
     const forwarded: Effect.Effect<

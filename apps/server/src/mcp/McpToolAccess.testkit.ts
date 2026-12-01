@@ -9,6 +9,7 @@ import {
   type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -88,19 +89,28 @@ export const liveThreadsLayer = Layer.merge(
 type ResolveMcpInvocationPolicy =
   ProviderSessionManager.ProviderSessionManagerV2["Service"]["resolveMcpInvocationPolicy"];
 
+/** The modes the calling turn captured, when its thread has since changed. */
+export const CapturedTurnModes = Context.Reference<
+  | { readonly runtimeMode: RuntimeMode; readonly interactionMode: ProviderInteractionMode }
+  | undefined
+>("test/mcp/CapturedTurnModes", { defaultValue: () => undefined });
+
 // Deferred to call time: the thread service is built by sibling layers, so
 // the lookup runs in the caller's context rather than at layer build.
 const resolvePolicyFromThreadShell = ((caller: Parameters<ResolveMcpInvocationPolicy>[0]) =>
   ThreadManagement.ThreadManagementService.pipe(
     Effect.flatMap((threads) => threads.getThreadShell(caller.threadId)),
     Effect.orDie,
-    Effect.map((shell) =>
+    Effect.zip(Effect.service(CapturedTurnModes)),
+    Effect.map(([shell, captured]) =>
       shell === null || !isLiveCallerShell(shell, caller.providerInstanceId)
         ? Option.none()
-        : Option.some({
-            runtimeMode: shell.runtimeMode,
-            interactionMode: shell.interactionMode,
-          }),
+        : Option.some(
+            captured ?? {
+              runtimeMode: shell.runtimeMode,
+              interactionMode: shell.interactionMode,
+            },
+          ),
     ),
   )) as unknown as ResolveMcpInvocationPolicy;
 

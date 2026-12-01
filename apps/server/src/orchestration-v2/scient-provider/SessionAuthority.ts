@@ -88,7 +88,7 @@ function activeRunPolicy(
 }
 
 /** Each mode at the lower of the two ranks. */
-const narrowerModes = (left: DispatchModes, right: DispatchModes): DispatchModes => ({
+export const narrowerModes = (left: DispatchModes, right: DispatchModes): DispatchModes => ({
   runtimeMode:
     exceededDispatchModeLimit(
       { runtimeMode: right.runtimeMode, interactionMode: "plan" },

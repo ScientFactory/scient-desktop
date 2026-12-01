@@ -341,8 +341,9 @@ section or back to **General**. Moving a thread keeps its pin, snooze, and settl
 section list shows where a section was created and which projects actually use it. Its active
 count includes every non-archived thread that isn't settled, including pinned and snoozed threads.
 
-A thread's agent can move threads in that project on the same machine. Catalog changes require
-full access. To delete a section from chat, first move its non-archived threads elsewhere in every
+A thread's agent can move threads in that project on the same machine. On a
+[linked environment](remote-access.md#link-another-environment) with full access, it can move any
+thread its own access allows. Catalog changes require full access. To delete a section from chat, first move its non-archived threads elsewhere in every
 project that uses it. You can ask any agent with full access to undo the deletion for 30 days, even
 from a new conversation or after restarting Scient.
 

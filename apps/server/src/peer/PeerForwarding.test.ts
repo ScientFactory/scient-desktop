@@ -43,7 +43,11 @@ import * as RemoteDelegation from "./RemoteDelegation.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 // SCIENT-FORK:START — Scient MCP tools also require native-owner policy and clone guard.
-import { liveThreadShell, scientToolServicesLayer } from "../mcp/McpToolAccess.testkit.ts";
+import {
+  CapturedTurnModes,
+  liveThreadShell,
+  scientToolServicesLayer,
+} from "../mcp/McpToolAccess.testkit.ts";
 // SCIENT-FORK:END
 import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinks from "./PeerLinks.ts";
@@ -598,6 +602,60 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
+
+// SCIENT-FORK:START — a forwarded write keeps its running turn's modes.
+it.effect("holds a forwarded write to the narrower of its turn and its thread", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const seen = yield* Ref.make<Seen>(nothingSeen);
+      const linkSession = yield* Ref.make("");
+      const b = yield* serveBox(seen, linkSession);
+      const a = yield* makeLaptop;
+      yield* linkTo(a.links, b, "full-access");
+      yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
+      const send = (caller: string) =>
+        a.call(caller, "scient_thread_send", {
+          environmentId: box.environmentId,
+          threadId: boxThread,
+          message: "Change course.",
+        });
+      const planTurn = Effect.provideService(CapturedTurnModes, {
+        runtimeMode: "approval-required",
+        interactionMode: "plan",
+      });
+      const fullTurn = Effect.provideService(CapturedTurnModes, {
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+
+      // The user raised the thread to full access while this plan turn ran.
+      expect(failureOf(yield* send("thread:laptop-full").pipe(planTurn))).toMatchObject({
+        code: "runtime_mode_escalation_denied",
+      });
+      // The user lowered the thread to plan while this full-access turn ran.
+      expect(failureOf(yield* send("thread:laptop-plan").pipe(fullTurn))).toMatchObject({
+        code: "interaction_mode_escalation_denied",
+      });
+      expect((yield* Ref.get(seen)).sends).toEqual([]);
+
+      // Modes left out are inherited there from the call's limits.
+      const launched = yield* a
+        .call("thread:laptop-full", "scient_thread_launch", {
+          environmentId: box.environmentId,
+          projectId: boxProject,
+          title: "Run the suite there",
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+          message: "Run the suite.",
+        })
+        .pipe(planTurn);
+      expect(launched.isError).toBe(false);
+      expect((yield* Ref.get(seen)).launches).toMatchObject([
+        { runtimeMode: "approval-required", interactionMode: "plan" },
+      ]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+// SCIENT-FORK:END
 
 it.effect("brings a repository to a linked environment, only through full access", () =>
   Effect.scoped(

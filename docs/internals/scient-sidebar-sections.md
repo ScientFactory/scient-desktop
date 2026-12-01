@@ -145,8 +145,8 @@ Deletion refuses an occupied section and names the projects that use it.
 - **After the commit:** an agent's filing restarts the section's empty count under that gate, so a
   refused move leaves it alone. Its project is checked before the thread's modes, so a thread that
   left the project does not reveal them.
-- **Linked environments:** list and manage can target one. Move cannot, because a forwarded call
-  carries the thread's current modes, not its running turn's.
+- **Linked environments:** all three tools can target one through a full-access link. Move needs
+  explicit thread IDs there, since the caller has no thread on that machine.
 - **Forks and unarchives need no gate:** if deletion sees the thread, it refuses. Otherwise the
   result matches a deletion that ran first: the thread keeps its section ID and shows under General.
 - **Undo:** the settings write that deletes a section also saves it, with its two neighbors, to
