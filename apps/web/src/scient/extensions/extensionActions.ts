@@ -1,6 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   AuthProvidersManageScope,
+  isManagedSettingPath,
   type McpServerConfig,
   type McpServerTransport,
 } from "@t3tools/contracts";
@@ -103,6 +104,8 @@ export interface PluginActionsState extends ItemActionsState {
 export interface SettingsServerActionsState extends ItemActionsState {
   /** Whether this connection may change them, on a server that refuses stale changes. */
   readonly canManage: boolean;
+  /** The organization whose policy locks it, or part of it. */
+  readonly managedBy: string | undefined;
   readonly setEnabled: (enabled: boolean) => Promise<unknown>;
   /** Whether it was saved over `seen`, the server as it was when the edit began. */
   readonly setTransport: (seen: McpServerConfig, transport: McpServerTransport) => Promise<boolean>;
@@ -325,10 +328,16 @@ export function useSettingsServerActions(
   server: McpServerConfig,
 ): SettingsServerActionsState {
   const { environmentId } = useExtensionsEnvironment();
-  const refusesStaleChanges =
-    useEnvironment(environmentId)?.serverConfig?.mcpServersExpected === true;
+  const config = useEnvironment(environmentId)?.serverConfig;
+  const policy = config?.managedPolicy;
+  const managedBy = isManagedSettingPath(policy, `mcpServers.${name}`)
+    ? policy?.organization
+    : undefined;
+  const refusesStaleChanges = config?.mcpServersExpected === true;
   const canManage =
-    useEnvironmentScope(environmentId, AuthProvidersManageScope) && refusesStaleChanges;
+    useEnvironmentScope(environmentId, AuthProvidersManageScope) &&
+    refusesStaleChanges &&
+    managedBy === undefined;
   const lock = useActionLock(`settings-server:${name}`, canManage);
   const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   /** Whether it was saved; false when it failed or the server is no longer as in `seen`. */
@@ -348,6 +357,7 @@ export function useSettingsServerActions(
     locked: lock.locked,
     feedback: lock.feedback,
     canManage,
+    managedBy,
     setEnabled: (enabled) => write("enable", server, { ...server, enabled }),
     setTransport: (seen, transport) => write("edit", seen, { ...seen, transport }),
     remove: async () => {

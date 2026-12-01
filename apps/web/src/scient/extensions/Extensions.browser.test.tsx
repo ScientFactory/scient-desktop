@@ -61,6 +61,7 @@ vi.mock("../../components/ChatMarkdown", () => ({
 const state = vi.hoisted(() => ({
   sharedServers: null as McpServers | null,
   refusesStaleServers: true,
+  lockedSettings: [] as ReadonlyArray<string>,
   primaryEnvironmentId: "local" as string | null,
   /** The environment the settings scope picker selected; undefined means no scope. */
   scopeEnvironmentId: undefined as string | null | undefined,
@@ -190,6 +191,7 @@ vi.mock("../../state/environments", () => ({
           connection: { phase: "connected" },
           serverConfig: {
             mcpServersExpected: state.refusesStaleServers,
+            managedPolicy: { organization: "Example Corp", lockedSettings: state.lockedSettings },
             settings: { mcpServers: state.sharedServers },
           },
         };
@@ -763,6 +765,7 @@ function setup() {
   state.httpBaseUrls = { local: "http://127.0.0.1:3773/" };
   state.sharedServers = null;
   state.refusesStaleServers = true;
+  state.lockedSettings = [];
   state.canWrite = true;
   state.canRead = true;
   state.refreshInventory
@@ -1624,6 +1627,7 @@ describe("Installed", () => {
   it.each([
     ["the connection cannot manage providers", { canManageProviders: false }],
     ["the server would save a stale change", { refusesStaleServers: false }],
+    ["a policy locks part of it", { lockedSettings: ["mcpServers.docs.transport"] }],
   ])("shows settings servers without actions when %s", async (_reason, limits) => {
     await using fixture = setup();
     Object.assign(state, limits);
@@ -1638,6 +1642,9 @@ describe("Installed", () => {
     await expect
       .element(page.getByRole("button", { name: "More for docs" }))
       .not.toBeInTheDocument();
+    expect(fixture.row("docs").textContent?.includes("Managed by Example Corp.")).toBe(
+      state.lockedSettings.length > 0,
+    );
   });
 
   it("lists WhatsApp while linking or linked and removes it when unlinked", async () => {

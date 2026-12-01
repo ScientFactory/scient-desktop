@@ -47,7 +47,16 @@ export function SettingsServerItem({
         type={gt("MCP server")}
         name={name}
         tagline={mcpServerTransportSummary(server.transport)}
-        status={server.enabled ? null : gt("Off", { $context: "connector status, turned off" })}
+        status={
+          [
+            server.enabled ? null : gt("Off", { $context: "connector status, turned off" }),
+            actions.managedBy === undefined
+              ? null
+              : gt("Managed by {organization}.", { organization: actions.managedBy }),
+          ]
+            .filter((text) => text !== null)
+            .join(" · ") || null
+        }
         trailing={
           actions.canManage ? (
             <ItemMenu name={name} target={null}>
