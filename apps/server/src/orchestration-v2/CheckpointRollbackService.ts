@@ -165,8 +165,8 @@ export const layer: Layer.Layer<
       readonly commandId?: CommandId;
       readonly requestId?: CommandId;
     }) {
-      // A leftover folder set aside for a new checkout, kept until the session opens: any failure
-      // before that puts the folder back.
+      // A leftover folder set aside for a new checkout, kept until the session opens: the
+      // provider can still change (reconcile) until then, and any failure puts the folder back.
       let setAside: { readonly worktreePath: string; readonly aside: string } | undefined;
       yield* Effect.addFinalizer(() => {
         if (setAside === undefined) return Effect.void;
@@ -283,7 +283,17 @@ export const layer: Layer.Layer<
           checkpointId: input.checkpointId,
         });
 
+      const expectedDriver = providerThread.nativeThreadRef?.driver ?? providerThread.driver;
+      // Recreating a checkout renames and removes files, so a provider that cannot open
+      // this thread (a retired adapter, or its instance id now another driver's) stops first.
+      const ensureProviderCanOpen = sessions.checkCompatible({
+        providerSessionId: providerThread.providerSessionId,
+        instanceId: context.thread.modelSelection.instanceId,
+        expectedDriver,
+      });
+
       if (taskFolder !== null && branch != null) {
+        yield* ensureProviderCanOpen;
         // Cleanup can remove any of the folder's checkouts; the linked project folder has none.
         yield* taskFolders
           .restore({
@@ -328,6 +338,7 @@ export const layer: Layer.Layer<
           (leftover || !(yield* fileSystem.exists(worktreePath))) &&
           (yield* isManagedWorktreePath(worktreePath))
         ) {
+          yield* ensureProviderCanOpen;
           const project = yield* projects.get(context.thread.projectId);
           if (Option.isSome(project)) {
             const recreate = gitWorkflow
@@ -427,6 +438,7 @@ export const layer: Layer.Layer<
         providerSessionId: providerThread.providerSessionId,
         modelSelection,
         runtimePolicy: resolvedRuntimePolicy,
+        expectedDriver,
         ...(existingSession === undefined ? {} : { resumeFromSession: existingSession }),
         ...(providerThread.nativeThreadRef?.nativeId == null
           ? {}
