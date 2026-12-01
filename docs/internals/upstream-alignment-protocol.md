@@ -32,7 +32,8 @@ mobile activation, or a product-policy change.
 9. Agents get at least the access T3 gives them. When T3 loosens a limit, Scient loosens it in the
    same alignment. This covers permission modes, projects, linked machines, tool grants, approval
    prompts and agent instructions. A limit stricter than T3's needs a recorded owner decision that
-   names it. Existing code, tests, comments, earlier receipts and review findings do not count.
+   names it. Existing code, tests, comments, seam records, earlier receipts and review findings do
+   not count; a seam or gate must not require a limit without that decision.
    Never extend a stricter limit to a new T3 feature.
 
 ## Cadence
