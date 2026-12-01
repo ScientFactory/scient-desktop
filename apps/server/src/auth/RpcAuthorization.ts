@@ -338,6 +338,8 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.subscribeProjectClones]: AuthOrchestrationReadScope,
   [WS_METHODS.projectsListEntries]: AuthFilesystemReadScope,
   [WS_METHODS.projectsListIgnoredFiles]: AuthFilesystemReadScope,
+  [WS_METHODS.projectsFolderCopyRead]: AuthFilesystemReadScope,
+  [WS_METHODS.projectsFolderCopyWrite]: AuthFilesystemWriteScope,
   [WS_METHODS.projectsReadFile]: AuthFilesystemReadScope,
   [WS_METHODS.projectsSearchContents]: AuthFilesystemReadScope,
   [WS_METHODS.projectsSearchEntries]: AuthFilesystemReadScope,
@@ -657,6 +659,9 @@ const requiredScopesForRpcCall = (
     decodeSecretRequestAnswer(payload).answer.type === "reference"
   ) {
     return [AuthOrchestrationOperateScope, AuthProvidersManageScope];
+  }
+  if (method === WS_METHODS.projectsFolderCopyWrite) {
+    return [AuthFilesystemWriteScope, AuthOrchestrationOperateScope];
   }
   if (method === WS_METHODS.projectsMutate) {
     return requiredScopesForProjectMutation(decodeProjectMutation(payload));

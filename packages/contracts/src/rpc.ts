@@ -1,4 +1,11 @@
 import {
+  ProjectFolderCopyError,
+  ProjectFolderCopyRead,
+  ProjectFolderCopyReadResult,
+  ProjectFolderCopyWrite,
+  ProjectFolderCopyWriteResult,
+} from "./projectFolderCopy.ts";
+import {
   DictationVocabulary,
   DictationWordsError,
   WordsCommand,
@@ -811,6 +818,8 @@ export const WS_METHODS = {
   projectsListDirectory: "projects.listDirectory",
   projectsListEntries: "projects.listEntries",
   projectsListIgnoredFiles: "projects.listIgnoredFiles",
+  projectsFolderCopyRead: "projects.folderCopyRead",
+  projectsFolderCopyWrite: "projects.folderCopyWrite",
   projectsReadFile: "projects.readFile",
   projectsRenameFile: "projects.renameFile",
   projectsDeleteFile: "projects.deleteFile",
@@ -2151,6 +2160,18 @@ const WsProjectsListIgnoredFilesRpc = Rpc.make(WS_METHODS.projectsListIgnoredFil
   error: Schema.Union([ProjectListEntriesError, EnvironmentAuthorizationError]),
 });
 
+const WsProjectsFolderCopyReadRpc = Rpc.make(WS_METHODS.projectsFolderCopyRead, {
+  payload: ProjectFolderCopyRead,
+  success: ProjectFolderCopyReadResult,
+  error: Schema.Union([ProjectFolderCopyError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectsFolderCopyWriteRpc = Rpc.make(WS_METHODS.projectsFolderCopyWrite, {
+  payload: ProjectFolderCopyWrite,
+  success: ProjectFolderCopyWriteResult,
+  error: Schema.Union([ProjectFolderCopyError, EnvironmentAuthorizationError]),
+});
+
 const WsProjectsReadFileRpc = Rpc.make(WS_METHODS.projectsReadFile, {
   payload: ProjectReadFileInput,
   success: ProjectReadFileResult,
@@ -3292,6 +3313,8 @@ export const WsRepositoryRpcGroup = RpcGroup.make(
   WsSourceControlPublishRepositoryRpc,
   WsProjectsListEntriesRpc,
   WsProjectsListIgnoredFilesRpc,
+  WsProjectsFolderCopyReadRpc,
+  WsProjectsFolderCopyWriteRpc,
   WsProjectsReadFileRpc,
   WsProjectsSearchContentsRpc,
   WsProjectsSearchEntriesRpc,

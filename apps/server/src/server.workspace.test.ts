@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import * as NodeCrypto from "node:crypto";
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -851,6 +852,79 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
     registerAnalysisRpcTests(it, scientRpcHarness);
     registerComputeRpcTests(it, scientRpcHarness);
     registerMarkdownTransportTests(it, scientRpcHarness);
+
+    it.effect("copies and registers a plain project through two authenticated sockets", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const parent = yield* fs.makeTempDirectoryScoped({ prefix: "scient-folder-copy-rpc-" });
+        const sourceRoot = path.join(parent, "source");
+        const targetRoot = path.join(parent, "target");
+        const sourceId = ProjectId.make("folder-copy-source");
+        const targetId = ProjectId.make("folder-copy-target");
+        const copyId = NodeCrypto.randomUUID();
+        const contents = Uint8Array.of(0, 15, 91, 255);
+        yield* fs.makeDirectory(sourceRoot);
+        yield* fs.writeFile(path.join(sourceRoot, ".sample.bin"), contents);
+
+        yield* buildAppUnderTest();
+        const wsUrl = yield* getWsServerUrl("/ws");
+        yield* withWsRpcClient(wsUrl, (source) =>
+          withWsRpcClient(wsUrl, (target) =>
+            Effect.gen(function* () {
+              yield* source[WS_METHODS.projectsMutate]({
+                type: "project.create",
+                commandId: CommandId.make("cmd-folder-copy-source"),
+                projectId: sourceId,
+                title: "Source project",
+                workspaceRoot: sourceRoot,
+              });
+              const prepared = yield* source[WS_METHODS.projectsFolderCopyRead]({
+                _tag: "prepare",
+                copyId,
+                projectId: sourceId,
+              });
+              if (prepared._tag !== "prepared") return assert.fail("Expected a prepared copy.");
+              const foreign = yield* target[WS_METHODS.projectsFolderCopyRead]({
+                _tag: "chunk",
+                copyId,
+                offset: 0,
+              }).pipe(Effect.flip);
+              assert.equal(foreign._tag, "ProjectFolderCopyError");
+
+              yield* target[WS_METHODS.projectsFolderCopyWrite]({
+                _tag: "begin",
+                copyId,
+                projectId: targetId,
+                title: "Copied project",
+                destinationPath: targetRoot,
+                size: prepared.size,
+              });
+              const chunk = yield* source[WS_METHODS.projectsFolderCopyRead]({
+                _tag: "chunk",
+                copyId,
+                offset: 0,
+              });
+              if (chunk._tag !== "chunk") return assert.fail("Expected archive bytes.");
+              yield* target[WS_METHODS.projectsFolderCopyWrite]({
+                _tag: "chunk",
+                copyId,
+                offset: 0,
+                bytes: chunk.bytes,
+              });
+              assert.deepEqual(
+                yield* target[WS_METHODS.projectsFolderCopyWrite]({ _tag: "finish", copyId }),
+                {
+                  _tag: "finished",
+                  projectId: targetId,
+                },
+              );
+            }),
+          ),
+        );
+        assert.deepEqual(yield* fs.readFile(path.join(targetRoot, ".sample.bin")), contents);
+      }).pipe(Effect.provide(NodeHttpServerTest)),
+    );
 
     it.effect("creates a missing workspace root during native websocket project mutation", () =>
       Effect.gen(function* () {
