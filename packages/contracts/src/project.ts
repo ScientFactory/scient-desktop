@@ -23,7 +23,6 @@ const PROJECT_SEARCH_ENTRIES_MAX_LIMIT = 200;
 const PROJECT_SEARCH_CONTENTS_MAX_LIMIT = 500;
 export const PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH = 256;
 const PROJECT_FILE_PATH_MAX_LENGTH = 4096;
-const PROJECT_DIRECTORY_PATH_MAX_LENGTH = 512;
 
 export const ProjectScriptIcon = Schema.Literals([
   "play",
@@ -365,9 +364,7 @@ export type ProjectDirectoryEntry = typeof ProjectDirectoryEntry.Type;
 
 export const ProjectListDirectoryInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
-  relativeDirectory: DirectoryPathString.check(
-    Schema.isMaxLength(PROJECT_DIRECTORY_PATH_MAX_LENGTH),
-  ),
+  relativeDirectory: DirectoryPathString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),
   view: ProjectDirectoryView,
 });
 export type ProjectListDirectoryInput = typeof ProjectListDirectoryInput.Type;

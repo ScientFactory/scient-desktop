@@ -264,6 +264,25 @@ describe("project file watch events", () => {
 });
 
 describe("project directory contracts", () => {
+  it("accepts nested directory paths up to 4096 characters", () => {
+    const parentSegment = `${"d".repeat(127)}/`;
+    const deepDirectory = `${parentSegment.repeat(4)}d`;
+    const longestDirectory = `${parentSegment.repeat(31)}${"d".repeat(128)}`;
+    const input = { cwd: "/workspace", view: "ordinary" };
+
+    expect(decodeListDirectoryInput({ ...input, relativeDirectory: deepDirectory })).toEqual({
+      ...input,
+      relativeDirectory: deepDirectory,
+    });
+    expect(decodeListDirectoryInput({ ...input, relativeDirectory: longestDirectory })).toEqual({
+      ...input,
+      relativeDirectory: longestDirectory,
+    });
+    expect(() =>
+      decodeListDirectoryInput({ ...input, relativeDirectory: `${longestDirectory}d` }),
+    ).toThrow();
+  });
+
   it("supports the workspace root without making partial listings look complete", () => {
     expect(
       decodeListDirectoryInput({
