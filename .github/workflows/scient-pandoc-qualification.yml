@@ -70,11 +70,23 @@ jobs:
         run: |
           set -euo pipefail
           expect() {
-            node -e 'const r = require(process.argv[1]); const want = Number(process.argv[2]); if (r.numPassedTests !== want || r.numFailedTests !== 0) { console.error(`Expected ${want} real Pandoc cases to pass, got ${r.numPassedTests}`); process.exit(1); }' "$1" "$2"
+            node - "$@" <<'NODE'
+          const [, , report, expected] = process.argv;
+          const { numPassedTests, numFailedTests, numTotalTests } = require(report);
+          const want = expected === undefined ? numTotalTests : Number(expected);
+          if (!Number.isInteger(want) || want < 1 || numPassedTests !== want || numFailedTests !== 0) {
+            console.error("Real Pandoc qualification requires a positive count and every selected case to pass.", {
+              expected: want,
+              passed: numPassedTests,
+              failed: numFailedTests,
+            });
+            process.exit(1);
+          }
+          NODE
           }
           vp test run src/scient/pandoc/PandocWordConverter.integration.test.ts \
             --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/converter.json"
-          expect "$RUNNER_TEMP/converter.json" 13
+          expect "$RUNNER_TEMP/converter.json"
           vp test run src/scient/conversationExport/ConversationExportService.test.ts \
             -t 'exports Mermaid source and unresolved bibliography keys through the real Word path' \
             --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/conversation.json"
