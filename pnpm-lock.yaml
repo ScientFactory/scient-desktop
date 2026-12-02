@@ -460,8 +460,8 @@ importers:
         specifier: 0.67.1
         version: 0.67.1
       '@generaltranslation/icu':
-        specifier: 0.1.2
-        version: 0.1.2
+        specifier: 1.0.0-samsara.11
+        version: 1.0.0-samsara.11
       '@shadcn/lint':
         specifier: 0.1.5
         version: 0.1.5
@@ -5607,9 +5607,6 @@ packages:
 
   '@generaltranslation/format@1.0.0-samsara.13':
     resolution: {integrity: sha512-67NQegIBZIZ+GKo2MZeDDyosqtyL4DEePHzy6IUGhojS5rBQDemsW1TQVZncWHu5QzVZIcRLUybcGqMINAF9mg==}
-
-  '@generaltranslation/icu@0.1.2':
-    resolution: {integrity: sha512-2A0txUrZdAWAc42N58/PtoWv7vNB0U1Iyl+nDzf7RSswLHPMsonp7OmPnSraQgkoRSVSlueARVQK4T+zanWsyA==}
 
   '@generaltranslation/icu@1.0.0-samsara.11':
     resolution: {integrity: sha512-0SbklD7IoClagBg18DfLaXSZ2xBYAqn6jzwcRQHM8YaOiZ4yGEMM/BH5bM4NeYiIZPC8j0WZQugloQbaUcR1GQ==}
@@ -17772,8 +17769,6 @@ snapshots:
   '@generaltranslation/format@1.0.0-samsara.13':
     dependencies:
       '@generaltranslation/icu': 1.0.0-samsara.11
-
-  '@generaltranslation/icu@0.1.2': {}
 
   '@generaltranslation/icu@1.0.0-samsara.11': {}
 
