@@ -518,10 +518,9 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
         toolName: "schedule_task",
         input: {
           prompt: "Triage {{body.action}}",
-          schedule: JSON.stringify({
-            type: "webhook",
-            signature: { header: "x-hub-signature-256", encoding: "hex", secret: 'json"text-s4' },
-          }),
+          // The key is spelled with a Unicode escape, which the contract decodes.
+          schedule:
+            '{"type":"webhook","signature":{"header":"x-hub-signature-256","encoding":"hex","\\u0073ecret":"json\\"text-s4"}}',
         },
       },
     },
