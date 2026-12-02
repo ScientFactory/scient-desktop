@@ -38,21 +38,16 @@ export const readHandoffSummaryForInvocation = Effect.fn("ScientThreadsToolkit.r
     if (target === null || target.deletedAt !== null)
       return yield* toolError("thread_not_found", "The thread was not found.");
     // Offsets count the text with tokens withheld. A read stops a margin past the page, so an
-    // address cut at its end lies beyond the page, and never exceeds the stored size (UTF-16
-    // length is at most the UTF-8 bytes), so a far offset reads nothing large.
-    const summary = (chars: number) =>
-      projections
-        .getContextHandoffSummaryPage(input.threadId, input.contextHandoffId, 0, chars)
-        .pipe(Effect.mapError(readFailed(input.threadId)));
-    const stored = yield* summary(1);
-    if (stored === null)
-      return yield* toolError("thread_not_found", "That handoff is not retained by this thread.");
-    const wholeSummaryChars = stored.textBytes + 1;
+    // address cut at its end lies beyond the page. Each read grows within the stored size the
+    // previous read reported (UTF-16 length is at most the UTF-8 bytes), so a far offset reads
+    // nothing large.
     const offset = input.textOffset ?? 0;
     const end = offset + HANDOFF_SUMMARY_PAGE_CHARS;
-    let readChars = Math.min(end + WEBHOOK_ADDRESS_MARGIN, wholeSummaryChars);
+    let readChars = HANDOFF_SUMMARY_PAGE_CHARS + WEBHOOK_ADDRESS_MARGIN;
     for (;;) {
-      const read = yield* summary(readChars);
+      const read = yield* projections
+        .getContextHandoffSummaryPage(input.threadId, input.contextHandoffId, 0, readChars)
+        .pipe(Effect.mapError(readFailed(input.threadId)));
       if (read === null)
         return yield* toolError("thread_not_found", "That handoff is not retained by this thread.");
       const text = withoutWebhookUrlToken(read.text);
@@ -60,7 +55,11 @@ export const readHandoffSummaryForInvocation = Effect.fn("ScientThreadsToolkit.r
         return { text: text.slice(offset, end), nextTextOffset: end < text.length ? end : null };
       if (text.length >= end + WEBHOOK_ADDRESS_MARGIN)
         return { text: text.slice(offset, end), nextTextOffset: end };
-      readChars = Math.min(readChars * 2, wholeSummaryChars);
+      // More text remains, so the stored size exceeds this read and the next one is longer.
+      readChars = Math.min(
+        Math.max(readChars * 2, end + WEBHOOK_ADDRESS_MARGIN),
+        read.textBytes + 1,
+      );
     }
   },
 );
