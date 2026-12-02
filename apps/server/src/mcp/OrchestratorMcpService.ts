@@ -1241,28 +1241,56 @@ function jsonText(value: unknown): string {
 const asRecord = (value: unknown) =>
   typeof value === "object" && value !== null ? (value as Readonly<Record<string, unknown>>) : null;
 
-// SCIENT-FORK:START — OpenCode sends schedule_task's schedule as JSON text, which the contract
-// accepts. It is shown re-encoded from its decoded value, so a duplicate key the decoder
-// dropped cannot show a secret; text that does not decode is withheld if it might name one.
+// SCIENT-FORK:START — schedule_task's schedule can arrive as JSON text (OpenCode) or inside a
+// provider's argument wrapper (Kiro). JSON text is shown re-encoded from its decoded value, so a
+// duplicate key the decoder dropped cannot show a secret. Text that does not decode is refused by
+// the tool, so it stored no secret and is shown as written.
 const SCHEDULE_TASK_TOOL = /(?:^|[_.:/-])schedule_task$/;
-function withoutJsonTextSigningSecret(input: Readonly<Record<string, unknown>>, text: string) {
-  let schedule: unknown;
+const MAX_ARGUMENT_WRAPPING = 3;
+
+function decodedJson(text: string): { readonly value: unknown } | undefined {
   try {
-    schedule = JSON.parse(text);
+    return { value: JSON.parse(text) };
   } catch {
-    return /secret|\\u/i.test(text) ? { ...input, schedule: WITHHELD } : input;
+    return undefined;
   }
-  const redacted = asRecord(withoutWebhookSigningSecret({ schedule }))?.schedule;
-  return { ...input, schedule: JSON.stringify(redacted) };
+}
+
+function withoutScheduleSecret(schedule: unknown): unknown {
+  if (typeof schedule !== "string")
+    return asRecord(withoutWebhookSigningSecret({ schedule }))?.schedule;
+  const decoded = decodedJson(schedule);
+  return decoded === undefined ? schedule : JSON.stringify(withoutScheduleSecret(decoded.value));
+}
+
+function withoutWrappedScheduleSecret(value: unknown, depth: number): unknown {
+  if (typeof value === "string" && depth === 0) {
+    const decoded = decodedJson(value);
+    if (decoded === undefined) return value;
+    const shown = withoutWrappedScheduleSecret(decoded.value, depth + 1);
+    return shown === decoded.value ? value : JSON.stringify(shown);
+  }
+  const record = asRecord(value);
+  if (record === null || Array.isArray(value) || depth > MAX_ARGUMENT_WRAPPING) return value;
+  let changed = false;
+  const shown = Object.fromEntries(
+    Object.entries(record).map(([key, child]) => {
+      const next =
+        key === "schedule"
+          ? withoutScheduleSecret(child)
+          : withoutWrappedScheduleSecret(child, depth + 1);
+      if (next !== child) changed = true;
+      return [key, next];
+    }),
+  );
+  return changed ? shown : value;
 }
 // SCIENT-FORK:END
 
 function withoutWebhookSigningSecret(toolInput: unknown, toolName?: string | null): unknown {
+  // SCIENT-FORK: schedule_task's schedule may be JSON text or inside an argument wrapper.
+  if (SCHEDULE_TASK_TOOL.test(toolName ?? "")) return withoutWrappedScheduleSecret(toolInput, 0);
   const input = asRecord(toolInput);
-  // SCIENT-FORK:START — withhold the secret in schedule_task's JSON-text schedule too.
-  if (typeof input?.schedule === "string" && SCHEDULE_TASK_TOOL.test(toolName ?? ""))
-    return withoutJsonTextSigningSecret(input, input.schedule);
-  // SCIENT-FORK:END
   const schedule = asRecord(input?.schedule);
   const signature = asRecord(schedule?.signature);
   if (typeof signature?.secret !== "string") return toolInput;

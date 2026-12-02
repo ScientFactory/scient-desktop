@@ -450,6 +450,7 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
   const jsonTextScheduleItemId = TurnItemId.make("turn-item-mcp-json-text-schedule");
   const duplicateSignatureItemId = TurnItemId.make("turn-item-mcp-duplicate-signature");
   const otherToolScheduleItemId = TurnItemId.make("turn-item-mcp-other-tool-schedule");
+  const wrappedScheduleItemId = TurnItemId.make("turn-item-mcp-wrapped-schedule");
   const projection = {
     thread: baseThread({
       threadId: parentThreadId,
@@ -549,8 +550,27 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
       item: {
         ...row.item,
         type: "dynamic_tool",
-        toolName: "calendar__add_event",
+        // Another server's tool of the same name keeps its free text.
+        toolName: "mcp__calendar__schedule_task",
         input: { schedule: "Meet the secretary on Tuesday" },
+      },
+    },
+    {
+      ...row,
+      position: 16,
+      sourceItemId: wrappedScheduleItemId,
+      item: {
+        ...row.item,
+        type: "dynamic_tool",
+        // Kiro keeps its raw input wrapper around the arguments.
+        toolName: "scient.schedule_task",
+        input: {
+          tool_id: "scient::schedule_task",
+          arguments: {
+            prompt: "Triage",
+            schedule: { type: "webhook", signature: { header: "x-kiro", secret: "kiro-s6" } },
+          },
+        },
       },
     },
     // SCIENT-FORK:END
@@ -683,6 +703,9 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
     expect(duplicateText).toContain("x-later");
     expect(duplicateText).not.toContain("dropped-s5");
     expect(yield* itemText(otherToolScheduleItemId)).toContain("Meet the secretary on Tuesday");
+    const wrappedText = yield* itemText(wrappedScheduleItemId);
+    expect(wrappedText).toContain("x-kiro");
+    expect(wrappedText).not.toContain("kiro-s6");
     // SCIENT-FORK:END
   }).pipe(Effect.provide(layer), Effect.runPromise);
 });
