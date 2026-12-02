@@ -124,7 +124,7 @@ const operation = (id: string): OperationDefinition => ({
 
 const ScientComputeRunTool = Tool.make("scient_compute_run", {
   description:
-    "Run a code snippet in Scient Compute. Code from a project file must run with scient_compute_run_file. Variables persist in your chat's session unless you specify a session. Read a run still going with scient_compute_output.",
+    "Run a code snippet in Scient Compute. For a project file, use scient_compute_run_file. Variables persist in your chat's session unless you specify a session. Read a run still going with scient_compute_output.",
   parameters: Schema.Struct({
     code: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(1024 * 1024)),
     language: Schema.optional(

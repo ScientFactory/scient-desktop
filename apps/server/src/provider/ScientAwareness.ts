@@ -43,7 +43,7 @@ const buildScientSkillsAwareness = (tools: ScientToolProjection): string => `## 
 Scient skills are instructions the user manages in Scient, separate from your provider's own skills. A turn note lists them or says the list is unchanged; when one fits, or the user selected one, load it with \`${tools.name("scient_skill_load")}\` before that part of the work. Without a note, call \`${tools.name("scient_skills_list")}\`. Save a skill the user keeps with \`${tools.name("scient_skill_save")}\`.${tools.deferred ? " If these tools are deferred, find their exact names through `ToolSearch` first." : ""} Skills give guidance only and grant no tools or permissions.`;
 
 const buildScientComputeAwareness = (tools: ScientToolProjection): string => `## Scient Compute
-Run saved project scripts with \`${tools.name("scient_compute_run_file")}\` and analysis snippets with \`${tools.name("scient_compute_run")}\` instead of the shell, so they use the project's environment and are recorded.
+Prefer running saved project scripts with \`${tools.name("scient_compute_run_file")}\` and analysis snippets with \`${tools.name("scient_compute_run")}\` over the shell: they use the project's environment and are recorded.
 Use \`${tools.name("scient_compute_sessions")}\` to find sessions, \`${tools.name("scient_compute_inventory")}\` for runtimes, and \`${tools.name("scient_notebook_run")}\` for notebooks.${tools.deferred ? " Load those three tools through `ToolSearch` first if deferred." : ""}`;
 
 /** The sign-in sentence needs the browser grant as well as Accounts. */
