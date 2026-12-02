@@ -321,10 +321,7 @@ function RemoteConnectorDialog({
     }
     toastManager.add({
       type: "success",
-      title: gt("{name} connected as {account}", {
-        name: result.value.connector.displayName,
-        account,
-      }),
+      title: gt`${{ name: result.value.connector.displayName }} connected as ${{ account }}`,
     });
     close();
   };
@@ -349,9 +346,7 @@ function RemoteConnectorDialog({
     if (result._tag === "Failure") {
       const message = commandFailureMessage(result);
       if (message === null) return;
-      setServerError(
-        sentSecret ? gt("{message} Enter the key again to retry.", { message }) : message,
-      );
+      setServerError(sentSecret ? gt`${{ message }} Enter the key again to retry.` : message);
       return;
     }
     if (result.value.nextStep === "sign-in-required") {
@@ -360,7 +355,7 @@ function RemoteConnectorDialog({
     }
     toastManager.add({
       type: "success",
-      title: gt("{name} connected", { name: result.value.connector.displayName }),
+      title: gt`${{ name: result.value.connector.displayName }} connected`,
     });
     close();
   };
@@ -462,13 +457,13 @@ function RemoteConnectorDialog({
             <DialogHeader>
               <DialogTitle>
                 {entry
-                  ? gt("Add {name}", { name: entry.title ?? entry.name })
-                  : gt("Add from a web address")}
+                  ? gt`Add ${{ name: entry.title ?? entry.name }}`
+                  : gt`Add from a web address`}
               </DialogTitle>
               <DialogDescription>
                 {github
-                  ? gt("Connect GitHub to work with your repositories, issues and pull requests.")
-                  : gt("A remote MCP server. Scient keeps its sign-in; agents never receive it.")}
+                  ? gt`Connect GitHub to work with your repositories, issues and pull requests.`
+                  : gt`A remote MCP server. Scient keeps its sign-in; agents never receive it.`}
               </DialogDescription>
             </DialogHeader>
             <DialogPanel>
@@ -534,7 +529,7 @@ function RemoteConnectorDialog({
                     </Label>
                     <Input
                       id="connector-name"
-                      placeholder={gt("Defaults to the server's name")}
+                      placeholder={gt`Defaults to the server's name`}
                       value={draft.displayName}
                       onChange={(event) => patch({ displayName: event.target.value })}
                     />
@@ -574,8 +569,8 @@ function RemoteConnectorDialog({
                         })
                       }
                     >
-                      <option value="automatic">{gt("Sign in if the server asks")}</option>
-                      <option value="api-key">{gt("API key")}</option>
+                      <option value="automatic">{gt`Sign in if the server asks`}</option>
+                      <option value="api-key">{gt`API key`}</option>
                     </NativeSelect>
                   </div>
                 ) : null}
@@ -607,10 +602,8 @@ function RemoteConnectorDialog({
                       <>
                         <p className="text-xs text-muted-foreground">
                           {entry?.oauthClientRequired
-                            ? gt("Use an OAuth client you registered with the service.")
-                            : gt(
-                                "Use an OAuth client you registered with the service. Leave empty to register automatically.",
-                              )}
+                            ? gt`Use an OAuth client you registered with the service.`
+                            : gt`Use an OAuth client you registered with the service. Leave empty to register automatically.`}
                         </p>
                         <div className="grid gap-1.5">
                           <Label htmlFor="connector-client-id">
@@ -692,7 +685,7 @@ function RemoteConnectorDialog({
                         <ApiKeyAccountPicker
                           id="connector-account"
                           value={draft.accountId}
-                          emptyLabel={gt("Enter a key")}
+                          emptyLabel={gt`Enter a key`}
                           options={keyOptions(
                             { accounts: matchingAccounts, sameKeys: accountsQuery.data?.sameKeys },
                             { kind: "connector", id: "" },
@@ -711,10 +704,10 @@ function RemoteConnectorDialog({
                         <Label htmlFor="connector-key">
                           {entry?.apiKey?.fieldLabel ??
                             (github
-                              ? gt("Use a token")
+                              ? gt`Use a token`
                               : draft.strategy === "basic"
-                                ? gt("User and password")
-                                : gt("Key", { $context: "an API key" }))}
+                                ? gt`User and password`
+                                : gt({ context: "an API key" })`Key`)}
                         </Label>
                         {entry?.apiKey ? (
                           <a
@@ -730,7 +723,7 @@ function RemoteConnectorDialog({
                           id="connector-key"
                           placeholder={
                             github
-                              ? gt("Paste your GitHub token")
+                              ? gt`Paste your GitHub token`
                               : draft.strategy === "basic"
                                 ? "user:password"
                                 : undefined
@@ -767,10 +760,10 @@ function RemoteConnectorDialog({
                 disabled={onBack !== undefined && submitting}
                 onClick={onBack ?? close}
               >
-                {onBack ? gt("Back") : gt("Cancel")}
+                {onBack ? gt`Back` : gt`Cancel`}
               </Button>
               <Button disabled={submitting} onClick={() => void submit()}>
-                {submitting ? gt("Adding…") : gt("Add", { $context: "verb, adds an extension" })}
+                {submitting ? gt`Adding…` : gt({ context: "verb, adds an extension" })`Add`}
               </Button>
             </DialogFooter>
           </>

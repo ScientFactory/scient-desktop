@@ -1,4 +1,4 @@
-import { msg } from "gt-react";
+import { type Msg, msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
@@ -7,8 +7,8 @@ import { m, type MessageResolver } from "~/i18n/messages";
  * in English; these tables are keyed by that English, so words they do not know, such as a
  * renamed category, stay as the server sent them.
  */
-const CATEGORY_TITLES: Readonly<Record<string, string>> = {
-  "Most used": msg("Most used", { $context: "category of connectors and extensions" }),
+const CATEGORY_TITLES: Readonly<Record<string, string | Msg>> = {
+  "Most used": msg({ context: "category of connectors and extensions" })`Most used`,
   "Papers & literature": msg("Papers & literature"),
   "Biology & medicine": msg("Biology & medicine"),
   "Code & developer tools": msg("Code & developer tools"),
@@ -79,7 +79,7 @@ const CATEGORY_DESCRIPTIONS: Readonly<Record<string, string>> = {
 };
 
 function translated(
-  table: Readonly<Record<string, string>>,
+  table: Readonly<Record<string, string | Msg>>,
   text: string,
   resolve: MessageResolver,
 ) {

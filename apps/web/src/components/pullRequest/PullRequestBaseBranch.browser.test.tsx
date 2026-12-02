@@ -2,7 +2,6 @@ import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
 import { I18nProvider } from "~/i18n/I18nProvider";
-import { initializeI18n } from "~/i18n/initializeI18n";
 import { setI18nLanguage, startI18n } from "~/i18n/runtime";
 import { PullRequestBaseBranch } from "./PullRequestBaseBranch";
 
@@ -25,6 +24,7 @@ it("groups the commits-behind count in the app language, not the browser's", asy
           onUpdate={() => {}}
         />
       </I18nProvider>,
+      { locale: false },
     );
     await vi.waitFor(() =>
       expect(screen.container.querySelector("button")?.getAttribute("aria-label")).toContain(
@@ -33,7 +33,5 @@ it("groups the commits-behind count in the app language, not the browser's", asy
     );
   } finally {
     await setLanguage("en");
-    // Restore the GT fallback locale for tests that render without an I18nProvider.
-    initializeI18n(() => {});
   }
 });

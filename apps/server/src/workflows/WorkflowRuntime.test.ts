@@ -25,6 +25,7 @@ import WorkflowMailSenderMigration from "../persistence/Migrations/121_WorkflowM
 import WorkflowPoolsMigration from "../persistence/Migrations/122_WorkflowPools.ts";
 import WorkflowRunSubjectMigration from "../persistence/Migrations/123_WorkflowRunSubject.ts";
 import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/127_WorkflowOpenedRunReceipts.ts";
+import WorkflowRunTagIndexMigration from "../persistence/Migrations/128_WorkflowRunTagIndex.ts";
 import { type AgentResult, WorkflowAgentError, WorkflowAgents } from "./WorkflowAgents.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowRuntime from "./WorkflowRuntime.ts";
@@ -71,6 +72,7 @@ const setup = Effect.fn("setup")(function* (
       Effect.andThen(WorkflowPoolsMigration),
       Effect.andThen(WorkflowRunSubjectMigration),
       Effect.andThen(WorkflowOpenedRunReceiptsMigration),
+      Effect.andThen(WorkflowRunTagIndexMigration),
     ),
     database,
   );

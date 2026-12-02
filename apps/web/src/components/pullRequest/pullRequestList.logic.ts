@@ -293,16 +293,14 @@ export function pullRequestFilterOptionNotice(
     const error = input.error;
     if (input.visibleCount === 0) {
       return input.truncated
-        ? resolve(msg("{error}. More matches are available; refine your search", { error }))
+        ? resolve(msg`${{ error }}. More matches are available; refine your search`)
         : error;
     }
     return input.truncated
       ? resolve(
-          msg("Results are incomplete: {error}. More matches are available; refine your search", {
-            error,
-          }),
+          msg`Results are incomplete: ${{ error }}. More matches are available; refine your search`,
         )
-      : resolve(msg("Results are incomplete: {error}", { error }));
+      : resolve(msg`Results are incomplete: ${{ error }}`);
   }
   if (input.truncated) return resolve(msg("More matches are available; refine your search"));
   if (input.visibleCount === 0) {

@@ -23,7 +23,7 @@ export function NotebookOutline(props: {
   return (
     <ul>
       {props.headings.map((heading, index) => {
-        const label = heading.text || gt("Untitled heading");
+        const label = heading.text || gt`Untitled heading`;
         const item = (
           <Button
             variant={props.current === heading ? "selected" : "ghost"}

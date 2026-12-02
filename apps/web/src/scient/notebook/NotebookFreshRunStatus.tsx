@@ -11,13 +11,13 @@ export function useNotebookFreshRunProgress(
   const progress = job?.progress;
   switch (progress?.phase) {
     case "stopping":
-      return gt("Stopping…");
+      return gt`Stopping…`;
     case "saving":
-      return gt("Saving…");
+      return gt`Saving…`;
     case "running":
-      return gt("Cell {cell} of {total}", { cell: progress.cell, total: progress.total });
+      return gt`Cell ${{ cell: progress.cell }} of ${{ total: progress.total }}`;
     default:
-      return gt("Starting…");
+      return gt`Starting…`;
   }
 }
 

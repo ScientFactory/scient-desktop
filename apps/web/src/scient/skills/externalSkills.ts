@@ -59,14 +59,14 @@ export const externalSkillSourceLabel = (
     case "app":
       return resolve(msg("Provider bundled"));
     case "personal":
-      return resolve(msg("Personal", { $context: "skill source" }));
+      return resolve(msg({ context: "skill source" })`Personal`);
     case "system":
-      return resolve(msg("System", { $context: "skill source" }));
+      return resolve(msg({ context: "skill source" })`System`);
     case "other":
       return resolve(msg("Provider managed"));
     case "repo":
     case "project":
-      return resolve(msg("Project", { $context: "skill source" }));
+      return resolve(msg({ context: "skill source" })`Project`);
   }
 };
 

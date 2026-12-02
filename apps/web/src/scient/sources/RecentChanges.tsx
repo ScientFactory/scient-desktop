@@ -3,7 +3,7 @@ import type {
   ScientSourcesImportNotBrought,
   ScientSourcesRecentChange,
 } from "@t3tools/contracts";
-import { useGT, useMessages } from "gt-react";
+import { useGT, useMessages, plural, part } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -73,13 +73,10 @@ function NotBrought(props: {
         size="xs"
         variant="outline"
         aria-expanded={open}
-        aria-label={gt("Not brought ({count}): {about}", {
-          count: props.kinds,
-          about: props.about,
-        })}
+        aria-label={gt`Not brought (${{ count: props.kinds }}): ${{ about: props.about }}`}
         onClick={toggle}
       >
-        {gt("Not brought ({count})", { count: props.kinds })}
+        {gt`Not brought (${{ count: props.kinds }})`}
       </Button>
       {open && problem ? (
         <p role="alert" className="mt-1 text-xs text-muted-foreground">
@@ -104,7 +101,7 @@ function NotBrought(props: {
                     className="shrink-0"
                     size="xs"
                     variant="ghost"
-                    aria-label={gt("Show: {what}", { what: line.what })}
+                    aria-label={gt`Show: ${{ what: line.what }}`}
                     onClick={() => props.onShowSources(line.sourceIds)}
                   >
                     {m(RECENT_CHANGES_LABELS.showThese)}
@@ -283,16 +280,11 @@ export function RecentChangesDialog(props: {
                 change: { action: "undo-join", joinId: change.id },
               });
               if (result.outcome === "join-busy") {
-                return gt(
-                  "Sources are being added from another Library. Undo this when that has finished.",
-                );
+                return gt`Sources are being added from another Library. Undo this when that has finished.`;
               }
               const left = result.joinUndone?.left ?? 0;
               return left > 0
-                ? gt(
-                    "{count, plural, one {{shown} source or collection that was changed or used since was left in the Library.} other {{shown} sources or collections that were changed or used since were left in the Library.}}",
-                    { count: left, shown: left.toLocaleString() },
-                  )
+                ? gt`${plural({ count: left }, { one: part`${{ shown: left.toLocaleString() }} source or collection that was changed or used since was left in the Library.`, other: part`${{ shown: left.toLocaleString() }} sources or collections that were changed or used since were left in the Library.` })}`
                 : null;
             }),
         };
@@ -385,7 +377,7 @@ export function RecentChangesDialog(props: {
                           size="xs"
                           variant="outline"
                           disabled={working}
-                          aria-label={gt("Import the rest: {change}", { change: sentence })}
+                          aria-label={gt`Import the rest: ${{ change: sentence }}`}
                           onClick={() => {
                             void props.onImportRest(change.id, change.remaining ?? 0);
                             props.onClose();
@@ -402,7 +394,7 @@ export function RecentChangesDialog(props: {
                           size="xs"
                           variant="outline"
                           disabled={working}
-                          aria-label={gt("Put it back: {change}", { change: sentence })}
+                          aria-label={gt`Put it back: ${{ change: sentence }}`}
                           onClick={() => {
                             if (!change.kept) return;
                             void props.onPutBackLibrary(change.kept.path);
@@ -418,7 +410,7 @@ export function RecentChangesDialog(props: {
                           className="mt-1"
                           size="xs"
                           variant="outline"
-                          aria-label={gt("Show differences: {change}", { change: sentence })}
+                          aria-label={gt`Show differences: ${{ change: sentence }}`}
                           onClick={() => props.onShowDifferences(change.id)}
                         >
                           {m(JOIN_DIFFERENCES_LABELS.open)}
@@ -435,10 +427,7 @@ export function RecentChangesDialog(props: {
                         size="xs"
                         variant="outline"
                         disabled={working || (change.kind === "import" && change.available === 0)}
-                        aria-label={gt("{action}: {change}", {
-                          action: offered.label,
-                          change: sentence,
-                        })}
+                        aria-label={gt`${{ action: offered.label }}: ${{ change: sentence }}`}
                         onClick={offered.run}
                       >
                         {offered.label}

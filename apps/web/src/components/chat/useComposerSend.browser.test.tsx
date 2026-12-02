@@ -382,10 +382,8 @@ async function setup(overrides: Partial<ComposerSendInput> = {}) {
         addComposerImage: (image) => useComposerDraftStore.getState().addImages(target, [image]),
         addComposerImagesToDraft: (images) =>
           useComposerDraftStore.getState().addImages(target, images),
-        addComposerFilesToDraft: (files) => {
-          const addedIds = useComposerDraftStore.getState().addFiles(target, files);
-          return { addedIds, committedIds: addedIds };
-        },
+        addComposerFilesToDraft: (files) =>
+          useComposerDraftStore.getState().addFiles(target, files),
         removeComposerImageFromDraft: (id) =>
           useComposerDraftStore.getState().removeImage(target, id),
         insertAttachmentReferences: () => true,

@@ -1,4 +1,4 @@
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, type Msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { m as resolveMessage } from "~/i18n/messages";
 import {
   SCIENT_SOURCES_BULK_SOURCE_LIMIT,
@@ -76,10 +76,7 @@ export function announceSourcesMovedToTrash(input: {
     toastManager.add({
       type: "error",
       title: resolveMessage(
-        msg(
-          "{count, plural, =1 {1 source could not be moved to Trash} other {{count} sources could not be moved to Trash}}",
-          { count: input.failed.count },
-        ),
+        msg`${plural({ count: input.failed.count }, { "=1": "1 source could not be moved to Trash", other: part`${{ count: input.failed.count }} sources could not be moved to Trash` })}`,
       ),
       description: input.failed.reason,
     });
@@ -88,10 +85,7 @@ export function announceSourcesMovedToTrash(input: {
     toastManager.add({
       type: "warning",
       title: resolveMessage(
-        msg(
-          "{count, plural, =1 {1 source was not moved to Trash} other {{count} sources were not moved to Trash}}",
-          { count: input.notRemoved },
-        ),
+        msg`${plural({ count: input.notRemoved }, { "=1": "1 source was not moved to Trash", other: part`${{ count: input.notRemoved }} sources were not moved to Trash` })}`,
       ),
       description: resolveMessage(
         msg("They changed while you worked. Review them, then try again."),
@@ -102,15 +96,13 @@ export function announceSourcesMovedToTrash(input: {
   const id = toastManager.add({
     type: "success",
     title: resolveMessage(
-      msg("{count, plural, =1 {Moved 1 source to Trash} other {Moved {count} sources to Trash}}", {
-        count: input.sourceIds.length,
-      }),
+      msg`${plural({ count: input.sourceIds.length }, { "=1": "Moved 1 source to Trash", other: part`Moved ${{ count: input.sourceIds.length }} sources to Trash` })}`,
     ),
     ...(input.alsoElsewhere
       ? { description: someAlsoInOtherProjectsLabel(input.alsoElsewhere) }
       : {}),
     actionProps: {
-      children: resolveMessage(msg("Undo", { $context: "verb, button that undoes a change" })),
+      children: resolveMessage(msg({ context: "verb, button that undoes a change" })`Undo`),
       onClick: () => {
         toastManager.close(id);
         // The restores' own answers say what came back; the list read after them is the list's.
@@ -140,10 +132,7 @@ async function restoreAll(input: {
     toastManager.add({
       type: "error",
       title: resolveMessage(
-        msg(
-          "{count, plural, =1 {1 source was not restored} other {{count} sources were not restored}}",
-          { count: failed.length },
-        ),
+        msg`${plural({ count: failed.length }, { "=1": "1 source was not restored", other: part`${{ count: failed.length }} sources were not restored` })}`,
       ),
       description: [reason, resolveMessage(msg("Open the Trash to restore it."))]
         .filter(Boolean)
@@ -153,7 +142,7 @@ async function restoreAll(input: {
 }
 
 const READING_ACTIONS: ReadonlyArray<{
-  readonly label: string;
+  readonly label: string | Msg;
   readonly change: ReadingStateChange;
 }> = [
   { label: LIBRARY_LABELS.markRead, change: { readingStatus: "read" } },
@@ -169,7 +158,7 @@ const READING_ACTIONS: ReadonlyArray<{
 function CompareSourcesButton(props: { readonly records: ReadonlyArray<SourceSummary> }) {
   const gt = useGT();
   const composer = useComposerHandleContext();
-  const label = gt("Compare", { $context: "verb, compares the selected sources" });
+  const label = gt({ context: "verb, compares the selected sources" })`Compare`;
   const compare = () => {
     const handle = composer?.current;
     const draft = handle?.getSendContext();
@@ -179,8 +168,8 @@ function CompareSourcesButton(props: { readonly records: ReadonlyArray<SourceSum
       if (insertion.kind === "other-request") {
         toastManager.add({
           type: "error",
-          title: gt("Your draft already asks to compare other sources"),
-          description: gt("Send or clear that request, then try again."),
+          title: gt`Your draft already asks to compare other sources`,
+          description: gt`Send or clear that request, then try again.`,
         });
         return;
       }
@@ -188,12 +177,8 @@ function CompareSourcesButton(props: { readonly records: ReadonlyArray<SourceSum
         if (insertion.listed < props.records.length) {
           toastManager.add({
             type: "info",
-            title: gt("Only the first {listed} sources are in the request", {
-              listed: insertion.listed,
-            }),
-            description: gt("You selected {count}. Compare a few at a time.", {
-              count: props.records.length,
-            }),
+            title: gt`Only the first ${{ listed: insertion.listed }} sources are in the request`,
+            description: gt`You selected ${{ count: props.records.length }}. Compare a few at a time.`,
           });
         }
         return;
@@ -201,23 +186,21 @@ function CompareSourcesButton(props: { readonly records: ReadonlyArray<SourceSum
     }
     toastManager.add({
       type: "error",
-      title: gt("Couldn't add to the chat"),
+      title: gt`Couldn't add to the chat`,
       description: draft?.answeringPendingUserInput
-        ? gt("Answer the agent's question first, then try again.")
-        : gt("The chat isn't ready for text right now."),
+        ? gt`Answer the agent's question first, then try again.`
+        : gt`The chat isn't ready for text right now.`,
     });
   };
   return (
-    <ScientTooltip
-      content={composer === null ? gt("Open a chat to compare these sources.") : label}
-    >
+    <ScientTooltip content={composer === null ? gt`Open a chat to compare these sources.` : label}>
       {/* A disabled button gets no pointer events, so the tooltip hangs on its wrapper. */}
       <span className="inline-flex">
         <Button
           type="button"
           size="xs"
           variant="ghost"
-          aria-label={gt("Compare {count} selected sources", { count: props.records.length })}
+          aria-label={gt`Compare ${{ count: props.records.length }} selected sources`}
           disabled={composer === null}
           onClick={compare}
         >
@@ -293,16 +276,16 @@ export function SourcesBulkBar(props: {
 
   const addTag = () =>
     props.onRequestName({
-      title: count === 1 ? gt("Add a tag") : gt("Add a tag to {count} sources", { count }),
-      label: gt("Tag", { $context: "noun" }),
+      title: count === 1 ? gt`Add a tag` : gt`Add a tag to ${{ count }} sources`,
+      label: gt({ context: "noun" })`Tag`,
       initialName: "",
       action: "Add",
       onSubmit: (tag) => named(organize.bulk({ sourceIds, addTags: [tag] }, "Tag was not added")),
     });
   const newCollection = () =>
     props.onRequestName({
-      title: gt("New collection"),
-      label: gt("Collection name"),
+      title: gt`New collection`,
+      label: gt`Collection name`,
       initialName: "",
       action: "Create",
       onSubmit: (name) => named(organize.createCollection(name, sourceIds)),
@@ -314,7 +297,7 @@ export function SourcesBulkBar(props: {
     <div className="@container/bulk mt-2 mb-1 ml-3 mr-4 shrink-0 text-sm">
       <div className="flex min-h-8 flex-wrap items-center gap-1">
         <Checkbox
-          aria-label={allVisibleSelected ? gt("Clear selection") : gt("Select all shown sources")}
+          aria-label={allVisibleSelected ? gt`Clear selection` : gt`Select all shown sources`}
           checked={allVisibleSelected}
           indeterminate={!allVisibleSelected && count > 0}
           onCheckedChange={() =>
@@ -324,9 +307,7 @@ export function SourcesBulkBar(props: {
           }
         />
         <span className="ms-2 me-auto whitespace-nowrap text-muted-foreground tabular-nums">
-          {count > 0 || !progress
-            ? gt("{count} selected", { count: count.toLocaleString() })
-            : null}
+          {count > 0 || !progress ? gt`${{ count: count.toLocaleString() }} selected` : null}
         </span>
         <div className="flex flex-wrap items-center gap-1 @max-[30rem]/bulk:-order-1 @max-[30rem]/bulk:basis-full">
           {addToProject && notInProject.length > 0 ? (
@@ -453,7 +434,7 @@ export function SourcesBulkBar(props: {
               <MenuPopup align="end" side="bottom">
                 {READING_ACTIONS.map((action) => (
                   <MenuItem
-                    key={action.label}
+                    key={JSON.stringify(action.change)}
                     onClick={() => {
                       const onSet = library.onSetReadingState;
                       if (onSet) runOnSelection(() => onSet(sourceIds, action.change), true);
@@ -471,7 +452,7 @@ export function SourcesBulkBar(props: {
                 type="button"
                 size="icon-xs"
                 variant="ghost"
-                aria-label={gt("Remove from this project: {count} selected", { count })}
+                aria-label={gt`Remove from this project: ${{ count }} selected`}
                 disabled={busy || count === 0}
                 onClick={() => {
                   setRemoving(true);
@@ -489,7 +470,7 @@ export function SourcesBulkBar(props: {
               type="button"
               size="icon-xs"
               variant="ghost-destructive"
-              aria-label={gt("Move {count} selected sources to Trash", { count })}
+              aria-label={gt`Move ${{ count }} selected sources to Trash`}
               disabled={busy || count === 0}
               onClick={() => runOnSelection(props.onRemove)}
             >
@@ -501,7 +482,7 @@ export function SourcesBulkBar(props: {
           type="button"
           size="icon-xs"
           variant="ghost"
-          aria-label={gt("Done selecting")}
+          aria-label={gt`Done selecting`}
           onClick={organize.clearSelection}
         >
           <X />
@@ -511,14 +492,8 @@ export function SourcesBulkBar(props: {
         <div className="flex min-h-8 items-center gap-2 ps-6">
           <span className="min-w-0 flex-1 text-muted-foreground tabular-nums">
             {progress.kind === "changing"
-              ? gt("Changing {done} of {total} sources", {
-                  done: progress.done.toLocaleString(),
-                  total: progress.total.toLocaleString(),
-                })
-              : gt("Undoing {done} of {total} sources", {
-                  done: progress.done.toLocaleString(),
-                  total: progress.total.toLocaleString(),
-                })}
+              ? gt`Changing ${{ done: progress.done.toLocaleString() }} of ${{ total: progress.total.toLocaleString() }} sources`
+              : gt`Undoing ${{ done: progress.done.toLocaleString() }} of ${{ total: progress.total.toLocaleString() }} sources`}
           </span>
           {progress.kind === "changing" ? (
             <Button
@@ -528,9 +503,7 @@ export function SourcesBulkBar(props: {
               disabled={progress.stopping}
               onClick={organize.stopProgress}
             >
-              {progress.stopping
-                ? gt("Stopping…")
-                : gt("Stop", { $context: "verb, stops a bulk edit" })}
+              {progress.stopping ? gt`Stopping…` : gt({ context: "verb, stops a bulk edit" })`Stop`}
             </Button>
           ) : null}
         </div>

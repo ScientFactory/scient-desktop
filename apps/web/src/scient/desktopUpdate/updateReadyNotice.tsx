@@ -77,10 +77,7 @@ async function runInstall(
         title,
         replaced
           ? m(
-              msg(
-                "Update {version} is no longer the one ready to install. Use the update button again.",
-                { version: expectedVersion },
-              ),
+              msg`Update ${{ version: expectedVersion }} is no longer the one ready to install. Use the update button again.`,
             )
           : result.state.message?.trim() ||
               m(msg("Another update step is still running. Try again in a moment.")),
@@ -184,7 +181,7 @@ export function showScientUpdateReadyNotice({
   const notice = {
     ...stackedThreadToast({
       type: "success",
-      title: version ? m(msg("Update {version} is ready", { version })) : m(msg("Update is ready")),
+      title: version ? m(msg`Update ${{ version }} is ready`) : m(msg("Update is ready")),
       ...(description !== undefined ? { description } : {}),
       timeout: persistent ? 0 : SCIENT_UPDATE_READY_NOTICE_TIMEOUT_MS,
       actionProps: {

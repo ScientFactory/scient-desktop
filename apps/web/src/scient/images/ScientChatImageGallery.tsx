@@ -27,7 +27,7 @@ function ScientChatImageTile(props: {
     <div className="relative min-w-0 overflow-hidden rounded-lg border border-border/80 bg-background/70">
       {previewAvailable ? (
         <button
-          aria-label={gt("Preview {name}", { name: props.image.name })}
+          aria-label={gt`Preview ${{ name: props.image.name }}`}
           className="block h-full min-h-20 w-full cursor-zoom-in"
           onClick={() => props.onExpand(props.image.id)}
           type="button"
@@ -73,7 +73,7 @@ export function ScientChatImageGallery(props: {
   if (props.images.length === 0) return null;
   return (
     <div
-      aria-label={props.images.length === 1 ? gt("Image attachment") : gt("Image attachments")}
+      aria-label={props.images.length === 1 ? gt`Image attachment` : gt`Image attachments`}
       className={cn(
         "grid w-full min-w-0 max-w-[720px] gap-2",
         props.images.length === 1 ? "grid-cols-1" : "grid-cols-2",

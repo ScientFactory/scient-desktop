@@ -150,7 +150,7 @@ export function VegaLiteChartCard({
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   // Which copy just succeeded: its message is translated, so the checkmark keys on this instead.
   const [copiedKind, setCopiedKind] = useState<string | null>(null);
-  const displayTitle = title || gt("Vega-Lite chart");
+  const displayTitle = title || gt`Vega-Lite chart`;
   const markdownCopy = vegaLiteMarkdownCopySource(source, language, fenceMeta);
 
   const [previousMount, setPreviousMount] = useState({
@@ -227,18 +227,18 @@ export function VegaLiteChartCard({
   const handleCopySource = useStableCallback(() => {
     if (activeAction != null) return;
     if (navigator.clipboard?.writeText == null) {
-      showPersistentMessage(gt("Clipboard access is unavailable."));
+      showPersistentMessage(gt`Clipboard access is unavailable.`);
       return;
     }
     setActiveAction("copy-source");
     void navigator.clipboard.writeText(source).then(
       () => {
         setActiveAction(null);
-        showTransientMessage(gt("Source copied"), "source");
+        showTransientMessage(gt`Source copied`, "source");
       },
       () => {
         setActiveAction(null);
-        showPersistentMessage(gt("Unable to copy the chart source."));
+        showPersistentMessage(gt`Unable to copy the chart source.`);
       },
     );
   });
@@ -303,23 +303,23 @@ export function VegaLiteChartCard({
         ) : null}
         <ChartActionButton
           disabled={!ready || activeAction != null}
-          label={gt("Reset chart interaction")}
+          label={gt`Reset chart interaction`}
           onClick={() =>
             runControllerAction(
               "reset",
               (controller) => controller.reset(),
-              gt("View reset"),
-              gt("Unable to reset the chart view."),
+              gt`View reset`,
+              gt`Unable to reset the chart view.`,
             )
           }
         >
           <RotateCcwIcon className="size-3.5" />
         </ChartActionButton>
-        <VisualCardToolbar label={gt("Chart actions")}>
+        <VisualCardToolbar label={gt`Chart actions`}>
           {ready ? (
             <ChartActionButton
               disabled={activeAction != null}
-              label={gt("Expand interactive chart")}
+              label={gt`Expand interactive chart`}
               onClick={handleExpand}
             >
               <Maximize2Icon className="size-3" strokeWidth={1.5} />
@@ -333,7 +333,7 @@ export function VegaLiteChartCard({
                   <MenuTrigger
                     render={
                       <Button
-                        aria-label={gt("More chart actions")}
+                        aria-label={gt`More chart actions`}
                         size="icon-xs"
                         type="button"
                         variant="ghost"
@@ -371,7 +371,7 @@ export function VegaLiteChartCard({
                     "download-svg",
                     (controller) => downloadVegaLiteSvg(controller, title),
                     null,
-                    gt("Unable to create the SVG image."),
+                    gt`Unable to create the SVG image.`,
                   )
                 }
               >
@@ -384,13 +384,13 @@ export function VegaLiteChartCard({
                   runControllerAction(
                     "copy-png",
                     copyVegaLitePng,
-                    gt("Image copied"),
-                    gt("Copy image is unavailable. You can download the PNG instead."),
+                    gt`Image copied`,
+                    gt`Copy image is unavailable. You can download the PNG instead.`,
                   )
                 }
               >
                 <ImageIcon />
-                {activeAction === "copy-png" ? gt("Copying image…") : gt("Copy current image")}
+                {activeAction === "copy-png" ? gt`Copying image…` : gt`Copy current image`}
               </MenuItem>
               <MenuItem
                 disabled={!ready || activeAction != null}
@@ -399,12 +399,12 @@ export function VegaLiteChartCard({
                     "download-png",
                     (controller) => downloadVegaLitePng(controller, title),
                     null,
-                    gt("Unable to create the PNG image."),
+                    gt`Unable to create the PNG image.`,
                   )
                 }
               >
                 <FileImageIcon />
-                {activeAction === "download-png" ? gt("Creating PNG…") : gt("Download current PNG")}
+                {activeAction === "download-png" ? gt`Creating PNG…` : gt`Download current PNG`}
               </MenuItem>
               <VisualCardToolbarMenuItems />
             </ChartActionsMenuPopup>
@@ -432,8 +432,8 @@ export function VegaLiteChartCard({
           {visibleStatus.kind !== "ready" ? (
             <div className="absolute inset-0 flex items-center justify-center text-muted-foreground text-sm">
               {visibleStatus.kind === "idle"
-                ? gt("Chart will render when visible")
-                : gt("Rendering interactive chart…")}
+                ? gt`Chart will render when visible`
+                : gt`Rendering interactive chart…`}
             </div>
           ) : null}
           {isNearViewport && parsedSource.parsed != null ? (

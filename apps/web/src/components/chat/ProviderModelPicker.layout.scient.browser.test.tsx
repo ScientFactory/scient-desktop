@@ -6,7 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import { createModelCapabilities } from "@t3tools/shared/model";
-import { runtimeModeConfig } from "./runtimeModeConfig";
+import { resolveRuntimeModeOption } from "./runtimeModeConfig";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import "~/index.css";
@@ -89,7 +89,7 @@ function Picker({
               onModelOptionsChange: (next) => setOptions(next ?? []),
             }}
             runtimeMode="full-access"
-            runtimeModeOptions={[{ mode: "full-access", ...runtimeModeConfig["full-access"] }]}
+            runtimeModeOptions={[resolveRuntimeModeOption("full-access")]}
             onRuntimeModeChange={() => {}}
           />
         }

@@ -90,7 +90,7 @@ function PluginSkillCard({
       error={
         skill.documentAvailable
           ? document.error
-          : gt("Install this plugin to read its skill document.")
+          : gt`Install this plugin to read its skill document.`
       }
       onOpenChange={(open) => {
         if (!open) onClose();
@@ -131,21 +131,14 @@ function PluginContentsView({
   const names = hidden.slice(0, 2).map((skill) => formatProviderSkillDisplayName(skill));
   const more =
     hidden.length > 2
-      ? gt("See {first}, {second}, and {count} more", {
-          first: names[0] ?? "",
-          second: names[1] ?? "",
-          count: hidden.length - 2,
-        })
+      ? gt`See ${{ first: names[0] ?? "" }}, ${{ second: names[1] ?? "" }}, and ${{ count: hidden.length - 2 }} more`
       : names.length === 2
-        ? gt("See {first}, {second}", { first: names[0] ?? "", second: names[1] ?? "" })
-        : gt("See {name}", { name: names[0] ?? "" });
+        ? gt`See ${{ first: names[0] ?? "" }}, ${{ second: names[1] ?? "" }}`
+        : gt`See ${{ name: names[0] ?? "" }}`;
   return (
     <>
       {contents.apps.length ? (
-        <DetailSection
-          title={gt("Apps", { $context: "ChatGPT apps" })}
-          count={contents.apps.length}
-        >
+        <DetailSection title={gt({ context: "ChatGPT apps" })`Apps`} count={contents.apps.length}>
           <div className="grid min-w-0 grid-cols-1 gap-3">
             {contents.apps.map((app) => {
               const service = accountServiceForApp(app);
@@ -154,7 +147,7 @@ function PluginContentsView({
                   <div className="flex items-center gap-3 rounded-lg px-3 hover:bg-muted/50 focus-within:bg-muted/50">
                     <button
                       type="button"
-                      aria-label={gt("View {name} app", { name: app.name })}
+                      aria-label={gt`View ${{ name: app.name }} app`}
                       onClick={() => setAppDialog(app)}
                       className="flex min-w-0 flex-1 items-center gap-3 rounded-lg py-3 text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
                     >
@@ -202,7 +195,7 @@ function PluginContentsView({
         </DetailSection>
       ) : null}
       {contents.mcpServers.length ? (
-        <DetailSection title={gt("MCP servers")} count={contents.mcpServers.length}>
+        <DetailSection title={gt`MCP servers`} count={contents.mcpServers.length}>
           <div>
             {contents.mcpServers.map((server) => (
               <div
@@ -220,7 +213,7 @@ function PluginContentsView({
         </DetailSection>
       ) : null}
       {contents.skills.length ? (
-        <DetailSection title={gt("Skills")} count={contents.skills.length}>
+        <DetailSection title={gt`Skills`} count={contents.skills.length}>
           <div>
             {(expanded ? contents.skills : contents.skills.slice(0, 5)).map((skill) => (
               <button
@@ -299,22 +292,8 @@ function PluginContentsView({
               <>
                 <p className="text-sm text-muted-foreground">
                   {appDialog.toolSummaries.length < toolCounts.read + toolCounts.write
-                    ? gt(
-                        "The {name} app contains {total} tools ({write} write, {read} read). Showing the first {shown}.",
-                        {
-                          name: appDialog.name,
-                          total: toolCounts.read + toolCounts.write,
-                          write: toolCounts.write,
-                          read: toolCounts.read,
-                          shown: appDialog.toolSummaries.length,
-                        },
-                      )
-                    : gt("The {name} app contains {total} tools ({write} write, {read} read)", {
-                        name: appDialog.name,
-                        total: toolCounts.read + toolCounts.write,
-                        write: toolCounts.write,
-                        read: toolCounts.read,
-                      })}
+                    ? gt`The ${{ name: appDialog.name }} app contains ${{ total: toolCounts.read + toolCounts.write }} tools (${{ write: toolCounts.write }} write, ${{ read: toolCounts.read }} read). Showing the first ${{ shown: appDialog.toolSummaries.length }}.`
+                    : gt`The ${{ name: appDialog.name }} app contains ${{ total: toolCounts.read + toolCounts.write }} tools (${{ write: toolCounts.write }} write, ${{ read: toolCounts.read }} read)`}
                 </p>
                 <div className="divide-y divide-border overflow-hidden rounded-xl border bg-card">
                   {[false, true].map((readOnly) => {
@@ -326,8 +305,8 @@ function PluginContentsView({
                       <Collapsible key={String(readOnly)}>
                         <CollapsibleTrigger className="group flex w-full items-center gap-2 px-4 py-3 text-left text-sm outline-none transition-colors hover:bg-foreground/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
                           {readOnly
-                            ? gt("Read", { $context: "group of read-only tools" })
-                            : gt("Write", { $context: "group of tools that make changes" })}{" "}
+                            ? gt({ context: "group of read-only tools" })`Read`
+                            : gt({ context: "group of tools that make changes" })`Write`}{" "}
                           <span className="text-muted-foreground">
                             {readOnly ? toolCounts.read : toolCounts.write}
                           </span>
@@ -362,17 +341,17 @@ function PluginContentsView({
         </ExtensionContentDialog>
       ) : null}
       {contents.commands.length || contents.agents.length || contents.hooks?.length ? (
-        <DetailSection title={gt("More", { $context: "other plugin contents" })}>
+        <DetailSection title={gt({ context: "other plugin contents" })`More`}>
           <GroupsCard
-            label={gt("Other contents")}
+            label={gt`Other contents`}
             groups={[
               {
-                label: gt("Commands"),
+                label: gt`Commands`,
                 rows: contents.commands.map((name) => ({ key: name, name })),
               },
-              { label: gt("Agents"), rows: contents.agents.map((name) => ({ key: name, name })) },
+              { label: gt`Agents`, rows: contents.agents.map((name) => ({ key: name, name })) },
               {
-                label: gt("Hooks"),
+                label: gt`Hooks`,
                 rows: [...new Set(contents.hooks ?? [])].map((name) => ({ key: name, name })),
               },
             ]}
@@ -440,7 +419,7 @@ export function PluginContents({
   useWindowFocusRefresh(() => registry.refresh(atom));
   const [selected, setSelected] = useState<ExtensionPluginSkill | null>(null);
   const knownServers = input.cwd ? [] : (provider?.mcpServers ?? []);
-  if (!contents.data) return <MutedLine>{contents.error ?? gt("Loading contents…")}</MutedLine>;
+  if (!contents.data) return <MutedLine>{contents.error ?? gt`Loading contents…`}</MutedLine>;
   const value = {
     ...contents.data,
     mcpServers: contents.data.mcpServers.map((server) => ({
@@ -449,7 +428,7 @@ export function PluginContents({
         const status = knownServers.find((item) => item.name === server.name)?.status;
         const text = status === undefined ? null : MCP_SERVER_STATUS_TEXT[status];
         return status === "connected"
-          ? gt("Connected")
+          ? gt`Connected`
           : status
             ? text === null
               ? undefined

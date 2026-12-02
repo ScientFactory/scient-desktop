@@ -102,7 +102,7 @@ export function RecordingView({
       // The link is cached per file; after it expired, ask the server for a new one.
       if (mediaRefresh > 0) appAtomRegistry.refresh(assetEnvironment.createUrl(request));
       const result = await createAssetUrl(request);
-      if (result._tag === "Failure") fail(gt("Could not open the recording"));
+      if (result._tag === "Failure") fail(gt`Could not open the recording`);
       return resolveAssetUrl(baseUrl!, result.value.relativeUrl);
     },
     undefined,
@@ -225,9 +225,9 @@ export function RecordingView({
   const copyTranscript = async () => {
     try {
       await navigator.clipboard.writeText(formatTranscript(segments, "txt"));
-      toastManager.add({ type: "success", title: gt("Transcript copied") });
+      toastManager.add({ type: "success", title: gt`Transcript copied` });
     } catch {
-      toastManager.add({ type: "error", title: gt("Could not copy the transcript") });
+      toastManager.add({ type: "error", title: gt`Could not copy the transcript` });
     }
   };
   const exportTranscript = (format: TranscriptFormat) => {
@@ -362,7 +362,7 @@ export function RecordingView({
           size="icon-sm"
           className={video ? undefined : "-ms-2"}
           onClick={onBack}
-          aria-label={gt("Back to recordings")}
+          aria-label={gt`Back to recordings`}
         >
           <ChevronLeftIcon />
         </Button>
@@ -391,7 +391,7 @@ export function RecordingView({
               setReviewIndex(next);
             }}
           >
-            {gt("Needs review · {count}", { count: reviewItems.length })}
+            {gt`Needs review · ${{ count: reviewItems.length }}`}
           </Button>
         )}
         <AskRecordingButton
@@ -408,7 +408,7 @@ export function RecordingView({
               <Button
                 variant="ghost-muted"
                 size="icon-sm"
-                aria-label={gt("More recording actions")}
+                aria-label={gt`More recording actions`}
               />
             }
           >
@@ -416,53 +416,49 @@ export function RecordingView({
           </MenuTrigger>
           <MenuPopup align="end">
             <MenuItem disabled={!segments.length} onClick={() => void copyTranscript()}>
-              {gt("Copy transcript")}
+              {gt`Copy transcript`}
             </MenuItem>
             <MenuSub>
-              <MenuSubTrigger disabled={!segments.length}>{gt("Export transcript")}</MenuSubTrigger>
+              <MenuSubTrigger disabled={!segments.length}>{gt`Export transcript`}</MenuSubTrigger>
               <MenuSubPopup>
-                <MenuItem onClick={() => exportTranscript("md")}>{gt("Markdown (.md)")}</MenuItem>
-                <MenuItem onClick={() => exportTranscript("txt")}>
-                  {gt("Plain text (.txt)")}
-                </MenuItem>
-                <MenuItem onClick={() => exportTranscript("srt")}>
-                  {gt("Subtitles (.srt)")}
-                </MenuItem>
-                <MenuItem onClick={() => exportTranscript("vtt")}>{gt("WebVTT (.vtt)")}</MenuItem>
+                <MenuItem onClick={() => exportTranscript("md")}>{gt`Markdown (.md)`}</MenuItem>
+                <MenuItem onClick={() => exportTranscript("txt")}>{gt`Plain text (.txt)`}</MenuItem>
+                <MenuItem onClick={() => exportTranscript("srt")}>{gt`Subtitles (.srt)`}</MenuItem>
+                <MenuItem onClick={() => exportTranscript("vtt")}>{gt`WebVTT (.vtt)`}</MenuItem>
               </MenuSubPopup>
             </MenuSub>
             <MenuItem onClick={() => setRaw(!raw)}>
-              {raw ? gt("Show as paragraphs") : gt("Show timed lines")}
+              {raw ? gt`Show as paragraphs` : gt`Show timed lines`}
             </MenuItem>
             <MenuSeparator />
             {playable && (
-              <MenuItem onClick={() => setRerun(true)}>{gt("Transcribe again…")}</MenuItem>
+              <MenuItem onClick={() => setRerun(true)}>{gt`Transcribe again…`}</MenuItem>
             )}
-            <MenuItem onClick={() => setDetailsOpen(true)}>{gt("Recording details")}</MenuItem>
+            <MenuItem onClick={() => setDetailsOpen(true)}>{gt`Recording details`}</MenuItem>
           </MenuPopup>
         </Menu>
         <Sheet open={detailsOpen} onOpenChange={setDetailsOpen}>
           <SheetPopup>
             <SheetHeader>
-              <SheetTitle>{gt("Recording details")}</SheetTitle>
+              <SheetTitle>{gt`Recording details`}</SheetTitle>
             </SheetHeader>
             <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 p-3 text-sm">
-              <dt className="text-muted-foreground">{gt("Project")}</dt>
+              <dt className="text-muted-foreground">{gt`Project`}</dt>
               <dd>{project.title}</dd>
-              <dt className="text-muted-foreground">{gt("Engine")}</dt>
+              <dt className="text-muted-foreground">{gt`Engine`}</dt>
               <dd className="break-all">
                 {current.modelName ??
                   `${current.job.settings.engine} · ${current.job.settings.model}`}
               </dd>
-              <dt className="text-muted-foreground">{gt("Language")}</dt>
+              <dt className="text-muted-foreground">{gt`Language`}</dt>
               <dd>
                 {current.job.settings.language === "auto"
-                  ? gt("Auto-detect")
+                  ? gt`Auto-detect`
                   : languageLabel(current.job.settings.language, locale)}
               </dd>
               {current.created ? (
                 <>
-                  <dt className="text-muted-foreground">{gt("Transcribed")}</dt>
+                  <dt className="text-muted-foreground">{gt`Transcribed`}</dt>
                   <dd>{formatVersionTime.format(current.created)}</dd>
                 </>
               ) : null}
@@ -529,7 +525,7 @@ export function RecordingView({
             )}
             {mediaQuery.isError && (
               <p role="status" className="px-3 py-2 text-xs text-muted-foreground">
-                {gt("Could not open the recording")}
+                {gt`Could not open the recording`}
               </p>
             )}
           </div>
@@ -555,9 +551,9 @@ export function RecordingView({
                 if (value.length) setNotesOpen(value[0] === "notes");
               }}
             >
-              <Toggle value="transcript">{gt("Transcript")}</Toggle>
+              <Toggle value="transcript">{gt`Transcript`}</Toggle>
               <Toggle value="notes">
-                {gt("Notes")}
+                {gt`Notes`}
                 {notes.data?.length ? (
                   <span className="text-muted-foreground tabular-nums">{notes.data.length}</span>
                 ) : null}
@@ -576,8 +572,8 @@ export function RecordingView({
                       }}
                       autoFocus
                       size="sm"
-                      aria-label={gt("Find text")}
-                      placeholder={gt("Find in transcript")}
+                      aria-label={gt`Find text`}
+                      placeholder={gt`Find in transcript`}
                       value={find}
                       onChange={(event) => {
                         const value = event.currentTarget.value;
@@ -597,17 +593,14 @@ export function RecordingView({
                     <InputGroupAddon align="inline-end">
                       {find.trim() && (
                         <span role="status" className="text-xs tabular-nums text-muted-foreground">
-                          {gt("{current}/{count}", {
-                            current: matches.length ? findMatch + 1 : 0,
-                            count: matches.length,
-                          })}
+                          {gt`${{ current: matches.length ? findMatch + 1 : 0 }}/${{ count: matches.length }}`}
                         </span>
                       )}
                       <Button
                         variant="ghost"
                         size="icon-xs"
                         disabled={!matches.length}
-                        aria-label={gt("Previous match")}
+                        aria-label={gt`Previous match`}
                         onClick={() => findNext(-1)}
                       >
                         <ArrowUpIcon />
@@ -616,7 +609,7 @@ export function RecordingView({
                         variant="ghost"
                         size="icon-xs"
                         disabled={!matches.length}
-                        aria-label={gt("Next match")}
+                        aria-label={gt`Next match`}
                         onClick={() => findNext(1)}
                       >
                         <ArrowDownIcon />
@@ -624,7 +617,7 @@ export function RecordingView({
                       <Button
                         variant="ghost"
                         size="icon-xs"
-                        aria-label={gt("Close find")}
+                        aria-label={gt`Close find`}
                         onClick={closeFind}
                       >
                         <XIcon />
@@ -632,11 +625,11 @@ export function RecordingView({
                     </InputGroupAddon>
                   </InputGroup>
                 ) : (
-                  <ScientTooltip content={gt("Find in transcript")}>
+                  <ScientTooltip content={gt`Find in transcript`}>
                     <Button
                       variant="ghost-muted"
                       size="icon-sm"
-                      aria-label={gt("Find in transcript")}
+                      aria-label={gt`Find in transcript`}
                       onClick={() => setShowFind(true)}
                     >
                       <SearchIcon />
@@ -644,7 +637,7 @@ export function RecordingView({
                   </ScientTooltip>
                 ))}
               {!notesOpen && playable && (
-                <ScientTooltip content={gt("Keep the playing line in view")}>
+                <ScientTooltip content={gt`Keep the playing line in view`}>
                   <Button
                     variant={follow ? "secondary" : "ghost-muted"}
                     size="sm"
@@ -652,24 +645,24 @@ export function RecordingView({
                     onClick={() => setFollow(!follow)}
                   >
                     <LocateFixedIcon />
-                    {gt("Follow")}
+                    {gt`Follow`}
                   </Button>
                 </ScientTooltip>
               )}
               {recording.revisions.length > 1 && (
                 <RecordingSelect
-                  label={gt("Version")}
+                  label={gt`Version`}
                   value={current.job.id}
                   onChange={setVersion}
-                  display={gt("Version {number}", {
+                  display={gt`Version ${{
                     number:
                       recording.revisions.length -
                       recording.revisions.findIndex(({ job }) => job.id === current.job.id),
-                  })}
+                  }}`}
                   options={recording.revisions.map((item, index) => ({
                     value: item.job.id,
                     label: [
-                      gt("Version {number}", { number: recording.revisions.length - index }),
+                      gt`Version ${{ number: recording.revisions.length - index }}`,
                       item.created ? formatVersionTime.format(item.created) : undefined,
                       item.modelName,
                     ]
@@ -682,7 +675,7 @@ export function RecordingView({
           </div>
           {revision.isError && (
             <p role="status" className="text-sm text-muted-foreground">
-              {gt("Could not load the transcript")}
+              {gt`Could not load the transcript`}
             </p>
           )}
           {!notesOpen && (
@@ -693,9 +686,7 @@ export function RecordingView({
             >
               {!segments.length && (
                 <p role="status" className="py-4 text-sm text-muted-foreground">
-                  {revision.data
-                    ? gt("Transcript text will appear here.")
-                    : gt("Loading transcript…")}
+                  {revision.data ? gt`Transcript text will appear here.` : gt`Loading transcript…`}
                 </p>
               )}
               <LegendList
@@ -703,7 +694,7 @@ export function RecordingView({
                 role="list"
                 data-recording-focus
                 tabIndex={0}
-                aria-label={gt("Transcript")}
+                aria-label={gt`Transcript`}
                 className="min-h-0 flex-1"
                 data={projection.paragraphs}
                 extraData={{
@@ -732,7 +723,7 @@ export function RecordingView({
                         size="xs"
                         className="mt-0.5 justify-self-start"
                         disabled={!playable}
-                        aria-label={gt("Play from {time}", { time: recordingTime(first.start) })}
+                        aria-label={gt`Play from ${{ time: recordingTime(first.start) }}`}
                         onClick={() => seek(first.start, true)}
                       >
                         <span dir="ltr" className="tabular-nums">
@@ -781,7 +772,7 @@ export function RecordingView({
                                   <button
                                     type="button"
                                     className="cursor-pointer rounded-sm underline decoration-dotted underline-offset-3 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                                    aria-label={gt("Review {text}", { text })}
+                                    aria-label={gt`Review ${{ text }}`}
                                   />
                                 }
                               >
@@ -808,7 +799,7 @@ export function RecordingView({
                                         play();
                                       }}
                                     >
-                                      {gt("▶ Replay")}
+                                      {gt`▶ Replay`}
                                     </Button>
                                     <Button
                                       size="xs"
@@ -816,7 +807,7 @@ export function RecordingView({
                                       disabled={reviewPending}
                                       onClick={() => void review(true, reviewItem.order)}
                                     >
-                                      {gt("Accept")}
+                                      {gt`Accept`}
                                     </Button>
                                     <Button
                                       size="xs"
@@ -824,11 +815,11 @@ export function RecordingView({
                                       disabled={reviewPending}
                                       onClick={() => void review(false, reviewItem.order)}
                                     >
-                                      {gt("Keep original")}
+                                      {gt`Keep original`}
                                     </Button>
                                   </div>
                                   {reviewError && (
-                                    <p role="status">{gt("Could not save the review decision")}</p>
+                                    <p role="status">{gt`Could not save the review decision`}</p>
                                   )}
                                 </div>
                               </PopoverPopup>
@@ -873,7 +864,7 @@ export function RecordingView({
                                     key={entry.order}
                                     className="ms-2 text-xs text-muted-foreground"
                                   >
-                                    {renderReview(entry, gt("Review wording"))}
+                                    {renderReview(entry, gt`Review wording`)}
                                   </span>
                                 ))}
                               </span>

@@ -93,9 +93,7 @@ function SessionCitation({
   if (!project || !snapshot) {
     return (
       <p className="p-4 text-sm text-muted-foreground" role="status">
-        {evidence.isError
-          ? gt("Could not open session evidence.")
-          : gt("Loading session evidence…")}
+        {evidence.isError ? gt`Could not open session evidence.` : gt`Loading session evidence…`}
       </p>
     );
   }

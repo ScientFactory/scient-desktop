@@ -19,7 +19,7 @@ export function SyncedFoldersSettings() {
     <SettingsPageContainer>
       <SettingsSection
         id={"synced-folders" satisfies SettingsSearchItemId}
-        title={gt("Synced folders")}
+        title={gt`Synced folders`}
         hideTitle
       >
         {environmentId === null ? (

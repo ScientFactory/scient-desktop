@@ -166,8 +166,8 @@ export function UniversityPicker({
       <Input
         autoFocus={autoFocus}
         type="search"
-        aria-label={gt("Find your university")}
-        placeholder={gt("University name or email domain")}
+        aria-label={gt`Find your university`}
+        placeholder={gt`University name or email domain`}
         disabled={!canWrite}
         value={query}
         onChange={(event) => find(event.target.value)}
@@ -202,8 +202,8 @@ export function UniversityPicker({
           <Input
             autoFocus
             type="url"
-            aria-label={gt("Your library's link")}
-            placeholder={gt("Paste a link from your library's website")}
+            aria-label={gt`Your library's link`}
+            placeholder={gt`Paste a link from your library's website`}
             value={link}
             onChange={(event) => setLink(event.target.value)}
           />
@@ -255,8 +255,8 @@ function useUniversitySignOut(environmentId: EnvironmentId) {
       toastManager.add({
         type: "error",
         title: host
-          ? gt("Couldn't fully sign out · {host}", { host })
-          : gt("Couldn't sign out of {name} everywhere", { name: group.name }),
+          ? gt`Couldn't fully sign out · ${{ host }}`
+          : gt`Couldn't sign out of ${{ name: group.name }} everywhere`,
       });
   };
 }
@@ -270,7 +270,7 @@ export function useRemoveUniversity(environmentId: EnvironmentId) {
 /** Another of a university's rows to sign in through: by its username, else by its route. */
 function signInLabel(row: AccountSummary, group: UniversityGroup) {
   const username = row.details.kind === "website" ? row.details.username : undefined;
-  if (username && group.memberships.length > 1) return msg("Sign in as {username}", { username });
+  if (username && group.memberships.length > 1) return msg`Sign in as ${{ username }}`;
   return row.details.kind === "website" && row.details.proxyUrl
     ? msg("Sign in through the library link")
     : msg("Sign in through the university");
@@ -402,7 +402,7 @@ export function UniversityCrest({
       <Popover open={connecting} onOpenChange={setConnecting}>
         <PopoverTrigger
           render={
-            <Button size="xs" variant="ghost-muted" aria-label={gt("Connect your university")} />
+            <Button size="xs" variant="ghost-muted" aria-label={gt`Connect your university`} />
           }
         >
           <GraduationCapIcon />
@@ -442,8 +442,8 @@ export function UniversityCrest({
               variant="ghost"
               aria-label={
                 waiting
-                  ? gt("University: {name}, sign in needed", { name: waiting.name })
-                  : gt("University: {name}", { name: shown.name })
+                  ? gt`University: ${{ name: waiting.name }}, sign in needed`
+                  : gt`University: ${{ name: shown.name }}`
               }
             />
           }
@@ -468,9 +468,7 @@ export function UniversityCrest({
                   <div className="truncate text-sm">{group.name}</div>
                   <div className="flex items-center gap-1 text-xs text-muted-foreground">
                     {status === "sign-out-unfinished" && unclearedHost(openSignOut(group, data))
-                      ? gt("Couldn't fully sign out · {host}", {
-                          host: unclearedHost(openSignOut(group, data))!,
-                        })
+                      ? gt`Couldn't fully sign out · ${{ host: unclearedHost(openSignOut(group, data))! }}`
                       : messages(UNIVERSITY_STATUS_LABELS[status])}
                     {ended && ended !== "signed-in"
                       ? ` · ${messages(UNIVERSITY_STATUS_LABELS[ended])}`

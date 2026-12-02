@@ -60,8 +60,8 @@ export function PdfPageInsertion(props: {
               disabled={props.disabled}
               aria-label={
                 props.boundary
-                  ? gt("Insert after page {boundary}", { boundary: props.boundary })
-                  : gt("Insert before first page")
+                  ? gt`Insert after page ${{ boundary: props.boundary }}`
+                  : gt`Insert before first page`
               }
             />
           }
@@ -168,7 +168,7 @@ export function PdfPageInsertion(props: {
               {!all ? (
                 <input
                   className="scient-pdf-import-range"
-                  aria-label={gt("Pages to insert")}
+                  aria-label={gt`Pages to insert`}
                   placeholder="1, 3–5"
                   value={range}
                   onChange={(event) => setRange(event.target.value)}

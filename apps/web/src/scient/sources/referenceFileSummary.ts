@@ -2,7 +2,7 @@ import type {
   ScientSourceImportOperation,
   ScientSourcesFileImportResult,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, part, plural } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
@@ -17,57 +17,70 @@ const TITLE_LENGTH = 60;
 /** A count for a plural message: `count` picks the form, `shown` is what it prints. */
 const amount = (count: number) => ({ count, shown: count.toLocaleString() });
 
+type Shown = { count: number; shown: string };
+
 const NOTES = {
-  twice: msg("{key} appears twice in the file"),
-  samePaper: msg("{key} cites the same paper as {sameAs}"),
-  sameWork: msg(
-    "{entries, plural, one {{entriesShown} entry} other {{entriesShown} entries}} describe {works, plural, one {{worksShown} work} other {{worksShown} works}}; {detail}",
-  ),
+  twice: ({ key }: { key: string }) => msg`${{ key }} appears twice in the file`,
+  samePaper: ({ key, sameAs }: { key: string; sameAs: string }) =>
+    msg`${{ key }} cites the same paper as ${{ sameAs }}`,
+  sameWork: ({
+    entries,
+    entriesShown,
+    works,
+    worksShown,
+    detail,
+  }: {
+    entries: number;
+    entriesShown: string;
+    works: number;
+    worksShown: string;
+    detail: string;
+  }) =>
+    msg`${plural({ count: entries }, { one: part`${{ entriesShown }} entry`, other: part`${{ entriesShown }} entries` })} describe ${plural({ count: works }, { one: part`${{ worksShown }} work`, other: part`${{ worksShown }} works` })}; ${{ detail }}`,
   eachRepeated: msg("each repeated entry's key cites the work it repeats"),
-  taken: msg("{key} already cites another source in this project, which keeps it"),
-  takenAs: msg(
-    "{key} already cites another source in this project, which keeps it; this project cites {work} as {projectKey}",
-  ),
-  takenAsWork: msg(
-    "{key} already cites another source in this project, which keeps it; this project cites the work as {projectKey}",
-  ),
-  takenCount: msg(
-    "{count, plural, one {{shown} key already cite other sources in this project, which keep them} other {{shown} keys already cite other sources in this project, which keep them}}",
-  ),
-  conflict: msg("{key} names two different works; the second came in under another key"),
-  conflictLines: msg(
-    "{key} names two different works (lines {firstLine} and {line}); the second came in under another key",
-  ),
-  conflictCount: msg(
-    "{count, plural, one {{shown} key names two different works} other {{shown} keys name two different works}}",
-  ),
-  authorsCompleted: msg("{name}: full author list taken from its DOI"),
-  authorsShort: msg(
-    "{name} lists {count, plural, one {{shown} author} other {{shown} authors}} and others; the full list was unavailable",
-  ),
-  authorsCount: msg(
-    "{count, plural, one {{shown} author list ends with “and others”: {completed} filled in from DOIs, {kept} kept as they are} other {{shown} author lists end with “and others”: {completed} filled in from DOIs, {kept} kept as they are}}",
-  ),
-  unreadable: msg(
-    "{count, plural, one {{shown} entry could not be read} other {{shown} entries could not be read}}",
-  ),
-  unlisted: msg("{count, plural, one {and {shown} more entry} other {and {shown} more entries}}"),
-  unattached: msg(
-    "{count, plural, one {{shown} linked PDF was not attached} other {{shown} linked PDFs were not attached}}",
-  ),
-  pdfNotAttached: msg("PDF not attached ({reason}): {keys}"),
-  fieldsNotKept: msg("Fields not kept: {fields}"),
-  fieldsNotKeptMore: msg("Fields not kept: {fields}, and {more} more"),
-  fieldNotKept: msg("{field} not kept: {keys}"),
-  alreadyInLibrary: msg(
-    "{count, plural, one {{shown} entry was left out as probably already in My Library} other {{shown} entries were left out as probably already in My Library}}",
-  ),
-  remaining: msg(
-    "{count, plural, one {{shown} more new reference in the file is not imported yet} other {{shown} more new references in the file are not imported yet}}",
-  ),
-  keysAndMore: msg("{keys} and {more} more"),
-  line: msg("Line {line}: {reason}"),
-  lineAndKey: msg("Line {line} · {key}: {reason}"),
+  taken: ({ key }: { key: string }) =>
+    msg`${{ key }} already cites another source in this project, which keeps it`,
+  takenAs: ({ key, work, projectKey }: { key: string; work: string; projectKey: string }) =>
+    msg`${{ key }} already cites another source in this project, which keeps it; this project cites ${{ work }} as ${{ projectKey }}`,
+  takenAsWork: ({ key, projectKey }: { key: string; projectKey: string }) =>
+    msg`${{ key }} already cites another source in this project, which keeps it; this project cites the work as ${{ projectKey }}`,
+  takenCount: ({ count, shown }: Shown) =>
+    msg`${plural({ count }, { one: part`${{ shown }} key already cite other sources in this project, which keep them`, other: part`${{ shown }} keys already cite other sources in this project, which keep them` })}`,
+  conflict: ({ key }: { key: string }) =>
+    msg`${{ key }} names two different works; the second came in under another key`,
+  conflictLines: ({ key, firstLine, line }: { key: string; firstLine: string; line: string }) =>
+    msg`${{ key }} names two different works (lines ${{ firstLine }} and ${{ line }}); the second came in under another key`,
+  conflictCount: ({ count, shown }: Shown) =>
+    msg`${plural({ count }, { one: part`${{ shown }} key names two different works`, other: part`${{ shown }} keys name two different works` })}`,
+  authorsCompleted: ({ name }: { name: string }) =>
+    msg`${{ name }}: full author list taken from its DOI`,
+  authorsShort: ({ name, count, shown }: Shown & { name: string }) =>
+    msg`${{ name }} lists ${plural({ count }, { one: part`${{ shown }} author`, other: part`${{ shown }} authors` })} and others; the full list was unavailable`,
+  authorsCount: ({ count, shown, completed, kept }: Shown & { completed: string; kept: string }) =>
+    msg`${plural({ count }, { one: part`${{ shown }} author list ends with “and others”: ${{ completed }} filled in from DOIs, ${{ kept }} kept as they are`, other: part`${{ shown }} author lists end with “and others”: ${{ completed }} filled in from DOIs, ${{ kept }} kept as they are` })}`,
+  unreadable: ({ count, shown }: Shown) =>
+    msg`${plural({ count }, { one: part`${{ shown }} entry could not be read`, other: part`${{ shown }} entries could not be read` })}`,
+  unlisted: ({ count, shown }: Shown) =>
+    msg`${plural({ count }, { one: part`and ${{ shown }} more entry`, other: part`and ${{ shown }} more entries` })}`,
+  unattached: ({ count, shown }: Shown) =>
+    msg`${plural({ count }, { one: part`${{ shown }} linked PDF was not attached`, other: part`${{ shown }} linked PDFs were not attached` })}`,
+  pdfNotAttached: ({ reason, keys }: { reason: string; keys: string }) =>
+    msg`PDF not attached (${{ reason }}): ${{ keys }}`,
+  fieldsNotKept: ({ fields }: { fields: string }) => msg`Fields not kept: ${{ fields }}`,
+  fieldsNotKeptMore: ({ fields, more }: { fields: string; more: string }) =>
+    msg`Fields not kept: ${{ fields }}, and ${{ more }} more`,
+  fieldNotKept: ({ field, keys }: { field: string; keys: string }) =>
+    msg`${{ field }} not kept: ${{ keys }}`,
+  alreadyInLibrary: ({ count, shown }: Shown) =>
+    msg`${plural({ count }, { one: part`${{ shown }} entry was left out as probably already in My Library`, other: part`${{ shown }} entries were left out as probably already in My Library` })}`,
+  remaining: ({ count, shown }: Shown) =>
+    msg`${plural({ count }, { one: part`${{ shown }} more new reference in the file is not imported yet`, other: part`${{ shown }} more new references in the file are not imported yet` })}`,
+  keysAndMore: ({ keys, more }: { keys: string; more: string }) =>
+    msg`${{ keys }} and ${{ more }} more`,
+  line: ({ line, reason }: { line: string; reason: string }) =>
+    msg`Line ${{ line }}: ${{ reason }}`,
+  lineAndKey: ({ line, key, reason }: { line: string; key: string; reason: string }) =>
+    msg`Line ${{ line }} · ${{ key }}: ${{ reason }}`,
 } as const;
 
 export interface ReferenceFileNotes {
@@ -103,19 +116,21 @@ export function referenceFileNotes(
   if (sameWork.length > 0) {
     const said = sameWork.map((entry) =>
       entry.identifier === null && entry.citationKey === entry.sameAs
-        ? resolve(NOTES.twice, { key: entry.citationKey })
-        : resolve(NOTES.samePaper, { key: entry.citationKey, sameAs: entry.sameAs }),
+        ? resolve(NOTES.twice({ key: entry.citationKey }))
+        : resolve(NOTES.samePaper({ key: entry.citationKey, sameAs: entry.sameAs })),
     );
     const readable = report.entryCount - report.unreadableCount;
     const works = readable - sameWork.length;
     notes.push(
-      resolve(NOTES.sameWork, {
-        entries: readable,
-        entriesShown: readable.toLocaleString(),
-        works,
-        worksShown: works.toLocaleString(),
-        detail: sameWork.length === 1 ? said[0]! : resolve(NOTES.eachRepeated),
-      }),
+      resolve(
+        NOTES.sameWork({
+          entries: readable,
+          entriesShown: readable.toLocaleString(),
+          works,
+          worksShown: works.toLocaleString(),
+          detail: sameWork.length === 1 ? said[0]! : resolve(NOTES.eachRepeated),
+        }),
+      ),
     );
     if (sameWork.length > 1) details.push(...said);
   }
@@ -123,17 +138,17 @@ export function referenceFileNotes(
   const taken = items.flatMap((item) =>
     (item.citationKeys ?? []).flatMap((key) => {
       if (key.outcome !== "taken") return [];
-      if (!item.projectKey) return [resolve(NOTES.taken, { key: key.citationKey })];
+      if (!item.projectKey) return [resolve(NOTES.taken({ key: key.citationKey }))];
       const work = titleOf(item);
       return [
         work === null
-          ? resolve(NOTES.takenAsWork, { key: key.citationKey, projectKey: item.projectKey })
-          : resolve(NOTES.takenAs, { key: key.citationKey, work, projectKey: item.projectKey }),
+          ? resolve(NOTES.takenAsWork({ key: key.citationKey, projectKey: item.projectKey }))
+          : resolve(NOTES.takenAs({ key: key.citationKey, work, projectKey: item.projectKey })),
       ];
     }),
   );
   if (taken.length > NAMED_IN_NOTES) {
-    notes.push(resolve(NOTES.takenCount, amount(taken.length)));
+    notes.push(resolve(NOTES.takenCount(amount(taken.length))));
     details.push(...taken);
   } else {
     notes.push(...taken);
@@ -141,15 +156,17 @@ export function referenceFileNotes(
 
   const conflicts = (report.keyConflicts ?? []).map(({ citationKey, line, firstLine }) =>
     firstLine !== null && line !== null
-      ? resolve(NOTES.conflictLines, {
-          key: citationKey,
-          firstLine: String(firstLine),
-          line: String(line),
-        })
-      : resolve(NOTES.conflict, { key: citationKey }),
+      ? resolve(
+          NOTES.conflictLines({
+            key: citationKey,
+            firstLine: String(firstLine),
+            line: String(line),
+          }),
+        )
+      : resolve(NOTES.conflict({ key: citationKey })),
   );
   if (conflicts.length > NAMED_IN_NOTES) {
-    notes.push(resolve(NOTES.conflictCount, amount(conflicts.length)));
+    notes.push(resolve(NOTES.conflictCount(amount(conflicts.length))));
     details.push(...conflicts);
   } else {
     notes.push(...conflicts);
@@ -162,21 +179,23 @@ export function referenceFileNotes(
     const name = titleOf(item) ?? entry.label;
     return [
       item.authorList === "completed"
-        ? { completed: true, line: resolve(NOTES.authorsCompleted, { name }) }
+        ? { completed: true, line: resolve(NOTES.authorsCompleted({ name })) }
         : {
             completed: false,
-            line: resolve(NOTES.authorsShort, { name, ...amount(entry.named) }),
+            line: resolve(NOTES.authorsShort({ name, ...amount(entry.named) })),
           },
     ];
   });
   if (authors.length > NAMED_IN_NOTES) {
     const completed = authors.filter((entry) => entry.completed).length;
     notes.push(
-      resolve(NOTES.authorsCount, {
-        ...amount(authors.length),
-        completed: completed.toLocaleString(),
-        kept: (authors.length - completed).toLocaleString(),
-      }),
+      resolve(
+        NOTES.authorsCount({
+          ...amount(authors.length),
+          completed: completed.toLocaleString(),
+          kept: (authors.length - completed).toLocaleString(),
+        }),
+      ),
     );
     details.push(...authors.map((entry) => entry.line));
   } else {
@@ -184,25 +203,27 @@ export function referenceFileNotes(
   }
 
   if (report.unreadableCount > 0) {
-    notes.push(resolve(NOTES.unreadable, amount(report.unreadableCount)));
+    notes.push(resolve(NOTES.unreadable(amount(report.unreadableCount))));
     details.push(
       ...new Set(report.unreadable.map((entry) => unreadableEntryLabel(entry, resolve))),
     );
     const unlisted = report.unreadableCount - report.unreadable.length;
-    if (unlisted > 0) details.push(resolve(NOTES.unlisted, amount(unlisted)));
+    if (unlisted > 0) details.push(resolve(NOTES.unlisted(amount(unlisted))));
   }
 
   // A loss with a reason is a linked PDF that will not be attached; the rest are fields.
   const pdfLosses = report.notKept.filter((loss) => loss.reason);
   const unattached = pdfLosses.reduce((sum, loss) => sum + loss.entryCount, 0);
   if (unattached > 0) {
-    notes.push(resolve(NOTES.unattached, amount(unattached)));
+    notes.push(resolve(NOTES.unattached(amount(unattached))));
     details.push(
       ...pdfLosses.map((loss) =>
-        resolve(NOTES.pdfNotAttached, {
-          reason: loss.reason ?? "",
-          keys: keysOf(loss.citationKeys, loss.entryCount, resolve),
-        }),
+        resolve(
+          NOTES.pdfNotAttached({
+            reason: loss.reason ?? "",
+            keys: keysOf(loss.citationKeys, loss.entryCount, resolve),
+          }),
+        ),
       ),
     );
   }
@@ -214,24 +235,26 @@ export function referenceFileNotes(
     const more = fieldLosses.length - fields.length;
     notes.push(
       more > 0
-        ? resolve(NOTES.fieldsNotKeptMore, { fields: fields.join(", "), more: String(more) })
-        : resolve(NOTES.fieldsNotKept, { fields: fields.join(", ") }),
+        ? resolve(NOTES.fieldsNotKeptMore({ fields: fields.join(", "), more: String(more) }))
+        : resolve(NOTES.fieldsNotKept({ fields: fields.join(", ") })),
     );
     details.push(
       ...fieldLosses.map((loss) =>
-        resolve(NOTES.fieldNotKept, {
-          field: loss.field,
-          keys: keysOf(loss.citationKeys, loss.entryCount, resolve),
-        }),
+        resolve(
+          NOTES.fieldNotKept({
+            field: loss.field,
+            keys: keysOf(loss.citationKeys, loss.entryCount, resolve),
+          }),
+        ),
       ),
     );
   }
 
   if (report.alreadyInLibrary > 0) {
-    notes.push(resolve(NOTES.alreadyInLibrary, amount(report.alreadyInLibrary)));
+    notes.push(resolve(NOTES.alreadyInLibrary(amount(report.alreadyInLibrary))));
   }
   if (report.remaining > 0) {
-    notes.push(resolve(NOTES.remaining, amount(report.remaining)));
+    notes.push(resolve(NOTES.remaining(amount(report.remaining))));
   }
   return { notes, details };
 }
@@ -239,7 +262,7 @@ export function referenceFileNotes(
 function keysOf(keys: ReadonlyArray<string>, entryCount: number, resolve: MessageResolver): string {
   const more = entryCount - keys.length;
   return more > 0
-    ? resolve(NOTES.keysAndMore, { keys: keys.join(", "), more: more.toLocaleString() })
+    ? resolve(NOTES.keysAndMore({ keys: keys.join(", "), more: more.toLocaleString() }))
     : keys.join(", ");
 }
 
@@ -248,13 +271,15 @@ function unreadableEntryLabel(
   resolve: MessageResolver,
 ): string {
   if (entry.line && entry.citationKey) {
-    return resolve(NOTES.lineAndKey, {
-      line: String(entry.line),
-      key: entry.citationKey,
-      reason: entry.reason,
-    });
+    return resolve(
+      NOTES.lineAndKey({
+        line: String(entry.line),
+        key: entry.citationKey,
+        reason: entry.reason,
+      }),
+    );
   }
-  if (entry.line) return resolve(NOTES.line, { line: String(entry.line), reason: entry.reason });
+  if (entry.line) return resolve(NOTES.line({ line: String(entry.line), reason: entry.reason }));
   return entry.citationKey ? `${entry.citationKey}: ${entry.reason}` : entry.reason;
 }
 

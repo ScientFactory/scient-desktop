@@ -41,8 +41,8 @@ export function VariableAccountKey({
   return (
     <ApiKeyAccountPicker
       size="xs"
-      aria-label={gt("Key in Accounts for {name}", { name: variable })}
-      emptyLabel={gt("Its own key")}
+      aria-label={gt`Key in Accounts for ${{ name: variable }}`}
+      emptyLabel={gt`Its own key`}
       options={options}
       value={followed ?? ""}
       disabled={!canWrite}

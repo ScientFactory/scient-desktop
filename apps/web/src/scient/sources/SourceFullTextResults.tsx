@@ -1,4 +1,4 @@
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
 import { foldText } from "@scientfactory/scient-sources/full-text";
@@ -47,10 +47,7 @@ function passageSegments(
 
 function pendingLabel(pending: number, resolve: MessageResolver): string {
   return resolve(
-    msg(
-      "{count, plural, one {Still reading {count} PDF. Full-text results may be incomplete.} other {Still reading {count} PDFs. Full-text results may be incomplete.}}",
-      { count: pending },
-    ),
+    msg`${plural({ count: pending }, { one: part`Still reading ${{ count: pending }} PDF. Full-text results may be incomplete.`, other: part`Still reading ${{ count: pending }} PDFs. Full-text results may be incomplete.` })}`,
   );
 }
 
@@ -118,7 +115,7 @@ export function SourceFullTextResults(props: {
   }
   if (hits.length === 0) return null;
   return (
-    <section aria-label={gt("Full-text matches")} className="px-2 pt-3 pb-2">
+    <section aria-label={gt`Full-text matches`} className="px-2 pt-3 pb-2">
       <h3 className="px-1 pb-1 text-xs font-medium text-muted-foreground">
         <T>In full text</T>
       </h3>

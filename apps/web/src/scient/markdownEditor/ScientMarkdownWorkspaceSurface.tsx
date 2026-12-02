@@ -518,7 +518,7 @@ function ScientMarkdownWorkspaceSurfaceOwner(props: ScientMarkdownWorkspaceSurfa
           className="hidden"
           type="file"
           accept="image/png,image/jpeg,image/gif,image/webp,image/avif"
-          aria-label={gt("Choose image for Markdown document")}
+          aria-label={gt`Choose image for Markdown document`}
           multiple
           onChange={(event) => {
             [...(event.currentTarget.files ?? [])].forEach((file) =>

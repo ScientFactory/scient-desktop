@@ -61,7 +61,7 @@ export function ComputeProjectHistory(props: ComputeProjectHistoryProps) {
     <div className="@container flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex shrink-0 flex-wrap items-center gap-2 px-3 py-2 @min-[480px]:flex-nowrap">
         <ToggleGroup
-          aria-label={gt("Compute view")}
+          aria-label={gt`Compute view`}
           size="segmented-compact"
           value={[showSessions ? "sessions" : "history"]}
           onValueChange={(value) => {
@@ -85,8 +85,8 @@ export function ComputeProjectHistory(props: ComputeProjectHistoryProps) {
                 nativeInput
                 size="compact"
                 type="search"
-                aria-label={gt("Filter by file")}
-                placeholder={gt("Filter by file")}
+                aria-label={gt`Filter by file`}
+                placeholder={gt`Filter by file`}
                 value={fileSearch}
                 maxLength={4096}
                 onChange={(event) => setFileSearch(event.currentTarget.value)}
@@ -104,7 +104,7 @@ export function ComputeProjectHistory(props: ComputeProjectHistoryProps) {
                     variant="ghost-muted"
                     focus="edge"
                     size="icon-micro"
-                    aria-label={gt("Clear file filter")}
+                    aria-label={gt`Clear file filter`}
                     onClick={(event) => {
                       event.currentTarget
                         .closest("[data-slot=input-group]")
@@ -134,7 +134,7 @@ export function ComputeProjectHistory(props: ComputeProjectHistoryProps) {
                           variant="ghost"
                           focus="edge"
                           size="xs"
-                          aria-label={gt("Result packages")}
+                          aria-label={gt`Result packages`}
                         />
                       }
                     >
@@ -185,7 +185,7 @@ export function ComputeProjectHistory(props: ComputeProjectHistoryProps) {
         focusRun={focusRun}
       />
       {showSessions ? (
-        <section className="flex min-h-0 flex-1 flex-col" aria-label={gt("Compute sessions")}>
+        <section className="flex min-h-0 flex-1 flex-col" aria-label={gt`Compute sessions`}>
           <ComputePanel {...props} environmentId={environmentId} />
         </section>
       ) : null}
@@ -308,7 +308,7 @@ function ProjectRunHistory(
   return (
     <section
       className={props.hidden ? "hidden" : "flex min-h-0 flex-1 flex-col"}
-      aria-label={gt("Compute history")}
+      aria-label={gt`Compute history`}
     >
       <ComputeResultsFeed
         environmentId={environmentId}

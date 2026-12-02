@@ -162,9 +162,7 @@ export function CodexInlineSetup(props: {
       try {
         await startReviewedCodexRuntimeAction(props.controller, "install");
       } catch (error) {
-        setLocalError(
-          providerLifecycleFailureMessage(error, gt("Scient could not install Codex.")),
-        );
+        setLocalError(providerLifecycleFailureMessage(error, gt`Scient could not install Codex.`));
       }
     } catch (cause) {
       actionFailure = { cause };
@@ -181,7 +179,7 @@ export function CodexInlineSetup(props: {
       try {
         await updateCodexRuntime(props.controller, props.provider);
       } catch (error) {
-        setLocalError(providerLifecycleFailureMessage(error, gt("Scient could not update Codex.")));
+        setLocalError(providerLifecycleFailureMessage(error, gt`Scient could not update Codex.`));
       }
     } catch (cause) {
       actionFailure = { cause };
@@ -204,7 +202,7 @@ export function CodexInlineSetup(props: {
           props.onRepairSucceeded?.();
         }
       } catch (error) {
-        setLocalError(providerLifecycleFailureMessage(error, gt("Scient could not repair Codex.")));
+        setLocalError(providerLifecycleFailureMessage(error, gt`Scient could not repair Codex.`));
       }
     } catch (cause) {
       actionFailure = { cause };
@@ -223,7 +221,7 @@ export function CodexInlineSetup(props: {
         await props.controller.cancelRuntime(activeRuntimeOperation.operationId);
       } catch (error) {
         setLocalError(
-          providerLifecycleFailureMessage(error, gt("Scient could not cancel Codex setup.")),
+          providerLifecycleFailureMessage(error, gt`Scient could not cancel Codex setup.`),
         );
       }
     } catch (cause) {
@@ -247,7 +245,7 @@ export function CodexInlineSetup(props: {
         }
       } catch (error) {
         setLocalError(
-          providerLifecycleFailureMessage(error, gt("Scient could not start Codex sign in.")),
+          providerLifecycleFailureMessage(error, gt`Scient could not start Codex sign in.`),
         );
       }
     } catch (cause) {
@@ -265,7 +263,7 @@ export function CodexInlineSetup(props: {
       try {
         await props.controller.refresh();
       } catch (error) {
-        setLocalError(providerLifecycleFailureMessage(error, gt("Scient could not check Codex.")));
+        setLocalError(providerLifecycleFailureMessage(error, gt`Scient could not check Codex.`));
       }
     } catch (cause) {
       actionFailure = { cause };
@@ -284,7 +282,7 @@ export function CodexInlineSetup(props: {
         await props.controller.cancelConnection(activeConnectionOperation.operationId);
       } catch (error) {
         setLocalError(
-          providerLifecycleFailureMessage(error, gt("Scient could not cancel Codex sign in.")),
+          providerLifecycleFailureMessage(error, gt`Scient could not cancel Codex sign in.`),
         );
       }
     } catch (cause) {
@@ -316,11 +314,7 @@ export function CodexInlineSetup(props: {
           body={stage}
           icon={<LoaderIcon className="size-5 animate-spin text-primary" />}
           title={
-            updating
-              ? gt("Updating Codex")
-              : repairing
-                ? gt("Repairing Codex")
-                : gt("Installing Codex")
+            updating ? gt`Updating Codex` : repairing ? gt`Repairing Codex` : gt`Installing Codex`
           }
         />
         {activeRuntimeOperation ? (
@@ -373,7 +367,7 @@ export function CodexInlineSetup(props: {
           body={error}
           icon={<TriangleAlertIcon className="size-5 text-warning" />}
           role="alert"
-          title={gt("Codex needs repair")}
+          title={gt`Codex needs repair`}
         />
         <AssistedSetupActions>
           <Button onClick={() => void repair()} size="sm" type="button" variant="ghost-primary">
@@ -394,13 +388,8 @@ export function CodexInlineSetup(props: {
           body={
             error ??
             (canInstall
-              ? gt("Codex is not installed on {computer}.", {
-                  computer: providerRuntimeComputerLabel(props.provider, messages),
-                })
-              : gt(
-                  "Assisted installation is not available for {computer}. You can use an existing Codex installation.",
-                  { computer: providerRuntimeComputerLabel(props.provider, messages) },
-                ))
+              ? gt`Codex is not installed on ${{ computer: providerRuntimeComputerLabel(props.provider, messages) }}.`
+              : gt`Assisted installation is not available for ${{ computer: providerRuntimeComputerLabel(props.provider, messages) }}. You can use an existing Codex installation.`)
           }
           icon={
             error ? (
@@ -410,19 +399,19 @@ export function CodexInlineSetup(props: {
             )
           }
           role={error ? "alert" : undefined}
-          title={error ? gt("Codex installation couldn’t finish") : gt("Install Codex")}
+          title={error ? gt`Codex installation couldn’t finish` : gt`Install Codex`}
         />
         {canInstall ? (
           <AssistedSetupActions>
             <Button
-              aria-label={error ? gt("Retry installation of Codex") : gt("Install Codex")}
+              aria-label={error ? gt`Retry installation of Codex` : gt`Install Codex`}
               onClick={() => void install()}
               size="sm"
               type="button"
               variant="ghost-primary"
             >
               {error ? <RefreshCwIcon aria-hidden /> : <DownloadIcon aria-hidden />}
-              {error ? gt("Retry installation") : gt("Install")}
+              {error ? gt`Retry installation` : gt`Install`}
             </Button>
           </AssistedSetupActions>
         ) : null}
@@ -447,9 +436,9 @@ export function CodexInlineSetup(props: {
             starting
               ? (props.provider.connection?.startingMessage ?? DEFAULT_PROVIDER_STARTING_MESSAGE)
               : verifying
-                ? gt("Confirming sign-in with Codex…")
+                ? gt`Confirming sign-in with Codex…`
                 : usingDeviceCode && !openFailure
-                  ? gt("Enter this code on Codex’s secure sign-in page.")
+                  ? gt`Enter this code on Codex’s secure sign-in page.`
                   : page.body
           }
           icon={
@@ -464,10 +453,10 @@ export function CodexInlineSetup(props: {
           role={openFailure ? "alert" : undefined}
           title={
             verifying
-              ? gt("Checking your account")
+              ? gt`Checking your account`
               : page.blocked && !starting
-                ? gt("Sign-in page blocked")
-                : gt("Finish signing in")
+                ? gt`Sign-in page blocked`
+                : gt`Finish signing in`
           }
         />
         {usingDeviceCode && activeConnectionOperation?.userCode ? (
@@ -483,13 +472,11 @@ export function CodexInlineSetup(props: {
               variant={page.userMustOpen ? "ghost-primary" : "ghost-muted"}
             >
               <ExternalLinkIcon aria-hidden />{" "}
-              {page.notOpenedHere || page.blocked
-                ? gt("Open sign-in page")
-                : gt("Reopen sign-in page")}
+              {page.notOpenedHere || page.blocked ? gt`Open sign-in page` : gt`Reopen sign-in page`}
             </Button>
             {activeConnectionOperation ? (
               <Button
-                aria-label={gt("Cancel Codex sign-in")}
+                aria-label={gt`Cancel Codex sign-in`}
                 disabled={pendingAction === "cancel-sign-in"}
                 onClick={() => void cancelSignIn()}
                 size="sm"
@@ -503,7 +490,7 @@ export function CodexInlineSetup(props: {
         ) : activeConnectionOperation ? (
           <AssistedSetupActions>
             <Button
-              aria-label={gt("Cancel Codex sign-in")}
+              aria-label={gt`Cancel Codex sign-in`}
               disabled={pendingAction === "cancel-sign-in"}
               onClick={() => void cancelSignIn()}
               size="sm"
@@ -544,7 +531,7 @@ export function CodexInlineSetup(props: {
     return (
       <AssistedSetupStatusFrame
         accountAction={props.accountAction}
-        title={gt("Codex is ready")}
+        title={gt`Codex is ready`}
         body={
           <>
             <T>
@@ -570,10 +557,10 @@ export function CodexInlineSetup(props: {
     return (
       <AssistedSetupFrame>
         <AssistedSetupStatus
-          body={localError ?? gt("Check your internet connection or VPN, then try again.")}
+          body={localError ?? gt`Check your internet connection or VPN, then try again.`}
           icon={<TriangleAlertIcon className="size-5 text-warning" />}
           role="alert"
-          title={gt("Codex can’t check your account")}
+          title={gt`Codex can’t check your account`}
         />
         <AssistedSetupActions>
           {signInMethod ? (
@@ -588,7 +575,7 @@ export function CodexInlineSetup(props: {
             </Button>
           ) : null}
           <Button
-            aria-label={gt("Check Codex again")}
+            aria-label={gt`Check Codex again`}
             disabled={pendingAction !== null}
             onClick={() => void checkAgain()}
             size="sm"
@@ -620,7 +607,7 @@ export function CodexInlineSetup(props: {
         await startReviewedCodexRuntimeAction(props.controller, "install");
       } catch (error) {
         setLocalError(
-          providerLifecycleFailureMessage(error, gt("Scient could not switch to managed Codex.")),
+          providerLifecycleFailureMessage(error, gt`Scient could not switch to managed Codex.`),
         );
       }
     } catch (cause) {
@@ -634,7 +621,7 @@ export function CodexInlineSetup(props: {
       <AssistedSetupStatus
         body={
           signInError ??
-          gt("Sign in with your existing ChatGPT subscription. Scient never sees your password.")
+          gt`Sign in with your existing ChatGPT subscription. Scient never sees your password.`
         }
         icon={
           signInError ? (
@@ -644,7 +631,7 @@ export function CodexInlineSetup(props: {
           )
         }
         role={signInError ? "alert" : undefined}
-        title={signInError ? gt("Codex sign-in didn’t finish") : gt("Sign in required")}
+        title={signInError ? gt`Codex sign-in didn’t finish` : gt`Sign in required`}
       />
       <AssistedSetupActions>
         {alternateSignInMethod ? (
@@ -655,12 +642,12 @@ export function CodexInlineSetup(props: {
             variant="ghost-muted"
           >
             {alternateSignInMethod === "codex_device_code"
-              ? gt("Use device code")
-              : gt("Use browser sign-in")}
+              ? gt`Use device code`
+              : gt`Use browser sign-in`}
           </Button>
         ) : null}
         <Button
-          aria-label={signInError ? gt("Try again to sign in to Codex") : undefined}
+          aria-label={signInError ? gt`Try again to sign in to Codex` : undefined}
           onClick={() => void signIn()}
           size="sm"
           type="button"
@@ -668,10 +655,10 @@ export function CodexInlineSetup(props: {
         >
           {signInError ? <RefreshCwIcon aria-hidden /> : <ExternalLinkIcon aria-hidden />}
           {signInError
-            ? gt("Try again")
+            ? gt`Try again`
             : signInMethod === "codex_device_code"
-              ? gt("Sign in with device code")
-              : gt("Sign in with ChatGPT")}
+              ? gt`Sign in with device code`
+              : gt`Sign in with ChatGPT`}
         </Button>
       </AssistedSetupActions>
       {signInError && !props.managedRuntimePresentedExternally ? (

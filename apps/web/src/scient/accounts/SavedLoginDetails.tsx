@@ -35,18 +35,18 @@ export function SavedLoginDetails({
   return (
     <div className="border-t bg-muted/20 px-4 py-3 text-sm">
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-2">
-        {label(gt("Username"))}
+        {label(gt`Username`)}
         <dd className="truncate">
-          {(details.kind === "website" ? details.username : undefined) ?? gt("No username")}
+          {(details.kind === "website" ? details.username : undefined) ?? gt`No username`}
         </dd>
-        {label(gt("Password"))}
+        {label(gt`Password`)}
         <dd className="flex min-w-0 items-center gap-1">
           <span className="min-w-0 flex-1 truncate font-mono text-xs">{shown ?? "••••••••"}</span>
           <Button
             size="icon-xs"
             variant="ghost"
             disabled={!canWrite}
-            aria-label={shown === null ? gt("Show password") : gt("Hide password")}
+            aria-label={shown === null ? gt`Show password` : gt`Hide password`}
             onClick={async () => {
               if (shown !== null) return setShown(null);
               const password = await actions.reveal(account.accountId);
@@ -59,27 +59,25 @@ export function SavedLoginDetails({
             size="icon-xs"
             variant="ghost"
             disabled={!canWrite}
-            aria-label={gt("Copy password")}
+            aria-label={gt`Copy password`}
             onClick={() => void actions.copy(account.accountId)}
           >
             <CopyIcon />
           </Button>
         </dd>
-        {label(gt("Site"))}
+        {label(gt`Site`)}
         <dd className="truncate">{"sites" in details ? details.sites.join(", ") : ""}</dd>
-        {label(gt("Profiles"))}
+        {label(gt`Profiles`)}
         <dd className="truncate">
-          {login.profileIds.map(profileName).filter(Boolean).join(", ") || gt("New tabs profile")}
+          {login.profileIds.map(profileName).filter(Boolean).join(", ") || gt`New tabs profile`}
         </dd>
         {state.refused || state.workedAt ? (
           <>
-            {label(gt("Status"))}
+            {label(gt`Status`)}
             <dd>
               {state.refused
-                ? gt("Refused")
-                : gt("Worked {time}", {
-                    time: formatRelativeTimeLabel(state.workedAt!, undefined, messages),
-                  })}
+                ? gt`Refused`
+                : gt`Worked ${{ time: formatRelativeTimeLabel(state.workedAt!, undefined, messages) }}`}
             </dd>
           </>
         ) : null}

@@ -43,12 +43,12 @@ export function ComputeToolWorkRow(props: {
   const activity = readComputeToolActivity(item.input, item.output);
   const status = computeToolRunStatus(props.failed ? "failed" : item.status, activity.status);
   const label = item.toolName?.endsWith("scient_compute_output")
-    ? gt("Read Compute output")
+    ? gt`Read Compute output`
     : activity.file
-      ? gt("Ran {file}", { file: activity.file })
+      ? gt`Ran ${{ file: activity.file }}`
       : item.toolName?.endsWith("scient_compute_run_file")
-        ? gt("Ran a project file")
-        : gt("Ran {language}", { language: computeLanguageLabel(activity.language) });
+        ? gt`Ran a project file`
+        : gt`Ran ${{ language: computeLanguageLabel(activity.language) }}`;
   const outcome =
     status === null ? null : computeExecutionStatusLabel({ status, queuePosition: null }, messages);
   const busy = status === "running" || status === "submitting" || status === "interrupting";

@@ -16,14 +16,5 @@ export function englishGTReact(actual: typeof GTReact): typeof GTReact {
     useLocale: () => "en",
     T: passThrough as typeof GTReact.T,
     Var: passThrough as typeof GTReact.Var,
-    Branch: (({
-      branch,
-      children,
-      ...cases
-    }: {
-      readonly branch?: string;
-      readonly children?: ReactNode;
-    } & Record<string, ReactNode>) =>
-      (branch !== undefined ? cases[branch] : undefined) ?? children) as typeof GTReact.Branch,
   };
 }

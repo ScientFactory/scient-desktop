@@ -86,7 +86,7 @@ export function RoomComposeBox({
       }}
     >
       {files.length > 0 ? (
-        <ul className="flex flex-wrap gap-1 px-1" aria-label={gt("Attached files")}>
+        <ul className="flex flex-wrap gap-1 px-1" aria-label={gt`Attached files`}>
           {files.map(({ key, file }) => (
             <li
               key={key}
@@ -96,7 +96,7 @@ export function RoomComposeBox({
               <Button
                 size="icon-xs"
                 variant="ghost-muted"
-                aria-label={gt("Remove {name}", { name: file.name })}
+                aria-label={gt`Remove ${{ name: file.name }}`}
                 onClick={() => setFiles((current) => current.filter((entry) => entry.key !== key))}
               >
                 <XIcon />
@@ -111,7 +111,7 @@ export function RoomComposeBox({
           type="file"
           multiple
           hidden
-          aria-label={gt("Files to attach")}
+          aria-label={gt`Files to attach`}
           onChange={(event) => {
             addFiles(Array.from(event.target.files ?? []));
             event.target.value = "";
@@ -120,7 +120,7 @@ export function RoomComposeBox({
         <Button
           size="icon-xs"
           variant="ghost-muted"
-          aria-label={gt("Attach files")}
+          aria-label={gt`Attach files`}
           onClick={() => inputRef.current?.click()}
         >
           <PaperclipIcon />
@@ -140,7 +140,7 @@ export function RoomComposeBox({
         <Button
           type="submit"
           size="icon-xs"
-          aria-label={gt("Send", { $context: "verb, sends the message" })}
+          aria-label={gt({ context: "verb, sends the message" })`Send`}
           disabled={sending || empty}
         >
           <ArrowUpIcon />

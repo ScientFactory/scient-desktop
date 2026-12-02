@@ -126,7 +126,7 @@ export function PluginKeys({
   };
   const label = pluginKeyStatusLabel(keys.data, provider, messages);
   return (
-    <DetailSection title={gt("Keys")} count={keys.data.keys.length} status={label}>
+    <DetailSection title={gt`Keys`} count={keys.data.keys.length} status={label}>
       {keys.data.keys.map((key) => (
         <div key={key.envName} className="flex min-h-14 flex-wrap items-center gap-3 px-3 py-3">
           <span className="min-w-0 flex-1 text-sm">{key.envName}</span>
@@ -135,7 +135,7 @@ export function PluginKeys({
           </span>
           <div className="w-52">
             <ApiKeyAccountPicker
-              aria-label={gt("{name} account", { name: key.envName })}
+              aria-label={gt`${{ name: key.envName }} account`}
               size="sm"
               disabled={!canBind || busy}
               value={selection?.envName === key.envName ? selection.ref : (key.accountRef ?? "")}
@@ -158,7 +158,7 @@ export function PluginKeys({
                 }),
                 ...(key.accountRef &&
                 !keys.data!.accounts.some((account) => account.ref === key.accountRef)
-                  ? [{ value: key.accountRef, name: gt("Unavailable account") }]
+                  ? [{ value: key.accountRef, name: gt`Unavailable account` }]
                   : []),
               ]}
               onChange={(event) => void change(key.envName, event.target.value)}

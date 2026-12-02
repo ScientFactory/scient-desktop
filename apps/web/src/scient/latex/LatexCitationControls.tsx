@@ -28,20 +28,20 @@ export function LatexCitationControls(props: {
   const packages = latexPackageInventory(setup.source).loaded;
   const prefix = props.notes.length === 2 ? props.notes[0]! : "";
   const forms = [
-    { value: "cite", label: gt("Citation", { $context: "citation form" }) },
+    { value: "cite", label: gt({ context: "citation form" })`Citation` },
     ...(packages.has("natbib")
       ? [
-          { value: "citep", label: gt("Parenthetical") },
-          { value: "citet", label: gt("In text") },
-          { value: "citeauthor", label: gt("Author", { $context: "citation form" }) },
-          { value: "citeyear", label: gt("Year", { $context: "citation form" }) },
+          { value: "citep", label: gt`Parenthetical` },
+          { value: "citet", label: gt`In text` },
+          { value: "citeauthor", label: gt({ context: "citation form" })`Author` },
+          { value: "citeyear", label: gt({ context: "citation form" })`Year` },
         ]
       : packages.has("biblatex")
         ? [
-            { value: "parencite", label: gt("Parenthetical") },
-            { value: "textcite", label: gt("In text") },
-            { value: "citeauthor", label: gt("Author", { $context: "citation form" }) },
-            { value: "citeyear", label: gt("Year", { $context: "citation form" }) },
+            { value: "parencite", label: gt`Parenthetical` },
+            { value: "textcite", label: gt`In text` },
+            { value: "citeauthor", label: gt({ context: "citation form" })`Author` },
+            { value: "citeyear", label: gt({ context: "citation form" })`Year` },
           ]
         : []),
   ];
@@ -51,11 +51,11 @@ export function LatexCitationControls(props: {
   const search = query.trim().toLowerCase();
   return (
     <>
-      <DockMenu icon={undefined} label={gt("References")} commandScope="latex">
+      <DockMenu icon={undefined} label={gt`References`} commandScope="latex">
         {props.keys.map((key, index) => (
           <LatexFooterSubmenu key={key} label={key}>
             <DockCommandItem disabled={!props.onOpen} onClick={() => props.onOpen?.(key)}>
-              {entries.has(key) ? gt("Edit reference") : gt("Find reference")}
+              {entries.has(key) ? gt`Edit reference` : gt`Find reference`}
             </DockCommandItem>
             <DockCommandItem
               disabled={props.disabled || index === 0}
@@ -76,13 +76,13 @@ export function LatexCitationControls(props: {
           </LatexFooterSubmenu>
         ))}
         <MenuSeparator />
-        <LatexFooterSubmenu label={gt("Add reference")} disabled={props.disabled}>
-          <LatexContextMenuForm label={gt("Find citation reference")}>
+        <LatexFooterSubmenu label={gt`Add reference`} disabled={props.disabled}>
+          <LatexContextMenuForm label={gt`Find citation reference`}>
             <Input
               size="compact"
               type="search"
-              aria-label={gt("Find citation reference")}
-              placeholder={gt("Search references")}
+              aria-label={gt`Find citation reference`}
+              placeholder={gt`Search references`}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
@@ -109,7 +109,7 @@ export function LatexCitationControls(props: {
       </DockMenu>
       <DockMenu
         icon={undefined}
-        label={gt("Form", { $context: "citation form" })}
+        label={gt({ context: "citation form" })`Form`}
         commandScope="latex"
         disabled={props.disabled}
       >
@@ -129,7 +129,7 @@ export function LatexCitationControls(props: {
       </DockMenu>
       <DockMenu
         icon={undefined}
-        label={gt("Note", { $context: "citation note" })}
+        label={gt({ context: "citation note" })`Note`}
         commandScope="latex"
         disabled={props.disabled}
         popupClassName="w-max min-w-0 max-w-(--available-width)"
@@ -157,13 +157,13 @@ function CitationNotes(props: {
   const [after, setAfter] = useState(metadataText(suffix) ?? suffix);
   const editable = metadataText(prefix) !== null && metadataText(suffix) !== null;
   return (
-    <LatexContextMenuForm label={gt("Citation notes")} width="content">
+    <LatexContextMenuForm label={gt`Citation notes`} width="content">
       {props.command !== "cite" && (
         <label>
           <T>Before citation</T>
           <Input
             size="compact"
-            aria-label={gt("Citation prefix")}
+            aria-label={gt`Citation prefix`}
             value={before}
             disabled={!editable}
             onChange={(event) => setBefore(event.target.value)}
@@ -174,7 +174,7 @@ function CitationNotes(props: {
         <T>Page / note</T>
         <Input
           size="compact"
-          aria-label={gt("Citation note")}
+          aria-label={gt`Citation note`}
           value={after}
           disabled={!editable}
           onChange={(event) => setAfter(event.target.value)}

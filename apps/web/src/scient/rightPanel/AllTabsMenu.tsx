@@ -26,7 +26,7 @@ export function AllTabsMenu<Tab extends { readonly id: string }>(props: {
             <MenuTrigger
               render={
                 <Button
-                  aria-label={gt("All tabs")}
+                  aria-label={gt`All tabs`}
                   className="shrink-0 self-center"
                   size="icon-sm"
                   variant="ghost-muted"
@@ -53,7 +53,7 @@ export function AllTabsMenu<Tab extends { readonly id: string }>(props: {
             ) : null}
             <button
               type="button"
-              aria-label={gt("Close {tab}", { tab: props.titleOf(tab) })}
+              aria-label={gt`Close ${{ tab: props.titleOf(tab) }}`}
               className="-me-1 grid size-5 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground/70 opacity-0 transition-[opacity,background-color,color] hover:bg-foreground/8 hover:text-foreground active:bg-foreground/12 focus-visible:opacity-100 group-hover/tab-row:opacity-100 group-data-highlighted/tab-row:opacity-100"
               onPointerDown={(event) => event.stopPropagation()}
               onClick={(event) => {

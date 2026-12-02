@@ -5,7 +5,7 @@ import type {
   ServerProvider,
   ServerProviderMcpServer,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
@@ -32,7 +32,7 @@ export interface AccountService {
    */
   readonly tagline: string;
   /** A `msg()` string: resolve it where it is shown. */
-  readonly description: string;
+  readonly description: string | Msg;
   readonly categories: ReadonlyArray<ExtensionCategory>;
   /**
    * Categories whose home section leaves this service to the category page, so a catalog pick
@@ -381,14 +381,8 @@ export function accountServiceForApp(app: {
     // Another agent's own route besides ChatGPT's: every agent has its own sign-in.
     description:
       claude || antigravity
-        ? msg(
-            "Each agent reaches {name} through its own sign-in. Scient never holds that sign-in.",
-            { name: app.name },
-          )
-        : msg(
-            "Codex and Scient Agent reach {name} through your ChatGPT account. Scient never holds that sign-in.",
-            { name: app.name },
-          ),
+        ? msg`Each agent reaches ${{ name: app.name }} through its own sign-in. Scient never holds that sign-in.`
+        : msg`Codex and Scient Agent reach ${{ name: app.name }} through your ChatGPT account. Scient never holds that sign-in.`,
     categories: [],
     chatgptAppId: id,
     claude,
@@ -616,21 +610,13 @@ function signedInElsewhereReason(
 ): string {
   const [first = "", second = ""] = others;
   return others.length === 1
-    ? resolve(msg("Signed in with {first}; {service} needs its ChatGPT sign-in"), {
-        first,
-        service,
-      })
+    ? resolve(msg`Signed in with ${{ first }}; ${{ service }} needs its ChatGPT sign-in`)
     : others.length === 2
-      ? resolve(msg("Signed in with {first} and {second}; {service} needs its ChatGPT sign-in"), {
-          first,
-          second,
-          service,
-        })
+      ? resolve(
+          msg`Signed in with ${{ first }} and ${{ second }}; ${{ service }} needs its ChatGPT sign-in`,
+        )
       : resolve(
-          msg(
-            "Signed in with {first} and {second} and others; {service} needs its ChatGPT sign-in",
-          ),
-          { first, second, service },
+          msg`Signed in with ${{ first }} and ${{ second }} and others; ${{ service }} needs its ChatGPT sign-in`,
         );
 }
 
@@ -673,17 +659,14 @@ function storeRoute(
     return {
       ...route,
       state: "off",
-      reason: resolve(msg("{service} is turned off in {agent}"), {
-        service: service.name,
-        agent: agent.label,
-      }),
+      reason: resolve(msg`${{ service: service.name }} is turned off in ${{ agent: agent.label }}`),
     };
   return plugin
     ? { ...route, state: "added" }
     : {
         ...route,
         state: "add",
-        reason: resolve(msg("Add the {service} plugin"), { service: service.name }),
+        reason: resolve(msg`Add the ${{ service: service.name }} plugin`),
       };
 }
 
@@ -772,7 +755,7 @@ function accountServiceRoutesFromInventory(
           : {
               ...chatgpt,
               state: "connect",
-              reason: resolve(msg("Connect {service} in ChatGPT"), { service: service.name }),
+              reason: resolve(msg`Connect ${{ service: service.name }} in ChatGPT`),
             },
       ];
     }
@@ -793,7 +776,7 @@ function accountServiceRoutesFromInventory(
           {
             ...chatgpt,
             state: "off",
-            reason: resolve(msg("{service} is turned off in Codex"), { service: service.name }),
+            reason: resolve(msg`${{ service: service.name }} is turned off in Codex`),
           },
         ];
       const email = chatGptEmail(provider);
@@ -803,7 +786,7 @@ function accountServiceRoutesFromInventory(
           : {
               ...chatgpt,
               state: "connect",
-              reason: resolve(msg("Connect {service} in ChatGPT"), { service: service.name }),
+              reason: resolve(msg`Connect ${{ service: service.name }} in ChatGPT`),
             },
       ];
     }
@@ -838,10 +821,7 @@ function accountServiceRoutesFromInventory(
           ...claude,
           state: "connect",
           reason: resolve(
-            msg("{service} is on claude.ai but failed to connect; reconnect it there"),
-            {
-              service: service.claude.name,
-            },
+            msg`${{ service: service.claude.name }} is on claude.ai but failed to connect; reconnect it there`,
           ),
         },
       ];
@@ -852,19 +832,17 @@ function accountServiceRoutesFromInventory(
         // claude.ai's own name for it, which can differ: Outlook is part of Microsoft 365.
         reason: listed.length
           ? account
-            ? resolve(msg("{service} is on claude.ai for {account} but not signed in yet"), {
-                service: service.claude.name,
-                account,
-              })
-            : resolve(msg("{service} is on claude.ai but not signed in yet"), {
-                service: service.claude.name,
-              })
+            ? resolve(
+                msg`${{ service: service.claude.name }} is on claude.ai for ${{ account }} but not signed in yet`,
+              )
+            : resolve(
+                msg`${{ service: service.claude.name }} is on claude.ai but not signed in yet`,
+              )
           : account
-            ? resolve(msg("Connect {service} on claude.ai as {account}"), {
-                service: service.claude.name,
-                account,
-              })
-            : resolve(msg("Connect {service} on claude.ai"), { service: service.claude.name }),
+            ? resolve(
+                msg`Connect ${{ service: service.claude.name }} on claude.ai as ${{ account }}`,
+              )
+            : resolve(msg`Connect ${{ service: service.claude.name }} on claude.ai`),
       },
     ];
   });

@@ -49,11 +49,11 @@ export function DataGridMinimumFilter(props: {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <MenuItem focus="edge" onClick={() => menu.launch(() => onOpenChange(true))}>
-        {gt("Filter rows…")}
+        {gt`Filter rows…`}
       </MenuItem>
       <DialogPopup finalFocus={menu.finalFocus}>
         <DialogHeader>
-          <DialogTitle>{gt("Filter rows by a minimum value")}</DialogTitle>
+          <DialogTitle>{gt`Filter rows by a minimum value`}</DialogTitle>
         </DialogHeader>
         <form
           className="flex min-h-0 flex-col"
@@ -67,9 +67,9 @@ export function DataGridMinimumFilter(props: {
         >
           <DialogPanel>
             <label className="flex flex-col gap-1 text-sm">
-              {gt("Numeric column")}
+              {gt`Numeric column`}
               <Select value={column} onValueChange={setColumn}>
-                <SelectTrigger aria-label={gt("Numeric column")}>
+                <SelectTrigger aria-label={gt`Numeric column`}>
                   <SelectValue>
                     {column === null ? undefined : props.columns[column]?.name}
                   </SelectValue>
@@ -84,7 +84,7 @@ export function DataGridMinimumFilter(props: {
               </Select>
             </label>
             <label className="flex flex-col gap-1 text-sm">
-              {gt("Keep values at or above")}
+              {gt`Keep values at or above`}
               <Input
                 type="number"
                 step="any"
@@ -104,7 +104,7 @@ export function DataGridMinimumFilter(props: {
                   setOpen(false);
                 }}
               >
-                {gt("Clear filter")}
+                {gt`Clear filter`}
               </Button>
             ) : null}
             <Button
@@ -112,7 +112,7 @@ export function DataGridMinimumFilter(props: {
               type="submit"
               disabled={column === null || !text.trim() || !Number.isFinite(Number(text))}
             >
-              {gt("Apply filter")}
+              {gt`Apply filter`}
             </Button>
           </DialogFooter>
         </form>

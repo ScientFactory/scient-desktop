@@ -1,4 +1,4 @@
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 
 import { m } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -38,13 +38,7 @@ export function startLegacyThreadMigrationToast(): () => void {
                   ),
                 )
               : m(
-                  msg(
-                    "{count, plural, one {{total} thread still needs restoration. Original data is preserved. Reopen to retry. Repeated failures need review.} other {{total} threads still need restoration. Original data is preserved. Reopen to retry. Repeated failures need review.}}",
-                    {
-                      count: pendingThreadCount,
-                      total: pendingThreadCount.toLocaleString(),
-                    },
-                  ),
+                  msg`${plural({ count: pendingThreadCount }, { one: part`${{ total: pendingThreadCount.toLocaleString() }} thread still needs restoration. Original data is preserved. Reopen to retry. Repeated failures need review.`, other: part`${{ total: pendingThreadCount.toLocaleString() }} threads still need restoration. Original data is preserved. Reopen to retry. Repeated failures need review.` })}`,
                 ),
           timeout: 0,
         });
@@ -56,13 +50,13 @@ export function startLegacyThreadMigrationToast(): () => void {
           type: "loading",
           title: m(msg("Restoring your threads…")),
           description: m(
-            msg(
-              "{count, plural, one {Migrating {total} thread from the previous version. You can keep working while this finishes.} other {Migrating {total} threads from the previous version. You can keep working while this finishes.}}",
+            msg`${plural(
+              { count: totalThreadCount },
               {
-                count: totalThreadCount,
-                total: totalThreadCount.toLocaleString(),
+                one: part`Migrating ${{ total: totalThreadCount.toLocaleString() }} thread from the previous version. You can keep working while this finishes.`,
+                other: part`Migrating ${{ total: totalThreadCount.toLocaleString() }} threads from the previous version. You can keep working while this finishes.`,
               },
-            ),
+            )}`,
           ),
           timeout: 0,
         });

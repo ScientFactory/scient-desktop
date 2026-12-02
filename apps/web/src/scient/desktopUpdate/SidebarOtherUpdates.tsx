@@ -184,7 +184,7 @@ function RowEnd({
         <AskingAction
           askId={askId}
           asking={asking}
-          label={gt("Update", { $context: "verb, installs this update" })}
+          label={gt({ context: "verb, installs this update" })`Update`}
           stops={stops}
           onAsk={onAsk}
           onRun={onUpdate}
@@ -207,7 +207,7 @@ function RowEnd({
         <AskingAction
           askId={askId}
           asking={asking}
-          label={gt("Retry")}
+          label={gt`Retry`}
           stops={stops}
           onAsk={onAsk}
           onRun={onRetry}
@@ -256,11 +256,8 @@ function OtherUpdateRowItem({
             <Link
               aria-label={
                 row.item.machine
-                  ? gt("Open {name} settings on {machine}", {
-                      name: row.item.name,
-                      machine: row.item.machine,
-                    })
-                  : gt("Open {name} settings", { name: row.item.name })
+                  ? gt`Open ${{ name: row.item.name }} settings on ${{ machine: row.item.machine }}`
+                  : gt`Open ${{ name: row.item.name }} settings`
               }
               className="text-foreground/80 underline decoration-muted-foreground/60 underline-offset-3 hover:decoration-current"
               search={{ environmentId: row.item.environmentId, instanceId }}
@@ -450,7 +447,7 @@ export function SidebarOtherUpdates({
               <AskingAction
                 asking={asking === "all"}
                 emphasis
-                label={gt("Update all")}
+                label={gt`Update all`}
                 stops={updateAllStops}
                 onAsk={() => setAsking("all")}
                 onRun={() => void runUpdateAll()}

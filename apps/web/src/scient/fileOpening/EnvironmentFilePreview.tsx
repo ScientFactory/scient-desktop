@@ -231,13 +231,13 @@ function EnvironmentImageSurface(props: {
     return (
       <FileSurfaceFailure
         title={messages(MEDIA_FAILURE_COPY.image.title)}
-        description={gt("Scient could not authorize this image.")}
+        description={gt`Scient could not authorize this image.`}
         retrying={asset.waiting === true}
         onRetry={refreshAsset}
       />
     );
   }
-  if (asset._tag !== "Success") return <CenteredLoading label={gt("Preparing image…")} />;
+  if (asset._tag !== "Success") return <CenteredLoading label={gt`Preparing image…`} />;
   if (failedUrl === asset.url) {
     return (
       <FileSurfaceFailure
@@ -316,18 +316,18 @@ function EnvironmentMediaSurface(props: {
     return (
       <FileSurfaceFailure
         title={messages(MEDIA_FAILURE_COPY[props.kind].title)}
-        description={gt("Scient could not authorize this media file.")}
+        description={gt`Scient could not authorize this media file.`}
         retrying={asset.waiting === true}
         onRetry={refreshAsset}
       />
     );
   }
-  if (asset._tag !== "Success") return <CenteredLoading label={gt("Preparing media…")} />;
+  if (asset._tag !== "Success") return <CenteredLoading label={gt`Preparing media…`} />;
   if (failure?.url === asset.url && failure.refreshToken === props.refreshToken) {
     return (
       <FileSurfaceFailure
         title={messages(MEDIA_FAILURE_COPY[props.kind].title)}
-        description={gt("Its format or codec may not be supported here.")}
+        description={gt`Its format or codec may not be supported here.`}
         onRetry={() => {
           autoRetryRef.current = { refreshToken: props.refreshToken, attempted: false };
           setFailure(null);
@@ -434,7 +434,7 @@ function EnvironmentTextSurface(props: {
     revealedTargetRef.current = revealTarget;
   };
 
-  if (load._tag === "Loading") return <CenteredLoading label={gt("Reading file…")} />;
+  if (load._tag === "Loading") return <CenteredLoading label={gt`Reading file…`} />;
   if (load._tag === "Failure") {
     return (
       <ReadFailure
@@ -523,7 +523,7 @@ function EnvironmentFileBody(props: {
       );
     case "pdf":
       return (
-        <Suspense fallback={<CenteredLoading label={gt("Preparing PDF…")} />}>
+        <Suspense fallback={<CenteredLoading label={gt`Preparing PDF…`} />}>
           <ScientPdfReader
             refreshKey={props.refreshToken}
             readerScope={props.threadRef.threadId}
@@ -673,7 +673,7 @@ export default function EnvironmentFilePreview(props: {
                   variant="ghost"
                   size="icon-xs"
                   onClick={openHtml}
-                  aria-label={gt("Open HTML in integrated browser")}
+                  aria-label={gt`Open HTML in integrated browser`}
                 />
               }
             >
@@ -692,7 +692,7 @@ export default function EnvironmentFilePreview(props: {
                   variant="ghost"
                   size="icon-xs"
                   onClick={saveCopy}
-                  aria-label={gt("Save a copy to this device")}
+                  aria-label={gt`Save a copy to this device`}
                 />
               }
             >
@@ -707,8 +707,8 @@ export default function EnvironmentFilePreview(props: {
           automaticRefreshUnavailable={freshness.automaticRefreshUnavailable}
           isPending={freshness.isPending}
           labels={{
-            reload: gt("Reload file"),
-            paused: gt("Automatic updates paused: reload file"),
+            reload: gt`Reload file`,
+            paused: gt`Automatic updates paused: reload file`,
           }}
           onReload={freshness.refresh}
           size="icon-xs"
@@ -750,7 +750,7 @@ export default function EnvironmentFilePreview(props: {
           {...(httpBaseUrl ? { onSaveCopy: saveCopy } : {})}
         />
       ) : (
-        <CenteredLoading label={gt("Inspecting file…")} />
+        <CenteredLoading label={gt`Inspecting file…`} />
       )}
     </div>
   );

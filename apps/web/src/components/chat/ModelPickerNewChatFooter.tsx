@@ -18,8 +18,8 @@ export function ModelPickerNewChatFooter(props: {
       disabled={props.disabled}
       aria-label={
         props.inline
-          ? gt("Fork to switch, continue in a new chat")
-          : gt("Fork to continue in a new chat")
+          ? gt`Fork to switch, continue in a new chat`
+          : gt`Fork to continue in a new chat`
       }
       onClick={props.onFork}
     >
@@ -28,7 +28,7 @@ export function ModelPickerNewChatFooter(props: {
           <T>Fork to switch</T>
         </span>
       ) : (
-        gt("Fork to continue in a new chat")
+        gt`Fork to continue in a new chat`
       )}
       <SplitIcon className="size-3 rotate-90 text-primary/80" />
     </Button>

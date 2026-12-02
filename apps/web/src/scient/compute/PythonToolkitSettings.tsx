@@ -118,18 +118,18 @@ export function PythonToolkitSettings({
         const phase = runtime.status?.operation?.phase;
         const label =
           pendingActions.get(toolkit.toolkitId) === "cancel"
-            ? gt("Cancelling…")
+            ? gt`Cancelling…`
             : pending
-              ? gt("Requesting…")
+              ? gt`Requesting…`
               : entry?.state === "queued"
-                ? gt("Queued")
+                ? gt`Queued`
                 : entry?.install === false
-                  ? gt("Removing…")
+                  ? gt`Removing…`
                   : phase === "verifying"
-                    ? gt("Checking…")
+                    ? gt`Checking…`
                     : phase === "installing-packages"
-                      ? gt("Installing…")
-                      : gt("Preparing…");
+                      ? gt`Installing…`
+                      : gt`Preparing…`;
         const present = installed.has(toolkit.toolkitId);
         const available = runtime.status?.installed === true;
         const update = (add: boolean) => {
@@ -155,10 +155,7 @@ export function PythonToolkitSettings({
                 <div
                   className="flex items-center gap-1"
                   role="status"
-                  aria-label={gt("{toolkit}: {status}", {
-                    toolkit: toolkit.displayName,
-                    status: label,
-                  })}
+                  aria-label={gt`${{ toolkit: toolkit.displayName }}: ${{ status: label }}`}
                 >
                   <LoaderCircleIcon aria-hidden className="size-3 animate-spin" />
                   <span className="text-xs text-muted-foreground">{label}</span>
@@ -166,7 +163,7 @@ export function PythonToolkitSettings({
                     size="icon-xs"
                     variant="ghost-muted"
                     disabled={disabled || pending}
-                    aria-label={gt("Cancel {toolkit}", { toolkit: toolkit.displayName })}
+                    aria-label={gt`Cancel ${{ toolkit: toolkit.displayName }}`}
                     onClick={() =>
                       void send(
                         { toolkitId: toolkit.toolkitId, install: entry?.install ?? true },
@@ -199,9 +196,7 @@ export function PythonToolkitSettings({
                     <T>Retry</T>
                   </TooltipTrigger>
                   <TooltipPopup>
-                    {entry?.error ??
-                      runtime.failure?.detail ??
-                      gt("The request could not be sent.")}
+                    {entry?.error ?? runtime.failure?.detail ?? gt`The request could not be sent.`}
                   </TooltipPopup>
                 </Tooltip>
               ) : active && runtime.busy ? (
@@ -226,7 +221,7 @@ export function PythonToolkitSettings({
                         <Button
                           size="icon-xs"
                           variant="ghost-muted"
-                          aria-label={gt("Manage {toolkit}", { toolkit: toolkit.displayName })}
+                          aria-label={gt`Manage ${{ toolkit: toolkit.displayName }}`}
                           disabled={disabled}
                         />
                       }
@@ -253,7 +248,7 @@ export function PythonToolkitSettings({
                     <Button
                       size="xs"
                       variant="outline"
-                      aria-label={gt("Download {toolkit}", { toolkit: toolkit.displayName })}
+                      aria-label={gt`Download ${{ toolkit: toolkit.displayName }}`}
                       disabled={disabled || !available}
                       onClick={() => update(true)}
                     >
@@ -262,8 +257,8 @@ export function PythonToolkitSettings({
                   </TooltipTrigger>
                   <TooltipPopup>
                     {!available
-                      ? gt("Set up Scient-managed Python first")
-                      : gt("Download into Scient-managed Python")}
+                      ? gt`Set up Scient-managed Python first`
+                      : gt`Download into Scient-managed Python`}
                   </TooltipPopup>
                 </Tooltip>
               )

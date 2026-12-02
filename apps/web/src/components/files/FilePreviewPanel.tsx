@@ -50,7 +50,7 @@ import { editorCompositions } from "~/scient/editorFlush/editorComposition";
 // SCIENT-FORK:END
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { CopyIcon, CheckIcon, Code2Icon, EyeIcon, Table2Icon } from "lucide-react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
@@ -2164,7 +2164,7 @@ function FilePreviewPanelContent({
     onError: (error) =>
       toastManager.add({
         type: "error",
-        title: gt("Could not copy file"),
+        title: gt`Could not copy file`,
         description: error.message,
       }),
   });
@@ -2227,7 +2227,7 @@ function FilePreviewPanelContent({
       tabIndex={-1}
       data-workspace-focus-default
       data-file-content-focus
-      aria-label={gt("File contents")}
+      aria-label={gt`File contents`}
       className="sr-only"
       onFocus={() => queueMicrotask(focusEditorFromContent)}
     />
@@ -2603,8 +2603,8 @@ function FilePreviewPanelContent({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt("Unable to open file in browser"),
-          description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+          title: gt`Unable to open file in browser`,
+          description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
         }),
       );
     })();
@@ -2639,7 +2639,7 @@ function FilePreviewPanelContent({
     }
     return (
       <div className="p-4 text-sm text-muted-foreground">
-        {fileAccess.error ?? gt("This connection cannot read host files.")}
+        {fileAccess.error ?? gt`This connection cannot read host files.`}
       </div>
     );
   }
@@ -2718,9 +2718,7 @@ function FilePreviewPanelContent({
                       {...(isRichMarkdown
                         ? {
                             normalize: normalizeMarkdownCreatePath,
-                            invalidMessage: gt(
-                              "Enter a relative Markdown path inside this workspace.",
-                            ),
+                            invalidMessage: gt`Enter a relative Markdown path inside this workspace.`,
                           }
                         : {})}
                       {...(latexRename?.includedBy
@@ -2795,7 +2793,7 @@ function FilePreviewPanelContent({
               when it switches to the source and back. */}
           {showsRawText ? (
             <FileSurfaceAction
-              label={wordWrap ? gt("Disable word wrap") : gt("Enable word wrap")}
+              label={wordWrap ? gt`Disable word wrap` : gt`Enable word wrap`}
               pressed={wordWrap}
               onPress={() => setWordWrapOverride(!wordWrap)}
             >
@@ -2823,7 +2821,7 @@ function FilePreviewPanelContent({
           ) : null}
           {copyableContents !== null ? (
             <FileSurfaceAction
-              label={isCopied ? gt("Copied") : gt("Copy contents")}
+              label={isCopied ? gt`Copied` : gt`Copy contents`}
               onPress={() => copyToClipboard(copyableContents, undefined)}
             >
               {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
@@ -2834,7 +2832,7 @@ function FilePreviewPanelContent({
           ) : null}
           {canOpenInBrowser ? (
             <FileSurfaceAction
-              label={gt("Open file in preview browser")}
+              label={gt`Open file in preview browser`}
               onPress={handleOpenInBrowser}
             >
               <Globe className="size-3.5" />
@@ -2927,11 +2925,11 @@ function FilePreviewPanelContent({
           ) : canSaveCopy && latexDownloads ? (
             <DocumentDownloadMenu
               {...latexDownloads}
-              sourceLabel={gt("LaTeX source (.tex)")}
+              sourceLabel={gt`LaTeX source (.tex)`}
               onSaveCopy={handleSaveCopy}
             />
           ) : canSaveCopy ? (
-            <FileSurfaceAction label={gt("Save a copy to this device")} onPress={handleSaveCopy}>
+            <FileSurfaceAction label={gt`Save a copy to this device`} onPress={handleSaveCopy}>
               <Download className="size-3.5" />
             </FileSurfaceAction>
           ) : null}
@@ -3013,10 +3011,7 @@ function FilePreviewPanelContent({
       !showsLargeText &&
       !showDataGrid ? (
         <div className="shrink-0 border-b border-warning/20 bg-warning-surface px-3 py-1.5 scient-reading-micro text-warning-foreground">
-          {gt(
-            "{count, plural, one {Read-only preview limited to the first 1 MB of a {formatted} byte file.} other {Read-only preview limited to the first 1 MB of a {formatted} byte file.}}",
-            { count: file.data.byteLength, formatted: sizeFormat.format(file.data.byteLength) },
-          )}
+          {gt`${plural({ count: file.data.byteLength }, { one: part`Read-only preview limited to the first 1 MB of a ${{ formatted: sizeFormat.format(file.data.byteLength) }} byte file.`, other: part`Read-only preview limited to the first 1 MB of a ${{ formatted: sizeFormat.format(file.data.byteLength) }} byte file.` })}`}
         </div>
       ) : null}
       {/* SCIENT-FORK:END */}
@@ -3132,7 +3127,7 @@ function FilePreviewPanelContent({
               withContentFocus(
                 <div
                   className="flex min-h-0 flex-1 items-center justify-center text-muted-foreground"
-                  aria-label={gt("Opening editor")}
+                  aria-label={gt`Opening editor`}
                 />,
                 loadingMayOpenEditor,
               )
@@ -3211,7 +3206,7 @@ function FilePreviewPanelContent({
                     mimeType="application/octet-stream"
                     sizeBytes={0}
                     asset={documentAsset}
-                    origin={gt("File", { $context: "label for a file opened from the workspace" })}
+                    origin={gt({ context: "label for a file opened from the workspace" })`File`}
                     embedded
                     onSaveCopy={canSaveCopy ? handleSaveCopy : undefined}
                   />
@@ -3596,13 +3591,13 @@ function LargeFileActions(props: {
   const showError = (cause: unknown) => {
     toastManager.add({
       type: "error",
-      title: gt("Could not read file"),
-      description: thrownErrorMessage(cause, m) ?? gt("Try again."),
+      title: gt`Could not read file`,
+      description: thrownErrorMessage(cause, m) ?? gt`Try again.`,
     });
   };
   return (
     <FileSurfaceAction
-      label={isCopied ? gt("Copied") : gt("Copy contents")}
+      label={isCopied ? gt`Copied` : gt`Copy contents`}
       onPress={() => {
         const copy = props.copyContents.current;
         if (!copy) return;
@@ -3645,8 +3640,8 @@ export function WorkspaceLargeTextPreview(props: {
   const showError = (cause: unknown) => {
     toastManager.add({
       type: "error",
-      title: gt("Could not read file"),
-      description: thrownErrorMessage(cause, m) ?? gt("Try again."),
+      title: gt`Could not read file`,
+      description: thrownErrorMessage(cause, m) ?? gt`Try again.`,
     });
   };
   // Each workspace mutation or manual refresh re-mints the file's URL and its embedded images' URLs.
@@ -3673,8 +3668,8 @@ export function WorkspaceLargeTextPreview(props: {
   if (assetUrl._tag === "Failure")
     return (
       <FileSurfaceFailure
-        title={gt("Couldn't open this file")}
-        description={gt("Scient couldn't load this file.")}
+        title={gt`Couldn't open this file`}
+        description={gt`Scient couldn't load this file.`}
         onRetry={() => {
           setRevision((value) => value + 1);
           void refreshAssetUrl().catch(showError);

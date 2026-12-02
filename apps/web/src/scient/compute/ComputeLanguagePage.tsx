@@ -70,7 +70,7 @@ export function ComputeSettingsUnavailable() {
   const gt = useGT();
   return (
     <SettingsPageContainer>
-      <SettingsSection title={gt("Scientific Computing")}>
+      <SettingsSection title={gt`Scientific Computing`}>
         <p className="text-sm text-muted-foreground">
           <T>This server is unavailable. Reconnect it to manage scientific runtimes.</T>
         </p>
@@ -211,7 +211,7 @@ function FoundPrograms({
       tool.name,
       tool.version,
       tool.origin === null
-        ? gt("System", { $context: "where a runtime comes from" })
+        ? gt({ context: "where a runtime comes from" })`System`
         : computeRuntimeText(tool.origin, messages),
     ]
       .filter(Boolean)
@@ -223,7 +223,7 @@ function FoundPrograms({
     chosenTool === undefined || runnable.includes(chosenTool)
       ? runnable
       : [...runnable, chosenTool];
-  const automatic = gt("Automatic · {name}", { name: runnable[0]?.name ?? name });
+  const automatic = gt`Automatic · ${{ name: runnable[0]?.name ?? name }}`;
   // A saved choice keeps the picker, which is the way back to Automatic.
   const onlyChoice = choices.length === 1 && !chosen ? choices[0] : undefined;
   return (
@@ -231,7 +231,7 @@ function FoundPrograms({
       {choices.length === 0 ? null : (
         <SettingsRow
           id={`${languageId}-runs-with`}
-          title={gt("Runs with")}
+          title={gt`Runs with`}
           control={
             onlyChoice ? (
               <span className="text-xs text-muted-foreground">{label(onlyChoice)}</span>
@@ -250,7 +250,7 @@ function FoundPrograms({
                 <SelectTrigger
                   size="sm"
                   className="w-auto max-w-64"
-                  aria-label={gt("{name} program", { name })}
+                  aria-label={gt`${{ name }} program`}
                 >
                   <SelectValue>
                     {chosenTool === undefined ? automatic : label(chosenTool)}
@@ -281,7 +281,7 @@ function FoundPrograms({
       )}
       <FoundRow
         languageId={languageId}
-        label={unknown ? gt("Couldn't check") : foundCountLabel(tools.length, messages)}
+        label={unknown ? gt`Couldn't check` : foundCountLabel(tools.length, messages)}
         onOpen={() => setOpen(true)}
         refresh={<RefreshRuntimesButton busy={busy} onRefresh={onRefresh} />}
       />
@@ -314,7 +314,7 @@ function FoundPrograms({
         >
           <AddLocationForm
             name={name}
-            action={gt("Add", { $context: "verb, adds a program location" })}
+            action={gt({ context: "verb, adds a program location" })`Add`}
             path={path}
             onPathChange={setPath}
             disabled={busy}
@@ -325,7 +325,7 @@ function FoundPrograms({
       {setup === undefined && url === undefined ? null : (
         <SettingsRow
           id={`${languageId}-installation-missing`}
-          title={gt("Needs", { $context: "what a language needs installed" })}
+          title={gt({ context: "what a language needs installed" })`Needs`}
           description={setup?.needs ?? name}
           control={
             url ? (
@@ -334,7 +334,7 @@ function FoundPrograms({
                 variant="outline"
                 render={<a href={url} target="_blank" rel="noreferrer" />}
               >
-                {gt("Get", { $context: "verb, download a language" })} <ExternalLinkIcon />
+                {gt({ context: "verb, download a language" })`Get`} <ExternalLinkIcon />
               </Button>
             ) : undefined
           }
@@ -409,7 +409,7 @@ function ProjectRuntimeDetails(props: {
     runtime?.toolkits.find((toolkit) => toolkit.toolkitId === SCIENTIFIC_PYTHON_TOOLKIT_ID)
       ?.missingRequirements ?? [];
   return (
-    <SettingsSection title={gt("Runtime for this file")}>
+    <SettingsSection title={gt`Runtime for this file`}>
       <SettingsRow
         title={
           runtime === undefined
@@ -424,9 +424,7 @@ function ProjectRuntimeDetails(props: {
       >
         {missing.length > 0 ? (
           <p className="text-xs text-muted-foreground">
-            {gt("Missing Scientific Python Toolkit packages: {packages}", {
-              packages: missing.join(", "),
-            })}
+            {gt`Missing Scientific Python Toolkit packages: ${{ packages: missing.join(", ") }}`}
           </p>
         ) : null}
       </SettingsRow>
@@ -460,7 +458,7 @@ function LanguageDetail({
         render={<Link to="/settings/scientific-computing" search={{ environmentId }} />}
       >
         <ChevronLeftIcon aria-hidden />
-        {gt("Scientific Computing")}
+        {gt`Scientific Computing`}
       </Button>
     </div>
   );

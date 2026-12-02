@@ -144,16 +144,11 @@ export function ProjectMediaFinder({
   return (
     <>
       <div className="flex items-center gap-2">
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label={gt("Back to recordings")}
-          onClick={onBack}
-        >
+        <Button size="icon-sm" variant="ghost" aria-label={gt`Back to recordings`} onClick={onBack}>
           <ArrowLeftIcon />
         </Button>
         <h1 className="text-lg font-medium">
-          {gt("In your projects")}{" "}
+          {gt`In your projects`}{" "}
           {!loading && (
             <span className="text-sm tabular-nums text-muted-foreground">{found.size}</span>
           )}
@@ -168,15 +163,15 @@ export function ProjectMediaFinder({
             size="sm"
             value={search}
             onChange={(event) => setSearch(event.currentTarget.value)}
-            aria-label={gt("Search files")}
-            placeholder={gt("Search")}
+            aria-label={gt`Search files`}
+            placeholder={gt`Search`}
           />
           {search && (
             <InputGroupAddon align="inline-end">
               <Button
                 variant="ghost"
                 size="icon-xs"
-                aria-label={gt("Clear search")}
+                aria-label={gt`Clear search`}
                 onClick={() => setSearch("")}
               >
                 <XIcon />
@@ -185,10 +180,10 @@ export function ProjectMediaFinder({
           )}
         </InputGroup>
       </div>
-      {addError && <p role="status">{gt("Could not add the files")}</p>}
+      {addError && <p role="status">{gt`Could not add the files`}</p>}
       {list.data?.some((result) => result.status === "rejected") && (
         <p role="status" className="text-sm text-muted-foreground">
-          {gt("Could not look in every project")}
+          {gt`Could not look in every project`}
         </p>
       )}
       {!loading && rows.length === 0 && (
@@ -197,7 +192,7 @@ export function ProjectMediaFinder({
             <AudioLinesIcon />
           </EmptyMedia>
           <EmptyTitle>
-            {found.size ? gt("No matching files") : gt("No other audio or video in your projects")}
+            {found.size ? gt`No matching files` : gt`No other audio or video in your projects`}
           </EmptyTitle>
         </Empty>
       )}
@@ -223,7 +218,7 @@ export function ProjectMediaFinder({
             <label className="flex min-h-12 cursor-pointer items-center gap-3 rounded-lg px-2 py-1.5 hover:bg-accent/60">
               <span className="grid size-9 shrink-0 place-items-center">
                 <Checkbox
-                  aria-label={gt("Select {file}", { file: fileName(item.source) })}
+                  aria-label={gt`Select ${{ file: fileName(item.source) }}`}
                   checked={checked}
                   onCheckedChange={(next) => toggle(item.key, next === true)}
                 />
@@ -255,10 +250,10 @@ export function ProjectMediaFinder({
         <SelectionBar
           count={selected.length}
           onClear={() => setSelection(new Set())}
-          clearLabel={gt("Clear selection")}
+          clearLabel={gt`Clear selection`}
         >
           <Button size="sm" disabled={adding} onClick={() => void add()}>
-            {gt("Add")}
+            {gt`Add`}
           </Button>
         </SelectionBar>
       )}
@@ -282,7 +277,7 @@ export function SelectionBar({
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-4 z-10 flex justify-center">
       <div className="pointer-events-auto flex items-center gap-2 rounded-full border bg-popover py-1 ps-4 pe-1 text-sm shadow-lg/5">
-        <span className="tabular-nums">{gt("{count} selected", { count })}</span>
+        <span className="tabular-nums">{gt`${{ count }} selected`}</span>
         {children}
         <Button size="icon-sm" variant="ghost" aria-label={clearLabel} onClick={onClear}>
           <XIcon />

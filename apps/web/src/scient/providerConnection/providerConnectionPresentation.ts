@@ -97,11 +97,11 @@ export function providerLifecycleFailureMessage(value: unknown, fallback: string
 }
 
 const CANCEL_RUNTIME_ACTION_LABELS = {
-  install: msg("Cancel {provider} installation"),
-  update: msg("Cancel {provider} update"),
-  repair: msg("Cancel {provider} repair"),
-  remove: msg("Cancel {provider} removal"),
-} satisfies Record<ProviderManagedRuntimeAction, string>;
+  install: (provider: string) => msg`Cancel ${{ provider }} installation`,
+  update: (provider: string) => msg`Cancel ${{ provider }} update`,
+  repair: (provider: string) => msg`Cancel ${{ provider }} repair`,
+  remove: (provider: string) => msg`Cancel ${{ provider }} removal`,
+} satisfies Record<ProviderManagedRuntimeAction, (provider: string) => unknown>;
 
 /** The accessible name of a short "Cancel" button that stops a runtime operation. */
 export function cancelRuntimeActionLabel(
@@ -109,7 +109,7 @@ export function cancelRuntimeActionLabel(
   action: ProviderManagedRuntimeAction,
   resolve: MessageResolver = m,
 ): string {
-  return resolve(CANCEL_RUNTIME_ACTION_LABELS[action], { provider: displayName });
+  return resolve(CANCEL_RUNTIME_ACTION_LABELS[action](displayName));
 }
 
 /** The message of a runtime operation that failed while doing `action`. */
@@ -136,7 +136,7 @@ export function managedRuntimeRepairMessage(
   return (
     failedRuntimeOperationMessage(operation, "repair") ??
     provider.message ??
-    resolve(msg("{provider}’s private runtime could not start.", { provider: displayName }))
+    resolve(msg`${{ provider: displayName }}’s private runtime could not start.`)
   );
 }
 

@@ -1,4 +1,4 @@
-import { msg, useMessages } from "gt-react";
+import { msg, useMessages, type Msg } from "gt-react";
 import { useSyncExternalStore } from "react";
 
 import { DOCUMENT_TEMPLATES, type BuiltInTemplateId } from "./documentTemplates";
@@ -19,19 +19,17 @@ export interface TemplateChoice {
  * because a folder template's new folder is named after it.
  */
 const BUILT_IN_TEMPLATE_LABELS = {
-  blank: msg("Blank", { $context: "LaTeX document template name" }),
-  article: msg("Article", { $context: "LaTeX document template name" }),
-  thesis: msg("Thesis", { $context: "LaTeX document template name" }),
-  "problem-set": msg("Problem set", { $context: "LaTeX document template name" }),
-  "lab-report": msg("Lab report", { $context: "LaTeX document template name" }),
-  "lecture-notes": msg("Lecture notes", { $context: "LaTeX document template name" }),
-  "grant-proposal": msg("Grant proposal", { $context: "LaTeX document template name" }),
-  "response-to-reviewers": msg("Response to reviewers", {
-    $context: "LaTeX document template name",
-  }),
-  letter: msg("Letter", { $context: "LaTeX document template name" }),
-  cv: msg("CV", { $context: "LaTeX document template name, curriculum vitae" }),
-} satisfies Readonly<Record<BuiltInTemplateId, string>>;
+  blank: msg({ context: "LaTeX document template name" })`Blank`,
+  article: msg({ context: "LaTeX document template name" })`Article`,
+  thesis: msg({ context: "LaTeX document template name" })`Thesis`,
+  "problem-set": msg({ context: "LaTeX document template name" })`Problem set`,
+  "lab-report": msg({ context: "LaTeX document template name" })`Lab report`,
+  "lecture-notes": msg({ context: "LaTeX document template name" })`Lecture notes`,
+  "grant-proposal": msg({ context: "LaTeX document template name" })`Grant proposal`,
+  "response-to-reviewers": msg({ context: "LaTeX document template name" })`Response to reviewers`,
+  letter: msg({ context: "LaTeX document template name" })`Letter`,
+  cv: msg({ context: "LaTeX document template name, curriculum vitae" })`CV`,
+} satisfies Readonly<Record<BuiltInTemplateId, string | Msg>>;
 
 /** Every template a new document can start from: Scient's, then the person's own. */
 export function useTemplateChoices(): readonly TemplateChoice[] {

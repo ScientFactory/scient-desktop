@@ -81,26 +81,21 @@ function report(result: DesktopChromeSignInResult, into: string) {
     const { copied, held, missed, google } = copyReport(result);
     const others = copied.filter((site) => !isGoogle(site));
     const alsoCopied =
-      others.length > 0 ? m(msg("Also copied: {sites}.", { sites: others.join(", ") })) : undefined;
+      others.length > 0 ? m(msg`Also copied: ${{ sites: others.join(", ") }}.`) : undefined;
     if (held.length > 0)
       toastManager.add({
         type: "info",
-        title: m(
-          msg("{into} already holds a sign-in for {sites}", { into, sites: held.join(", ") }),
-        ),
-        description: m(msg("Sign out of it in {into}, then sign in again.", { into })),
+        title: m(msg`${{ into }} already holds a sign-in for ${{ sites: held.join(", ") }}`),
+        description: m(msg`Sign out of it in ${{ into }}, then sign in again.`),
       });
     else if (missed.length > 0)
       toastManager.add({
         type: "error",
         title: m(
-          msg("Couldn't bring the sign-in for {sites} into {into}", {
-            sites: missed.join(", "),
-            into,
-          }),
+          msg`Couldn't bring the sign-in for ${{ sites: missed.join(", ") }} into ${{ into }}`,
         ),
         ...(copied.length > 0
-          ? { description: m(msg("Copied: {sites}.", { sites: copied.join(", ") })) }
+          ? { description: m(msg`Copied: ${{ sites: copied.join(", ") }}.`) }
           : {}),
       });
     else if (google === "rejected")
@@ -108,38 +103,31 @@ function report(result: DesktopChromeSignInResult, into: string) {
         type: "error",
         title: m(msg("Google didn't accept the copied sign-in")),
         description: `${m(
-          msg(
-            "Google turned down the copy in {into}. Using Google in your own browser is the reliable way.",
-            { into },
-          ),
+          msg`Google turned down the copy in ${{ into }}. Using Google in your own browser is the reliable way.`,
         )}${alsoCopied ? ` ${alsoCopied}` : ""}`,
       });
     else if (google === "accepted")
       toastManager.add({
         type: "success",
-        title: m(msg("Google accepted the sign-in in {into}", { into })),
+        title: m(msg`Google accepted the sign-in in ${{ into }}`),
         ...(alsoCopied ? { description: alsoCopied } : {}),
       });
     else if (google === "unknown")
       toastManager.add({
         type: "info",
-        title: m(
-          msg("Copied the sign-in into {into}, but couldn't check it with Google", { into }),
-        ),
+        title: m(msg`Copied the sign-in into ${{ into }}, but couldn't check it with Google`),
         ...(alsoCopied ? { description: alsoCopied } : {}),
       });
     else
       toastManager.add({
         type: "success",
-        title: m(
-          msg("Copied the sign-in for {sites} into {into}", { sites: copied.join(", "), into }),
-        ),
+        title: m(msg`Copied the sign-in for ${{ sites: copied.join(", ") }} into ${{ into }}`),
       });
   } else if (result.outcome === "nothing")
     toastManager.add({
       type: "info",
       title: browser
-        ? m(msg("No sign-in found in the {browser} window", { browser }))
+        ? m(msg`No sign-in found in the ${{ browser }} window`)
         : m(msg("No sign-in found in the browser window")),
     });
   else if (result.outcome === "no-browser")
@@ -152,7 +140,7 @@ function report(result: DesktopChromeSignInResult, into: string) {
   else if (result.outcome === "failed")
     toastManager.add({
       type: "error",
-      title: m(msg("Couldn't bring the sign-in into {into}", { into })),
+      title: m(msg`Couldn't bring the sign-in into ${{ into }}`),
     });
 }
 
@@ -258,14 +246,8 @@ export function useChromeSignIn(environmentId: EnvironmentId) {
           </DialogTitle>
           <DialogDescription>
             {open.canQuit
-              ? gt(
-                  "Sign in in the {browser} window, then click Done. {into} gets a copy of the sign-in and the window closes.",
-                  { browser: open.browser, into: open.into },
-                )
-              : gt(
-                  "Sign in in the {browser} window, then close it. {into} gets a copy of the sign-in.",
-                  { browser: open.browser, into: open.into },
-                )}
+              ? gt`Sign in in the ${{ browser: open.browser }} window, then click Done. ${{ into: open.into }} gets a copy of the sign-in and the window closes.`
+              : gt`Sign in in the ${{ browser: open.browser }} window, then close it. ${{ into: open.into }} gets a copy of the sign-in.`}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -292,7 +274,7 @@ export function useChromeSignIn(environmentId: EnvironmentId) {
           {!open.canQuit && open.phase === "committed" ? (
             // Without Done (Linux), the copy going ahead needs its own words.
             <p className="me-auto self-center text-muted-foreground text-sm">
-              {gt("Bringing it into {into}…", { into: open.into })}
+              {gt`Bringing it into ${{ into: open.into }}…`}
             </p>
           ) : null}
           <Button
@@ -310,8 +292,8 @@ export function useChromeSignIn(environmentId: EnvironmentId) {
               onClick={() => end(true)}
             >
               {open.phase === "finishing" || open.phase === "committed"
-                ? gt("Bringing it into {into}…", { into: open.into })
-                : gt("Done")}
+                ? gt`Bringing it into ${{ into: open.into }}…`
+                : gt`Done`}
             </Button>
           ) : null}
         </DialogFooter>

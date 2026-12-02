@@ -121,7 +121,7 @@ export function PluginSignInAction({
         </InlineButton>
       ) : (
         <InlineButton
-          aria-label={gt("Sign in to {server}", { server: name })}
+          aria-label={gt`Sign in to ${{ server: name }}`}
           disabled={state.phase === "opening"}
           onClick={(event) => {
             stopRowToggle(event);
@@ -129,7 +129,7 @@ export function PluginSignInAction({
           }}
           onKeyDown={stopRowToggle}
         >
-          {gt("Sign in to {server}", { server: name })}
+          {gt`Sign in to ${{ server: name }}`}
         </InlineButton>
       )}
       {state.phase === "opened" ? (

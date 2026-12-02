@@ -46,9 +46,9 @@ function LayoutDimensions(props: {
     parseFloat(width) > 0 &&
     (!height || (!!latexLayoutLength(height) && !latexLayoutLength(height)!.endsWith("%")));
   return (
-    <LatexContextMenuForm label={gt("Panel dimensions")} width="content">
+    <LatexContextMenuForm label={gt`Panel dimensions`} width="content">
       <LatexLengthField
-        label={gt("Width")}
+        label={gt`Width`}
         value={width}
         onChange={setWidth}
         relative
@@ -57,7 +57,7 @@ function LayoutDimensions(props: {
         width="content"
       />
       <LatexLengthField
-        label={gt("Height")}
+        label={gt`Height`}
         value={height}
         onChange={setHeight}
         automatic
@@ -77,12 +77,12 @@ function PanelRatios(props: { value: string; count: number; onApply: (values: nu
   const valid =
     values.length === props.count && values.every((value) => Number.isFinite(value) && value > 0);
   return (
-    <LatexContextMenuForm label={gt("Panel widths")} width="content">
+    <LatexContextMenuForm label={gt`Panel widths`} width="content">
       <label>
         <T>Ratios</T>
         <Input
           size="compact"
-          aria-label={gt("Panel width ratios")}
+          aria-label={gt`Panel width ratios`}
           value={draft}
           aria-invalid={!valid}
           onChange={(event) => setDraft(event.target.value)}
@@ -99,9 +99,9 @@ function PanelGap(props: { value: string; onApply: (gap: string) => void }) {
   const [gap, setGap] = useState(props.value === "auto" ? "3mm" : props.value);
   const valid = !!latexLayoutLength(gap) && !latexLayoutLength(gap)!.endsWith("%");
   return (
-    <LatexContextMenuForm label={gt("Panel spacing")} width="content">
+    <LatexContextMenuForm label={gt`Panel spacing`} width="content">
       <LatexLengthField
-        label={gt("Gap", { $context: "space between panels" })}
+        label={gt({ context: "space between panels" })`Gap`}
         value={gap}
         onChange={setGap}
         size="sm"
@@ -133,9 +133,9 @@ export function LatexLayoutControls({
       );
   };
   const alignmentOptions = [
-    { value: "t", label: gt("Top", { $context: "vertical alignment" }) },
-    { value: "c", label: gt("Center", { $context: "vertical alignment" }) },
-    { value: "b", label: gt("Bottom", { $context: "vertical alignment" }) },
+    { value: "t", label: gt({ context: "vertical alignment" })`Top` },
+    { value: "c", label: gt({ context: "vertical alignment" })`Center` },
+    { value: "b", label: gt({ context: "vertical alignment" })`Bottom` },
   ];
   const widths: number[] = [];
   const units: string[] = [];
@@ -162,7 +162,7 @@ export function LatexLayoutControls({
     return (
       <DockMenu
         icon={undefined}
-        label={gt("Columns", { $context: "text columns layout" })}
+        label={gt({ context: "text columns layout" })`Columns`}
         commandScope="latex"
         disabled={!editor.isEditable}
       >
@@ -184,11 +184,11 @@ export function LatexLayoutControls({
     return (
       <DockMenu
         icon={undefined}
-        label={gt("Appearance")}
+        label={gt`Appearance`}
         commandScope="latex"
         disabled={!editor.isEditable}
       >
-        <LatexFooterSubmenu label={gt("Dimensions")}>
+        <LatexFooterSubmenu label={gt`Dimensions`}>
           <LayoutDimensions
             key={source.slice(0, 100)}
             width={panel.width}
@@ -196,7 +196,7 @@ export function LatexLayoutControls({
             onApply={(width, height) => apply({ ...panel, width, height })}
           />
         </LatexFooterSubmenu>
-        <LatexFooterSubmenu label={gt("Alignment")}>
+        <LatexFooterSubmenu label={gt`Alignment`}>
           <MenuRadioGroup value={panel.alignment}>
             {alignmentOptions.map((choice) => (
               <DockCommandRadioItem
@@ -210,9 +210,9 @@ export function LatexLayoutControls({
             ))}
           </MenuRadioGroup>
         </LatexFooterSubmenu>
-        <LatexFooterSubmenu label={gt("Content alignment")} disabled={!panel.height}>
+        <LatexFooterSubmenu label={gt`Content alignment`} disabled={!panel.height}>
           <MenuRadioGroup value={panel.innerAlignment}>
-            {[...alignmentOptions, { value: "s", label: gt("Stretch") }].map((choice) => (
+            {[...alignmentOptions, { value: "s", label: gt`Stretch` }].map((choice) => (
               <DockCommandRadioItem
                 key={choice.value}
                 value={choice.value}
@@ -230,12 +230,12 @@ export function LatexLayoutControls({
     return (
       <DockMenu
         icon={undefined}
-        label={gt("Layout")}
+        label={gt`Layout`}
         commandScope="latex"
         disabled={!editor.isEditable}
       >
         <LatexFooterSubmenu
-          label={gt("Panel widths")}
+          label={gt`Panel widths`}
           disabled={node.childCount > 6 || !units.every((unit) => unit === units[0])}
         >
           <PanelRatios
@@ -245,7 +245,7 @@ export function LatexLayoutControls({
             onApply={(values) => applyRow(values, gap, false)}
           />
         </LatexFooterSubmenu>
-        <LatexFooterSubmenu label={gt("Spacing")} disabled={node.childCount > 6}>
+        <LatexFooterSubmenu label={gt`Spacing`} disabled={node.childCount > 6}>
           <MenuRadioGroup value={gap}>
             <DockCommandRadioItem
               value="auto"
@@ -255,7 +255,7 @@ export function LatexLayoutControls({
               <T>Automatic</T>
             </DockCommandRadioItem>
           </MenuRadioGroup>
-          <LatexFooterSubmenu label={gt("Custom", { $context: "custom spacing" })}>
+          <LatexFooterSubmenu label={gt({ context: "custom spacing" })`Custom`}>
             <PanelGap
               key={gap}
               value={gap || "3mm"}

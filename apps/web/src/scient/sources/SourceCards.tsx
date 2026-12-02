@@ -66,7 +66,7 @@ function authorsLine(record: SourceRecord, resolve: MessageResolver): string {
     .filter((name): name is string => Boolean(name));
   if (names.length === 0) return resolve(msg("Unknown author"));
   return names.length > 3
-    ? resolve(msg("{authors}, et al.", { authors: names.slice(0, 3).join(", ") }))
+    ? resolve(msg`${{ authors: names.slice(0, 3).join(", ") }}, et al.`)
     : names.join(", ");
 }
 
@@ -136,7 +136,7 @@ function SourceCard(props: { readonly record: SourceRecord; readonly row: Source
                   data-card-title
                   className="line-clamp-(--title-lines) font-serif text-[15px] leading-snug wrap-break-word"
                 >
-                  {record.title ?? gt("Untitled source")}
+                  {record.title ?? gt`Untitled source`}
                 </span>
               </span>
               <span className="flex shrink-0 items-end gap-2 pt-2">
@@ -157,7 +157,7 @@ function SourceCard(props: { readonly record: SourceRecord; readonly row: Source
         />
         <TooltipPopup side="top" className="max-w-72">
           {/* The card shortens the title and venue; here they are whole. */}
-          <span className="block font-medium">{record.title ?? gt("Untitled source")}</span>
+          <span className="block font-medium">{record.title ?? gt`Untitled source`}</span>
           {journal ? <span className="block">{journal}</span> : null}
           <span className="block text-muted-foreground">
             <SourceProvenance record={record} row={row} />
@@ -168,7 +168,7 @@ function SourceCard(props: { readonly record: SourceRecord; readonly row: Source
         {row.selection.size > 0 ? (
           <Checkbox
             checked={selected}
-            aria-label={gt("Select {title}", { title: record.title ?? gt("Untitled source") })}
+            aria-label={gt`Select ${{ title: record.title ?? gt`Untitled source` }}`}
             onCheckedChange={() => row.onToggleSelected(record.sourceId)}
           />
         ) : null}

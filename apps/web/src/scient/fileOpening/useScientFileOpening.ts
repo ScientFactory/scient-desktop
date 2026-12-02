@@ -72,9 +72,7 @@ export function useScientFileOpening(input: {
             type: "error",
             title: m(msg("Unable to preview HTML")),
             description: m(
-              msg("{error} Opened the source instead.", {
-                error: error instanceof Error ? error.message : m(msg("An error occurred.")),
-              }),
+              msg`${{ error: error instanceof Error ? error.message : m(msg("An error occurred.")) }} Opened the source instead.`,
             ),
           }),
         );
@@ -86,9 +84,7 @@ export function useScientFileOpening(input: {
             type: "error",
             title: m(msg("Unable to preview HTML")),
             description: m(
-              msg("{error} Opened the source instead.", {
-                error: cause instanceof Error ? cause.message : m(msg("An error occurred.")),
-              }),
+              msg`${{ error: cause instanceof Error ? cause.message : m(msg("An error occurred.")) }} Opened the source instead.`,
             ),
           }),
         );

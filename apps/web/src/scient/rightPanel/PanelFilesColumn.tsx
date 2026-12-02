@@ -61,7 +61,7 @@ export function PanelFilesToggle(props: {
   const gt = useGT();
   if (!panelFilesToggleApplies(props.surface)) return null;
   const shortcut = shortcutLabelForCommand(props.keybindings, "rightPanel.toggleFiles");
-  const label = open ? gt("Hide files") : gt("Show files");
+  const label = open ? gt`Hide files` : gt`Show files`;
   return (
     <Tooltip>
       <TooltipTrigger

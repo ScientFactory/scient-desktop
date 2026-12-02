@@ -67,10 +67,7 @@ function installingDetail(install: ScientPandocInstallState, resolve: MessageRes
     case "downloading":
       return install.bytesReceived !== null && install.totalBytes !== null
         ? resolve(
-            msg("Downloading Pandoc… {received} of {total}", {
-              received: formatMegabytes(install.bytesReceived),
-              total: formatMegabytes(install.totalBytes),
-            }),
+            msg`Downloading Pandoc… ${{ received: formatMegabytes(install.bytesReceived) }} of ${{ total: formatMegabytes(install.totalBytes) }}`,
           )
         : resolve(msg("Downloading Pandoc…"));
     case "verifying":
@@ -136,9 +133,7 @@ export function pandocToolView(input: {
     return {
       kind: "ready",
       detail: resolve(
-        msg("Pandoc {version} is installed. Word export is available.", {
-          version: status.version,
-        }),
+        msg`Pandoc ${{ version: status.version }} is installed. Word export is available.`,
       ),
       actionLabel: null,
       busy: false,
@@ -177,7 +172,7 @@ export function pandocToolView(input: {
       actionLabel:
         size === null
           ? resolve(msg("Reinstall Pandoc"))
-          : resolve(msg("Reinstall Pandoc ({size})", { size })),
+          : resolve(msg`Reinstall Pandoc (${{ size }})`),
       busy: false,
     };
   }
@@ -191,15 +186,10 @@ export function pandocToolView(input: {
             ),
           )
         : resolve(
-            msg(
-              "Word export needs Pandoc ({size}). Scient downloads the pinned release into its own folder; nothing is installed system-wide.",
-              { size },
-            ),
+            msg`Word export needs Pandoc (${{ size }}). Scient downloads the pinned release into its own folder; nothing is installed system-wide.`,
           ),
     actionLabel:
-      size === null
-        ? resolve(msg("Install Pandoc"))
-        : resolve(msg("Install Pandoc ({size})", { size })),
+      size === null ? resolve(msg("Install Pandoc")) : resolve(msg`Install Pandoc (${{ size }})`),
     busy: false,
   };
 }
@@ -210,7 +200,7 @@ export function pandocToolSummary(view: PandocToolView, resolve: MessageResolver
     case "loading":
       return resolve(msg("Checking…"));
     case "ready":
-      return resolve(msg("Ready", { $context: "Word export is ready" }));
+      return resolve(msg({ context: "Word export is ready" })`Ready`);
     case "installing":
       return resolve(msg("Installing…"));
     case "reinstall":

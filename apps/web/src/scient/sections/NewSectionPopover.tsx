@@ -100,9 +100,9 @@ function NewSectionForm(props: {
           {
             try {
               if (await onSubmit(name)) onOpenChange(false);
-              else setError(gt("The section could not be saved. Try again."));
+              else setError(gt`The section could not be saved. Try again.`);
             } catch {
-              setError(gt("The section could not be saved. Try again."));
+              setError(gt`The section could not be saved. Try again.`);
             }
           }
         } catch (error) {
@@ -126,7 +126,7 @@ function NewSectionForm(props: {
           value={name}
           autoFocus
           maxLength={80}
-          placeholder={gt("Section name")}
+          placeholder={gt`Section name`}
           onChange={(event) => {
             setName(readTypedSectionName(event));
             setError(null);
@@ -170,13 +170,10 @@ function EnvironmentSelect(props: {
         if (choice) picker.onChange(choice.environmentId);
       }}
     >
-      <SelectTrigger
-        size="xs"
-        aria-label={gt("Machine", { $context: "computer the section is on" })}
-      >
+      <SelectTrigger size="xs" aria-label={gt({ context: "computer the section is on" })`Machine`}>
         <SelectValue>
           {current ? (
-            gt("On {machine}", { machine: current.label })
+            gt`On ${{ machine: current.label }}`
           ) : (
             <span className="text-muted-foreground">
               <T>Choose a machine</T>

@@ -57,13 +57,13 @@ export function ScientRemoteImageReference(props: {
   }
 
   const video = props.kind === "video";
-  const name = props.alt.trim() || (video ? gt("Video") : gt("Image"));
+  const name = props.alt.trim() || (video ? gt`Video` : gt`Image`);
   const Icon = props.kind === "video" ? FilmIcon : ImageIcon;
   return (
     <span
       id={props.id}
       role="group"
-      aria-label={video ? gt("Web video: {name}", { name }) : gt("Web image: {name}", { name })}
+      aria-label={video ? gt`Web video: ${{ name }}` : gt`Web image: ${{ name }}`}
       data-markdown-copy={props.copyMarkdown}
       data-scient-remote-image=""
       className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-border/40 bg-muted/40 py-0.5 ps-2 pe-0.5 align-middle text-xs text-muted-foreground"
@@ -90,7 +90,7 @@ export function ScientRemoteImageReference(props: {
             target="_blank"
             rel="noopener noreferrer"
             dir="ltr"
-            aria-label={gt("Open {address} in browser", { address: props.address.label })}
+            aria-label={gt`Open ${{ address: props.address.label }} in browser`}
             className="inline-flex min-w-0 rounded-sm underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring"
           >
             <MiddleTruncate value={props.address.label} showTitle={false} />
@@ -102,8 +102,8 @@ export function ScientRemoteImageReference(props: {
         variant="outline"
         aria-label={
           video
-            ? gt("Load video from {host}", { host: props.address.host })
-            : gt("Load image from {host}", { host: props.address.host })
+            ? gt`Load video from ${{ host: props.address.host }}`
+            : gt`Load image from ${{ host: props.address.host }}`
         }
         onClick={(event) => {
           // Inside a link, loading the image must not also follow the link.
@@ -113,7 +113,7 @@ export function ScientRemoteImageReference(props: {
           allow();
         }}
       >
-        {video ? gt("Load video") : gt("Load image")}
+        {video ? gt`Load video` : gt`Load image`}
       </Button>
     </span>
   );

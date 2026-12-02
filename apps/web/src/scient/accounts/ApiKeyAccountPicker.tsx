@@ -1,5 +1,5 @@
 import type { AccountSummary, AccountsSnapshot, KeyUser } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { useGT, plural, part } from "gt-react";
 import type { ComponentProps } from "react";
 import { NativeSelect } from "~/components/ui/select";
 import { keyChoices } from "./keyChoices";
@@ -52,14 +52,12 @@ export function ApiKeyAccountPicker({
       name,
       hint ? `…${hint}` : undefined,
       scope.type === "projects"
-        ? gt("{count, plural, one {{count} project} other {{count} projects}}", {
-            count: scope.projectIds.length,
-          })
+        ? gt`${plural({ count: scope.projectIds.length }, { one: part`${{ count: scope.projectIds.length }} project`, other: part`${{ count: scope.projectIds.length }} projects` })}`
         : undefined,
       account.signIn?.state === "failed"
-        ? gt("Key refused")
+        ? gt`Key refused`
         : account.controls.access === "off"
-          ? gt("Off", { $context: "agents may not use this key" })
+          ? gt({ context: "agents may not use this key" })`Off`
           : undefined,
     ]
       .filter(Boolean)
@@ -77,15 +75,15 @@ export function ApiKeyAccountPicker({
         onChange?.(event);
       }}
     >
-      <option value="">{emptyLabel ?? gt("Choose an account")}</option>
-      <optgroup label={gt("Use an existing account")}>
+      <option value="">{emptyLabel ?? gt`Choose an account`}</option>
+      <optgroup label={gt`Use an existing account`}>
         {options.map((option) => (
           <option key={option.value} value={option.value}>
             {describe(option)}
           </option>
         ))}
       </optgroup>
-      {onAdd ? <option value={ADD}>{gt("Add new…")}</option> : null}
+      {onAdd ? <option value={ADD}>{gt`Add new…`}</option> : null}
     </NativeSelect>
   );
 }

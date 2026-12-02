@@ -101,8 +101,8 @@ export function SourceHistoryDialog(props: {
             type: "success",
             title:
               result.outcome === "unchanged"
-                ? gt("Already this version")
-                : gt("Earlier version restored"),
+                ? gt`Already this version`
+                : gt`Earlier version restored`,
           });
         } catch (cause) {
           setProblem(sourcesErrorMessage(cause));
@@ -151,7 +151,7 @@ export function SourceHistoryDialog(props: {
                   </div>
                   {revision.current ? (
                     <span className="text-xs text-muted-foreground">
-                      {gt("Current", { $context: "the newest version of a source" })}
+                      {gt({ context: "the newest version of a source" })`Current`}
                     </span>
                   ) : restoreBringsBack(revision) ? (
                     <Button
@@ -163,7 +163,7 @@ export function SourceHistoryDialog(props: {
                       {pending === revision.revision ? (
                         <LoaderCircle className="animate-spin" />
                       ) : null}
-                      {gt("Restore", { $context: "verb, restores an earlier version" })}
+                      {gt({ context: "verb, restores an earlier version" })`Restore`}
                     </Button>
                   ) : null}
                 </li>

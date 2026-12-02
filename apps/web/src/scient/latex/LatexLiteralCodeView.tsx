@@ -137,7 +137,7 @@ export function LatexLiteralCodeView(props: {
           </span>
         )}
         <LatexTextField
-          aria-label={gt("Listing caption")}
+          aria-label={gt`Listing caption`}
           rows={1}
           value={props.caption ?? ""}
           disabled={props.disabled}
@@ -230,8 +230,8 @@ export function LatexLiteralCodeView(props: {
           dir="ltr"
           aria-label={
             ["lstlisting", "tcblisting"].includes(props.environment)
-              ? gt("Code listing")
-              : gt("Literal text")
+              ? gt`Code listing`
+              : gt`Literal text`
           }
           rows={1}
           spellCheck={false}

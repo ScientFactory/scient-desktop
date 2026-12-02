@@ -1,4 +1,4 @@
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, plural, part } from "gt-react";
 import { Button } from "~/components/ui/button";
 import { LatexSelect } from "./LatexSelect";
 import { processVisualDocument, processVisualDocumentAsync } from "./visualProcessing";
@@ -245,12 +245,12 @@ export const LatexReferenceDialog = memo(
         >
           <DialogHeader>
             <DialogTitle>
-              {mode === "citation" ? gt("Insert citation") : gt("Insert cross-reference")}
+              {mode === "citation" ? gt`Insert citation` : gt`Insert cross-reference`}
             </DialogTitle>
             <DialogDescription>
               {mode === "citation"
-                ? gt("Choose one or more sources from your bibliography.")
-                : gt("Choose a labelled heading, equation, figure, table, or statement.")}
+                ? gt`Choose one or more sources from your bibliography.`
+                : gt`Choose a labelled heading, equation, figure, table, or statement.`}
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
@@ -262,10 +262,10 @@ export const LatexReferenceDialog = memo(
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder={
                   mode === "citation"
-                    ? gt("Search title, author, year, or key…")
-                    : gt("Find a section, equation, figure, or table…")
+                    ? gt`Search title, author, year, or key…`
+                    : gt`Find a section, equation, figure, or table…`
                 }
-                aria-label={gt("Search references")}
+                aria-label={gt`Search references`}
               />
               <div className="scient-writing-choices">
                 {choices.map(({ entry, identity }) => (
@@ -286,7 +286,7 @@ export const LatexReferenceDialog = memo(
                     <span>
                       <strong>
                         {/* The worker reads long documents in English; its equations are named here. */}
-                        {entry.command === "eqref" ? gt("Equation") : entry.title}
+                        {entry.command === "eqref" ? gt`Equation` : entry.title}
                       </strong>
                       <small>{entry.detail}</small>
                     </span>
@@ -295,49 +295,43 @@ export const LatexReferenceDialog = memo(
                 {choices.length === 0 ? (
                   <p>
                     {objectsPending && mode === "reference"
-                      ? gt("Reading document references…")
+                      ? gt`Reading document references…`
                       : pending && mode === "citation"
-                        ? gt("Reading project bibliography…")
+                        ? gt`Reading project bibliography…`
                         : mode === "citation"
-                          ? gt(
-                              "No matching bibliography entries. Link a .bib file in LaTeX, or enter a citation key below.",
-                            )
-                          : gt(
-                              "No matching labelled objects in this file. Add a reference label to an object, or enter a key below.",
-                            )}
+                          ? gt`No matching bibliography entries. Link a .bib file in LaTeX, or enter a citation key below.`
+                          : gt`No matching labelled objects in this file. Add a reference label to an object, or enter a key below.`}
                   </p>
                 ) : null}
               </div>
               {unavailable.length && mode === "citation" ? (
                 <p role="status">
-                  {gt("Could not read: {paths}. You can still insert a key.", {
-                    paths: unavailable.join(", "),
-                  })}
+                  {gt`Could not read: ${{ paths: unavailable.join(", ") }}. You can still insert a key.`}
                 </p>
               ) : null}
               <label className="scient-writing-field">
                 {mode === "citation"
-                  ? gt("Citation form")
-                  : gt("Display", { $context: "reference display" })}
+                  ? gt`Citation form`
+                  : gt({ context: "reference display" })`Display`}
                 <LatexSelect
                   value={form}
                   onValueChange={(value) => setForm(value)}
-                  aria-label={mode === "citation" ? gt("Citation form") : gt("Reference display")}
+                  aria-label={mode === "citation" ? gt`Citation form` : gt`Reference display`}
                   options={[
-                    { value: "automatic", label: gt("Document default") },
+                    { value: "automatic", label: gt`Document default` },
                     ...(mode === "citation"
                       ? biblatex || natbib
                         ? [
-                            { value: "parenthetical", label: gt("Parenthetical") },
-                            { value: "text", label: gt("In the sentence") },
+                            { value: "parenthetical", label: gt`Parenthetical` },
+                            { value: "text", label: gt`In the sentence` },
                           ]
                         : []
                       : [
                           {
                             value: "number",
-                            label: gt("Number", { $context: "reference display" }),
+                            label: gt({ context: "reference display" })`Number`,
                           },
-                          { value: "page", label: gt("Page number") },
+                          { value: "page", label: gt`Page number` },
                         ]),
                   ]}
                 />
@@ -346,24 +340,15 @@ export const LatexReferenceDialog = memo(
                 <div className="grid gap-2">
                   <p>
                     {mode === "citation"
-                      ? gt(
-                          "{count, plural, one {{count} source selected} other {{count} sources selected}}",
-                          { count: selected.length },
-                        )
+                      ? gt`${plural({ count: selected.length }, { one: part`${{ count: selected.length }} source selected`, other: part`${{ count: selected.length }} sources selected` })}`
                       : selectedChoice?.command === "eqref"
-                        ? gt("Equation")
+                        ? gt`Equation`
                         : selectedChoice?.title}
                   </p>
                   <p className="text-sm text-muted-foreground">
                     {mode === "citation"
-                      ? gt(
-                          "Citation keys: {keys}. Appearance follows the document; final numbers appear after compilation.",
-                          { keys },
-                        )
-                      : gt(
-                          "Reference label: {keys}. Appearance follows the document; final numbers appear after compilation.",
-                          { keys },
-                        )}
+                      ? gt`Citation keys: ${{ keys }}. Appearance follows the document; final numbers appear after compilation.`
+                      : gt`Reference label: ${{ keys }}. Appearance follows the document; final numbers appear after compilation.`}
                   </p>
                   {librarySelectedWithoutBibliography ? (
                     <p className="text-sm text-muted-foreground">
@@ -371,7 +356,7 @@ export const LatexReferenceDialog = memo(
                     </p>
                   ) : null}
                   <Button disabled={!validKeys(keys)} onClick={() => insert(command, keys)}>
-                    {mode === "citation" ? gt("Insert citation") : gt("Insert reference")}
+                    {mode === "citation" ? gt`Insert citation` : gt`Insert reference`}
                   </Button>
                 </div>
               )}
@@ -392,7 +377,7 @@ export const LatexReferenceDialog = memo(
                 }}
               >
                 <label>
-                  {mode === "citation" ? gt("Known keys (comma-separated)") : gt("Known label")}
+                  {mode === "citation" ? gt`Known keys (comma-separated)` : gt`Known label`}
                   <input
                     value={key}
                     onChange={(event) => setKey(event.target.value)}

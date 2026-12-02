@@ -28,7 +28,7 @@ function sourceKindLabel(kind: string): string {
     case "yaml":
       return m(msg("YAML source"));
     default:
-      return kind.trim().length > 0 ? m(msg("{kind} source", { kind })) : m(msg("Raw source"));
+      return kind.trim().length > 0 ? m(msg`${{ kind }} source`) : m(msg("Raw source"));
   }
 }
 

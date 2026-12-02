@@ -169,9 +169,7 @@ export function ClaudeInlineSetup(props: {
       try {
         await startReviewedClaudeRuntimeAction(props.controller, "install");
       } catch (error) {
-        setLocalError(
-          providerLifecycleFailureMessage(error, gt("Scient could not install Claude.")),
-        );
+        setLocalError(providerLifecycleFailureMessage(error, gt`Scient could not install Claude.`));
       }
     } catch (cause) {
       actionFailure = { cause };
@@ -188,9 +186,7 @@ export function ClaudeInlineSetup(props: {
       try {
         await updateClaudeRuntime(props.controller, props.provider);
       } catch (error) {
-        setLocalError(
-          providerLifecycleFailureMessage(error, gt("Scient could not update Claude.")),
-        );
+        setLocalError(providerLifecycleFailureMessage(error, gt`Scient could not update Claude.`));
       }
     } catch (cause) {
       actionFailure = { cause };
@@ -213,9 +209,7 @@ export function ClaudeInlineSetup(props: {
           props.onRepairSucceeded?.();
         }
       } catch (error) {
-        setLocalError(
-          providerLifecycleFailureMessage(error, gt("Scient could not repair Claude.")),
-        );
+        setLocalError(providerLifecycleFailureMessage(error, gt`Scient could not repair Claude.`));
       }
     } catch (cause) {
       actionFailure = { cause };
@@ -234,7 +228,7 @@ export function ClaudeInlineSetup(props: {
         await props.controller.cancelRuntime(activeRuntimeOperation.operationId);
       } catch (error) {
         setLocalError(
-          providerLifecycleFailureMessage(error, gt("Scient could not cancel Claude setup.")),
+          providerLifecycleFailureMessage(error, gt`Scient could not cancel Claude setup.`),
         );
       }
     } catch (cause) {
@@ -254,7 +248,7 @@ export function ClaudeInlineSetup(props: {
         await startClaudeSignIn(props.controller, method);
       } catch (error) {
         setLocalError(
-          providerLifecycleFailureMessage(error, gt("Scient could not start Claude sign in.")),
+          providerLifecycleFailureMessage(error, gt`Scient could not start Claude sign in.`),
         );
       }
     } catch (cause) {
@@ -279,7 +273,7 @@ export function ClaudeInlineSetup(props: {
         setLocalError(
           providerLifecycleFailureMessage(
             error,
-            gt("Scient could not return the one-time code to Claude."),
+            gt`Scient could not return the one-time code to Claude.`,
           ),
         );
       }
@@ -300,7 +294,7 @@ export function ClaudeInlineSetup(props: {
       setLocalError(
         providerLifecycleFailureMessage(
           error,
-          gt("Scient could not open Claude’s fallback sign-in page."),
+          gt`Scient could not open Claude’s fallback sign-in page.`,
         ),
       );
     }
@@ -317,7 +311,7 @@ export function ClaudeInlineSetup(props: {
         await props.controller.cancelConnection(activeConnectionOperation.operationId);
       } catch (error) {
         setLocalError(
-          providerLifecycleFailureMessage(error, gt("Scient could not cancel Claude sign in.")),
+          providerLifecycleFailureMessage(error, gt`Scient could not cancel Claude sign in.`),
         );
       }
     } catch (cause) {
@@ -350,10 +344,10 @@ export function ClaudeInlineSetup(props: {
           icon={<LoaderIcon className="size-5 animate-spin text-primary" />}
           title={
             updating
-              ? gt("Updating Claude")
+              ? gt`Updating Claude`
               : repairing
-                ? gt("Repairing Claude")
-                : gt("Installing Claude")
+                ? gt`Repairing Claude`
+                : gt`Installing Claude`
           }
         />
         {activeRuntimeOperation ? (
@@ -406,7 +400,7 @@ export function ClaudeInlineSetup(props: {
           body={error}
           icon={<TriangleAlertIcon className="size-5 text-warning" />}
           role="alert"
-          title={gt("Claude needs repair")}
+          title={gt`Claude needs repair`}
         />
         <AssistedSetupActions>
           <Button onClick={() => void repair()} size="sm" type="button" variant="ghost-primary">
@@ -427,13 +421,8 @@ export function ClaudeInlineSetup(props: {
           body={
             error ??
             (canInstall
-              ? gt("Claude is not installed on {computer}.", {
-                  computer: providerRuntimeComputerLabel(props.provider, messages),
-                })
-              : gt(
-                  "Assisted installation is not available for {computer}. You can use an existing Claude installation.",
-                  { computer: providerRuntimeComputerLabel(props.provider, messages) },
-                ))
+              ? gt`Claude is not installed on ${{ computer: providerRuntimeComputerLabel(props.provider, messages) }}.`
+              : gt`Assisted installation is not available for ${{ computer: providerRuntimeComputerLabel(props.provider, messages) }}. You can use an existing Claude installation.`)
           }
           icon={
             error ? (
@@ -443,19 +432,19 @@ export function ClaudeInlineSetup(props: {
             )
           }
           role={error ? "alert" : undefined}
-          title={error ? gt("Claude installation couldn’t finish") : gt("Install Claude")}
+          title={error ? gt`Claude installation couldn’t finish` : gt`Install Claude`}
         />
         {canInstall ? (
           <AssistedSetupActions>
             <Button
-              aria-label={error ? gt("Retry installation of Claude") : gt("Install Claude")}
+              aria-label={error ? gt`Retry installation of Claude` : gt`Install Claude`}
               onClick={() => void install()}
               size="sm"
               type="button"
               variant="ghost-primary"
             >
               {error ? <RefreshCwIcon aria-hidden /> : <DownloadIcon aria-hidden />}
-              {error ? gt("Retry installation") : gt("Install")}
+              {error ? gt`Retry installation` : gt`Install`}
             </Button>
           </AssistedSetupActions>
         ) : null}
@@ -471,12 +460,10 @@ export function ClaudeInlineSetup(props: {
       <AssistedSetupFrame>
         <AssistedSetupStatus
           body={
-            verifying
-              ? gt("Finding your available models…")
-              : gt("Complete sign-in in your browser.")
+            verifying ? gt`Finding your available models…` : gt`Complete sign-in in your browser.`
           }
           icon={<LoaderIcon className="size-5 animate-spin text-primary" />}
-          title={verifying ? gt("Checking your account") : gt("Finish signing in")}
+          title={verifying ? gt`Checking your account` : gt`Finish signing in`}
         />
         {activeConnectionOperation &&
         activeConnectionOperation.acceptsAuthorizationCode !== false ? (
@@ -511,7 +498,7 @@ export function ClaudeInlineSetup(props: {
           ) : null}
           {activeConnectionOperation ? (
             <Button
-              aria-label={gt("Cancel Claude sign-in")}
+              aria-label={gt`Cancel Claude sign-in`}
               disabled={pendingAction === "cancel-sign-in" || pendingAction === "submit-code"}
               onClick={() => void cancelSignIn()}
               size="sm"
@@ -534,10 +521,10 @@ export function ClaudeInlineSetup(props: {
           body={
             props.provider.message ??
             (hasModels
-              ? gt("Claude is connected, but its readiness check did not finish.")
-              : gt("Claude is connected but did not report an available model."))
+              ? gt`Claude is connected, but its readiness check did not finish.`
+              : gt`Claude is connected but did not report an available model.`)
           }
-          title={gt("Claude needs attention")}
+          title={gt`Claude needs attention`}
           warning
           diagnostics={runtimeDiagnostics}
         />
@@ -570,7 +557,7 @@ export function ClaudeInlineSetup(props: {
     return (
       <AssistedSetupStatusFrame
         accountAction={props.accountAction}
-        title={gt("Claude is ready")}
+        title={gt`Claude is ready`}
         body={
           accountLabel && isSubscriptionAccount ? (
             <T>
@@ -582,9 +569,9 @@ export function ClaudeInlineSetup(props: {
               is connected.
             </T>
           ) : accountLabel ? (
-            gt("{account} is connected.", { account: accountLabel })
+            gt`${{ account: accountLabel }} is connected.`
           ) : (
-            gt("Claude is connected.")
+            gt`Claude is connected.`
           )
         }
       />
@@ -594,11 +581,11 @@ export function ClaudeInlineSetup(props: {
   if (props.provider.auth.required === false) {
     return (
       <AssistedSetupStatusFrame
-        title={isReady ? gt("Claude is ready") : gt("Claude needs attention")}
+        title={isReady ? gt`Claude is ready` : gt`Claude needs attention`}
         body={
           isReady
-            ? gt("This Claude setup does not require account sign-in.")
-            : (props.provider.message ?? gt("Claude did not report an available model."))
+            ? gt`This Claude setup does not require account sign-in.`
+            : (props.provider.message ?? gt`Claude did not report an available model.`)
         }
         warning={!isReady}
         diagnostics={isReady ? undefined : runtimeDiagnostics}
@@ -609,8 +596,8 @@ export function ClaudeInlineSetup(props: {
   if (!signInMethod) {
     return (
       <AssistedSetupStatusFrame
-        title={gt("Claude needs setup")}
-        body={gt("Finish configuring this custom Claude provider in Settings.")}
+        title={gt`Claude needs setup`}
+        body={gt`Finish configuring this custom Claude provider in Settings.`}
         warning
         diagnostics={runtimeDiagnostics}
       />
@@ -627,8 +614,8 @@ export function ClaudeInlineSetup(props: {
         body={
           signInError ??
           (signInMethod === "claude_subscription"
-            ? gt("Sign in with your existing Claude subscription. Scient never sees your password.")
-            : gt("Connect your Anthropic Console account. Scient never sees your password."))
+            ? gt`Sign in with your existing Claude subscription. Scient never sees your password.`
+            : gt`Connect your Anthropic Console account. Scient never sees your password.`)
         }
         icon={
           signInError ? (
@@ -638,7 +625,7 @@ export function ClaudeInlineSetup(props: {
           )
         }
         role={signInError ? "alert" : undefined}
-        title={signInError ? gt("Claude sign-in didn’t finish") : gt("Sign in required")}
+        title={signInError ? gt`Claude sign-in didn’t finish` : gt`Sign in required`}
       />
       <AssistedSetupActions>
         {alternateSignInMethod ? (
@@ -649,12 +636,12 @@ export function ClaudeInlineSetup(props: {
             variant="ghost-muted"
           >
             {alternateSignInMethod === "claude_console"
-              ? gt("Use Anthropic Console")
-              : gt("Use Claude subscription")}
+              ? gt`Use Anthropic Console`
+              : gt`Use Claude subscription`}
           </Button>
         ) : null}
         <Button
-          aria-label={signInError ? gt("Try again to sign in to Claude") : undefined}
+          aria-label={signInError ? gt`Try again to sign in to Claude` : undefined}
           onClick={() => void signIn()}
           size="sm"
           type="button"
@@ -662,10 +649,10 @@ export function ClaudeInlineSetup(props: {
         >
           {signInError ? <RefreshCwIcon aria-hidden /> : <ExternalLinkIcon aria-hidden />}
           {signInError
-            ? gt("Try sign in again")
+            ? gt`Try sign in again`
             : signInMethod === "claude_subscription"
-              ? gt("Sign in to Claude")
-              : gt("Sign in with Console")}
+              ? gt`Sign in to Claude`
+              : gt`Sign in with Console`}
         </Button>
       </AssistedSetupActions>
       {signInError && !props.managedRuntimePresentedExternally ? (

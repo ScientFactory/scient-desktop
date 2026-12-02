@@ -44,7 +44,7 @@ export function TemplateCard(props: {
           <TemplatePage picture={props.picture} width={CARD_WIDTH} cropped />
           <button
             type="button"
-            aria-label={gt("Expand {name} preview", { name: props.name })}
+            aria-label={gt`Expand ${{ name: props.name }} preview`}
             className="absolute inset-0 cursor-zoom-in rounded-[inherit] outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             onClick={(event) => {
               event.stopPropagation();

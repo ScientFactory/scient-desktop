@@ -59,16 +59,14 @@ export function NotebookSweepDialog(props: {
     >
       <DialogPopup>
         <DialogHeader>
-          <DialogTitle>
-            {gt("Run for each {parameter} value", { parameter: parameter.name })}
-          </DialogTitle>
+          <DialogTitle>{gt`Run for each ${{ parameter: parameter.name }} value`}</DialogTitle>
           <DialogDescription>
             <T>Enter up to 20 values, one per line. Each run saves an alternative.</T>
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
           <Textarea
-            aria-label={gt("Values")}
+            aria-label={gt`Values`}
             aria-invalid={invalid || count > 20}
             value={draft}
             rows={5}

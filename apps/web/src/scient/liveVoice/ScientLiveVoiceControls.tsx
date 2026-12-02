@@ -1,5 +1,5 @@
 import type { LiveVoicePhase } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { AudioLinesIcon, CircleAlertIcon, MicIcon, MicOffIcon, PhoneOffIcon } from "lucide-react";
 
 import { ComposerBanner } from "../../components/chat/ComposerBanner.tsx";
@@ -15,12 +15,12 @@ import { cn } from "../../lib/utils.ts";
 import type { VoiceDraftOrigin } from "../voice/voiceDraftDelivery.ts";
 import type { ScientLiveVoiceCall } from "./useScientLiveVoiceCall.ts";
 
-const PHASE_LABELS: Record<LiveVoicePhase, string> = {
+const PHASE_LABELS: Record<LiveVoicePhase, string | Msg> = {
   connecting: msg("Connecting…"),
-  listening: msg("Listening", { $context: "voice call status" }),
+  listening: msg({ context: "voice call status" })`Listening`,
   working: msg("Working on it"),
-  speaking: msg("Speaking", { $context: "voice call status" }),
-  muted: msg("Muted", { $context: "voice call status" }),
+  speaking: msg({ context: "voice call status" })`Speaking`,
+  muted: msg({ context: "voice call status" })`Muted`,
   error: msg("Connection problem"),
 };
 
@@ -37,7 +37,7 @@ export function ScientLiveVoiceButton({
 }) {
   const gt = useGT();
   if (call.state.status !== "idle" && call.state.status !== "failed") return null;
-  const label = unavailableReason ?? gt("Talk with Scient Agent");
+  const label = unavailableReason ?? gt`Talk with Scient Agent`;
   return (
     <TooltipProvider delay={40} closeDelay={0} timeout={300}>
       <Tooltip>
@@ -106,7 +106,7 @@ function MuteButton({ call }: { readonly call: ScientLiveVoiceCall }) {
       <TooltipTrigger
         render={
           <Button
-            aria-label={muted ? gt("Unmute") : gt("Mute")}
+            aria-label={muted ? gt`Unmute` : gt`Mute`}
             aria-pressed={muted}
             disabled={!active}
             onClick={() => call.setMuted(!muted)}
@@ -117,7 +117,7 @@ function MuteButton({ call }: { readonly call: ScientLiveVoiceCall }) {
       >
         {muted ? <MicOffIcon /> : <MicIcon />}
       </TooltipTrigger>
-      <TooltipPopup>{muted ? gt("Unmute") : gt("Mute")}</TooltipPopup>
+      <TooltipPopup>{muted ? gt`Unmute` : gt`Mute`}</TooltipPopup>
     </Tooltip>
   );
 }
@@ -135,7 +135,7 @@ function FailureBanner({ call }: { readonly call: ScientLiveVoiceCall }) {
           {call.state.message}
         </ComposerBanner.Content>
         <ComposerBanner.Actions>
-          <ComposerBanner.Dismiss aria-label={gt("Dismiss")} onClick={call.dismiss} />
+          <ComposerBanner.Dismiss aria-label={gt`Dismiss`} onClick={call.dismiss} />
         </ComposerBanner.Actions>
       </ComposerBanner.Row>
     </ComposerBanner.Root>
@@ -157,7 +157,7 @@ export function ScientLiveVoiceCard({ call }: { readonly call: ScientLiveVoiceCa
   const { phase, level, caption } = callView(call);
   return (
     <div
-      aria-label={gt("Voice call")}
+      aria-label={gt`Voice call`}
       className="absolute end-0 bottom-full z-10 mb-2 w-[min(20rem,100%)]"
     >
       <ComposerBanner.Root detached density="spacious">
@@ -186,7 +186,7 @@ export function ScientLiveVoiceCard({ call }: { readonly call: ScientLiveVoiceCa
               <TooltipTrigger
                 render={
                   <Button
-                    aria-label={gt("End call")}
+                    aria-label={gt`End call`}
                     onClick={call.hangUp}
                     size="icon-sm"
                     variant="round-destructive"

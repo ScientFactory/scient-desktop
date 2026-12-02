@@ -133,7 +133,7 @@ export function OverleafUndoDialog(props: {
           <DialogTitle>
             <span className="flex items-center gap-2">
               <OverleafMark aria-hidden className="size-4" />
-              {send ? gt("Undo send #{number}", { number: send.attemptNumber }) : gt("Undo send")}
+              {send ? gt`Undo send #${{ number: send.attemptNumber }}` : gt`Undo send`}
             </span>
           </DialogTitle>
         </DialogHeader>
@@ -160,7 +160,7 @@ export function OverleafUndoDialog(props: {
               <T>No send to undo.</T>
             </p>
           ) : (
-            <ul className="flex flex-col" aria-label={gt("What Undo puts back")}>
+            <ul className="flex flex-col" aria-label={gt`What Undo puts back`}>
               {send.changes.map((change) => (
                 <li key={changeName(change)} className="flex min-w-0 items-center gap-2 py-0.5">
                   <span className="w-28 shrink-0 text-xs text-muted-foreground">
@@ -183,7 +183,7 @@ export function OverleafUndoDialog(props: {
                 <T>Cancel</T>
               </Button>
               <Button type="button" size="sm" disabled={busy} onClick={() => void undo(send)}>
-                {busy ? gt("Undoing…") : gt("Undo", { $context: "button, undoes the send" })}
+                {busy ? gt`Undoing…` : gt({ context: "button, undoes the send" })`Undo`}
               </Button>
             </>
           )}

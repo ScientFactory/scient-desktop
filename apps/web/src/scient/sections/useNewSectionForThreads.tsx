@@ -194,9 +194,7 @@ export function useNewSectionForThreads(
           type: "error",
           title: m(msg("Section not created everywhere")),
           description: m(
-            msg("Could not create it on {computers}. Those threads were not moved.", {
-              computers: labels.join(", "),
-            }),
+            msg`Could not create it on ${{ computers: labels.join(", ") }}. Those threads were not moved.`,
           ),
         }),
       );

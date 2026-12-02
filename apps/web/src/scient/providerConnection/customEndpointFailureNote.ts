@@ -12,15 +12,9 @@ export function customEndpointFailureNote(
   if (endpoint === undefined) return null;
   return endpoint.source === "claude-settings"
     ? resolve(
-        msg(
-          "This request went to {endpoint}, not to Anthropic. It is set by ANTHROPIC_BASE_URL in Claude's settings.",
-          { endpoint: endpoint.origin },
-        ),
+        msg`This request went to ${{ endpoint: endpoint.origin }}, not to Anthropic. It is set by ANTHROPIC_BASE_URL in Claude's settings.`,
       )
     : resolve(
-        msg(
-          "This request went to {endpoint}, not to Anthropic. It is set by the ANTHROPIC_BASE_URL environment variable, in this provider's settings or on this computer.",
-          { endpoint: endpoint.origin },
-        ),
+        msg`This request went to ${{ endpoint: endpoint.origin }}, not to Anthropic. It is set by the ANTHROPIC_BASE_URL environment variable, in this provider's settings or on this computer.`,
       );
 }

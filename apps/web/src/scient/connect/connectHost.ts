@@ -77,9 +77,7 @@ export function describeScientConnectHost(
     case "waiting-to-retry":
       return status.retryReason
         ? resolve(
-            msg("Scient Connect isn't set up yet; trying again shortly. {reason}", {
-              reason: status.retryReason,
-            }),
+            msg`Scient Connect isn't set up yet; trying again shortly. ${{ reason: status.retryReason }}`,
           )
         : resolve(msg("Scient Connect isn't set up yet; trying again shortly."));
     case "blocked": {
@@ -88,10 +86,7 @@ export function describeScientConnectHost(
       switch (block.reason) {
         case "limit":
           return resolve(
-            msg(
-              "Your account already has {count} computers on Scient Connect. Remove one to add this computer.",
-              { count: block.maxTunnels },
-            ),
+            msg`Your account already has ${{ count: block.maxTunnels }} computers on Scient Connect. Remove one to add this computer.`,
           );
         case "policy":
           return block.message;
@@ -101,14 +96,10 @@ export function describeScientConnectHost(
           );
         case "install":
           return resolve(
-            msg("Scient Connect could not be installed on this computer. {reason}", {
-              reason: block.message,
-            }),
+            msg`Scient Connect could not be installed on this computer. ${{ reason: block.message }}`,
           );
         case "failed":
-          return resolve(
-            msg("Scient Connect could not be set up. {reason}", { reason: block.message }),
-          );
+          return resolve(msg`Scient Connect could not be set up. ${{ reason: block.message }}`);
       }
     }
   }

@@ -20,7 +20,7 @@ export const ReaderPageThumbnail = forwardRef<
       type="button"
       className="scient-reader-page-thumbnail"
       data-active={active || undefined}
-      aria-label={gt("Go to page {pageNumber}", { pageNumber })}
+      aria-label={gt`Go to page ${{ pageNumber }}`}
       aria-current={active ? "page" : undefined}
       onClick={() => onSelect(pageNumber)}
     >

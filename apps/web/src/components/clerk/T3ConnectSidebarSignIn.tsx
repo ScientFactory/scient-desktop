@@ -92,7 +92,7 @@ function ConfiguredT3ConnectRailAccount() {
     );
   }
   if (!loadFailed && !isLoaded) return null;
-  const label = loadFailed ? gt("Retry Scient Connect") : gt("Sign in to Scient Connect");
+  const label = loadFailed ? gt`Retry Scient Connect` : gt`Sign in to Scient Connect`;
   return (
     <SidebarMenuItem className="flex shrink-0 flex-col items-center">
       {RAIL_ACCOUNT_DIVIDER}

@@ -1,4 +1,4 @@
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { serverEnvironment } from "~/state/server";
 import { keyUseLabel, keyUseLink, referencedKeyUses } from "./keyUses";
@@ -113,11 +113,11 @@ export function AccountField({
   );
 }
 
-const FIELD_LABELS: Readonly<Record<string, string>> = {
+const FIELD_LABELS: Readonly<Record<string, string | Msg>> = {
   password: msg("Password"),
   totp: msg("2FA key"),
   recovery: msg("Backup codes"),
-  token: msg("Key", { $context: "an API key, the secret value" }),
+  token: msg({ context: "an API key, the secret value" })`Key`,
   clientCert: msg("Client certificate"),
   clientKey: msg("Client key"),
   caCert: msg("CA certificate"),
@@ -215,7 +215,7 @@ function SecretField({
         {links.length > 0 ? (
           <Menu>
             <MenuTrigger render={<Button size="xs" variant="ghost-muted" />}>
-              {source === "scient" ? gt("Use existing") : gt("Change")}
+              {source === "scient" ? gt`Use existing` : gt`Change`}
               <ChevronDownIcon aria-hidden className="-me-1 size-3 shrink-0 opacity-50" />
             </MenuTrigger>
             <MenuPopup align="end">
@@ -244,9 +244,7 @@ function SecretField({
           aria-label={label}
           type="password"
           autoComplete="off"
-          placeholder={
-            saved ? gt("Saved") : OPTIONAL_FIELDS.has(field) ? gt("Optional") : undefined
-          }
+          placeholder={saved ? gt`Saved` : OPTIONAL_FIELDS.has(field) ? gt`Optional` : undefined}
           onChange={() => {
             onChange(undefined);
           }}
@@ -256,8 +254,8 @@ function SecretField({
           <div className="grid gap-2">
             <Input
               type="search"
-              aria-label={gt("Search keychain")}
-              placeholder={gt("Search keychain")}
+              aria-label={gt`Search keychain`}
+              placeholder={gt`Search keychain`}
               onChange={(event) => {
                 const query = event.target.value.trim();
                 void load(query ? { query } : {}).then((result) => {
@@ -266,7 +264,7 @@ function SecretField({
               }}
             />
             <NativeSelect
-              aria-label={gt("Keychain item")}
+              aria-label={gt`Keychain item`}
               value={String(
                 candidates.candidates.findIndex(
                   (item) => item.service === service && item.account === account,
@@ -282,7 +280,7 @@ function SecretField({
               }}
             >
               <option value="-1" disabled>
-                {gt("Choose an item")}
+                {gt`Choose an item`}
               </option>
               {candidates.candidates.map((item, index) => (
                 <option key={`${item.service}:${item.account}`} value={index}>
@@ -294,8 +292,8 @@ function SecretField({
         ) : (
           <div className="grid grid-cols-2 gap-2">
             <Input
-              aria-label={gt("Keychain service")}
-              placeholder={gt("Service", { $context: "keychain item service name" })}
+              aria-label={gt`Keychain service`}
+              placeholder={gt({ context: "keychain item service name" })`Service`}
               value={service}
               onChange={(event) => {
                 setService(event.target.value);
@@ -303,8 +301,8 @@ function SecretField({
               }}
             />
             <Input
-              aria-label={gt("Keychain account")}
-              placeholder={gt("Account", { $context: "keychain item account name" })}
+              aria-label={gt`Keychain account`}
+              placeholder={gt({ context: "keychain item account name" })`Account`}
               value={account}
               onChange={(event) => {
                 setAccount(event.target.value);
@@ -322,7 +320,7 @@ function SecretField({
         />
       ) : source === "1password" ? (
         <Input
-          aria-label={gt("1Password reference")}
+          aria-label={gt`1Password reference`}
           placeholder="op://vault/item/field"
           value={reference}
           onChange={(event) => {
@@ -332,7 +330,7 @@ function SecretField({
         />
       ) : (
         <NativeSelect
-          aria-label={gt("Custom models key")}
+          aria-label={gt`Custom models key`}
           value={connection}
           onChange={(event) => {
             setConnection(event.target.value);
@@ -340,7 +338,7 @@ function SecretField({
           }}
         >
           <option value="" disabled>
-            {gt("Choose a connection")}
+            {gt`Choose a connection`}
           </option>
           {snapshot.customModelKeys.map((key) => (
             <option key={key.connectionId} value={key.connectionId}>
@@ -363,7 +361,7 @@ function SitesField({
   const [draft, setDraft] = useState(sites.join(", "));
   const gt = useGT();
   return (
-    <AccountField label={gt("Site")}>
+    <AccountField label={gt`Site`}>
       <Input
         value={draft}
         onChange={(event) => {
@@ -398,7 +396,7 @@ function DetailsFields({
         <SitesField sites={details.sites} onChange={(sites) => onChange({ ...details, sites })} />
       ) : null}
       {details.kind === "website" ? (
-        <AccountField label={gt("Username")}>
+        <AccountField label={gt`Username`}>
           <Input
             value={details.username ?? ""}
             autoComplete="off"
@@ -410,9 +408,9 @@ function DetailsFields({
         <>
           {(
             [
-              ["host", msg("Host", { $context: "database server address" })],
+              ["host", msg({ context: "database server address" })`Host`],
               ["database", msg("Database")],
-              ["user", msg("User", { $context: "database user name" })],
+              ["user", msg({ context: "database user name" })`User`],
             ] as const
           ).map(([field, label]) => (
             <AccountField key={field} label={messages(label)}>
@@ -422,7 +420,7 @@ function DetailsFields({
               />
             </AccountField>
           ))}
-          <AccountField label={gt("Port")}>
+          <AccountField label={gt`Port`}>
             <Input
               type="number"
               value={details.port}
@@ -462,7 +460,7 @@ function MoreOptionsFields({
     <>
       {details.kind === "website" ? (
         // The profile it signs in is shown: two logins of one site differ by it.
-        <AccountField label={gt("Browser profile")}>
+        <AccountField label={gt`Browser profile`}>
           <NativeSelect
             value={details.profileId ?? ""}
             onChange={(event) => {
@@ -470,7 +468,7 @@ function MoreOptionsFields({
               onChange(event.target.value ? { ...details, profileId: event.target.value } : rest);
             }}
           >
-            <option value="">{gt("New tabs profile")}</option>
+            <option value="">{gt`New tabs profile`}</option>
             {profiles
               .filter((profile) => profile.kind !== "incognito")
               .map((profile) => (
@@ -487,7 +485,7 @@ function MoreOptionsFields({
             <T>More options</T>
           </summary>
           <div className="grid gap-4 pt-3">
-            <AccountField label={gt("Sign-in address")}>
+            <AccountField label={gt`Sign-in address`}>
               <Input
                 value={details.loginUrl ?? ""}
                 onChange={(event) => {
@@ -496,18 +494,18 @@ function MoreOptionsFields({
                     event.target.value ? { ...details, loginUrl: event.target.value } : rest,
                   );
                 }}
-                placeholder={gt("Optional")}
+                placeholder={gt`Optional`}
               />
             </AccountField>
             {universityDetails(details) ? (
-              <AccountField label={gt("Library link")}>
+              <AccountField label={gt`Library link`}>
                 <Input
                   value={details.proxyUrl ?? ""}
                   onChange={(event) => onChange({ ...details, proxyUrl: event.target.value })}
                   onBlur={(event) =>
                     onChange({ ...details, proxyUrl: libraryLinkTemplate(event.target.value) })
                   }
-                  placeholder={gt("Paste a link from your library")}
+                  placeholder={gt`Paste a link from your library`}
                 />
               </AccountField>
             ) : null}
@@ -520,7 +518,7 @@ function MoreOptionsFields({
             <T>More options</T>
           </summary>
           <div className="grid gap-4 pt-3">
-            <AccountField label={gt("Environment variable")}>
+            <AccountField label={gt`Environment variable`}>
               <Input
                 value={details.envName ?? ""}
                 onChange={(event) => {
@@ -529,7 +527,7 @@ function MoreOptionsFields({
                 }}
               />
             </AccountField>
-            <AccountField label={gt("Authentication")}>
+            <AccountField label={gt`Authentication`}>
               <NativeSelect
                 value={details.auth.type}
                 onChange={(event) => {
@@ -546,22 +544,22 @@ function MoreOptionsFields({
                 }}
               >
                 <option value="bearer">
-                  {gt("Bearer", { $context: "HTTP authentication scheme" })}
+                  {gt({ context: "HTTP authentication scheme" })`Bearer`}
                 </option>
                 <option value="header">
-                  {gt("Header", { $context: "API key sent in an HTTP header" })}
+                  {gt({ context: "API key sent in an HTTP header" })`Header`}
                 </option>
                 <option value="basic">
-                  {gt("Basic", { $context: "HTTP authentication scheme" })}
+                  {gt({ context: "HTTP authentication scheme" })`Basic`}
                 </option>
                 <option value="query">
-                  {gt("Query", { $context: "API key sent as a URL query parameter" })}
+                  {gt({ context: "API key sent as a URL query parameter" })`Query`}
                 </option>
               </NativeSelect>
             </AccountField>
             {details.auth.type !== "bearer" ? (
               <AccountField
-                label={details.auth.type === "basic" ? gt("Username") : gt("Parameter name")}
+                label={details.auth.type === "basic" ? gt`Username` : gt`Parameter name`}
               >
                 <Input
                   value={"name" in details.auth ? details.auth.name : details.auth.username}
@@ -826,7 +824,7 @@ export function AccountDialog({
     >
       <DialogPopup data-accounts-dialog>
         <DialogHeader>
-          <DialogTitle>{account ? gt("Edit account") : gt("Add an account")}</DialogTitle>
+          <DialogTitle>{account ? gt`Edit account` : gt`Add an account`}</DialogTitle>
         </DialogHeader>
         <DialogPanel>
           <div className="grid gap-4">
@@ -835,8 +833,8 @@ export function AccountDialog({
                 <Input
                   autoFocus
                   type="search"
-                  aria-label={gt("Find an account")}
-                  placeholder={gt("Search or enter a website address")}
+                  aria-label={gt`Find an account`}
+                  placeholder={gt`Search or enter a website address`}
                   value={query}
                   onPaste={(event) => {
                     if (recognizePaste(event.clipboardData.getData("text"))) event.preventDefault();
@@ -899,9 +897,7 @@ export function AccountDialog({
                               />
                             }
                             title={site.domain}
-                            description={gt("Signed in on {profile}", {
-                              profile: site.profileName,
-                            })}
+                            description={gt`Signed in on ${{ profile: site.profileName }}`}
                             onClick={() => {
                               setName(site.domain);
                               setDetails({
@@ -927,7 +923,7 @@ export function AccountDialog({
                               />
                             }
                             title={item.label ?? site}
-                            description={gt("In your Keychain")}
+                            description={gt`In your Keychain`}
                             onClick={() => {
                               setName(site);
                               setDetails({
@@ -956,7 +952,7 @@ export function AccountDialog({
                         environmentId={environmentId}
                       />
                     }
-                    title={query.trim() || gt("Any website")}
+                    title={query.trim() || gt`Any website`}
                     description={messages(KIND_LABELS.website)}
                     onClick={() => choose(null)}
                   />
@@ -968,7 +964,7 @@ export function AccountDialog({
                         environmentId={environmentId}
                       />
                     }
-                    title={query.trim() || gt("Any API key")}
+                    title={query.trim() || gt`Any API key`}
                     description={messages(KIND_LABELS["api-key"])}
                     onClick={() => choose(null, "api-key")}
                   />
@@ -981,8 +977,8 @@ export function AccountDialog({
                           environmentId={environmentId}
                         />
                       }
-                      description={gt("Open in Scient browser")}
-                      title={gt("Search the web for ''{query}''", { query: query.trim() })}
+                      description={gt`Open in Scient browser`}
+                      title={gt`Search the web for '${{ query: query.trim() }}'`}
                       onClick={() => {
                         // Searched like the browser's address bar, with its search engine.
                         let url: string;
@@ -1018,7 +1014,7 @@ export function AccountDialog({
                   </div>
                 ) : null}
                 <AccountField
-                  label={gt("Name")}
+                  label={gt`Name`}
                   action={
                     !account &&
                     details.kind === "website" &&
@@ -1186,7 +1182,7 @@ export function AccountDialog({
                                   })
                                 }
                               >
-                                {gt("Use this one")}
+                                {gt`Use this one`}
                               </Button>
                               <Button
                                 size="xs"
@@ -1199,7 +1195,7 @@ export function AccountDialog({
                                   })
                                 }
                               >
-                                {gt("Remove")}
+                                {gt`Remove`}
                               </Button>
                             </span>
                           </div>
@@ -1217,7 +1213,7 @@ export function AccountDialog({
                               disabled={busy}
                               onClick={() => void restoreVersion({ undoId })}
                             >
-                              {gt("Undo")}
+                              {gt`Undo`}
                             </Button>
                           </div>
                         ))}

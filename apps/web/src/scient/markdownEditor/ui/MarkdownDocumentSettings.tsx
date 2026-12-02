@@ -39,7 +39,7 @@ export function MarkdownDocumentSettings(props: {
         <Button
           size="icon-xs"
           variant="ghost"
-          aria-label={gt("Close document settings")}
+          aria-label={gt`Close document settings`}
           onClick={props.onClose}
         >
           <XIcon />
@@ -51,18 +51,18 @@ export function MarkdownDocumentSettings(props: {
           event.preventDefault();
           if (!changed || props.disabled) return;
           if (props.onApply(font)) props.onClose();
-          else setError(gt("These settings could not be applied. The front matter is not YAML."));
+          else setError(gt`These settings could not be applied. The front matter is not YAML.`);
         }}
       >
         <fieldset className="grid grid-cols-2 gap-x-3 gap-y-2.5" disabled={props.disabled}>
-          <DocumentSettingsField label={gt("Text size")}>
+          <DocumentSettingsField label={gt`Text size`}>
             <LatexSelect
               size="sm"
               width="fluid"
-              aria-label={gt("Text size")}
+              aria-label={gt`Text size`}
               value={font.fontSize ?? DEFAULT_CHOICE}
               options={[
-                { value: DEFAULT_CHOICE, label: gt("Default", { $context: "document text size" }) },
+                { value: DEFAULT_CHOICE, label: gt({ context: "document text size" })`Default` },
                 ...DOCUMENT_FONT_SIZES.map((size) => ({
                   value: size,
                   label: size.replace("pt", " pt"),
@@ -75,14 +75,14 @@ export function MarkdownDocumentSettings(props: {
               }}
             />
           </DocumentSettingsField>
-          <DocumentSettingsField label={gt("Font")}>
+          <DocumentSettingsField label={gt`Font`}>
             <LatexSelect
               size="sm"
               width="fluid"
-              aria-label={gt("Document font")}
+              aria-label={gt`Document font`}
               value={font.fontFamily ?? DEFAULT_CHOICE}
               options={[
-                { value: DEFAULT_CHOICE, label: gt("Default", { $context: "document font" }) },
+                { value: DEFAULT_CHOICE, label: gt({ context: "document font" })`Default` },
                 ...FONT_GROUPS.flatMap((group) =>
                   group.fonts.map((font) => ({ value: font.name, label: font.name })),
                 ),

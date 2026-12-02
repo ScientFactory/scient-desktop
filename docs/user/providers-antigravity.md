@@ -16,6 +16,9 @@ model picker can open the same compact setup flow. On mobile, open
 **Settings > Environments** and choose **Set up Antigravity** for the host
 environment.
 
+When the managed runtime is out of date, the sidebar **Update** button updates it together
+with your other providers (see [Updating](./updating.md)).
+
 Once the runtime is installed, you can also sign in from **Settings > Providers** in the
 mobile app.
 

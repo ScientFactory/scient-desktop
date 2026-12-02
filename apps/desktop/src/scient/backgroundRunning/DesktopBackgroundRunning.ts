@@ -139,7 +139,7 @@ const makeElectronTray = Effect.gen(function* () {
         tray.setContextMenu(
           Electron.Menu.buildFromTemplate([
             {
-              label: m(msg("Open {appName}"), { appName: environment.displayName }),
+              label: m(msg`Open ${{ appName: environment.displayName }}`),
               click: actions.open,
             },
             { type: "separator" },

@@ -59,7 +59,7 @@ export function SessionMaterial({
               <Checkbox
                 checked={item.included}
                 disabled={pending}
-                aria-label={gt("Include {name} in notes and chat", { name: item.name })}
+                aria-label={gt`Include ${{ name: item.name }} in notes and chat`}
                 onCheckedChange={(included) =>
                   void onChange(
                     session.material.map((entry) =>
@@ -71,8 +71,7 @@ export function SessionMaterial({
               <div className="min-w-0 flex-1">
                 <p className="truncate font-medium">{item.name}</p>
                 <p className="truncate text-xs text-muted-foreground">
-                  {item.reference}{" "}
-                  {item.pages ? `· ${gt("Pages {range}", { range: item.pages })}` : ""}
+                  {item.reference} {item.pages ? `· ${gt`Pages ${{ range: item.pages }}`}` : ""}
                 </p>
               </div>
               {item.moment && (
@@ -90,14 +89,14 @@ export function SessionMaterial({
                 disabled={pending}
                 onClick={() => void onChange(session.material.filter(({ id }) => id !== item.id))}
               >
-                {gt("Unlink")}
+                {gt`Unlink`}
               </Button>
             </li>
           ))}
         </ul>
       ) : (
         <p className="text-sm text-muted-foreground">
-          {gt("Link slides, project files or Library sources to use in notes and chat.")}
+          {gt`Link slides, project files or Library sources to use in notes and chat.`}
         </p>
       )}
       <form
@@ -109,12 +108,12 @@ export function SessionMaterial({
       >
         <div className="flex flex-wrap items-center gap-2">
           <RecordingSelect
-            label={gt("Material source")}
+            label={gt`Material source`}
             value={source}
             variant="outline"
             options={[
-              { value: "project", label: gt("Project file") },
-              { value: "library", label: gt("Library source") },
+              { value: "project", label: gt`Project file` },
+              { value: "library", label: gt`Library source` },
             ]}
             onChange={(value) => setSource(value === "library" ? "library" : "project")}
           />
@@ -122,10 +121,10 @@ export function SessionMaterial({
             <Input
               size="sm"
               aria-label={
-                source === "project" ? gt("Project-relative file path") : gt("Library source ID")
+                source === "project" ? gt`Project-relative file path` : gt`Library source ID`
               }
               placeholder={
-                source === "project" ? gt("Project-relative file path") : gt("Library source ID")
+                source === "project" ? gt`Project-relative file path` : gt`Library source ID`
               }
               value={reference}
               onChange={(event) => setReference(event.target.value)}
@@ -136,8 +135,8 @@ export function SessionMaterial({
           <div className="min-w-40 flex-1">
             <Input
               size="sm"
-              aria-label={gt("Name")}
-              placeholder={gt("Name")}
+              aria-label={gt`Name`}
+              placeholder={gt`Name`}
               value={name}
               onChange={(event) => setName(event.target.value)}
             />
@@ -145,8 +144,8 @@ export function SessionMaterial({
           <div className="w-32">
             <Input
               size="sm"
-              aria-label={gt("Page range")}
-              placeholder={gt("Pages")}
+              aria-label={gt`Page range`}
+              placeholder={gt`Pages`}
               value={pages}
               onChange={(event) => setPages(event.target.value)}
             />
@@ -160,7 +159,7 @@ export function SessionMaterial({
               (pages.trim() !== "" && !/^\d+(?:-\d+)?$/.test(pages.trim()))
             }
           >
-            {gt("Link material")}
+            {gt`Link material`}
           </Button>
         </div>
         {moment && (
@@ -169,7 +168,7 @@ export function SessionMaterial({
               checked={linkMoment}
               onCheckedChange={(checked) => setLinkMoment(checked === true)}
             />
-            {gt("Link to this moment")}
+            {gt`Link to this moment`}
           </label>
         )}
       </form>

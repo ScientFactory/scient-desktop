@@ -3,7 +3,7 @@ import {
   accountHandoffInstruction,
 } from "@t3tools/shared/scientSignInPage";
 import { BACKUP_CODE_ID, type AccountApproval, type EnvironmentId } from "@t3tools/contracts";
-import { useGT, useMessages } from "gt-react-native";
+import { useGT, useMessages, plural, part } from "gt-react-native";
 import { Alert, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -58,43 +58,43 @@ export function ThreadAccountRequests(props: {
           <Text className="font-t3-bold text-base text-foreground">{approval.targetName}</Text>
           <Text className="font-sans text-sm leading-5 text-foreground-muted">
             {accountApprovalQuestion(approval.action, m)}
-            {approval.turnOn ? ` ${gt("It's off for agents.")}` : ""}
+            {approval.turnOn ? ` ${gt`It's off for agents.`}` : ""}
           </Text>
           {approval.turnOn ? (
             <View className="flex-row flex-wrap gap-2">
               <Button
-                label={gt("Turn on for agents")}
+                label={gt`Turn on for agents`}
                 tone="primary"
                 onPress={() => answer(approval, "always")}
               />
               <Button
-                label={gt("This conversation")}
+                label={gt`This conversation`}
                 tone="secondary"
                 onPress={() => answer(approval, "once")}
               />
-              <Button label={gt("Not now")} tone="text" onPress={() => answer(approval, "deny")} />
+              <Button label={gt`Not now`} tone="text" onPress={() => answer(approval, "deny")} />
             </View>
           ) : (
             <View className="flex-row flex-wrap gap-2">
               <Button
-                label={gt("Allow", { $context: "allow this account request once" })}
+                label={gt({ context: "allow this account request once" })`Allow`}
                 tone="primary"
                 onPress={() => answer(approval, "once")}
               />
               {approval.projectId ? (
                 <Button
-                  label={gt("This project", { $context: "always allow in this project" })}
+                  label={gt({ context: "always allow in this project" })`This project`}
                   tone="secondary"
                   onPress={() => answer(approval, "project")}
                 />
               ) : null}
               <Button
-                label={gt("Always", { $context: "always allow this account request" })}
+                label={gt({ context: "always allow this account request" })`Always`}
                 tone="secondary"
                 onPress={() => answer(approval, "always")}
               />
               <Button
-                label={gt("Deny", { $context: "deny this account request" })}
+                label={gt({ context: "deny this account request" })`Deny`}
                 tone="text"
                 onPress={() => answer(approval, "deny")}
               />
@@ -111,7 +111,7 @@ export function ThreadAccountRequests(props: {
           <Text className="font-sans text-sm leading-5 text-foreground-muted">
             {accountHandoffInstruction(handoff, m)}
             {handoff.kind === "captcha" || handoff.kind === "passkey"
-              ? ` · ${gt("On your computer")}`
+              ? ` · ${gt`On your computer`}`
               : ""}
           </Text>
           {handoff.reason ? (
@@ -125,13 +125,8 @@ export function ThreadAccountRequests(props: {
               key={code.codeId}
               label={
                 codes.length === 1
-                  ? gt("Insert code from {source}", {
-                      source: code.source === "mail" ? gt("Mail") : gt("Messages"),
-                    })
-                  : gt("Insert code {number} of {count}", {
-                      number: index + 1,
-                      count: codes.length,
-                    })
+                  ? gt`Insert code from ${{ source: code.source === "mail" ? gt`Mail` : gt`Messages` }}`
+                  : gt`Insert code ${{ number: index + 1 }} of ${{ count: codes.length }}`
               }
               tone={codes.length === 1 ? "primary" : "secondary"}
               onPress={() =>
@@ -142,14 +137,14 @@ export function ThreadAccountRequests(props: {
                   // Another click or Scient itself may have put a code in first.
                   const message =
                     result._tag === "Failure" ? accountsErrorMessage(result.cause) : undefined;
-                  if (message) Alert.alert(gt("Code not inserted"), message);
+                  if (message) Alert.alert(gt`Code not inserted`, message);
                 })
               }
             />
           ))}
           {handoff.backupCodes ? (
             <Button
-              label={gt("Use a backup code")}
+              label={gt`Use a backup code`}
               tone="secondary"
               onPress={() =>
                 void insert({
@@ -158,14 +153,14 @@ export function ThreadAccountRequests(props: {
                 }).then((result) => {
                   const message =
                     result._tag === "Failure" ? accountsErrorMessage(result.cause) : undefined;
-                  if (message) Alert.alert(gt("Code not inserted"), message);
+                  if (message) Alert.alert(gt`Code not inserted`, message);
                 })
               }
             />
           ) : null}
           {handoff.tabId ? (
             <Button
-              label={gt("Open on the computer")}
+              label={gt`Open on the computer`}
               tone="secondary"
               onPress={() => void show({ environmentId, input: { handoffId: handoff.handoffId } })}
             />
@@ -174,8 +169,8 @@ export function ThreadAccountRequests(props: {
             <Button
               label={
                 handoff.useSaved
-                  ? gt("Use saved {username}", { username: handoff.useSaved })
-                  : gt("Use saved password")
+                  ? gt`Use saved ${{ username: handoff.useSaved }}`
+                  : gt`Use saved password`
               }
               tone="primary"
               onPress={() =>
@@ -187,7 +182,7 @@ export function ThreadAccountRequests(props: {
             />
           ) : null}
           <Button
-            label={gt("Cancel sign-in")}
+            label={gt`Cancel sign-in`}
             tone="text"
             onPress={() => void cancel({ environmentId, input: { handoffId: handoff.handoffId } })}
           />
@@ -205,13 +200,13 @@ export function ThreadAccountRequests(props: {
             <Text className="font-sans text-sm leading-5 text-foreground-muted">{need.detail}</Text>
             {signInHere ? (
               <Button
-                label={gt("Sign in")}
+                label={gt`Sign in`}
                 tone="primary"
                 onPress={() => void signIn({ environmentId, input: signInHere })}
               />
             ) : null}
             <Button
-              label={gt("Dismiss")}
+              label={gt`Dismiss`}
               tone="text"
               onPress={() => void dismiss({ environmentId, input: { needId: need.needId } })}
             />
@@ -225,17 +220,11 @@ export function ThreadAccountRequests(props: {
         >
           <Text className="font-sans text-sm leading-5 text-foreground-muted">
             {request.kind === "sign-in"
-              ? gt(
-                  "{count, plural, one {{count} paper waits} other {{count} papers wait}} for you to sign in to {site}.",
-                  { count: request.count, site: request.site ?? "" },
-                )
-              : gt(
-                  "{count, plural, one {{count} paper waits} other {{count} papers wait}}: this conversation may not use {site}.",
-                  { count: request.count, site: request.site ?? "" },
-                )}
+              ? gt`${plural({ count: request.count }, { one: part`${{ count: request.count }} paper waits`, other: part`${{ count: request.count }} papers wait` })} for you to sign in to ${{ site: request.site ?? "" }}.`
+              : gt`${plural({ count: request.count }, { one: part`${{ count: request.count }} paper waits`, other: part`${{ count: request.count }} papers wait` })}: this conversation may not use ${{ site: request.site ?? "" }}.`}
           </Text>
           <Button
-            label={request.kind === "sign-in" ? gt("Sign in") : gt("Turn on for agents")}
+            label={request.kind === "sign-in" ? gt`Sign in` : gt`Turn on for agents`}
             tone="primary"
             onPress={() =>
               void (request.kind === "sign-in"

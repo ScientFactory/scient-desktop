@@ -1,5 +1,5 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 import type { EnvironmentMachineKind } from "@t3tools/contracts";
 
 /** How one of the person's computers looks from the hosted page. */
@@ -32,13 +32,13 @@ export type HostedLandingModel =
   | { readonly kind: "local-off" };
 
 /** `msg()` strings: resolve them where they show. */
-export const HOSTED_COMPUTER_STATUS_LABEL: Record<HostedComputerStatus, string> = {
+export const HOSTED_COMPUTER_STATUS_LABEL: Record<HostedComputerStatus, string | Msg> = {
   checking: msg("Checking…"),
   opening: msg("Opening…"),
   off: msg("Off or asleep"),
   unreachable: msg("Unreachable"),
   "needs-update": msg("Needs an update"),
-  open: msg("Open", { $context: "the computer is open in Scient" }),
+  open: msg({ context: "the computer is open in Scient" })`Open`,
 };
 
 /** A discovered computer's relay availability, as the hosted page words it. */

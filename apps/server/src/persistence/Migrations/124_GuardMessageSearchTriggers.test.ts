@@ -43,6 +43,8 @@ it.effect("refreshes installed search triggers on a profile already at migration
       [125, "PeerLinkReachabilityErrors"],
       [126, "AgentFeedbackErrorCode"],
       [127, "WorkflowOpenedRunReceipts"],
+      [128, "WorkflowRunTagIndex"],
+      [129, "PullRequestThreadIndex"],
     ]);
     yield* insertMessage("new", "unreadable");
     assert.deepEqual(

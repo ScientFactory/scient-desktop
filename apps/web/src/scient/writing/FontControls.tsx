@@ -102,7 +102,7 @@ export function FontControls(props: {
           onClick={() => setOpen(!open)}
         >
           <span className="truncate">
-            {props.familyMixed ? gt("Mixed fonts") : (props.family ?? gt("Default font"))}
+            {props.familyMixed ? gt`Mixed fonts` : (props.family ?? gt`Default font`)}
           </span>
           <ChevronDownIcon className="size-4 shrink-0 text-foreground/70" />
         </button>
@@ -111,24 +111,24 @@ export function FontControls(props: {
             <Input
               size="sm"
               type="search"
-              aria-label={gt("Search fonts")}
-              placeholder={gt("Search fonts")}
+              aria-label={gt`Search fonts`}
+              placeholder={gt`Search fonts`}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
             <div
               className="max-h-52 overflow-y-auto"
               role="listbox"
-              aria-label={gt("Font", { $context: "font family" })}
+              aria-label={gt({ context: "font family" })`Font`}
             >
               <FontOption
-                label={gt("Default font")}
+                label={gt`Default font`}
                 selected={props.family === null && !props.familyMixed}
                 disabled={props.disabled}
                 onSelect={() => choose(null)}
               />
               {groups.map((group) => (
-                <div key={group.label}>
+                <div key={group.category}>
                   <div className="px-2 pt-2 pb-0.5 text-xs text-foreground/70">
                     {messages(group.label)}
                   </div>
@@ -191,14 +191,14 @@ export function FontControls(props: {
             if (size !== null && size !== shownSize) props.onSize(size);
           }}
         >
-          <NumberFieldDecrement aria-label={gt("Smaller", { $context: "font size" })} />
+          <NumberFieldDecrement aria-label={gt({ context: "font size" })`Smaller`} />
           <NumberFieldInput
-            aria-label={gt("Font size in points")}
+            aria-label={gt`Font size in points`}
             aria-expanded={presetsOpen}
             data-font-size-input=""
             onClick={() => setPresetsOpen(true)}
           />
-          <NumberFieldIncrement aria-label={gt("Larger", { $context: "font size" })} />
+          <NumberFieldIncrement aria-label={gt({ context: "font size" })`Larger`} />
           <button
             type="button"
             disabled={props.disabled || (props.size === null && !props.sizeMixed)}
@@ -212,7 +212,7 @@ export function FontControls(props: {
           </button>
         </NumberField>
         {presetsOpen && (
-          <div className="max-h-40 overflow-y-auto" role="listbox" aria-label={gt("Font size")}>
+          <div className="max-h-40 overflow-y-auto" role="listbox" aria-label={gt`Font size`}>
             {FONT_SIZE_PRESETS.map((size) => (
               <FontOption
                 key={size}

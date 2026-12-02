@@ -221,7 +221,7 @@ export function PreviewImageSurface({
       </div>
       {!imageState.displayed ? (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-background text-xs text-muted-foreground">
-          {imageState.failed ? gt("Unable to load figure") : gt("Loading figure…")}
+          {imageState.failed ? gt`Unable to load figure` : gt`Loading figure…`}
         </div>
       ) : null}
       {statusLabel ? (

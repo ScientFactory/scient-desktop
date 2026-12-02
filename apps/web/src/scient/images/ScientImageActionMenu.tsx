@@ -69,7 +69,7 @@ export function ScientImageActionMenu({
             <MenuTrigger
               render={
                 <Button
-                  aria-label={gt("More image actions")}
+                  aria-label={gt`More image actions`}
                   size={triggerSize}
                   type="button"
                   variant={triggerVariant}
