@@ -261,6 +261,12 @@ describe("scient_handoff_summary_read", () => {
       expect(Math.max(...requested.slice(readsBefore))).toBeLessThan(
         HANDOFF_SUMMARY_PAGE_CHARS * 4,
       );
+      // A far offset reads no more than the stored summary.
+      const farReadsBefore = requested.length;
+      expect(yield* page(1e15)).toEqual({ text: "", nextTextOffset: null });
+      expect(Math.max(...requested.slice(farReadsBefore))).toBeLessThanOrEqual(
+        Buffer.byteLength(`${opening.join("")}${tail}`) + 1,
+      );
     }).pipe(Effect.provide(TestLayer)),
   );
 
