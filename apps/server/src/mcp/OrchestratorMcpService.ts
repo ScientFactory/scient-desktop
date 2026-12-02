@@ -1241,8 +1241,20 @@ function jsonText(value: unknown): string {
 const asRecord = (value: unknown) =>
   typeof value === "object" && value !== null ? (value as Readonly<Record<string, unknown>>) : null;
 
+// SCIENT-FORK:START — OpenCode sends the schedule as JSON text, which the contract accepts.
+const SIGNING_SECRET_IN_JSON = /("secret"\s*:\s*)"(?:[^"\\]|\\.)*"/g;
+// SCIENT-FORK:END
+
 function withoutWebhookSigningSecret(toolInput: unknown): unknown {
   const input = asRecord(toolInput);
+  // SCIENT-FORK:START — withhold the secret in a JSON-text schedule too.
+  if (typeof input?.schedule === "string") {
+    return {
+      ...input,
+      schedule: input.schedule.replace(SIGNING_SECRET_IN_JSON, `$1"${WITHHELD}"`),
+    };
+  }
+  // SCIENT-FORK:END
   const schedule = asRecord(input?.schedule);
   const signature = asRecord(schedule?.signature);
   if (typeof signature?.secret !== "string") return toolInput;

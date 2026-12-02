@@ -446,6 +446,8 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
   const itemId = TurnItemId.make("turn-item-mcp-reasoning");
   const webhookToolItemId = TurnItemId.make("turn-item-mcp-webhook-tool");
   const webhookToken = "wJalrXUtnFEMI_K7MDENG-bPxRfiCYEXAMPLEKEY1234";
+  // SCIENT-FORK: OpenCode sends the schedule as JSON text.
+  const jsonTextScheduleItemId = TurnItemId.make("turn-item-mcp-json-text-schedule");
   const projection = {
     thread: baseThread({
       threadId: parentThreadId,
@@ -505,6 +507,25 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
         },
       },
     },
+    // SCIENT-FORK:START — OpenCode sends the schedule as JSON text.
+    {
+      ...row,
+      position: 13,
+      sourceItemId: jsonTextScheduleItemId,
+      item: {
+        ...row.item,
+        type: "dynamic_tool",
+        toolName: "schedule_task",
+        input: {
+          prompt: "Triage {{body.action}}",
+          schedule: JSON.stringify({
+            type: "webhook",
+            signature: { header: "x-hub-signature-256", encoding: "hex", secret: 'json"text-s4' },
+          }),
+        },
+      },
+    },
+    // SCIENT-FORK:END
   ];
 
   const layer = layerOrchestratorService.pipe(
@@ -610,6 +631,18 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
     expect(webhookToolText).toContain("/api/hooks/task-1/[withheld]");
     expect(webhookToolText).not.toContain(webhookToken);
     expect(webhookToolText).not.toContain('"s3"');
+    // SCIENT-FORK:START — OpenCode sends the schedule as JSON text.
+    const jsonTextSchedule = yield* service.readThread(makeScope(), {
+      threadId: parentThreadId,
+      view: "activity",
+      itemId: jsonTextScheduleItemId,
+      maxCharsPerItem: 2_000,
+    });
+    const jsonTextScheduleText = jsonTextSchedule.items[0]?.text ?? "";
+    expect(jsonTextScheduleText).toContain("[withheld]");
+    expect(jsonTextScheduleText).toContain("x-hub-signature-256");
+    expect(jsonTextScheduleText).not.toContain("text-s4");
+    // SCIENT-FORK:END
   }).pipe(Effect.provide(layer), Effect.runPromise);
 });
 
