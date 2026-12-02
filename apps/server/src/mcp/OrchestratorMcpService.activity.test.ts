@@ -448,6 +448,8 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
   const webhookToken = "wJalrXUtnFEMI_K7MDENG-bPxRfiCYEXAMPLEKEY1234";
   // SCIENT-FORK: OpenCode sends the schedule as JSON text.
   const jsonTextScheduleItemId = TurnItemId.make("turn-item-mcp-json-text-schedule");
+  const duplicateSignatureItemId = TurnItemId.make("turn-item-mcp-duplicate-signature");
+  const otherToolScheduleItemId = TurnItemId.make("turn-item-mcp-other-tool-schedule");
   const projection = {
     thread: baseThread({
       threadId: parentThreadId,
@@ -515,13 +517,40 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
       item: {
         ...row.item,
         type: "dynamic_tool",
-        toolName: "schedule_task",
+        toolName: "mcp__scient__schedule_task",
         input: {
           prompt: "Triage {{body.action}}",
           // The key is spelled with a Unicode escape, which the contract decodes.
           schedule:
             '{"type":"webhook","signature":{"header":"x-hub-signature-256","encoding":"hex","\\u0073ecret":"json\\"text-s4"}}',
         },
+      },
+    },
+    {
+      ...row,
+      position: 14,
+      sourceItemId: duplicateSignatureItemId,
+      item: {
+        ...row.item,
+        type: "dynamic_tool",
+        toolName: "schedule_task",
+        input: {
+          prompt: "Triage",
+          // The decoder keeps only the later signature, which has no secret.
+          schedule:
+            '{"type":"webhook","signature":{"secret":"dropped-s5"},"signature":{"header":"x-later"}}',
+        },
+      },
+    },
+    {
+      ...row,
+      position: 15,
+      sourceItemId: otherToolScheduleItemId,
+      item: {
+        ...row.item,
+        type: "dynamic_tool",
+        toolName: "calendar__add_event",
+        input: { schedule: "Meet the secretary on Tuesday" },
       },
     },
     // SCIENT-FORK:END
@@ -641,6 +670,19 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
     expect(jsonTextScheduleText).toContain("[withheld]");
     expect(jsonTextScheduleText).toContain("x-hub-signature-256");
     expect(jsonTextScheduleText).not.toContain("text-s4");
+    const itemText = (itemId: TurnItemId) =>
+      service
+        .readThread(makeScope(), {
+          threadId: parentThreadId,
+          view: "activity",
+          itemId,
+          maxCharsPerItem: 2_000,
+        })
+        .pipe(Effect.map((page) => page.items[0]?.text ?? ""));
+    const duplicateText = yield* itemText(duplicateSignatureItemId);
+    expect(duplicateText).toContain("x-later");
+    expect(duplicateText).not.toContain("dropped-s5");
+    expect(yield* itemText(otherToolScheduleItemId)).toContain("Meet the secretary on Tuesday");
     // SCIENT-FORK:END
   }).pipe(Effect.provide(layer), Effect.runPromise);
 });

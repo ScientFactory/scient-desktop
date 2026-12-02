@@ -1241,9 +1241,10 @@ function jsonText(value: unknown): string {
 const asRecord = (value: unknown) =>
   typeof value === "object" && value !== null ? (value as Readonly<Record<string, unknown>>) : null;
 
-// SCIENT-FORK:START — OpenCode sends the schedule as JSON text, which the contract accepts.
-// Decoded as the contract decodes it. Text that does not decode, and might name a secret, is
-// withheld whole.
+// SCIENT-FORK:START — OpenCode sends schedule_task's schedule as JSON text, which the contract
+// accepts. It is shown re-encoded from its decoded value, so a duplicate key the decoder
+// dropped cannot show a secret; text that does not decode is withheld if it might name one.
+const SCHEDULE_TASK_TOOL = /(?:^|[_.:/-])schedule_task$/;
 function withoutJsonTextSigningSecret(input: Readonly<Record<string, unknown>>, text: string) {
   let schedule: unknown;
   try {
@@ -1252,15 +1253,16 @@ function withoutJsonTextSigningSecret(input: Readonly<Record<string, unknown>>, 
     return /secret|\\u/i.test(text) ? { ...input, schedule: WITHHELD } : input;
   }
   const redacted = asRecord(withoutWebhookSigningSecret({ schedule }))?.schedule;
-  return redacted === schedule ? input : { ...input, schedule: JSON.stringify(redacted) };
+  return { ...input, schedule: JSON.stringify(redacted) };
 }
 // SCIENT-FORK:END
 
-function withoutWebhookSigningSecret(toolInput: unknown): unknown {
+function withoutWebhookSigningSecret(toolInput: unknown, toolName?: string): unknown {
   const input = asRecord(toolInput);
-  // SCIENT-FORK: withhold the secret in a JSON-text schedule too.
-  if (typeof input?.schedule === "string")
+  // SCIENT-FORK:START — withhold the secret in schedule_task's JSON-text schedule too.
+  if (typeof input?.schedule === "string" && SCHEDULE_TASK_TOOL.test(toolName ?? ""))
     return withoutJsonTextSigningSecret(input, input.schedule);
+  // SCIENT-FORK:END
   const schedule = asRecord(input?.schedule);
   const signature = asRecord(schedule?.signature);
   if (typeof signature?.secret !== "string") return toolInput;
@@ -1364,7 +1366,8 @@ function turnItemText(item: OrchestrationV2TurnItem): string | null {
     case "dynamic_tool":
       return jsonText({
         toolName: item.toolName,
-        input: withoutWebhookSigningSecret(item.input),
+        // SCIENT-FORK: the tool name scopes the JSON-text schedule to schedule_task.
+        input: withoutWebhookSigningSecret(item.input, item.toolName),
         output: item.output,
       });
   }
