@@ -117,11 +117,18 @@ updated to v12's tag form.
 
 ## Verification
 
-Local, on tree `4f0eb2bb461`, through a lane without the live profile:
-
-- Root typecheck (63 packages), `vp lint --report-unused-disable-directives`, `vp fmt`, knip,
-  `brand:check` and `i18n:check` pass.
-- Focused server suites for every hand-merged file pass.
-- The full test gate, Codex review and live check are recorded below when they finish.
+- Local, through a lane without the live profile: root typecheck (63 packages), `vp lint
+  --report-unused-disable-directives`, `vp fmt`, knip, `brand:check`, `i18n:check`, the seam check
+  and the provenance check pass; the whole web unit project passes (13,615 tests), as do the server
+  suites for every hand-merged file.
+- Hosted CI on `b35d7471430`: all 60 checks pass, including the three required ones. The first run,
+  on `0e7b5d21b2a`, failed web and server test shards; `b35d7471430` fixes them (see Composition).
+- Codex reviewed the merge and then the fixes; the re-check left one low-severity note: the
+  image-only case of the failed-send test does not click Restore. It is left as is.
+- Live check on a fresh dev app, both builds, English and German: 47 pages with no leaked message
+  objects, placeholders, "T3" text or console errors; the language switches without a reload; `@`
+  project references work. Record and screenshots: `reviews/t3-sync-b4b58d231cb-20261202/` in the
+  ScientFactory workspace.
+- Not run: agent turns, Windows, Linux and mobile apps.
 
 This record describes the committed integration, not delivery or release acceptance.
