@@ -52,7 +52,7 @@ export function LibraryKeys({ environmentId }: { environmentId: EnvironmentId })
             canWrite={canWrite}
             size="sm"
             aria-label={messages(label)}
-            emptyLabel={gt("Choose a key")}
+            emptyLabel={gt`Choose a key`}
             options={options}
             value={value ?? ""}
             add={{ name: messages(label), sites: [site.hostname] }}

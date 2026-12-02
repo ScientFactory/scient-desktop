@@ -3,7 +3,7 @@ import {
   type ScientSourcesBulkChange,
 } from "@scientfactory/scient-sources";
 import type { ScientSourcesBulkResult } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 
 import { m } from "~/i18n/messages";
 
@@ -197,37 +197,22 @@ type PartsVerb = "changed" | "added";
 const others = (value: number, verb: PartsVerb) =>
   verb === "changed"
     ? m(
-        msg(
-          "{count, plural, one {{shown} other source was not changed.} other {{shown} other sources were not changed.}}",
-          { count: value, shown: count(value) },
-        ),
+        msg`${plural({ count: value }, { one: part`${{ shown: count(value) }} other source was not changed.`, other: part`${{ shown: count(value) }} other sources were not changed.` })}`,
       )
     : m(
-        msg(
-          "{count, plural, one {{shown} other source was not added.} other {{shown} other sources were not added.}}",
-          { count: value, shown: count(value) },
-        ),
+        msg`${plural({ count: value }, { one: part`${{ shown: count(value) }} other source was not added.`, other: part`${{ shown: count(value) }} other sources were not added.` })}`,
       );
 const noAnswer = (value: number, verb: PartsVerb) =>
   verb === "changed"
     ? m(
-        msg(
-          "{count, plural, one {No answer came back for {shown} source, so whether it was changed is unknown.} other {No answer came back for {shown} sources, so whether they were changed is unknown.}}",
-          { count: value, shown: count(value) },
-        ),
+        msg`${plural({ count: value }, { one: part`No answer came back for ${{ shown: count(value) }} source, so whether it was changed is unknown.`, other: part`No answer came back for ${{ shown: count(value) }} sources, so whether they were changed is unknown.` })}`,
       )
     : m(
-        msg(
-          "{count, plural, one {No answer came back for {shown} source, so whether it was added is unknown.} other {No answer came back for {shown} sources, so whether they were added is unknown.}}",
-          { count: value, shown: count(value) },
-        ),
+        msg`${plural({ count: value }, { one: part`No answer came back for ${{ shown: count(value) }} source, so whether it was added is unknown.`, other: part`No answer came back for ${{ shown: count(value) }} sources, so whether they were added is unknown.` })}`,
       );
 const noAnswerUndone = (value: number) =>
   m(
-    msg(
-      "{count, plural, one {No answer came back for {shown} change, so whether it was undone is unknown.} other {No answer came back for {shown} changes, so whether they were undone is unknown.}}",
-      { count: value, shown: count(value) },
-    ),
+    msg`${plural({ count: value }, { one: part`No answer came back for ${{ shown: count(value) }} change, so whether it was undone is unknown.`, other: part`No answer came back for ${{ shown: count(value) }} changes, so whether they were undone is unknown.` })}`,
   );
 const sentences = (...parts: ReadonlyArray<string | null>) =>
   parts.filter((part): part is string => Boolean(part)).join(" ");
@@ -270,10 +255,7 @@ export function bulkPartsAnnouncement(input: {
     return {
       type: clean ? "success" : "warning",
       title: m(
-        msg("{count, plural, one {Changed {shown} source} other {Changed {shown} sources}}", {
-          count: input.changed,
-          shown: count(input.changed),
-        }),
+        msg`${plural({ count: input.changed }, { one: part`Changed ${{ shown: count(input.changed) }} source`, other: part`Changed ${{ shown: count(input.changed) }} sources` })}`,
       ),
       ...description,
     };
@@ -296,7 +278,7 @@ export function collectionPartsAnnouncement(input: {
   if (!detail) return null;
   return {
     type: input.outcome.end.kind === "stopped" ? "info" : "warning",
-    title: m(msg("Not every source was added to “{name}”", { name: input.name })),
+    title: m(msg`Not every source was added to “${{ name: input.name }}”`),
     description: detail,
   };
 }
@@ -310,10 +292,7 @@ export function undoPartsAnnouncement(
   const failed = result ? failedEntries(result) : 0;
   const couldNot = (value: number) =>
     m(
-      msg(
-        "{count, plural, =1 {1 change could not be undone.} other {{shown} changes could not be undone.}}",
-        { count: value, shown: count(value) },
-      ),
+      msg`${plural({ count: value }, { "=1": "1 change could not be undone.", other: part`${{ shown: count(value) }} changes could not be undone.` })}`,
     );
   const why = outcome.unavailableMessage ?? null;
   // What Undo left on purpose is said with a failure too, not only when all else went well.
@@ -322,10 +301,7 @@ export function undoPartsAnnouncement(
     keptCount === 0
       ? null
       : m(
-          msg(
-            "{count, plural, =1 {1 later change was kept.} other {{shown} later changes were kept.}}",
-            { count: keptCount, shown: count(keptCount) },
-          ),
+          msg`${plural({ count: keptCount }, { "=1": "1 later change was kept.", other: part`${{ shown: count(keptCount) }} later changes were kept.` })}`,
         );
   if (end.kind === "lost") {
     return {
@@ -374,10 +350,7 @@ export function undoPartsAnnouncement(
       conflicts.length === 1
         ? conflicts[0]!.message
         : m(
-            msg("{first} {more} more were kept as well.", {
-              first: conflicts[0]!.message,
-              more: conflicts.length - 1,
-            }),
+            msg`${{ first: conflicts[0]!.message }} ${{ more: conflicts.length - 1 }} more were kept as well.`,
           ),
   };
 }

@@ -60,7 +60,7 @@ export function RoomPage() {
   return (
     <main className="flex h-dvh flex-col bg-background text-foreground">
       {access === "checking" ? (
-        <Notice message={gt("Connecting…")} />
+        <Notice message={gt`Connecting…`} />
       ) : access === "session" && entry.participantId !== null ? (
         <RoomSession key={entry.participantId} participantId={entry.participantId} />
       ) : access === "name" && entry.credential !== null ? (
@@ -80,7 +80,7 @@ export function RoomPage() {
         />
       ) : (
         <Notice
-          message={error ?? gt("This invite link is not valid. Ask the owner for a new link.")}
+          message={error ?? gt`This invite link is not valid. Ask the owner for a new link.`}
         />
       )}
     </main>
@@ -116,7 +116,7 @@ function NameForm({
     try {
       onJoined(await joinRoom(credential, trimmed));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : gt("Could not join this room. Try again."));
+      setError(cause instanceof Error ? cause.message : gt`Could not join this room. Try again.`);
       setSubmitting(false);
     }
   };
@@ -173,7 +173,7 @@ function RoomSession({ participantId }: { readonly participantId: string }) {
       setHistoryLoad({
         cursor,
         error:
-          cause instanceof Error ? cause.message : gt("Could not load earlier turns. Try again."),
+          cause instanceof Error ? cause.message : gt`Could not load earlier turns. Try again.`,
       });
     }
   };
@@ -229,7 +229,7 @@ function RoomSession({ participantId }: { readonly participantId: string }) {
   if (stream.ended !== null) return <Notice message={messages(roomEndedNotice[stream.ended])} />;
   if (rejected !== null) return <Notice message={rejected} />;
   if (stream.view === null || stream.thread.projection === null)
-    return <Notice message={reconnecting ? gt("Reconnecting…") : gt("Connecting…")} />;
+    return <Notice message={reconnecting ? gt`Reconnecting…` : gt`Connecting…`} />;
   return (
     <>
       {reconnecting ? (

@@ -415,8 +415,8 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
         setStoppingUnusedSession(null);
         toastManager.add({
           type: "error",
-          title: gt("Unable to stop {name}", { name: session.label }),
-          description: error instanceof Error ? error.message : gt("The stop request failed."),
+          title: gt`Unable to stop ${{ name: session.label }}`,
+          description: error instanceof Error ? error.message : gt`The stop request failed.`,
         });
         return;
       }
@@ -442,7 +442,7 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
         return;
       }
       if (!isAtomCommandInterrupted(result)) {
-        reportFailure(gt("Unable to stop {name}", { name: session.label }), result);
+        reportFailure(gt`Unable to stop ${{ name: session.label }}`, result);
       }
     };
 
@@ -456,7 +456,7 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
       setRefreshing(false);
       if (result._tag !== "Success") {
         if (!isAtomCommandInterrupted(result))
-          reportFailure(gt("Unable to refresh {language}", { language: languageName }), result);
+          reportFailure(gt`Unable to refresh ${{ language: languageName }}`, result);
         return;
       }
       refreshSessions();
@@ -503,9 +503,7 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
                 : undefined;
             if (runtime === undefined)
               throw new Error(
-                gt(
-                  "The selected environment is no longer ready. Refresh environments and try again.",
-                ),
+                gt`The selected environment is no longer ready. Refresh environments and try again.`,
               );
             return { languageId: runtime.profile.languageId, executable: target.executable };
           },
@@ -513,7 +511,7 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
         if (result.kind === "failed") {
           toastManager.add({
             type: "error",
-            title: gt("Unable to switch environment"),
+            title: gt`Unable to switch environment`,
             description: result.error,
           });
           return;
@@ -549,10 +547,10 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
       if (kind === "file" && matlabFileCapability?.runnableAsFile === false) {
         toastManager.add({
           type: "info",
-          title: gt("This MATLAB file is a definition"),
+          title: gt`This MATLAB file is a definition`,
           description:
             matlabFileCapability.reason ??
-            gt("Run a MATLAB script that calls this definition, or run a selection instead."),
+            gt`Run a MATLAB script that calls this definition, or run a selection instead.`,
         });
         return;
       }
@@ -605,17 +603,17 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
         toastManager.add({
           type: "info",
           title: capacityBlocked
-            ? gt("Compute capacity reached")
+            ? gt`Compute capacity reached`
             : currentBinding.lifecycle === "starting"
-              ? gt("Compute is starting")
-              : gt("Compute is closing"),
+              ? gt`Compute is starting`
+              : gt`Compute is closing`,
           description: capacityBlocked
-            ? gt("Stop an unused session above, then retry with this same tab-owned session.")
+            ? gt`Stop an unused session above, then retry with this same tab-owned session.`
             : currentBinding.lifecycle === "starting"
               ? startRetryAvailable
-                ? gt("Retry with the same tab-owned session ID.")
-                : gt("This tab already owns a start in progress.")
-              : gt("Retry closing this tab before running it again."),
+                ? gt`Retry with the same tab-owned session ID.`
+                : gt`This tab already owns a start in progress.`
+              : gt`Retry closing this tab before running it again.`,
         });
         setOperation(null);
         return;
@@ -628,10 +626,8 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
       ) {
         toastManager.add({
           type: "info",
-          title: gt("Refreshing this compute tab"),
-          description: gt(
-            "The owned session is not in the current snapshot yet. Try Run again shortly.",
-          ),
+          title: gt`Refreshing this compute tab`,
+          description: gt`The owned session is not in the current snapshot yet. Try Run again shortly.`,
         });
         setOperation(null);
         return;
@@ -640,11 +636,8 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: gt("{language} is not ready", { language: languageName }),
-            description: gt(
-              "Use {action} on this file, or choose another runtime in Scientific Computing settings.",
-              { action: computeRuntimeSetupActionLabel(languageName, messages) },
-            ),
+            title: gt`${{ language: languageName }} is not ready`,
+            description: gt`Use ${{ action: computeRuntimeSetupActionLabel(languageName, messages) }} on this file, or choose another runtime in Scientific Computing settings.`,
           }),
         );
         setOperation(null);
@@ -717,7 +710,7 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
             void confirmFailedStart(sessionId, requestedGeneration);
           }
           if (!isAtomCommandInterrupted(started))
-            reportFailure(gt("Unable to start {language}", { language: languageName }), started);
+            reportFailure(gt`Unable to start ${{ language: languageName }}`, started);
           refreshSessions();
           refreshRuntimeInspection();
           return;
@@ -758,7 +751,7 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
       }
 
       const report = (failure: Parameters<typeof reportFailure>[1]) => {
-        reportFailure(gt("Unable to run {language}", { language: languageName }), failure);
+        reportFailure(gt`Unable to run ${{ language: languageName }}`, failure);
         refreshSessions();
       };
       if (slice.cells !== undefined) {
@@ -954,17 +947,15 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
           ) {
             useComputeContextStore.getState().removeContext(childId);
           }
-          if (!isAtomCommandInterrupted(started)) reportFailure(gt("Unable to run fresh"), started);
+          if (!isAtomCommandInterrupted(started)) reportFailure(gt`Unable to run fresh`, started);
           return;
         }
         if (started.value.sessionId !== sessionId) {
           toastManager.add(
             stackedThreadToast({
               type: "error",
-              title: gt("Unable to confirm fresh run"),
-              description: gt(
-                "The server returned a different session. The requested owner is retained.",
-              ),
+              title: gt`Unable to confirm fresh run`,
+              description: gt`The server returned a different session. The requested owner is retained.`,
             }),
           );
           return;
@@ -988,11 +979,11 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
           toastManager.add(
             stackedThreadToast({
               type: "error",
-              title: gt("Unable to confirm fresh run"),
+              title: gt`Unable to confirm fresh run`,
               description:
                 error instanceof Error
                   ? error.message
-                  : gt("The connection failed. Stop the owned run before closing this tab."),
+                  : gt`The connection failed. Stop the owned run before closing this tab.`,
             }),
           );
         })
@@ -1039,11 +1030,11 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
         });
         if (result._tag !== "Success") {
           if (!isAtomCommandInterrupted(result))
-            reportFailure(gt("Unable to stop this session"), result);
+            reportFailure(gt`Unable to stop this session`, result);
           return;
         }
         if (!isExactTerminalComputeSession(result.value, target.session))
-          throw new Error(gt("The session has not confirmed shutdown. Run fresh was not started."));
+          throw new Error(gt`The session has not confirmed shutdown. Run fresh was not started.`);
         const current = getComputeContext(target.contextId);
         if (
           current?.sessionId !== target.session.sessionId ||
@@ -1062,9 +1053,9 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
         .catch(async (error) => {
           toastManager.add({
             type: "error",
-            title: gt("Unable to run fresh"),
+            title: gt`Unable to run fresh`,
             description:
-              error instanceof Error ? error.message : gt("Shutdown could not be confirmed."),
+              error instanceof Error ? error.message : gt`Shutdown could not be confirmed.`,
           });
         })
         .finally(() => {
@@ -1121,9 +1112,7 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
       [
         runtimeExecutable,
         missingScientificPackages.length > 0
-          ? gt("Missing Scientific Python Toolkit packages: {packages}", {
-              packages: missingScientificPackages.join(", "),
-            })
+          ? gt`Missing Scientific Python Toolkit packages: ${{ packages: missingScientificPackages.join(", ") }}`
           : "note" in runtimeToolbar
             ? runtimeToolbar.note
             : null,
@@ -1139,13 +1128,13 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
             ? runtimeToolbar.label
             : notebookRun.label
           : primaryRunBlocked
-            ? (matlabFileCapability?.reason ?? gt("This definition is called from a script."))
+            ? (matlabFileCapability?.reason ?? gt`This definition is called from a script.`)
             : primary.slice === null
-              ? gt("Nothing to run")
+              ? gt`Nothing to run`
               : !runtimeToolbar.canRun
                 ? runtimeToolbar.label
                 : busy
-                  ? gt("Another compute action is finishing")
+                  ? gt`Another compute action is finishing`
                   : primary.label;
 
     useImperativeHandle(
@@ -1206,7 +1195,7 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
                       variant="ghost-muted"
                       className="min-w-0 max-w-full"
                       disabled={stoppingUnusedSession !== null}
-                      aria-label={gt("Choose a compute session to stop")}
+                      aria-label={gt`Choose a compute session to stop`}
                       ref={capacityAnchor}
                     />
                   }
@@ -1230,7 +1219,7 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
                     </MenuItem>
                   ) : null}
                   {capacitySessions.length === 0 ? (
-                    <MenuItem disabled>{gt("No other sessions")}</MenuItem>
+                    <MenuItem disabled>{gt`No other sessions`}</MenuItem>
                   ) : (
                     capacitySessions.map((session) => (
                       <MenuItem
@@ -1250,17 +1239,17 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
                 </MenuPopup>
               </Menu>
             ) : runtimeToolbar.kind === "retry" ? (
-              <ScientTooltip content={runtimeNote ?? gt("Retry the check")}>
+              <ScientTooltip content={runtimeNote ?? gt`Retry the check`}>
                 <Button
                   size="xs"
                   variant="ghost-muted"
                   className="min-w-0 max-w-full"
-                  aria-label={gt("{status}. Retry the check", { status: runtimeToolbar.label })}
+                  aria-label={gt`${{ status: runtimeToolbar.label }}. Retry the check`}
                   disabled={refreshing}
                   onClick={() => void refreshRuntime()}
                 >
                   <span className="truncate font-normal">
-                    {gt("{status} · Retry", { status: runtimeToolbar.label })}
+                    {gt`${{ status: runtimeToolbar.label }} · Retry`}
                   </span>
                 </Button>
               </ScientTooltip>
@@ -1270,21 +1259,19 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
                 variant="ghost-muted"
                 className="min-w-0 max-w-full"
                 title={runtimeNote}
-                aria-label={gt("Switch {language} environment", { language: languageName })}
+                aria-label={gt`Switch ${{ language: languageName }} environment`}
                 disabled={switching || props.contextId === undefined}
                 onClick={requestRuntimeSwitch}
               >
                 <span className="truncate font-normal">{runtimeToolbar.label}</span>
               </Button>
             ) : (
-              <ScientTooltip content={runtimeNote ?? gt("Open Scientific Computing")}>
+              <ScientTooltip content={runtimeNote ?? gt`Open Scientific Computing`}>
                 <Button
                   size="xs"
                   variant="ghost-muted"
                   className="min-w-0 max-w-full shrink"
-                  aria-label={gt("{status}. Open Scientific Computing", {
-                    status: runtimeToolbar.label,
-                  })}
+                  aria-label={gt`${{ status: runtimeToolbar.label }}. Open Scientific Computing`}
                   render={
                     <Link
                       to="/settings/scientific-computing/$languageId"
@@ -1320,7 +1307,7 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
                     notebookRun
                       ? (notebookProgress?.label ?? notebookRun.label)
                       : primaryRunBlocked
-                        ? gt("MATLAB definition file")
+                        ? gt`MATLAB definition file`
                         : primary.label
                   }
                   disabled={
@@ -1346,7 +1333,7 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
                     {notebookRun
                       ? (notebookProgress?.label ?? notebookRun.label)
                       : primaryRunBlocked
-                        ? gt("Definition", { $context: "a MATLAB function definition file" })
+                        ? gt({ context: "a MATLAB function definition file" })`Definition`
                         : primary.label}
                   </span>
                 </Button>
@@ -1361,7 +1348,7 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
                     shape="group-end"
                     focus={notebookRun ? "edge" : undefined}
                     disabled={runMenuDisabled}
-                    aria-label={gt("Choose {language} code to run", { language: languageName })}
+                    aria-label={gt`Choose ${{ language: languageName }} code to run`}
                   />
                 }
               >
@@ -1460,17 +1447,17 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
               if (!open) setPendingRuntimeChoice(null);
             }}
             anchor={primaryRunAnchor}
-            title={gt("Use Scient-managed Python?")}
-            description={gt("{runtime} is missing Scientific Python Toolkit packages.", {
+            title={gt`Use Scient-managed Python?`}
+            description={gt`${{
               runtime: computeRuntimeDisplayLabel(
                 preRunRuntimeChoice.current.profile,
                 languageName,
                 messages,
               ),
-            })}
-            confirmLabel={gt("Use managed")}
+            }} is missing Scientific Python Toolkit packages.`}
+            confirmLabel={gt`Use managed`}
             secondaryAction={{
-              label: gt("Use current"),
+              label: gt`Use current`,
               onSelect: () => runWithChosenRuntime(preRunRuntimeChoice.current.profile.executable),
             }}
             onConfirm={() => {
@@ -1489,9 +1476,9 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
             if (!open) setFreshStopTarget(null);
           }}
           anchor={capacityAnchor}
-          title={gt("Stop this session and run fresh?")}
-          description={gt("Current variables will be lost. Run history is kept.")}
-          confirmLabel={gt("Stop and run fresh")}
+          title={gt`Stop this session and run fresh?`}
+          description={gt`Current variables will be lost. Run history is kept.`}
+          confirmLabel={gt`Stop and run fresh`}
           destructive
           busy={switching}
           onConfirm={() => void stopAndRunFresh()}
@@ -1534,7 +1521,7 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
               </AlertDialogClose>
               <Button disabled={switching} onClick={() => void switchRuntime()}>
                 {switching ? <LoaderCircle className="animate-spin" /> : null}
-                {gt("Switch", { $context: "verb, switches the environment" })}
+                {gt({ context: "verb, switches the environment" })`Switch`}
               </Button>
             </AlertDialogFooter>
           </AlertDialogPopup>

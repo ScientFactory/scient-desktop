@@ -96,13 +96,8 @@ export function CitationStylePicker(props: {
         <DialogTitle className="sr-only">
           <T>Citation style</T>
         </DialogTitle>
-        <Command
-          mode="none"
-          value={query}
-          onValueChange={setQuery}
-          aria-label={gt("Citation style")}
-        >
-          <CommandInput placeholder={gt("Search by journal or style name")} />
+        <Command mode="none" value={query} onValueChange={setQuery} aria-label={gt`Citation style`}>
+          <CommandInput placeholder={gt`Search by journal or style name`} />
           {message ? <p className="px-4 pb-2 text-xs text-muted-foreground">{message}</p> : null}
           <CommandList className="h-80 overflow-y-auto">
             {chosen ? (
@@ -110,7 +105,7 @@ export function CitationStylePicker(props: {
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="truncate">{chosen.title}</span>
                   <span className="truncate text-xs text-muted-foreground">
-                    {chosen._tag === "unavailable" ? chosen.message : gt("This project's style")}
+                    {chosen._tag === "unavailable" ? chosen.message : gt`This project's style`}
                   </span>
                 </span>
                 <CheckIcon aria-hidden className="size-3.5 shrink-0" />

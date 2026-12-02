@@ -70,22 +70,22 @@ export function ThreadMcpStatusRequests(props: {
             <Text className="font-sans text-sm leading-5 text-foreground-muted">
               {server.status === "needs-sign-in"
                 ? target !== null
-                  ? gt("This MCP server needs a sign-in before the agent can use it.")
+                  ? gt`This MCP server needs a sign-in before the agent can use it.`
                   : server.source === "managed"
-                    ? gt("Sign in to this connector in Scient on your computer.")
-                    : gt("Send a message to wake this session, then sign in here.")
-                : (server.detail ?? gt("This MCP server isn't available in this chat."))}
+                    ? gt`Sign in to this connector in Scient on your computer.`
+                    : gt`Send a message to wake this session, then sign in here.`
+                : (server.detail ?? gt`This MCP server isn't available in this chat.`)}
             </Text>
             <View className="flex-row flex-wrap gap-2">
               {target !== null ? (
                 <Button
-                  label={gt("Sign in", { $context: "sign in to an MCP server" })}
+                  label={gt({ context: "sign in to an MCP server" })`Sign in`}
                   tone="primary"
                   onPress={() => setSignIn(target)}
                 />
               ) : null}
               <Button
-                label={gt("Dismiss", { $context: "hide this MCP server notice" })}
+                label={gt({ context: "hide this MCP server notice" })`Dismiss`}
                 tone="text"
                 onPress={() =>
                   setDismissed((current) =>
@@ -100,7 +100,7 @@ export function ThreadMcpStatusRequests(props: {
       {optional.length > 0 ? (
         <View className="gap-2 rounded-[20px] border border-border bg-card-alt p-4">
           <Button
-            label={gt("Optional servers not signed in: {count}", { count: optional.length })}
+            label={gt`Optional servers not signed in: ${{ count: optional.length }}`}
             tone="text"
             onPress={() => setShowOptional((current) => !current)}
           />
@@ -113,7 +113,7 @@ export function ThreadMcpStatusRequests(props: {
                       {server.displayName}
                     </Text>
                     <Button
-                      label={gt("Sign in", { $context: "sign in to an MCP server" })}
+                      label={gt({ context: "sign in to an MCP server" })`Sign in`}
                       tone="secondary"
                       onPress={() => setSignIn(target)}
                     />

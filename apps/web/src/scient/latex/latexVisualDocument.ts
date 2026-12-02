@@ -4528,12 +4528,9 @@ export function projectLatexVisualDocument(
             reason: dynamicSyntax
               ? msg("Visual cannot evaluate commands that change TeX syntax or definitions.")
               : environment && setup.declarations.unsupported.has(environment)
-                ? msg("The definition of {environment} needs TeX evaluation.", { environment })
+                ? msg`The definition of ${{ environment }} needs TeX evaluation.`
                 : environment
-                  ? msg(
-                      "Visual does not yet support this {environment} structure or its nested commands.",
-                      { environment },
-                    )
+                  ? msg`Visual does not yet support this ${{ environment }} structure or its nested commands.`
                   : msg(
                       "This block contains commands or options that Visual cannot safely render. Open Source or PDF to view it.",
                     ),

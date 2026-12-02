@@ -58,29 +58,29 @@ export function PrismaDiagram(props: { readonly prisma: ScientPrismaCounts }) {
   const awaitingScreening = prisma.titleAbstract.pending + prisma.titleAbstract.maybe;
   const awaitingAssessment = prisma.fullText.pending + prisma.fullText.maybe;
   return (
-    <figure className="space-y-1.5" aria-label={gt("PRISMA flow diagram")}>
+    <figure className="space-y-1.5" aria-label={gt`PRISMA flow diagram`}>
       <Row
         main={
           <Box
-            title={gt("Records identified")}
+            title={gt`Records identified`}
             count={prisma.identified.databases + prisma.identified.otherMethods}
           >
             {prisma.identified.byDatabase.map((entry) => (
               <Line key={entry.database} label={entry.database} count={entry.count} />
             ))}
             {prisma.identified.otherMethods > 0 ? (
-              <Line label={gt("Other methods")} count={prisma.identified.otherMethods} />
+              <Line label={gt`Other methods`} count={prisma.identified.otherMethods} />
             ) : null}
           </Box>
         }
         side={
           <Box
-            title={gt("Removed before screening")}
+            title={gt`Removed before screening`}
             count={prisma.removedBeforeScreening.duplicates + prisma.removedBeforeScreening.other}
           >
-            <Line label={gt("Duplicates")} count={prisma.removedBeforeScreening.duplicates} />
+            <Line label={gt`Duplicates`} count={prisma.removedBeforeScreening.duplicates} />
             {prisma.removedBeforeScreening.other > 0 ? (
-              <Line label={gt("Other reasons")} count={prisma.removedBeforeScreening.other} />
+              <Line label={gt`Other reasons`} count={prisma.removedBeforeScreening.other} />
             ) : null}
           </Box>
         }
@@ -88,36 +88,36 @@ export function PrismaDiagram(props: { readonly prisma: ScientPrismaCounts }) {
       <Down />
       <Row
         main={
-          <Box title={gt("Records screened")} count={prisma.screened}>
+          <Box title={gt`Records screened`} count={prisma.screened}>
             {awaitingScreening > 0 ? (
-              <Line label={gt("Awaiting screening")} count={awaitingScreening} />
+              <Line label={gt`Awaiting screening`} count={awaitingScreening} />
             ) : null}
           </Box>
         }
-        side={<Box title={gt("Records excluded")} count={prisma.titleAbstract.excluded} />}
+        side={<Box title={gt`Records excluded`} count={prisma.titleAbstract.excluded} />}
       />
       <Down />
       <Row
         main={
-          <Box title={gt("Reports sought for retrieval")} count={prisma.retrieval.sought}>
+          <Box title={gt`Reports sought for retrieval`} count={prisma.retrieval.sought}>
             {prisma.retrieval.pending > 0 ? (
-              <Line label={gt("Awaiting retrieval")} count={prisma.retrieval.pending} />
+              <Line label={gt`Awaiting retrieval`} count={prisma.retrieval.pending} />
             ) : null}
           </Box>
         }
-        side={<Box title={gt("Reports not retrieved")} count={prisma.retrieval.notRetrieved} />}
+        side={<Box title={gt`Reports not retrieved`} count={prisma.retrieval.notRetrieved} />}
       />
       <Down />
       <Row
         main={
-          <Box title={gt("Reports assessed for eligibility")} count={prisma.fullText.assessed}>
+          <Box title={gt`Reports assessed for eligibility`} count={prisma.fullText.assessed}>
             {awaitingAssessment > 0 ? (
-              <Line label={gt("Awaiting assessment")} count={awaitingAssessment} />
+              <Line label={gt`Awaiting assessment`} count={awaitingAssessment} />
             ) : null}
           </Box>
         }
         side={
-          <Box title={gt("Reports excluded")} count={prisma.fullText.excluded}>
+          <Box title={gt`Reports excluded`} count={prisma.fullText.excluded}>
             {prisma.fullText.excludedByReason.map((entry) => (
               <Line key={entry.reason} label={entry.reason} count={entry.count} />
             ))}
@@ -125,7 +125,7 @@ export function PrismaDiagram(props: { readonly prisma: ScientPrismaCounts }) {
         }
       />
       <Down />
-      <Row main={<Box title={gt("Studies included in review")} count={prisma.included} />} />
+      <Row main={<Box title={gt`Studies included in review`} count={prisma.included} />} />
     </figure>
   );
 }

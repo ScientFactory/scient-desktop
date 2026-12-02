@@ -205,7 +205,7 @@ export function ScientWikiLinkPicker(props: ScientWikiLinkPickerProps) {
                 <button
                   type="button"
                   className={dockButtonClass(false)}
-                  aria-label={gt("Link selection to a Markdown file")}
+                  aria-label={gt`Link selection to a Markdown file`}
                   disabled={props.disabled}
                 >
                   <Brackets className="size-4" />
@@ -228,7 +228,7 @@ export function ScientWikiLinkPicker(props: ScientWikiLinkPickerProps) {
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between px-1">
             <PopoverTitle size="compact">
-              {editingTarget === null ? gt("Link to Markdown") : gt("Edit wiki link")}
+              {editingTarget === null ? gt`Link to Markdown` : gt`Edit wiki link`}
             </PopoverTitle>
             <span className="text-[10px] text-muted-foreground">
               <T>Enter to select</T>
@@ -246,8 +246,8 @@ export function ScientWikiLinkPicker(props: ScientWikiLinkPickerProps) {
               }
               aria-controls={listId}
               aria-expanded={open}
-              aria-label={gt("Search Markdown files")}
-              placeholder={gt("Search Markdown files…")}
+              aria-label={gt`Search Markdown files`}
+              placeholder={gt`Search Markdown files…`}
               role="combobox"
               size="compact"
               value={query}
@@ -287,17 +287,17 @@ export function ScientWikiLinkPicker(props: ScientWikiLinkPickerProps) {
           <div
             id={listId}
             role="listbox"
-            aria-label={gt("Markdown files")}
+            aria-label={gt`Markdown files`}
             className="max-h-72 overflow-y-auto rounded-md"
           >
             {visibleCandidates.length === 0 ? (
               <div className="px-3 py-6 text-center text-xs text-muted-foreground">
-                {query.trim() ? gt("No matching Markdown files.") : gt("No other Markdown files.")}
+                {query.trim() ? gt`No matching Markdown files.` : gt`No other Markdown files.`}
               </div>
             ) : (
               <>
                 {sections.recent.length > 0 ? (
-                  <div role="group" aria-label={gt("Recently linked")}>
+                  <div role="group" aria-label={gt`Recently linked`}>
                     <div className="px-2 py-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
                       <T>Recently linked</T>
                     </div>
@@ -307,7 +307,7 @@ export function ScientWikiLinkPicker(props: ScientWikiLinkPickerProps) {
                 {sections.results.length > 0 ? (
                   <div
                     role="group"
-                    aria-label={query.trim() ? gt("Search results") : gt("Markdown files")}
+                    aria-label={query.trim() ? gt`Search results` : gt`Markdown files`}
                     className={sections.recent.length > 0 ? "mt-1 border-t border-border pt-1" : ""}
                   >
                     {!query.trim() && sections.recent.length > 0 ? (

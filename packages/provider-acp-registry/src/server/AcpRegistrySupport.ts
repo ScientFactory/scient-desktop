@@ -257,7 +257,6 @@ export type AcpRegistryPlatformTarget =
 function resolveAcpRegistryPlatformTarget(
   platform: NodeJS.Platform,
   architecture: NodeJS.Architecture,
-  // SCIENT-FORK: only Linux has a libc to select.
   linuxLibc: "gnu" | "musl" | undefined,
 ): AcpRegistryPlatformTarget | undefined {
   const os =
@@ -367,7 +366,6 @@ export const acpRegistryManagedBinaryDirectories = Effect.fn("acpRegistryManaged
   }): Effect.fn.Return<ReadonlyArray<string>, never, FileSystem.FileSystem | Path.Path> {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    // SCIENT-FORK: reading it builds a Node report, which can crash a Windows backend.
     const libc = input.platform === "linux" ? yield* HostProcess.LinuxLibc : undefined;
     const target = resolveAcpRegistryPlatformTarget(input.platform, input.architecture, libc);
     const registryDirectory = path.join(input.cacheDir, "acp-registry");
@@ -741,7 +739,6 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
   ) {
     return yield* Effect.promise(async () => executableResolver(command, platform, environment));
   });
-  // SCIENT-FORK: reading it builds a Node report, which can crash a Windows backend.
   const linuxLibc = platform === "linux" ? yield* HostProcess.LinuxLibc : undefined;
   const platformTarget = resolveAcpRegistryPlatformTarget(platform, architecture, linuxLibc);
   const registryUrl = input.registryUrl ?? ACP_REGISTRY_URL;

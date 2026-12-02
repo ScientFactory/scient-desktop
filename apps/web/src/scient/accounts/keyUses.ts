@@ -185,7 +185,7 @@ export const keyUseLabel = (use: KeyUse, resolve: MessageResolver = m) =>
   [
     use.label,
     use.consumerName,
-    use.refused ? resolve(msg("refused", { $context: "a service refused this key" })) : undefined,
+    use.refused ? resolve(msg({ context: "a service refused this key" })`refused`) : undefined,
   ]
     .filter(Boolean)
     .join(" · ");

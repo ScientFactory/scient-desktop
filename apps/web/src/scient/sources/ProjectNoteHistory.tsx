@@ -19,9 +19,7 @@ type NoteVersion = NonNullable<ScientSourceDetailResult["projectNoteHistory"]>[n
 
 function versionLabel(version: NoteVersion, resolve: MessageResolver): string {
   if (version.kind === "found") {
-    const found = resolve(
-      msg("found in the project", { $context: "where a note version came from" }),
-    );
+    const found = resolve(msg({ context: "where a note version came from" })`found in the project`);
     return `${whenLabel(version.at, resolve)} · ${found}`;
   }
   return byLine(version.by === "agent" ? "agent" : "user", version.at, resolve);

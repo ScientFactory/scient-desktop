@@ -26,7 +26,7 @@ export function ForkMarkerSeparator({
               threadId: originThreadId,
             }}
             className="hover:text-foreground hover:underline"
-            aria-label={gt("Open original conversation")}
+            aria-label={gt`Open original conversation`}
           >
             <T>Conversation forked here</T>
           </Link>

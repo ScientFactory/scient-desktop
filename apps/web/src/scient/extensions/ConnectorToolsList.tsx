@@ -34,16 +34,12 @@ export function ConnectorToolsList({
   const names = hidden.slice(0, 2).map(toolDisplayName);
   const more =
     hidden.length > 2
-      ? gt("See {first}, {second}, and {count} more", {
-          first: names[0] ?? "",
-          second: names[1] ?? "",
-          count: hidden.length - 2,
-        })
+      ? gt`See ${{ first: names[0] ?? "" }}, ${{ second: names[1] ?? "" }}, and ${{ count: hidden.length - 2 }} more`
       : names.length === 2
-        ? gt("See {first} and {second}", { first: names[0] ?? "", second: names[1] ?? "" })
-        : gt("See {name}", { name: names[0] ?? "" });
+        ? gt`See ${{ first: names[0] ?? "" }} and ${{ second: names[1] ?? "" }}`
+        : gt`See ${{ name: names[0] ?? "" }}`;
   return (
-    <section className={embedded ? undefined : "grid gap-3"} aria-label={gt("Tools")}>
+    <section className={embedded ? undefined : "grid gap-3"} aria-label={gt`Tools`}>
       {embedded ? null : (
         <h2 className={SECTION_HEADING_CLASS}>
           <T>

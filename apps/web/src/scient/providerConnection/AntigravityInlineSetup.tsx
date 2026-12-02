@@ -355,7 +355,7 @@ export function AntigravityInlineSetup(props: {
         setLocalError(
           providerLifecycleFailureMessage(
             error,
-            gt("Scient could not return the sign-in response to Antigravity."),
+            gt`Scient could not return the sign-in response to Antigravity.`,
           ),
         );
       }
@@ -387,12 +387,12 @@ export function AntigravityInlineSetup(props: {
           icon={<LoaderIcon className="size-5 animate-spin text-primary" />}
           title={
             action === "update"
-              ? gt("Updating Antigravity")
+              ? gt`Updating Antigravity`
               : action === "repair"
-                ? gt("Repairing Antigravity")
+                ? gt`Repairing Antigravity`
                 : action === "remove"
-                  ? gt("Removing Antigravity")
-                  : gt("Installing Antigravity")
+                  ? gt`Removing Antigravity`
+                  : gt`Installing Antigravity`
           }
         />
         {activeRuntimeOperation ? (
@@ -446,7 +446,7 @@ export function AntigravityInlineSetup(props: {
           }
           icon={<TriangleAlertIcon className="size-5 text-warning" />}
           role="alert"
-          title={gt("Antigravity needs repair")}
+          title={gt`Antigravity needs repair`}
         />
         <AssistedSetupActions>
           <Button
@@ -473,12 +473,12 @@ export function AntigravityInlineSetup(props: {
         <AssistedSetupStatus
           body={runtimeOperation.message}
           icon={<CheckCircle2Icon className="size-5 text-success" />}
-          title={gt("Antigravity removed")}
+          title={gt`Antigravity removed`}
         />
         {runtime?.actions.includes("install") ? (
           <AssistedSetupActions>
             <Button
-              aria-label={gt("Install Antigravity")}
+              aria-label={gt`Install Antigravity`}
               onClick={() => void run("install", () => runtimeAction("install"))}
               size="sm"
               type="button"
@@ -501,7 +501,7 @@ export function AntigravityInlineSetup(props: {
         accountAction={props.accountAction}
         body={
           usesCredentials ? (
-            gt("Your configured credentials are unchanged.")
+            gt`Your configured credentials are unchanged.`
           ) : (
             <T>
               Your{" "}
@@ -513,9 +513,7 @@ export function AntigravityInlineSetup(props: {
           )
         }
         title={
-          usesCredentials
-            ? gt("Antigravity credentials configured")
-            : gt("Google account connected")
+          usesCredentials ? gt`Antigravity credentials configured` : gt`Google account connected`
         }
       />
     ) : null;
@@ -532,11 +530,8 @@ export function AntigravityInlineSetup(props: {
           body={
             installationError ??
             (canInstall
-              ? gt("Scient can install a reviewed official Antigravity runtime privately.")
-              : gt(
-                  "Assisted installation is not available on {computer}. Use Google’s official installer.",
-                  { computer: providerRuntimeComputerLabel(props.provider, messages) },
-                ))
+              ? gt`Scient can install a reviewed official Antigravity runtime privately.`
+              : gt`Assisted installation is not available on ${{ computer: providerRuntimeComputerLabel(props.provider, messages) }}. Use Google’s official installer.`)
           }
           icon={
             installationError ? (
@@ -548,17 +543,15 @@ export function AntigravityInlineSetup(props: {
           role={installationError ? "alert" : undefined}
           title={
             installationError
-              ? gt("Antigravity installation couldn’t finish")
-              : gt("Install Antigravity")
+              ? gt`Antigravity installation couldn’t finish`
+              : gt`Install Antigravity`
           }
         />
         {canInstall ? (
           <AssistedSetupActions>
             <Button
               aria-label={
-                installationError
-                  ? gt("Retry installation of Antigravity")
-                  : gt("Install Antigravity")
+                installationError ? gt`Retry installation of Antigravity` : gt`Install Antigravity`
               }
               onClick={() => void run("install", () => runtimeAction("install"))}
               size="sm"
@@ -566,7 +559,7 @@ export function AntigravityInlineSetup(props: {
               variant="ghost-primary"
             >
               {installationError ? <RefreshCwIcon aria-hidden /> : <DownloadIcon aria-hidden />}
-              {installationError ? gt("Retry installation") : gt("Install")}
+              {installationError ? gt`Retry installation` : gt`Install`}
             </Button>
           </AssistedSetupActions>
         ) : (
@@ -605,13 +598,13 @@ export function AntigravityInlineSetup(props: {
       activeConnectionOperation?.authorizationUrlKind === "primary" &&
       (page.notOpenedHere || openingFailure !== null);
     const waitingBody = blocked
-      ? gt("Open Google sign-in to continue.")
+      ? gt`Open Google sign-in to continue.`
       : (openingFailure ??
         (page.opened
-          ? gt("Complete the official Antigravity sign-in in your browser.")
+          ? gt`Complete the official Antigravity sign-in in your browser.`
           : page.notOpenedHere
-            ? gt("Open the Google sign-in page to continue.")
-            : gt("Opening Google sign-in in your browser…")));
+            ? gt`Open the Google sign-in page to continue.`
+            : gt`Opening Google sign-in in your browser…`));
     const waitingForAuthorizationCode =
       (activeConnectionOperation?.acceptsAuthorizationCode === true ||
         (activeConnectionOperation?.acceptsAuthorizationCode === undefined &&
@@ -625,7 +618,7 @@ export function AntigravityInlineSetup(props: {
             starting
               ? (props.provider.connection?.startingMessage ?? DEFAULT_PROVIDER_STARTING_MESSAGE)
               : verifying
-                ? gt("Finding the models available to your account…")
+                ? gt`Finding the models available to your account…`
                 : waitingBody
           }
           icon={
@@ -640,14 +633,14 @@ export function AntigravityInlineSetup(props: {
           role={openingFailure ? "alert" : undefined}
           title={
             usesCredentials
-              ? gt("Checking credentials")
+              ? gt`Checking credentials`
               : starting
-                ? gt("Starting Google sign-in")
+                ? gt`Starting Google sign-in`
                 : verifying
-                  ? gt("Checking your Google account")
+                  ? gt`Checking your Google account`
                   : blocked
-                    ? gt("Sign-in page blocked")
-                    : gt("Finish signing in")
+                    ? gt`Sign-in page blocked`
+                    : gt`Finish signing in`
           }
         />
         {waitingForAuthorizationCode &&
@@ -692,15 +685,15 @@ export function AntigravityInlineSetup(props: {
               >
                 <ExternalLinkIcon aria-hidden />
                 {activeConnectionOperation.authorizationUrlKind === "manual_fallback"
-                  ? gt("Open sign-in help")
+                  ? gt`Open sign-in help`
                   : page.notOpenedHere || blocked
-                    ? gt("Open Google sign-in")
-                    : gt("Reopen Google sign-in")}
+                    ? gt`Open Google sign-in`
+                    : gt`Reopen Google sign-in`}
               </Button>
             ) : null}
             {activeConnectionOperation ? (
               <Button
-                aria-label={gt("Cancel Antigravity sign-in")}
+                aria-label={gt`Cancel Antigravity sign-in`}
                 disabled={pendingAction === "submit-code" || pendingAction === "cancel-sign-in"}
                 onClick={() => void cancelSignIn()}
                 size="sm"
@@ -721,11 +714,9 @@ export function AntigravityInlineSetup(props: {
       <AssistedSetupStatusFrame
         body={
           props.provider.message ??
-          gt(
-            "Scient could not confirm the Google account state. Check the provider again before signing in.",
-          )
+          gt`Scient could not confirm the Google account state. Check the provider again before signing in.`
         }
-        title={gt("Couldn’t verify your Google account")}
+        title={gt`Couldn’t verify your Google account`}
         warning
         diagnostics={runtimeDiagnostics}
       />
@@ -761,8 +752,8 @@ export function AntigravityInlineSetup(props: {
       )) ??
       configurationWarning ??
       (usesCredentials
-        ? gt("Connect with the credentials in the provider settings.")
-        : gt("Sign in with your existing Gemini subscription. Scient never sees your password."));
+        ? gt`Connect with the credentials in the provider settings.`
+        : gt`Sign in with your existing Gemini subscription. Scient never sees your password.`);
     const canInstallManaged =
       !props.managedRuntimePresentedExternally && (runtime?.actions.includes("install") ?? false);
     return (
@@ -781,23 +772,23 @@ export function AntigravityInlineSetup(props: {
             signInError
               ? failedAfterSignIn
                 ? usesCredentials
-                  ? gt("Connected, but Antigravity couldn’t start")
-                  : gt("Signed in, but Antigravity couldn’t start")
+                  ? gt`Connected, but Antigravity couldn’t start`
+                  : gt`Signed in, but Antigravity couldn’t start`
                 : usesCredentials
-                  ? gt("Connection didn’t finish")
-                  : gt("Google sign-in didn’t finish")
+                  ? gt`Connection didn’t finish`
+                  : gt`Google sign-in didn’t finish`
               : usesCredentials
-                ? gt("Connection required")
-                : gt("Sign in required")
+                ? gt`Connection required`
+                : gt`Sign in required`
           }
         />
         <AssistedSetupActions>
           <Button
             aria-label={
               failedAfterSignIn
-                ? gt("Try starting Antigravity again")
+                ? gt`Try starting Antigravity again`
                 : signInError
-                  ? gt("Try again to sign in to Antigravity")
+                  ? gt`Try again to sign in to Antigravity`
                   : undefined
             }
             onClick={() => void startSignIn()}
@@ -812,11 +803,7 @@ export function AntigravityInlineSetup(props: {
             ) : (
               <ExternalLinkIcon aria-hidden />
             )}{" "}
-            {signInError
-              ? gt("Try again")
-              : usesCredentials
-                ? gt("Connect")
-                : gt("Sign in with Google")}
+            {signInError ? gt`Try again` : usesCredentials ? gt`Connect` : gt`Sign in with Google`}
           </Button>
         </AssistedSetupActions>
         {signInError && !props.managedRuntimePresentedExternally ? (
@@ -841,9 +828,9 @@ export function AntigravityInlineSetup(props: {
         accountAction={props.accountAction}
         body={
           props.provider.message ??
-          gt("Antigravity is connected, but did not report an available model.")
+          gt`Antigravity is connected, but did not report an available model.`
         }
-        title={gt("Antigravity needs attention")}
+        title={gt`Antigravity needs attention`}
         warning
         diagnostics={runtimeDiagnostics}
       />
@@ -882,9 +869,9 @@ export function AntigravityInlineSetup(props: {
         <>
           {usesCredentials ? (
             props.provider.auth.label ? (
-              gt("Connected with {credentials}.", { credentials: props.provider.auth.label })
+              gt`Connected with ${{ credentials: props.provider.auth.label }}.`
             ) : (
-              gt("Connected with your configured credentials.")
+              gt`Connected with your configured credentials.`
             )
           ) : (
             <T>
@@ -897,7 +884,7 @@ export function AntigravityInlineSetup(props: {
           )}
         </>
       }
-      title={gt("Antigravity is ready")}
+      title={gt`Antigravity is ready`}
     />
   );
 }

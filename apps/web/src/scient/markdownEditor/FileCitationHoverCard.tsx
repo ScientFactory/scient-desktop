@@ -43,11 +43,8 @@ export function FileCitationHoverCard({
           ) : null}
           <span className="text-muted-foreground">
             {citation.origin === "draft"
-              ? gt("Lines {start}–{end} · unsaved at capture", {
-                  start: citation.startLine,
-                  end: citation.endLine,
-                })
-              : gt("Lines {start}–{end}", { start: citation.startLine, end: citation.endLine })}
+              ? gt`Lines ${{ start: citation.startLine }}–${{ end: citation.endLine }} · unsaved at capture`
+              : gt`Lines ${{ start: citation.startLine }}–${{ end: citation.endLine }}`}
           </span>
           {excerpt ? (
             <span className="mt-0.5 line-clamp-2 border-l-2 border-border pl-1.5 text-muted-foreground">

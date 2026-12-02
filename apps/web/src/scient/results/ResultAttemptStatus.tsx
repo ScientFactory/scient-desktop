@@ -73,7 +73,7 @@ export function ResultAttemptStatus(props: {
       input: { cwd: props.cwd, scriptPath: props.scriptPath, finishedAt: props.attempt.finishedAt },
     });
     if (response._tag === "Success") setOutput(response.value);
-    else setError(resultErrorMessage(response, gt("The run output could not be read.")));
+    else setError(resultErrorMessage(response, gt`The run output could not be read.`));
   };
 
   const blocks = computeOutputBlocks(output?.output.outputs ?? []).flatMap<AttemptTextBlock>(

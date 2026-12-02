@@ -51,7 +51,7 @@ export function ConnectorSignInButton({
       if (result._tag === "Success") return result.value.authorizationUrl;
       toastManager.add({
         type: "error",
-        title: gt("Couldn't start sign-in"),
+        title: gt`Couldn't start sign-in`,
         description: formatEnvironmentQueryError(result.cause),
       });
       return null;
@@ -59,16 +59,14 @@ export function ConnectorSignInButton({
     if (opening.outcome === "blocked") {
       toastManager.add({
         type: "warning",
-        title: gt("Open Settings → Extensions to finish signing in to {name}", {
-          name: displayName,
-        }),
+        title: gt`Open Settings → Extensions to finish signing in to ${{ name: displayName }}`,
       });
     }
   };
 
   return (
     <InlineButton
-      aria-label={gt("Sign in to {name}", { name: displayName })}
+      aria-label={gt`Sign in to ${{ name: displayName }}`}
       disabled={busy}
       onClick={(event) => {
         event.stopPropagation();

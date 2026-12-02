@@ -82,7 +82,7 @@ function Notice({
     </Button>
   ) : status.phase === "blocked" && status.block?.reason === "policy" ? null : (
     <Button size="xs" variant="outline" onClick={() => void turnOn()}>
-      {status.off || status.block?.reason === "revoked" ? gt("Turn on") : gt("Try again")}
+      {status.off || status.block?.reason === "revoked" ? gt`Turn on` : gt`Try again`}
     </Button>
   );
 
@@ -91,8 +91,8 @@ function Notice({
       {busy ? <Spinner className="mt-0.5 size-3.5 shrink-0" /> : null}
       <p className="min-w-0 flex-1 text-muted-foreground">
         {describeScientConnectHost(status, signedIn, messages) ??
-          gt("Scient Connect is setting up this computer…")}{" "}
-        {status.off || !signedIn ? gt("People you invite reach this computer through it.") : null}
+          gt`Scient Connect is setting up this computer…`}{" "}
+        {status.off || !signedIn ? gt`People you invite reach this computer through it.` : null}
       </p>
       {action}
     </div>

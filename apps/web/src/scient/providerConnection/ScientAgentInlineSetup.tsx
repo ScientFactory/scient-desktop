@@ -27,9 +27,7 @@ export function ScientAgentInlineSetup(props: {
         displayName={props.displayName}
         environmentId={props.environmentId}
         icon={ScientAgentIcon}
-        modelSetupHint={gt(
-          "Sign in to a model account or add a custom model in Settings > Providers.",
-        )}
+        modelSetupHint={gt`Sign in to a model account or add a custom model in Settings > Providers.`}
         provider={props.provider}
         signedOutAccount={props.signedOutAccount}
         renderModelSetupAction={(appearance) => (

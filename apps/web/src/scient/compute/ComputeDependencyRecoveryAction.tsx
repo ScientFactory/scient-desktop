@@ -45,7 +45,7 @@ export function useComputeRunAgain(input: {
         source: execution.request.source,
       },
     });
-    if (result._tag === "Failure") return reportComputeFailure(gt("Unable to run again"), result);
+    if (result._tag === "Failure") return reportComputeFailure(gt`Unable to run again`, result);
     input.onSubmitted(executionId);
   };
 }
@@ -87,9 +87,9 @@ export function ComputeAddPackageAction(props: {
     const cause = squashAtomCommandFailure(result);
     toastManager.add({
       type: "error",
-      title: gt("Unable to add {name}", { name: props.distribution }),
+      title: gt`Unable to add ${{ name: props.distribution }}`,
       description:
-        cause instanceof Error ? cause.message : gt("Check your connection and try again."),
+        cause instanceof Error ? cause.message : gt`Check your connection and try again.`,
     });
   };
 
@@ -200,7 +200,7 @@ export function ComputeDependencyRecoveryAction(props: {
       if (result.kind === "failed") {
         toastManager.add({
           type: "error",
-          title: gt("Unable to start managed Python"),
+          title: gt`Unable to start managed Python`,
           description: result.error,
         });
       }

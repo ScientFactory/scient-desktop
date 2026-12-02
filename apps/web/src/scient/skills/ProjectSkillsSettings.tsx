@@ -59,10 +59,10 @@ export function ProjectSkillsSettings(props: {
   };
 
   if (inventory.error) {
-    return <SettingsRow title={gt("Project skills unavailable")} description={inventory.error} />;
+    return <SettingsRow title={gt`Project skills unavailable`} description={inventory.error} />;
   }
   if (inventory.data === null) {
-    return <SettingsRow title={gt("Loading project skills")} />;
+    return <SettingsRow title={gt`Loading project skills`} />;
   }
   return (
     <>
@@ -76,11 +76,8 @@ export function ProjectSkillsSettings(props: {
       ) : null}
       {projectSkills.length === 0 && inventory.data.diagnostics.length === 0 ? (
         <SettingsRow
-          title={gt("No project skills")}
-          description={gt(
-            "Agents can add skills in {folder}. New valid skills are available automatically.",
-            { folder: ".scient/skills" },
-          )}
+          title={gt`No project skills`}
+          description={gt`Agents can add skills in ${{ folder: ".scient/skills" }}. New valid skills are available automatically.`}
         />
       ) : null}
       {projectSkills.map((skill) => (
@@ -103,7 +100,7 @@ export function ProjectSkillsSettings(props: {
       {inventory.data.diagnostics.map((diagnostic) => (
         <SettingsRow
           key={`${diagnostic.code}:${diagnostic.path ?? diagnostic.message}`}
-          title={gt("Skill needs attention")}
+          title={gt`Skill needs attention`}
           description={diagnostic.message}
           status={diagnostic.path}
         />

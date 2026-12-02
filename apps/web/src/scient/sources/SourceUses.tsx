@@ -1,4 +1,4 @@
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
 import type {
@@ -26,24 +26,15 @@ function summary(uses: ScientSourceUses, documentCount: number, resolve: Message
     return uses.complete
       ? resolve(msg("Not cited in this project's documents yet."))
       : resolve(
-          msg(
-            "No citations found in the {documents, plural, =1 {1 document} other {{documents} documents}} read; {unread} could not be read.",
-            { documents: uses.documents, unread },
-          ),
+          msg`No citations found in the ${plural({ documents: uses.documents }, { "=1": "1 document", other: part`${{ documents: uses.documents }} documents` })} read; ${{ unread }} could not be read.`,
         );
   }
   return uses.complete
     ? resolve(
-        msg(
-          "Cited {cited, plural, =1 {once} other {{cited} times}} in {documents, plural, =1 {1 document} other {{documents} documents}}.",
-          { cited, documents: documentCount },
-        ),
+        msg`Cited ${plural({ cited }, { "=1": "once", other: part`${{ cited }} times` })} in ${plural({ documents: documentCount }, { "=1": "1 document", other: part`${{ documents: documentCount }} documents` })}.`,
       )
     : resolve(
-        msg(
-          "Cited at least {cited, plural, =1 {once} other {{cited} times}} in {documents, plural, =1 {1 document} other {{documents} documents}}; {unread} could not be read.",
-          { cited, documents: documentCount, unread },
-        ),
+        msg`Cited at least ${plural({ cited }, { "=1": "once", other: part`${{ cited }} times` })} in ${plural({ documents: documentCount }, { "=1": "1 document", other: part`${{ documents: documentCount }} documents` })}; ${{ unread }} could not be read.`,
       );
 }
 
@@ -71,8 +62,8 @@ function Occurrence(props: {
     <>
       <span className="block text-xs text-muted-foreground">
         {occurrence.locator
-          ? gt("Line {line} · {locator}", { line: occurrence.line, locator: occurrence.locator })
-          : gt("Line {line}", { line: occurrence.line })}
+          ? gt`Line ${{ line: occurrence.line }} · ${{ locator: occurrence.locator }}`
+          : gt`Line ${{ line: occurrence.line }}`}
       </span>
       <OccurrenceText occurrence={occurrence} />
       {through.kind === "bibliography" && !through.confirmed ? (

@@ -113,18 +113,18 @@ export function useTemplateSaving(input: {
       templateEdits.set(key, saved.id);
       toastManager.add({
         type: "success",
-        title: gt("Saved as the template “{name}”.", { name: saved.name }),
+        title: gt`Saved as the template “${{ name: saved.name }}”.`,
       });
     } catch (error) {
       if (isIncomplete(error))
         toastManager.add({
           type: "error",
-          title: gt("The template could not be saved."),
-          description: gt("{path} could not be read whole.", { path: error.path }),
+          title: gt`The template could not be saved.`,
+          description: gt`${{ path: error.path }} could not be read whole.`,
         });
       else {
         console.error("The template could not be saved:", error);
-        toastManager.add({ type: "error", title: gt("The template could not be saved.") });
+        toastManager.add({ type: "error", title: gt`The template could not be saved.` });
       }
     }
   };
@@ -148,12 +148,12 @@ export function useTemplateSaving(input: {
     dialog: (
       <TemplateNameDialog
         open={naming}
-        title={gt("Save as template")}
+        title={gt`Save as template`}
         initialName={edited?.name ?? newDocumentTitle(lease.getSnapshot().draftSource, "latex")}
         actionFor={(name) =>
           taken(name)
-            ? gt("Replace", { $context: "button, replaces the template with that name" })
-            : gt("Save", { $context: "button, saves the template" })
+            ? gt({ context: "button, replaces the template with that name" })`Replace`
+            : gt({ context: "button, saves the template" })`Save`
         }
         onSubmit={(name) => save(name, taken(name) ?? null)}
         onOpenChange={setNaming}

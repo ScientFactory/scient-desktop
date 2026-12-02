@@ -23,19 +23,19 @@ import { applyAlgorithmStepEdit } from "./latexAlgorithmCommands";
 
 /** `label`s are `msg()` strings, resolved where the menu renders. */
 const steps = [
-  { value: "State", label: msg("Step", { $context: "algorithm step" }) },
-  { value: "Return", label: msg("Return", { $context: "algorithm step" }) },
-  { value: "Require", label: msg("Input", { $context: "algorithm step" }) },
-  { value: "Ensure", label: msg("Output", { $context: "algorithm step" }) },
-  { value: "Statex", label: msg("Unnumbered step", { $context: "algorithm step" }) },
+  { value: "State", label: msg({ context: "algorithm step" })`Step` },
+  { value: "Return", label: msg({ context: "algorithm step" })`Return` },
+  { value: "Require", label: msg({ context: "algorithm step" })`Input` },
+  { value: "Ensure", label: msg({ context: "algorithm step" })`Output` },
+  { value: "Statex", label: msg({ context: "algorithm step" })`Unnumbered step` },
 ];
 const blocks = [
-  { value: "If", label: msg("Condition", { $context: "algorithm step" }) },
-  { value: "For", label: msg("For loop", { $context: "algorithm step" }) },
-  { value: "ForAll", label: msg("For each loop", { $context: "algorithm step" }) },
-  { value: "While", label: msg("While loop", { $context: "algorithm step" }) },
-  { value: "Repeat", label: msg("Repeat until", { $context: "algorithm step" }) },
-  { value: "Loop", label: msg("Loop", { $context: "algorithm step" }) },
+  { value: "If", label: msg({ context: "algorithm step" })`Condition` },
+  { value: "For", label: msg({ context: "algorithm step" })`For loop` },
+  { value: "ForAll", label: msg({ context: "algorithm step" })`For each loop` },
+  { value: "While", label: msg({ context: "algorithm step" })`While loop` },
+  { value: "Repeat", label: msg({ context: "algorithm step" })`Repeat until` },
+  { value: "Loop", label: msg({ context: "algorithm step" })`Loop` },
 ];
 
 function AlgorithmSubmenu(props: { label: string; disabled?: boolean; children: ReactNode }) {
@@ -110,30 +110,28 @@ export function LatexAlgorithmControls({
   const interval = Number(node.attrs.layout.interval ?? 0);
   const placement = String(node.attrs.layout.placement ?? "");
   const placements = [
-    { value: "", label: gt("Automatic") },
-    { value: "t", label: gt("Top", { $context: "float placement" }) },
-    { value: "b", label: gt("Bottom", { $context: "float placement" }) },
-    { value: "H", label: gt("Here", { $context: "float placement" }) },
+    { value: "", label: gt`Automatic` },
+    { value: "t", label: gt({ context: "float placement" })`Top` },
+    { value: "b", label: gt({ context: "float placement" })`Bottom` },
+    { value: "H", label: gt({ context: "float placement" })`Here` },
   ];
   if (!placements.some((option) => option.value === placement))
     placements.push({
       value: placement,
       label:
-        placement === "htbp"
-          ? gt("Prefer here")
-          : gt("Custom", { $context: "custom float placement" }),
+        placement === "htbp" ? gt`Prefer here` : gt({ context: "custom float placement" })`Custom`,
     });
   const selection = active?.selection;
   return (
     <>
       <DockMenu
-        label={gt("Algorithm steps")}
-        icon={gt("Steps", { $context: "algorithm steps menu" })}
+        label={gt`Algorithm steps`}
+        icon={gt({ context: "algorithm steps menu" })`Steps`}
         commandScope="latex"
         disabled={!editable}
       >
         <AlgorithmSubmenu
-          label={gt("Insert", { $context: "insert algorithm step" })}
+          label={gt({ context: "insert algorithm step" })`Insert`}
           disabled={!selection}
         >
           {steps.map((option) => (
@@ -149,7 +147,7 @@ export function LatexAlgorithmControls({
           ))}
         </AlgorithmSubmenu>
         <AlgorithmSubmenu
-          label={gt("Wrap", { $context: "wrap algorithm steps in a block" })}
+          label={gt({ context: "wrap algorithm steps in a block" })`Wrap`}
           disabled={!selection}
         >
           {blocks.map((option) => (
@@ -162,9 +160,9 @@ export function LatexAlgorithmControls({
           disabled={!selection || selection.first !== selection.last}
           onClick={() => run("comment")}
         >
-          {active?.comment ? gt("Edit comment") : gt("Add comment")}
+          {active?.comment ? gt`Edit comment` : gt`Add comment`}
         </DockCommandItem>
-        <AlgorithmSubmenu label={gt("Add branch")} disabled={selection?.condition == null}>
+        <AlgorithmSubmenu label={gt`Add branch`} disabled={selection?.condition == null}>
           <DockCommandItem
             disabled={!selection || selection.elseAt >= 0}
             onClick={() => run("else")}
@@ -187,8 +185,8 @@ export function LatexAlgorithmControls({
         </DockCommandItem>
       </DockMenu>
       <DockMenu
-        label={gt("Algorithm appearance")}
-        icon={gt("Appearance")}
+        label={gt`Algorithm appearance`}
+        icon={gt`Appearance`}
         commandScope="latex"
         disabled={!editable}
       >
@@ -202,7 +200,7 @@ export function LatexAlgorithmControls({
           <T>Line numbers</T>
         </MenuCheckboxItem>
         {floating && (
-          <AlgorithmSubmenu label={gt("Placement")}>
+          <AlgorithmSubmenu label={gt`Placement`}>
             <MenuRadioGroup value={placement}>
               {placements.map((option) => (
                 <DockCommandRadioItem
@@ -222,7 +220,7 @@ export function LatexAlgorithmControls({
           className={dockButtonClass()}
           type="button"
           disabled={!editable}
-          aria-label={captioned ? gt("Edit algorithm caption") : gt("Add algorithm caption")}
+          aria-label={captioned ? gt`Edit algorithm caption` : gt`Add algorithm caption`}
           onClick={onCaption}
         >
           <T>Caption</T>
@@ -230,7 +228,7 @@ export function LatexAlgorithmControls({
       )}
       {floating && captioned && (
         <LatexReferenceLabelControl
-          label={gt("Algorithm reference label")}
+          label={gt`Algorithm reference label`}
           allowEmpty
           value={label}
           draftKey={draftKey && `${draftKey}:label`}

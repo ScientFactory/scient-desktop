@@ -48,31 +48,25 @@ export function LatexVisualRecoveryBar({
   // The footer has no other place that says why typing does nothing.
   const message = convertible
     ? unstored
-      ? gt("Unsaved changes · keep this document open")
+      ? gt`Unsaved changes · keep this document open`
       : recovery.parked
-        ? gt("Unsaved changes")
-        : gt("Unsaved changes · editing paused")
+        ? gt`Unsaved changes`
+        : gt`Unsaved changes · editing paused`
     : unstored
-      ? gt("Unsaved text · keep this document open")
+      ? gt`Unsaved text · keep this document open`
       : recovery.parked
-        ? gt("Unsaved text")
-        : gt("Unsaved text · editing paused");
+        ? gt`Unsaved text`
+        : gt`Unsaved text · editing paused`;
   const detail = unstored
-    ? gt(
-        "This copy could not be stored on this device. It is lost if the document is closed before you use or discard it.",
-      )
+    ? gt`This copy could not be stored on this device. It is lost if the document is closed before you use or discard it.`
     : !convertible
-      ? gt(
-          "This writing can't be placed in the file automatically. View it and copy what you need.",
-        )
+      ? gt`This writing can't be placed in the file automatically. View it and copy what you need.`
       : !applicable
-        ? gt("This document has several files. Compare and copy what you need.")
+        ? gt`This document has several files. Compare and copy what you need.`
         : recovery.parked
-          ? gt("Found from an earlier session. Compare to use or discard them.")
-          : gt("Found from an earlier session. Editing resumes once you use or discard them.");
-  const shown = notApplied
-    ? gt("{status} · not applied, compare again", { status: message })
-    : message;
+          ? gt`Found from an earlier session. Compare to use or discard them.`
+          : gt`Found from an earlier session. Editing resumes once you use or discard them.`;
+  const shown = notApplied ? gt`${{ status: message }} · not applied, compare again` : message;
   const toggle = () => setOpen((value) => !value);
   return (
     <div className="scient-latex-visual-recovery" role="status">
@@ -83,11 +77,11 @@ export function LatexVisualRecoveryBar({
         type="button"
         data-wide=""
         // The button keeps the width of its longer label, so Discard never moves.
-        data-closed-label={convertible ? gt("Compare") : gt("View", { $context: "verb" })}
+        data-closed-label={convertible ? gt`Compare` : gt({ context: "verb" })`View`}
         aria-expanded={open}
         onClick={toggle}
       >
-        {open ? gt("Hide") : convertible ? gt("Compare") : gt("View", { $context: "verb" })}
+        {open ? gt`Hide` : convertible ? gt`Compare` : gt({ context: "verb" })`View`}
       </button>
       <button type="button" data-wide="" onClick={onDiscard}>
         <T>Discard</T>
@@ -105,13 +99,13 @@ export function LatexVisualRecoveryBar({
       {open ? (
         <div className="scient-latex-visual-recovery-panel">
           {!convertible ? (
-            <pre aria-label={gt("Recovered writing")}>{recovery.text}</pre>
+            <pre aria-label={gt`Recovered writing`}>{recovery.text}</pre>
           ) : differences.length === 0 ? (
             <p>
               <T>No differences from the file.</T>
             </p>
           ) : (
-            <ol aria-label={gt("Differences between the file and the recovered changes")}>
+            <ol aria-label={gt`Differences between the file and the recovered changes`}>
               {differences.map((difference) => (
                 <li key={difference.line}>
                   <span className="scient-latex-visual-recovery-line">

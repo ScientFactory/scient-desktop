@@ -90,11 +90,9 @@ function LiveComputerControlPermissions({ refused }: { refused: boolean }) {
       <p className="text-muted-foreground">
         {ready
           ? refused
-            ? gt("Both permissions are on. Ask the agent to try again.")
-            : gt("Both permissions are on.")
-          : gt(
-              "The agent needs two macOS permissions for Scient. Click Allow on each and turn Scient on in the pane that opens; macOS lists Scient for you.",
-            )}
+            ? gt`Both permissions are on. Ask the agent to try again.`
+            : gt`Both permissions are on.`
+          : gt`The agent needs two macOS permissions for Scient. Click Allow on each and turn Scient on in the pane that opens; macOS lists Scient for you.`}
       </p>
       <ComputerControlPermissionChecklist status={status} />
     </div>
@@ -157,8 +155,8 @@ export function ScientAgentComputerControlPermissionsRow({
   if (!here || !computerControlOn(config)) return null;
   return (
     <SettingsRow
-      title={gt("macOS permissions")}
-      description={gt("What macOS asks before the agent can see and use other apps.")}
+      title={gt`macOS permissions`}
+      description={gt`What macOS asks before the agent can see and use other apps.`}
     >
       <LiveComputerControlPermissions refused={false} />
     </SettingsRow>

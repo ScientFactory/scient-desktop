@@ -73,7 +73,7 @@ function band(notes: FootnoteBand["notes"]) {
       row.setAttribute("role", "button");
       row.setAttribute(
         "aria-label",
-        m(msg("Return to footnote {number} marker", { number: note.number ?? "" })),
+        m(msg`Return to footnote ${{ number: note.number ?? "" }} marker`),
       );
       const marker = document.createElement("sup");
       marker.textContent = note.number ?? "*";

@@ -57,7 +57,7 @@ export function ProfileChangesBand({
     profileId ??
     "";
   return (
-    <SettingsSection id="accounts-profile-changes" title={gt("Recent changes")}>
+    <SettingsSection id="accounts-profile-changes" title={gt`Recent changes`}>
       {items.map((operation) => {
         const outcome = operationOutcome(operation, messages);
         const chat = operation.threadId
@@ -83,7 +83,7 @@ export function ProfileChangesBand({
                 disabled={!canWrite}
                 onClick={() => void undoAndTell(undo, operation.operationId)}
               >
-                {gt("Undo")}
+                {gt`Undo`}
               </Button>
             }
           />

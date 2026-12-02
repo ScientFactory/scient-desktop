@@ -1,4 +1,4 @@
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import type { AccountAccess, AccountTarget, GrantScope, EnvironmentId } from "@t3tools/contracts";
 import { ChevronDownIcon, MoreHorizontalIcon } from "lucide-react";
 import { Button } from "~/components/ui/button";
@@ -21,10 +21,10 @@ import { toggleScope } from "./accountsView";
 import { useAccountCommand } from "./useAccounts";
 
 const ACCESS_LABELS = {
-  allowed: msg("Allowed", { $context: "whether agents may use this account or profile" }),
-  ask: msg("Ask me", { $context: "agents ask before using this account or profile" }),
-  off: msg("Off", { $context: "agents may not use this account or profile" }),
-} satisfies Readonly<Record<AccountAccess, string>>;
+  allowed: msg({ context: "whether agents may use this account or profile" })`Allowed`,
+  ask: msg({ context: "agents ask before using this account or profile" })`Ask me`,
+  off: msg({ context: "agents may not use this account or profile" })`Off`,
+} satisfies Readonly<Record<AccountAccess, string | Msg>>;
 
 export function AccessChip({
   environmentId,
@@ -57,7 +57,7 @@ export function AccessChip({
         }
       >
         {access === "mixed"
-          ? gt("Mixed", { $context: "copies of one login have different agent access" })
+          ? gt({ context: "copies of one login have different agent access" })`Mixed`
           : messages(ACCESS_LABELS[access])}
         <ChevronDownIcon aria-hidden className="-me-1 size-3 shrink-0 opacity-50" />
       </MenuTrigger>
@@ -147,7 +147,7 @@ export function ControlsMenu({
           <Button
             variant="ghost"
             size="icon-xs"
-            aria-label={gt("Account menu")}
+            aria-label={gt`Account menu`}
             disabled={disabled}
           />
         }

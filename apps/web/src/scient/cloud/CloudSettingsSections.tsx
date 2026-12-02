@@ -1,4 +1,4 @@
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { shareLink, type ShareAccess, type ShareRecord } from "@scientfactory/scient-cloud/api";
 import { EnvironmentId, ThreadId, type ScientCloudStatus } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
@@ -71,17 +71,14 @@ function formatWhen(iso: string): string {
 }
 
 function statusLine(status: ScientCloudStatus, resolve: MessageResolver = m): string {
-  if (!status.enabled) return resolve(msg("Off", { $context: "sync is turned off" }));
+  if (!status.enabled) return resolve(msg({ context: "sync is turned off" })`Off`);
   if (status.paused !== null) return status.paused.message;
   switch (status.state) {
     case "not-enrolled":
       return resolve(msg("Waiting to be linked to your account."));
     case "copying":
       return resolve(
-        msg(
-          "{count, plural, one {Syncing {count} conversation…} other {Syncing {count} conversations…}}",
-          { count: status.pendingThreads },
-        ),
+        msg`${plural({ count: status.pendingThreads }, { one: part`Syncing ${{ count: status.pendingThreads }} conversation…`, other: part`Syncing ${{ count: status.pendingThreads }} conversations…` })}`,
       );
     case "retrying":
       return resolve(msg("Scient Cloud can't be reached right now. Trying again soon."));
@@ -89,10 +86,7 @@ function statusLine(status: ScientCloudStatus, resolve: MessageResolver = m): st
       return status.lastCopiedAt === null
         ? resolve(msg("Nothing synced yet."))
         : resolve(
-            msg(
-              "{count, plural, one {Last synced {time} · {count} conversation} other {Last synced {time} · {count} conversations}}",
-              { count: status.copiedThreads, time: formatWhen(status.lastCopiedAt) },
-            ),
+            msg`${plural({ count: status.copiedThreads }, { one: part`Last synced ${{ time: formatWhen(status.lastCopiedAt) }} · ${{ count: status.copiedThreads }} conversation`, other: part`Last synced ${{ time: formatWhen(status.lastCopiedAt) }} · ${{ count: status.copiedThreads }} conversations` })}`,
           );
   }
 }
@@ -128,21 +122,18 @@ function CloudCopySection({
 
   const used =
     status.usedBytes !== null && status.freeBytes !== null
-      ? gt("{used} of {free} used", {
-          used: formatBytes(status.usedBytes),
-          free: formatBytes(status.freeBytes),
-        })
+      ? gt`${{ used: formatBytes(status.usedBytes) }} of ${{ free: formatBytes(status.freeBytes) }} used`
       : status.copiedBytes > 0
-        ? gt("{size} from this computer", { size: formatBytes(status.copiedBytes) })
+        ? gt`${{ size: formatBytes(status.copiedBytes) }} from this computer`
         : null;
 
   return (
-    <SettingsSection id="cloud-copy" title={gt("Sync", { $context: "noun, settings section" })}>
+    <SettingsSection id="cloud-copy" title={gt({ context: "noun, settings section" })`Sync`}>
       <SettingsRow
         title={
           <span className="inline-flex items-center gap-1.5">
             <T>Sync conversations</T>
-            <InfoTip label={gt("About sync")}>
+            <InfoTip label={gt`About sync`}>
               <T>
                 Encrypted with a key unique to your account. Scient's service holds the key so the
                 web app can open them. Turning this off keeps what's synced; delete it below.
@@ -150,10 +141,7 @@ function CloudCopySection({
             </InfoTip>
           </span>
         }
-        description={gt(
-          "Read them at {site} or on your other computers. Project files stay here.",
-          { site: "app.scientfactory.com" },
-        )}
+        description={gt`Read them at ${{ site: "app.scientfactory.com" }} or on your other computers. Project files stay here.`}
         status={
           problem ??
           (status.enabled ? (
@@ -174,7 +162,7 @@ function CloudCopySection({
             <Switch
               checked={status.enabled}
               disabled={busy !== null}
-              aria-label={gt("Sync conversations")}
+              aria-label={gt`Sync conversations`}
               onCheckedChange={(checked) =>
                 act("switch", () =>
                   checked
@@ -188,8 +176,8 @@ function CloudCopySection({
       />
       {status.enrolledUserId !== null || status.copiedBytes > 0 ? (
         <SettingsRow
-          title={gt("Synced conversations")}
-          description={used ?? gt("This computer's conversations in Scient Cloud.")}
+          title={gt`Synced conversations`}
+          description={used ?? gt`This computer's conversations in Scient Cloud.`}
           control={
             <Button
               size="sm"
@@ -197,7 +185,7 @@ function CloudCopySection({
               disabled={busy !== null}
               onClick={() => act("delete", () => deleteCloudCopies(environmentId))}
             >
-              {busy === "delete" ? gt("Deleting…") : gt("Delete from Scient Cloud")}
+              {busy === "delete" ? gt`Deleting…` : gt`Delete from Scient Cloud`}
             </Button>
           }
         />
@@ -214,9 +202,7 @@ function accessLabel(access: ShareAccess, resolve: MessageResolver = m): string 
       return resolve(msg("Only me"));
     case "people":
       return resolve(
-        msg("{count, plural, one {{count} person} other {{count} people}}", {
-          count: access.emails.length,
-        }),
+        msg`${plural({ count: access.emails.length }, { one: part`${{ count: access.emails.length }} person`, other: part`${{ count: access.emails.length }} people` })}`,
       );
   }
 }
@@ -231,12 +217,12 @@ function SharedLinksSection({ api, userId }: { api: CloudApi; userId: string }) 
       (thread) => thread.environmentId === share.source.env && thread.id === share.source.thread,
     );
   return (
-    <SettingsSection id="shared-links" title={gt("Shared links")}>
+    <SettingsSection id="shared-links" title={gt`Shared links`}>
       {shares.items.map((share) => (
         <SharedLinkRow
           key={share.id}
           share={share}
-          title={threadFor(share)?.title ?? gt("Shared conversation")}
+          title={threadFor(share)?.title ?? gt`Shared conversation`}
           canUpdate={threadFor(share) !== undefined}
           api={api}
           onChanged={shares.reload}
@@ -276,11 +262,11 @@ function SharedLinkRow({
   };
   const facts = [
     accessLabel(share.access, messages),
-    share.expiresAt === null ? null : gt("expires {time}", { time: formatWhen(share.expiresAt) }),
+    share.expiresAt === null ? null : gt`expires ${{ time: formatWhen(share.expiresAt) }}`,
     share.currentVersion !== null && share.versions.length > 1
-      ? gt("version {version}", { version: share.currentVersion })
+      ? gt`version ${{ version: share.currentVersion }}`
       : null,
-    link === null ? gt("the full link can be copied only where it was created") : null,
+    link === null ? gt`the full link can be copied only where it was created` : null,
   ].filter((fact): fact is string => fact !== null);
   return (
     <SettingsRow
@@ -296,11 +282,9 @@ function SharedLinkRow({
                 : undefined
             }
           >
-            <SelectTrigger size="sm" className="w-auto" aria-label={gt("Who can open it")}>
+            <SelectTrigger size="sm" className="w-auto" aria-label={gt`Who can open it`}>
               <SelectValue>
-                {(mode: "link" | "me") =>
-                  mode === "me" ? gt("Only me") : gt("Anyone with the link")
-                }
+                {(mode: "link" | "me") => (mode === "me" ? gt`Only me` : gt`Anyone with the link`)}
               </SelectValue>
             </SelectTrigger>
             <SelectPopup alignItemWithTrigger={false}>
@@ -320,7 +304,7 @@ function SharedLinkRow({
                 : void update(() => api.updateShare(share.id, { expiresAt: expiresAtFor(choice) }))
             }
           >
-            <SelectTrigger size="sm" className="w-auto" aria-label={gt("Expires")}>
+            <SelectTrigger size="sm" className="w-auto" aria-label={gt`Expires`}>
               <SelectValue>
                 {(choice: ExpiryChoice) => {
                   const label = EXPIRY_CHOICES.find((entry) => entry.id === choice)?.label;
@@ -353,7 +337,7 @@ function SharedLinkRow({
                   setCopied(true);
                 }}
               >
-                {copied ? gt("Copied") : gt("Copy link")}
+                {copied ? gt`Copied` : gt`Copy link`}
               </Button>
             </>
           ) : null}

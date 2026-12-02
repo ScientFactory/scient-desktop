@@ -13,7 +13,7 @@ export function RecordingBadge({
   if (state.stage === "completed" && reviewCount) {
     return (
       <Badge variant="warning" size="sm">
-        {gt("Needs review · {count}", { count: reviewCount })}
+        {gt`Needs review · ${{ count: reviewCount }}`}
       </Badge>
     );
   }
@@ -25,29 +25,27 @@ export function RecordingBadge({
     case "paused":
       return (
         <Badge variant="secondary" size="sm">
-          {gt("Paused")}
+          {gt`Paused`}
         </Badge>
       );
     case "failed":
       return (
         <Badge variant="error" size="sm">
-          {gt("Couldn’t finish")}
+          {gt`Couldn’t finish`}
         </Badge>
       );
     case "canceled":
       return (
         <Badge variant="secondary" size="sm">
-          {gt("Canceled")}
+          {gt`Canceled`}
         </Badge>
       );
     default:
       return (
         <Badge variant="info" size="sm">
           {state.total
-            ? gt("Transcribing · {percent}%", {
-                percent: Math.min(100, Math.round((100 * state.completed) / state.total)),
-              })
-            : gt("Transcribing")}
+            ? gt`Transcribing · ${{ percent: Math.min(100, Math.round((100 * state.completed) / state.total)) }}%`
+            : gt`Transcribing`}
         </Badge>
       );
   }

@@ -41,12 +41,12 @@ export function LatexSourceResizeHandle({
       className="scient-latex-source-resize-handle"
       role="separator"
       tabIndex={0}
-      aria-label={gt("Resize LaTeX code editor")}
+      aria-label={gt`Resize LaTeX code editor`}
       aria-orientation="horizontal"
       aria-valuemin={minimumHeight}
       aria-valuemax={Math.round(size.maximum)}
       aria-valuenow={Math.round(size.height)}
-      aria-valuetext={gt("{height} pixels high", { height: Math.round(size.height) })}
+      aria-valuetext={gt`${{ height: Math.round(size.height) }} pixels high`}
       onFocus={() => {
         const measured = measure();
         if (measured) setSize(measured);

@@ -117,8 +117,8 @@ function OverleafNewProjectDialog({ request }: { readonly request: OverleafNewPr
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt("Failed to open project"),
-          description: error instanceof Error ? error.message : gt("An error occurred."),
+          title: gt`Failed to open project`,
+          description: error instanceof Error ? error.message : gt`An error occurred.`,
         }),
       );
     });
@@ -131,11 +131,8 @@ function OverleafNewProjectDialog({ request }: { readonly request: OverleafNewPr
       toastManager.add(
         stackedThreadToast({
           type: "warning",
-          title: gt("The project is made but not in the sidebar yet"),
-          description: gt(
-            "It's in {path}. It appears in the sidebar once this window catches up; Add project ▸ Local folder opens it too.",
-            { path: project.cwd },
-          ),
+          title: gt`The project is made but not in the sidebar yet`,
+          description: gt`It's in ${{ path: project.cwd }}. It appears in the sidebar once this window catches up; Add project ▸ Local folder opens it too.`,
         }),
       );
       return;

@@ -56,9 +56,9 @@ function FigureWidth(props: { value: string; onChange: (width: string) => void }
       width,
     );
   return (
-    <LatexContextMenuForm label={gt("Figure width")}>
+    <LatexContextMenuForm label={gt`Figure width`}>
       <LatexLengthField
-        label={gt("Width")}
+        label={gt`Width`}
         value={width}
         onChange={setWidth}
         relative
@@ -91,11 +91,11 @@ export function ReplacementImages(props: {
   );
   return (
     <>
-      <LatexContextMenuForm label={gt("Choose figure image")}>
+      <LatexContextMenuForm label={gt`Choose figure image`}>
         <Input
           size="compact"
-          aria-label={gt("Find figure image")}
-          placeholder={gt("Find image")}
+          aria-label={gt`Find figure image`}
+          placeholder={gt`Find image`}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
@@ -183,7 +183,7 @@ export function LatexFigureToolbar(props: {
         replace(result.relativePath);
       },
       () => {
-        if (live.current) report(gt("Could not import the image. Use a PNG or JPEG under 20 MB."));
+        if (live.current) report(gt`Could not import the image. Use a PNG or JPEG under 20 MB.`);
       },
       () => {
         if (live.current) setUploading(false);
@@ -198,23 +198,23 @@ export function LatexFigureToolbar(props: {
   if (!active || !host || !props.editor.isEditable) return null;
   const disabled = !props.editable || uploading;
   const placements = [
-    { value: "", label: gt("Automatic") },
-    { value: "htbp", label: gt("Prefer here") },
-    { value: "t", label: gt("Top", { $context: "float placement" }) },
-    { value: "b", label: gt("Bottom", { $context: "float placement" }) },
-    { value: "p", label: gt("Separate page") },
+    { value: "", label: gt`Automatic` },
+    { value: "htbp", label: gt`Prefer here` },
+    { value: "t", label: gt({ context: "float placement" })`Top` },
+    { value: "b", label: gt({ context: "float placement" })`Bottom` },
+    { value: "p", label: gt`Separate page` },
   ];
   if (!placements.some((placement) => placement.value === props.placement))
     placements.push({
       value: props.placement,
-      label: gt("Custom", { $context: "custom float placement" }),
+      label: gt({ context: "custom float placement" })`Custom`,
     });
   return createPortal(
     <div
       ref={bar}
       role="toolbar"
-      aria-label={gt("Figure tools")}
-      data-context-name={gt("Figure", { $context: "LaTeX object" })}
+      aria-label={gt`Figure tools`}
+      data-context-name={gt({ context: "LaTeX object" })`Figure`}
       data-context-presentation="inline"
       className="scient-latex-context-toolbar"
       onPointerDown={(event) => event.stopPropagation()}
@@ -233,8 +233,8 @@ export function LatexFigureToolbar(props: {
         }}
       />
       <DockMenu
-        label={gt("Replace figure image")}
-        icon={uploading ? gt("Importing…") : gt("Replace", { $context: "replace image" })}
+        label={gt`Replace figure image`}
+        icon={uploading ? gt`Importing…` : gt({ context: "replace image" })`Replace`}
         commandScope="latex"
         popupClassName="w-60"
         disabled={
@@ -254,24 +254,24 @@ export function LatexFigureToolbar(props: {
         )}
       </DockMenu>
       <DockMenu
-        label={gt("Figure appearance")}
-        icon={gt("Appearance")}
+        label={gt`Figure appearance`}
+        icon={gt`Appearance`}
         commandScope="latex"
         disabled={disabled}
       >
-        <FigureSubmenu label={gt("Width")}>
+        <FigureSubmenu label={gt`Width`}>
           <FigureWidth
             key={props.width}
             value={props.width}
             onChange={(figureWidth) => props.onAppearance({ figureWidth })}
           />
         </FigureSubmenu>
-        <FigureSubmenu label={gt("Alignment")}>
+        <FigureSubmenu label={gt`Alignment`}>
           <MenuRadioGroup value={props.alignment}>
             {[
-              { value: "left", label: gt("Left", { $context: "figure alignment" }) },
-              { value: "center", label: gt("Center", { $context: "figure alignment" }) },
-              { value: "right", label: gt("Right", { $context: "figure alignment" }) },
+              { value: "left", label: gt({ context: "figure alignment" })`Left` },
+              { value: "center", label: gt({ context: "figure alignment" })`Center` },
+              { value: "right", label: gt({ context: "figure alignment" })`Right` },
             ].map((option) => (
               <DockCommandRadioItem
                 key={option.value}
@@ -284,11 +284,11 @@ export function LatexFigureToolbar(props: {
           </MenuRadioGroup>
         </FigureSubmenu>
         {props.hasCaption && (
-          <FigureSubmenu label={gt("Caption position")}>
+          <FigureSubmenu label={gt`Caption position`}>
             <MenuRadioGroup value={props.captionPosition}>
               {[
-                { value: "above", label: gt("Above", { $context: "caption position" }) },
-                { value: "below", label: gt("Below", { $context: "caption position" }) },
+                { value: "above", label: gt({ context: "caption position" })`Above` },
+                { value: "below", label: gt({ context: "caption position" })`Below` },
               ].map((option) => (
                 <DockCommandRadioItem
                   key={option.value}
@@ -301,7 +301,7 @@ export function LatexFigureToolbar(props: {
             </MenuRadioGroup>
           </FigureSubmenu>
         )}
-        <FigureSubmenu label={gt("Placement")}>
+        <FigureSubmenu label={gt`Placement`}>
           <MenuRadioGroup value={props.placement}>
             {placements.map((option) => (
               <DockCommandRadioItem
@@ -323,14 +323,14 @@ export function LatexFigureToolbar(props: {
         className={dockButtonClass()}
         type="button"
         disabled={disabled}
-        aria-label={props.hasCaption ? gt("Edit figure caption") : gt("Add figure caption")}
+        aria-label={props.hasCaption ? gt`Edit figure caption` : gt`Add figure caption`}
         onClick={props.onCaption}
       >
         <T>Caption</T>
       </button>
       {props.hasCaption && (
         <LatexReferenceLabelControl
-          label={gt("Figure reference label")}
+          label={gt`Figure reference label`}
           allowEmpty
           value={props.label}
           draftKey={props.draftKey}

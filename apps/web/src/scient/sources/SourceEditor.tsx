@@ -1,4 +1,4 @@
-import { decodeMsg, msg, T, useGT, useLocale, useMessages, Var } from "gt-react";
+import { mFallback, msg, type Msg, T, useGT, useLocale, useMessages, Var } from "gt-react";
 import type {
   EnvironmentId,
   ScientSourceDetailResult,
@@ -52,41 +52,41 @@ const COMMON_SOURCE_TYPES: ReadonlyArray<Metadata["type"]> = [
 ];
 
 /** Creator roles as the source records them (Zotero's spelling), under the words people use. */
-const CREATOR_ROLES: ReadonlyArray<readonly [token: string, label: string]> = [
-  ["author", msg("Author", { $context: "bibliographic creator role" })],
-  ["editor", msg("Editor", { $context: "bibliographic creator role" })],
-  ["translator", msg("Translator", { $context: "bibliographic creator role" })],
-  ["contributor", msg("Contributor", { $context: "bibliographic creator role" })],
-  ["bookAuthor", msg("Book author", { $context: "bibliographic creator role" })],
-  ["seriesEditor", msg("Series editor", { $context: "bibliographic creator role" })],
-  ["reviewedAuthor", msg("Reviewed author", { $context: "bibliographic creator role" })],
-  ["presenter", msg("Presenter", { $context: "bibliographic creator role" })],
-  ["programmer", msg("Programmer", { $context: "bibliographic creator role" })],
-  ["inventor", msg("Inventor", { $context: "bibliographic creator role" })],
-  ["interviewer", msg("Interviewer", { $context: "bibliographic creator role" })],
-  ["interviewee", msg("Interviewee", { $context: "bibliographic creator role" })],
-  ["director", msg("Director", { $context: "bibliographic creator role" })],
-  ["producer", msg("Producer", { $context: "bibliographic creator role" })],
-  ["performer", msg("Performer", { $context: "bibliographic creator role" })],
-  ["artist", msg("Artist", { $context: "bibliographic creator role" })],
-  ["cartographer", msg("Cartographer", { $context: "bibliographic creator role" })],
-  ["sponsor", msg("Sponsor", { $context: "bibliographic creator role" })],
+const CREATOR_ROLES: ReadonlyArray<readonly [token: string, label: string | Msg]> = [
+  ["author", msg({ context: "bibliographic creator role" })`Author`],
+  ["editor", msg({ context: "bibliographic creator role" })`Editor`],
+  ["translator", msg({ context: "bibliographic creator role" })`Translator`],
+  ["contributor", msg({ context: "bibliographic creator role" })`Contributor`],
+  ["bookAuthor", msg({ context: "bibliographic creator role" })`Book author`],
+  ["seriesEditor", msg({ context: "bibliographic creator role" })`Series editor`],
+  ["reviewedAuthor", msg({ context: "bibliographic creator role" })`Reviewed author`],
+  ["presenter", msg({ context: "bibliographic creator role" })`Presenter`],
+  ["programmer", msg({ context: "bibliographic creator role" })`Programmer`],
+  ["inventor", msg({ context: "bibliographic creator role" })`Inventor`],
+  ["interviewer", msg({ context: "bibliographic creator role" })`Interviewer`],
+  ["interviewee", msg({ context: "bibliographic creator role" })`Interviewee`],
+  ["director", msg({ context: "bibliographic creator role" })`Director`],
+  ["producer", msg({ context: "bibliographic creator role" })`Producer`],
+  ["performer", msg({ context: "bibliographic creator role" })`Performer`],
+  ["artist", msg({ context: "bibliographic creator role" })`Artist`],
+  ["cartographer", msg({ context: "bibliographic creator role" })`Cartographer`],
+  ["sponsor", msg({ context: "bibliographic creator role" })`Sponsor`],
 ];
 
 /** A known role under its name; any other role as it was written. */
-function creatorRoleLabel(token: string, translate: (label: string) => string): string {
+function creatorRoleLabel(token: string, translate: (label: string | Msg) => string): string {
   const lower = token.toLowerCase();
   const role = CREATOR_ROLES.find(([known]) => known.toLowerCase() === lower);
   return role ? translate(role[1]) : token;
 }
 
 /** What was typed or picked, as the role to store: a known name or token becomes its token. */
-function creatorRoleFromText(text: string, translate: (label: string) => string): string {
+function creatorRoleFromText(text: string, translate: (label: string | Msg) => string): string {
   const lower = text.trim().toLowerCase();
   const known =
     CREATOR_ROLES.find(([token]) => token.toLowerCase() === lower) ??
     CREATOR_ROLES.find(([, label]) => translate(label).toLowerCase() === lower) ??
-    CREATOR_ROLES.find(([, label]) => decodeMsg(label).toLowerCase() === lower);
+    CREATOR_ROLES.find(([, label]) => mFallback(label).toLowerCase() === lower);
   return known ? known[0] : text;
 }
 
@@ -297,13 +297,11 @@ export function SourceEditor(props: {
       if (skipped.length > 0) {
         toastManager.add({
           type: "warning",
-          title: gt("Some documents still use the old key"),
+          title: gt`Some documents still use the old key`,
           description: skipped
             .slice(0, 3)
             .map((entry) => `${entry.path}: ${entry.reason}`)
-            .concat(
-              skipped.length > 3 ? [gt("and {count} more", { count: skipped.length - 3 })] : [],
-            )
+            .concat(skipped.length > 3 ? [gt`and ${{ count: skipped.length - 3 }} more`] : [])
             .join("\n"),
         });
       }
@@ -416,7 +414,7 @@ export function SourceEditor(props: {
             </div>
           ) : null}
 
-          <FormSection title={gt("Source", { $context: "noun, a Library source" })}>
+          <FormSection title={gt({ context: "noun, a Library source" })`Source`}>
             <Field>
               <FieldLabel>
                 <T context="a source's type">Type</T>
@@ -453,7 +451,7 @@ export function SourceEditor(props: {
                 <InlineInput
                   autoFocus
                   aria-invalid={invalidCustomType || undefined}
-                  placeholder={gt("e.g. Protocol or guideline")}
+                  placeholder={gt`e.g. Protocol or guideline`}
                   value={metadata.customType ?? ""}
                   onChange={(event) =>
                     setMetadata((current) => ({
@@ -482,7 +480,7 @@ export function SourceEditor(props: {
             </Field>
           </FormSection>
 
-          <FormSection title={gt("Creators", { $context: "a source field, authors and editors" })}>
+          <FormSection title={gt({ context: "a source field, authors and editors" })`Creators`}>
             {(metadata.incompleteCreatorRoles ?? []).map((role) => (
               <div key={role} className="flex flex-wrap items-center gap-2 text-sm">
                 <span className="min-w-0 flex-1 text-muted-foreground">
@@ -533,7 +531,7 @@ export function SourceEditor(props: {
                     >
                       <AutocompleteInput
                         size="sm"
-                        aria-label={gt("Role", { $context: "a creator's role" })}
+                        aria-label={gt({ context: "a creator's role" })`Role`}
                         autoComplete="off"
                         spellCheck={false}
                         aria-invalid={!creator.creatorType.trim() || undefined}
@@ -559,7 +557,7 @@ export function SourceEditor(props: {
                       type="button"
                       size="icon-sm"
                       variant="ghost"
-                      aria-label={gt("Remove creator {value}", { value: index + 1 })}
+                      aria-label={gt`Remove creator ${{ value: index + 1 }}`}
                       onClick={() => {
                         setCreatorKeys((current) =>
                           current.filter((_, creatorIndex) => creatorIndex !== index),
@@ -636,7 +634,7 @@ export function SourceEditor(props: {
             </Button>
           </FormSection>
 
-          <FormSection title={gt("Abstract", { $context: "a source field" })}>
+          <FormSection title={gt({ context: "a source field" })`Abstract`}>
             <InlineTextarea
               value={metadata.abstract ?? ""}
               onChange={(event) =>
@@ -645,7 +643,7 @@ export function SourceEditor(props: {
             />
           </FormSection>
 
-          <FormSection title={gt("Publication details")}>
+          <FormSection title={gt`Publication details`}>
             <Field>
               <FieldLabel>
                 <T>Journal or publication</T>
@@ -702,10 +700,10 @@ export function SourceEditor(props: {
                 <Field key={field}>
                   <FieldLabel>
                     {field === "volume"
-                      ? gt("Volume", { $context: "a source field, the journal volume" })
+                      ? gt({ context: "a source field, the journal volume" })`Volume`
                       : field === "issue"
-                        ? gt("Issue", { $context: "a source field, the journal issue" })
-                        : gt("Pages", { $context: "a page range" })}
+                        ? gt({ context: "a source field, the journal issue" })`Issue`
+                        : gt({ context: "a page range" })`Pages`}
                   </FieldLabel>
                   <InlineInput
                     value={metadata[field] ?? ""}
@@ -722,7 +720,7 @@ export function SourceEditor(props: {
               </FieldLabel>
               <InlineInput
                 value={metadata.language ?? ""}
-                placeholder={gt("e.g. en")}
+                placeholder={gt`e.g. en`}
                 onChange={(event) =>
                   setMetadata((current) => ({ ...current, language: event.target.value }))
                 }
@@ -730,7 +728,7 @@ export function SourceEditor(props: {
             </Field>
           </FormSection>
 
-          <FormSection title={gt("More details")}>
+          <FormSection title={gt`More details`}>
             {SCIENT_SOURCE_MORE_FIELDS.filter(({ name }) => name in more).map(({ name, label }) => (
               <Field key={name}>
                 <FieldLabel>{label}</FieldLabel>
@@ -752,7 +750,7 @@ export function SourceEditor(props: {
                     type="button"
                     size="icon-sm"
                     variant="ghost"
-                    aria-label={gt("Remove {label}", { label })}
+                    aria-label={gt`Remove ${{ label }}`}
                     onClick={() => setMore(name, null)}
                   >
                     <Trash2 />
@@ -766,8 +764,8 @@ export function SourceEditor(props: {
                 if (typeof name === "string" && name) setMore(name, "");
               }}
             >
-              <SelectTrigger size="sm" aria-label={gt("Add a detail")}>
-                <SelectValue placeholder={gt("Add a detail…")} />
+              <SelectTrigger size="sm" aria-label={gt`Add a detail`}>
+                <SelectValue placeholder={gt`Add a detail…`} />
               </SelectTrigger>
               <SelectPopup>
                 {SCIENT_SOURCE_MORE_FIELDS.filter(({ name }) => !(name in more)).map(
@@ -781,7 +779,7 @@ export function SourceEditor(props: {
             </Select>
           </FormSection>
 
-          <FormSection title={gt("Identifiers and links")}>
+          <FormSection title={gt`Identifiers and links`}>
             {metadata.citationKey !== undefined ? (
               <Field invalid={invalidCitationKey}>
                 <FieldLabel>
@@ -847,7 +845,7 @@ export function SourceEditor(props: {
                     type="button"
                     size="icon-sm"
                     variant="ghost"
-                    aria-label={gt("Remove identifier {value}", { value: index + 1 })}
+                    aria-label={gt`Remove identifier ${{ value: index + 1 }}`}
                     onClick={() => {
                       setIdentifierKeys((current) =>
                         current.filter((_, identifierIndex) => identifierIndex !== index),
@@ -900,7 +898,7 @@ export function SourceEditor(props: {
             </Field>
           </FormSection>
 
-          <FormSection title={gt("Tags", { $context: "noun" })}>
+          <FormSection title={gt({ context: "noun" })`Tags`}>
             <Field>
               <InlineTextarea
                 value={tagsText}

@@ -6,7 +6,7 @@ import {
   SquareDashedMousePointerIcon,
   type LucideIcon,
 } from "lucide-react";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { useState } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -28,11 +28,11 @@ interface PlotlyInteractionToolbarProps {
 
 const CARTESIAN_TOOLS: ReadonlyArray<{
   readonly icon: LucideIcon;
-  readonly label: string;
+  readonly label: string | Msg;
   readonly mode: PlotlyInteractionMode;
 }> = [
-  { icon: ScanSearchIcon, label: msg("Zoom", { $context: "chart tool" }), mode: "zoom" },
-  { icon: HandIcon, label: msg("Pan", { $context: "chart tool" }), mode: "pan" },
+  { icon: ScanSearchIcon, label: msg({ context: "chart tool" })`Zoom`, mode: "zoom" },
+  { icon: HandIcon, label: msg({ context: "chart tool" })`Pan`, mode: "pan" },
   { icon: SquareDashedMousePointerIcon, label: msg("Box select"), mode: "select" },
   { icon: LassoSelectIcon, label: msg("Lasso select"), mode: "lasso" },
 ];
@@ -116,7 +116,7 @@ export function PlotlyInteractionToolbar({
       },
       () => {
         setPending(null);
-        onError(gt("Unable to change the Plotly interaction mode."));
+        onError(gt`Unable to change the Plotly interaction mode.`);
       },
     );
   };
@@ -131,7 +131,7 @@ export function PlotlyInteractionToolbar({
       },
       () => {
         setPending(null);
-        onError(gt("Unable to reset the Plotly view."));
+        onError(gt`Unable to reset the Plotly view.`);
       },
     );
   };
@@ -154,7 +154,7 @@ export function PlotlyInteractionToolbar({
       <ToolButton
         disabled={unavailable}
         icon={RotateCcwIcon}
-        label={gt("Reset view")}
+        label={gt`Reset view`}
         onClick={reset}
       />
     </>
@@ -162,7 +162,7 @@ export function PlotlyInteractionToolbar({
 
   if (compact) {
     return (
-      <VisualCardToolbar label={gt("Plotly interaction tools")} variant="exploration">
+      <VisualCardToolbar label={gt`Plotly interaction tools`} variant="exploration">
         {controls}
       </VisualCardToolbar>
     );
@@ -170,7 +170,7 @@ export function PlotlyInteractionToolbar({
 
   return (
     <div
-      aria-label={gt("Plotly interaction tools")}
+      aria-label={gt`Plotly interaction tools`}
       className="flex min-h-9 items-center gap-2 border-b border-border/60 bg-background/60 px-2"
       role="toolbar"
     >
@@ -178,7 +178,7 @@ export function PlotlyInteractionToolbar({
         <T>Explore</T>
       </span>
       <span className="hidden text-[10px] text-muted-foreground sm:inline">
-        {scrollZoom ? gt("Scroll or pinch to zoom") : gt("Use the tools to zoom or pan")}
+        {scrollZoom ? gt`Scroll or pinch to zoom` : gt`Use the tools to zoom or pan`}
       </span>
       <span className="ml-auto inline-flex items-center gap-0.5 rounded-md border border-border/60 bg-secondary/45 p-0.5">
         {controls}

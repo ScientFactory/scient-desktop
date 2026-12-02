@@ -15,22 +15,22 @@ export function LatexMatrixBrackets({
   const gt = useGT();
   return (
     <label className={compact ? "grid justify-items-start" : "grid gap-1"}>
-      {!compact && gt("Brackets")}
+      {!compact && gt`Brackets`}
       <LatexSelect
-        aria-label={gt("Matrix brackets")}
+        aria-label={gt`Matrix brackets`}
         size={compact ? "compact" : "default"}
         value={value}
         onValueChange={(value) => onChange(value as MatrixEnvironment)}
         options={[
-          { value: "bmatrix", label: gt("{brackets} Square", { brackets: "[ ]" }) },
-          { value: "pmatrix", label: gt("{brackets} Round", { brackets: "( )" }) },
-          { value: "Bmatrix", label: gt("{brackets} Braces", { brackets: "{ }" }) },
-          { value: "vmatrix", label: gt("{brackets} Single bars", { brackets: "| |" }) },
+          { value: "bmatrix", label: gt`${{ brackets: "[ ]" }} Square` },
+          { value: "pmatrix", label: gt`${{ brackets: "( )" }} Round` },
+          { value: "Bmatrix", label: gt`${{ brackets: "{ }" }} Braces` },
+          { value: "vmatrix", label: gt`${{ brackets: "| |" }} Single bars` },
           {
             value: "Vmatrix",
-            label: gt("{brackets} Double bars", { brackets: "\u2016 \u2016" }),
+            label: gt`${{ brackets: "\u2016 \u2016" }} Double bars`,
           },
-          { value: "matrix", label: gt("None", { $context: "no matrix brackets" }) },
+          { value: "matrix", label: gt({ context: "no matrix brackets" })`None` },
         ]}
       />
     </label>
@@ -53,7 +53,7 @@ export function LatexMatrixSizeMenu({
   const gt = useGT();
   return (
     <DocumentGridSizeMenu
-      label={gt("Matrix")}
+      label={gt`Matrix`}
       kind="matrix"
       commandScope="latex"
       disabled={disabled}

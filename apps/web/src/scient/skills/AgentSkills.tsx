@@ -167,7 +167,7 @@ export function AgentSkills({
       if (actual !== lane.desired) {
         toastManager.add({
           type: "error",
-          title: m(msg("Could not update {skill}", { skill: input.name })),
+          title: m(msg`Could not update ${{ skill: input.name }}`),
           description:
             actual === undefined
               ? m(msg("Scient could not verify this skill's current state."))
@@ -236,7 +236,7 @@ export function AgentSkills({
       ) : null}
       {groups.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          {query ? gt("No agent skills match.") : gt("No agent reports its own skills yet.")}
+          {query ? gt`No agent skills match.` : gt`No agent reports its own skills yet.`}
         </p>
       ) : (
         <div className="min-w-0">
@@ -245,7 +245,7 @@ export function AgentSkills({
               expandedGroup ? `external-skills-${expandedGroup.provider.instanceId}` : null
             }
           >
-            <SettingsSourceStrip label={gt("Agent providers")}>
+            <SettingsSourceStrip label={gt`Agent providers`}>
               {groups.map(({ provider, skills }, index) => {
                 const label = providerLabel(provider.driver, provider.displayName);
                 const isOpen = expandedInstanceId === provider.instanceId;
@@ -280,8 +280,8 @@ export function AgentSkills({
               <SettingsSourcePanel id={`external-skills-${expandedGroup.provider.instanceId}`}>
                 {expandedGroup.skills.length === 0 ? (
                   <SettingsRow
-                    title={gt("No global skills reported")}
-                    description={gt("Project skills stay with their workspace.")}
+                    title={gt`No global skills reported`}
+                    description={gt`Project skills stay with their workspace.`}
                   />
                 ) : null}
                 {expandedGroup.skills.map(({ skill, displayName, description, source }) => {
@@ -317,7 +317,7 @@ export function AgentSkills({
                       description={description}
                       status={
                         pending && !pending.confirmed
-                          ? `${externalSkillSourceLabel(source, messages)} · ${gt("Updating", { $context: "a skill's switch is being applied" })}`
+                          ? `${externalSkillSourceLabel(source, messages)} · ${gt({ context: "a skill's switch is being applied" })`Updating`}`
                           : externalSkillStatus(
                               { ...skill, enabled: shownEnabled },
                               source,
@@ -331,8 +331,8 @@ export function AgentSkills({
                             motion="none"
                             aria-label={
                               shownEnabled
-                                ? gt("Deactivate {skill}", { skill: displayName })
-                                : gt("Activate {skill}", { skill: displayName })
+                                ? gt`Deactivate ${{ skill: displayName }}`
+                                : gt`Activate ${{ skill: displayName }}`
                             }
                             onCheckedChange={(checked) =>
                               void updateSkill({

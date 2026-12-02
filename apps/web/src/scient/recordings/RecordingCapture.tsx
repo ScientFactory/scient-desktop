@@ -461,7 +461,7 @@ export function RecordingCapture() {
         if (!("threadId" in thread)) fail("No model for the conversation");
         current.talkThread = thread.threadId as ThreadId;
       } catch {
-        if (live()) void endTalk(gt("Could not start the conversation."));
+        if (live()) void endTalk(gt`Could not start the conversation.`);
         return;
       }
     }
@@ -549,12 +549,12 @@ export function RecordingCapture() {
           <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
             <MicIcon />{" "}
             {status === "talking"
-              ? gt("Paused · Talking")
+              ? gt`Paused · Talking`
               : status === "paused"
-                ? gt("Recording paused")
+                ? gt`Recording paused`
                 : status === "saving"
-                  ? gt("Saving recording…")
-                  : gt("Recording")}{" "}
+                  ? gt`Saving recording…`
+                  : gt`Recording`}{" "}
             · {recordingTime(readings.seconds)}
           </Button>
         </div>
@@ -571,7 +571,7 @@ export function RecordingCapture() {
       >
         <DialogPopup className="max-w-sm">
           <DialogHeader size="compact">
-            <DialogTitle size="compact">{gt("Record a session")}</DialogTitle>
+            <DialogTitle size="compact">{gt`Record a session`}</DialogTitle>
             {active && <DialogDescription>{activeProject}</DialogDescription>}
           </DialogHeader>
           <DialogPanel padding="compact">
@@ -584,17 +584,17 @@ export function RecordingCapture() {
                     min={0}
                     max={1}
                     value={readings.level}
-                    aria-label={gt("Microphone level")}
+                    aria-label={gt`Microphone level`}
                   />
                 </div>
                 {markCount > 0 && (
                   <p role="status" className="text-xs text-muted-foreground">
-                    {gt("{count} markers", { count: markCount })}
+                    {gt`${{ count: markCount }} markers`}
                   </p>
                 )}
                 {status === "talking" && !talking ? (
                   <p role="status" className="py-1 text-sm font-medium">
-                    {gt("Connecting…")}
+                    {gt`Connecting…`}
                   </p>
                 ) : status === "talking" && talking && talkRoute ? (
                   <LessonTalk
@@ -609,7 +609,7 @@ export function RecordingCapture() {
                   />
                 ) : captionsState !== "off" ? (
                   <div
-                    aria-label={gt("Live captions")}
+                    aria-label={gt`Live captions`}
                     aria-live="polite"
                     className="max-h-40 space-y-1.5 overflow-y-auto text-sm"
                   >
@@ -623,10 +623,10 @@ export function RecordingCapture() {
                         </p>
                       ))
                     ) : (
-                      <p className="text-muted-foreground">{gt("Captions appear as you go.")}</p>
+                      <p className="text-muted-foreground">{gt`Captions appear as you go.`}</p>
                     )}
                     {captionsState === "delayed" && (
-                      <p className="text-xs text-muted-foreground">{gt("Captions delayed")}</p>
+                      <p className="text-xs text-muted-foreground">{gt`Captions delayed`}</p>
                     )}
                   </div>
                 ) : null}
@@ -634,11 +634,11 @@ export function RecordingCapture() {
             ) : (
               <div className="space-y-3 pb-3">
                 <div className="flex items-center justify-between gap-2 text-sm">
-                  {gt("Project")}
+                  {gt`Project`}
                   <RecordingSelect
-                    label={gt("Project")}
+                    label={gt`Project`}
                     variant="outline"
-                    display={target ? undefined : gt("Choose a project")}
+                    display={target ? undefined : gt`Choose a project`}
                     value={target?.id ?? ""}
                     options={projects.map((project) => ({
                       value: project.id,
@@ -648,10 +648,10 @@ export function RecordingCapture() {
                   />
                 </div>
                 <div className="flex items-center justify-between gap-2 text-sm">
-                  {gt("Session type")}
+                  {gt`Session type`}
                   <RecordingSelect
                     variant="outline"
-                    label={gt("Session type")}
+                    label={gt`Session type`}
                     value={sessionType}
                     options={types}
                     onChange={(value) => {
@@ -661,23 +661,23 @@ export function RecordingCapture() {
                   />
                 </div>
                 <div className="flex items-center justify-between gap-2 text-sm">
-                  {gt("Language")}
+                  {gt`Language`}
                   <VoiceLanguagePicker
-                    label={gt("Language")}
+                    label={gt`Language`}
                     value={language}
                     languages={VOICE_TRANSCRIPTION_LANGUAGE_CODES}
-                    special={{ value: "auto", label: gt("Automatic") }}
+                    special={{ value: "auto", label: gt`Automatic` }}
                     onChange={setLanguage}
                   />
                 </div>
                 <div className="flex items-center justify-between gap-2 text-sm">
-                  {gt("Microphone")}
+                  {gt`Microphone`}
                   <RecordingSelect
-                    label={gt("Microphone")}
+                    label={gt`Microphone`}
                     variant="outline"
                     value={microphone ?? ""}
                     options={[
-                      { value: "", label: gt("System default") },
+                      { value: "", label: gt`System default` },
                       ...microphones
                         .filter((item) => item.deviceId && item.deviceId !== "default")
                         .map((item) => ({ value: item.deviceId, label: item.label })),
@@ -691,28 +691,28 @@ export function RecordingCapture() {
               <p role="status" className="mt-2 text-sm text-muted-foreground">
                 {talkError ??
                   (error === "permission"
-                    ? gt("Microphone access was denied. Allow it in system settings to record.")
+                    ? gt`Microphone access was denied. Allow it in system settings to record.`
                     : error === "save"
-                      ? gt("Could not save the recording. Retrying…")
+                      ? gt`Could not save the recording. Retrying…`
                       : error === "marker"
-                        ? gt("Could not save this marker.")
-                        : gt("Could not open the microphone."))}
+                        ? gt`Could not save this marker.`
+                        : gt`Could not open the microphone.`)}
               </p>
             )}
           </DialogPanel>
           <DialogFooter variant="bare" padding="compact">
             {status === "talking" ? (
               <Button disabled={endingTalk} onClick={() => void endTalk()}>
-                {resumeAfterTalk ? gt("End and resume") : gt("End")}
+                {resumeAfterTalk ? gt`End and resume` : gt`End`}
               </Button>
             ) : active ? (
               <>
                 <Button variant="outline" disabled={status === "saving"} onClick={togglePause}>
                   {status === "paused" ? <PlayIcon /> : <PauseIcon />}
-                  {status === "paused" ? gt("Resume") : gt("Pause")}
+                  {status === "paused" ? gt`Resume` : gt`Pause`}
                 </Button>
                 <Button size="sm" variant="ghost" disabled={status === "saving"} onClick={mark}>
-                  {gt("Mark")}
+                  {gt`Mark`}
                 </Button>
                 {talkRoute && (
                   <Button
@@ -720,11 +720,11 @@ export function RecordingCapture() {
                     disabled={status === "saving"}
                     onClick={() => void talk()}
                   >
-                    <AudioLinesIcon /> {gt("Talk")}
+                    <AudioLinesIcon /> {gt`Talk`}
                   </Button>
                 )}
                 <Button disabled={status === "saving"} onClick={() => void stop()}>
-                  <SquareIcon /> {gt("Stop")}
+                  <SquareIcon /> {gt`Stop`}
                 </Button>
               </>
             ) : (
@@ -734,7 +734,7 @@ export function RecordingCapture() {
                 onClick={() => void start()}
               >
                 <span aria-hidden className="size-2.5 rounded-full bg-destructive" />
-                {gt("Start recording")}
+                {gt`Start recording`}
               </Button>
             )}
           </DialogFooter>

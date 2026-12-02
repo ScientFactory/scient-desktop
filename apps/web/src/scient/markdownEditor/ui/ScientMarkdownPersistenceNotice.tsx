@@ -51,10 +51,8 @@ export function ScientMarkdownPersistenceNotice({
 }) {
   const gt = useGT();
   const refreshCopy = givenRefreshCopy ?? {
-    title: gt("This file couldn’t be refreshed"),
-    description: gt(
-      "Scient could not check the latest disk version. The last confirmed version is still open. Retry to check it again.",
-    ),
+    title: gt`This file couldn’t be refreshed`,
+    description: gt`Scient could not check the latest disk version. The last confirmed version is still open. Retry to check it again.`,
   };
   const snapshot = useSyncExternalStore(persistence.subscribe, persistence.getSnapshot);
   const pendingInput = useSyncExternalStore(persistence.subscribe, persistence.getPendingInput);
@@ -78,14 +76,14 @@ export function ScientMarkdownPersistenceNotice({
   // A plain reason is read only for a failed save.
   const title =
     issue === "input"
-      ? gt("Finish your edit in Rich")
+      ? gt`Finish your edit in Rich`
       : issue === "missing-current"
-        ? gt("This file is no longer on disk")
+        ? gt`This file is no longer on disk`
         : issue === "refresh"
           ? refreshCopy.title
           : plainReason
-            ? gt("Couldn’t save: {reason}", { reason: plainReason })
-            : gt("Couldn’t save");
+            ? gt`Couldn’t save: ${{ reason: plainReason }}`
+            : gt`Couldn’t save`;
   const choices =
     issue === "refresh" && onOpenFile ? missingFileChoices.slice(0, MAX_MISSING_FILE_CHOICES) : [];
 
@@ -93,7 +91,7 @@ export function ScientMarkdownPersistenceNotice({
     issue === "failure" || issue === "refresh" ? documentFailureReason(snapshot.error) : null;
   const code = reason === null ? null : documentFailureCode(snapshot.error);
   // Technical facts stay out of the sentence and are only for bug reports.
-  const details = [reason, code ? gt("Code: {code}", { code }) : null].filter(
+  const details = [reason, code ? gt`Code: ${{ code }}` : null].filter(
     (line): line is string => line !== null,
   );
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -112,12 +110,12 @@ export function ScientMarkdownPersistenceNotice({
 
   const description =
     issue === "input"
-      ? gt("It isn’t saved yet. Fix or undo it there before using Source.")
+      ? gt`It isn’t saved yet. Fix or undo it there before using Source.`
       : issue === "missing-current"
-        ? gt("Your text is still here and hasn’t been saved anywhere.")
+        ? gt`Your text is still here and hasn’t been saved anywhere.`
         : issue === "refresh"
           ? refreshCopy.description
-          : gt("Your text is still here, and Scient keeps trying.");
+          : gt`Your text is still here, and Scient keeps trying.`;
 
   const run = (operation: () => Promise<boolean>) =>
     createPersistenceNoticeOperation({ regionRef, setBusy })(operation);
@@ -164,9 +162,7 @@ export function ScientMarkdownPersistenceNotice({
                       const created = await persistence.recreateMissingCurrent();
                       if (!created)
                         setReviewError(
-                          gt(
-                            "Couldn’t create the file. Your text is still here; check the folder before trying again.",
-                          ),
+                          gt`Couldn’t create the file. Your text is still here; check the folder before trying again.`,
                         );
                       return created;
                     })
@@ -199,7 +195,7 @@ export function ScientMarkdownPersistenceNotice({
                       size="xs"
                       variant="outline"
                       className="max-w-48"
-                      title={gt("Open {file}", { file: choice })}
+                      title={gt`Open ${{ file: choice }}`}
                       onClick={() => onOpenFile?.(choice)}
                     >
                       <span className="truncate">{choice}</span>
@@ -248,7 +244,7 @@ export function ScientMarkdownPersistenceNotice({
                 }
               >
                 <Copy className="size-3" aria-hidden="true" />
-                {copiedText === detailsText ? gt("Copied") : gt("Copy details")}
+                {copiedText === detailsText ? gt`Copied` : gt`Copy details`}
               </Button>
             </div>
           ) : null}
@@ -276,8 +272,8 @@ export function ScientMarkdownPersistenceNotice({
       {snapshot.recoverySource !== null ? (
         <div className="shrink-0 border-b border-border/50 px-3 py-1.5 scient-reading-micro text-muted-foreground">
           {snapshot.recoveryFromElsewhere
-            ? gt("This file also changed elsewhere. Your version was saved.")
-            : gt("Your earlier edits can still be restored.")}
+            ? gt`This file also changed elsewhere. Your version was saved.`
+            : gt`Your earlier edits can still be restored.`}
           <Button
             size="xs"
             variant="ghost"
@@ -285,8 +281,8 @@ export function ScientMarkdownPersistenceNotice({
             onClick={() => persistence.restoreRecovery()}
           >
             {snapshot.recoveryFromElsewhere
-              ? gt("Use the other version")
-              : gt("Restore", { $context: "button, restores earlier edits" })}
+              ? gt`Use the other version`
+              : gt({ context: "button, restores earlier edits" })`Restore`}
           </Button>
         </div>
       ) : null}

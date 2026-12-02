@@ -29,7 +29,7 @@ export function ConnectorAccountKey({
         size="sm"
         configured
         value=""
-        aria-label={gt("Key for {name}", { name: connector.displayName })}
+        aria-label={gt`Key for ${{ name: connector.displayName }}`}
         onCommit={(value) => {
           if (value.trim())
             void update({
@@ -57,15 +57,15 @@ export function ConnectorAccountKey({
   return (
     <>
       {refused ? (
-        <span className="text-xs text-destructive-foreground">{gt("Key refused")}</span>
+        <span className="text-xs text-destructive-foreground">{gt`Key refused`}</span>
       ) : null}
       <SavedKeyPicker
         environmentId={environmentId}
         snapshot={snapshot}
         canWrite={canWrite}
         size="sm"
-        aria-label={gt("Key for {name}", { name: connector.displayName })}
-        emptyLabel={gt("Choose a key")}
+        aria-label={gt`Key for ${{ name: connector.displayName }}`}
+        emptyLabel={gt`Choose a key`}
         options={options}
         value={auth.accountId ?? ""}
         add={{

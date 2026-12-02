@@ -61,7 +61,7 @@ export function LatexStatementTitle(props: {
       </span>
       {props.editing && (
         <LatexTextField
-          aria-label={props.label ?? gt("Scientific statement title")}
+          aria-label={props.label ?? gt`Scientific statement title`}
           rows={1}
           value={props.value}
           draftKey={props.draftKey}

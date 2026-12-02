@@ -102,7 +102,7 @@ export function useScientNewThreadAddProjectItem(openAddProjectFlow: () => void)
     kind: "action",
     value: "action:new-thread-in:add-project",
     searchTerms: ["add project", "new project", "folder", "clone", "repository"],
-    title: gt("Add project"),
+    title: gt`Add project`,
     icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
     keepOpen: true,
     run: async () => {

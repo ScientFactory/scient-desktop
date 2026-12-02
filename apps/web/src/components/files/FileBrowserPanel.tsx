@@ -235,25 +235,25 @@ export default function FileBrowserPanel({
       void settlePromise(async () => {
         const clicked = await api.contextMenu.show(
           [
-            ...(canOpenPreview ? [{ id: "open-preview", label: gt("Open preview") }] : []),
+            ...(canOpenPreview ? [{ id: "open-preview", label: gt`Open preview` }] : []),
             // SCIENT-FORK:START — Open with lists every app the computer offers
             ...(await fileActions.withOpenWith(item.path, fileMenuItems)),
             // SCIENT-FORK:END
             // SCIENT-FORK:START — files that open rendered by default can open as source;
             // then Add to chat, new items (start a document in, or connect, this folder), and edit
             ...(shouldOpenInBrowserByDefault(relativePath)
-              ? ([{ id: "open-source", label: gt("Open source") }] as const)
+              ? ([{ id: "open-source", label: gt`Open source` }] as const)
               : []),
-            { id: "add-to-chat", label: gt("Add to chat"), separatorBefore: true },
+            { id: "add-to-chat", label: gt`Add to chat`, separatorBefore: true },
             // Copy mention sits under Copy when Files manages entries.
             ...(manageItems.copiesMention
               ? []
               : [
-                  { id: "copy-path", label: gt("Copy path") },
-                  { id: "copy-mention", label: gt("Copy mention") },
+                  { id: "copy-path", label: gt`Copy path` },
+                  { id: "copy-mention", label: gt`Copy mention` },
                 ]),
             ...(downloadFile && item.kind !== "directory"
-              ? [{ id: "download", label: gt("Download", { $context: "verb, saves a file" }) }]
+              ? [{ id: "download", label: gt({ context: "verb, saves a file" })`Download` }]
               : []),
             ...manageItems.create,
             ...folderActions.menuItems(item.path),
@@ -299,8 +299,8 @@ export default function FileBrowserPanel({
           } catch (error) {
             toastManager.add({
               type: "error",
-              title: copyingPath ? gt("Failed to copy path") : gt("Failed to copy mention"),
-              description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+              title: copyingPath ? gt`Failed to copy path` : gt`Failed to copy mention`,
+              description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
             });
           }
           return;
@@ -310,8 +310,8 @@ export default function FileBrowserPanel({
           if (!composer) {
             toastManager.add({
               type: "error",
-              title: gt("Unable to add to chat"),
-              description: gt("Open a chat for this project and try again."),
+              title: gt`Unable to add to chat`,
+              description: gt`Open a chat for this project and try again.`,
             });
             return;
           }
@@ -319,8 +319,8 @@ export default function FileBrowserPanel({
           if (!inserted) {
             toastManager.add({
               type: "error",
-              title: gt("Unable to add to chat"),
-              description: gt("The chat isn't ready to accept input right now."),
+              title: gt`Unable to add to chat`,
+              description: gt`The chat isn't ready to accept input right now.`,
             });
           }
         }
@@ -682,7 +682,7 @@ export default function FileBrowserPanel({
         <FileSearchField
           ref={searchInputRef}
           name="project-files-search"
-          ariaLabel={gt("Search {projectName} files", { projectName })}
+          ariaLabel={gt`Search ${{ projectName }} files`}
           value={searchValue}
           onValueChange={handleSearchValueChange}
           onClose={handleSearchClose}
@@ -721,7 +721,7 @@ export default function FileBrowserPanel({
         {/* SCIENT-FORK:END */}
         <FileTree
           model={model}
-          aria-label={gt("{projectName} files", { projectName })}
+          aria-label={gt`${{ projectName }} files`}
           className={cn("min-h-0 flex-1 overflow-hidden", hideTreeForSearch && "invisible")}
           onClickCapture={(event) => {
             if (

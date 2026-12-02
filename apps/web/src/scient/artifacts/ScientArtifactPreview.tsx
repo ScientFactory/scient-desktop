@@ -63,7 +63,7 @@ export function ScientArtifactPreview(props: {
                 variant="ghost"
                 size="icon-xs"
                 onClick={() => setRefreshToken((value) => value + 1)}
-                aria-label={gt("Reload figure")}
+                aria-label={gt`Reload figure`}
               />
             }
           >
@@ -80,16 +80,14 @@ export function ScientArtifactPreview(props: {
                 variant={floated ? "secondary" : "ghost"}
                 size="icon-xs"
                 onClick={toggleFloating}
-                aria-label={floated ? gt("Close floating figure") : gt("Float figure over chat")}
+                aria-label={floated ? gt`Close floating figure` : gt`Float figure over chat`}
                 aria-pressed={floated ? "true" : "false"}
               />
             }
           >
             <PictureInPicture2 className={floated ? "text-primary" : undefined} />
           </TooltipTrigger>
-          <TooltipPopup>
-            {floated ? gt("Close floating figure") : gt("Float over chat")}
-          </TooltipPopup>
+          <TooltipPopup>{floated ? gt`Close floating figure` : gt`Float over chat`}</TooltipPopup>
         </Tooltip>
       </div>
       <div className="relative min-h-0 flex-1 overflow-hidden">

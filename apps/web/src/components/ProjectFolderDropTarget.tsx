@@ -13,7 +13,7 @@ export function ProjectFolderDropTarget(props: {
   const gt = useGT();
   return (
     <div className="px-3 pt-2">
-      <ScientTooltip content={gt("Open in {app}", { app: props.fileManagerName })}>
+      <ScientTooltip content={gt`Open in ${{ app: props.fileManagerName }}`}>
         <button
           type="button"
           aria-live="polite"

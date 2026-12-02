@@ -30,20 +30,11 @@ function useRecovery({ environmentId, profile, restartUrl, onOpenExternal, onSig
   // Only the window brings a sign-in into the profile; the person's browser keeps its own.
   const explanation = withWindow
     ? site
-      ? gt(
-          "To use “Continue with Google” on {site}, choose “{action}” and sign in to {site} there; {profile} then gets that site's sign-in. “Open in my browser” continues in your browser instead.",
-          { site, action, profile: profile.name },
-        )
-      : gt(
-          "Choose “{action}” and sign in to Google there; {profile} then gets the sign-in. “Open in my browser” keeps you signed in to Google there instead.",
-          { action, profile: profile.name },
-        )
+      ? gt`To use “Continue with Google” on ${{ site }}, choose “${{ action }}” and sign in to ${{ site }} there; ${{ profile: profile.name }} then gets that site's sign-in. “Open in my browser” continues in your browser instead.`
+      : gt`Choose “${{ action }}” and sign in to Google there; ${{ profile: profile.name }} then gets the sign-in. “Open in my browser” keeps you signed in to Google there instead.`
     : site
-      ? gt(
-          "“Open in my browser” opens {site} in your own browser, where “Continue with Google” works.",
-          { site },
-        )
-      : gt("“Open in my browser” opens Google in your own browser, where signing in works.");
+      ? gt`“Open in my browser” opens ${{ site }} in your own browser, where “Continue with Google” works.`
+      : gt`“Open in my browser” opens Google in your own browser, where signing in works.`;
   const actions = (
     <>
       <Button type="button" variant="outline" size="sm" onClick={() => onOpenExternal(url)}>

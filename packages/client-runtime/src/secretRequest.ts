@@ -19,8 +19,8 @@ import {
   secretRequestIdOf,
 } from "@t3tools/shared/scientAccountSecretRequest";
 // SCIENT-FORK:END
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, type Msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 // SCIENT-FORK:START — Scient Accounts: the Accounts cards' copy.
 /** Accounts cards' note, per kind: a key is kept as is; a password is used, never shown. */
@@ -86,7 +86,7 @@ export const accountCardAccountId = (
 export const accountCardLabel = (
   item: Pick<SecretRequestItem, "secretStatus"> & { readonly id: string },
   outcome: ReturnType<typeof accountCardOutcome>,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ) =>
   !isAccountSecretRequest(item.id)
     ? undefined
@@ -95,7 +95,7 @@ export const accountCardLabel = (
       : item.secretStatus !== "saved"
         ? undefined
         : outcome === "ended"
-          ? resolve(msg("Ended", { $context: "an answered card whose result is no longer kept" }))
+          ? resolve(msg({ context: "an answered card whose result is no longer kept" })`Ended`)
           : resolve(msg("Saving…"));
 /** Any other card's answer: `request_secret` is for codes used once, so it is not kept. */
 const ONE_TIME_SECRET_REQUEST_SAVED = msg("Sent to this agent only, not kept in Accounts");
@@ -109,7 +109,7 @@ export type SecretRequestItem = Extract<
 /** A `file` request lets the agent's commands read the value, so its card must not promise more. */
 export const secretRequestPrivacyNote = (
   item: Pick<SecretRequestItem, "delivery" | "fields"> & { readonly id?: string },
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ) => {
   // SCIENT-FORK:START — Scient Accounts: an Accounts card keeps the key in Accounts.
   const kind = accountSecretKind(item.id);
@@ -139,7 +139,7 @@ export interface SecretRequestInput {
 
 export function secretRequestInputs(
   item: Pick<SecretRequestItem, "label" | "placeholder" | "fields">,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): ReadonlyArray<SecretRequestInput> {
   if (item.fields === undefined) {
     return [
@@ -230,7 +230,7 @@ const PENDING_DISPLAY: SecretRequestDisplay = { kind: "pending" };
 export function secretRequestDisplay(
   item: Pick<SecretRequestItem, "secretStatus"> & { readonly id?: string },
   visibility: "local" | "inherited" | "synthetic",
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): SecretRequestDisplay {
   switch (item.secretStatus) {
     case "pending":
@@ -272,18 +272,15 @@ export interface SecretRequestSource {
 const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
 
 // Secret provider packages author this text in English; the same English, translatable here.
-const INVALID_REFERENCE_MESSAGES: ReadonlyMap<string, string> = new Map([
+const INVALID_REFERENCE_MESSAGES: ReadonlyMap<string, string | Msg> = new Map([
   [
     "Use a 1Password reference like op://vault/item/field.",
-    msg("Use a 1Password reference like {example}.", { example: "op://vault/item/field" }),
+    msg`Use a 1Password reference like ${{ example: "op://vault/item/field" }}.`,
   ],
 ]);
 
 /** A secret provider's `invalidReferenceMessage` in the UI language when it is a known one. */
-export function invalidSecretReferenceText(
-  message: string,
-  resolve: MFunctionType = mFallback,
-): string {
+export function invalidSecretReferenceText(message: string, resolve: M = mFallback): string {
   const translated = INVALID_REFERENCE_MESSAGES.get(message);
   return translated === undefined ? message : resolve(translated);
 }
@@ -298,7 +295,7 @@ const decodeConfigByKind = new Map(
 export function secretRequestSources(
   config: Pick<ServerConfig, "secretRequestReferences"> | null | undefined,
   providers: ServerSettings["secretProviders"],
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): ReadonlyArray<SecretRequestSource> {
   if (config?.secretRequestReferences !== true) return NO_SOURCES;
   return configuredSecretSources(providers, resolve);
@@ -306,7 +303,7 @@ export function secretRequestSources(
 
 export function configuredSecretSources(
   providers: ServerSettings["secretProviders"],
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): ReadonlyArray<SecretRequestSource> {
   return (Object.keys(providers) as Array<SecretProviderId>).flatMap((id) => {
     const provider = providers[id];
@@ -389,10 +386,7 @@ const USER_FACING_FAILURE_TAGS = new Set(["SecretRequestError", "EnvironmentAuth
  * Only known server errors pass their message through: anything else (transport or encoding
  * failures) gets the generic copy, so the typed value can never surface in the UI.
  */
-export function secretRequestFailureMessage(
-  failure: unknown,
-  resolve: MFunctionType = mFallback,
-): string {
+export function secretRequestFailureMessage(failure: unknown, resolve: M = mFallback): string {
   if (
     typeof failure === "object" &&
     failure !== null &&

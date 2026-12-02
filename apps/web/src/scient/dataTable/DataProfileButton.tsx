@@ -86,24 +86,20 @@ export function DataProfileButton(props: {
   return (
     <Dialog open={open} onOpenChange={(next) => (next ? start() : close())}>
       <DialogTrigger render={<Button focus="edge" variant="ghost" size="xs" />}>
-        {gt("Column profile")}
+        {gt`Column profile`}
       </DialogTrigger>
       <DialogPopup size="wide" bottomStickOnMobile={false}>
         <DialogHeader>
-          <DialogTitle>{gt("Column profile")}</DialogTitle>
+          <DialogTitle>{gt`Column profile`}</DialogTitle>
           <div className="flex flex-wrap items-center gap-2">
             <DialogDescription className="min-w-0 flex-1 wrap-anywhere">
               {busy ? (
                 <span role="status" className="tabular-nums">
                   {progress?.target == null
                     ? canShowSample
-                      ? gt("Profiling all rows in {source}…", { source: props.sourceLabel })
-                      : gt("Preparing the profile for {source}…", { source: props.sourceLabel })
-                    : gt("{done} of {target} rows inspected in {source}", {
-                        done: progress.rowsProfiled.toLocaleString(),
-                        target: progress.target.toLocaleString(),
-                        source: props.sourceLabel,
-                      })}
+                      ? gt`Profiling all rows in ${{ source: props.sourceLabel }}…`
+                      : gt`Preparing the profile for ${{ source: props.sourceLabel }}…`
+                    : gt`${{ done: progress.rowsProfiled.toLocaleString() }} of ${{ target: progress.target.toLocaleString() }} rows inspected in ${{ source: props.sourceLabel }}`}
                 </span>
               ) : profile === null ? (
                 props.sourceLabel
@@ -111,17 +107,17 @@ export function DataProfileButton(props: {
                 profileScope(profile, props.sourceLabel, gt)
               )}
               {" · "}
-              {gt("Before grid search and filters")}
+              {gt`Before grid search and filters`}
             </DialogDescription>
             {busy ? (
               <div className="flex flex-wrap items-center gap-2">
                 {canShowSample ? (
                   <Button focus="edge" variant="ghost" size="sm" onClick={() => start(true)}>
-                    {gt("Show sample")}
+                    {gt`Show sample`}
                   </Button>
                 ) : null}
                 <Button focus="edge" variant="outline" size="sm" onClick={close}>
-                  {gt("Cancel")}
+                  {gt`Cancel`}
                 </Button>
               </div>
             ) : null}
@@ -138,14 +134,10 @@ export function DataProfileButton(props: {
 
 function profileScope(profile: DataProfile, source: string, gt: ReturnType<typeof useGT>) {
   const count = profile.rowsProfiled.toLocaleString();
-  if (profile.scope === "all") return gt("All {count} rows in {source}", { count, source });
+  if (profile.scope === "all") return gt`All ${{ count }} rows in ${{ source }}`;
   return profile.rowCount === null
-    ? gt("First {count} rows in {source} · total unknown", { count, source })
-    : gt("First {count} rows of {total} in {source}", {
-        count,
-        total: profile.rowCount.toLocaleString(),
-        source,
-      });
+    ? gt`First ${{ count }} rows in ${{ source }} · total unknown`
+    : gt`First ${{ count }} rows of ${{ total: profile.rowCount.toLocaleString() }} in ${{ source }}`;
 }
 
 function ProfileTable({ profile }: { readonly profile: DataProfile }) {
@@ -159,39 +151,33 @@ function ProfileTable({ profile }: { readonly profile: DataProfile }) {
     !mixed
       ? null
       : fromFooter
-        ? gt("All rows")
-        : gt("Sample · first {count} rows", { count: profile.rowsProfiled.toLocaleString() });
+        ? gt`All rows`
+        : gt`Sample · first ${{ count: profile.rowsProfiled.toLocaleString() }} rows`;
   return (
     <div className="min-w-0 space-y-2">
       {profile.columnCount > profile.columns.length ? (
         <p className="text-sm text-muted-foreground">
-          {gt("Showing the first {count} columns.", {
-            count: profile.columns.length.toLocaleString(),
-          })}
+          {gt`Showing the first ${{ count: profile.columns.length.toLocaleString() }} columns.`}
         </p>
       ) : null}
       <Table
         containerProps={{
           role: "region",
           tabIndex: 0,
-          "aria-label": gt("Column statistics"),
+          "aria-label": gt`Column statistics`,
           className:
             "max-h-[55dvh] overflow-auto focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ring",
         }}
       >
         <TableHeader sticky>
           <TableRow>
-            {[
-              gt("Column"),
-              gt("Type"),
-              gt("Missing"),
-              gt("Distinct"),
-              gt("Range or top values"),
-            ].map((label, index) => (
-              <TableHead key={label} scope="col" numeric={index >= 2}>
-                {label}
-              </TableHead>
-            ))}
+            {[gt`Column`, gt`Type`, gt`Missing`, gt`Distinct`, gt`Range or top values`].map(
+              (label, index) => (
+                <TableHead key={label} scope="col" numeric={index >= 2}>
+                  {label}
+                </TableHead>
+              ),
+            )}
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -231,18 +217,18 @@ function ProfileTable({ profile }: { readonly profile: DataProfile }) {
                     : ` (${missingShare.toLocaleString(undefined, { style: "percent", maximumFractionDigits: 2 })})`}
                   {nanCount === undefined ? null : (
                     <div className="text-xs text-muted-foreground">
-                      {gt("{count} NaN", { count: nanCount.toLocaleString() })}
+                      {gt`${{ count: nanCount.toLocaleString() }} NaN`}
                     </div>
                   )}
                   <div className="text-xs text-muted-foreground">
-                    {missingFromFooter && mixed ? gt("File nulls · all rows") : scopeLabel(false)}
+                    {missingFromFooter && mixed ? gt`File nulls · all rows` : scopeLabel(false)}
                   </div>
                 </TableCell>
                 <TableCell numeric className="align-top">
                   {distinctLowerBound
-                    ? gt("At least {count}", { count: distinct.toLocaleString() })
+                    ? gt`At least ${{ count: distinct.toLocaleString() }}`
                     : distinctApproximate
-                      ? gt("≈{count}", { count: distinct.toLocaleString() })
+                      ? gt`≈${{ count: distinct.toLocaleString() }}`
                       : distinct.toLocaleString()}
                   <div className="text-xs text-muted-foreground">
                     {scopeLabel(distinctFromFooter)}
@@ -250,13 +236,10 @@ function ProfileTable({ profile }: { readonly profile: DataProfile }) {
                 </TableCell>
                 <TableCell numeric className="max-w-64 align-top whitespace-normal wrap-anywhere">
                   {range
-                    ? gt("{min} to {max}", range)
+                    ? gt`${{ min: range.min }} to ${{ max: range.max }}`
                     : top.map(({ value, count }) => (
                         <div key={value}>
-                          {gt("{value} ({count})", {
-                            value: value || gt("(empty text)"),
-                            count: count.toLocaleString(),
-                          })}
+                          {gt`${{ value: value || gt`(empty text)` }} (${{ count: count.toLocaleString() }})`}
                         </div>
                       ))}
                   {range || top.length ? (
@@ -266,16 +249,16 @@ function ProfileTable({ profile }: { readonly profile: DataProfile }) {
                   ) : null}
                   {topApproximate && top.length ? (
                     <div className="text-xs text-muted-foreground">
-                      {gt("Common values selected by estimate")}
+                      {gt`Common values selected by estimate`}
                     </div>
                   ) : null}
                   {topTracked && top.length ? (
                     <div className="text-xs text-muted-foreground">
-                      {gt("Most frequent among tracked values")}
+                      {gt`Most frequent among tracked values`}
                     </div>
                   ) : null}
                   {valuesClipped ? (
-                    <span className="text-muted-foreground">{gt("Long values shortened")}</span>
+                    <span className="text-muted-foreground">{gt`Long values shortened`}</span>
                   ) : null}
                 </TableCell>
               </TableRow>

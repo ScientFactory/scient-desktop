@@ -8,7 +8,7 @@ import {
   type ThreadRoomOwnerAction,
 } from "@t3tools/contracts";
 import * as Clipboard from "expo-clipboard";
-import { msg, useGT, useMessages } from "gt-react-native";
+import { msg, useGT, useMessages, plural, part } from "gt-react-native";
 import { useRef, useState } from "react";
 import { Share, View } from "react-native";
 
@@ -131,9 +131,9 @@ function RoomBar({
     Dialog.confirm({
       title: m(msg("Remove this person?")),
       message: participant.name
-        ? m(msg("{name} will lose access to the room.", { name: participant.name }))
+        ? m(msg`${{ name: participant.name }} will lose access to the room.`)
         : m(msg("This invited person will lose access to the room.")),
-      confirmText: m(msg("Remove", { $context: "verb, removes the person from the room" })),
+      confirmText: m(msg({ context: "verb, removes the person from the room" })`Remove`),
       destructive: true,
       onConfirm: () => void mutate({ type: "remove", participantId: participant.id }),
     });
@@ -144,13 +144,10 @@ function RoomBar({
         {room ? (
           <Button
             size="compact"
-            label={gt(
-              "{count, plural, one {Room · {count} people} other {Room · {count} people}}",
-              { count: room.participants.length },
-            )}
+            label={gt`${plural({ count: room.participants.length }, { one: part`Room · ${{ count: room.participants.length }} people`, other: part`Room · ${{ count: room.participants.length }} people` })}`}
             tone="text"
             onPress={() => setExpanded(!expanded)}
-            accessibilityHint={expanded ? gt("Hide room members") : gt("Show room members")}
+            accessibilityHint={expanded ? gt`Hide room members` : gt`Show room members`}
           />
         ) : null}
         <Menu
@@ -183,19 +180,19 @@ function RoomBar({
         >
           <Button
             size="compact"
-            label={gt("Invite", { $context: "verb, invites someone to the room" })}
+            label={gt({ context: "verb, invites someone to the room" })`Invite`}
             tone="text"
             disabled={
               disabled || !canInvite || (room?.participants.length ?? 0) >= ROOM_PARTICIPANT_LIMIT
             }
             onPress={() => {}}
-            accessibilityHint={gt("Choose a role and how long access lasts")}
+            accessibilityHint={gt`Choose a role and how long access lasts`}
           />
         </Menu>
         {room ? (
           <Button
             size="compact"
-            label={gt("Stop sharing")}
+            label={gt`Stop sharing`}
             tone="text"
             disabled={disabled}
             onPress={() =>
@@ -215,20 +212,19 @@ function RoomBar({
           {room.participants
             .map(
               (participant) =>
-                participant.name ??
-                gt("Invited", { $context: "a person invited who has not joined" }),
+                participant.name ?? gt({ context: "a person invited who has not joined" })`Invited`,
             )
-            .join(", ") || gt("Nobody has joined yet.")}
+            .join(", ") || gt`Nobody has joined yet.`}
         </Text>
       ) : null}
       {room && expanded ? (
         <View className="gap-2">
           {presence.error ? (
-            <Text className="text-xs text-foreground-muted">{gt("Presence unavailable")}</Text>
+            <Text className="text-xs text-foreground-muted">{gt`Presence unavailable`}</Text>
           ) : null}
           {room.participants.length === 0 ? (
             <Text className="text-xs text-foreground-muted">
-              {gt("Nobody has been invited yet.")}
+              {gt`Nobody has been invited yet.`}
             </Text>
           ) : null}
           {room.participants.map((participant) => {
@@ -238,18 +234,16 @@ function RoomBar({
               <View key={participant.id} className="gap-1 rounded-xl border border-border p-2">
                 <Text className="text-sm text-foreground">
                   {participant.name ??
-                    gt("Invited", { $context: "a person invited who has not joined" })}{" "}
+                    gt({ context: "a person invited who has not joined" })`Invited`}{" "}
                   · {messages(ROLE_TITLES[participant.role])} ·{" "}
                   {online
-                    ? gt("Online")
+                    ? gt`Online`
                     : presence.data && !presence.error
-                      ? gt("Offline")
-                      : gt("Presence unknown")}
+                      ? gt`Offline`
+                      : gt`Presence unknown`}
                 </Text>
                 <Text className="text-xs text-foreground-muted">
-                  {gt("Access until {date}", {
-                    date: new Date(participant.expiresAt).toLocaleString(),
-                  })}
+                  {gt`Access until ${{ date: new Date(participant.expiresAt).toLocaleString() }}`}
                 </Text>
                 <View className="flex-row flex-wrap gap-1">
                   <Menu
@@ -270,7 +264,7 @@ function RoomBar({
                   >
                     <Button
                       size="compact"
-                      label={gt("Change role")}
+                      label={gt`Change role`}
                       tone="text"
                       disabled={disabled}
                       onPress={() => {}}
@@ -280,14 +274,14 @@ function RoomBar({
                     <>
                       <Button
                         size="compact"
-                        label={gt("Copy invite")}
+                        label={gt`Copy invite`}
                         tone="text"
                         disabled={disabled || !canGetLink}
                         onPress={() => void pendingLink(participant, true)}
                       />
                       <Button
                         size="compact"
-                        label={gt("Share invite")}
+                        label={gt`Share invite`}
                         tone="text"
                         disabled={disabled || !canGetLink}
                         onPress={() => void pendingLink(participant, false)}
@@ -297,7 +291,7 @@ function RoomBar({
                   {pending ? null : (
                     // Access again from now, keeping their permission.
                     <Menu
-                      title={gt("Renew from now for")}
+                      title={gt`Renew from now for`}
                       actions={durations.map((duration) => ({
                         ...duration,
                         attributes: { disabled },
@@ -314,7 +308,7 @@ function RoomBar({
                     >
                       <Button
                         size="compact"
-                        label={gt("Renew", { $context: "verb, renews access" })}
+                        label={gt({ context: "verb, renews access" })`Renew`}
                         tone="text"
                         disabled={disabled}
                         onPress={() => {}}
@@ -323,7 +317,7 @@ function RoomBar({
                   )}
                   <Button
                     size="compact"
-                    label={gt("Remove", { $context: "verb, removes the person from the room" })}
+                    label={gt({ context: "verb, removes the person from the room" })`Remove`}
                     tone="text"
                     disabled={disabled}
                     onPress={() => remove(participant)}

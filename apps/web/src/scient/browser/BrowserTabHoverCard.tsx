@@ -106,7 +106,7 @@ export function BrowserTabHoverCard(props: {
           ) : null}
           {props.incognito ? (
             <p className="mt-1 text-xs text-muted-foreground">
-              {gt("No preview for Incognito tabs.")}
+              {gt`No preview for Incognito tabs.`}
             </p>
           ) : null}
         </div>

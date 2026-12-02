@@ -35,13 +35,11 @@ export function KeptAgentKeysRow({
   if (kept.keys.length === 0) return null;
   return (
     <SettingsRow
-      title={gt("Use the keys from your earlier {agent}", { agent: agentLabel })}
-      description={gt("Kept in Accounts when it was removed: {keys}", {
-        keys: kept.keys.map((key) => key.name).join(", "),
-      })}
+      title={gt`Use the keys from your earlier ${{ agent: agentLabel }}`}
+      description={gt`Kept in Accounts when it was removed: ${{ keys: kept.keys.map((key) => key.name).join(", ") }}`}
       control={
         <Switch
-          aria-label={gt("Use the keys from your earlier {agent}", { agent: agentLabel })}
+          aria-label={gt`Use the keys from your earlier ${{ agent: agentLabel }}`}
           checked={!kept.declined}
           onCheckedChange={(checked) => kept.setDeclined(!checked)}
         />

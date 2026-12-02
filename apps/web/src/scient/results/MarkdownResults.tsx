@@ -16,7 +16,7 @@ import {
   resultSourceChanged,
   resultReferenceState as resultMarkState,
 } from "@t3tools/shared/computeResults";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -215,10 +215,7 @@ export function MarkdownResults(props: {
           ),
         ),
       ];
-      return gt(
-        "{count, plural, =1 {The newest run of {scriptPath} has no {names}. Remove it from the document or have the script write it again, then update.} other {The newest run of {scriptPath} has no {names}. Remove them from the document or have the script write them again, then update.}}",
-        { count: names.length, scriptPath, names: names.join(", ") },
-      );
+      return gt`${plural({ count: names.length }, { "=1": part`The newest run of ${{ scriptPath }} has no ${{ names: names.join(", ") }}. Remove it from the document or have the script write it again, then update.`, other: part`The newest run of ${{ scriptPath }} has no ${{ names: names.join(", ") }}. Remove them from the document or have the script write them again, then update.` })}`;
     }
     const placed = new Map<string, string>();
     for (const { candidate, newer } of group) {
@@ -233,7 +230,7 @@ export function MarkdownResults(props: {
         },
       });
       if (result._tag !== "Success") {
-        return resultErrorMessage(result, gt("The new figure could not be copied."));
+        return resultErrorMessage(result, gt`The new figure could not be copied.`);
       }
       placed.set(candidate.href, result.value.src);
     }
@@ -243,7 +240,7 @@ export function MarkdownResults(props: {
       live.map(({ kind, href }) => [kind, href].join(" ")).join("\n") !==
       references.map(({ kind, href }) => [kind, href].join(" ")).join("\n")
     ) {
-      return gt("The document's results changed while updating. Update again.");
+      return gt`The document's results changed while updating. Update again.`;
     }
     // Positions are read after the copies, so edits made meanwhile are kept.
     const updates: ResultUpdate[] = [];
@@ -279,7 +276,7 @@ export function MarkdownResults(props: {
           src: placed.get(current.href)!,
         });
     }
-    if (!controller.updateResults(updates)) return gt("Nothing to update.");
+    if (!controller.updateResults(updates)) return gt`Nothing to update.`;
     setRefreshTick((tick) => tick + 1);
     return null;
   };
@@ -429,23 +426,20 @@ function MixedRunNotice(props: {
     try {
       setMessage(await props.onUpdate(links));
     } catch {
-      setMessage(gt("The result links could not be updated."));
+      setMessage(gt`The result links could not be updated.`);
     }
     setUpdating(null);
   };
   const describe = (run: ComputeResultSummary) =>
     [
       resultTime(run.finishedAt),
-      resultParameters(run.parameters) || gt("No recorded parameters"),
+      resultParameters(run.parameters) || gt`No recorded parameters`,
     ].join(" · ");
   return (
     <div className="max-h-56 shrink-0 overflow-auto border-b border-border px-3 py-1 text-xs text-muted-foreground">
       <div className="flex flex-wrap items-center gap-2">
         <span role="status">
-          {gt("This paper uses results from {count} runs of {scriptPath}", {
-            count: props.runs.size,
-            scriptPath: props.scriptPath,
-          })}
+          {gt`This paper uses results from ${{ count: props.runs.size }} runs of ${{ scriptPath: props.scriptPath }}`}
         </span>
         {canDismiss ? (
           <Button
@@ -486,7 +480,7 @@ function MixedRunNotice(props: {
                   <summary className="cursor-pointer">
                     <T>Review changes for this run</T>
                   </summary>
-                  <p>{gt("Update to {run}", { run: describe(target.summary) })}</p>
+                  <p>{gt`Update to ${{ run: describe(target.summary) }}`}</p>
                   <ul className="mb-1">
                     {links.map(({ candidate, resolution }) => {
                       const label = candidate.pointer ?? candidate.output;
@@ -494,19 +488,10 @@ function MixedRunNotice(props: {
                       return (
                         <li key={candidate.position}>
                           {candidate.kind === "value"
-                            ? gt("{name} · {before} → {after}", {
-                                name: label,
-                                before: candidate.text,
-                                after: next?.value ?? "",
-                              })
+                            ? gt`${{ name: label }} · ${{ before: candidate.text }} → ${{ after: next?.value ?? "" }}`
                             : candidate.kind === "table"
-                              ? gt("Replace table {name} with {rows} rows from the selected run", {
-                                  name: label,
-                                  rows: next?.table?.length ?? 0,
-                                })
-                              : gt("Replace figure {name} with the selected run’s file", {
-                                  name: label,
-                                })}
+                              ? gt`Replace table ${{ name: label }} with ${{ rows: next?.table?.length ?? 0 }} rows from the selected run`
+                              : gt`Replace figure ${{ name: label }} with the selected run’s file`}
                         </li>
                       );
                     })}
@@ -517,7 +502,7 @@ function MixedRunNotice(props: {
                     disabled={updating !== null}
                     onClick={() => void update(revision, links)}
                   >
-                    {updating === revision ? gt("Updating…") : gt("Update links from this run")}
+                    {updating === revision ? gt`Updating…` : gt`Update links from this run`}
                   </Button>
                 </details>
               ) : null}
@@ -589,8 +574,8 @@ function ResultCard(props: {
     reference.kind === "value"
       ? reference.text
       : reference.kind === "table"
-        ? reference.caption || gt("Table")
-        : reference.alt || gt("Figure");
+        ? reference.caption || gt`Table`
+        : reference.alt || gt`Figure`;
 
   if (resolution === undefined || resolution._tag === "unrecorded")
     return (
@@ -613,7 +598,7 @@ function ResultCard(props: {
       if (failure === null) props.onClose();
       else setMessage(failure);
     } catch {
-      setMessage(gt("The result links could not be updated."));
+      setMessage(gt`The result links could not be updated.`);
     }
     setBusy(null);
   };
@@ -624,7 +609,7 @@ function ResultCard(props: {
       input: { cwd: props.cwd, scriptPath, ...options },
     });
     if (result._tag !== "Success") {
-      setMessage(resultErrorMessage(result, gt("The script could not run.")));
+      setMessage(resultErrorMessage(result, gt`The script could not run.`));
       return;
     }
     if (result.value._tag === "failed") {
@@ -634,7 +619,7 @@ function ResultCard(props: {
       });
     } else if (result.value._tag === "completed") {
       setMessage(
-        result.value.message ?? result.value.notebookMessage ?? gt("No linked results published."),
+        result.value.message ?? result.value.notebookMessage ?? gt`No linked results published.`,
       );
     }
     props.onChanged();
@@ -711,22 +696,14 @@ function ResultCard(props: {
               )
             ) : reference.kind === "table" ? (
               resultSourceChanged(newer.summary) ? (
-                gt("A newer run ({time}) has a new table, but it is out of date too.", {
-                  time: resultTime(newer.summary.finishedAt),
-                })
+                gt`A newer run (${{ time: resultTime(newer.summary.finishedAt) }}) has a new table, but it is out of date too.`
               ) : (
-                gt("A newer run ({time}) has a new table.", {
-                  time: resultTime(newer.summary.finishedAt),
-                })
+                gt`A newer run (${{ time: resultTime(newer.summary.finishedAt) }}) has a new table.`
               )
             ) : resultSourceChanged(newer.summary) ? (
-              gt("A newer run ({time}) has a new figure, but it is out of date too.", {
-                time: resultTime(newer.summary.finishedAt),
-              })
+              gt`A newer run (${{ time: resultTime(newer.summary.finishedAt) }}) has a new figure, but it is out of date too.`
             ) : (
-              gt("A newer run ({time}) has a new figure.", {
-                time: resultTime(newer.summary.finishedAt),
-              })
+              gt`A newer run (${{ time: resultTime(newer.summary.finishedAt) }}) has a new figure.`
             )}
           </span>
           {resultEnvironmentMayDiffer(newer.summary) ? (
@@ -738,12 +715,12 @@ function ResultCard(props: {
             <div>
               <Button size="xs" disabled={busy !== null} onClick={() => void updateFromScript()}>
                 {busy === "update"
-                  ? gt("Updating…")
+                  ? gt`Updating…`
                   : reference.kind === "value"
                     ? sameValue
-                      ? gt("Update link")
-                      : gt("Update value")
-                    : gt("Update this link")}
+                      ? gt`Update link`
+                      : gt`Update value`
+                    : gt`Update this link`}
               </Button>
             </div>
           ) : null}
@@ -842,8 +819,8 @@ function ResultCard(props: {
             onClick={() => void rerunScript()}
           >
             {busy === "rerun"
-              ? gt("Running…")
-              : gt("Re-run {name}", { name: scriptPath.split("/").at(-1) ?? "" })}
+              ? gt`Running…`
+              : gt`Re-run ${{ name: scriptPath.split("/").at(-1) ?? "" }}`}
           </Button>
         ) : null}
         {canRerun && !setupOpen ? (
@@ -912,8 +889,7 @@ function MarkdownResultPicker(props: {
       });
       const resolution = result._tag === "Success" ? result.value.resolutions[0] : undefined;
       const rows = resolution?._tag === "resolved" ? resolution.table : null;
-      if (rows == null)
-        return gt("{output} is not a table Scient can show.", { output: choice.output });
+      if (rows == null) return gt`${{ output: choice.output }} is not a table Scient can show.`;
       props.onClose();
       props.controller.insertResult(
         {
@@ -932,7 +908,7 @@ function MarkdownResultPicker(props: {
       input: { cwd: props.cwd, documentPath: props.documentPath, revision, output: choice.output },
     });
     if (result._tag !== "Success")
-      return resultErrorMessage(result, gt("The figure could not be copied."));
+      return resultErrorMessage(result, gt`The figure could not be copied.`);
     props.onClose();
     props.controller.insertResult(
       {

@@ -55,7 +55,7 @@ export function SessionTimeline({
       };
       if (refresh > 0) appAtomRegistry.refresh(assetEnvironment.createUrl(request));
       const result = await asset(request);
-      if (result._tag === "Failure") fail(gt("Could not open the recording"));
+      if (result._tag === "Failure") fail(gt`Could not open the recording`);
       return resolveAssetUrl(base!, result.value.relativeUrl);
     },
     undefined,
@@ -120,7 +120,7 @@ export function SessionTimeline({
         />
       ) : active && !active.transcriptOnly ? (
         <p role="status" className="text-sm text-muted-foreground">
-          {url.isError ? gt("Could not open the recording") : gt("Loading recording…")}
+          {url.isError ? gt`Could not open the recording` : gt`Loading recording…`}
         </p>
       ) : null}
     </div>

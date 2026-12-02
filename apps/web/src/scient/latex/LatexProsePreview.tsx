@@ -93,7 +93,7 @@ export function appendLatexProsePreview(
       const number = target?.number ?? "?";
       reference.textContent = node.attrs?.name === "eqref" ? `(${number})` : number;
       reference.dataset.latexProseText = `[${key}]`;
-      reference.setAttribute("aria-label", m(msg("Go to reference {key}", { key })));
+      reference.setAttribute("aria-label", m(msg`Go to reference ${{ key }}`));
       reference.disabled = !target;
       reference.onclick = (event) => {
         event.stopPropagation();

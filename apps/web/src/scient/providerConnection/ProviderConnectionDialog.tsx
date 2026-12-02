@@ -262,22 +262,20 @@ function AssistedProviderConnectionDialog(props: ProviderConnectionDialogContent
           </DialogTitle>
           <DialogDescription className="sr-only">
             {isPi
-              ? gt("Manage Pi's runtime and model connections.")
+              ? gt`Manage Pi's runtime and model connections.`
               : isAntigravity
-                ? gt("Install Antigravity and connect your Google subscription.")
+                ? gt`Install Antigravity and connect your Google subscription.`
                 : isClaude
-                  ? gt("Connect and manage your Claude account.")
+                  ? gt`Connect and manage your Claude account.`
                   : isGrok
-                    ? gt("Install Grok and connect your existing subscription.")
+                    ? gt`Install Grok and connect your existing subscription.`
                     : isDroid
-                      ? gt("Install Droid and connect your Factory account.")
+                      ? gt`Install Droid and connect your Factory account.`
                       : isCursor
-                        ? gt("Connect and manage your Cursor account.")
+                        ? gt`Connect and manage your Cursor account.`
                         : props.provider.driver === "codex"
-                          ? gt("Connect and manage your existing ChatGPT subscription.")
-                          : gt("Manage {provider}''s runtime and model connections.", {
-                              provider: assistedDisplayName,
-                            })}
+                          ? gt`Connect and manage your existing ChatGPT subscription.`
+                          : gt`Manage ${{ provider: assistedDisplayName }}'s runtime and model connections.`}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel spacing="compact">
@@ -387,17 +385,14 @@ function GenericProviderConnectionDialog(props: ProviderConnectionDialogContentP
 
   const openAuthorizationPage = async (url: string) => {
     if (!isSafeProviderAuthorizationUrl(url)) {
-      setLocalError(gt("Scient refused an invalid or insecure provider sign-in link."));
+      setLocalError(gt`Scient refused an invalid or insecure provider sign-in link.`);
       return;
     }
     try {
       await ensureLocalApi().shell.openExternal(url);
     } catch (error) {
       setLocalError(
-        providerLifecycleFailureMessage(
-          error,
-          gt("Scient could not open the secure sign-in page."),
-        ),
+        providerLifecycleFailureMessage(error, gt`Scient could not open the secure sign-in page.`),
       );
     }
   };
@@ -418,7 +413,7 @@ function GenericProviderConnectionDialog(props: ProviderConnectionDialogContentP
         setLocalError(
           providerLifecycleFailureMessage(
             squashAtomCommandFailure(result),
-            gt("Scient could not start {provider} sign in.", { provider: props.displayName }),
+            gt`Scient could not start ${{ provider: props.displayName }} sign in.`,
           ),
         );
       }
@@ -452,7 +447,7 @@ function GenericProviderConnectionDialog(props: ProviderConnectionDialogContentP
         setLocalError(
           providerLifecycleFailureMessage(
             squashAtomCommandFailure(result),
-            gt("Scient could not cancel sign in."),
+            gt`Scient could not cancel sign in.`,
           ),
         );
       }
@@ -480,9 +475,7 @@ function GenericProviderConnectionDialog(props: ProviderConnectionDialogContentP
         setLocalError(
           providerLifecycleFailureMessage(
             squashAtomCommandFailure(result),
-            gt("Scient could not return the authorization code to {provider}.", {
-              provider: props.displayName,
-            }),
+            gt`Scient could not return the authorization code to ${{ provider: props.displayName }}.`,
           ),
         );
       }
@@ -506,7 +499,7 @@ function GenericProviderConnectionDialog(props: ProviderConnectionDialogContentP
         setLocalError(
           providerLifecycleFailureMessage(
             squashAtomCommandFailure(result),
-            gt("Scient could not sign out of {provider}.", { provider: props.displayName }),
+            gt`Scient could not sign out of ${{ provider: props.displayName }}.`,
           ),
         );
       }
@@ -556,9 +549,7 @@ function GenericProviderConnectionDialog(props: ProviderConnectionDialogContentP
                       </p>
                       <p className="mt-0.5 break-all text-xs text-muted-foreground">
                         {accountLabel ??
-                          gt("{provider} reports an authenticated account.", {
-                            provider: props.displayName,
-                          })}
+                          gt`${{ provider: props.displayName }} reports an authenticated account.`}
                       </p>
                     </div>
                   </div>
@@ -592,8 +583,8 @@ function GenericProviderConnectionDialog(props: ProviderConnectionDialogContentP
                     <div className="min-w-0">
                       <p className="text-sm font-medium text-foreground">
                         {operation.status === "verifying"
-                          ? gt("Verifying connection")
-                          : gt("Finish sign in")}
+                          ? gt`Verifying connection`
+                          : gt`Finish sign in`}
                       </p>
                       <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
                         {operation.message}
@@ -614,7 +605,7 @@ function GenericProviderConnectionDialog(props: ProviderConnectionDialogContentP
                         type="button"
                         size="icon-sm"
                         variant="outline"
-                        aria-label={gt("Copy device code")}
+                        aria-label={gt`Copy device code`}
                         onClick={() => copyToClipboard(operation.userCode!, undefined)}
                       >
                         <CopyIcon />
@@ -631,8 +622,8 @@ function GenericProviderConnectionDialog(props: ProviderConnectionDialogContentP
                     >
                       <ExternalLinkIcon />
                       {operation.authorizationUrlKind === "manual_fallback"
-                        ? gt("Browser didn’t open?")
-                        : gt("Open secure sign-in page")}
+                        ? gt`Browser didn’t open?`
+                        : gt`Open secure sign-in page`}
                     </Button>
                   ) : null}
                   {acceptsAuthorizationCode && operation.status !== "verifying" ? (
@@ -659,12 +650,10 @@ function GenericProviderConnectionDialog(props: ProviderConnectionDialogContentP
                       <p className="text-sm font-medium text-foreground">{presentation.label}</p>
                       <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
                         {presentation.kind === "not-required"
-                          ? gt("This provider is ready without account sign in.")
+                          ? gt`This provider is ready without account sign in.`
                           : preferredMethod
-                            ? gt(
-                                "Your browser is the fastest option. Device-code sign in is available when browser callbacks are inconvenient.",
-                              )
-                            : gt("This provider currently uses its own manual setup flow.")}
+                            ? gt`Your browser is the fastest option. Device-code sign in is available when browser callbacks are inconvenient.`
+                            : gt`This provider currently uses its own manual setup flow.`}
                       </p>
                     </div>
                   </div>

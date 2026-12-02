@@ -13,7 +13,7 @@ export type RoomMessageItem = Extract<OrchestrationV2TurnItem, { type: "room_mes
 
 export function roomAuthorLabel(author: RoomAuthor, resolve: MessageResolver = m): string {
   return author.kind === "owner"
-    ? resolve(msg("You", { $context: "author of a room message" }))
+    ? resolve(msg({ context: "author of a room message" })`You`)
     : author.name;
 }
 
@@ -27,15 +27,11 @@ export function roomPostError(draft: {
   if (!draft.text.trim() && draft.attachments.length === 0) return m(msg("Add a message or file."));
   if (draft.text.trim().length > ROOM_MESSAGE_MAX_LENGTH)
     return m(
-      msg("Room messages can contain at most {count} characters.", {
-        count: ROOM_MESSAGE_MAX_LENGTH,
-      }),
+      msg`Room messages can contain at most ${{ count: ROOM_MESSAGE_MAX_LENGTH }} characters.`,
     );
   if (draft.attachments.length > ROOM_MESSAGE_MAX_ATTACHMENTS)
     return m(
-      msg("Attach at most {count} files to a room message.", {
-        count: ROOM_MESSAGE_MAX_ATTACHMENTS,
-      }),
+      msg`Attach at most ${{ count: ROOM_MESSAGE_MAX_ATTACHMENTS }} files to a room message.`,
     );
   if (
     draft.attachments.reduce((size, attachment) => size + attachment.sizeBytes, 0) >

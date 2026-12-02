@@ -1,5 +1,5 @@
 import type { ComputeResultCounts } from "@t3tools/contracts";
-import { useGT, useLocale } from "gt-react";
+import { useGT, useLocale, plural, part, n } from "gt-react";
 
 export function PublishedResultText({
   counts,
@@ -13,23 +13,19 @@ export function PublishedResultText({
       ? []
       : [
           counts.values > 0
-            ? gt("{count, plural, one {# value} other {# values}}", { count: counts.values })
+            ? gt`${plural({ count: counts.values }, { one: part`${n} value`, other: part`${n} values` })}`
             : null,
           counts.tables > 0
-            ? gt("{count, plural, one {# table} other {# tables}}", { count: counts.tables })
+            ? gt`${plural({ count: counts.tables }, { one: part`${n} table`, other: part`${n} tables` })}`
             : null,
           counts.figures > 0
-            ? gt("{count, plural, one {# figure} other {# figures}}", { count: counts.figures })
+            ? gt`${plural({ count: counts.figures }, { one: part`${n} figure`, other: part`${n} figures` })}`
             : null,
           counts.files > 0
-            ? gt("{count, plural, one {# other file} other {# other files}}", {
-                count: counts.files,
-              })
+            ? gt`${plural({ count: counts.files }, { one: part`${n} other file`, other: part`${n} other files` })}`
             : null,
         ].filter((item) => item !== null);
   return items.length === 0
-    ? gt("Results saved.")
-    : gt("Saved {items}.", {
-        items: new Intl.ListFormat(locale, { style: "long", type: "conjunction" }).format(items),
-      });
+    ? gt`Results saved.`
+    : gt`Saved ${{ items: new Intl.ListFormat(locale, { style: "long", type: "conjunction" }).format(items) }}.`;
 }

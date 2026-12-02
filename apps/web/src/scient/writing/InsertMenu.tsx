@@ -71,7 +71,7 @@ export function InsertMenuContent(props: {
       <DockCommandItem disabled title={props.unavailableReason}>
         <MenuRow
           icon={<TableIcon className="size-4" />}
-          label={gt("Table", { $context: "insert a table" })}
+          label={gt({ context: "insert a table" })`Table`}
         />
       </DockCommandItem>
     ) : (

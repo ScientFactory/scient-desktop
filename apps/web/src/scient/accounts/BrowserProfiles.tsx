@@ -1,4 +1,4 @@
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { clickableAccountRow } from "./clickableAccountRow";
 import { useEnvironment, usePrimaryEnvironmentId } from "~/state/environments";
 import * as DateTime from "effect/DateTime";
@@ -237,7 +237,8 @@ function SitesCount({
   if (count === 0) return null;
   return (
     <span className="text-xs text-muted-foreground">
-      {gt("{count, plural, one {{count} site} other {{count} sites}}", { count })} ›
+      {gt`${plural({ count }, { one: part`${{ count }} site`, other: part`${{ count }} sites` })}`}{" "}
+      ›
     </span>
   );
 }
@@ -265,7 +266,7 @@ function SignedInSitesDialog({
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const gt = useGT();
-  const remoteLabel = useEnvironment(environmentId)?.label ?? gt("this computer");
+  const remoteLabel = useEnvironment(environmentId)?.label ?? gt`this computer`;
   const sender = profile.record.received?.[0]?.label;
   const siteSignOut = useSiteSignOut(environmentId);
   const signOut = async (site: string) => {
@@ -312,14 +313,11 @@ function SignedInSitesDialog({
           <div className="grid gap-3">
             <Input
               type="search"
-              aria-label={gt("Find a site")}
+              aria-label={gt`Find a site`}
               placeholder={
                 sites
-                  ? gt(
-                      "{count, plural, one {{count} signed-in site} other {{count} signed-in sites}}",
-                      { count: siteCount(rows, sites) },
-                    )
-                  : gt("Signed-in sites")
+                  ? gt`${plural({ count: siteCount(rows, sites) }, { one: part`${{ count: siteCount(rows, sites) }} signed-in site`, other: part`${{ count: siteCount(rows, sites) }} signed-in sites` })}`
+                  : gt`Signed-in sites`
               }
               value={query}
               onChange={(event) => setQuery(event.target.value)}
@@ -432,8 +430,8 @@ export function BrowserImportDialog({
   const windowAction =
     windowBrowser && chromeSignIn.available
       ? /^[aeiou]/i.test(windowBrowser)
-        ? gt("Sign in in an {browser} window", { browser: windowBrowser })
-        : gt("Sign in in a {browser} window", { browser: windowBrowser })
+        ? gt`Sign in in an ${{ browser: windowBrowser }} window`
+        : gt`Sign in in a ${{ browser: windowBrowser }} window`
       : undefined;
   // Windows keeps these browsers' sign-ins from other apps; an older desktop calls Chrome and
   // Edge unsupported there instead.
@@ -627,22 +625,16 @@ export function BrowserImportDialog({
           type: "success",
           title: passwordTotals.skipped
             ? m(
-                msg("Imported {imported} passwords, {skipped} skipped", {
-                  imported: passwordTotals.imported,
-                  skipped: passwordTotals.skipped,
-                }),
+                msg`Imported ${{ imported: passwordTotals.imported }} passwords, ${{ skipped: passwordTotals.skipped }} skipped`,
               )
-            : m(msg("Imported {imported} passwords", { imported: passwordTotals.imported })),
+            : m(msg`Imported ${{ imported: passwordTotals.imported }} passwords`),
         });
       for (const source of connected.values())
         toastManager.add({
           type: "info",
-          title: m(msg("Remote debugging is still on in {browser}", { browser: source.name })),
+          title: m(msg`Remote debugging is still on in ${{ browser: source.name }}`),
           description: m(
-            msg("To turn it off, open {url} in {browser}.", {
-              url: source.connection.settingsUrl,
-              browser: source.name,
-            }),
+            msg`To turn it off, open ${{ url: source.connection.settingsUrl }} in ${{ browser: source.name }}.`,
           ),
           actionProps: {
             children: m(msg("Copy address")),
@@ -673,7 +665,7 @@ export function BrowserImportDialog({
             {...(windowAction
               ? {
                   alternative: {
-                    label: gt("{action} instead", { action: windowAction }),
+                    label: gt`${{ action: windowAction }} instead`,
                     onSelect: () => {
                       setConnecting(null);
                       chromeSignIn.start({ id: DEFAULT_BROWSER_PROFILE_ID, name: "Main" });
@@ -807,7 +799,7 @@ export function BrowserImportDialog({
                                     ? [
                                         source.name,
                                         profile.email,
-                                        brought.get(key) ?? (passwordsOnly && gt("Imported")),
+                                        brought.get(key) ?? (passwordsOnly && gt`Imported`),
                                       ]
                                         .filter(Boolean)
                                         .join(" · ")
@@ -902,10 +894,7 @@ export function BrowserImportDialog({
               </DiscoveryList>
               {asking ? (
                 <p role="status" className="py-3 text-sm text-muted-foreground">
-                  {gt("{browser} asks “{question}”: click Allow in {browser}.", {
-                    browser: asking,
-                    question: messages(REMOTE_DEBUGGING_QUESTION),
-                  })}
+                  {gt`${{ browser: asking }} asks “${{ question: messages(REMOTE_DEBUGGING_QUESTION) }}”: click Allow in ${{ browser: asking }}.`}
                 </p>
               ) : passwordsImporting ? (
                 <p role="status" className="py-3 text-sm text-muted-foreground">
@@ -931,7 +920,7 @@ export function BrowserImportDialog({
             </DialogPanel>
             <DialogFooter>
               <Button variant="outline" onClick={close}>
-                {busy || brought.size ? gt("Close") : gt("Cancel")}
+                {busy || brought.size ? gt`Close` : gt`Cancel`}
               </Button>
               <Button
                 disabled={busy || !canWrite || selected.size === 0}
@@ -979,12 +968,12 @@ export function googleRecovery(
 ) {
   const copyAgain = source
     ? {
-        action: resolve(msg("Copy again from {browser}", { browser: browserName(source.browser) })),
+        action: resolve(msg`Copy again from ${{ browser: browserName(source.browser) }}`),
         onAction: actions.refresh,
       }
     : actions.copyFrom
       ? {
-          action: resolve(msg("Copy from {name}", { name: actions.copyFrom.name })),
+          action: resolve(msg`Copy from ${{ name: actions.copyFrom.name }}`),
           onAction: actions.copyFrom.run,
         }
       : { action: resolve(msg("Import from a browser…")), onAction: actions.importProfile };
@@ -1014,7 +1003,7 @@ export function ProfileDetail({
         size="micro"
         variant="link"
         className="-my-0.5 shrink-0"
-        aria-label={gt("Sign in to Google again")}
+        aria-label={gt`Sign in to Google again`}
       />
     );
     const label = (
@@ -1047,7 +1036,7 @@ export function ProfileDetail({
             size="micro"
             variant="link"
             className="-my-0.5 shrink-0"
-            aria-label={gt("Sign in to Google again")}
+            aria-label={gt`Sign in to Google again`}
             onClick={only!.onAction}
           >
             {label}
@@ -1176,7 +1165,7 @@ export function BrowserProfiles({
           if (outcome === "copied" || outcome === "same") {
             toastManager.add({
               type: "success",
-              title: m(msg("Copied {from}''s Google sign-in into Main", { from: from.name })),
+              title: m(msg`Copied ${{ from: from.name }}'s Google sign-in into Main`),
             });
             window.dispatchEvent(new Event("scient-accounts-session-changed"));
           } else profileError();
@@ -1237,10 +1226,7 @@ export function BrowserProfiles({
     const told = new Set<string>();
     const turnOnToRefresh = (source: ConnectableSource) =>
       m(
-        msg("Turn on “{setting}” at {url}, then Refresh.", {
-          setting: m(REMOTE_DEBUGGING_SETTING),
-          url: source.connection.settingsUrl,
-        }),
+        msg`Turn on “${{ setting: m(REMOTE_DEBUGGING_SETTING) }}” at ${{ url: source.connection.settingsUrl }}, then Refresh.`,
       );
     for (const { id, record } of targets) {
       let refreshed = false;
@@ -1278,10 +1264,7 @@ export function BrowserProfiles({
           toastManager.add({
             type: "info",
             title: m(
-              msg("{browser} asks “{question}”: click Allow in {browser}", {
-                browser: source.name,
-                question: m(REMOTE_DEBUGGING_QUESTION),
-              }),
+              msg`${{ browser: source.name }} asks “${{ question: m(REMOTE_DEBUGGING_QUESTION) }}”: click Allow in ${{ browser: source.name }}`,
             ),
           });
         }
@@ -1349,31 +1332,27 @@ export function BrowserProfiles({
       for (const { source, reason } of notConnected.values())
         toastManager.add({
           type: "error",
-          title: m(msg("Couldn't refresh sign-ins from {browser}", { browser: source.name })),
+          title: m(msg`Couldn't refresh sign-ins from ${{ browser: source.name }}`),
           description: reason,
         });
     else if (protectedOnly.size)
       toastManager.add({
         type: "error",
-        title: m(
-          msg("Couldn't refresh sign-ins from {browser}", { browser: andList(protectedOnly) }),
-        ),
+        title: m(msg`Couldn't refresh sign-ins from ${{ browser: andList(protectedOnly) }}`),
         description: browserImportFailureMessage("appBoundEncryption", m),
       });
     else if (stillOut.length)
       toastManager.add({
         type: "info",
         title: m(
-          msg("Sign in to Google in {browser}, then Refresh", {
-            browser: andList(new Set(stillOut.map(({ browser }) => browser))),
-          }),
+          msg`Sign in to Google in ${{ browser: andList(new Set(stillOut.map(({ browser }) => browser))) }}, then Refresh`,
         ),
         description: stillOut.map(({ name }) => name).join(", "),
       });
     else if (running.size)
       toastManager.add({
         type: "info",
-        title: m(msg("Quit {browser} to refresh sign-ins too", { browser: andList(running) })),
+        title: m(msg`Quit ${{ browser: andList(running) }} to refresh sign-ins too`),
         description: m(msg("Passwords, pictures and names are up to date.")),
       });
     else {
@@ -1430,7 +1409,7 @@ export function BrowserProfiles({
   return (
     <SettingsSection
       id="accounts-browser-profiles"
-      title={gt("Browser profiles")}
+      title={gt`Browser profiles`}
       titleAction={
         <span className="flex items-center gap-1">
           <Menu>
@@ -1439,7 +1418,7 @@ export function BrowserProfiles({
                 <Button
                   size="icon-xs"
                   variant="ghost"
-                  aria-label={gt("Add profile")}
+                  aria-label={gt`Add profile`}
                   disabled={
                     disabled || settings.browserProfiles.length >= BROWSER_PROFILE_MAX_COUNT
                   }
@@ -1472,7 +1451,7 @@ export function BrowserProfiles({
                   <Button
                     size="icon-xs"
                     variant="ghost"
-                    aria-label={gt("Refresh from browsers")}
+                    aria-label={gt`Refresh from browsers`}
                     disabled={disabled}
                     onClick={() => void act(() => refresh(linkedProfiles))}
                   />
@@ -1507,7 +1486,7 @@ export function BrowserProfiles({
         <SettingsRow
           key={profile.id}
           {...clickableAccountRow(() => setViewingSites(profile.id))}
-          aria-label={gt("Signed-in sites for {name}", { name: profile.name })}
+          aria-label={gt`Signed-in sites for ${{ name: profile.name }}`}
           title={
             <div className="flex items-center gap-3">
               <ProfilePicture
@@ -1519,7 +1498,7 @@ export function BrowserProfiles({
               />
               {renaming === profile.id ? (
                 <DraftInput
-                  aria-label={gt("Profile name")}
+                  aria-label={gt`Profile name`}
                   autoFocus
                   nativeInput
                   size="sm"
@@ -1726,11 +1705,11 @@ export function BrowserProfiles({
                 {operations.supported && !profile.record.received
                   ? (
                       [
-                        ["copy", gt("Copy to")],
-                        ["move", gt("Move to")],
+                        ["copy", gt`Copy to`],
+                        ["move", gt`Move to`],
                         ...(isBuiltInBrowserProfileId(profile.id)
                           ? []
-                          : [["merge", gt("Merge into")] as const]),
+                          : [["merge", gt`Merge into`] as const]),
                       ] as const
                     ).map(([kind, label]) => (
                       <MenuSub key={kind}>
@@ -1775,7 +1754,7 @@ export function BrowserProfiles({
                         forgetBrowsing(profile.id);
                         toastManager.add({
                           type: "success",
-                          title: m(msg("Removed {name}", { name: profile.name })),
+                          title: m(msg`Removed ${{ name: profile.name }}`),
                         });
                       })
                     }

@@ -73,7 +73,7 @@ export function LatexAlgorithmView({
             </strong>
           )}
           <LatexTextField
-            aria-label={gt("Algorithm caption")}
+            aria-label={gt`Algorithm caption`}
             rows={1}
             value={String(node.attrs.title)}
             draftKey={draftKey && `${draftKey}:caption`}
@@ -92,15 +92,15 @@ export function LatexAlgorithmView({
       )}
       <NodeViewContent
         className="scient-latex-algorithm-body"
-        aria-label={gt("Pseudocode")}
+        aria-label={gt`Pseudocode`}
         data-latex-text-style={node.attrs.layout.fontSize ?? undefined}
       />
       <LatexObjectToolbar
         editor={editor}
         root={root}
         selected={selected}
-        label={gt("Algorithm tools")}
-        name={gt("Algorithm")}
+        label={gt`Algorithm tools`}
+        name={gt`Algorithm`}
         inline
       >
         <LatexAlgorithmControls

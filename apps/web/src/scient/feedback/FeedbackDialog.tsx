@@ -13,7 +13,7 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from "lucide-react";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { Button } from "../../components/ui/button";
@@ -128,7 +128,7 @@ function AttachmentRow(props: {
           <span className="text-muted-foreground"> {props.detail}</span>
         </span>
         <Button type="button" variant="ghost" size="xs" onClick={() => setShown(!shown)}>
-          {shown ? gt("Hide") : gt("Show")}
+          {shown ? gt`Hide` : gt`Show`}
         </Button>
         <Button
           type="button"
@@ -262,15 +262,10 @@ function FeedbackDialog() {
             conversation: fitConversation(text),
             conversationDetail: withoutRunningTurn
               ? m(
-                  msg(
-                    "{count, plural, =1 {1 message, without the running turn} other {{count} messages, without the running turn}}",
-                    { count: result.messageCount },
-                  ),
+                  msg`${plural({ count: result.messageCount }, { "=1": "1 message, without the running turn", other: part`${{ count: result.messageCount }} messages, without the running turn` })}`,
                 )
               : m(
-                  msg("{count, plural, =1 {1 message} other {{count} messages}}", {
-                    count: result.messageCount,
-                  }),
+                  msg`${plural({ count: result.messageCount }, { "=1": "1 message", other: part`${{ count: result.messageCount }} messages` })}`,
                 ),
           });
         },
@@ -345,22 +340,20 @@ function FeedbackDialog() {
       <DialogPopup className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>
-            {draft.error === null
-              ? gt("Send feedback to Scient")
-              : gt("Report a problem to Scient")}
+            {draft.error === null ? gt`Send feedback to Scient` : gt`Report a problem to Scient`}
           </DialogTitle>
         </DialogHeader>
         <DialogPanel spacing="compact">
           <Textarea
-            aria-label={gt("Your feedback")}
+            aria-label={gt`Your feedback`}
             autoFocus
             dir="auto"
             rows={5}
             value={draft.message}
             placeholder={
               draft.error === null
-                ? gt("What happened, or what would make Scient better?")
-                : gt("What were you doing when this happened? (optional)")
+                ? gt`What happened, or what would make Scient better?`
+                : gt`What were you doing when this happened? (optional)`
             }
             onChange={(event) => updateFeedbackDraft({ message: event.target.value })}
             onKeyDown={(event) => {
@@ -377,14 +370,14 @@ function FeedbackDialog() {
           draft.conversation !== null ? (
             <ul
               className="space-y-1.5"
-              aria-label={gt("Attached", { $context: "files attached to the feedback" })}
+              aria-label={gt({ context: "files attached to the feedback" })`Attached`}
             >
               {draft.error !== null ? (
                 <AttachmentRow
                   icon={<TriangleAlertIcon />}
-                  label={gt("Error", { $context: "the error attached to a feedback report" })}
+                  label={gt({ context: "the error attached to a feedback report" })`Error`}
                   detail={draft.error.message.split("\n")[0] ?? ""}
-                  removeLabel={gt("Remove error")}
+                  removeLabel={gt`Remove error`}
                   onRemove={() => updateFeedbackDraft({ error: null })}
                 >
                   <TextPreview text={draft.error.message} />
@@ -393,14 +386,14 @@ function FeedbackDialog() {
               {draft.screenshot !== null ? (
                 <AttachmentRow
                   icon={<CameraIcon />}
-                  label={gt("Screenshot")}
-                  detail={gt("of this window", { $context: "after: Screenshot" })}
-                  removeLabel={gt("Remove screenshot")}
+                  label={gt`Screenshot`}
+                  detail={gt({ context: "after: Screenshot" })`of this window`}
+                  removeLabel={gt`Remove screenshot`}
                   onRemove={() => setFeedbackScreenshot(null)}
                 >
                   <img
                     src={draft.screenshot.url}
-                    alt={gt("Screenshot that will be sent")}
+                    alt={gt`Screenshot that will be sent`}
                     className="max-h-72 w-full rounded-md object-contain"
                   />
                 </AttachmentRow>
@@ -408,9 +401,9 @@ function FeedbackDialog() {
               {draft.logs !== null ? (
                 <AttachmentRow
                   icon={<ScrollTextIcon />}
-                  label={gt("Recent logs")}
+                  label={gt`Recent logs`}
                   detail=""
-                  removeLabel={gt("Remove recent logs")}
+                  removeLabel={gt`Remove recent logs`}
                   onRemove={() => updateFeedbackDraft({ logs: null })}
                 >
                   <TextPreview text={draft.logs} />
@@ -419,9 +412,9 @@ function FeedbackDialog() {
               {draft.conversation !== null ? (
                 <AttachmentRow
                   icon={<MessagesSquareIcon />}
-                  label={gt("This conversation")}
+                  label={gt`This conversation`}
                   detail={draft.conversationDetail ?? ""}
-                  removeLabel={gt("Remove this conversation")}
+                  removeLabel={gt`Remove this conversation`}
                   onRemove={() => updateFeedbackDraft({ conversation: null })}
                 >
                   <TextPreview text={draft.conversation} />
@@ -452,7 +445,7 @@ function FeedbackDialog() {
                 onClick={addLogs}
               >
                 <ScrollTextIcon />
-                {busy === "logs" ? gt("Reading logs…") : gt("Add recent logs")}
+                {busy === "logs" ? gt`Reading logs…` : gt`Add recent logs`}
               </Button>
             ) : null}
             {draft.conversation === null && threadRef !== null ? (
@@ -464,7 +457,7 @@ function FeedbackDialog() {
                 onClick={addConversation}
               >
                 <MessagesSquareIcon />
-                {busy === "conversation" ? gt("Preparing…") : gt("Add this conversation")}
+                {busy === "conversation" ? gt`Preparing…` : gt`Add this conversation`}
               </Button>
             ) : null}
           </div>
@@ -515,12 +508,10 @@ function FeedbackDialog() {
         <DialogFooter>
           <p className="text-muted-foreground text-xs sm:me-auto sm:self-center">
             {preparation?.canSend === false
-              ? gt("Development builds keep reports on this computer.")
+              ? gt`Development builds keep reports on this computer.`
               : preparation !== null && preparation.pendingReports > 0
-                ? gt("Sent privately to the Scient team · {count} waiting to send", {
-                    count: preparation.pendingReports,
-                  })
-                : gt("Sent privately to the Scient team.")}
+                ? gt`Sent privately to the Scient team · ${{ count: preparation.pendingReports }} waiting to send`
+                : gt`Sent privately to the Scient team.`}
           </p>
           <Button
             type="button"
@@ -531,9 +522,7 @@ function FeedbackDialog() {
             <T>Cancel</T>
           </Button>
           <Button type="button" disabled={!canSubmit} onClick={submit}>
-            {busy === "send"
-              ? gt("Sending…")
-              : gt("Send", { $context: "verb, sends the feedback" })}
+            {busy === "send" ? gt`Sending…` : gt({ context: "verb, sends the feedback" })`Send`}
           </Button>
         </DialogFooter>
       </DialogPopup>

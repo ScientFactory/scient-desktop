@@ -74,15 +74,15 @@ export function OverleafReviewDiff(props: { readonly result: ScientOverleafDiffR
       </p>
     );
   return (
-    <div className="flex flex-col gap-4" aria-label={gt("Overleaf line changes")}>
+    <div className="flex flex-col gap-4" aria-label={gt`Overleaf line changes`}>
       <p className="px-1 text-xs text-muted-foreground">
         <T>
           Compared with the last sync. To Overleaf includes the combined version this sync would
           send.
         </T>
       </p>
-      <DiffGroup title={gt("From Overleaf")} files={props.result.incoming} />
-      <DiffGroup title={gt("To Overleaf")} files={props.result.outgoing} />
+      <DiffGroup title={gt`From Overleaf`} files={props.result.incoming} />
+      <DiffGroup title={gt`To Overleaf`} files={props.result.outgoing} />
     </div>
   );
 }

@@ -45,16 +45,16 @@ function pickReason({ reason }: ProfilePick, url: string, resolve: MessageResolv
   switch (reason) {
     case "site":
       return site
-        ? resolve(msg("for {site}", { site, $context: "why the browser profile was picked" }))
+        ? resolve(msg({ context: "why the browser profile was picked" })`for ${{ site }}`)
         : undefined;
     case "conversation":
-      return resolve(msg("this conversation", { $context: "why the browser profile was picked" }));
+      return resolve(msg({ context: "why the browser profile was picked" })`this conversation`);
     case "project":
-      return resolve(msg("this project", { $context: "why the browser profile was picked" }));
+      return resolve(msg({ context: "why the browser profile was picked" })`this project`);
     case "main":
-      return resolve(msg("has your sign-ins", { $context: "why the browser profile was picked" }));
+      return resolve(msg({ context: "why the browser profile was picked" })`has your sign-ins`);
     case "default":
-      return resolve(msg("default", { $context: "why the browser profile was picked" }));
+      return resolve(msg({ context: "why the browser profile was picked" })`default`);
   }
 }
 
@@ -122,7 +122,7 @@ export function ProfileSwitcher({
                   <Button
                     size="icon-xs"
                     variant="ghost"
-                    aria-label={gt("Profile: {name}", { name: active.name })}
+                    aria-label={gt`Profile: ${{ name: active.name }}`}
                   />
                 }
               >
@@ -148,7 +148,7 @@ export function ProfileSwitcher({
             <MenuGroupLabel>{label}</MenuGroupLabel>
             {profiles.map((profile) => {
               const detail = holders.includes(profile.id)
-                ? gt("Signed in to {site}", { site: new URL(url).hostname })
+                ? gt`Signed in to ${{ site: new URL(url).hostname }}`
                 : profile.record.source?.email;
               return (
                 <MenuItem

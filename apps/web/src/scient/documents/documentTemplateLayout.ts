@@ -150,7 +150,7 @@ export function templateActions(
     defaultTemplate === id
       ? {
           id: "default",
-          label: resolve(msg("Default", { $context: "this template is the default" })),
+          label: resolve(msg({ context: "this template is the default" })`Default`),
           disabled: true,
         }
       : { id: "default", label: resolve(msg("Set as default")) },
@@ -163,7 +163,7 @@ export function templateActions(
       ...placing,
       {
         id: "hide",
-        label: resolve(msg("Hide", { $context: "hide the template" })),
+        label: resolve(msg({ context: "hide the template" })`Hide`),
         separatorBefore: true,
       },
     ];
@@ -171,13 +171,13 @@ export function templateActions(
     ...placing,
     {
       id: "edit",
-      label: resolve(msg("Edit", { $context: "edit the template" })),
+      label: resolve(msg({ context: "edit the template" })`Edit`),
       separatorBefore: true,
     },
     { id: "rename", label: resolve(msg("Rename…")) },
     {
       id: "delete",
-      label: resolve(msg("Delete", { $context: "delete the template" })),
+      label: resolve(msg({ context: "delete the template" })`Delete`),
       destructive: true,
     },
   ];

@@ -88,12 +88,12 @@ export function MermaidDiagramDialog({
               <T>Expanded view of the Mermaid diagram with zoom and export controls.</T>
             </DialogDescription>
           </div>
-          <div className="flex items-center gap-1" role="toolbar" aria-label={gt("Diagram zoom")}>
+          <div className="flex items-center gap-1" role="toolbar" aria-label={gt`Diagram zoom`}>
             <Tooltip>
               <TooltipTrigger
                 render={
                   <Button
-                    aria-label={gt("Zoom out")}
+                    aria-label={gt`Zoom out`}
                     disabled={numericZoom <= 25}
                     onClick={() => changeZoom(-25)}
                     size="icon-sm"
@@ -109,14 +109,14 @@ export function MermaidDiagramDialog({
             </Tooltip>
             <span className="w-12 text-center text-muted-foreground text-xs tabular-nums">
               {zoom === "fit"
-                ? gt("Fit", { $context: "diagram zoom level, fits the window" })
-                : gt("{zoom}%", { zoom })}
+                ? gt({ context: "diagram zoom level, fits the window" })`Fit`
+                : gt`${{ zoom }}%`}
             </span>
             <Tooltip>
               <TooltipTrigger
                 render={
                   <Button
-                    aria-label={gt("Zoom in")}
+                    aria-label={gt`Zoom in`}
                     disabled={numericZoom >= 400}
                     onClick={() => changeZoom(25)}
                     size="icon-sm"
@@ -134,7 +134,7 @@ export function MermaidDiagramDialog({
               <TooltipTrigger
                 render={
                   <Button
-                    aria-label={gt("Fit diagram to window")}
+                    aria-label={gt`Fit diagram to window`}
                     onClick={() => setZoom("fit")}
                     size="icon-sm"
                     variant="ghost"
@@ -157,7 +157,7 @@ export function MermaidDiagramDialog({
                     <MenuTrigger
                       render={
                         <Button
-                          aria-label={gt("More diagram actions")}
+                          aria-label={gt`More diagram actions`}
                           disabled={activeAction != null}
                           size="icon-sm"
                           type="button"
@@ -183,10 +183,10 @@ export function MermaidDiagramDialog({
                 <MenuItem disabled={activeAction != null} onClick={onCopySource}>
                   {copiedKind === "source" ? <CheckIcon /> : <CopyIcon />}
                   {activeAction === "copy-source"
-                    ? gt("Copying source…")
+                    ? gt`Copying source…`
                     : onCopyRecoveredSource
-                      ? gt("Copy original source")
-                      : gt("Copy source")}
+                      ? gt`Copy original source`
+                      : gt`Copy source`}
                 </MenuItem>
                 <MenuItem disabled={activeAction != null} onClick={onDownloadSvg}>
                   <DownloadIcon />
@@ -194,11 +194,11 @@ export function MermaidDiagramDialog({
                 </MenuItem>
                 <MenuItem disabled={activeAction != null} onClick={onCopyPng}>
                   {copiedKind === "image" ? <CheckIcon /> : <ImageIcon />}
-                  {activeAction === "copy-png" ? gt("Copying image…") : gt("Copy image")}
+                  {activeAction === "copy-png" ? gt`Copying image…` : gt`Copy image`}
                 </MenuItem>
                 <MenuItem disabled={activeAction != null} onClick={onDownloadPng}>
                   <FileImageIcon />
-                  {activeAction === "download-png" ? gt("Creating PNG…") : gt("Download PNG")}
+                  {activeAction === "download-png" ? gt`Creating PNG…` : gt`Download PNG`}
                 </MenuItem>
               </MenuPopup>
             </Menu>
@@ -208,7 +208,7 @@ export function MermaidDiagramDialog({
           {actionMessage}
         </span>
         <div
-          aria-label={gt("Scrollable diagram canvas")}
+          aria-label={gt`Scrollable diagram canvas`}
           className="scrollbar-gutter-both scient-mermaid-dialog-stage min-h-0 flex-1 overflow-auto bg-secondary/30 p-6"
           tabIndex={0}
         >

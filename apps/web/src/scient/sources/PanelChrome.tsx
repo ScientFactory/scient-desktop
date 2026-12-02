@@ -16,7 +16,7 @@ export function SourceErrorBanner(props: {
         size="icon-xs"
         variant="ghost-destructive"
         className="shrink-0"
-        aria-label={gt("Dismiss source notification")}
+        aria-label={gt`Dismiss source notification`}
         onClick={props.onDismiss}
       >
         <X />
@@ -43,7 +43,7 @@ export function PanelHeader(props: {
   return (
     <div className="@container flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-3 py-2.5">
       {props.onBack ? (
-        <Button variant="ghost" size="icon-sm" onClick={props.onBack} aria-label={gt("Go back")}>
+        <Button variant="ghost" size="icon-sm" onClick={props.onBack} aria-label={gt`Go back`}>
           <ChevronLeft />
         </Button>
       ) : null}

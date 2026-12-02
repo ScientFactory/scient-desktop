@@ -8,7 +8,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { BookOpen, ListTree, Plus, Square, Variable } from "lucide-react";
-import { T, useGT } from "gt-react";
+import { T, useGT, plural, part, n } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useStore } from "zustand";
 import { useAtomValue } from "@effect/atom-react";
@@ -435,7 +435,7 @@ export default function ScientNotebookSurface(props: {
       liveSession?.sessionId !== target.sessionId ||
       liveSession.generation !== target.generation
     ) {
-      toastManager.add({ type: "info", title: gt("The session changed") });
+      toastManager.add({ type: "info", title: gt`The session changed` });
       return;
     }
     setRestarting(true);
@@ -448,7 +448,7 @@ export default function ScientNotebookSurface(props: {
       },
     }).finally(() => setRestarting(false));
     if (restarted._tag !== "Success") {
-      toastManager.add({ type: "error", title: gt("The session could not be restarted") });
+      toastManager.add({ type: "error", title: gt`The session could not be restarted` });
       return;
     }
     if (
@@ -515,8 +515,8 @@ export default function ScientNotebookSurface(props: {
     focusCell(next, "cell");
     toastManager.add({
       type: "info",
-      title: gt("Cell deleted"),
-      actionProps: { children: gt("Undo"), onClick: undoDelete },
+      title: gt`Cell deleted`,
+      actionProps: { children: gt`Undo`, onClick: undoDelete },
     });
   };
   const runAndAdvance = (cellId: string, advance: boolean) => {
@@ -603,7 +603,7 @@ export default function ScientNotebookSurface(props: {
     if (status === "failed") return;
     const { cellId } = revealing.place;
     if (!order.includes(cellId)) {
-      toastManager.add({ type: "warning", title: gt("That cell is no longer in this notebook") });
+      toastManager.add({ type: "warning", title: gt`That cell is no longer in this notebook` });
       return;
     }
     focusCell(cellId, "cell");
@@ -690,7 +690,7 @@ export default function ScientNotebookSurface(props: {
               disabled={stopFresh.disabled}
               onClick={stopFresh.stop}
             >
-              {gt("Stop", { $context: "verb, stops running cells" })}
+              {gt({ context: "verb, stops running cells" })`Stop`}
             </Button>
           )}
         </div>
@@ -844,7 +844,7 @@ export default function ScientNotebookSurface(props: {
             onExecutionSubmitted={() => undefined}
             onCellsSubmitted={controller.expectRuns}
             notebookRun={{
-              label: hasParameterChanges ? gt("Run with changes") : gt("Run all"),
+              label: hasParameterChanges ? gt`Run with changes` : gt`Run all`,
               requiresLiveRuntime: !hasParameterChanges,
               disabled: hasParameterChanges ? freshRunDisabled : runAllDisabled,
               run: hasParameterChanges ? () => setFreshConfirmation(validOverrides) : runAllCells,
@@ -855,7 +855,7 @@ export default function ScientNotebookSurface(props: {
                   ? undefined
                   : {
                       label: freshProgress,
-                      note: gt("Editing resumes when the fresh run finishes"),
+                      note: gt`Editing resumes when the fresh run finishes`,
                     },
               menu: (
                 <>
@@ -899,7 +899,7 @@ export default function ScientNotebookSurface(props: {
                             disabled={freshRunDisabled}
                             onClick={() => setSweepParameter(parameter)}
                           >
-                            {gt("Run for each {parameter} value", { parameter: parameter.name })}
+                            {gt`Run for each ${{ parameter: parameter.name }} value`}
                           </MenuItem>,
                         ],
                   )}
@@ -920,24 +920,24 @@ export default function ScientNotebookSurface(props: {
             }}
             leadingActions={
               <>
-                <ScientTooltip content={gt("Reader view")}>
+                <ScientTooltip content={gt`Reader view`}>
                   <Button
                     size="icon-xs"
                     variant="ghost-muted"
                     focus="edge"
-                    aria-label={gt("Reader view")}
+                    aria-label={gt`Reader view`}
                     onClick={() => setReaderOpen(true)}
                   >
                     <BookOpen />
                   </Button>
                 </ScientTooltip>
                 {dockedOutline ? (
-                  <ScientTooltip content={gt("Notebook outline")}>
+                  <ScientTooltip content={gt`Notebook outline`}>
                     <Button
                       size="icon-xs"
                       variant={dockOpen ? "selected" : "ghost-muted"}
                       focus="edge"
-                      aria-label={gt("Notebook outline")}
+                      aria-label={gt`Notebook outline`}
                       aria-expanded={dockOpen}
                       onClick={() => setDockOpen(!dockOpen)}
                     >
@@ -961,10 +961,10 @@ export default function ScientNotebookSurface(props: {
                       else if (target !== null) focusCell(target.cellId, "cell", target.heading);
                     }}
                   >
-                    <ScientTooltip content={gt("Notebook outline")}>
+                    <ScientTooltip content={gt`Notebook outline`}>
                       <PopoverTrigger
                         ref={outlineButton}
-                        aria-label={gt("Notebook outline")}
+                        aria-label={gt`Notebook outline`}
                         render={
                           <Button
                             size="icon-xs"
@@ -977,7 +977,7 @@ export default function ScientNotebookSurface(props: {
                       </PopoverTrigger>
                     </ScientTooltip>
                     <PopoverPopup
-                      aria-label={gt("Notebook outline")}
+                      aria-label={gt`Notebook outline`}
                       align="end"
                       width="md"
                       padding="tight"
@@ -989,12 +989,12 @@ export default function ScientNotebookSurface(props: {
                     </PopoverPopup>
                   </Popover>
                 )}
-                <ScientTooltip content={gt("Variables")}>
+                <ScientTooltip content={gt`Variables`}>
                   <Button
                     size="icon-xs"
                     variant={panelView === null ? "ghost-muted" : "selected"}
                     focus="edge"
-                    aria-label={gt("Variables")}
+                    aria-label={gt`Variables`}
                     aria-pressed={panelView !== null}
                     onClick={() => setPanelView(panelView === null ? "variables" : null)}
                   >
@@ -1013,14 +1013,8 @@ export default function ScientNotebookSurface(props: {
                           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                             <p className="font-medium text-destructive">
                               {batchFailure.skippedCount > 0
-                                ? gt(
-                                    "Cell {cell} failed · {count, plural, one {# later cell skipped} other {# later cells skipped}}",
-                                    {
-                                      cell: batchFailure.cellNumber,
-                                      count: batchFailure.skippedCount,
-                                    },
-                                  )
-                                : gt("Cell {cell} failed", { cell: batchFailure.cellNumber })}
+                                ? gt`Cell ${{ cell: batchFailure.cellNumber }} failed · ${plural({ count: batchFailure.skippedCount }, { one: part`${n} later cell skipped`, other: part`${n} later cells skipped` })}`
+                                : gt`Cell ${{ cell: batchFailure.cellNumber }} failed`}
                             </p>
                             <Button
                               type="button"
@@ -1032,7 +1026,7 @@ export default function ScientNotebookSurface(props: {
                                 jumpToCell(batchFailure.cellId);
                               }}
                             >
-                              {gt("Jump to cell {cell}", { cell: batchFailure.cellNumber })}
+                              {gt`Jump to cell ${{ cell: batchFailure.cellNumber }}`}
                             </Button>
                           </div>
                         )}
@@ -1044,12 +1038,12 @@ export default function ScientNotebookSurface(props: {
                   </NotebookRunNotice>
                 )}
                 {busy || stopFresh !== null ? (
-                  <ScientTooltip content={gt("Stop", { $context: "verb, stops running cells" })}>
+                  <ScientTooltip content={gt({ context: "verb, stops running cells" })`Stop`}>
                     <Button
                       size="icon-xs"
                       variant="outline"
                       focus="edge"
-                      aria-label={gt("Stop", { $context: "verb, stops running cells" })}
+                      aria-label={gt({ context: "verb, stops running cells" })`Stop`}
                       disabled={!busy && stopFresh?.disabled}
                       onClick={busy ? stop : stopFresh?.stop}
                     >
@@ -1066,18 +1060,18 @@ export default function ScientNotebookSurface(props: {
               if (!open) setFreshConfirmation(null);
             }}
             anchor={restartAnchor}
-            title={gt("Run fresh and replace saved outputs?")}
+            title={gt`Run fresh and replace saved outputs?`}
             description={
               <>
                 <NotebookFreshRunWarning />
                 {inputs !== undefined && inputs.length > 0 ? (
                   <span className="mt-1 block wrap-anywhere">
-                    {gt("Records {files}", { files: inputFileLabels(inputs).join(", ") })}
+                    {gt`Records ${{ files: inputFileLabels(inputs).join(", ") }}`}
                   </span>
                 ) : null}
               </>
             }
-            confirmLabel={gt("Run fresh")}
+            confirmLabel={gt`Run fresh`}
             destructive
             onConfirm={() => {
               if (freshConfirmation !== null) runSettings({ parameters: freshConfirmation });
@@ -1089,9 +1083,9 @@ export default function ScientNotebookSurface(props: {
               if (!open) setRestartTarget(null);
             }}
             anchor={restartAnchor}
-            title={gt("Restart and run all?")}
-            description={gt("Current variables will be lost. Run history is kept.")}
-            confirmLabel={gt("Restart and run all")}
+            title={gt`Restart and run all?`}
+            description={gt`Current variables will be lost. Run history is kept.`}
+            confirmLabel={gt`Restart and run all`}
             destructive
             onConfirm={() => {
               if (restartTarget !== null) void restartAndRunAll(restartTarget);
@@ -1166,7 +1160,7 @@ export default function ScientNotebookSurface(props: {
       <div className="flex min-h-0 flex-1">
         {dockedOutline && dockOpen ? (
           <nav
-            aria-label={gt("Notebook outline")}
+            aria-label={gt`Notebook outline`}
             className="w-56 shrink-0 overflow-auto border-e border-border/60 p-2"
           >
             {outline}
@@ -1198,10 +1192,10 @@ export default function ScientNotebookSurface(props: {
             {status === "ready" && !runningFresh ? (
               <div className="flex gap-1 pt-3 pl-9">
                 <Button variant="ghost" size="sm" onClick={() => addCell(order.length, "code")}>
-                  <Plus className="size-3.5" /> {gt("Code", { $context: "inserts a code cell" })}
+                  <Plus className="size-3.5" /> {gt({ context: "inserts a code cell" })`Code`}
                 </Button>
                 <Button variant="ghost" size="sm" onClick={() => addCell(order.length, "markdown")}>
-                  <Plus className="size-3.5" /> {gt("Text", { $context: "inserts a text cell" })}
+                  <Plus className="size-3.5" /> {gt({ context: "inserts a text cell" })`Text`}
                 </Button>
               </div>
             ) : null}

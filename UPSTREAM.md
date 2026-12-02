@@ -731,12 +731,11 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
-`0a5e0e3660e383a9bf224d935d32c082a6ebd03b` is recorded in
-[the 2026-12-01 0a5e0e3660e receipt](docs/internals/t3-upstream-sync-20261201-0a5e0e3660e.md), Scient PR #1214.
-Literal merge `2a17c830647327e1327192306e51012a270472da` retains the 253 official commits after
-`0f7ae4e8aea`, starting from owned base `0aa188fdf0dde6061452e0ac07ae278f338fd8af`.
-Scient's Grok CLI paths stay, and the move to the Cursor SDK is a separate change.
-Account-deletion email is included with sending off.
+`b4b58d231cb14c83ce12820c5475546d6db13d4e` is recorded in
+[the 2026-12-02 b4b58d231cb receipt](docs/internals/t3-upstream-sync-20261202-b4b58d231cb.md), Scient PR #1224.
+Literal merge `ec98a27becd7fe183960e987862fe803a30cc0ca` retains the 140 official commits after
+`0a5e0e3660e`, starting from owned base `ab4115bc11863374acba6f6c59a4ea8482fd1135`.
+It moves Scient to General Translation v12 with T3, carrying Scient's code and catalogs over.
 
 The previous committed alignment through
 `0f7ae4e8aea9be49497376b6b3494519b5eb8b74` is recorded in
