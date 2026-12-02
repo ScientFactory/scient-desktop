@@ -67,7 +67,7 @@ export function LibraryMoveNotice(props: {
             disabled={props.move.retrying}
             onClick={props.move.retry}
           >
-            {props.move.retrying ? gt("Trying again…") : gt("Try again")}
+            {props.move.retrying ? gt`Trying again…` : gt`Try again`}
           </Button>
         ) : null}
       </div>

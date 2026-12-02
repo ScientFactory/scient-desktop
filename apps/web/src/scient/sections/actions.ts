@@ -167,10 +167,7 @@ export function useThreadSectionActions() {
             moves.length === 1
               ? m(msg("Failed to move thread to section"))
               : m(
-                  msg("Failed to move {failed} of {count} threads", {
-                    failed: failures.length,
-                    count: moves.length,
-                  }),
+                  msg`Failed to move ${{ failed: failures.length }} of ${{ count: moves.length }} threads`,
                 ),
           description: error instanceof Error ? error.message : m(msg("An error occurred.")),
         }),

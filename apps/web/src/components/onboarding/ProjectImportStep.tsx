@@ -8,7 +8,7 @@ import type {
 import { CommandId } from "@t3tools/contracts";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { CheckIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -259,22 +259,13 @@ export function ProjectImportStep({
     importedThreadCountRef.current = importedThreadCount;
     if (importedProjectsCount < selection.length) {
       if (importedThreadCount > 0 && skippedThreadCount > 0) {
-        importWarningRef.current = gt(
-          "{imported, plural, one {Imported {imported} thread.} other {Imported {imported} threads.}} {skipped, plural, one {{skipped} thread could not be imported.} other {{skipped} threads could not be imported.}}",
-          { imported: importedThreadCount, skipped: skippedThreadCount },
-        );
+        importWarningRef.current = gt`${plural({ imported: importedThreadCount }, { one: part`Imported ${{ imported: importedThreadCount }} thread.`, other: part`Imported ${{ imported: importedThreadCount }} threads.` })} ${plural({ skipped: skippedThreadCount }, { one: part`${{ skipped: skippedThreadCount }} thread could not be imported.`, other: part`${{ skipped: skippedThreadCount }} threads could not be imported.` })}`;
       } else if (skippedThreadCount > 0) {
-        importWarningRef.current = gt(
-          "{count, plural, one {{count} thread could not be imported.} other {{count} threads could not be imported.}}",
-          { count: skippedThreadCount },
-        );
+        importWarningRef.current = gt`${plural({ count: skippedThreadCount }, { one: part`${{ count: skippedThreadCount }} thread could not be imported.`, other: part`${{ count: skippedThreadCount }} threads could not be imported.` })}`;
       } else if (importedThreadCount > 0) {
-        importWarningRef.current = gt(
-          "{count, plural, one {Imported {count} thread. Some thread history could not be imported.} other {Imported {count} threads. Some thread history could not be imported.}}",
-          { count: importedThreadCount },
-        );
+        importWarningRef.current = gt`${plural({ count: importedThreadCount }, { one: part`Imported ${{ count: importedThreadCount }} thread. Some thread history could not be imported.`, other: part`Imported ${{ count: importedThreadCount }} threads. Some thread history could not be imported.` })}`;
       } else {
-        importWarningRef.current = gt("Could not import thread history.");
+        importWarningRef.current = gt`Could not import thread history.`;
       }
     }
     finishAfterImport();
@@ -283,8 +274,8 @@ export function ProjectImportStep({
   if (environmentId === null || (scan.isPending && scan.data === null)) {
     return (
       <StepShell
-        title={gt("Your projects")}
-        description={gt("Looking for projects from Claude Code and Codex.")}
+        title={gt`Your projects`}
+        description={gt`Looking for projects from Claude Code and Codex.`}
         onBack={onBack}
       >
         <div className="mt-6 flex justify-end">
@@ -299,13 +290,13 @@ export function ProjectImportStep({
   if (scan.error !== null || candidates.length === 0) {
     return (
       <StepShell
-        title={gt("Your projects")}
+        title={gt`Your projects`}
         description={
           scan.error !== null
-            ? gt("Could not check this computer for projects.")
+            ? gt`Could not check this computer for projects.`
             : scanTruncated
               ? messages(SCAN_LIMIT_MESSAGE)
-              : gt("No existing Claude Code or Codex projects found.")
+              : gt`No existing Claude Code or Codex projects found.`
         }
         onBack={onBack}
       >
@@ -325,8 +316,8 @@ export function ProjectImportStep({
             onClick={() => void onDone()}
           >
             {scan.error !== null || scanTruncated
-              ? gt("Skip", { $context: "skip the onboarding step" })
-              : gt("Start coding")}
+              ? gt({ context: "skip the onboarding step" })`Skip`
+              : gt`Start coding`}
           </Button>
         </div>
       </StepShell>
@@ -337,13 +328,10 @@ export function ProjectImportStep({
     const selected = candidates.filter((candidate) => !deselected.has(candidate.path));
     return (
       <StepShell
-        title={gt("Choose your projects")}
+        title={gt`Choose your projects`}
         onBack={() => setChoosing(false)}
         backDisabled={isImporting}
-        description={gt("{count} found on {machine}.", {
-          count: candidates.length,
-          machine: machineLabel,
-        })}
+        description={gt`${{ count: candidates.length }} found on ${{ machine: machineLabel }}.`}
       >
         {scanLimitNotice}
         <div className="mt-6 max-h-72 overflow-x-hidden overflow-y-auto border-y border-border">
@@ -369,9 +357,7 @@ export function ProjectImportStep({
               </span>
               <span className="hidden shrink-0 whitespace-nowrap text-[11px] text-muted-foreground sm:block">
                 {candidate.sources.map(formatSource).join(", ")} ·{" "}
-                {gt("{count, plural, one {{count} thread} other {{count} threads}}", {
-                  count: candidate.threadCount,
-                })}
+                {gt`${plural({ count: candidate.threadCount }, { one: part`${{ count: candidate.threadCount }} thread`, other: part`${{ count: candidate.threadCount }} threads` })}`}
                 {candidate.lastActiveAt
                   ? ` · ${formatRelativeTimeLabel(candidate.lastActiveAt, undefined, messages)}`
                   : ""}
@@ -388,11 +374,10 @@ export function ProjectImportStep({
             onClick={() => void runImport(selected)}
           >
             {isImporting
-              ? gt("Importing...")
-              : gt("Import {count}", {
-                  count: selected.length,
-                  $context: "button, imports the chosen projects",
-                })}
+              ? gt`Importing...`
+              : gt({
+                  context: "button, imports the chosen projects",
+                })`Import ${{ count: selected.length }}`}
           </Button>
         </div>
       </StepShell>
@@ -401,17 +386,11 @@ export function ProjectImportStep({
 
   return (
     <StepShell
-      title={gt("Your recent projects")}
+      title={gt`Your recent projects`}
       description={
         more > 0
-          ? gt(
-              "{count, plural, one {{count} project found on {machine}.} other {{count} projects found on {machine}.}} {more} more available.",
-              { count: recent.length, machine: machineLabel, more },
-            )
-          : gt(
-              "{count, plural, one {{count} project found on {machine}.} other {{count} projects found on {machine}.}}",
-              { count: recent.length, machine: machineLabel },
-            )
+          ? gt`${plural({ count: recent.length }, { one: part`${{ count: recent.length }} project found on ${{ machine: machineLabel }}.`, other: part`${{ count: recent.length }} projects found on ${{ machine: machineLabel }}.` })} ${{ more }} more available.`
+          : gt`${plural({ count: recent.length }, { one: part`${{ count: recent.length }} project found on ${{ machine: machineLabel }}.`, other: part`${{ count: recent.length }} projects found on ${{ machine: machineLabel }}.` })}`
       }
       onBack={onBack}
       backDisabled={isImporting}
@@ -434,7 +413,7 @@ export function ProjectImportStep({
         ))}
         {recent.length > 4 ? (
           <p className="px-1 py-3 text-xs text-muted-foreground">
-            {gt("{count} more projects", { count: recent.length - 4 })}
+            {gt`${{ count: recent.length - 4 }} more projects`}
           </p>
         ) : null}
       </div>
@@ -451,13 +430,8 @@ export function ProjectImportStep({
             onClick={() => void runImport(recent)}
           >
             {isImporting
-              ? gt("Importing...")
-              : gt(
-                  "{count, plural, one {Import {count} project} other {Import {count} projects}}",
-                  {
-                    count: recent.length,
-                  },
-                )}
+              ? gt`Importing...`
+              : gt`${plural({ count: recent.length }, { one: part`Import ${{ count: recent.length }} project`, other: part`Import ${{ count: recent.length }} projects` })}`}
           </Button>
         </div>
       </div>

@@ -218,6 +218,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.subscribeProjectClones]: "source-control",
   [WS_METHODS.projectsListEntries]: "workspace",
   [WS_METHODS.projectsListIgnoredFiles]: "workspace",
+  [WS_METHODS.projectsFolderCopyRead]: "workspace",
+  [WS_METHODS.projectsFolderCopyWrite]: "workspace",
   [WS_METHODS.projectsReadFile]: "workspace",
   [WS_METHODS.projectsSearchContents]: "workspace",
   [WS_METHODS.projectsSearchEntries]: "workspace",
@@ -296,6 +298,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.whatsappUnlink]: "extensions",
   // SCIENT-FORK:END
   [WS_METHODS.subscribePreviewEvents]: "preview",
+  [WS_METHODS.subscribeHtmlPreviewTheme]: "preview",
   [WS_METHODS.subscribeDiscoveredLocalServers]: "preview",
   [WS_METHODS.previewStopLocalServer]: "preview",
   [WS_METHODS.deviceConfigure]: "device",

@@ -7,7 +7,7 @@ import type {
   ResultHandoffExportProgress,
 } from "@t3tools/contracts";
 import { EllipsisIcon } from "lucide-react";
-import { T, useGT } from "gt-react";
+import { T, useGT, plural, part, n } from "gt-react";
 import { useEffect, useId, useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -94,10 +94,7 @@ export function ExportResultPackageButton(props: {
   );
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const revisions = (history.data?.revisions ?? []).map((entry, index, entries) => {
-    const label = gt("Revision {number} · {time}", {
-      number: entries.length - index,
-      time: formatReceiptDateTime(entry.finishedAt, timestampFormat) || entry.finishedAt,
-    });
+    const label = gt`Revision ${{ number: entries.length - index }} · ${{ time: formatReceiptDateTime(entry.finishedAt, timestampFormat) || entry.finishedAt }}`;
     const parameters = resultParameters(entry.parameters);
     return {
       value: entry.revision,
@@ -139,7 +136,7 @@ export function ExportResultPackageButton(props: {
       setInputs(result.value.inputs);
       setCode(result.value.code ?? []);
       setLockfiles(result.value.lockfiles ?? []);
-    } else setMessage(resultErrorMessage(result, gt("The recorded inputs could not be read.")));
+    } else setMessage(resultErrorMessage(result, gt`The recorded inputs could not be read.`));
     setBusy(false);
   };
 
@@ -161,9 +158,9 @@ export function ExportResultPackageButton(props: {
     const result = await list({ environmentId, input: { cwd } });
     if (result._tag === "Success") {
       setScripts(result.value.scripts);
-      if (result.value.scripts.length === 0) setMessage(gt("No saved results in this project."));
+      if (result.value.scripts.length === 0) setMessage(gt`No saved results in this project.`);
     } else {
-      setMessage(resultErrorMessage(result, gt("The saved results could not be read.")));
+      setMessage(resultErrorMessage(result, gt`The saved results could not be read.`));
     }
     setBusy(false);
   };
@@ -204,7 +201,7 @@ export function ExportResultPackageButton(props: {
           });
         }
       } else {
-        setMessage(resultErrorMessage(result, gt("The result package could not be saved.")));
+        setMessage(resultErrorMessage(result, gt`The result package could not be saved.`));
       }
     }
     setSaving(false);
@@ -252,7 +249,7 @@ export function ExportResultPackageButton(props: {
         <DialogPopup layer="above-popovers" gap="none" showCloseButton={!busy}>
           <DialogHeader>
             <DialogTitle>
-              {folder === null ? gt("Export for rerun") : gt("Result package saved")}
+              {folder === null ? gt`Export for rerun` : gt`Result package saved`}
             </DialogTitle>
             {folder === null && scriptPath === null ? (
               <DialogDescription>
@@ -330,7 +327,7 @@ export function ExportResultPackageButton(props: {
                     ) : (
                       <div className="flex min-w-0 flex-col gap-1">
                         <NativeSelect
-                          aria-label={gt("Saved revision")}
+                          aria-label={gt`Saved revision`}
                           aria-describedby={
                             selectedRevision?.parameters ? revisionParametersId : undefined
                           }
@@ -345,7 +342,7 @@ export function ExportResultPackageButton(props: {
                           }}
                         >
                           <option value="" disabled>
-                            {gt("Choose a saved revision")}
+                            {gt`Choose a saved revision`}
                           </option>
                           {revisions.map(({ value, label, parameters }) => (
                             <option value={value} key={value}>
@@ -378,10 +375,7 @@ export function ExportResultPackageButton(props: {
                         </p>
                         {dataRemaining > 0 ? (
                           <p>
-                            {gt(
-                              "Supply {count, plural, one {# unchecked input} other {# unchecked inputs}} separately when rerunning.",
-                              { count: dataRemaining },
-                            )}
+                            {gt`Supply ${plural({ count: dataRemaining }, { one: part`${n} unchecked input`, other: part`${n} unchecked inputs` })} separately when rerunning.`}
                           </p>
                         ) : null}
                       </div>
@@ -414,9 +408,9 @@ export function ExportResultPackageButton(props: {
                               disabled={busy || input.copyAvailable === false}
                               note={
                                 input.copyAvailable === false
-                                  ? gt("Copy unavailable")
+                                  ? gt`Copy unavailable`
                                   : input.changedSinceRun || input.changedDuringRun
-                                    ? gt("Changed since the run")
+                                    ? gt`Changed since the run`
                                     : undefined
                               }
                               onChange={(checked) =>
@@ -447,11 +441,11 @@ export function ExportResultPackageButton(props: {
                                 disabled={busy || !available}
                                 note={
                                   file.status === "private-path"
-                                    ? gt("Contains a home-folder path")
+                                    ? gt`Contains a home-folder path`
                                     : file.status === "unavailable"
-                                      ? gt("Recorded copy unavailable")
+                                      ? gt`Recorded copy unavailable`
                                       : file.status === "prefix-removed"
-                                        ? gt("Machine-specific prefix removed")
+                                        ? gt`Machine-specific prefix removed`
                                         : undefined
                                 }
                                 onChange={(checked) =>
@@ -517,11 +511,7 @@ export function ExportResultPackageButton(props: {
                   className="flex items-center gap-2 self-center text-xs text-muted-foreground tabular-nums sm:me-auto"
                 >
                   <Spinner size="xs" aria-hidden />
-                  {gt("{count} of {total} inputs checked · {bytes}", {
-                    count: progress.filesHashed,
-                    total: progress.totalFiles,
-                    bytes: formatBytes(progress.bytesHashed),
-                  })}
+                  {gt`${{ count: progress.filesHashed }} of ${{ total: progress.totalFiles }} inputs checked · ${{ bytes: formatBytes(progress.bytesHashed) }}`}
                 </p>
               ) : null}
               <DialogAction
@@ -529,10 +519,10 @@ export function ExportResultPackageButton(props: {
                 onClick={() => void save(revision)}
               >
                 {saving
-                  ? gt("Saving…")
+                  ? gt`Saving…`
                   : pickFolder === undefined
-                    ? gt("Save package")
-                    : gt("Choose where to save…")}
+                    ? gt`Save package`
+                    : gt`Choose where to save…`}
               </DialogAction>
             </DialogFooter>
           ) : null}

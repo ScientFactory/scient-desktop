@@ -15,7 +15,7 @@ import type {
 } from "@t3tools/contracts";
 import { VaultSecretRef } from "@t3tools/contracts";
 import { BotIcon, ChevronDownIcon, PlusIcon, XIcon } from "lucide-react";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, Var, plural, part } from "gt-react";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { SecretInput } from "../../components/settings/SecretInput";
@@ -146,14 +146,11 @@ function ServerRows({
               <Button
                 size="xs"
                 variant="outline"
-                aria-label={gt("Add {name} from {app}", {
-                  name: server.name,
-                  app: server.sourceLabel,
-                })}
+                aria-label={gt`Add ${{ name: server.name }} from ${{ app: server.sourceLabel }}`}
                 disabled={busy !== null}
                 onClick={() => onAdd(server)}
               >
-                {busy === key ? gt("Adding…") : gt("Add", { $context: "verb, adds an extension" })}
+                {busy === key ? gt`Adding…` : gt({ context: "verb, adds an extension" })`Add`}
               </Button>
             )}
           </li>
@@ -178,9 +175,7 @@ function CheckResult({ step }: { readonly step: Extract<Step, { name: "check" }>
     return (
       <div className="grid gap-1">
         <p className="text-sm font-medium">
-          {gt("Ready: {count, plural, one {{count} tool} other {{count} tools}}", {
-            count: result.tools.length,
-          })}
+          {gt`Ready: ${plural({ count: result.tools.length }, { one: part`${{ count: result.tools.length }} tool`, other: part`${{ count: result.tools.length }} tools` })}`}
         </p>
         {names.length > 0 ? (
           <p className="text-xs text-muted-foreground">
@@ -217,7 +212,7 @@ function CheckResult({ step }: { readonly step: Extract<Step, { name: "check" }>
           choose Restart.
         </T>
       </p>
-      <ErrorNote message={result.message ?? gt("It did not answer.")} />
+      <ErrorNote message={result.message ?? gt`It did not answer.`} />
     </div>
   );
 }
@@ -318,7 +313,7 @@ export function AddLocalConnectorDialog({
   const readSkills = async (source: PersonalSkillSource) => {
     const result = await inspectSkills({ environmentId, input: { source } });
     if (result._tag !== "Success") {
-      setError(commandFailureMessage(result), gt("Scient could not use that."));
+      setError(commandFailureMessage(result), gt`Scient could not use that.`);
       return "failed" as const;
     }
     if (result.value.kind === "none") return "none" as const;
@@ -344,7 +339,7 @@ export function AddLocalConnectorDialog({
     });
     setBusy(null);
     if (result._tag !== "Success") {
-      setError(commandFailureMessage(result), gt("Scient could not add it."));
+      setError(commandFailureMessage(result), gt`Scient could not add it.`);
       return;
     }
     onOpenChange(false);
@@ -353,17 +348,17 @@ export function AddLocalConnectorDialog({
       result.value.added.length === 1 && only !== undefined
         ? {
             type: "success",
-            title: gt("Added {name}", { name: only }),
-            description: gt("It is on for every agent from your next message."),
+            title: gt`Added ${{ name: only }}`,
+            description: gt`It is on for every agent from your next message.`,
             actionProps: {
-              children: gt("Undo"),
+              children: gt`Undo`,
               onClick: () => void undoSkill({ environmentId, input: { name: only } }),
             },
           }
         : {
             type: "success",
-            title: gt("Added {count} skills", { count: result.value.added.length }),
-            description: gt("They are on for every agent from your next message."),
+            title: gt`Added ${{ count: result.value.added.length }} skills`,
+            description: gt`They are on for every agent from your next message.`,
           },
     );
   };
@@ -372,7 +367,7 @@ export function AddLocalConnectorDialog({
     if (!startChat) return;
     const purpose = candidate.conflict ? "rename" : "finish";
     if (await startChat(finishSkillPrompt(candidate, sourceLabel), purpose)) onOpenChange(false);
-    else setError(gt("Scient could not open a new chat."));
+    else setError(gt`Scient could not open a new chat.`);
   };
 
   const importSkill = async (skill: ImportableSkill) => {
@@ -385,10 +380,8 @@ export function AddLocalConnectorDialog({
     setBusy(null);
     if (result._tag !== "Success" || result.value.kind === "none") {
       setError(
-        result._tag === "Success"
-          ? gt("That is no longer a skill.")
-          : commandFailureMessage(result),
-        gt("Scient could not use that."),
+        result._tag === "Success" ? gt`That is no longer a skill.` : commandFailureMessage(result),
+        gt`Scient could not use that.`,
       );
       return;
     }
@@ -425,12 +418,12 @@ export function AddLocalConnectorDialog({
     if (isWeb) {
       setReading(false);
       if (onWebAddress) return onWebAddress(trimmed);
-      return setError(gt("Scient found no skill at that address."));
+      return setError(gt`Scient found no skill at that address.`);
     }
     const result = await inspect({ environmentId, input: { path: trimmed } });
     setReading(false);
     if (result._tag !== "Success") {
-      setError(commandFailureMessage(result), gt("Scient could not use that."));
+      setError(commandFailureMessage(result), gt`Scient could not use that.`);
       return;
     }
     if (result.value.kind === "plugin") {
@@ -465,8 +458,8 @@ export function AddLocalConnectorDialog({
       setError(
         commandFailureMessage(result),
         label === undefined
-          ? gt("Scient could not add it.")
-          : gt("Scient could not add {name}.", { name: label }),
+          ? gt`Scient could not add it.`
+          : gt`Scient could not add ${{ name: label }}.`,
       );
       return;
     }
@@ -484,7 +477,7 @@ export function AddLocalConnectorDialog({
               outcome: "error",
               checkedAt: connector.updatedAt,
               tools: [],
-              message: commandFailureMessage(checked) ?? gt("The check did not finish"),
+              message: commandFailureMessage(checked) ?? gt`The check did not finish`,
             },
     });
   };
@@ -494,8 +487,8 @@ export function AddLocalConnectorDialog({
     for (const variable of entries) {
       if (!VARIABLE_NAME.test(variable.name.trim())) {
         return variable.name.trim()
-          ? gt("{name} is not a valid variable name.", { name: variable.name.trim() })
-          : gt("A variable is not a valid variable name.");
+          ? gt`${{ name: variable.name.trim() }} is not a valid variable name.`
+          : gt`A variable is not a valid variable name.`;
       }
     }
     return entries.map((variable) => ({
@@ -515,7 +508,7 @@ export function AddLocalConnectorDialog({
       if (result._tag === "Success") return onOpenChange(false);
       return setError(
         commandFailureMessage(result),
-        gt("Scient could not install {name}.", { name: step.displayName }),
+        gt`Scient could not install ${{ name: step.displayName }}.`,
       );
     }
     if (pkg !== undefined && entry !== null) {
@@ -554,9 +547,9 @@ export function AddLocalConnectorDialog({
     }
     if (step.name === "command") {
       const parts = splitCommandLine(commandLine.trim());
-      if (parts === null) return setError(gt("A quote in the command is not closed."));
+      if (parts === null) return setError(gt`A quote in the command is not closed.`);
       const [command, ...args] = parts;
-      if (command === undefined) return setError(gt("Enter the command that starts the server."));
+      if (command === undefined) return setError(gt`Enter the command that starts the server.`);
       const variablesInput = environment();
       if (typeof variablesInput === "string") return setError(variablesInput);
       return finish({ type: "local-command", command, args, environment: variablesInput }, "add");
@@ -577,33 +570,27 @@ export function AddLocalConnectorDialog({
 
   const title =
     step.name === "check"
-      ? gt("{name} added", { name: step.connector.displayName })
+      ? gt`${{ name: step.connector.displayName }} added`
       : entry
-        ? gt("Add {name}", { name: entryName(entry) })
+        ? gt`Add ${{ name: entryName(entry) }}`
         : step.name === "plugin"
-          ? gt("Install {name}", { name: step.displayName })
+          ? gt`Install ${{ name: step.displayName }}`
           : step.name === "skills"
             ? step.candidates.length === 1
-              ? gt("Add a skill")
-              : gt("Add skills")
-            : gt("Add your own");
+              ? gt`Add a skill`
+              : gt`Add skills`
+            : gt`Add your own`;
   const showsSetup = pkg !== undefined || step.name === "bundle" || step.name === "command";
   const description =
     step.name === "plugin"
-      ? gt("A Scient plugin: it adds the skills and connectors it lists. Nothing in it runs.")
+      ? gt`A Scient plugin: it adds the skills and connectors it lists. Nothing in it runs.`
       : step.name === "skills"
-        ? gt(
-            "A skill you add is on for every agent from your next message. You can turn it off or undo the change in Skills.",
-          )
+        ? gt`A skill you add is on for every agent from your next message. You can turn it off or undo the change in Skills.`
         : step.name === "choose" && pkg === undefined
-          ? gt("A skill, connector or plugin. Every agent can use it.")
+          ? gt`A skill, connector or plugin. Every agent can use it.`
           : agents === undefined
-            ? gt(
-                "This runs a program on the computer running this environment. Every agent can use its tools.",
-              )
-            : gt(
-                "This runs a program on the computer running this environment. The agents you chose can use its tools.",
-              );
+            ? gt`This runs a program on the computer running this environment. Every agent can use its tools.`
+            : gt`This runs a program on the computer running this environment. The agents you chose can use its tools.`;
   const choosing = step.name === "choose" && pkg === undefined;
   const importCount = skillsFirst ? importableSkills.length : importable.length;
 
@@ -648,9 +635,7 @@ export function AddLocalConnectorDialog({
                     }}
                   >
                     <p className="text-sm text-muted-foreground">
-                      {getPathForFile
-                        ? gt("Drop a file or folder here, or")
-                        : gt("Choose a folder")}
+                      {getPathForFile ? gt`Drop a file or folder here, or` : gt`Choose a folder`}
                     </p>
                     <Menu>
                       <MenuTrigger render={<Button variant="outline" size="sm" />}>
@@ -694,10 +679,10 @@ export function AddLocalConnectorDialog({
                 ) : null}
                 <div className="flex items-start gap-2">
                   <Textarea
-                    aria-label={gt("Path, web address or text")}
+                    aria-label={gt`Path, web address or text`}
                     className="min-w-0 flex-1 [&_textarea]:max-h-48 [&_textarea]:min-h-0 [&_textarea]:resize-none [&_textarea]:[field-sizing:content]"
                     rows={1}
-                    placeholder={gt("Or paste a path, a web address, or a skill's text")}
+                    placeholder={gt`Or paste a path, a web address, or a skill's text`}
                     value={path}
                     spellCheck={false}
                     onChange={(event) => setPath(event.target.value)}
@@ -713,7 +698,7 @@ export function AddLocalConnectorDialog({
                     disabled={reading || !path.trim()}
                     onClick={() => void readPath(path)}
                   >
-                    {reading ? gt("Reading…") : gt("Open", { $context: "verb, opens a path" })}
+                    {reading ? gt`Reading…` : gt({ context: "verb, opens a path" })`Open`}
                   </Button>
                 </div>
                 {!skillsFirst && startConnectorChat !== undefined ? (
@@ -740,8 +725,8 @@ export function AddLocalConnectorDialog({
                       onClick={() => setShowImports((shown) => !shown)}
                     >
                       {skillsFirst
-                        ? gt("From your other agents · {count}", { count: importCount })
-                        : gt("From your other apps · {count}", { count: importCount })}
+                        ? gt`From your other agents · ${{ count: importCount }}`
+                        : gt`From your other apps · ${{ count: importCount }}`}
                       <ChevronDownIcon
                         aria-hidden
                         className={`size-3.5 transition-transform ${showImports ? "rotate-180" : ""}`}
@@ -828,7 +813,7 @@ export function AddLocalConnectorDialog({
                 ) : null}
                 <ErrorNote
                   message={step.bundle.unavailableReason ?? null}
-                  summary={gt("It cannot run on this computer.")}
+                  summary={gt`It cannot run on this computer.`}
                 />
               </div>
             ) : null}
@@ -884,7 +869,7 @@ export function AddLocalConnectorDialog({
                   {variables.map((variable) => (
                     <div key={variable.id} className="flex items-center gap-2">
                       <Input
-                        aria-label={gt("Variable name")}
+                        aria-label={gt`Variable name`}
                         className="w-40"
                         placeholder="NAME"
                         value={variable.name}
@@ -897,8 +882,8 @@ export function AddLocalConnectorDialog({
                         <SecretInput
                           aria-label={
                             variable.name
-                              ? gt("{name} value", { name: variable.name })
-                              : gt("Variable value")
+                              ? gt`${{ name: variable.name }} value`
+                              : gt`Variable value`
                           }
                           className="min-w-0 flex-1"
                           value={variable.value}
@@ -910,8 +895,8 @@ export function AddLocalConnectorDialog({
                         <Input
                           aria-label={
                             variable.name
-                              ? gt("{name} value", { name: variable.name })
-                              : gt("Variable value")
+                              ? gt`${{ name: variable.name }} value`
+                              : gt`Variable value`
                           }
                           className="min-w-0 flex-1"
                           value={variable.value}
@@ -927,15 +912,15 @@ export function AddLocalConnectorDialog({
                             patchVariable(variable.id, { secret: checked === true })
                           }
                         />
-                        {gt("Key", { $context: "marks a variable as a secret key" })}
+                        {gt({ context: "marks a variable as a secret key" })`Key`}
                       </label>
                       <Button
                         size="icon-sm"
                         variant="ghost-muted"
                         aria-label={
                           variable.name
-                            ? gt("Remove {name}", { name: variable.name })
-                            : gt("Remove variable")
+                            ? gt`Remove ${{ name: variable.name }}`
+                            : gt`Remove variable`
                         }
                         onClick={() =>
                           setVariables((current) =>
@@ -961,7 +946,7 @@ export function AddLocalConnectorDialog({
                 </Label>
                 <Input
                   id="local-name"
-                  placeholder={gt("Defaults to the program's name")}
+                  placeholder={gt`Defaults to the program's name`}
                   value={displayName}
                   onChange={(event) => setDisplayName(event.target.value)}
                 />
@@ -982,9 +967,7 @@ export function AddLocalConnectorDialog({
                 <Button
                   variant="ghost-muted"
                   className="me-auto"
-                  title={gt(
-                    "For developers: start a connector from the command that runs it, such as uvx my-server.",
-                  )}
+                  title={gt`For developers: start a connector from the command that runs it, such as uvx my-server.`}
                   onClick={() => {
                     setError(null);
                     setStep({ name: "command" });
@@ -1010,7 +993,7 @@ export function AddLocalConnectorDialog({
               )}
               {step.name === "plugin" ? (
                 <Button disabled={busy !== null} onClick={() => void submit()}>
-                  {busy === "add" ? gt("Installing…") : gt("Install")}
+                  {busy === "add" ? gt`Installing…` : gt`Install`}
                 </Button>
               ) : null}
               {step.name === "skills" && step.candidates.filter(canAddCandidate).length > 1 ? (
@@ -1025,10 +1008,8 @@ export function AddLocalConnectorDialog({
                   }
                 >
                   {busy === "all"
-                    ? gt("Adding…")
-                    : gt("Add all {count}", {
-                        count: step.candidates.filter(canAddCandidate).length,
-                      })}
+                    ? gt`Adding…`
+                    : gt`Add all ${{ count: step.candidates.filter(canAddCandidate).length }}`}
                 </Button>
               ) : null}
               {showsSetup ? (
@@ -1039,9 +1020,7 @@ export function AddLocalConnectorDialog({
                   }
                   onClick={() => void submit()}
                 >
-                  {busy === "add"
-                    ? gt("Adding…")
-                    : gt("Add", { $context: "verb, adds an extension" })}
+                  {busy === "add" ? gt`Adding…` : gt({ context: "verb, adds an extension" })`Add`}
                 </Button>
               ) : null}
             </>

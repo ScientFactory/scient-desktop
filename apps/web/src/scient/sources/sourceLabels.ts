@@ -1,6 +1,6 @@
 import type { ScientSourceStudyDesign, ScientSourceType } from "@scientfactory/scient-sources";
 import type { ScientSourceZoteroRefreshField } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
@@ -9,26 +9,26 @@ import { LIBRARY_LABELS } from "./libraryLabels";
 
 /** A source field's name as a heading or label shows it. */
 export const SOURCE_FIELD_LABELS: Readonly<
-  Record<ScientSourceZoteroRefreshField, string> & Partial<Record<string, string>>
+  Record<ScientSourceZoteroRefreshField, string | Msg> & Partial<Record<string, string | Msg>>
 > = {
-  type: msg("Type", { $context: "a source field" }),
-  customType: msg("Type", { $context: "a source field" }),
-  title: msg("Title", { $context: "a source field" }),
-  creators: msg("Creators", { $context: "a source field" }),
-  issuedRaw: msg("Date", { $context: "a source field" }),
-  issuedYear: msg("Year", { $context: "a source field" }),
-  identifiers: msg("Identifiers", { $context: "a source field" }),
-  abstract: msg("Abstract", { $context: "a source field" }),
-  containerTitle: msg("Journal or publication", { $context: "a source field" }),
-  more: msg("More details", { $context: "a source field" }),
-  publisher: msg("Publisher", { $context: "a source field" }),
-  volume: msg("Volume", { $context: "a source field" }),
-  issue: msg("Issue", { $context: "a source field" }),
-  pages: msg("Pages", { $context: "a source field" }),
-  language: msg("Language", { $context: "a source field" }),
+  type: msg({ context: "a source field" })`Type`,
+  customType: msg({ context: "a source field" })`Type`,
+  title: msg({ context: "a source field" })`Title`,
+  creators: msg({ context: "a source field" })`Creators`,
+  issuedRaw: msg({ context: "a source field" })`Date`,
+  issuedYear: msg({ context: "a source field" })`Year`,
+  identifiers: msg({ context: "a source field" })`Identifiers`,
+  abstract: msg({ context: "a source field" })`Abstract`,
+  containerTitle: msg({ context: "a source field" })`Journal or publication`,
+  more: msg({ context: "a source field" })`More details`,
+  publisher: msg({ context: "a source field" })`Publisher`,
+  volume: msg({ context: "a source field" })`Volume`,
+  issue: msg({ context: "a source field" })`Issue`,
+  pages: msg({ context: "a source field" })`Pages`,
+  language: msg({ context: "a source field" })`Language`,
   url: "URL",
-  tags: msg("Tags", { $context: "a source field" }),
-  note: msg("Note", { $context: "a source field" }),
+  tags: msg({ context: "a source field" })`Tags`,
+  note: msg({ context: "a source field" })`Note`,
 };
 
 function isSameCalendarDay(left: Date, right: Date): boolean {
@@ -147,7 +147,7 @@ export function sourceAddedLabel(
   const date = new Date(importedAt);
   if (Number.isNaN(date.getTime())) return resolve(msg("Added to Scient"));
   if (isSameCalendarDay(date, new Date())) return resolve(msg("Added today"));
-  return resolve(msg("Added {date}", { date: dayLabel(importedAt) }));
+  return resolve(msg`Added ${{ date: dayLabel(importedAt) }}`);
 }
 
 export const SCIENT_SOURCE_STUDY_DESIGN_LABELS = {
@@ -157,9 +157,9 @@ export const SCIENT_SOURCE_STUDY_DESIGN_LABELS = {
   cohort: msg("Cohort study"),
   "case-control": msg("Case-control study"),
   "case-report": msg("Case report"),
-  review: msg("Review", { $context: "study design" }),
+  review: msg({ context: "study design" })`Review`,
   other: msg("Other design"),
-} as const satisfies Readonly<Record<ScientSourceStudyDesign, string>>;
+} as const satisfies Readonly<Record<ScientSourceStudyDesign, string | Msg>>;
 
 export const SCIENT_SOURCE_TYPE_LABELS = {
   article: msg("Article"),

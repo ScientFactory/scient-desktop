@@ -310,7 +310,7 @@ export function buildAccountingTrend(
     const hiddenIds = new Set(hidden.map(([id]) => id));
     series.push({
       id: "__other__",
-      label: resolve(msg("Other", { $context: "chart series of the remaining models or keys" })),
+      label: resolve(msg({ context: "chart series of the remaining models or keys" })`Other`),
       values: periods.map((period) =>
         input.rows.reduce((sum, row) => {
           const id = input.group === "model" ? row.model : row.keyId;

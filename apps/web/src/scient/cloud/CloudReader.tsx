@@ -39,14 +39,14 @@ function ReaderFrame({
 }) {
   const gt = useGT();
   return (
-    <AppRouteModal label={gt("Cloud conversations")}>
+    <AppRouteModal label={gt`Cloud conversations`}>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <header className="flex min-h-12 shrink-0 items-center gap-2 border-b ps-3 pe-2 sm:ps-5">
           {back ? (
             <Button
               variant="ghost-muted"
               size="icon-xs"
-              aria-label={gt("All cloud conversations")}
+              aria-label={gt`All cloud conversations`}
               render={<Link to="/cloud" />}
             >
               <ChevronLeftIcon />
@@ -202,7 +202,7 @@ function computerLabel(
 export function CloudConversationsPage() {
   const gt = useGT();
   return (
-    <SignedIn title={gt("Cloud conversations")}>
+    <SignedIn title={gt`Cloud conversations`}>
       {({ api }) => <CloudConversationsList api={api} />}
     </SignedIn>
   );
@@ -275,7 +275,7 @@ function CloudConversationsList({ api }: { api: CloudApi }) {
         </div>
       );
   }
-  return <ReaderFrame title={gt("Cloud conversations")}>{body}</ReaderFrame>;
+  return <ReaderFrame title={gt`Cloud conversations`}>{body}</ReaderFrame>;
 }
 
 function ThreadLink({
@@ -332,7 +332,7 @@ export function CloudConversationPage({
 }) {
   const gt = useGT();
   return (
-    <SignedIn title={gt("Cloud conversation")} back>
+    <SignedIn title={gt`Cloud conversation`} back>
       {(account) => (
         <CloudConversationReader
           account={account}
@@ -371,7 +371,7 @@ function CloudConversationReader({
   }, `${environmentId}/${threadId}`);
   if (loaded.status !== "ready") {
     return (
-      <ReaderFrame title={gt("Cloud conversation")} back>
+      <ReaderFrame title={gt`Cloud conversation`} back>
         {loaded.status === "loading" ? (
           <Notice>
             <T>Opening the conversation…</T>
@@ -449,9 +449,9 @@ function CopyFacts({
   const gt = useGT();
   const messages = useMessages();
   const facts = [
-    gt("From {computer}", { computer: source }),
-    gt("synced {time}", { time: formatWhen(conversation.snapshot.captured.capturedAt) }),
-    row?.branch ? gt("branch {branch}", { branch: row.branch }) : null,
+    gt`From ${{ computer: source }}`,
+    gt`synced ${{ time: formatWhen(conversation.snapshot.captured.capturedAt) }}`,
+    row?.branch ? gt`branch ${{ branch: row.branch }}` : null,
   ].filter((fact): fact is string => fact !== null);
   return (
     <div className="mb-6 flex flex-col gap-1 text-xs text-muted-foreground">
@@ -506,10 +506,10 @@ function ContinueHereButton({
       }}
     >
       {continueHere.running
-        ? gt("Continuing…")
+        ? gt`Continuing…`
         : continueHere.needsCloudCopy
-          ? gt("Turn on sync and continue")
-          : gt("Continue on this computer")}
+          ? gt`Turn on sync and continue`
+          : gt`Continue on this computer`}
     </Button>
   );
 }

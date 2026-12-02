@@ -1,4 +1,4 @@
-import { msg, useMessages } from "gt-react";
+import { msg, useMessages, plural, part, n } from "gt-react";
 import { browserImportFailureMessage } from "@t3tools/client-runtime/contract-labels";
 import {
   ACCOUNTS_PROTOCOL_2,
@@ -61,19 +61,19 @@ function operationPendingTitle(
   const { name, into } = names;
   switch (operation.kind) {
     case "remove":
-      return m(msg("Removing {name}…", { name }));
+      return m(msg`Removing ${{ name }}…`);
     case "clear":
-      return m(msg("Clearing {name}…", { name }));
+      return m(msg`Clearing ${{ name }}…`);
     case "sign-out":
-      return m(msg("Signing out of {site}…", { site: operation.site ?? "" }));
+      return m(msg`Signing out of ${{ site: operation.site ?? "" }}…`);
     case "copy":
-      return m(msg("Copying {name} to {into}…", { name, into }));
+      return m(msg`Copying ${{ name }} to ${{ into }}…`);
     case "move":
-      return m(msg("Moving {name} to {into}…", { name, into }));
+      return m(msg`Moving ${{ name }} to ${{ into }}…`);
     case "refresh":
-      return m(msg("Refreshing {name}…", { name }));
+      return m(msg`Refreshing ${{ name }}…`);
     default:
-      return m(msg("Merging {name} into {into}…", { name, into }));
+      return m(msg`Merging ${{ name }} into ${{ into }}…`);
   }
 }
 
@@ -86,22 +86,22 @@ export function operationTitle(
   const { name, into } = names;
   switch (operation.kind) {
     case "remove":
-      return resolve(msg("Removed {name}", { name }));
+      return resolve(msg`Removed ${{ name }}`);
     case "clear":
-      return resolve(msg("Cleared {name}", { name }));
+      return resolve(msg`Cleared ${{ name }}`);
     case "sign-out":
       // Some cookie stayed, or a desktop didn't sign out: it says so (round 6e).
       return operationOutcome(operation, resolve).partly && !operation.stopped
-        ? resolve(msg("Partly signed out of {site}", { site: operation.site ?? "" }))
-        : resolve(msg("Signed out of {site}", { site: operation.site ?? "" }));
+        ? resolve(msg`Partly signed out of ${{ site: operation.site ?? "" }}`)
+        : resolve(msg`Signed out of ${{ site: operation.site ?? "" }}`);
     case "copy":
-      return resolve(msg("Copied {name} to {into}", { name, into }));
+      return resolve(msg`Copied ${{ name }} to ${{ into }}`);
     case "move":
-      return resolve(msg("Moved {name} to {into}", { name, into }));
+      return resolve(msg`Moved ${{ name }} to ${{ into }}`);
     case "refresh":
-      return resolve(msg("Refreshed {name}", { name }));
+      return resolve(msg`Refreshed ${{ name }}`);
     default:
-      return resolve(msg("Merged {name} into {into}", { name, into }));
+      return resolve(msg`Merged ${{ name }} into ${{ into }}`);
   }
 }
 
@@ -161,15 +161,10 @@ export function operationOutcome(operation: Operation, resolve: MessageResolver 
       ? [
           desktop
             ? resolve(
-                msg(
-                  "{count, plural, one {# cookie} other {# cookies}} couldn't be signed out on {desktop}",
-                  { count: outcome.leftBehind, desktop },
-                ),
+                msg`${plural({ count: outcome.leftBehind }, { one: part`${n} cookie`, other: part`${n} cookies` })} couldn't be signed out on ${{ desktop }}`,
               )
             : resolve(
-                msg("{count, plural, one {# cookie} other {# cookies}} couldn't be signed out", {
-                  count: outcome.leftBehind,
-                }),
+                msg`${plural({ count: outcome.leftBehind }, { one: part`${n} cookie`, other: part`${n} cookies` })} couldn't be signed out`,
               ),
         ]
       : []),
@@ -177,16 +172,10 @@ export function operationOutcome(operation: Operation, resolve: MessageResolver 
       ? [
           desktop
             ? resolve(
-                msg(
-                  "Undo can't put {count, plural, one {# cookie} other {# cookies}} back on {desktop}",
-                  { count: outcome.notRestorable, desktop },
-                ),
+                msg`Undo can't put ${plural({ count: outcome.notRestorable }, { one: part`${n} cookie`, other: part`${n} cookies` })} back on ${{ desktop }}`,
               )
             : resolve(
-                msg(
-                  "Undo can't put {count, plural, one {# cookie} other {# cookies}} back on this computer",
-                  { count: outcome.notRestorable },
-                ),
+                msg`Undo can't put ${plural({ count: outcome.notRestorable }, { one: part`${n} cookie`, other: part`${n} cookies` })} back on this computer`,
               ),
         ]
       : []),
@@ -201,19 +190,17 @@ export function operationOutcome(operation: Operation, resolve: MessageResolver 
       : cause
         ? importCauseMessage(cause, resolve)
         : notCopied.length
-          ? resolve(msg("Not copied: {sites}", { sites: notCopied.slice(0, 5).join(", ") }))
+          ? resolve(msg`Not copied: ${{ sites: notCopied.slice(0, 5).join(", ") }}`)
           : left.length || failedOn.length
             ? [
-                ...failedOn.map((desktop) => resolve(msg("Not done on {desktop}", { desktop }))),
+                ...failedOn.map((desktop) => resolve(msg`Not done on ${{ desktop }}`)),
                 ...left,
               ].join(" · ")
             : failed
               ? resolve(msg("Partly done"))
               : passwords !== undefined
                 ? resolve(
-                    msg("{count, plural, one {# password} other {# passwords}} saved", {
-                      count: passwords,
-                    }),
+                    msg`${plural({ count: passwords }, { one: part`${n} password`, other: part`${n} passwords` })} saved`,
                   )
                 : undefined,
   };
@@ -231,7 +218,7 @@ export async function undoAndTell(
   if (kept.length)
     toastManager.add({
       type: "info",
-      title: m(msg("Kept the sign-ins made since: {names}", { names: kept.join(", ") })),
+      title: m(msg`Kept the sign-ins made since: ${{ names: kept.join(", ") }}`),
     });
 }
 
@@ -254,11 +241,11 @@ export function useProfileOperations(environmentId: EnvironmentId) {
       type: "error",
       title:
         reason.reason === "open-tabs"
-          ? m(msg("Close {name}''s tabs first", { name }))
+          ? m(msg`Close ${{ name }}'s tabs first`)
           : reason.reason === "signing-in"
-            ? m(msg("A sign-in is under way in {name}", { name }))
+            ? m(msg`A sign-in is under way in ${{ name }}`)
             : reason.reason === "widens"
-              ? m(msg("{name}''s sign-ins would reach further there", { name }))
+              ? m(msg`${{ name }}'s sign-ins would reach further there`)
               : reason.message,
       ...(chats.length ? { description: chats.join(" · ") } : {}),
     });

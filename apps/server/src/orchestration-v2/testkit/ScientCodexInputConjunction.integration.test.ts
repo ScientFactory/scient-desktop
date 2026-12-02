@@ -17,7 +17,10 @@ import {
   type ChatAttachment,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
-import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
+import {
+  expandAssistantCitationsForProvider,
+  serializeAssistantCitation,
+} from "@t3tools/shared/assistantCitations";
 import * as CodexClient from "effect-codex-app-server/client";
 import * as CodexSchema from "effect-codex-app-server/schema";
 import * as Cause from "effect/Cause";
@@ -648,7 +651,11 @@ const runConjunction = (refusal = false) =>
         const secondUploads = yield* uploadFiles();
         const commandId = CommandId.make(`${name}:overflow`);
         const messageId = MessageId.make(`${name}:overflow`);
-        const rawAtCap = `${currentText}${"x".repeat(120_000 - currentText.length)}`;
+        // At the limit once quotes expand, so dispatch accepts it; the attached paths and
+        // instructions the current request adds push it over at the native offer.
+        const rawAtCap = `${currentText}${"x".repeat(
+          120_000 - expandAssistantCitationsForProvider(currentText).length,
+        )}`;
         yield* ThreadMessageIntake.dispatchCommand(
           {
             type: "message.dispatch",
@@ -776,8 +783,8 @@ const runConjunction = (refusal = false) =>
           (item) => item.type === "error" && item.runId === held.id,
         );
         assert.ok(failure?.type === "error");
-        // The quote this message carries already takes it past the limit, which T3 checks first.
-        assert.include(failure.failure.message, "after expanding quotes");
+        // The message fits once quotes expand; the current request's additions overflow it.
+        assert.include(failure.failure.message, "complete current request");
         assert.deepEqual(
           refused.messages.find((item) => item.id === messageId),
           acceptedMessage,

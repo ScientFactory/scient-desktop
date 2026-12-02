@@ -130,7 +130,7 @@ export function AssistedSetupDeviceCode(props: {
     <div className="ms-8 flex w-fit items-center gap-2 rounded-md border bg-background/40 py-0.5 ps-2.5 pe-1 in-[[data-model-picker-content=true]]:mx-auto in-[[data-model-picker-content=true]]:ms-0">
       <code className="text-sm font-semibold tracking-wider text-foreground">{props.code}</code>
       <Button
-        aria-label={gt("Copy {provider} device code", { provider: props.providerName })}
+        aria-label={gt`Copy ${{ provider: props.providerName }} device code`}
         onClick={() => copyToClipboard(props.code, undefined)}
         size="icon-sm"
         type="button"
@@ -225,24 +225,21 @@ export function AssistedSetupUpdateStatus(props: {
       <AssistedSetupStatus
         body={
           props.working === "queued" ? (
-            gt("Waiting for another provider update to finish.")
+            gt`Waiting for another provider update to finish.`
           ) : update.path === "managed" ? (
-            gt("Downloading and verifying the reviewed update…")
+            gt`Downloading and verifying the reviewed update…`
           ) : command ? (
             <T>
               Running <Var>{command}</Var> on <Var>{computer}</Var>. Scient checks the installed
               version when it finishes.
             </T>
           ) : (
-            gt(
-              "Running {provider}’s own updater on {computer}. Scient checks the installed version when it finishes.",
-              { provider: name, computer },
-            )
+            gt`Running ${{ provider: name }}’s own updater on ${{ computer }}. Scient checks the installed version when it finishes.`
           )
         }
         icon={<LoaderIcon className="size-5 animate-spin text-primary" />}
         role="status"
-        title={gt("Updating {provider}", { provider: name })}
+        title={gt`Updating ${{ provider: name }}`}
         trailing={props.trailing}
       />
     );
@@ -260,8 +257,8 @@ export function AssistedSetupUpdateStatus(props: {
         role="alert"
         title={
           unchanged
-            ? gt("{provider} update didn’t take effect", { provider: name })
-            : gt("{provider} couldn’t be updated", { provider: name })
+            ? gt`${{ provider: name }} update didn’t take effect`
+            : gt`${{ provider: name }} couldn’t be updated`
         }
         trailing={props.trailing}
       />
@@ -272,9 +269,7 @@ export function AssistedSetupUpdateStatus(props: {
     <AssistedSetupStatus
       body={
         update.path === "managed" ? (
-          gt(
-            "Install the reviewed update when you’re ready. Your current version remains available until the update is verified.",
-          )
+          gt`Install the reviewed update when you’re ready. Your current version remains available until the update is verified.`
         ) : command ? (
           version ? (
             <T>
@@ -289,19 +284,13 @@ export function AssistedSetupUpdateStatus(props: {
             </T>
           )
         ) : version ? (
-          gt(
-            "{provider} {version} is available. Scient will update the {provider} installed on {computer} with its own updater.",
-            { provider: name, version, computer },
-          )
+          gt`${{ provider: name }} ${{ version }} is available. Scient will update the ${{ provider: name }} installed on ${{ computer }} with its own updater.`
         ) : (
-          gt(
-            "A newer {provider} is available. Scient will update the {provider} installed on {computer} with its own updater.",
-            { provider: name, computer },
-          )
+          gt`A newer ${{ provider: name }} is available. Scient will update the ${{ provider: name }} installed on ${{ computer }} with its own updater.`
         )
       }
       icon={<RefreshCwIcon className="size-5 text-primary" />}
-      title={gt("{provider} update available", { provider: name })}
+      title={gt`${{ provider: name }} update available`}
       trailing={props.trailing}
     />
   );
@@ -318,8 +307,8 @@ export function AssistedSetupUpdateButton(props: {
     <Button
       aria-label={
         props.retry
-          ? gt("Try again to update {provider}", { provider: props.name })
-          : gt("Update {provider}", { provider: props.name })
+          ? gt`Try again to update ${{ provider: props.name }}`
+          : gt`Update ${{ provider: props.name }}`
       }
       onClick={props.onClick}
       size="sm"
@@ -327,7 +316,7 @@ export function AssistedSetupUpdateButton(props: {
       variant="ghost-primary"
     >
       <RefreshCwIcon aria-hidden />{" "}
-      {props.retry ? gt("Try again") : gt("Update", { $context: "verb, update the provider" })}
+      {props.retry ? gt`Try again` : gt({ context: "verb, update the provider" })`Update`}
     </Button>
   );
 }

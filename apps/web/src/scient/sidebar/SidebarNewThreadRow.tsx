@@ -30,8 +30,8 @@ export function SidebarNewThreadRow(props: {
   const [startingScratch, setStartingScratch] = useState(false);
   const onNewWithoutProject = props.onNewWithoutProject ?? null;
   const label = props.shortcutLabel
-    ? gt("New thread ({shortcut})", { shortcut: props.shortcutLabel })
-    : gt("New thread");
+    ? gt`New thread (${{ shortcut: props.shortcutLabel }})`
+    : gt`New thread`;
   const startWithoutProject = async () => {
     if (startingScratchRef.current || onNewWithoutProject === null) return;
     startingScratchRef.current = true;
@@ -61,7 +61,7 @@ export function SidebarNewThreadRow(props: {
                   type="button"
                   size="icon"
                   data-testid="sidebar-new-without-project"
-                  aria-label={gt("Chat without a project")}
+                  aria-label={gt`Chat without a project`}
                   aria-busy={startingScratch}
                   disabled={startingScratch}
                   onClick={() => void startWithoutProject()}
@@ -103,10 +103,8 @@ export function SidebarNewThreadRow(props: {
                 <span>{label}</span>
                 <span className="text-muted-foreground">
                   {props.inProjectShortcutLabel
-                    ? gt("In current project ({shortcut})", {
-                        shortcut: props.inProjectShortcutLabel,
-                      })
-                    : gt("In current project")}
+                    ? gt`In current project (${{ shortcut: props.inProjectShortcutLabel }})`
+                    : gt`In current project`}
                 </span>
               </span>
             ) : (

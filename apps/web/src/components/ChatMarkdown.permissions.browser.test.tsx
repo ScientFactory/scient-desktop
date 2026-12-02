@@ -474,3 +474,11 @@ it.each(["remote", "pending-local", "remote-error"] as const)(
     }
   },
 );
+
+it("cancels middle-click navigation on a file link chip", async () => {
+  using _setup = setup();
+  await using screen = await renderMarkdown("[Readme](readme.md)");
+  const middle = new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 });
+  await act(async () => screen.anchor().dispatchEvent(middle));
+  expect(middle.defaultPrevented).toBe(true);
+});

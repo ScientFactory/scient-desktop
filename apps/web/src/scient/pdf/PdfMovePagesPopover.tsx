@@ -33,7 +33,7 @@ export function PdfMovePagesPopover(props: {
     if (to === null || snapshot.busy) return;
     const currentPages = new Set(snapshot.frame.pages.map((entry) => entry.id));
     if (!props.pages.every((id) => currentPages.has(id))) {
-      setError(gt("The pages changed. Close this and choose them again."));
+      setError(gt`The pages changed. Close this and choose them again.`);
       return;
     }
     setError(null);
@@ -46,10 +46,10 @@ export function PdfMovePagesPopover(props: {
   };
   // Up and down keep the card open so they can be pressed again.
   const steps = [
-    { label: gt("To start"), to: destinations.start, close: true },
-    { label: gt("Up one page"), to: destinations.up, close: false },
-    { label: gt("Down one page"), to: destinations.down, close: false },
-    { label: gt("To end"), to: destinations.end, close: true },
+    { label: gt`To start`, to: destinations.start, close: true },
+    { label: gt`Up one page`, to: destinations.up, close: false },
+    { label: gt`Down one page`, to: destinations.down, close: false },
+    { label: gt`To end`, to: destinations.end, close: true },
   ];
 
   return (
@@ -73,8 +73,8 @@ export function PdfMovePagesPopover(props: {
         <div className="scient-pdf-move-form">
           <PopoverTitle size="compact">
             {props.pages.length === 1
-              ? gt("Move page {page}", { page: destinations.page })
-              : gt("Move {count} pages", { count: props.pages.length })}
+              ? gt`Move page ${{ page: destinations.page }}`
+              : gt`Move ${{ count: props.pages.length }} pages`}
           </PopoverTitle>
           {steps.map((step) => (
             <button

@@ -9,7 +9,7 @@ import { scoreQueryMatch } from "@t3tools/shared/searchRanking";
 import { Atom } from "effect/reactivity";
 
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import {
   connectionErrorText,
@@ -19,6 +19,7 @@ import {
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
   canNavigateUp,
+  collapsePosixRoot,
   ensureBrowseDirectoryPath,
   getBrowseDirectoryPath,
   getBrowseLeafPathSegment,
@@ -41,7 +42,7 @@ export function resolveFilesystemReadAccess(
     readonly session: SessionGrantInput | null;
     readonly sessionError: string | null;
   },
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ) {
   if (input.sessionError !== null) {
     return { canReadFiles: false, isPending: false, error: input.sessionError };
@@ -126,7 +127,9 @@ export function getFilesystemBrowsePath(
     enabled &&
     (scope !== null || isFilesystemBrowseQuery(resolvedQuery, platform) || isUnsupportedPath);
   // A bare drive has no separator, so it would otherwise filter its own listing by "D:".
-  const browseQuery = /^[a-zA-Z]:$/.test(resolvedQuery) ? `${resolvedQuery}\\` : resolvedQuery;
+  const browseQuery = /^[a-zA-Z]:$/.test(resolvedQuery)
+    ? `${resolvedQuery}\\`
+    : collapsePosixRoot(resolvedQuery, platform);
   const directoryPath = isBrowsing && !isUnsupportedPath ? getBrowseDirectoryPath(browseQuery) : "";
   const filterQuery =
     isBrowsing && !isUnsupportedPath && !hasTrailingPathSeparator(browseQuery)

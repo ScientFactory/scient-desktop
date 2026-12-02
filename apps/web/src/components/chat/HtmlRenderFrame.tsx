@@ -113,7 +113,7 @@ export function HtmlRenderFrame(props: {
               <SharedTooltipTrigger
                 render={
                   <Button
-                    aria-label={gt("Open in panel")}
+                    aria-label={gt`Open in panel`}
                     size="icon-xs"
                     variant="glass"
                     onClick={() =>
@@ -139,7 +139,7 @@ export function HtmlRenderFrame(props: {
             <SharedTooltipTrigger
               render={
                 <Button
-                  aria-label={gt("Open full screen")}
+                  aria-label={gt`Open full screen`}
                   size="icon-xs"
                   variant="glass"
                   onClick={async () => {
@@ -151,8 +151,8 @@ export function HtmlRenderFrame(props: {
                     else
                       toastManager.add({
                         type: "error",
-                        title: gt("Page unavailable"),
-                        description: gt("Reconnect to the environment and try again."),
+                        title: gt`Page unavailable`,
+                        description: gt`Reconnect to the environment and try again.`,
                       });
                   }}
                 />

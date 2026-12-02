@@ -122,10 +122,7 @@ export function useChatSurfaceDepartureGuards(input: {
         .find((entry) => projectFileOperationKey(entry) === id);
       return file
         ? m(
-            msg("Could not save {path} in {folder}. Resolve its save notice, then try again.", {
-              path: file.relativePath,
-              folder: file.cwd,
-            }),
+            msg`Could not save ${{ path: file.relativePath }} in ${{ folder: file.cwd }}. Resolve its save notice, then try again.`,
           )
         : undefined;
     },

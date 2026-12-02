@@ -87,7 +87,11 @@ export function useComposerAttachmentIntake(input: {
   readonly countReservedAttachments: () => number;
   readonly addComposerImage: (image: ComposerImageAttachment) => string[];
   readonly addComposerImagesToDraft: (images: ComposerImageAttachment[]) => string[];
-  readonly addComposerFilesToDraft: (files: ComposerFileAttachment[]) => string[];
+  /** Added ids get inline chips; committed ids also count files that replaced reattach markers. */
+  readonly addComposerFilesToDraft: (files: ComposerFileAttachment[]) => {
+    readonly addedIds: ReadonlyArray<string>;
+    readonly committedIds: ReadonlyArray<string>;
+  };
   readonly removeComposerImageFromDraft: (imageId: string) => void;
   readonly insertAttachmentReferences: (
     references: ReadonlyArray<ComposerContextReference>,
@@ -141,15 +145,17 @@ export function useComposerAttachmentIntake(input: {
     names: new Set(),
   });
 
-  const addComposerAttachments = async (
+  /** Resolves with whether inline references were inserted and how many attachments the draft took. */
+  const stageComposerAttachments = async (
     files: File[],
     options?: {
       readonly source?: ChatFileAttachment["source"];
       readonly selection?: { start: number; end: number };
       readonly skipImageInlineChip?: boolean;
     },
-  ): Promise<boolean> => {
-    if (!activeThreadId || files.length === 0 || isRevertingCheckpointRef.current) return false;
+  ): Promise<{ readonly inserted: boolean; readonly staged: number }> => {
+    const notStaged = { inserted: false, staged: 0 };
+    if (!activeThreadId || files.length === 0 || isRevertingCheckpointRef.current) return notStaged;
     if (
       pendingUserInputs.length > 0 &&
       (!supportsQuestionAttachments ||
@@ -160,7 +166,7 @@ export function useComposerAttachmentIntake(input: {
         type: "error",
         title: m(msg("This question cannot accept attachments.")),
       });
-      return false;
+      return notStaged;
     }
     // Captured before the awaits below: the user may switch threads while a
     // large image is being compressed, and the attachments and errors belong
@@ -206,9 +212,7 @@ export function useComposerAttachmentIntake(input: {
       }
       if (!matchingReattachMarker && reservedCount >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
         error = m(
-          msg("You can attach up to {max} files per message.", {
-            max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-          }),
+          msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} files per message.`,
         );
         continue;
       }
@@ -220,7 +224,7 @@ export function useComposerAttachmentIntake(input: {
           continue;
         }
         if (file.size <= 0) {
-          error = m(msg("''{name}'' is empty or could not be read.", { name: file.name }));
+          error = m(msg`'${{ name: file.name }}' is empty or could not be read.`);
           continue;
         }
         if (file.size > fileStagingLimit) {
@@ -290,7 +294,8 @@ export function useComposerAttachmentIntake(input: {
       thread: NonNullable<ReturnType<typeof movedThread>>;
       images: ComposerImageAttachment[];
     } | null = null;
-    const stageAttachments = async (): Promise<boolean> => {
+    let stagedCount = 0;
+    const stageAttachments = async () => {
       const staged = await stageComposerAttachmentBatch({
         images: preparingImages,
         files: acceptedFiles,
@@ -335,14 +340,16 @@ export function useComposerAttachmentIntake(input: {
           let insertedAny = false;
           if (files.length > 0) {
             // SCIENT-FORK:START — files stage with the images, so joining them is not an edit either.
-            const storedIds = joinPreparedImagesToDraft(
-              () =>
-                new Set(
-                  thread
-                    ? draftStore.addFiles(thread, [...files])
-                    : addComposerFilesToDraft([...files]),
-                ),
-            );
+            const storedIds = joinPreparedImagesToDraft(() => {
+              if (thread) {
+                const { addedIds, committedIds } = draftStore.addFiles(thread, [...files]);
+                stagedCount += committedIds.length;
+                return new Set(addedIds);
+              }
+              const { addedIds, committedIds } = addComposerFilesToDraft([...files]);
+              stagedCount += committedIds.length;
+              return new Set(addedIds);
+            });
             // SCIENT-FORK:END
             const storedFiles = files.filter((file) => storedIds.has(file.id));
             if (storedFiles.length > 0 && !thread) {
@@ -359,12 +366,9 @@ export function useComposerAttachmentIntake(input: {
               const attached = storedFiles[0]!;
               toastManager.add({
                 type: "info",
-                title: m(msg("Large paste attached as {name}", { name: attached.name })),
+                title: m(msg`Large paste attached as ${{ name: attached.name }}`),
                 description: m(
-                  msg("{size} · Use {shortcut} to keep a large paste inline.", {
-                    size: formatAttachmentSize(attached.sizeBytes, m),
-                    shortcut: isMacPlatform(navigator.platform) ? "⌘⇧V" : "Ctrl+Shift+V",
-                  }),
+                  msg`${{ size: formatAttachmentSize(attached.sizeBytes, m) }} · Use ${{ shortcut: isMacPlatform(navigator.platform) ? "⌘⇧V" : "Ctrl+Shift+V" }} to keep a large paste inline.`,
                 ),
                 data: { hideCopyButton: true },
               });
@@ -399,16 +403,11 @@ export function useComposerAttachmentIntake(input: {
           releasePreparingImages(error !== null || unrestoredImageNames.length > 0);
           if (unrestoredImageNames.length > 0) {
             unrestoredImagesError = m(
-              msg(
-                "{names} could not be restored: the composer is at its {limit}-attachment limit.",
-                {
-                  names: unrestoredImageNames.join(", "),
-                  limit: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-                },
-              ),
+              msg`${{ names: unrestoredImageNames.join(", ") }} could not be restored: the composer is at its ${{ limit: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}-attachment limit.`,
             );
           }
           const storedImages = nextImages.filter((image) => storedImageIds.has(image.id));
+          stagedCount += storedImages.length;
           for (const image of nextImages) {
             if (!storedImageIds.has(image.id)) URL.revokeObjectURL(image.previewUrl);
           }
@@ -439,13 +438,18 @@ export function useComposerAttachmentIntake(input: {
           .getState()
           .appendPersistedAttachments(thread, images, serialized);
       }
-      return staged.inserted;
+      return { inserted: staged.inserted, staged: stagedCount };
     };
     return await stageAttachments().finally(() => {
       pendingInsertion?.dispose();
       releasePreparingImages(true);
     });
   };
+
+  const addComposerAttachments = async (
+    files: File[],
+    options?: Parameters<typeof stageComposerAttachments>[1],
+  ): Promise<boolean> => (await stageComposerAttachments(files, options)).inserted;
 
   const removeComposerImage = (imageId: string) => {
     if (
@@ -469,10 +473,8 @@ export function useComposerAttachmentIntake(input: {
     const confirmation = requestConfirmDialog(
       image?.name != null
         ? m(
-            msg(
-              "Remove {name} from the message?\nIt is referenced in your text; removing it also removes every reference.",
-              { name: image.name },
-            ),
+            msg`Remove ${{ name: image.name }} from the message?
+It is referenced in your text; removing it also removes every reference.`,
           )
         : m(
             msg(
@@ -569,6 +571,7 @@ export function useComposerAttachmentIntake(input: {
 
   return {
     addComposerAttachments,
+    stageComposerAttachments,
     removeComposerImage,
     foldPastedText,
   };

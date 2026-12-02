@@ -441,6 +441,7 @@ function configOptions(): ReadonlyArray<AcpSchema.SessionConfigOption> {
           options: [
             { value: "", name: "Copilot" },
             { value: "example", name: "example" },
+            { value: "_t3/empty", name: "Literal" },
           ],
         },
       ]
@@ -1620,6 +1621,22 @@ const program = Effect.gen(function* () {
             status: "completed",
             rawInput: { file_path: "/workspace/mockup.png", start_line: 0, end_line: 799 },
             rawOutput: "View mockup.png",
+          },
+          {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "structured-padded-read",
+            title: "Read `report.txt `",
+            kind: "read",
+            status: "completed",
+            rawInput: { file_path: "/workspace/report.txt " },
+          },
+          {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "structured-padded-location-read",
+            title: "Read `report.txt `",
+            kind: "read",
+            status: "completed",
+            locations: [{ path: "/workspace/report.txt " }],
           },
           {
             sessionUpdate: "tool_call_update",

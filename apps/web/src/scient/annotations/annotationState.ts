@@ -169,12 +169,12 @@ export async function removeAnnotation(
   toastManager.add({
     type: "success",
     title: isScientRegionAnchor(removed.anchor)
-      ? m(msg("Area removed", { $context: "a box marked on a PDF page" }))
+      ? m(msg({ context: "a box marked on a PDF page" })`Area removed`)
       : removed.highlighted
         ? m(msg("Highlight removed"))
         : m(msg("Note removed")),
     actionProps: {
-      children: m(msg("Undo", { $context: "verb, button that undoes a change" })),
+      children: m(msg({ context: "verb, button that undoes a change" })`Undo`),
       onClick: () => {
         void send(pdf, {
           action: "restore",
@@ -207,7 +207,7 @@ export async function removeUnplacedAnnotation(
         ? m(msg("Highlight removed"))
         : m(msg("Note removed")),
     actionProps: {
-      children: m(msg("Undo", { $context: "verb, button that undoes a change" })),
+      children: m(msg({ context: "verb, button that undoes a change" })`Undo`),
       onClick: () => {
         void send(pdf, {
           action: "restore",

@@ -80,7 +80,15 @@ import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
 // SCIENT-FORK:START
-import { applyThreadSectionsPrecondition } from "./scient/threadSections/settingsPrecondition.ts";
+import {
+  applyThreadSectionsPrecondition,
+  withDeletedSections,
+} from "./scient/threadSections/settingsPrecondition.ts";
+import {
+  makeThreadSectionSettingsGate,
+  type WithThreadSectionCatalog,
+  type WriteCatalog,
+} from "./scient/threadSections/settingsGate.ts";
 // SCIENT-FORK:END
 import {
   CODEX_SUBSCRIPTION_SHARING_UNAVAILABLE,
@@ -218,6 +226,8 @@ export function redactServerSettingsForClient(
   return redactMcpServerSecrets({
     ...shaped,
     legacyProjectSpeechWordWrites: {},
+    // SCIENT-FORK: section Undo history stays on the server.
+    threadSectionsDeleted: [],
     ...(LEGACY_WORDS_TRANSITION_ENABLED
       ? {}
       : {
@@ -399,6 +409,9 @@ export class ServerSettingsService extends Context.Service<
       patch: ServerSettingsPatch,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
+    // SCIENT-FORK: serialize thread filing with catalog edits from clients and agents.
+    readonly withThreadSectionCatalog: WithThreadSectionCatalog;
+
     readonly updateProviderInstance: (
       mutation: ProviderInstanceMutation,
       patch?: ServerSettingsPatch,
@@ -506,6 +519,8 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   });
   const currentSettingsRef = yield* Ref.make<ServerSettings>(initialSettings);
   const writeSemaphore = yield* Semaphore.make(1);
+  // SCIENT-FORK: serialize thread filing with catalog edits.
+  const sectionSettings = yield* makeThreadSectionSettingsGate();
   // SCIENT-FORK:START — agent feedback reads as off, as in the live service.
   const toTestEffective = (settings: ServerSettings) =>
     withScientAgentFeedbackOff(resolveTextGenerationProvider(settings));
@@ -538,6 +553,23 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   });
   // SCIENT-FORK:END
 
+  const updateSettings: WriteCatalog<ServerSettingsPatch> = (patch, deletedSections) =>
+    updateTestSettings((currentSettings) =>
+      translateLegacyProviderSettingsPatch(
+        currentSettings,
+        applyThreadSectionsPrecondition(currentSettings, patch),
+        "test settings",
+      ).pipe(
+        Effect.map((translatedPatch) =>
+          withDeletedSections(
+            applyServerSettingsPatch(currentSettings, translatedPatch),
+            translatedPatch,
+            deletedSections,
+          ),
+        ),
+      ),
+    );
+
   const service = {
     managedPolicy,
     start: Effect.void,
@@ -558,26 +590,29 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
         ),
       ),
     getSettings,
-    updateSettings: (patch) =>
-      updateTestSettings((currentSettings) =>
-        translateLegacyProviderSettingsPatch(currentSettings, patch, "test settings").pipe(
-          Effect.map((translatedPatch) =>
-            applyServerSettingsPatch(currentSettings, translatedPatch),
-          ),
-        ),
-      ),
+    // SCIENT-FORK:START — catalog settings and membership use the same gate.
+    withThreadSectionCatalog: sectionSettings.withCatalog(getSettings, updateSettings),
+    updateSettings: (patch) => sectionSettings.write(patch, updateSettings(patch)),
+    // SCIENT-FORK:END
     updateProviderInstance: (mutation, patch = {}) =>
-      updateTestSettings((currentSettings) =>
-        Effect.gen(function* () {
-          yield* ensureProviderInstanceMutationAllowed(currentSettings, mutation, "test settings");
-          const translatedPatch = yield* translateLegacyProviderSettingsPatch(
-            currentSettings,
-            patch,
-            "test settings",
-          );
-          const patched = applyServerSettingsPatch(currentSettings, translatedPatch);
-          return applyProviderInstanceMutation(patched, mutation);
-        }),
+      sectionSettings.write(
+        patch,
+        updateTestSettings((currentSettings) =>
+          Effect.gen(function* () {
+            yield* ensureProviderInstanceMutationAllowed(
+              currentSettings,
+              mutation,
+              "test settings",
+            );
+            const translatedPatch = yield* translateLegacyProviderSettingsPatch(
+              currentSettings,
+              applyThreadSectionsPrecondition(currentSettings, patch),
+              "test settings",
+            );
+            const patched = applyServerSettingsPatch(currentSettings, translatedPatch);
+            return applyProviderInstanceMutation(patched, mutation);
+          }),
+        ),
       ),
     updateProjectMcpServer: (projectId, name, server) =>
       updateTestSettings((currentSettings) =>
@@ -667,8 +702,9 @@ const isLegacyProviderConfig = Schema.is(Schema.Record(Schema.String, Schema.Unk
 
 /**
  * An MCP server written the way other agents' configs and server docs write one, as
- * `{command, args, env}` or `{url, headers}`, read as T3's shape. Its env and headers count
- * as secrets, so the load moves them to the secret store and rewrites the entry.
+ * `{command, args, env}` or `{url, headers, oauth}`, read as T3's shape. Its env, headers and
+ * OAuth client secret count as secrets, so the load moves them to the secret store and rewrites
+ * the entry.
  */
 function readMcpServerSnippet(entry: unknown): unknown {
   if (!Predicate.isObject(entry) || "transport" in entry) return entry;
@@ -682,8 +718,19 @@ function readMcpServerSnippet(entry: unknown): unknown {
     const transport = { type: "stdio", command: entry.command, args, env: variables(env) };
     return { ...enabled, transport: withoutUndefined(transport) };
   }
-  if (typeof entry.url === "string") {
-    const transport = { type: "http", url: entry.url, headers: variables(entry.headers) };
+  // Google's docs and some editors write `serverUrl`.
+  const url = typeof entry.url === "string" ? entry.url : entry.serverUrl;
+  if (typeof url === "string") {
+    const { oauth } = entry;
+    const transport = {
+      type: "http",
+      url,
+      headers: variables(entry.headers),
+      oauth:
+        Predicate.isObject(oauth) && typeof oauth.clientSecret === "string"
+          ? { ...oauth, clientSecret: { value: oauth.clientSecret } }
+          : oauth,
+    };
     return { ...enabled, transport: withoutUndefined(transport) };
   }
   return entry;
@@ -717,6 +764,25 @@ function readMcpServerSnippets(file: unknown): unknown {
   });
 }
 
+/** Drivers read `config.binaryPath` only, so one written beside `driver` moves into `config`. */
+function readInstanceBinaryPaths(file: unknown): unknown {
+  if (!Predicate.isObject(file) || !Predicate.isObject(file.providerInstances)) return file;
+  const providerInstances = Object.fromEntries(
+    Object.entries(file.providerInstances).map(([id, instance]) => {
+      if (!Predicate.isObject(instance) || typeof instance.binaryPath !== "string") {
+        return [id, instance];
+      }
+      const { binaryPath, ...rest } = instance;
+      const config = rest.config ?? {};
+      if (!Predicate.isObject(config) || Array.isArray(config) || config.binaryPath !== undefined) {
+        return [id, instance];
+      }
+      return [id, { ...rest, config: { ...config, binaryPath } }];
+    }),
+  );
+  return { ...file, providerInstances };
+}
+
 /**
  * A settings file as the server reads it: its settings, or the defaults when the file or its
  * legacy fields are rejected, with the cause. Pure, so the CLI reads files as the server does.
@@ -728,7 +794,9 @@ function decodeSettingsFile(
   const parsed = decodeSettingsFileJsonExit(raw);
   const decoded = Exit.isFailure(parsed)
     ? parsed
-    : decodePersistedServerSettingsExit(managed.withDefaults(readMcpServerSnippets(parsed.value)));
+    : decodePersistedServerSettingsExit(
+        managed.withDefaults(readInstanceBinaryPaths(readMcpServerSnippets(parsed.value))),
+      );
   const legacy = decodeLegacyProviderSettingsJsonExit(raw);
   const failure = Exit.isFailure(decoded)
     ? decoded.cause
@@ -747,6 +815,8 @@ function decodeSettingsFile(
           enablePreviewTunnel: false,
           enableAgentBrowserAccess: false,
           defaultRuntimeMode: "approval-required",
+          sidebarAutoSettleAfterDays: null,
+          sidebarAutoSettleOnMerge: false,
         };
   return { settings, legacy: Exit.isSuccess(legacy) ? legacy.value : undefined, failure };
 }
@@ -1198,6 +1268,8 @@ const make = Effect.gen(function* () {
       ),
     );
   const writeSemaphore = yield* Semaphore.make(1);
+  // SCIENT-FORK: serialize thread filing with catalog edits.
+  const sectionSettings = yield* makeThreadSectionSettingsGate();
   const cacheKey = "settings" as const;
   const changesPubSub = yield* PubSub.unbounded<ServerSettings>();
   const startedRef = yield* Ref.make(false);
@@ -2187,6 +2259,29 @@ const make = Effect.gen(function* () {
   });
   // SCIENT-FORK:END
 
+  const updateSettings: WriteCatalog<ServerSettingsPatch> = (patch, deletedSections) =>
+    updateAndPersistSettings(patch, (current) =>
+      ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
+        // SCIENT-FORK:START — thread-section edits apply only to the catalog they were based on.
+        Effect.andThen(
+          translateLegacyProviderSettingsPatch(
+            current,
+            // Callers read the catalog with the administrator's locks applied.
+            applyThreadSectionsPrecondition(managed.applyLocks(current), patch),
+            settingsPath,
+          ),
+        ),
+        Effect.map((translatedPatch) =>
+          withDeletedSections(
+            applyServerSettingsPatch(current, translatedPatch),
+            translatedPatch,
+            deletedSections,
+          ),
+        ),
+        // SCIENT-FORK:END
+      ),
+    );
+
   const service = {
     managedPolicy,
     start,
@@ -2237,34 +2332,29 @@ const make = Effect.gen(function* () {
     ),
     // SCIENT-FORK:END
     getSettings: getMaterializedSettings,
-    updateSettings: (patch) =>
-      updateAndPersistSettings(patch, (current) =>
-        ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
-          // SCIENT-FORK:START — thread-section edits apply only to the catalog they were based on.
-          Effect.andThen(
-            translateLegacyProviderSettingsPatch(
-              current,
-              applyThreadSectionsPrecondition(current, patch),
-              settingsPath,
-            ),
-          ),
-          Effect.map((translatedPatch) => applyServerSettingsPatch(current, translatedPatch)),
-          // SCIENT-FORK:END
-        ),
-      ),
+    // SCIENT-FORK:START — catalog settings and membership use the same gate.
+    withThreadSectionCatalog: sectionSettings.withCatalog(
+      getSettingsFromCache.pipe(Effect.map(managed.applyLocks)),
+      updateSettings,
+    ),
+    updateSettings: (patch) => sectionSettings.write(patch, updateSettings(patch)),
+    // SCIENT-FORK:END
     updateProviderInstance: (mutation, patch = {}) =>
-      updateAndPersistSettings(patch, (current) =>
-        Effect.gen(function* () {
-          yield* ensureSecretProviderWritesAllowed(patch, settingsPath);
-          yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
-          const translatedPatch = yield* translateLegacyProviderSettingsPatch(
-            current,
-            patch,
-            settingsPath,
-          );
-          const patched = applyServerSettingsPatch(current, translatedPatch);
-          return applyProviderInstanceMutation(patched, mutation);
-        }),
+      sectionSettings.write(
+        patch,
+        updateAndPersistSettings(patch, (current) =>
+          Effect.gen(function* () {
+            yield* ensureSecretProviderWritesAllowed(patch, settingsPath);
+            yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
+            const translatedPatch = yield* translateLegacyProviderSettingsPatch(
+              current,
+              applyThreadSectionsPrecondition(managed.applyLocks(current), patch),
+              settingsPath,
+            );
+            const patched = applyServerSettingsPatch(current, translatedPatch);
+            return applyProviderInstanceMutation(patched, mutation);
+          }),
+        ),
       ),
     updateProjectMcpServer: (projectId, name, server) =>
       updateAndPersistSettings({}, (current) =>

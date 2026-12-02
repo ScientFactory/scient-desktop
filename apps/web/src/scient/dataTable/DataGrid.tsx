@@ -7,7 +7,7 @@ import {
   type DataTableRow,
   type DataTableSort,
 } from "@t3tools/contracts";
-import { msg, useGT, useMessages } from "gt-react";
+import { msg, useGT, useMessages, plural, part } from "gt-react";
 import { ArrowDown, ArrowUp, Ellipsis, Search } from "lucide-react";
 import {
   useEffect,
@@ -468,7 +468,7 @@ export function DataGrid(props: DataGridProps) {
   if (error !== null)
     return (
       <FileSurfaceFailure
-        title={gt("Couldn't read this table")}
+        title={gt`Couldn't read this table`}
         description={error}
         onRetry={() => setAttempt((value) => value + 1)}
       />
@@ -501,17 +501,12 @@ export function DataGrid(props: DataGridProps) {
         >
           {shape.truncated ? (
             <p>
-              {gt("Only the first {count} rows are available. Search and sort use these rows.", {
-                count: shape.rowCount.toLocaleString(),
-              })}
+              {gt`Only the first ${{ count: shape.rowCount.toLocaleString() }} rows are available. Search and sort use these rows.`}
             </p>
           ) : null}
           {shape.columns.length < shape.columnCount ? (
             <p>
-              {gt("Showing the first {count} of {total} columns.", {
-                count: shape.columns.length.toLocaleString(),
-                total: shape.columnCount.toLocaleString(),
-              })}
+              {gt`Showing the first ${{ count: shape.columns.length.toLocaleString() }} of ${{ total: shape.columnCount.toLocaleString() }} columns.`}
             </p>
           ) : null}
         </div>
@@ -528,8 +523,8 @@ export function DataGrid(props: DataGridProps) {
                 nativeInput
                 size="compact"
                 type="search"
-                placeholder={gt("Search", { $context: "search field placeholder" })}
-                aria-label={gt("Search {table}", { table: props.label })}
+                placeholder={gt({ context: "search field placeholder" })`Search`}
+                aria-label={gt`Search ${{ table: props.label }}`}
                 value={searchText}
                 onChange={(event) => {
                   setSearchText(event.currentTarget.value);
@@ -557,7 +552,7 @@ export function DataGrid(props: DataGridProps) {
               >
                 <MenuTrigger
                   ref={actionTrigger}
-                  aria-label={gt("Grid actions")}
+                  aria-label={gt`Grid actions`}
                   render={(trigger, { open }) => (
                     <Button
                       {...trigger}
@@ -569,7 +564,7 @@ export function DataGrid(props: DataGridProps) {
                   )}
                 >
                   <Ellipsis aria-hidden="true" />
-                  {gt("Actions")}
+                  {gt`Actions`}
                 </MenuTrigger>
                 <MenuPopup keepMounted align="end" finalFocus={() => !launching.current}>
                   {props.enableMinimumFilter && columns.some(({ type }) => isNumericType(type)) ? (
@@ -609,10 +604,7 @@ export function DataGrid(props: DataGridProps) {
           </span>
           {minimum === null ? null : (
             <span className="min-w-0 wrap-anywhere">
-              {gt("Filter applied · {column} ≥ {value}", {
-                column: columns[minimum.column]?.name ?? "",
-                value: minimum.value.toLocaleString(),
-              })}
+              {gt`Filter applied · ${{ column: columns[minimum.column]?.name ?? "" }} ≥ ${{ value: minimum.value.toLocaleString() }}`}
             </span>
           )}
         </div>
@@ -725,9 +717,7 @@ export function DataGrid(props: DataGridProps) {
                           aria-colindex={column + 2}
                           aria-selected={selected}
                           aria-label={
-                            changed
-                              ? gt("{value} · changed", { value: value ?? gt("Missing") })
-                              : undefined
+                            changed ? gt`${{ value: value ?? gt`Missing` }} · changed` : undefined
                           }
                           className={cn(
                             "absolute top-0 h-full truncate border-r border-border/40 px-2 leading-7",
@@ -822,23 +812,13 @@ function tableCounts(shape: TableShape, resolve: MessageResolver): string {
   const rows =
     shape.matchCount === shape.rowCount
       ? resolve(
-          msg("{count, plural, one {{total} row} other {{total} rows}}", {
-            count: shape.rowCount,
-            total,
-          }),
+          msg`${plural({ count: shape.rowCount }, { one: part`${{ total }} row`, other: part`${{ total }} rows` })}`,
         )
       : resolve(
-          msg("{matches} of {count, plural, one {{total} row} other {{total} rows}}", {
-            count: shape.rowCount,
-            matches: shape.matchCount.toLocaleString(),
-            total,
-          }),
+          msg`${{ matches: shape.matchCount.toLocaleString() }} of ${plural({ count: shape.rowCount }, { one: part`${{ total }} row`, other: part`${{ total }} rows` })}`,
         );
   const columns = resolve(
-    msg("{count, plural, one {{columns} column} other {{columns} columns}}", {
-      count: shape.columnCount,
-      columns: shape.columnCount.toLocaleString(),
-    }),
+    msg`${plural({ count: shape.columnCount }, { one: part`${{ columns: shape.columnCount.toLocaleString() }} column`, other: part`${{ columns: shape.columnCount.toLocaleString() }} columns` })}`,
   );
   return `${rows} · ${columns}`;
 }

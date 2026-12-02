@@ -59,16 +59,12 @@ export function lastSyncLabel(
 ): string {
   if (input.lastSyncAt !== null) {
     return resolve(
-      msg("Last synced {time}", {
-        time: formatRelativeTimeLabel(new Date(input.lastSyncAt).toISOString(), undefined, resolve),
-      }),
+      msg`Last synced ${{ time: formatRelativeTimeLabel(new Date(input.lastSyncAt).toISOString(), undefined, resolve) }}`,
     );
   }
   if (input.completedSyncCount === 0) return resolve(msg("Not synced yet"));
   return resolve(
-    msg("Last synced {time}", {
-      time: formatRelativeTimeLabel(input.updatedAt, undefined, resolve),
-    }),
+    msg`Last synced ${{ time: formatRelativeTimeLabel(input.updatedAt, undefined, resolve) }}`,
   );
 }
 
@@ -129,7 +125,7 @@ export function OverleafFileChip(props: {
               size="xs"
               variant={attention ? "ghost-warning" : "ghost"}
               className="shrink-0"
-              aria-label={gt("Overleaf: {status}", { status: view.label })}
+              aria-label={gt`Overleaf: ${{ status: view.label }}`}
               data-overleaf-chip={view.state}
             />
           }
@@ -176,7 +172,7 @@ export function OverleafFileChip(props: {
           ) : (
             <MenuItem onClick={syncNow}>
               <RefreshCw aria-hidden className="size-4 text-muted-foreground" />
-              {linkedElsewhere ? gt("Sync the main copy") : gt("Sync now")}
+              {linkedElsewhere ? gt`Sync the main copy` : gt`Sync now`}
             </MenuItem>
           )}
           {seeChanges ? (
@@ -230,7 +226,7 @@ export function OverleafFileChip(props: {
                 size="icon-xs"
                 variant="ghost-muted"
                 aria-label={
-                  view.state === "syncing" ? gt("Syncing with Overleaf…") : gt("Sync with Overleaf")
+                  view.state === "syncing" ? gt`Syncing with Overleaf…` : gt`Sync with Overleaf`
                 }
                 disabled={view.state === "syncing"}
                 onClick={syncNow}
@@ -247,7 +243,7 @@ export function OverleafFileChip(props: {
             />
           </TooltipTrigger>
           <TooltipPopup>
-            {view.state === "syncing" ? gt("Syncing…") : gt("Sync with Overleaf")}
+            {view.state === "syncing" ? gt`Syncing…` : gt`Sync with Overleaf`}
           </TooltipPopup>
         </Tooltip>
       ) : null}

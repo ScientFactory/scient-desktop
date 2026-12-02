@@ -226,21 +226,21 @@ export function CursorInlineSetup(props: {
     run(
       "install",
       () => startReviewedCursorRuntimeAction(props.controller, "install"),
-      gt("Scient could not install Cursor CLI."),
+      gt`Scient could not install Cursor CLI.`,
       true,
     );
   const update = () =>
     run(
       updateOffer?.path === "external" ? "external-update" : "update",
       () => updateCursorRuntime(props.controller, props.provider),
-      gt("Scient could not update Cursor CLI."),
+      gt`Scient could not update Cursor CLI.`,
       true,
     );
   const repair = async () => {
     const provider = await run(
       "repair",
       () => startReviewedCursorRuntimeAction(props.controller, "repair"),
-      gt("Scient could not repair Cursor CLI."),
+      gt`Scient could not repair Cursor CLI.`,
       true,
     );
     if (
@@ -256,7 +256,7 @@ export function CursorInlineSetup(props: {
     await run(
       "cancel-runtime",
       () => props.controller.cancelRuntime(activeRuntimeOperation.operationId),
-      gt("Scient could not cancel Cursor setup."),
+      gt`Scient could not cancel Cursor setup.`,
     );
   };
 
@@ -264,7 +264,7 @@ export function CursorInlineSetup(props: {
     run(
       "sign-in",
       () => startCursorBrowserSignIn(props.controller),
-      gt("Scient could not start Cursor sign in."),
+      gt`Scient could not start Cursor sign in.`,
     );
 
   const cancelSignIn = async () => {
@@ -272,7 +272,7 @@ export function CursorInlineSetup(props: {
     await run(
       "cancel-sign-in",
       () => props.controller.cancelConnection(activeConnectionOperation.operationId),
-      gt("Scient could not cancel Cursor sign in."),
+      gt`Scient could not cancel Cursor sign in.`,
     );
   };
 
@@ -299,10 +299,10 @@ export function CursorInlineSetup(props: {
           icon={<LoaderIcon className="size-5 animate-spin text-primary" />}
           title={
             action === "update"
-              ? gt("Updating Cursor CLI")
+              ? gt`Updating Cursor CLI`
               : action === "repair"
-                ? gt("Repairing Cursor CLI")
-                : gt("Installing Cursor CLI")
+                ? gt`Repairing Cursor CLI`
+                : gt`Installing Cursor CLI`
           }
         />
         <AssistedSetupActions>
@@ -341,14 +341,14 @@ export function CursorInlineSetup(props: {
   }
 
   if (needsRuntimeRepair) {
-    const error = localError ?? runtimeOperation?.message ?? gt("The Cursor CLI operation failed.");
+    const error = localError ?? runtimeOperation?.message ?? gt`The Cursor CLI operation failed.`;
     return (
       <AssistedSetupFrame>
         <AssistedSetupStatus
           body={error}
           icon={<TriangleAlertIcon className="size-5 text-warning" />}
           role="alert"
-          title={gt("Cursor CLI needs repair")}
+          title={gt`Cursor CLI needs repair`}
         />
         <AssistedSetupActions>
           <Button onClick={() => void repair()} size="sm" type="button" variant="ghost-primary">
@@ -369,13 +369,8 @@ export function CursorInlineSetup(props: {
           body={
             error ??
             (canInstall
-              ? gt("Cursor CLI is not installed on {computer}.", {
-                  computer: providerRuntimeComputerLabel(props.provider, messages),
-                })
-              : gt(
-                  "Assisted installation is not available for {computer}. You can use an existing Cursor CLI installation.",
-                  { computer: providerRuntimeComputerLabel(props.provider, messages) },
-                ))
+              ? gt`Cursor CLI is not installed on ${{ computer: providerRuntimeComputerLabel(props.provider, messages) }}.`
+              : gt`Assisted installation is not available for ${{ computer: providerRuntimeComputerLabel(props.provider, messages) }}. You can use an existing Cursor CLI installation.`)
           }
           icon={
             error ? (
@@ -385,19 +380,19 @@ export function CursorInlineSetup(props: {
             )
           }
           role={error ? "alert" : undefined}
-          title={error ? gt("Cursor CLI installation couldn’t finish") : gt("Install Cursor CLI")}
+          title={error ? gt`Cursor CLI installation couldn’t finish` : gt`Install Cursor CLI`}
         />
         {canInstall ? (
           <AssistedSetupActions>
             <Button
-              aria-label={error ? gt("Retry installation of Cursor CLI") : gt("Install Cursor CLI")}
+              aria-label={error ? gt`Retry installation of Cursor CLI` : gt`Install Cursor CLI`}
               onClick={() => void install()}
               size="sm"
               type="button"
               variant="ghost-primary"
             >
               {error ? <RefreshCwIcon aria-hidden /> : <DownloadIcon aria-hidden />}
-              {error ? gt("Retry installation") : gt("Install")}
+              {error ? gt`Retry installation` : gt`Install`}
             </Button>
           </AssistedSetupActions>
         ) : null}
@@ -417,7 +412,7 @@ export function CursorInlineSetup(props: {
             starting
               ? (props.provider.connection?.startingMessage ?? DEFAULT_PROVIDER_STARTING_MESSAGE)
               : verifying
-                ? gt("Finding models for your account…")
+                ? gt`Finding models for your account…`
                 : page.body
           }
           icon={
@@ -432,10 +427,10 @@ export function CursorInlineSetup(props: {
           role={openFailure ? "alert" : undefined}
           title={
             verifying
-              ? gt("Checking your account")
+              ? gt`Checking your account`
               : page.blocked && !starting
-                ? gt("Sign-in page blocked")
-                : gt("Finish signing in")
+                ? gt`Sign-in page blocked`
+                : gt`Finish signing in`
           }
         />
         <AssistedSetupActions>
@@ -449,13 +444,13 @@ export function CursorInlineSetup(props: {
             >
               <ExternalLinkIcon aria-hidden />{" "}
               {page.notOpenedHere || page.blocked
-                ? gt("Open Cursor sign-in")
-                : gt("Reopen Cursor sign-in")}
+                ? gt`Open Cursor sign-in`
+                : gt`Reopen Cursor sign-in`}
             </Button>
           ) : null}
           {activeConnectionOperation ? (
             <Button
-              aria-label={gt("Cancel Cursor sign-in")}
+              aria-label={gt`Cancel Cursor sign-in`}
               disabled={pendingAction === "cancel-sign-in"}
               onClick={() => void cancelSignIn()}
               size="sm"
@@ -478,10 +473,10 @@ export function CursorInlineSetup(props: {
           body={
             props.provider.message ??
             (hasModels
-              ? gt("Cursor is connected, but its readiness check did not finish.")
-              : gt("Cursor is connected but did not report an available model."))
+              ? gt`Cursor is connected, but its readiness check did not finish.`
+              : gt`Cursor is connected but did not report an available model.`)
           }
-          title={gt("Cursor needs attention")}
+          title={gt`Cursor needs attention`}
           warning
           diagnostics={runtimeDiagnostics}
         />
@@ -513,7 +508,7 @@ export function CursorInlineSetup(props: {
       <AssistedSetupStatusFrame
         accountAction={props.accountAction}
         body={accountDescription(props.provider, messages)}
-        title={gt("Cursor is ready")}
+        title={gt`Cursor is ready`}
       />
     );
   }
@@ -522,8 +517,8 @@ export function CursorInlineSetup(props: {
     return (
       <AssistedSetupStatusFrame
         accountAction={props.accountAction}
-        body={props.provider.message ?? gt("Cursor's account or model check did not finish.")}
-        title={gt("Cursor needs attention")}
+        body={props.provider.message ?? gt`Cursor's account or model check did not finish.`}
+        title={gt`Cursor needs attention`}
         warning
       />
     );
@@ -534,10 +529,10 @@ export function CursorInlineSetup(props: {
       <AssistedSetupStatusFrame
         body={
           isReady
-            ? gt("This Cursor setup does not require account sign-in.")
-            : (props.provider.message ?? gt("Cursor did not report an available model."))
+            ? gt`This Cursor setup does not require account sign-in.`
+            : (props.provider.message ?? gt`Cursor did not report an available model.`)
         }
-        title={isReady ? gt("Cursor is ready") : gt("Cursor needs attention")}
+        title={isReady ? gt`Cursor is ready` : gt`Cursor needs attention`}
         warning={!isReady}
         diagnostics={isReady ? undefined : runtimeDiagnostics}
       />
@@ -548,11 +543,9 @@ export function CursorInlineSetup(props: {
     return (
       <AssistedSetupFrame>
         <AssistedSetupStatus
-          body={gt(
-            "This Cursor instance uses external credentials or custom settings. Manage them in provider Settings.",
-          )}
+          body={gt`This Cursor instance uses external credentials or custom settings. Manage them in provider Settings.`}
           icon={<ShieldCheckIcon className="size-5 text-primary" />}
-          title={gt("Custom Cursor setup")}
+          title={gt`Custom Cursor setup`}
         />
       </AssistedSetupFrame>
     );
@@ -565,7 +558,7 @@ export function CursorInlineSetup(props: {
       <AssistedSetupStatus
         body={
           signInError ??
-          gt("Sign in with your existing Cursor subscription. Scient never sees your password.")
+          gt`Sign in with your existing Cursor subscription. Scient never sees your password.`
         }
         icon={
           signInError ? (
@@ -575,18 +568,18 @@ export function CursorInlineSetup(props: {
           )
         }
         role={signInError ? "alert" : undefined}
-        title={signInError ? gt("Cursor sign-in didn’t finish") : gt("Sign in required")}
+        title={signInError ? gt`Cursor sign-in didn’t finish` : gt`Sign in required`}
       />
       <AssistedSetupActions>
         <Button
-          aria-label={signInError ? gt("Try again to sign in to Cursor") : undefined}
+          aria-label={signInError ? gt`Try again to sign in to Cursor` : undefined}
           onClick={() => void signIn()}
           size="sm"
           type="button"
           variant="ghost-primary"
         >
           {signInError ? <RefreshCwIcon aria-hidden /> : <ExternalLinkIcon aria-hidden />}
-          {signInError ? gt("Try again") : gt("Sign in to Cursor")}
+          {signInError ? gt`Try again` : gt`Sign in to Cursor`}
         </Button>
       </AssistedSetupActions>
       {signInError && !props.managedRuntimePresentedExternally ? (

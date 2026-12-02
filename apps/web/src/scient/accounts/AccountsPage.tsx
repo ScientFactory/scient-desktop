@@ -1,4 +1,4 @@
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import {
@@ -267,9 +267,7 @@ export function AccountRow({
       {...clickableAccountRow(onOpen ?? onEdit)}
       {...(onOpen ? { "aria-expanded": expanded ?? false } : {})}
       aria-label={
-        onOpen
-          ? gt("Details for {name}", { name: account.name })
-          : gt("Edit {name}", { name: account.name })
+        onOpen ? gt`Details for ${{ name: account.name }}` : gt`Edit ${{ name: account.name }}`
       }
       title={
         <span className="flex min-w-0 items-center gap-3">
@@ -292,7 +290,7 @@ export function AccountRow({
                   ? [
                       university
                         ? (university.institution?.domain ?? details.username ?? details.sites[0])
-                        : (details.username ?? gt("Browser sign-in")),
+                        : (details.username ?? gt`Browser sign-in`),
                       profiles.find(
                         (profile) =>
                           profile.id ===
@@ -311,7 +309,7 @@ export function AccountRow({
                         .join(" · ") || messages(KIND_LABELS.website)
                     : [
                         keptFor
-                          ? gt("Only for {use}", { use: keptFor.name })
+                          ? gt`Only for ${{ use: keptFor.name }}`
                           : messages(KIND_LABELS[details.kind]),
                         "sites" in details
                           ? details.sites.join(", ")
@@ -342,12 +340,12 @@ export function AccountRow({
                 render={
                   <span
                     role="img"
-                    aria-label={gt("Needs attention")}
+                    aria-label={gt`Needs attention`}
                     className="size-1.5 shrink-0 self-center rounded-full bg-amber-500"
                   />
                 }
               />
-              <TooltipPopup>{account.statusMessage ?? gt("Needs attention")}</TooltipPopup>
+              <TooltipPopup>{account.statusMessage ?? gt`Needs attention`}</TooltipPopup>
             </Tooltip>
           ) : null}
         </span>
@@ -516,8 +514,8 @@ export function AccountRow({
                     }
                   >
                     {account.controls.permission === "full"
-                      ? gt("Permission: Full")
-                      : gt("Permission: Read only")}
+                      ? gt`Permission: Full`
+                      : gt`Permission: Read only`}
                   </MenuItem>
                 ) : null}
                 <ScopeSubmenu
@@ -538,7 +536,7 @@ export function AccountRow({
                 setBusy(false);
               }}
             >
-              {onRemove ? gt("Remove…") : gt("Remove")}
+              {onRemove ? gt`Remove…` : gt`Remove`}
             </MenuItem>
           </ControlsMenu>
         </div>
@@ -592,11 +590,11 @@ function ManagedAccountRow({
       </span>
       {row.state ? (
         <Badge variant={row.repair ? "warning" : "outline"}>
-          {row.repair ? gt("Reconnect · {state}", { state: row.state }) : row.state}
+          {row.repair ? gt`Reconnect · ${{ state: row.state }}` : row.state}
         </Badge>
       ) : (
         <span className="shrink-0 text-xs text-muted-foreground">
-          {row.kind === "extension" ? gt("Extensions") : MANAGED_IN[row.kind]} ›
+          {row.kind === "extension" ? gt`Extensions` : MANAGED_IN[row.kind]} ›
         </span>
       )}
     </>
@@ -631,7 +629,7 @@ function ManagedAccountRow({
 const SOURCE_CONTROL_VIA = {
   gh: "GitHub CLI",
   app: "Scient for GitHub",
-  token: msg("Token", { $context: "GitHub sign-in method, a personal access token" }),
+  token: msg({ context: "GitHub sign-in method, a personal access token" })`Token`,
 } as const;
 
 /** One GitHub login with a chip per use; each chip shows that use's own state. */
@@ -650,8 +648,8 @@ function GitHubIdentityRow({ identity }: { identity: GitHubIdentity }) {
           {identity.sourceControl ? (
             <Badge variant="success" render={<Link to="/settings/source-control" />}>
               {via
-                ? gt("Source Control · {via}", { via: messages(SOURCE_CONTROL_VIA[via]) })
-                : gt("Source Control")}
+                ? gt`Source Control · ${{ via: messages(SOURCE_CONTROL_VIA[via]) }}`
+                : gt`Source Control`}
             </Badge>
           ) : null}
           {connector ? (
@@ -665,10 +663,10 @@ function GitHubIdentityRow({ identity }: { identity: GitHubIdentity }) {
               }
             >
               {connector.status === "connected"
-                ? gt("Connector")
+                ? gt`Connector`
                 : connector.status === "needs-auth"
-                  ? gt("Connector · Needs sign-in")
-                  : gt("Connector · Account missing")}
+                  ? gt`Connector · Needs sign-in`
+                  : gt`Connector · Account missing`}
             </Badge>
           ) : null}
         </span>
@@ -769,10 +767,8 @@ export function SavedPasswordsDialog({
           <div className="grid gap-3">
             <Input
               type="search"
-              aria-label={gt("Find a saved password")}
-              placeholder={gt("Search {count, plural, one {{count} site} other {{count} sites}}", {
-                count: accounts.length,
-              })}
+              aria-label={gt`Find a saved password`}
+              placeholder={gt`Search ${plural({ count: accounts.length }, { one: part`${{ count: accounts.length }} site`, other: part`${{ count: accounts.length }} sites` })}`}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
@@ -807,11 +803,9 @@ export function SavedPasswordsDialog({
                             copy.secrets.password?.refusedAt !== undefined ||
                             copy.signIn?.state === "password-rejected",
                         )
-                          ? gt("Password refused")
+                          ? gt`Password refused`
                           : login.workedAt
-                            ? gt("Worked {time}", {
-                                time: formatRelativeTimeLabel(login.workedAt, undefined, messages),
-                              })
+                            ? gt`Worked ${{ time: formatRelativeTimeLabel(login.workedAt, undefined, messages) }}`
                             : undefined,
                       ]
                         .filter(Boolean)
@@ -827,7 +821,7 @@ export function SavedPasswordsDialog({
                                 size="xs"
                                 variant="ghost"
                                 disabled={!canWrite}
-                                aria-label={gt("Remove {name}", { name: username ?? account.name })}
+                                aria-label={gt`Remove ${{ name: username ?? account.name }}`}
                                 onClick={(event) => {
                                   event.stopPropagation();
                                   void removeAccounts(copies, username ?? account.name);
@@ -847,7 +841,7 @@ export function SavedPasswordsDialog({
                               openLogin();
                             }}
                           >
-                            {gt("{count} copies", { count: copies.length })}
+                            {gt`${{ count: copies.length }} copies`}
                           </Button>
                         ) : undefined
                       }
@@ -948,7 +942,7 @@ export function MainSiteChoice({
     if (outcome === "copied" || outcome === "same")
       toastManager.add({
         type: "success",
-        title: m(msg("Copied {from}''s Google sign-in into Main", { from })),
+        title: m(msg`Copied ${{ from }}'s Google sign-in into Main`),
       });
     else if (outcome === "conflict")
       toastManager.add({
@@ -973,7 +967,7 @@ export function MainSiteChoice({
             <Button
               size="icon-xs"
               variant="ghost"
-              aria-label={gt("Who Main uses on {site}", { site: account.name })}
+              aria-label={gt`Who Main uses on ${{ site: account.name }}`}
               onClick={(event) => event.stopPropagation()}
             />
           }
@@ -1134,9 +1128,7 @@ export function ApiKeysDialog({
     void navigate({ to: href });
   };
   const openLabel = (label: string, href: ApiKeyRow["uses"][number]["href"]) =>
-    href === "/settings/custom-models"
-      ? gt("Open Custom models")
-      : gt("Open {label} settings", { label });
+    href === "/settings/custom-models" ? gt`Open Custom models` : gt`Open ${{ label }} settings`;
   const keep = async (row: ApiKeyRow) => {
     if (keeping.current.has(row.id)) return;
     keeping.current.add(row.id);
@@ -1151,11 +1143,11 @@ export function ApiKeysDialog({
     if (row.stored === "files") onKept(row.file, row.name);
     toastManager.add({
       type: "success",
-      title: m(msg("Kept {name} in Accounts", { name: row.name })),
+      title: m(msg`Kept ${{ name: row.name }} in Accounts`),
     });
   };
   return (
-    <ListDialog title={gt("API keys")} onClose={onClose} agentAccess={agentAccess}>
+    <ListDialog title={gt`API keys`} onClose={onClose} agentAccess={agentAccess}>
       {rows.map((row) =>
         row.stored === "accounts" ? (
           <AccountRow
@@ -1170,11 +1162,11 @@ export function ApiKeysDialog({
                 {row.service || messages(KIND_LABELS["api-key"])}
                 {row.uses.length ? (
                   <span className="block whitespace-normal">
-                    {gt("Used by {consumers}", {
+                    {gt`Used by ${{
                       consumers: new Intl.ListFormat(undefined, { type: "conjunction" }).format(
                         row.uses.map((use) => keyUseLabel({ ...use, refused: false }, messages)),
                       ),
-                    })}
+                    }}`}
                   </span>
                 ) : null}
                 {row.uses.some(({ link }) => link) &&
@@ -1186,16 +1178,16 @@ export function ApiKeysDialog({
                 ) : null}
                 {row.uses.some((use) => use.refused) ? (
                   <span className="block whitespace-normal text-destructive-foreground">
-                    {gt("Refused by {uses}", {
+                    {gt`Refused by ${{
                       uses: new Intl.ListFormat(undefined, { type: "conjunction" }).format(
                         row.uses.filter((use) => use.refused).map((use) => keyUseLabel(use)),
                       ),
-                    })}
+                    }}`}
                   </span>
                 ) : null}
                 {row.files.length ? (
                   <span className="block whitespace-normal">
-                    {gt("From {files}", { files: row.files.join(", ") })}
+                    {gt`From ${{ files: row.files.join(", ") }}`}
                   </span>
                 ) : null}
               </>
@@ -1230,7 +1222,7 @@ export function ApiKeysDialog({
                             });
                           }}
                         >
-                          {gt("Open {name}", { name: use.consumerName ?? use.label })}
+                          {gt`Open ${{ name: use.consumerName ?? use.label }}`}
                         </MenuItem>,
                       ]
                     : [],
@@ -1256,9 +1248,7 @@ export function ApiKeysDialog({
           <SettingsRow
             key={row.id}
             {...(row.uses[0] ? clickableAccountRow(() => open(row.uses[0]!.href)) : {})}
-            aria-label={
-              row.uses[0] ? gt("Open where {name} is used", { name: row.name }) : undefined
-            }
+            aria-label={row.uses[0] ? gt`Open where ${{ name: row.name }} is used` : undefined}
             title={
               <span className="flex min-w-0 items-center gap-3">
                 <span className="flex size-10 shrink-0 items-center justify-center rounded-[25%] bg-muted">
@@ -1277,8 +1267,8 @@ export function ApiKeysDialog({
                 {row.stored === "agent" && savedKeys.length ? (
                   <span className="w-36 shrink-0">
                     <ApiKeyAccountPicker
-                      aria-label={gt("Key in Accounts for {name}", { name: row.name })}
-                      emptyLabel={gt("Its own key")}
+                      aria-label={gt`Key in Accounts for ${{ name: row.name }}`}
+                      emptyLabel={gt`Its own key`}
                       options={savedKeys}
                       size="xs"
                       value=""
@@ -1321,8 +1311,8 @@ export function ApiKeysDialog({
             <DialogHeader>
               <DialogTitle>
                 {affectedKey.kind === "remove"
-                  ? gt("Remove {name}?", { name: affectedKey.row.name })
-                  : gt("Replace {name}?", { name: affectedKey.row.name })}
+                  ? gt`Remove ${{ name: affectedKey.row.name }}?`
+                  : gt`Replace ${{ name: affectedKey.row.name }}?`}
               </DialogTitle>
             </DialogHeader>
             <DialogPanel>
@@ -1337,8 +1327,8 @@ export function ApiKeysDialog({
                 <div className="space-y-2 text-sm text-muted-foreground">
                   <p>
                     {affectedKey.kind === "remove"
-                      ? gt("These connections will need a key again.")
-                      : gt("These connections will use the replacement key.")}
+                      ? gt`These connections will need a key again.`
+                      : gt`These connections will use the replacement key.`}
                   </p>
                   <ul className="list-disc pl-5">
                     {affectedKey.row.uses.map((use) => (
@@ -1381,7 +1371,7 @@ export function ApiKeysDialog({
                     if (removed) setAffectedKey(null);
                   }}
                 >
-                  {affectedKey.kind === "remove" ? gt("Remove key") : gt("Continue")}
+                  {affectedKey.kind === "remove" ? gt`Remove key` : gt`Continue`}
                 </Button>
               </div>
             </DialogPanel>
@@ -1397,12 +1387,12 @@ function signInCodesDetail(snapshot: AccountsSnapshot, gt: ReturnType<typeof use
   const host = snapshot.codeSourcesHost;
   if (!host)
     return snapshot.codeSources?.messages
-      ? gt("Messages", { $context: "the macOS Messages app" })
-      : gt("You type them in");
-  if (!snapshot.codeSources?.messages) return gt("Off on {computer}", { computer: host.computer });
+      ? gt({ context: "the macOS Messages app" })`Messages`
+      : gt`You type them in`;
+  if (!snapshot.codeSources?.messages) return gt`Off on ${{ computer: host.computer }}`;
   return host.readable
-    ? gt("Enabled on {computer}", { computer: host.computer })
-    : gt("Needs Full Disk Access on {computer}", { computer: host.computer });
+    ? gt`Enabled on ${{ computer: host.computer }}`
+    : gt`Needs Full Disk Access on ${{ computer: host.computer }}`;
 }
 
 /** Codes from Messages and Mail on the server's Mac, where sign-ins run. */
@@ -1465,14 +1455,12 @@ export function SignInCodesDialog({
     else setChosen(sources);
   };
   const relaunch = window.desktopBridge?.accounts?.relaunch;
-  const title = host
-    ? gt("Codes from {computer}", { computer: host.computer })
-    : gt("Codes from this Mac");
+  const title = host ? gt`Codes from ${{ computer: host.computer }}` : gt`Codes from this Mac`;
   return (
-    <ListDialog title={gt("Sign-in codes")} onClose={onClose}>
+    <ListDialog title={gt`Sign-in codes`} onClose={onClose}>
       <SettingsRow
         title={title}
-        description={gt("Messages and Mail. Needs Full Disk Access.")}
+        description={gt`Messages and Mail. Needs Full Disk Access.`}
         control={
           <Switch
             aria-label={title}
@@ -1486,8 +1474,8 @@ export function SignInCodesDialog({
         <SettingsRow
           title={
             remote
-              ? gt("Allow Scient in Full Disk Access on {computer}", { computer: remote.computer })
-              : gt("macOS hasn't given Scient access")
+              ? gt`Allow Scient in Full Disk Access on ${{ computer: remote.computer }}`
+              : gt`macOS hasn't given Scient access`
           }
           control={
             remote ? null : returned && relaunch ? (
@@ -1700,7 +1688,7 @@ function AccountsContent({
       <ProfileChangesBand environmentId={environmentId} snapshot={snapshot} canWrite={canWrite} />
       <SettingsSection
         id="accounts-list"
-        title={gt("Accounts")}
+        title={gt`Accounts`}
         headerAction={
           <Button
             size="xs"
@@ -1719,22 +1707,16 @@ function AccountsContent({
                     : result.value.checked
                       ? result.value.skipped
                         ? m(
-                            msg(
-                              "{count, plural, one {Checked {count} sign-in} other {Checked {count} sign-ins}} · skipped {skipped}",
-                              { count: result.value.checked, skipped: result.value.skipped },
-                            ),
+                            msg`${plural({ count: result.value.checked }, { one: part`Checked ${{ count: result.value.checked }} sign-in`, other: part`Checked ${{ count: result.value.checked }} sign-ins` })} · skipped ${{ skipped: result.value.skipped }}`,
                           )
                         : m(
-                            msg(
-                              "{count, plural, one {Checked {count} sign-in} other {Checked {count} sign-ins}}",
-                              { count: result.value.checked },
-                            ),
+                            msg`${plural({ count: result.value.checked }, { one: part`Checked ${{ count: result.value.checked }} sign-in`, other: part`Checked ${{ count: result.value.checked }} sign-ins` })}`,
                           )
                       : m(msg("No sign-ins to check yet")),
                 });
             }}
           >
-            {checking ? gt("Checking…") : gt("Check my accounts")}
+            {checking ? gt`Checking…` : gt`Check my accounts`}
           </Button>
         }
         titleAction={
@@ -1744,7 +1726,7 @@ function AccountsContent({
                 <Button
                   size="icon-xs"
                   variant="ghost"
-                  aria-label={gt("Add", { $context: "verb, adds an account" })}
+                  aria-label={gt({ context: "verb, adds an account" })`Add`}
                   disabled={!canWrite}
                 />
               }
@@ -1765,10 +1747,10 @@ function AccountsContent({
         <AccountsStatusLine environmentId={environmentId} />
         <SettingsRow
           id="accounts-agent-access"
-          title={gt("Let agents use your accounts")}
+          title={gt`Let agents use your accounts`}
           control={
             <Switch
-              aria-label={gt("Let agents use your accounts")}
+              aria-label={gt`Let agents use your accounts`}
               checked={snapshot.agentAccess}
               disabled={!canWrite}
               onCheckedChange={(enabled) => void setAccess({ enabled })}
@@ -1778,10 +1760,10 @@ function AccountsContent({
         {snapshot.renewAutomatically === undefined ? null : (
           <SettingsRow
             id="accounts-renew-automatically"
-            title={gt("Renew sign-ins automatically")}
+            title={gt`Renew sign-ins automatically`}
             control={
               <Switch
-                aria-label={gt("Renew sign-ins automatically")}
+                aria-label={gt`Renew sign-ins automatically`}
                 checked={snapshot.renewAutomatically}
                 disabled={!canWrite}
                 onCheckedChange={(enabled) => void setRenew({ enabled })}
@@ -1791,7 +1773,7 @@ function AccountsContent({
         )}
         {!snapshot.accounts.length ? (
           <SettingsRow
-            title={gt("No accounts")}
+            title={gt`No accounts`}
             control={
               <Button
                 size="xs"
@@ -1847,21 +1829,15 @@ function AccountsContent({
           <ListRow
             id="accounts-saved-passwords"
             icon={<KeyRoundIcon />}
-            title={gt("Saved passwords")}
-            openLabel={gt("Show saved passwords")}
+            title={gt`Saved passwords`}
+            openLabel={gt`Show saved passwords`}
             detail={
               importingPasswords
-                ? gt("Importing… {count, plural, one {{count} site} other {{count} sites}}", {
-                    count: savedPasswords.length,
-                  })
+                ? gt`Importing… ${plural({ count: savedPasswords.length }, { one: part`${{ count: savedPasswords.length }} site`, other: part`${{ count: savedPasswords.length }} sites` })}`
                 : [
-                    gt("{count, plural, one {{count} site} other {{count} sites}}", {
-                      count: savedPasswords.length,
-                    }),
+                    gt`${plural({ count: savedPasswords.length }, { one: part`${{ count: savedPasswords.length }} site`, other: part`${{ count: savedPasswords.length }} sites` })}`,
                     needYou
-                      ? gt("{count, plural, one {{count} needs you} other {{count} need you}}", {
-                          count: needYou,
-                        })
+                      ? gt`${plural({ count: needYou }, { one: part`${{ count: needYou }} needs you`, other: part`${{ count: needYou }} need you` })}`
                       : undefined,
                   ]
                     .filter(Boolean)
@@ -1875,18 +1851,18 @@ function AccountsContent({
             title={snapshot.detachedKeyLinks
               .map(({ instanceId, variable }) => instanceId + " · " + variable)
               .join(", ")}
-            description={gt("No longer linked")}
+            description={gt`No longer linked`}
           />
         ) : null}
         {keys.length ? (
           <ListRow
             id="accounts-api-keys"
             icon={<KeyRoundIcon />}
-            title={gt("API keys")}
-            openLabel={gt("Show api keys")}
+            title={gt`API keys`}
+            openLabel={gt`Show api keys`}
             detail={[
-              gt("{count, plural, one {{count} key} other {{count} keys}}", { count: keys.length }),
-              keysToKeep ? gt("{count} not in Accounts", { count: keysToKeep }) : undefined,
+              gt`${plural({ count: keys.length }, { one: part`${{ count: keys.length }} key`, other: part`${{ count: keys.length }} keys` })}`,
+              keysToKeep ? gt`${{ count: keysToKeep }} not in Accounts` : undefined,
             ]
               .filter(Boolean)
               .join(" · ")}
@@ -1900,8 +1876,8 @@ function AccountsContent({
           <ListRow
             id="accounts-sign-in-codes"
             icon={<MessageSquareIcon />}
-            title={gt("Sign-in codes")}
-            openLabel={gt("Show sign-in codes")}
+            title={gt`Sign-in codes`}
+            openLabel={gt`Show sign-in codes`}
             detail={signInCodesDetail(snapshot, gt)}
             onOpen={() => setDialog("sign-in-codes")}
           />
@@ -1909,10 +1885,10 @@ function AccountsContent({
         {managedRows.length || githubRows.length || signedOut.length ? (
           <ListRow
             icon={<LinkIcon />}
-            title={gt("Apps and connectors")}
-            openLabel={gt("Show apps and connectors")}
+            title={gt`Apps and connectors`}
+            openLabel={gt`Show apps and connectors`}
             detail={[
-              signedOut.length ? gt("{count} signed out", { count: signedOut.length }) : undefined,
+              signedOut.length ? gt`${{ count: signedOut.length }} signed out` : undefined,
               ...githubRows.map((row) => row.login),
               ...managedRows.map((row) => row.name),
             ]
@@ -2042,15 +2018,15 @@ function AccountsContent({
         />
       ) : null}
       {dialog === "apps" ? (
-        <ListDialog title={gt("Apps and connectors")} onClose={() => setDialog(null)}>
+        <ListDialog title={gt`Apps and connectors`} onClose={() => setDialog(null)}>
           {signedOut.map((provider) => (
             <SettingsRow
               key={provider.instanceId}
               title={provider.displayName ?? provider.instanceId}
-              description={gt("Signed out")}
+              description={gt`Signed out`}
               control={
                 <Button size="xs" variant="outline" render={<Link to="/settings/providers" />}>
-                  {gt("Reconnect")}
+                  {gt`Reconnect`}
                 </Button>
               }
             />
@@ -2122,7 +2098,7 @@ function AccountsEnvironment({
   const gt = useGT();
   if (!data)
     return (
-      <SettingsSection title={gt("Accounts")}>
+      <SettingsSection title={gt`Accounts`}>
         <AccountsStatusLine environmentId={environmentId} />
       </SettingsSection>
     );
@@ -2145,8 +2121,8 @@ export function AccountsPage({ link = {} }: { link?: AccountsLink }) {
       {environmentId ? (
         <AccountsEnvironment key={environmentId} environmentId={environmentId} link={link} />
       ) : (
-        <SettingsSection title={gt("Accounts")}>
-          <SettingsRow title={gt("No computer connected")} />
+        <SettingsSection title={gt`Accounts`}>
+          <SettingsRow title={gt`No computer connected`} />
         </SettingsSection>
       )}
     </SettingsPageContainer>

@@ -1,6 +1,9 @@
 import type { ThreadSection } from "@t3tools/contracts";
 
-import { GENERAL_SECTION_GROUP_ID, normalizeSectionName } from "./logic";
+import {
+  GENERAL_SECTION_GROUP_ID,
+  normalizeSectionName,
+} from "@t3tools/shared/threadSectionCatalog";
 
 /** Recent sections lead the list only when the rest would not fit at a glance. */
 const RECENT_SECTION_LIMIT = 5;

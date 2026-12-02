@@ -50,6 +50,7 @@ import {
   antigravityApprovalOptions,
   antigravitySwarmAddChildSessionId,
   antigravitySwarmAddModel,
+  antigravityToolMayChangeOutlivingSubagents,
   antigravityToolOutlivesPrompt,
   antigravityCommandOutlivesPrompt,
   antigravitySubagentOutput,
@@ -488,15 +489,16 @@ export function makeAntigravityAcpAdapterFlavor(
     ...(profileDirectory === undefined
       ? {}
       : {
-          // SCIENT-FORK: the session's delivered connectors say whose tool server failed.
-          watchPromptOutcome: (sessionId: string, delivery) =>
-            watchAntigravityPromptOutcome(profileDirectory, sessionId, delivery),
-          subagentsOutlivingPrompt: ({ sessionId, nativeTaskIds }) =>
+          watchPromptOutcome: (sessionId, turnStart, delivery) =>
+            watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart, delivery),
+          subagentsOutlivingPrompt: ({ sessionId, nativeTaskIds, childSessionIds }) =>
             readAntigravityChildrenAtWork({
               profileDirectory,
               rootSessionId: sessionId,
               toolCallIds: nativeTaskIds,
+              ...(childSessionIds === undefined ? {} : { childSessionIds }),
             }),
+          toolMayChangeOutlivingSubagents: antigravityToolMayChangeOutlivingSubagents,
           readSubagentTranscript: ({
             sessionId,
             nativeTaskId,

@@ -1,8 +1,13 @@
-import type { EnvironmentId, ProjectReadFileResult } from "@t3tools/contracts";
+import {
+  ProjectRenameFileInput,
+  type EnvironmentId,
+  type ProjectReadFileResult,
+} from "@t3tools/contracts";
 import type { DocumentPersistenceCurrentReview } from "@scientfactory/scient-document";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { FilePenLine } from "lucide-react";
+import * as Schema from "effect/Schema";
 import {
   useEffect,
   useEffectEvent,
@@ -65,6 +70,8 @@ function failureCode(cause: unknown): string | null {
   return typeof cause.failure === "string" ? cause.failure : null;
 }
 
+const isRenameDestination = Schema.is(ProjectRenameFileInput.fields.destinationRelativePath);
+
 function extension(path: string): string {
   const name = path.slice(path.lastIndexOf("/") + 1);
   const dot = name.lastIndexOf(".");
@@ -89,7 +96,7 @@ export function normalizeRenamePath(input: string, original: string): string | n
   if (name.endsWith(".")) return null;
   // A dotfile such as `.env` is a whole name, not an extension to add to.
   if (extension(path) === "" && !name.startsWith(".")) path += extension(original);
-  return path.length <= 512 ? path : null;
+  return path;
 }
 
 interface FileRenameButtonProps {
@@ -247,17 +254,13 @@ export function FileRenameButton(props: FileRenameButtonProps) {
               : result.value;
           if (!current || current.truncated || current.readOnly) {
             setError(
-              gt(
-                "The current source path could not be reviewed completely. Open the actual source, destination, and retained versions read-only.",
-              ),
+              gt`The current source path could not be reviewed completely. Open the actual source, destination, and retained versions read-only.`,
             );
             return;
           }
           setReview(current);
         } catch {
-          setError(
-            gt("The current source path could not be read. No recovery choice was accepted."),
-          );
+          setError(gt`The current source path could not be read. No recovery choice was accepted.`);
         }
       },
       () => {
@@ -282,7 +285,7 @@ export function FileRenameButton(props: FileRenameButtonProps) {
             current.readOnly ||
             current.revision !== review.revision
           ) {
-            setError(gt("The reviewed source path changed. Review it again before accepting."));
+            setError(gt`The reviewed source path changed. Review it again before accepting.`);
             return;
           }
           const evidence = current.publicationAttention ?? retainedFileEvidence(attention.cause);
@@ -341,15 +344,11 @@ export function FileRenameButton(props: FileRenameButtonProps) {
             setError(null);
           } else
             setError(
-              gt(
-                "This rename remains unresolved. The open path was not moved; local input and retained versions are preserved.",
-              ),
+              gt`This rename remains unresolved. The open path was not moved; local input and retained versions are preserved.`,
             );
         } catch {
           setError(
-            gt(
-              "Recovery confirmation could not finish. Review the current source path again; the rename has not been acknowledged.",
-            ),
+            gt`Recovery confirmation could not finish. Review the current source path again; the rename has not been acknowledged.`,
           );
         }
       },
@@ -398,8 +397,8 @@ export function FileRenameButton(props: FileRenameButtonProps) {
     const destinationRelativePath =
       pendingRename?.destination.relativePath ??
       (props.normalize ? props.normalize(path) : normalizeRenamePath(path, props.relativePath));
-    if (!destinationRelativePath) {
-      setError(props.invalidMessage ?? gt("Enter a relative path inside this workspace."));
+    if (!isRenameDestination(destinationRelativePath)) {
+      setError(props.invalidMessage ?? gt`Enter a relative path inside this workspace.`);
       return;
     }
     if (destinationRelativePath === props.relativePath) {
@@ -415,7 +414,7 @@ export function FileRenameButton(props: FileRenameButtonProps) {
       const owner = metadataOwner.current;
       const release = pendingRename ? undefined : props.beforeRename?.();
       if (!pendingRename && props.beforeRename && !release) {
-        setError(gt("Finish the current file operation before renaming."));
+        setError(gt`Finish the current file operation before renaming.`);
         return;
       }
       setSubmitting(true);
@@ -523,8 +522,8 @@ export function FileRenameButton(props: FileRenameButtonProps) {
       if (outcome.kind === "legacy-required") {
         setError(
           outcome.reason === "destination"
-            ? gt("The destination already owns a view or recovery copy. Choose another path.")
-            : gt("Finish the current document operation before renaming."),
+            ? gt`The destination already owns a view or recovery copy. Choose another path.`
+            : gt`Finish the current document operation before renaming.`,
         );
         return;
       }
@@ -538,7 +537,7 @@ export function FileRenameButton(props: FileRenameButtonProps) {
     }
     const release = pendingRename ? undefined : props.beforeRename?.();
     if (!pendingRename && props.beforeRename && !release) {
-      setError(gt("Finish the current file operation before renaming."));
+      setError(gt`Finish the current file operation before renaming.`);
       return;
     }
     setSubmitting(true);
@@ -564,9 +563,7 @@ export function FileRenameButton(props: FileRenameButtonProps) {
     const mutationId = intent.mutationId;
     if (!journal.isCurrent(intent)) {
       setError(
-        gt(
-          "The rename owner retired before transport dispatch. The original intent remains preserved.",
-        ),
+        gt`The rename owner retired before transport dispatch. The original intent remains preserved.`,
       );
       release?.();
       setSubmitting(false);
@@ -649,7 +646,7 @@ export function FileRenameButton(props: FileRenameButtonProps) {
         render={
           <button
             type="button"
-            aria-label={gt("Rename {file}", { file: props.label })}
+            aria-label={gt`Rename ${{ file: props.label }}`}
             className="group/file-name -mx-1 inline-flex max-w-48 items-center gap-1 rounded-sm px-1 py-0.5 font-medium text-foreground outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-70"
             disabled={props.disabled && !pendingRename}
           >
@@ -675,7 +672,7 @@ export function FileRenameButton(props: FileRenameButtonProps) {
           <Input
             ref={inputRef}
             aria-invalid={error !== null || undefined}
-            aria-label={gt("File path")}
+            aria-label={gt`File path`}
             disabled={submitting || pendingRename !== null}
             onChange={(event) => setPath(event.target.value)}
             size="compact"
@@ -772,10 +769,10 @@ export function FileRenameButton(props: FileRenameButtonProps) {
             type="submit"
           >
             {submitting
-              ? gt("Renaming…")
+              ? gt`Renaming…`
               : pendingRename
-                ? gt("Replay original rename")
-                : gt("Rename", { $context: "button, renames the file" })}
+                ? gt`Replay original rename`
+                : gt({ context: "button, renames the file" })`Rename`}
           </Button>
         </form>
       </PopoverPopup>

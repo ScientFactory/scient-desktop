@@ -105,8 +105,8 @@ export async function showSourceRowMenu(input: {
     {
       id: "select",
       label: input.selected
-        ? m(msg("Deselect", { $context: "verb, removes a source from the selection" }))
-        : m(msg("Select", { $context: "verb, adds a source to the selection" })),
+        ? m(msg({ context: "verb, removes a source from the selection" })`Deselect`)
+        : m(msg({ context: "verb, adds a source to the selection" })`Select`),
     },
     ...readingItems,
     ...removeFromProjectItems,

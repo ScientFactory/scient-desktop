@@ -636,7 +636,7 @@ export function useScientThreadFork({
           if (workspaceNotice !== undefined && !(fromCard && workspaceNotice === cardNotice))
             toastManager.add({
               type: "info",
-              title: m(msg("Forked", { $context: "the chat was forked" })),
+              title: m(msg({ context: "the chat was forked" })`Forked`),
               description: workspaceNotice,
             });
           return "accepted";

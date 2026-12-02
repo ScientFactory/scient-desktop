@@ -26,7 +26,7 @@ const escape = (value: string) =>
     (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!,
   );
 const sections = {
-  latex: msg("Write", { $context: "shortcut section for writing documents" }),
+  latex: msg({ context: "shortcut section for writing documents" })`Write`,
   math: msg("Mathematics"),
   table: msg("Tables in Write"),
   markdown: "Markdown",
@@ -86,21 +86,21 @@ export function ShortcutReference({
               }
             }
             return [
-              `<tr><td>${escape(m(command.label))}${preview ? `<div class="formula">${preview}</div>` : ""}</td><td>${keys.length ? keys.map((key) => `<div class="keys">${escape(key)}</div>`).join("") : `<span class=muted>${escape(gt("Unassigned", { $context: "no shortcut is assigned" }))}</span>`}</td></tr>`,
+              `<tr><td>${escape(m(command.label))}${preview ? `<div class="formula">${preview}</div>` : ""}</td><td>${keys.length ? keys.map((key) => `<div class="keys">${escape(key)}</div>`).join("") : `<span class=muted>${escape(gt({ context: "no shortcut is assigned" })`Unassigned`)}</span>`}</td></tr>`,
             ];
           })
           .join("");
         return rows
-          ? `<section><h2>${escape(m(label))}</h2><table><thead><tr><th>${escape(gt("Action", { $context: "table column of editor commands" }))}</th><th>${escape(gt("Shortcut"))}</th></tr></thead><tbody>${rows}</tbody></table></section>`
+          ? `<section><h2>${escape(m(label))}</h2><table><thead><tr><th>${escape(gt({ context: "table column of editor commands" })`Action`)}</th><th>${escape(gt`Shortcut`)}</th></tr></thead><tbody>${rows}</tbody></table></section>`
           : "";
       })
       .join("");
     const general = appBindings.length
-      ? `<section><h2>${escape(gt("Application shortcuts"))}</h2><table><thead><tr><th>${escape(gt("Action and context"))}</th><th>${escape(gt("Shortcut"))}</th></tr></thead><tbody>${appBindings.map((binding) => `<tr><td>${escape(commandLabel(binding.command, m))}<div class="muted">${escape(whenAstToExpression(binding.whenAst))}</div></td><td class="keys">${escape(labelKeys(shortcutToKeybindingInput(binding.shortcut), mac))}</td></tr>`).join("")}</tbody></table></section>`
+      ? `<section><h2>${escape(gt`Application shortcuts`)}</h2><table><thead><tr><th>${escape(gt`Action and context`)}</th><th>${escape(gt`Shortcut`)}</th></tr></thead><tbody>${appBindings.map((binding) => `<tr><td>${escape(commandLabel(binding.command, m))}<div class="muted">${escape(whenAstToExpression(binding.whenAst))}</div></td><td class="keys">${escape(labelKeys(shortcutToKeybindingInput(binding.shortcut), mac))}</td></tr>`).join("")}</tbody></table></section>`
       : "";
-    return `<!doctype html><html><head><meta charset="utf-8"><base href="${escape(document.baseURI)}"><title>${escape(gt("Scient shortcut reference"))}</title><style>${katexCss}</style><style>
+    return `<!doctype html><html><head><meta charset="utf-8"><base href="${escape(document.baseURI)}"><title>${escape(gt`Scient shortcut reference`)}</title><style>${katexCss}</style><style>
       @page{size:A4;margin:16mm}*{box-sizing:border-box}body{font:12px/1.5 system-ui,sans-serif;color:#171717;background:white;max-width:850px;margin:24px auto;padding:0 24px}h1{font-size:25px;margin-bottom:4px}h2{font-size:17px;margin:24px 0 8px;break-after:avoid}p{color:#555}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{text-align:left;vertical-align:top;padding:7px 9px;border-bottom:1px solid #ddd}th{background:#f2f3f5}thead{display:table-header-group}tr{break-inside:avoid}td:first-child{width:56%}.keys{font-family:ui-monospace,monospace;white-space:normal}.formula{margin-top:5px;font-size:13px}.muted{color:#777}@media print{body{max-width:none;margin:0;padding:0}h2{break-after:avoid}}
-      </style></head><body><h1>${escape(gt("Scient shortcut reference"))}</h1><p>${escape(new Date(now + "Z").toLocaleDateString())} · ${mac ? "Mac" : "Windows / Linux"} · ${escape(snapshot.preferences.mathPreset === "lyx" ? gt("LyX-style math") : gt("Minimal math"))}</p><p>${escape(gt("Successive keys are shown with arrows. Release the prefix keys before the next key. Escape cancels a sequence. Commands apply to the focused editor; table commands apply in table cells. Custom bindings replace defaults."))}</p>${groups}${general}<h2>${escape(gt("Native editing"))}</h2><p>${escape(gt("Arrow keys move the caret; Shift extends a selection. Tab moves through math placeholders. Undo, redo, clipboard, and text selection remain owned by the editor. Operating-system shortcuts can take precedence."))}</p></body></html>`;
+      </style></head><body><h1>${escape(gt`Scient shortcut reference`)}</h1><p>${escape(new Date(now + "Z").toLocaleDateString())} · ${mac ? "Mac" : "Windows / Linux"} · ${escape(snapshot.preferences.mathPreset === "lyx" ? gt`LyX-style math` : gt`Minimal math`)}</p><p>${escape(gt`Successive keys are shown with arrows. Release the prefix keys before the next key. Escape cancels a sequence. Commands apply to the focused editor; table commands apply in table cells. Custom bindings replace defaults.`)}</p>${groups}${general}<h2>${escape(gt`Native editing`)}</h2><p>${escape(gt`Arrow keys move the caret; Shift extends a selection. Tab moves through math placeholders. Undo, redo, clipboard, and text selection remain owned by the editor. Operating-system shortcuts can take precedence.`)}</p></body></html>`;
   })();
   return (
     <>
@@ -139,7 +139,7 @@ export function ShortcutReference({
                   frame.current?.contentWindow?.focus();
                   frame.current?.contentWindow?.print();
                 } catch {
-                  setError(gt("The print dialog could not open. Try again from the desktop app."));
+                  setError(gt`The print dialog could not open. Try again from the desktop app.`);
                 }
               }}
             >
@@ -155,7 +155,7 @@ export function ShortcutReference({
           {error ? <p role="alert">{error}</p> : null}
           <iframe
             ref={frame}
-            title={gt("Shortcut reference preview")}
+            title={gt`Shortcut reference preview`}
             sandbox="allow-same-origin allow-modals"
             srcDoc={html}
             className="h-[65vh] w-full rounded border bg-white"

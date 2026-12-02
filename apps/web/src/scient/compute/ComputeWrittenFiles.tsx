@@ -16,11 +16,9 @@ export function ComputeWrittenFiles(props: {
 }) {
   const gt = useGT();
   const groups = [
-    { label: gt("Wrote", { $context: "files the run wrote" }), paths: props.paths ?? [] },
+    { label: gt({ context: "files the run wrote" })`Wrote`, paths: props.paths ?? [] },
     {
-      label: gt("Changed during this run", {
-        $context: "files that changed while the run went on",
-      }),
+      label: gt({ context: "files that changed while the run went on" })`Changed during this run`,
       paths: props.changed ?? [],
     },
   ].filter((group) => group.paths.length > 0);

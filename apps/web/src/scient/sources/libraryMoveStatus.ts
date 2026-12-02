@@ -1,17 +1,17 @@
 import type { ScientSourcesMoveProgress, ScientSourcesMoveStatus } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, plural, part, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
-const PHASE_WORDS: Record<ScientSourcesMoveProgress["phase"], string> = {
-  sources: msg("copying sources", { $context: "a step of moving the Library" }),
-  files: msg("copying PDFs", { $context: "a step of moving the Library" }),
-  verifying: msg("checking the copies", { $context: "a step of moving the Library" }),
-  merging: msg("merging duplicates", { $context: "a step of moving the Library" }),
-  switching: msg("switching over", { $context: "a step of moving the Library" }),
-  archiving: msg("keeping a copy of the old files", { $context: "a step of moving the Library" }),
-  "cleaning-up": msg("removing old files", { $context: "a step of moving the Library" }),
-  restoring: msg("copying back", { $context: "a step of moving the Library" }),
+const PHASE_WORDS: Record<ScientSourcesMoveProgress["phase"], string | Msg> = {
+  sources: msg({ context: "a step of moving the Library" })`copying sources`,
+  files: msg({ context: "a step of moving the Library" })`copying PDFs`,
+  verifying: msg({ context: "a step of moving the Library" })`checking the copies`,
+  merging: msg({ context: "a step of moving the Library" })`merging duplicates`,
+  switching: msg({ context: "a step of moving the Library" })`switching over`,
+  archiving: msg({ context: "a step of moving the Library" })`keeping a copy of the old files`,
+  "cleaning-up": msg({ context: "a step of moving the Library" })`removing old files`,
+  restoring: msg({ context: "a step of moving the Library" })`copying back`,
 };
 
 const UNDO_SENTENCE = msg("Undo history of bulk edits from before the move was not carried over.");
@@ -62,11 +62,7 @@ export function libraryMoveLine(
       return {
         text: status.progress
           ? resolve(
-              msg("Moving the Library out of this project: {phase} {done} of {total}.", {
-                phase: resolve(PHASE_WORDS[status.progress.phase]),
-                done: count(status.progress.done),
-                total: count(status.progress.total),
-              }),
+              msg`Moving the Library out of this project: ${{ phase: resolve(PHASE_WORDS[status.progress.phase]) }} ${{ done: count(status.progress.done) }} of ${{ total: count(status.progress.total) }}.`,
             )
           : resolve(msg("Moving the Library out of this project.")),
         action: null,
@@ -77,10 +73,7 @@ export function libraryMoveLine(
     }
     case "cleanup-pending": {
       const files = resolve(
-        msg(
-          "{count, plural, =1 {1 file is still open and will be removed from the project later.} other {{shown} files are still open and will be removed from the project later.}}",
-          { count: status.filesLeft, shown: count(status.filesLeft) },
-        ),
+        msg`${plural({ count: status.filesLeft }, { "=1": "1 file is still open and will be removed from the project later.", other: part`${{ shown: count(status.filesLeft) }} files are still open and will be removed from the project later.` })}`,
       );
       const text = summary(status.lines, resolve);
       return text ? { text: `${files} ${text}`, action: "dismiss" } : { text: files, action: null };
@@ -89,10 +82,7 @@ export function libraryMoveLine(
       return {
         text: status.progress
           ? resolve(
-              msg("Moving the Library back into this project: {done} of {total}.", {
-                done: count(status.progress.done),
-                total: count(status.progress.total),
-              }),
+              msg`Moving the Library back into this project: ${{ done: count(status.progress.done) }} of ${{ total: count(status.progress.total) }}.`,
             )
           : options.movingBack
             ? resolve(msg("Moving the Library back into this project."))
@@ -106,21 +96,13 @@ export function libraryMoveLine(
     case "moved-back":
       return {
         text: resolve(
-          msg(
-            "The Library is back in this project: {sourceCount, plural, one {{sources} source} other {{sources} sources}}, {pdfCount, plural, one {{pdfs} PDF} other {{pdfs} PDFs}}.",
-            {
-              sourceCount: status.restoredSources,
-              sources: count(status.restoredSources),
-              pdfCount: status.restoredPdfs,
-              pdfs: count(status.restoredPdfs),
-            },
-          ),
+          msg`The Library is back in this project: ${plural({ sourceCount: status.restoredSources }, { one: part`${{ sources: count(status.restoredSources) }} source`, other: part`${{ sources: count(status.restoredSources) }} sources` })}, ${plural({ pdfCount: status.restoredPdfs }, { one: part`${{ pdfs: count(status.restoredPdfs) }} PDF`, other: part`${{ pdfs: count(status.restoredPdfs) }} PDFs` })}.`,
         ),
         action: null,
       };
     case "failed":
       return {
-        text: resolve(msg("Moving the Library failed: {reason}", { reason: status.reason })),
+        text: resolve(msg`Moving the Library failed: ${{ reason: status.reason }}`),
         action: "retry",
       };
   }

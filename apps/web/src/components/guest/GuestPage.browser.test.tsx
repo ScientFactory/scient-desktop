@@ -282,6 +282,33 @@ describe("GuestPage", () => {
     await expect.element(screen.getByText("notes.txt")).not.toBeInTheDocument();
   });
 
+  it("does not send when Shift is released while Enter is held, but a fresh Enter does", async () => {
+    using _page = visit(`/guest?share=${SHARE_ID}`);
+    using fetchSpy = vi
+      .spyOn(window, "fetch")
+      .mockImplementation(async () => new Response(null, { status: 204 }));
+    using _stream = vi
+      .spyOn(window, "EventSource")
+      .mockImplementation(fakeEventSource(opening([run("run-1", 1, "completed")], items)) as never);
+    await using screen = await render(<GuestPage />);
+
+    const composer = screen.getByRole("textbox");
+    await userEvent.fill(composer, "first line");
+    const textarea = composer.element();
+    const press = (init: KeyboardEventInit) =>
+      textarea.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...init }),
+      );
+    const posts = () =>
+      fetchSpy.mock.calls.filter(([url]) => url === `/api/guest/messages?share=${SHARE_ID}`);
+
+    press({ shiftKey: true });
+    press({ repeat: true });
+    expect(posts()).toHaveLength(0);
+    press({});
+    await vi.waitFor(() => expect(posts()).toHaveLength(1));
+  });
+
   // SCIENT-FORK:START — Scient never follows a streaming reply (docs/internals/chat-scrolling-and-motion.md);
   // only the guest's own message is brought into view.
   it("keeps a guest who read back in place as a reply streams, and shows their own message", async () => {

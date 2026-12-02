@@ -66,10 +66,10 @@ export function resolveComposerWorkingPlaceholder(
     if (intent === null) continue;
     hints.push(
       actionForIntent(intent, input.followUpBehavior) === "queue"
-        ? resolve(msg("{key} to queue", { key }))
-        : resolve(msg("{key} to steer", { key })),
+        ? resolve(msg`${{ key }} to queue`)
+        : resolve(msg`${{ key }} to steer`),
     );
   }
   if (hints.length === 0) return resolve(msg("Agent is working…"));
-  return resolve(msg("Agent is working… {hints}", { hints: hints.join(", ") }));
+  return resolve(msg`Agent is working… ${{ hints: hints.join(", ") }}`);
 }

@@ -424,6 +424,14 @@ jobs:
       - name: Require the fresh install to accept its server bytecode
         shell: pwsh
         run: node scripts/native-server-compile-cache.mjs check 'C:\scient-install-fresh' Scient.exe
+      # SCIENT-FORK:START — the installer's times, on installs of their own after the checks above,
+      # so none of those runs differently. It deletes the fresh install and replaces its registration.
+      - name: Time a first install and an update
+        if: ${{ inputs.tier != 'pr' }}
+        shell: pwsh
+        timeout-minutes: 15
+        run: node scripts/qualify-windows-install-timing.mjs (Resolve-Path 'release/Scient-0.6.22-x64.exe').Path 0.6.22 'C:\scient-install-fresh'
+      # SCIENT-FORK:END
       # SCIENT-FORK:START — the full installer with the WSL runtime, on nightly and manual runs
       # only. These steps run despite an earlier failure, so a waived failure never leaves the
       # full package unqualified; each needs the step before it to have succeeded. Last: its

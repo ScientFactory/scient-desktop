@@ -56,7 +56,7 @@ export function scientMarkdownTableContextMenuItems(
     { id: "select-table", label: resolve(msg("Select whole table")) },
     {
       id: "table-row-actions",
-      label: resolve(msg("Row", { $context: "table row submenu" })),
+      label: resolve(msg({ context: "table row submenu" })`Row`),
       children: [
         { id: "add-row-before", label: resolve(msg("Insert row above")) },
         { id: "add-row-after", label: resolve(msg("Insert row below")) },
@@ -70,7 +70,7 @@ export function scientMarkdownTableContextMenuItems(
     },
     {
       id: "table-column-actions",
-      label: resolve(msg("Column", { $context: "table column submenu" })),
+      label: resolve(msg({ context: "table column submenu" })`Column`),
       children: [
         { id: "add-column-before", label: resolve(msg("Insert column before")) },
         { id: "add-column-after", label: resolve(msg("Insert column after")) },

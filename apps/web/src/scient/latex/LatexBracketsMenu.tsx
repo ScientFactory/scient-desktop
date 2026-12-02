@@ -21,9 +21,9 @@ const sizeOptions = MATH_BRACKET_SIZES.map((size) => ({
   value: size,
   label:
     size === "auto"
-      ? msg("Auto", { $context: "bracket size" })
+      ? msg({ context: "bracket size" })`Auto`
       : size === "normal"
-        ? msg("Normal", { $context: "bracket size" })
+        ? msg({ context: "bracket size" })`Normal`
         : `\\${size}`,
 }));
 const defaults = { left: "round", right: "round", size: "auto", match: true } as const;
@@ -89,14 +89,14 @@ export function LatexBracketsMenu({
         <div
           className="grid min-w-0 gap-2 p-2 text-xs"
           role="group"
-          aria-label={gt("Bracket options")}
+          aria-label={gt`Bracket options`}
           dir="ltr"
         >
           <div className="flex min-w-0 flex-wrap gap-2">
             <label className="grid min-w-max flex-1 basis-0 gap-1">
               <T context="left bracket">Left</T>
               <LatexSelect
-                aria-label={gt("Left bracket")}
+                aria-label={gt`Left bracket`}
                 size="sm"
                 width="options"
                 value={draft.left}
@@ -114,7 +114,7 @@ export function LatexBracketsMenu({
             <label className="grid min-w-max flex-1 basis-0 gap-1">
               <T context="right bracket">Right</T>
               <LatexSelect
-                aria-label={gt("Right bracket")}
+                aria-label={gt`Right bracket`}
                 size="sm"
                 width="options"
                 value={draft.right}
@@ -130,7 +130,7 @@ export function LatexBracketsMenu({
             <label className="grid min-w-max flex-1 gap-1">
               <T context="bracket size">Size</T>
               <LatexSelect
-                aria-label={gt("Bracket size")}
+                aria-label={gt`Bracket size`}
                 size="sm"
                 width="options"
                 value={draft.size}

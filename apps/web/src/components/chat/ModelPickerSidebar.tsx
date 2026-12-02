@@ -40,17 +40,15 @@ function describeUnavailableInstance(
   const settingsAction = unavailableSettingsAction(entry, hasSetupSurface);
   if (settingsAction) {
     return settingsAction === "enable"
-      ? resolve(msg("{label} is disabled. Open Settings → Providers to enable it.", { label }))
+      ? resolve(msg`${{ label }} is disabled. Open Settings → Providers to enable it.`)
       : resolve(
-          msg("{label} is unavailable. Open Settings → Providers to install or reconnect it.", {
-            label,
-          }),
+          msg`${{ label }} is unavailable. Open Settings → Providers to install or reconnect it.`,
         );
   }
   if (entry.status === "ready" && entry.isAvailable) {
     return label;
   }
-  return resolve(msg("{label} needs setup. Select it to install or reconnect.", { label }));
+  return resolve(msg`${{ label }} needs setup. Select it to install or reconnect.`);
 }
 
 function SettingsPathTooltip(props: { label: string; action: "enable" | "install or reconnect" }) {

@@ -12,7 +12,7 @@ export function useRecordingTitle() {
   return (source: string, title?: string) => {
     if (title) return title;
     const at = capturedAt(source);
-    if (at) return gt("Recording {time}", { time: time.format(at) });
+    if (at) return gt`Recording ${{ time: time.format(at) }}`;
     const name = fileName(source);
     return name.replace(/(?<=.)\.[^.]{1,5}$/, "");
   };

@@ -12,7 +12,7 @@ export function ScientForkMessageButton({
   readonly onFork: () => void;
 }) {
   const gt = useGT();
-  const label = givenLabel ?? gt("Fork conversation from this response");
+  const label = givenLabel ?? gt`Fork conversation from this response`;
   return (
     <Tooltip>
       <TooltipTrigger

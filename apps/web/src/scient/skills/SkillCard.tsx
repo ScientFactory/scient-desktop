@@ -45,11 +45,7 @@ export function SkillCard({
         <Menu>
           <MenuTrigger
             render={
-              <Button
-                size="icon-sm"
-                variant="ghost-muted"
-                aria-label={gt("More for {name}", { name })}
-              />
+              <Button size="icon-sm" variant="ghost-muted" aria-label={gt`More for ${{ name }}`} />
             }
           >
             <EllipsisIcon aria-hidden />
@@ -85,14 +81,14 @@ export function SkillCard({
                     (cause: unknown) => {
                       setTrying(false);
                       setTryError(
-                        cause instanceof Error ? cause.message : gt("Could not start a draft."),
+                        cause instanceof Error ? cause.message : gt`Could not start a draft.`,
                       );
                     },
                   );
                 }}
               >
                 <MessageCircleIcon aria-hidden />
-                {trying ? gt("Opening…") : gt("Try now")}
+                {trying ? gt`Opening…` : gt`Try now`}
               </Button>
             </DialogFooter>
           ) : (
@@ -106,7 +102,7 @@ export function SkillCard({
       }
     >
       {instructions === null ? (
-        <p className="p-4 text-sm text-muted-foreground">{error ?? gt("Loading skill…")}</p>
+        <p className="p-4 text-sm text-muted-foreground">{error ?? gt`Loading skill…`}</p>
       ) : (
         <ChatMarkdown
           text={instructions}

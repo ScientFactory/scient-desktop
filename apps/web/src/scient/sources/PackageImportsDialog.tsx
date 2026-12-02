@@ -66,7 +66,7 @@ export function PackageImportsDialog(props: {
             root,
             change: { action: "undo-import", importId },
           });
-          if (result.outcome === "not-found") setError(gt("The import receipt was not found."));
+          if (result.outcome === "not-found") setError(gt`The import receipt was not found.`);
           await props.onImported();
           const listed = await organizeScientSources(environmentId, {
             root,
@@ -117,8 +117,8 @@ export function PackageImportsDialog(props: {
           {imports === null ? (
             <p role="status">
               {error
-                ? gt("Imports could not be read. Close and reopen to try again.")
-                : gt("Reading imports…")}
+                ? gt`Imports could not be read. Close and reopen to try again.`
+                : gt`Reading imports…`}
             </p>
           ) : imports.length === 0 ? (
             <p className="text-sm text-muted-foreground">
@@ -190,7 +190,7 @@ export function PackageImportsDialog(props: {
                   {entry.kept.length > 0 || entry.left.length > 0 ? (
                     <details>
                       <summary className="cursor-pointer">
-                        {entry.canUndo ? gt("What Undo keeps") : gt("What stayed")}
+                        {entry.canUndo ? gt`What Undo keeps` : gt`What stayed`}
                       </summary>
                       <ul className="mt-2 list-disc space-y-1 pl-5 break-words">
                         {[...new Set(entry.kept)].map((item) => (

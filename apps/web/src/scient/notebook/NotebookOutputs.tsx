@@ -141,13 +141,13 @@ function SavedFigure(props: {
   const actions: ReadonlyArray<ScientImageAction> = [
     {
       id: "copy",
-      label: gt("Copy image"),
+      label: gt`Copy image`,
       requiresUserActivation: true,
       run: () => copyStaticImage(url),
     },
     {
       id: "download",
-      label: gt("Download image"),
+      label: gt`Download image`,
       run: () => downloadStaticImage(url, `${props.label}.${extension}`),
     },
     ...(pdf === undefined
@@ -155,7 +155,7 @@ function SavedFigure(props: {
       : [
           {
             id: "pdf",
-            label: gt("Download PDF"),
+            label: gt`Download PDF`,
             run: () => downloadStaticImage(dataUrl("application/pdf", pdf), `${props.label}.pdf`),
           },
         ]),

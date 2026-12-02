@@ -126,11 +126,11 @@ export function SourcePdfAction(props: {
   if (materialSelection._tag === "Selected") {
     const pdf = materialSelection.material;
     return (
-      <ScientTooltip content={gt("Open PDF")}>
+      <ScientTooltip content={gt`Open PDF`}>
         <Button
           variant="ghost"
           size={props.size}
-          aria-label={gt("Open PDF: {fileName}", { fileName: pdf.fileName })}
+          aria-label={gt`Open PDF: ${{ fileName: pdf.fileName }}`}
           onClick={() => {
             row.onOpenPdf({
               sourceId: record.sourceId,
@@ -146,13 +146,11 @@ export function SourcePdfAction(props: {
   }
   if (materialSelection._tag !== "SeveralMaterials") return null;
   return (
-    <ScientTooltip content={gt("Choose a PDF in source details")}>
+    <ScientTooltip content={gt`Choose a PDF in source details`}>
       <Button
         variant="ghost"
         size={props.size}
-        aria-label={gt("Choose a PDF to open: {title}", {
-          title: record.title ?? gt("Untitled source"),
-        })}
+        aria-label={gt`Choose a PDF to open: ${{ title: record.title ?? gt`Untitled source` }}`}
         onClick={() => row.onOpenDetails(record.sourceId)}
       >
         <FileText />
@@ -167,11 +165,11 @@ export function SourceMenuButton(props: {
 }) {
   const gt = useGT();
   return (
-    <ScientTooltip content={gt("More source actions")}>
+    <ScientTooltip content={gt`More source actions`}>
       <Button
         variant="ghost"
         size="icon-xs"
-        aria-label={gt("More source actions")}
+        aria-label={gt`More source actions`}
         onClick={(event) => {
           event.stopPropagation();
           const bounds = event.currentTarget.getBoundingClientRect();
@@ -218,7 +216,7 @@ export function SourceRow(props: {
         <span className="ml-1 flex shrink-0">
           <Checkbox
             checked={row.selection.has(record.sourceId)}
-            aria-label={gt("Select {title}", { title: record.title ?? gt("Untitled source") })}
+            aria-label={gt`Select ${{ title: record.title ?? gt`Untitled source` }}`}
             onCheckedChange={() => row.onToggleSelected(record.sourceId)}
           />
         </span>
@@ -234,7 +232,7 @@ export function SourceRow(props: {
               <SourceJournalIcon record={record} />
               <span className="min-w-0 flex-1">
                 <span className="block text-sm font-medium wrap-break-word">
-                  {record.title ?? gt("Untitled source")}
+                  {record.title ?? gt`Untitled source`}
                 </span>
                 <span className="mt-0.5 block text-xs text-muted-foreground">
                   {creatorLabel(record, m)}

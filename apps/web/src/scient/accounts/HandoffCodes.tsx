@@ -32,7 +32,7 @@ export function HandoffCodeButtons({
   const codes = protocol >= ACCOUNTS_PROTOCOL_2 ? (handoff.codes ?? []) : [];
   const found = codes.map((code) => {
     // Named by its sender when the code doesn't name the service itself.
-    const source = code.from ?? (code.source === "mail" ? gt("Mail") : gt("Messages"));
+    const source = code.from ?? (code.source === "mail" ? gt`Mail` : gt`Messages`);
     return (
       <Button
         key={code.codeId}
@@ -42,11 +42,8 @@ export function HandoffCodeButtons({
         onClick={() => void insert({ handoffId: handoff.handoffId, codeId: code.codeId })}
       >
         {codes.length === 1
-          ? gt("Insert code from {source}", { source })
-          : gt("Insert · {source}, {when}", {
-              source,
-              when: formatRelativeTimeLabel(code.at, undefined, messages),
-            })}
+          ? gt`Insert code from ${{ source }}`
+          : gt`Insert · ${{ source }}, ${{ when: formatRelativeTimeLabel(code.at, undefined, messages) }}`}
       </Button>
     );
   });
@@ -59,7 +56,7 @@ export function HandoffCodeButtons({
         disabled={!canWrite}
         onClick={() => void insert({ handoffId: handoff.handoffId, codeId: BACKUP_CODE_ID })}
       >
-        {gt("Use a backup code")}
+        {gt`Use a backup code`}
       </Button>
     </>
   ) : (

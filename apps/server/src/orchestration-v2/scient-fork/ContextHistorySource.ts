@@ -614,7 +614,8 @@ const selectCapturedContextHistory = Effect.fn("ContextHistory.selectCaptured")(
     input.budget -
     historyCost(
       [],
-      historySelectionContext(coverage, candidates.length, maxOmitted) +
+      // Plural wording, the longer form, bounds the final text.
+      historySelectionContext(coverage, candidates.length, maxOmitted, "", true) +
         omittedList(widestIds, maxOmitted),
     );
   const selected = new Map<number, OrchestrationV2HistoricalMessage>();

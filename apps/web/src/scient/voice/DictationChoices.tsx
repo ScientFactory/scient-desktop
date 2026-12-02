@@ -36,10 +36,10 @@ export function DictationChoices({
         ? `cloud:${cloud?.environmentId === environmentId ? cloud.engineId : ""}`
         : engine;
   const options: { value: string; label: string; disabled?: boolean }[] = [
-    { value: "auto", label: gt("Automatic") },
+    { value: "auto", label: gt`Automatic` },
     {
       value: "chatgpt",
-      label: chatGptSignedIn ? "ChatGPT" : gt("ChatGPT (sign-in required)"),
+      label: chatGptSignedIn ? "ChatGPT" : gt`ChatGPT (sign-in required)`,
       disabled: !chatGptSignedIn,
     },
     ...localModels.map((model) => ({ value: `local:${model.id}`, label: model.name })),
@@ -47,16 +47,16 @@ export function DictationChoices({
       value: `cloud:${choice.id}`,
       label: `${choice.model} · ${choice.origin.replace(/^https?:\/\//u, "")}`,
     })),
-    { value: "off", label: gt("Off", { $context: "dictation engine" }) },
+    { value: "off", label: gt({ context: "dictation engine" })`Off` },
   ];
   if (!options.some((option) => option.value === value)) {
     const loading = engine === "local" ? catalog.loading : engine === "cloud" && cloudLoading;
     const label =
       engine === "local" && localModel === null
-        ? gt("Local model")
+        ? gt`Local model`
         : loading
-          ? gt("Loading…")
-          : gt("Selected engine unavailable");
+          ? gt`Loading…`
+          : gt`Selected engine unavailable`;
     options.push({ value, label, disabled: true });
   }
 
@@ -85,8 +85,8 @@ export function DictationChoices({
         if (result._tag !== "Success") {
           toastManager.add({
             type: "error",
-            title: gt("Could not select this engine"),
-            description: gt("Check its account in Accounts & secrets."),
+            title: gt`Could not select this engine`,
+            description: gt`Check its account in Accounts & secrets.`,
           });
           return;
         }
@@ -102,15 +102,13 @@ export function DictationChoices({
   return (
     <SettingsRow
       id="voice-transcription-destination"
-      title={gt("Dictate with")}
-      description={gt(
-        "Automatic uses a local model. ChatGPT and cloud engines send audio to their providers.",
-      )}
+      title={gt`Dictate with`}
+      description={gt`Automatic uses a local model. ChatGPT and cloud engines send audio to their providers.`}
       descriptionSize="compact"
       control={
         <div className="w-full @min-[32rem]/settings-row:w-60">
           <TranscriptionSelect
-            label={gt("Dictate with")}
+            label={gt`Dictate with`}
             value={value}
             options={options}
             disabled={pending}

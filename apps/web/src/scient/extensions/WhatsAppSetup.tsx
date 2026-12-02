@@ -257,7 +257,7 @@ function useDeviceLink(
 
   const actions = canLinkFromState ? (
     <PrimaryAction icon={PlusIcon} disabled={linkDisabled} onClick={() => setDialog("risk")}>
-      {gt("Link", { $context: "verb, links WhatsApp to Scient" })}
+      {gt({ context: "verb, links WhatsApp to Scient" })`Link`}
     </PrimaryAction>
   ) : canUnlinkFromState ? (
     <Button
@@ -309,7 +309,7 @@ function useDeviceLink(
         return (
           <>
             <div className="w-fit rounded-xl border bg-white p-2">
-              <QRCodeSvg value={state.qr} size={208} marginSize={4} title={gt("WhatsApp code")} />
+              <QRCodeSvg value={state.qr} size={208} marginSize={4} title={gt`WhatsApp code`} />
             </div>
             <p className="text-sm">
               <T>Scan with your phone: WhatsApp → Settings → Linked devices → Link a device.</T>
@@ -336,13 +336,13 @@ function useDeviceLink(
         return (
           <p className="text-sm">
             {state.until === undefined
-              ? gt("WhatsApp has restricted this account for now.")
-              : gt("WhatsApp has restricted this account until {date}.", {
+              ? gt`WhatsApp has restricted this account for now.`
+              : gt`WhatsApp has restricted this account until ${{
                   date: new Date(state.until).toLocaleString(locale, {
                     dateStyle: "medium",
                     timeStyle: "short",
                   }),
-                })}
+                }}.`}
           </p>
         );
       case "RemovedByPhone":
@@ -364,14 +364,14 @@ function useDeviceLink(
 
   const connection =
     state?._tag === "Restricted"
-      ? gt("Restricted")
+      ? gt`Restricted`
       : state?._tag !== "Linked"
         ? undefined
         : state.connection === "connected"
-          ? gt("Connected")
+          ? gt`Connected`
           : state.connection === "connecting"
-            ? gt("Reconnecting…")
-            : gt("Offline");
+            ? gt`Reconnecting…`
+            : gt`Offline`;
 
   const dialogs =
     dialog === "risk" && canLinkFromState ? (
@@ -407,8 +407,8 @@ export function WhatsAppDetail({ service }: { readonly service: AccountService }
   const unavailable =
     status === null
       ? canWrite
-        ? (statusError ?? gt("Checking WhatsApp…"))
-        : gt("This connection needs permission to change settings to link WhatsApp.")
+        ? (statusError ?? gt`Checking WhatsApp…`)
+        : gt`This connection needs permission to change settings to link WhatsApp.`
       : null;
   return (
     <DetailLayout
@@ -430,7 +430,7 @@ export function WhatsAppDetail({ service }: { readonly service: AccountService }
       }
     >
       {link.body ? (
-        <DetailSection title={gt("Your WhatsApp")} status={link.connection}>
+        <DetailSection title={gt`Your WhatsApp`} status={link.connection}>
           {link.body}
         </DetailSection>
       ) : null}
@@ -443,7 +443,7 @@ export function WhatsAppDetail({ service }: { readonly service: AccountService }
         <RelatedExtension name="WhatsApp Business" />
       </Link>
       {service.websiteUrl ? (
-        <AboutCard rows={[[gt("Website"), service.websiteUrl.replace(/^https:\/\//, "")]]} />
+        <AboutCard rows={[[gt`Website`, service.websiteUrl.replace(/^https:\/\//, "")]]} />
       ) : null}
     </DetailLayout>
   );
@@ -457,17 +457,17 @@ export function WhatsAppServiceItem({ service }: { readonly service: AccountServ
   const state = useWhatsAppStatus(canWrite ? environmentId : null).status?.state;
   const status =
     state?._tag === "Linked"
-      ? gt("Linked")
+      ? gt`Linked`
       : state?._tag === "Restricted"
-        ? gt("Restricted")
+        ? gt`Restricted`
         : isWhatsAppInstalled(state)
-          ? gt("Linking…")
+          ? gt`Linking…`
           : null;
   return (
     <ExtensionRow
       target={{ kind: "account", serviceId: service.id }}
       name={service.name}
-      type={messages(msg("Built in", { $context: "extension type" }))}
+      type={messages(msg({ context: "extension type" })`Built in`)}
       {...(state?._tag === "Linked" ? { audience: { layer: "scient" } as const } : {})}
       status={status}
       tagline={accountServiceTagline(service, messages) || undefined}
@@ -476,7 +476,7 @@ export function WhatsAppServiceItem({ service }: { readonly service: AccountServ
           <Button
             size="icon-sm"
             variant="ghost-muted"
-            aria-label={gt("Connect {name}", { name: service.name })}
+            aria-label={gt`Connect ${{ name: service.name }}`}
             render={
               <Link
                 to="/settings/extensions/item/account/$serviceId"

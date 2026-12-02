@@ -267,7 +267,7 @@ export function makeAcpRegistryOwnership(catalog: AcpRegistryOwnershipInput) {
       if ((yield* fileSystem.stat(versionRoot)).type !== "Directory") continue;
       yield* assertOwnedInstallRoot(versionRoot);
       for (const entry of yield* fileSystem.readDirectory(versionRoot)) {
-        if (!/^(?:darwin|linux|windows)-(?:aarch64|x86_64)$/u.test(entry)) continue;
+        if (!/^(?:darwin|linux|windows)-(?:aarch64|x86_64)(?:-musl)?$/u.test(entry)) continue;
         const root = path.join(versionRoot, entry);
         yield* assertOwnedInstallRoot(root);
         binaryRoots.push(root);

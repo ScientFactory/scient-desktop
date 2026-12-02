@@ -71,7 +71,7 @@ export function ScientVoiceCommentControl({
   if (!engineReady) return null;
   return (
     <ScientVoiceComposerControl
-      ariaLabel={gt("Dictate citation comment")}
+      ariaLabel={gt`Dictate citation comment`}
       {...(className ? { className } : {})}
       disabled={disabled}
       environmentId={environmentId}

@@ -641,6 +641,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           );
           yield* installation.state;
           expect(requests).toHaveLength(1);
+          yield* installation.checkForUpdate;
+          expect(requests).toHaveLength(1);
+          yield* installation.invalidateUpdateCheck;
+          yield* installation.checkForUpdate;
+          expect(requests).toHaveLength(2);
         } else {
           yield* installation.changes.pipe(Stream.runHead);
           expect(requests).toEqual([]);
@@ -988,14 +993,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           profiles.add(profile);
           const helper = command.args[0] === "-e";
           if (!helper) childProcessesRunning = true;
-          if (!helper) {
-            if (platform === "win32") {
-              expect(command.options.env?.TEMP).toBe(profile);
-              expect(command.options.env?.TMP).toBe(profile);
-            } else {
-              expect(command.options.env?.TMPDIR).toBe(profile);
-            }
-          }
           const output = yield* Queue.unbounded<Uint8Array>();
           const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
           const terminate = Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0)).pipe(

@@ -15,7 +15,7 @@ export function SidebarSectionsToggle(props: {
 }) {
   const gt = useGT();
   // One fixed label; aria-pressed carries the state.
-  const label = gt("Group by section");
+  const label = gt`Group by section`;
   return (
     <Tooltip>
       <TooltipTrigger

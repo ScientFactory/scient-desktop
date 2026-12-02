@@ -56,10 +56,10 @@ export function importPreparationLabel(
   resolve: MessageResolver = m,
 ): string {
   if (preparation.kind === "file") {
-    return resolve(msg("Reading references in {name}", { name: preparation.name }));
+    return resolve(msg`Reading references in ${{ name: preparation.name }}`);
   }
   if (preparation.kind === "local-files" && preparation.names.length === 1) {
-    return resolve(msg("Reading article metadata of {name}", { name: preparation.names[0]! }));
+    return resolve(msg`Reading article metadata of ${{ name: preparation.names[0]! }}`);
   }
   return resolve(msg("Reading article metadata"));
 }
@@ -73,10 +73,7 @@ export function importProgressLabel(
   const settled = operation.items.filter((item) => item.state !== "pending").length;
   return total > 0
     ? resolve(
-        msg("Importing {settled} of {total}", {
-          settled: settled.toLocaleString(),
-          total: total.toLocaleString(),
-        }),
+        msg`Importing ${{ settled: settled.toLocaleString() }} of ${{ total: total.toLocaleString() }}`,
       )
     : resolve(msg("Importing"));
 }

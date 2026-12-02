@@ -149,7 +149,7 @@ function pendingNotice(
     version: `:${login.accountId}:${login.updatedAt}`,
     body,
     action: {
-      label: m(msg("Save to {name}", { name: login.name })),
+      label: m(msg`Save to ${{ name: login.name }}`),
       stay: true,
       run: answer({
         type: "save",

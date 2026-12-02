@@ -205,7 +205,7 @@ export function LatexTitleView({
       <LatexTextField
         // oxlint-disable-next-line t3code/no-untranslated-copy -- identifies the field: latexVisualObjectSourceRange.ts and documents/focusNewDocument.ts match this English label
         aria-label="Document title"
-        placeholder={gt("Title", { $context: "document title placeholder" })}
+        placeholder={gt({ context: "document title placeholder" })`Title`}
         rows={1}
         disabled={!editable || sourceMeta?.titleEditable === false}
         draftKey={draftKey ? `${draftKey}:title` : undefined}

@@ -40,18 +40,18 @@ export function ScientDirectImageFigure(props: {
   const showContextMenu: ScientImageContextMenuHandler = async (items, position) =>
     (await readLocalApi()?.contextMenu.show([...items], position)) ?? null;
   const actions: readonly ScientImageAction[] = [
-    { id: "copy-image", label: gt("Copy image"), run: () => copyStaticImage(props.src) },
+    { id: "copy-image", label: gt`Copy image`, run: () => copyStaticImage(props.src) },
     {
       id: "download",
-      label: gt("Download original"),
+      label: gt`Download original`,
       run: () => downloadStaticImage(props.src, fileName),
     },
     {
       id: "copy-source",
-      label: gt("Copy image source"),
+      label: gt`Copy image source`,
       run: () => {
         if (!navigator.clipboard?.writeText) {
-          throw new Error(gt("Clipboard access is unavailable."));
+          throw new Error(gt`Clipboard access is unavailable.`);
         }
         return navigator.clipboard.writeText(props.authoredSource);
       },
@@ -100,7 +100,7 @@ export function ScientDirectImageFigure(props: {
             "flex max-h-[32rem] max-w-full cursor-zoom-in items-center justify-center rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
             !loaded && "opacity-0",
           )}
-          aria-label={gt("Expand {name}", { name: displayName })}
+          aria-label={gt`Expand ${{ name: displayName }}`}
           disabled={!loaded}
           onClick={() => controls.current?.expand()}
         >
@@ -121,7 +121,7 @@ export function ScientDirectImageFigure(props: {
             role="status"
             className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-3 pt-8 pb-3 text-center text-xs text-muted-foreground"
           >
-            {failed ? gt("Unable to display this image") : gt("Loading image…")}
+            {failed ? gt`Unable to display this image` : gt`Loading image…`}
             {failed ? (
               <Button size="xs" variant="outline" type="button" onClick={retryImage}>
                 <T>Try again</T>

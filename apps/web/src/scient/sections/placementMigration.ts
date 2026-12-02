@@ -1,4 +1,5 @@
-import { GENERAL_SECTION_GROUP_ID, sectionGroupId } from "./logic";
+import { sectionGroupId } from "./logic";
+import { GENERAL_SECTION_GROUP_ID } from "@t3tools/shared/threadSectionCatalog";
 
 const PREFIX = "scient:sidebar:placement-order:";
 

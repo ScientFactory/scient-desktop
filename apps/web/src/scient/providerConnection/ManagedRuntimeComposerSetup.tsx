@@ -53,19 +53,19 @@ import { m } from "~/i18n/messages";
 type Pending = "install" | "repair" | "update" | "external-update" | "cancel";
 
 const WORKING_TITLES = {
-  install: msg("Installing {provider}"),
-  repair: msg("Repairing {provider}"),
-  update: msg("Updating {provider}"),
-  remove: msg("Removing {provider}"),
-} satisfies Record<ProviderManagedRuntimeAction, string>;
+  install: (provider: string) => msg`Installing ${{ provider }}`,
+  repair: (provider: string) => msg`Repairing ${{ provider }}`,
+  update: (provider: string) => msg`Updating ${{ provider }}`,
+  remove: (provider: string) => msg`Removing ${{ provider }}`,
+} satisfies Record<ProviderManagedRuntimeAction, (provider: string) => unknown>;
 
 const ACTION_FAILURES = {
-  install: msg("Scient could not install {provider}."),
-  repair: msg("Scient could not repair {provider}."),
-  update: msg("Scient could not update {provider}."),
-  "external-update": msg("Scient could not update {provider}."),
-  cancel: msg("Scient could not cancel {provider} setup."),
-} satisfies Record<Pending, string>;
+  install: (provider: string) => msg`Scient could not install ${{ provider }}.`,
+  repair: (provider: string) => msg`Scient could not repair ${{ provider }}.`,
+  update: (provider: string) => msg`Scient could not update ${{ provider }}.`,
+  "external-update": (provider: string) => msg`Scient could not update ${{ provider }}.`,
+  cancel: (provider: string) => msg`Scient could not cancel ${{ provider }} setup.`,
+} satisfies Record<Pending, (provider: string) => unknown>;
 
 /**
  * Composer setup for providers whose only Scient-owned lifecycle is a managed
@@ -115,9 +115,7 @@ export function ManagedRuntimeComposerSetup(props: {
           await startReviewedProviderRuntimeAction(props.controller, next);
         }
       } catch (cause) {
-        setLocalError(
-          providerLifecycleFailureMessage(cause, m(ACTION_FAILURES[next], { provider: name })),
-        );
+        setLocalError(providerLifecycleFailureMessage(cause, m(ACTION_FAILURES[next](name))));
       }
     } catch (cause) {
       actionFailure = { cause };
@@ -164,7 +162,7 @@ export function ManagedRuntimeComposerSetup(props: {
   if (ownsOverlay) {
     return (
       <AssistedSetupFrame>
-        <AssistedSetupStatus icon={null} title={gt("Connect models")} body={props.modelSetupHint} />
+        <AssistedSetupStatus icon={null} title={gt`Connect models`} body={props.modelSetupHint} />
         {connectModels("setup-action")}
       </AssistedSetupFrame>
     );
@@ -180,15 +178,15 @@ export function ManagedRuntimeComposerSetup(props: {
           body={
             localError ??
             (active?.background
-              ? gt("Downloading in the background. You can use another agent meanwhile.")
-              : (active?.message ?? gt("Preparing {provider}…", { provider: name })))
+              ? gt`Downloading in the background. You can use another agent meanwhile.`
+              : (active?.message ?? gt`Preparing ${{ provider: name }}…`))
           }
           icon={<LoaderIcon className="size-5 animate-spin text-primary" />}
           role={localError ? "alert" : "status"}
           title={`${
             active?.background
-              ? gt("Getting {provider} ready", { provider: name })
-              : messages(WORKING_TITLES[action], { provider: name })
+              ? gt`Getting ${{ provider: name }} ready`
+              : messages(WORKING_TITLES[action](name))
           }${percent === null ? "" : ` · ${percent}%`}`}
         />
         {active ? (
@@ -249,13 +247,13 @@ export function ManagedRuntimeComposerSetup(props: {
           }
           icon={<TriangleAlertIcon className="size-5 text-warning" />}
           role="alert"
-          title={gt("{provider} needs repair", { provider: name })}
+          title={gt`${{ provider: name }} needs repair`}
         />
         {runtime?.actions.includes("repair")
           ? primaryAction(
               "repair",
-              gt("Repair {provider}", { provider: name }),
-              gt("Repair {provider}", { provider: name }),
+              gt`Repair ${{ provider: name }}`,
+              gt`Repair ${{ provider: name }}`,
               <RefreshCwIcon aria-hidden />,
             )
           : null}
@@ -274,11 +272,8 @@ export function ManagedRuntimeComposerSetup(props: {
           body={
             error ??
             (canInstall
-              ? gt("{provider} is not installed on {computer}.", { provider: name, computer })
-              : gt(
-                  "Assisted installation is not available for {computer}. You can use an existing {provider} installation.",
-                  { provider: name, computer },
-                ))
+              ? gt`${{ provider: name }} is not installed on ${{ computer }}.`
+              : gt`Assisted installation is not available for ${{ computer }}. You can use an existing ${{ provider: name }} installation.`)
           }
           icon={
             error ? (
@@ -290,19 +285,19 @@ export function ManagedRuntimeComposerSetup(props: {
           role={error ? "alert" : undefined}
           title={
             error
-              ? gt("{provider} installation couldn’t finish", { provider: name })
-              : gt("Install {provider}", { provider: name })
+              ? gt`${{ provider: name }} installation couldn’t finish`
+              : gt`Install ${{ provider: name }}`
           }
         />
         {canInstall
           ? primaryAction(
               "install",
               error
-                ? gt("Retry installation")
-                : gt("Install", { $context: "verb, install the provider" }),
+                ? gt`Retry installation`
+                : gt({ context: "verb, install the provider" })`Install`,
               error
-                ? gt("Retry installation of {provider}", { provider: name })
-                : gt("Install {provider}", { provider: name }),
+                ? gt`Retry installation of ${{ provider: name }}`
+                : gt`Install ${{ provider: name }}`,
               error ? <RefreshCwIcon aria-hidden /> : <DownloadIcon aria-hidden />,
             )
           : null}
@@ -316,10 +311,10 @@ export function ManagedRuntimeComposerSetup(props: {
     return (
       <AssistedSetupFrame>
         <AssistedSetupStatus
-          body={gt("Sign in to {account} again to keep using its models.", { account })}
+          body={gt`Sign in to ${{ account }} again to keep using its models.`}
           icon={<TriangleAlertIcon className="size-5 text-warning" />}
           role="alert"
-          title={gt("{account} is signed out", { account })}
+          title={gt`${{ account }} is signed out`}
         />
         {connectModels("setup-action")}
       </AssistedSetupFrame>
@@ -335,7 +330,7 @@ export function ManagedRuntimeComposerSetup(props: {
           body={
             failed ? (
               <div className="flex items-center gap-2">
-                <span>{props.provider.message ?? gt("Refresh to try again.")}</span>
+                <span>{props.provider.message ?? gt`Refresh to try again.`}</span>
                 {appUpdateButton}
               </div>
             ) : (
@@ -351,9 +346,7 @@ export function ManagedRuntimeComposerSetup(props: {
           }
           role={failed ? "alert" : undefined}
           title={
-            failed
-              ? gt("Could not load {provider} models", { provider: name })
-              : gt("Connect a model provider")
+            failed ? gt`Could not load ${{ provider: name }} models` : gt`Connect a model provider`
           }
         />
         {connectModels("setup-action")}
@@ -393,18 +386,11 @@ export function ManagedRuntimeComposerSetup(props: {
       <AssistedSetupStatus
         body={
           managed
-            ? gt("Using Scient-managed {provider}{version}.", {
-                provider: name,
-                version: versionSuffix,
-              })
-            : gt("Using {provider}{version} installed on {computer}.", {
-                provider: name,
-                version: versionSuffix,
-                computer: providerRuntimeComputerLabel(props.provider, messages),
-              })
+            ? gt`Using Scient-managed ${{ provider: name }}${{ version: versionSuffix }}.`
+            : gt`Using ${{ provider: name }}${{ version: versionSuffix }} installed on ${{ computer: providerRuntimeComputerLabel(props.provider, messages) }}.`
         }
         icon={<CheckCircle2Icon className="size-5 text-success" />}
-        title={gt("{provider} is ready", { provider: name })}
+        title={gt`${{ provider: name }} is ready`}
       />
       {connectModels("setup-action")}
     </AssistedSetupFrame>

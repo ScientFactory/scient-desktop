@@ -126,7 +126,7 @@ export default function RecordingPanel({
   }
   return (
     <p className="p-4 text-sm text-muted-foreground" role="status">
-      {list.isError || list.data ? gt("Could not open the recording") : gt("Loading recording…")}
+      {list.isError || list.data ? gt`Could not open the recording` : gt`Loading recording…`}
     </p>
   );
 }

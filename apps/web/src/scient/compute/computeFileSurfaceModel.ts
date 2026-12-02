@@ -3,7 +3,7 @@ import {
   type ComputeLanguageRuntimeInspection,
   type ComputeSessionRecord,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
@@ -21,12 +21,12 @@ function computeRuntimeSourceLabel(
     case "managed":
       return resolve(msg("Scient-managed"));
     case "project":
-      return resolve(msg("Project", { $context: "where a runtime comes from" }));
+      return resolve(msg({ context: "where a runtime comes from" })`Project`);
     case "configured":
-      return resolve(msg("Custom", { $context: "where a runtime comes from" }));
+      return resolve(msg({ context: "where a runtime comes from" })`Custom`);
     case "path":
     case "conventional":
-      return resolve(msg("System", { $context: "where a runtime comes from" }));
+      return resolve(msg({ context: "where a runtime comes from" })`System`);
   }
 }
 
@@ -60,7 +60,7 @@ export function computeRuntimeChoiceLabel(
   return `${name} · ${
     source === "managed"
       ? resolve(msg("Scient-managed"))
-      : (origin ?? resolve(msg("System", { $context: "where a runtime comes from" })))
+      : (origin ?? resolve(msg({ context: "where a runtime comes from" })`System`))
   }`;
 }
 
@@ -195,10 +195,10 @@ const COMPUTE_FILE_SPLIT_LAYOUTS = ["side-by-side", "stacked"] as const;
 export type ComputeFileSplitLayout = (typeof COMPUTE_FILE_SPLIT_LAYOUTS)[number];
 
 /** `msg()` strings: resolve them where they are shown. */
-export const COMPUTE_FILE_VIEW_LABELS: Readonly<Record<ComputeFileView, string>> = {
-  code: msg("Code", { $context: "file view: the code only" }),
-  split: msg("Split", { $context: "file view: code and results side by side" }),
-  results: msg("Results", { $context: "file view: the results only" }),
+export const COMPUTE_FILE_VIEW_LABELS: Readonly<Record<ComputeFileView, string | Msg>> = {
+  code: msg({ context: "file view: the code only" })`Code`,
+  split: msg({ context: "file view: code and results side by side" })`Split`,
+  results: msg({ context: "file view: the results only" })`Results`,
 };
 
 export const DEFAULT_COMPUTE_FILE_RESULTS_VIEW: ComputeFileResultsView = "split";
@@ -250,7 +250,7 @@ export function computeRuntimeSetupActionLabel(
   languageName: string,
   resolve: MessageResolver = m,
 ): string {
-  return resolve(msg("Set up {language}", { language: languageName }));
+  return resolve(msg`Set up ${{ language: languageName }}`);
 }
 
 const SCIENTIFIC_PACKAGES_NOTE = msg("Some Scientific Python Toolkit packages are missing");
@@ -385,7 +385,7 @@ export function resolveComputeRuntimeToolbarState(
   if (input.runtimeCheckFailure != null) {
     return {
       kind: "retry",
-      label: resolve(msg("Couldn't check {language}", { language: languageName })),
+      label: resolve(msg`Couldn't check ${{ language: languageName }}`),
       canRun: false,
       ...(input.runtimeCheckFailure ? { note: input.runtimeCheckFailure } : {}),
     };
@@ -396,7 +396,7 @@ export function resolveComputeRuntimeToolbarState(
       label:
         input.runtimeBlocker.mode === "project"
           ? resolve(msg("Project environment can't run"))
-          : resolve(msg("{language} unavailable", { language: languageName })),
+          : resolve(msg`${{ language: languageName }} unavailable`),
       canRun: false,
       note: input.runtimeBlocker.problem,
     };
@@ -407,7 +407,7 @@ export function resolveComputeRuntimeToolbarState(
       kind: "status",
       label: resolve(msg("Not found")),
       canRun: false,
-      note: resolve(msg("{language} was not found on this computer", { language: languageName })),
+      note: resolve(msg`${{ language: languageName }} was not found on this computer`),
     };
   }
   return {

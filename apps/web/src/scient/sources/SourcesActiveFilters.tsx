@@ -20,7 +20,7 @@ function FilterChip(props: { readonly label: string; readonly onRemove: () => vo
         type="button"
         size="icon-micro"
         variant="ghost-muted"
-        aria-label={gt("Remove filter: {label}", { label: props.label })}
+        aria-label={gt`Remove filter: ${{ label: props.label }}`}
         onClick={props.onRemove}
       >
         <X />
@@ -48,8 +48,8 @@ export function SourcesActiveFilters(props: {
   const renameCollection = () => {
     if (!collection) return;
     props.onRequestName({
-      title: gt("Rename collection"),
-      label: gt("Collection name"),
+      title: gt`Rename collection`,
+      label: gt`Collection name`,
       initialName: collection.name,
       action: "Rename",
       onSubmit: async (name) => {
@@ -64,8 +64,8 @@ export function SourcesActiveFilters(props: {
   const newSubcollection = () => {
     if (!collection) return;
     props.onRequestName({
-      title: gt("New collection in “{name}”", { name: collection.name }),
-      label: gt("Collection name"),
+      title: gt`New collection in “${{ name: collection.name }}”`,
+      label: gt`Collection name`,
       initialName: "",
       action: "Create",
       onSubmit: async (name) => {
@@ -77,8 +77,8 @@ export function SourcesActiveFilters(props: {
   };
   const saveSearch = () =>
     props.onRequestName({
-      title: savedSearch ? gt("Update saved search") : gt("Save search"),
-      label: gt("Search name"),
+      title: savedSearch ? gt`Update saved search` : gt`Save search`,
+      label: gt`Search name`,
       initialName: savedSearch?.name ?? "",
       action: "Save",
       onSubmit: async (name) => (await organize.saveSearch(name, savedSearch?.searchId)) !== null,
@@ -108,7 +108,7 @@ export function SourcesActiveFilters(props: {
       {filter.topic ? <FilterChip label={filter.topic} onRemove={() => without("topic")} /> : null}
       {filter.hasPdf !== undefined ? (
         <FilterChip
-          label={filter.hasPdf ? gt("With PDF") : gt("Without PDF")}
+          label={filter.hasPdf ? gt`With PDF` : gt`Without PDF`}
           onRemove={() => without("hasPdf")}
         />
       ) : null}
@@ -126,8 +126,8 @@ export function SourcesActiveFilters(props: {
       ) : null}
       <span className="ms-auto tabular-nums" aria-live="polite">
         {props.matchCount === 1
-          ? gt("1 source")
-          : gt("{count} sources", { count: props.matchCount.toLocaleString() })}
+          ? gt`1 source`
+          : gt`${{ count: props.matchCount.toLocaleString() }} sources`}
       </span>
       <Menu>
         <MenuTrigger
@@ -136,7 +136,7 @@ export function SourcesActiveFilters(props: {
               type="button"
               size="icon-micro"
               variant="ghost-muted"
-              aria-label={gt("Filter actions")}
+              aria-label={gt`Filter actions`}
             />
           }
         >
@@ -164,7 +164,7 @@ export function SourcesActiveFilters(props: {
             </>
           ) : null}
           <MenuItem disabled={!organize.canChange} onClick={saveSearch}>
-            {savedSearch ? gt("Update saved search…") : gt("Save search…")}
+            {savedSearch ? gt`Update saved search…` : gt`Save search…`}
           </MenuItem>
           {savedSearch ? (
             <MenuItem

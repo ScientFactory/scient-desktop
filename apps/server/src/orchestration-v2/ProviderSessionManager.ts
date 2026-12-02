@@ -53,6 +53,7 @@ import {
   type OrchestrationV2Run,
   OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
+  type ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
   type RunId,
@@ -241,6 +242,7 @@ export class ProviderSessionOpenError extends Schema.TaggedError<ProviderSession
     instanceId: ProviderInstanceId,
     providerSessionId: ProviderSessionId,
     cause: Schema.optional(Schema.Defect()),
+    sessionBusy: Schema.optional(Schema.Literal(true)),
   },
 ) {
   override get message(): string {
@@ -326,6 +328,7 @@ export interface ProviderSessionManagerV2Shape extends ProviderTextSnapshotManag
     readonly providerSessionId: ProviderSessionId;
     readonly modelSelection: ModelSelection;
     readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+    readonly expectedDriver?: ProviderDriverKind;
     readonly resumeFromSession?: OrchestrationV2ProviderSession;
     readonly initialNativeThreadId?: string;
     readonly initialProviderItemIdentityVersion?: 2;
@@ -341,6 +344,12 @@ export interface ProviderSessionManagerV2Shape extends ProviderTextSnapshotManag
     ProviderAdapter.ProviderAdapterV2SessionRuntime,
     ProviderSessionManagerV2Error
   >;
+  /** Refuses, before any workspace change, a session `open` would refuse for its driver. */
+  readonly checkCompatible: (input: {
+    readonly providerSessionId: ProviderSessionId;
+    readonly instanceId: ProviderInstanceId;
+    readonly expectedDriver: ProviderDriverKind;
+  }) => Effect.Effect<void, ProviderSessionOpenError>;
   readonly get: (
     providerSessionId: ProviderSessionId,
   ) => Effect.Effect<
@@ -444,6 +453,8 @@ interface LiveSessionEntry {
   >;
   readonly requestEventPermit: Semaphore.Semaphore;
   readonly scope: Scope.Closeable;
+  /** Increases with every open, so a late release can tell a replacement took its session id. */
+  readonly openGeneration: number;
   readonly eventPump: {
     fiber: Fiber.Fiber<void, never> | undefined;
     ended: boolean;
@@ -914,6 +925,9 @@ export const layerWithOptions = (
       // SCIENT-FORK:END
       const nextSubscriberId = yield* Ref.make(0);
       const sessionOpen = yield* KeyedLock.make<ProviderSessionId>();
+      const openGenerations = yield* Ref.make(0);
+      /** Kept until the latest open records its release, so an older release still sees it was replaced. */
+      const latestOpenGeneration = new Map<string, number>();
       const threadAttachment = yield* KeyedLock.make<string>();
       const threadAttachmentKey = (input: {
         readonly providerSessionId: ProviderSessionId;
@@ -1447,6 +1461,7 @@ export const layerWithOptions = (
         readonly threadIds: Iterable<ThreadId>;
         readonly type: "provider-session.attached" | "provider-session.updated";
         readonly payload: OrchestrationV2ProviderSession;
+        readonly onlyIf?: Effect.Effect<boolean>;
       }) {
         const now = yield* DateTime.now;
         const events = yield* Effect.forEach(input.threadIds, (threadId) =>
@@ -1466,7 +1481,10 @@ export const layerWithOptions = (
           }),
         );
         if (events.length > 0) {
-          yield* eventSink.write({ events });
+          yield* eventSink.write({
+            events,
+            ...(input.onlyIf === undefined ? {} : { onlyIf: input.onlyIf }),
+          });
         }
       });
 
@@ -1520,11 +1538,25 @@ export const layerWithOptions = (
           lastError:
             input.reason === "runtime_error" ? (input.detail ?? "Provider runtime failed.") : null,
         };
+        // The scope close runs outside the open lock, so the id may have reopened meanwhile. The
+        // projection keeps one status per session id: only the latest open records its release,
+        // checked in the write transaction so a replacement's status cannot commit in between.
+        const key = sessionKey(input.entry.runtime.providerSessionId);
+        const isLatestOpen = Effect.sync(
+          () => latestOpenGeneration.get(key) === input.entry.openGeneration,
+        );
         yield* writeProviderSessionEvents({
           runtime: input.entry.runtime,
           threadIds: input.entry.attachedThreadIds,
           type: "provider-session.updated",
           payload,
+          onlyIf: isLatestOpen,
+        });
+        // Compare and clear in one step: a replacement may publish its generation if this fiber yields.
+        yield* Effect.sync(() => {
+          if (latestOpenGeneration.get(key) === input.entry.openGeneration) {
+            latestOpenGeneration.delete(key);
+          }
         });
       });
 
@@ -4168,6 +4200,35 @@ export const layerWithOptions = (
         );
       };
 
+      // A reconfigured instance stops its processes; a cached session on it would fail every turn.
+      const releaseWhenRetired = Effect.fn("ProviderSessionManager.releaseWhenRetired")(function* (
+        entry: LiveSessionEntry,
+        retired: Effect.Effect<void>,
+        sessionClosed: Deferred.Deferred<void>,
+      ) {
+        const providerSessionId = entry.runtime.providerSessionId;
+        const key = sessionKey(providerSessionId);
+        yield* Effect.raceFirst(
+          retired.pipe(Effect.as(true)),
+          Deferred.await(sessionClosed).pipe(Effect.as(false)),
+        ).pipe(
+          Effect.flatMap((isRetired) =>
+            !isRetired || shutdownSignal.received
+              ? Effect.void
+              : releaseEntry({
+                  providerSessionId,
+                  reason: "manual_shutdown",
+                  detail: `Provider instance ${entry.runtime.instanceId} was reconfigured.`,
+                  // A replacement opened under the same id belongs to the new instance.
+                  keepIf: Ref.get(sessions).pipe(
+                    Effect.map((current) => current.get(key)?.runtime !== entry.runtime),
+                  ),
+                }).pipe(logReleaseFailure(providerSessionId)),
+          ),
+          Effect.forkIn(layerScope),
+        );
+      });
+
       // Shutdown must fit the launcher's 5 s deadline with up to 15 sessions.
       const sessionScopes = yield* Scope.make("parallel");
       const shutdown = Effect.gen(function* () {
@@ -4230,6 +4291,37 @@ export const layerWithOptions = (
       });
       // SCIENT-FORK:END
 
+      const checkDriver = (
+        input: {
+          readonly providerSessionId: ProviderSessionId;
+          readonly instanceId: ProviderInstanceId;
+          readonly expectedDriver?: ProviderDriverKind | undefined;
+        },
+        driver: ProviderDriverKind,
+      ) =>
+        input.expectedDriver !== undefined && input.expectedDriver !== driver
+          ? new ProviderSessionOpenError({
+              instanceId: input.instanceId,
+              providerSessionId: input.providerSessionId,
+              cause:
+                "This thread belongs to a different provider integration. Choose another provider to continue.",
+            })
+          : Effect.void;
+      const lookupAdapter = (input: {
+        readonly providerSessionId: ProviderSessionId;
+        readonly instanceId: ProviderInstanceId;
+      }) =>
+        registry.get(input.instanceId).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProviderSessionOpenError({
+                instanceId: input.instanceId,
+                providerSessionId: input.providerSessionId,
+                cause,
+              }),
+          ),
+        );
+
       const service = ProviderSessionManagerV2.of({
         // SCIENT-FORK:START — running-fork text capture.
         ...textSnapshotRegistry.manager,
@@ -4239,6 +4331,10 @@ export const layerWithOptions = (
         withProviderWorkAdmission: sessionAuthority.withProviderWorkAdmission,
         resolveMcpInvocationPolicy: sessionAuthority.resolveMcpInvocationPolicy,
         // SCIENT-FORK:END
+        checkCompatible: Effect.fn("ProviderSessionManagerV2.checkCompatible")(function* (input) {
+          const live = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
+          yield* checkDriver(input, live?.runtime.driver ?? (yield* lookupAdapter(input)).driver);
+        }),
         open: (input) =>
           Effect.suspend(() => {
             let cleanupOpening: Effect.Effect<void> = Effect.void;
@@ -4273,6 +4369,7 @@ export const layerWithOptions = (
                     return yield* new ProviderSessionOpenError({
                       instanceId: input.modelSelection.instanceId,
                       providerSessionId: input.providerSessionId,
+                      ...(retiring.state === "failed" ? {} : { sessionBusy: true as const }),
                       cause:
                         retiring.state === "failed"
                           ? "The prior native close failed; exact-owner recovery is required."
@@ -4309,11 +4406,17 @@ export const layerWithOptions = (
                     );
                   // SCIENT-FORK:END
                   const existing = (yield* Ref.get(sessions)).get(key);
+                  const target = {
+                    providerSessionId: input.providerSessionId,
+                    instanceId: input.modelSelection.instanceId,
+                    expectedDriver: input.expectedDriver,
+                  };
                   if (existing !== undefined) {
                     if (releasingRuntimes.has(existing.runtime))
                       return yield* new ProviderSessionOpenError({
                         instanceId: input.modelSelection.instanceId,
                         providerSessionId: input.providerSessionId,
+                        sessionBusy: true,
                         cause: "The live provider session is logically closing.",
                       });
                     if (existing.runtime.instanceId !== input.modelSelection.instanceId) {
@@ -4323,6 +4426,7 @@ export const layerWithOptions = (
                         cause: "The live provider session belongs to another configured instance.",
                       });
                     }
+                    yield* checkDriver(target, existing.runtime.driver);
                     // Single-workspace processes retain their opening authority. Pooled
                     // protocols may apply cwd independently to each native thread; both
                     // negotiated capabilities are required before sharing across projects.
@@ -4401,16 +4505,8 @@ export const layerWithOptions = (
                     }
                   }
 
-                  const adapter = yield* registry.get(input.modelSelection.instanceId).pipe(
-                    Effect.mapError(
-                      (cause) =>
-                        new ProviderSessionOpenError({
-                          instanceId: input.modelSelection.instanceId,
-                          providerSessionId: input.providerSessionId,
-                          cause,
-                        }),
-                    ),
-                  );
+                  const adapter = yield* lookupAdapter(target);
+                  yield* checkDriver(target, adapter.driver);
                   // SCIENT-FORK:START provider-enabled-at-open
                   yield* (
                     input.requireEnabledInstance === true
@@ -4604,6 +4700,10 @@ export const layerWithOptions = (
                             eventSubscribers,
                             requestEventPermit: yield* Semaphore.make(1),
                             scope: sessionScope,
+                            openGeneration: yield* Ref.updateAndGet(
+                              openGenerations,
+                              (last) => last + 1,
+                            ),
                             eventPump: { fiber: undefined, ended: false },
                             ...(consumer
                               ? {
@@ -4620,6 +4720,8 @@ export const layerWithOptions = (
                             // SCIENT-FORK: idle releases a handoff may need to wait for.
                             idleUnloadedProviderThreads: new Map(),
                           };
+                          // Publish the entry and its generation in one step, so an interruption cannot leave a
+                          // live replacement whose release still looks stale.
                           // SCIENT-FORK:START — publication cannot resurrect a closing layer owner.
                           yield* Effect.suspend(() =>
                             openingOwner.retiring || openingOwner.closed
@@ -4627,6 +4729,7 @@ export const layerWithOptions = (
                               : Ref.update(sessions, (current) => {
                                   const updated = new Map(current);
                                   updated.set(key, entry);
+                                  latestOpenGeneration.set(key, entry.openGeneration);
                                   published = true;
                                   return updated;
                                 }),
@@ -4658,6 +4761,9 @@ export const layerWithOptions = (
                             ),
                           );
                           yield* startEventPump(entry, sessionClosed);
+                          if (adapter.retired !== undefined) {
+                            yield* releaseWhenRetired(entry, adapter.retired, sessionClosed);
+                          }
                           yield* scheduleIdleRelease(input.providerSessionId);
                           return exposedRuntime;
                         }),

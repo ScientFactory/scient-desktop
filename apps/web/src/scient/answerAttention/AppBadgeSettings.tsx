@@ -37,13 +37,13 @@ export function AppBadgeSettings() {
       resetAction={
         enabled ? null : (
           <SettingResetButton
-            ariaLabel={gt("Reset app icon badge to default")}
+            ariaLabel={gt`Reset app icon badge to default`}
             onClick={() => setEnabled(true)}
           />
         )
       }
       control={
-        <Switch checked={enabled} onCheckedChange={setEnabled} aria-label={gt("App icon badge")} />
+        <Switch checked={enabled} onCheckedChange={setEnabled} aria-label={gt`App icon badge`} />
       }
     />
   );

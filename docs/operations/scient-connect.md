@@ -26,6 +26,13 @@ Public ids live in `.env.example` (clients) and in the `scient-connect` GitHub e
 `CLERK_SECRET_KEY`, `CLERK_LEGACY_SECRET_KEY`, `APPLE_SIGN_IN_PRIVATE_KEY`. Never put a secret in `.env.example` or a client
 build.
 
+Account-deletion confirmations are disabled by default. A separately approved relay deployment
+can opt in with `SCIENT_ACCOUNT_DELETION_EMAIL=true` in the deploy command's environment.
+`deploy-relay.yml` does not pass it yet, so add it to the deploy step as part of that approval. Confirm the Cloudflare sender and the
+`support@scientfactory.com` reply address before enabling it. The relay takes the primary address
+from Clerk's signed deletion event when available, clears it after sending, and gives up one day
+after cleanup finishes. While sending is off, cleanup still runs and no address is stored.
+
 ## Deploying
 
 - **Relay:** `.github/workflows/deploy-relay.yml` runs `alchemy deploy --stage prod` on every push

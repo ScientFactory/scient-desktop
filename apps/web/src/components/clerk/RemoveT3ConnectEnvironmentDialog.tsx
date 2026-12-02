@@ -51,7 +51,7 @@ export function RemoveT3ConnectEnvironmentDialog({
       <T>Scient Connect settings</T>
     </InlineButton>
   ) : (
-    gt("Scient Connect settings")
+    gt`Scient Connect settings`
   );
 
   return (
@@ -79,7 +79,7 @@ export function RemoveT3ConnectEnvironmentDialog({
                   <Var>{accountPageLink}</Var> to free it.
                 </T>
               ) : shown.registration === "unregistered" ? (
-                gt("It's no longer on your Scient Connect account.")
+                gt`It's no longer on your Scient Connect account.`
               ) : (
                 <T>
                   This doesn't change your Scient Connect account. To deregister it there, use{" "}

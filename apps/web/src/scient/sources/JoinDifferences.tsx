@@ -4,7 +4,7 @@ import type {
   ScientSourcesJoinDifferences,
   ScientSourcesLibraryOrganizeAction,
 } from "@t3tools/contracts";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, select, part } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -212,24 +212,8 @@ export function JoinDifferencesDialog(props: {
                     <div className="mt-2 flex items-start justify-between gap-2">
                       <p className="min-w-0 text-xs break-words">
                         {row.relation === "not-here"
-                          ? gt(
-                              "{library}: “{title}”{hasBy, select, yes { ({by})} other {}}. It was not added then, because it looked like a paper that was here. No paper here looks like it now.",
-                              {
-                                library: otherName,
-                                title: other.title ?? m(JOIN_DIFFERENCES_LABELS.untitled),
-                                hasBy: other.by ? "yes" : "no",
-                                by: other.by ?? "",
-                              },
-                            )
-                          : gt(
-                              "{library}: “{title}”{hasBy, select, yes { ({by})} other {}}. It was not added, because it may be a paper you already have.",
-                              {
-                                library: otherName,
-                                title: other.title ?? m(JOIN_DIFFERENCES_LABELS.untitled),
-                                hasBy: other.by ? "yes" : "no",
-                                by: other.by ?? "",
-                              },
-                            )}
+                          ? gt`${{ library: otherName }}: “${{ title: other.title ?? m(JOIN_DIFFERENCES_LABELS.untitled) }}”${select({ hasBy: other.by ? "yes" : "no" }, { yes: part` (${{ by: other.by ?? "" }})`, other: "" })}. It was not added then, because it looked like a paper that was here. No paper here looks like it now.`
+                          : gt`${{ library: otherName }}: “${{ title: other.title ?? m(JOIN_DIFFERENCES_LABELS.untitled) }}”${select({ hasBy: other.by ? "yes" : "no" }, { yes: part` (${{ by: other.by ?? "" }})`, other: "" })}. It was not added, because it may be a paper you already have.`}
                       </p>
                       {offer ? (
                         <Button
@@ -237,7 +221,7 @@ export function JoinDifferencesDialog(props: {
                           size="xs"
                           variant="outline"
                           disabled={working}
-                          aria-label={gt("Add separately: {title}", { title })}
+                          aria-label={gt`Add separately: ${{ title }}`}
                           onClick={() => take(row, { kind: "add-separately" })}
                         >
                           {m(JOIN_DIFFERENCES_LABELS.addSeparately)}
@@ -247,9 +231,9 @@ export function JoinDifferencesDialog(props: {
                   ) : null}
                   {other && here && row.parts.includes("note") ? (
                     <Sides
-                      label={gt("Note", {
-                        $context: "a paper's note, compared between two Libraries",
-                      })}
+                      label={gt({
+                        context: "a paper's note, compared between two Libraries",
+                      })`Note`}
                       here={here.note}
                       other={other.note}
                       hereName={m(JOIN_DIFFERENCES_LABELS.here)}
@@ -262,8 +246,8 @@ export function JoinDifferencesDialog(props: {
                           disabled={working}
                           aria-label={
                             here.note
-                              ? gt("Add to my note: {title}", { title })
-                              : gt("Use this note: {title}", { title })
+                              ? gt`Add to my note: ${{ title }}`
+                              : gt`Use this note: ${{ title }}`
                           }
                           onClick={() => take(row, { kind: "note" })}
                         >
@@ -285,9 +269,7 @@ export function JoinDifferencesDialog(props: {
                             <span className="min-w-0 break-words">
                               {pdf.available
                                 ? pdf.fileName
-                                : gt("{fileName} (the file is not in that folder)", {
-                                    fileName: pdf.fileName,
-                                  })}
+                                : gt`${{ fileName: pdf.fileName }} (the file is not in that folder)`}
                             </span>
                             {offer && pdf.available ? (
                               <Button
@@ -295,10 +277,7 @@ export function JoinDifferencesDialog(props: {
                                 size="xs"
                                 variant="outline"
                                 disabled={working}
-                                aria-label={gt("Attach {fileName}: {title}", {
-                                  fileName: pdf.fileName,
-                                  title,
-                                })}
+                                aria-label={gt`Attach ${{ fileName: pdf.fileName }}: ${{ title }}`}
                                 onClick={() => take(row, { kind: "pdf", sha256: pdf.sha256 })}
                               >
                                 {m(JOIN_DIFFERENCES_LABELS.attach)}
@@ -311,7 +290,7 @@ export function JoinDifferencesDialog(props: {
                   ) : null}
                   {other && here && row.parts.includes("tags") ? (
                     <Sides
-                      label={gt("Tags", { $context: "noun" })}
+                      label={gt({ context: "noun" })`Tags`}
                       here={here.tags.join(", ")}
                       other={other.tags.join(", ")}
                       hereName={m(JOIN_DIFFERENCES_LABELS.here)}
@@ -321,8 +300,8 @@ export function JoinDifferencesDialog(props: {
                   {other && here && row.parts.includes("reading") ? (
                     <p className="mt-2 text-xs">
                       {[
-                        other.read && !here.read ? gt("Read there, not here.") : "",
-                        other.starred && !here.starred ? gt("Starred there, not here.") : "",
+                        other.read && !here.read ? gt`Read there, not here.` : "",
+                        other.starred && !here.starred ? gt`Starred there, not here.` : "",
                       ]
                         .filter(Boolean)
                         .join(" ")}
@@ -373,12 +352,8 @@ export function JoinDifferencesDialog(props: {
                 {listed.removedHere.map((entry) => (
                   <li key={entry.otherSourceId} className="break-words">
                     {entry.state === "trash"
-                      ? gt("{title} · in this Library's Trash", {
-                          title: entry.title ?? m(JOIN_DIFFERENCES_LABELS.untitled),
-                        })
-                      : gt("{title} · deleted here", {
-                          title: entry.title ?? m(JOIN_DIFFERENCES_LABELS.untitled),
-                        })}
+                      ? gt`${{ title: entry.title ?? m(JOIN_DIFFERENCES_LABELS.untitled) }} · in this Library's Trash`
+                      : gt`${{ title: entry.title ?? m(JOIN_DIFFERENCES_LABELS.untitled) }} · deleted here`}
                   </li>
                 ))}
               </ul>

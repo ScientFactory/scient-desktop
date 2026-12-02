@@ -248,6 +248,27 @@ function rpcSocketUrl(wsBaseUrl: string): URL {
   return url;
 }
 
+export const resolveDirectBearerWebSocketConnection = Effect.fn(
+  "clientRuntime.authorization.resolveDirectBearerWebSocketConnection",
+)(
+  (input: {
+    readonly wsBaseUrl: string;
+    readonly bearerToken: string;
+    readonly clientMetadata?: AuthClientPresentationMetadata;
+    readonly connectionMethod?: ClientConnectionMethod;
+  }) =>
+    Effect.sync(() => {
+      const url = rpcSocketUrl(input.wsBaseUrl);
+      // SCIENT-FORK:START — authenticating a socket does not collect telemetry identities.
+      appendClientConnectionParams(url, input.clientMetadata, input.connectionMethod);
+      // SCIENT-FORK:END
+      return {
+        socketUrl: url.toString(),
+        socketHeaders: { authorization: `Bearer ${input.bearerToken}` },
+      };
+    }),
+);
+
 export const resolveRemoteWebSocketConnectionUrl = Effect.fn(
   "clientRuntime.authorization.resolveRemoteWebSocketConnectionUrl",
 )(function* (input: {

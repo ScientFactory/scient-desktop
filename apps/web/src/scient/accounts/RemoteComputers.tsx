@@ -1,4 +1,4 @@
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import {
   ACCOUNTS_PROTOCOL_1,
@@ -49,7 +49,7 @@ function when(iso: string, now = new Date(), resolve: MessageResolver = m) {
   if (day(at) === day(now)) return time;
   const yesterday = new Date(now);
   yesterday.setDate(now.getDate() - 1);
-  if (day(at) === day(yesterday)) return resolve(msg("yesterday {time}", { time }));
+  if (day(at) === day(yesterday)) return resolve(msg`yesterday ${{ time }}`);
   return `${at.toLocaleDateString()} ${time}`;
 }
 
@@ -62,14 +62,10 @@ function stateText(state: RemoteState, now: Date, resolve: MessageResolver = m) 
     case "failed":
       return state.failure.reason === "refused"
         ? resolve(
-            msg("couldn't send your sign-ins at {time}: it refused this computer", {
-              time: when(state.failure.at, now, resolve),
-            }),
+            msg`couldn't send your sign-ins at ${{ time: when(state.failure.at, now, resolve) }}: it refused this computer`,
           )
         : resolve(
-            msg("couldn't send your sign-ins at {time}: the request failed", {
-              time: when(state.failure.at, now, resolve),
-            }),
+            msg`couldn't send your sign-ins at ${{ time: when(state.failure.at, now, resolve) }}: the request failed`,
           );
     case "refused":
       return state.route === "relay"
@@ -78,26 +74,14 @@ function stateText(state: RemoteState, now: Date, resolve: MessageResolver = m) 
     case "outdated":
       return resolve(msg("can't receive sign-ins: update Scient there"));
     case "delivered":
-      return resolve(
-        msg("has your sign-ins from {time}", { time: when(state.sentAt, now, resolve) }),
-      );
+      return resolve(msg`has your sign-ins from ${{ time: when(state.sentAt, now, resolve) }}`);
     case "offline":
       return state.seenAt
         ? resolve(
-            msg(
-              "offline since {seen} · has your sign-ins from {time}, kept {days} days without this computer",
-              {
-                seen: when(state.seenAt, now, resolve),
-                time: when(state.sentAt, now, resolve),
-                days: SENDER_KEEP_DAYS,
-              },
-            ),
+            msg`offline since ${{ seen: when(state.seenAt, now, resolve) }} · has your sign-ins from ${{ time: when(state.sentAt, now, resolve) }}, kept ${{ days: SENDER_KEEP_DAYS }} days without this computer`,
           )
         : resolve(
-            msg("offline · has your sign-ins from {time}, kept {days} days without this computer", {
-              time: when(state.sentAt, now, resolve),
-              days: SENDER_KEEP_DAYS,
-            }),
+            msg`offline · has your sign-ins from ${{ time: when(state.sentAt, now, resolve) }}, kept ${{ days: SENDER_KEEP_DAYS }} days without this computer`,
           );
     case "on-connect":
       return resolve(msg("gets your sign-ins when it connects"));
@@ -116,16 +100,13 @@ function remoteText(
     ...(needsYou.length
       ? [
           resolve(
-            msg("{count, plural, one {{sites} needs you there} other {{sites} need you there}}", {
-              count: needsYou.length,
-              sites: needsYou.join(", "),
-            }),
+            msg`${plural({ count: needsYou.length }, { one: part`${{ sites: needsYou.join(", ") }} needs you there`, other: part`${{ sites: needsYou.join(", ") }} need you there` })}`,
           ),
         ]
       : []),
-    ...(view.kept ? [resolve(msg("{count} kept its own", { count: view.kept }))] : []),
-    ...(view.waiting ? [resolve(msg("{count} waiting", { count: view.waiting }))] : []),
-    ...view.universities.map((name) => resolve(msg("{name} isn't connected there", { name }))),
+    ...(view.kept ? [resolve(msg`${{ count: view.kept }} kept its own`)] : []),
+    ...(view.waiting ? [resolve(msg`${{ count: view.waiting }} waiting`)] : []),
+    ...view.universities.map((name) => resolve(msg`${{ name }} isn't connected there`)),
   ].join(" · ");
 }
 
@@ -259,10 +240,7 @@ function SendersHere({
   return [...senders].map(([source, { label, sentAt }]) => (
     <SettingsRow
       key={source}
-      title={gt("Sign-ins from {label}, {time} · change them there", {
-        label,
-        time: when(sentAt, undefined, messages),
-      })}
+      title={gt`Sign-ins from ${{ label }}, ${{ time: when(sentAt, undefined, messages) }} · change them there`}
       control={
         <Button
           size="xs"
@@ -316,16 +294,16 @@ export function RemoteComputers({
     }));
   const held = notSent(profiles);
   const notSentText = held.length
-    ? gt("Not sent to other computers: {profiles}.", {
+    ? gt`Not sent to other computers: ${{
         profiles: held
           .map(({ name, reason }) => `${name} (${messages(NOT_SENT_TEXT[reason])})`)
           .join(", "),
-      })
+      }}.`
     : undefined;
   return (
     <SettingsSection
       id="accounts-other-computers"
-      title={gt("Other computers")}
+      title={gt`Other computers`}
       headerAction={
         settings.signInSharingEnabled ? (
           <Button
@@ -344,13 +322,11 @@ export function RemoteComputers({
       }
     >
       <SettingsRow
-        title={gt("Send sign-ins to other computers")}
-        description={gt(
-          "Copies this computer's browser sign-ins for the sites in Accounts, never passwords, so agents there are signed in too.",
-        )}
+        title={gt`Send sign-ins to other computers`}
+        description={gt`Copies this computer's browser sign-ins for the sites in Accounts, never passwords, so agents there are signed in too.`}
         control={
           <Switch
-            aria-label={gt("Send sign-ins to other computers")}
+            aria-label={gt`Send sign-ins to other computers`}
             checked={settings.signInSharingEnabled}
             onCheckedChange={(checked) =>
               void updateClientSettings({ signInSharingEnabled: Boolean(checked) })

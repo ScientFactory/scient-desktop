@@ -1,6 +1,6 @@
 import { LatexResultFileDigests, latexPlacedImageUrl } from "./latexResultFileDigests";
 import { m } from "~/i18n/messages";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import type { PagedTableLayout } from "./latexPagedGeometry";
 import { resolvedLatexFontSize } from "./latexVisualLayout";
 import { useDocumentQuoteTarget } from "../annotations/documentQuoteTargets";
@@ -623,7 +623,7 @@ function LatexMathView({
 }: NodeViewProps) {
   const gt = useGT();
   const messages = useMessages();
-  const mathSaveRefusal = gt("Not saved yet. Your input is kept here.");
+  const mathSaveRefusal = gt`Not saved yet. Your input is kept here.`;
   const activeMath = useContext(LatexMathEditingContext)!;
   const selectedByDocument = decorations.some(
     (decoration) => decoration.spec.latexDocumentSelected === true,
@@ -999,7 +999,7 @@ function LatexMathView({
     );
     if (!parsed) {
       setSourceError(
-        gt("Not saved: numbering, labels and command definitions belong in the document source."),
+        gt`Not saved: numbering, labels and command definitions belong in the document source.`,
       );
       return;
     }
@@ -1018,10 +1018,8 @@ function LatexMathView({
     ) {
       setSourceError(
         attributes.numberingSource
-          ? gt(
-              "Keep the existing equation rows and label positions to save. Your input is kept here.",
-            )
-          : gt("Not saved yet. Complete the formula without its outer math delimiters."),
+          ? gt`Keep the existing equation rows and label positions to save. Your input is kept here.`
+          : gt`Not saved yet. Complete the formula without its outer math delimiters.`,
       );
       return;
     }
@@ -1065,12 +1063,12 @@ function LatexMathView({
 
   const changeType = (value: string) => {
     if (!value.startsWith("inline-") && !editor.schema.nodes.latexDisplayMath) {
-      setShortcutHint(gt("Use inline math inside a table cell."));
+      setShortcutHint(gt`Use inline math inside a table cell.`);
       return;
     }
     if (attributes.numberingSource) {
       setSourceError(
-        gt("Change the equation type in Source to keep its labels and numbering commands."),
+        gt`Change the equation type in Source to keep its labels and numbering commands.`,
       );
       return;
     }
@@ -1126,9 +1124,7 @@ function LatexMathView({
     }
     const resolved = editor.state.doc.resolve(position);
     if (resolved.parent.type.name !== "paragraph") {
-      setSourceError(
-        gt("Move this formula into normal text before making it a separate equation."),
-      );
+      setSourceError(gt`Move this formula into normal text before making it a separate equation.`);
       return;
     }
     const displayNode = editor.schema.nodes.latexDisplayMath?.create(nextAttributes);
@@ -1238,7 +1234,7 @@ function LatexMathView({
   const referenceLabel = display ? singleMathReferenceLabel(equationSource) : null;
   const structureRestriction =
     attributes.numberingSource && referenceLabel === null
-      ? gt("Edit imported row numbering in Source to preserve its labels and tags.")
+      ? gt`Edit imported row numbering in Source to preserve its labels and tags.`
       : null;
   const numberingProtected = Boolean(
     attributes.numberingSource && withMathNumbering(equationSource, !numbered) === null,
@@ -1290,10 +1286,10 @@ function LatexMathView({
   const structureActions = mathContext
     ? (
         [
-          ["addRowAfter", gt("Add row below")],
-          ["removeRow", gt("Remove row")],
-          ["addColumnAfter", gt("Add column after")],
-          ["removeColumn", gt("Remove column")],
+          ["addRowAfter", gt`Add row below`],
+          ["removeRow", gt`Remove row`],
+          ["addColumnAfter", gt`Add column after`],
+          ["removeColumn", gt`Remove column`],
         ] as const
       ).map(([command, label]) => ({
         command,
@@ -1301,7 +1297,7 @@ function LatexMathView({
         reason: structureRestriction ?? mathStructureCommandReason(mathContext, command, messages),
         run: () => {
           if (!mathField.current?.command(command))
-            setShortcutHint(gt("Place the caret in the cell you want to change."));
+            setShortcutHint(gt`Place the caret in the cell you want to change.`);
         },
       }))
     : [];
@@ -1317,8 +1313,8 @@ function LatexMathView({
           ref={mathBar}
           className="scient-latex-context-toolbar scient-latex-math-bar"
           role="toolbar"
-          aria-label={gt("Math tools")}
-          data-context-name={display ? gt("Equation") : gt("Inline math")}
+          aria-label={gt`Math tools`}
+          data-context-name={display ? gt`Equation` : gt`Inline math`}
           data-context-presentation="inline"
           onClick={(event) => event.stopPropagation()}
         >
@@ -1326,7 +1322,7 @@ function LatexMathView({
             className={dockButtonClass(sourceOpen)}
             aria-pressed={sourceOpen}
             aria-expanded={sourceOpen}
-            aria-label={gt("Edit formula as LaTeX")}
+            aria-label={gt`Edit formula as LaTeX`}
             type="button"
             onClick={() => {
               if (sourceOpen) {
@@ -1366,17 +1362,17 @@ function LatexMathView({
                 <ScientTooltip
                   content={
                     numberingProtected
-                      ? gt("Edit imported row numbering and tags in Source.")
+                      ? gt`Edit imported row numbering and tags in Source.`
                       : numbered
-                        ? gt("Numbering is on. Click to turn it off.")
-                        : gt("Numbering is off. Click to turn it on.")
+                        ? gt`Numbering is on. Click to turn it off.`
+                        : gt`Numbering is off. Click to turn it on.`
                   }
                 >
                   <Switch
                     id={`${activationId}-numbering`}
                     size="xs"
                     data-latex-number-toggle=""
-                    aria-label={gt("Numbered")}
+                    aria-label={gt`Numbered`}
                     checked={numbered}
                     disabled={numberingProtected || Boolean(sourceError)}
                     onMouseDown={(event) => {
@@ -1393,7 +1389,7 @@ function LatexMathView({
             <>
               <DockDivider />
               <LatexReferenceLabelControl
-                label={gt("Equation reference label")}
+                label={gt`Equation reference label`}
                 value={referenceLabel}
                 disabled={!editable || Boolean(sourceError)}
                 allowEmpty
@@ -1414,7 +1410,7 @@ function LatexMathView({
               <DockDivider />
               <DockMenu
                 commandScope="latex"
-                label={gt("Rows & columns")}
+                label={gt`Rows & columns`}
                 side="top"
                 icon={
                   <span>
@@ -1454,7 +1450,7 @@ function LatexMathView({
             <div
               className="scient-latex-math-source-popover scient-content-scrollbar"
               role="dialog"
-              aria-label={display ? gt("Equation source") : gt("Inline math source")}
+              aria-label={display ? gt`Equation source` : gt`Inline math source`}
               onClick={(event) => event.stopPropagation()}
               onKeyDown={(event) => {
                 event.stopPropagation();
@@ -1480,7 +1476,7 @@ function LatexMathView({
               <textarea
                 ref={sourceEditor}
                 className="scient-content-scrollbar"
-                aria-label={gt("LaTeX formula code")}
+                aria-label={gt`LaTeX formula code`}
                 aria-invalid={Boolean(sourceError)}
                 spellCheck={false}
                 readOnly={!editable}
@@ -1662,7 +1658,7 @@ function LatexMathView({
               // oxlint-disable-next-line react/no-array-index-key -- These are layout slots aligned to math rows, including repeated unnumbered rows.
               key={index}
               data-latex-equation-row={index}
-              aria-label={row.number ? gt("Equation {number}", { number: row.number }) : undefined}
+              aria-label={row.number ? gt`Equation ${{ number: row.number }}` : undefined}
             >
               {row.display ?? ""}
             </span>
@@ -1771,9 +1767,9 @@ function LatexInlineCommandView({
   const referenceGoTo =
     equationReference && equationReference.kind !== "equation"
       ? equationReference.title
-        ? gt("Go to {title} {number}", { title: equationReference.title, number: referenceNumber })
-        : gt("Go to statement {number}", { number: referenceNumber })
-      : gt("Go to equation {number}", { number: referenceNumber });
+        ? gt`Go to ${{ title: equationReference.title }} ${{ number: referenceNumber }}`
+        : gt`Go to statement ${{ number: referenceNumber }}`
+      : gt`Go to equation ${{ number: referenceNumber }}`;
   const root = useRef<HTMLSpanElement>(null);
   const footnoteText = name === "footnote" ? metadataText(argument) : null;
   const footnoteEditable = name === "footnote" && latexTableInlineContent(argument) !== null;
@@ -1887,7 +1883,7 @@ function LatexInlineCommandView({
         as="span"
         className="scient-latex-inline-column-break"
         contentEditable={false}
-        aria-label={gt("Column break")}
+        aria-label={gt`Column break`}
       />
     );
   }
@@ -1895,7 +1891,7 @@ function LatexInlineCommandView({
     return (
       <NodeViewWrapper as="span" className="scient-latex-inline-literal" contentEditable={false}>
         <LatexTextField
-          aria-label={gt("Inline literal text")}
+          aria-label={gt`Inline literal text`}
           rows={1}
           wrap="off"
           spellCheck={false}
@@ -2006,7 +2002,7 @@ function LatexInlineCommandView({
               <LatexInlineField
                 owner={editor}
                 source={argument}
-                label={gt("Footnote text")}
+                label={gt`Footnote text`}
                 cell="footnote"
                 width="paragraph"
                 extensions={inlineFieldExtensions}
@@ -2035,7 +2031,7 @@ function LatexInlineCommandView({
             ) : (
               <LatexTextField
                 onInput={(event) => setEditingText(event.currentTarget.value)}
-                aria-label={gt("Link text")}
+                aria-label={gt`Link text`}
                 rows={1}
                 value={linkPlain ?? linkText}
                 disabled={!editable || linkPlain === null}
@@ -2101,8 +2097,8 @@ function LatexInlineCommandView({
                     data-citation-target={target ? "" : undefined}
                     aria-label={
                       target
-                        ? gt("Go to reference {number}", { number: target.number ?? key })
-                        : gt("Edit unresolved citation {key}", { key })
+                        ? gt`Go to reference ${{ number: target.number ?? key }}`
+                        : gt`Edit unresolved citation ${{ key }}`
                     }
                     onClick={() => {
                       const position = getPos();
@@ -2130,10 +2126,10 @@ function LatexInlineCommandView({
           disabled={!editable && !equationReference && name !== "footnote" && !citationOpener}
           aria-label={
             name === "footnote"
-              ? gt("Go to footnote {number}", { number: footnoteNumber ?? "" })
+              ? gt`Go to footnote ${{ number: footnoteNumber ?? "" }}`
               : equationReference
                 ? referenceGoTo
-                : gt("Edit {command}", { command: name })
+                : gt`Edit ${{ command: name }}`
           }
           onClick={(event) => {
             if (hasLinkText && linkPlain !== null && editable && !equationReference) {
@@ -2147,7 +2143,7 @@ function LatexInlineCommandView({
               setTextEditing(true);
               requestAnimationFrame(() => {
                 const field = root.current?.querySelector<HTMLTextAreaElement>(
-                  `[aria-label=${JSON.stringify(gt("Link text"))}]`,
+                  `[aria-label=${JSON.stringify(gt`Link text`)}]`,
                 );
                 field?.focus({ preventScroll: true });
                 field?.setSelectionRange(offset, offset);
@@ -2170,7 +2166,7 @@ function LatexInlineCommandView({
               requestAnimationFrame(() =>
                 root.current
                   ?.querySelector<HTMLTextAreaElement>(
-                    `[aria-label=${JSON.stringify(gt("Link text"))}]`,
+                    `[aria-label=${JSON.stringify(gt`Link text`)}]`,
                   )
                   ?.focus({ preventScroll: true }),
               );
@@ -2186,9 +2182,7 @@ function LatexInlineCommandView({
           ) : isExternalLink ? (
             <span>{argument.replace(/\\([%#&])/gu, "$1")}</span>
           ) : equationReference ? (
-            <ScientTooltip
-              content={gt("{target} ({key})", { target: referenceGoTo, key: argument })}
-            >
+            <ScientTooltip content={gt`${{ target: referenceGoTo }} (${{ key: argument }})`}>
               <span className="scient-latex-equation-reference">
                 {(name === "pageref"
                   ? referencePage
@@ -2219,36 +2213,36 @@ function LatexInlineCommandView({
         inline
         position={
           isLink
-            ? gt("Link", { $context: "LaTeX object" })
+            ? gt({ context: "LaTeX object" })`Link`
             : citation
-              ? gt("Citation", { $context: "LaTeX object" })
+              ? gt({ context: "LaTeX object" })`Citation`
               : name === "footnote"
-                ? gt("Footnote", { $context: "LaTeX object" })
+                ? gt({ context: "LaTeX object" })`Footnote`
                 : name === "label"
-                  ? gt("Label", { $context: "LaTeX object" })
-                  : gt("Reference", { $context: "LaTeX object" })
+                  ? gt({ context: "LaTeX object" })`Label`
+                  : gt({ context: "LaTeX object" })`Reference`
         }
         name={
           isLink
-            ? gt("Link", { $context: "LaTeX object" })
+            ? gt({ context: "LaTeX object" })`Link`
             : citation
-              ? gt("Citation", { $context: "LaTeX object" })
+              ? gt({ context: "LaTeX object" })`Citation`
               : name === "footnote"
-                ? gt("Footnote", { $context: "LaTeX object" })
+                ? gt({ context: "LaTeX object" })`Footnote`
                 : name === "label"
-                  ? gt("Reference label")
-                  : gt("Cross-reference")
+                  ? gt`Reference label`
+                  : gt`Cross-reference`
         }
         label={
           isLink
-            ? gt("Link options")
+            ? gt`Link options`
             : citation
-              ? gt("Citation options")
+              ? gt`Citation options`
               : name === "footnote"
-                ? gt("Footnote options")
+                ? gt`Footnote options`
                 : name === "label"
-                  ? gt("Reference label options")
-                  : gt("Cross-reference options")
+                  ? gt`Reference label options`
+                  : gt`Cross-reference options`
         }
       >
         {hasLinkText && (
@@ -2261,7 +2255,7 @@ function LatexInlineCommandView({
               requestAnimationFrame(() =>
                 root.current
                   ?.querySelector<HTMLTextAreaElement>(
-                    `[aria-label=${JSON.stringify(gt("Link text"))}]`,
+                    `[aria-label=${JSON.stringify(gt`Link text`)}]`,
                   )
                   ?.focus({ preventScroll: true }),
               );
@@ -2278,7 +2272,7 @@ function LatexInlineCommandView({
             aria-description={
               footnoteEditable
                 ? undefined
-                : gt("This footnote contains source-only content. Edit it in Source.")
+                : gt`This footnote contains source-only content. Edit it in Source.`
             }
             onClick={() => {
               const position = getPos();
@@ -2286,9 +2280,7 @@ function LatexInlineCommandView({
               setTextEditing(true);
               requestAnimationFrame(() =>
                 root.current
-                  ?.querySelector<HTMLElement>(
-                    `[aria-label=${JSON.stringify(gt("Footnote text"))}]`,
-                  )
+                  ?.querySelector<HTMLElement>(`[aria-label=${JSON.stringify(gt`Footnote text`)}]`)
                   ?.focus({ preventScroll: true }),
               );
             }}
@@ -2453,7 +2445,7 @@ function LatexRawBlockView({ node, editor, getPos }: NodeViewProps) {
     <NodeViewWrapper className="scient-latex-visual-raw" contentEditable={false}>
       <div className="scient-latex-visual-raw-label">
         <span>
-          {active ? gt("Source only · editing LaTeX") : gt("Source only · click to edit LaTeX")}
+          {active ? gt`Source only · editing LaTeX` : gt`Source only · click to edit LaTeX`}
         </span>
         <span className="flex shrink-0 flex-wrap items-center gap-1">
           {active && (
@@ -2474,7 +2466,7 @@ function LatexRawBlockView({ node, editor, getPos }: NodeViewProps) {
           <Button
             size="compact"
             variant="ghost"
-            aria-label={gt("Delete source block")}
+            aria-label={gt`Delete source block`}
             disabled={disabled || source?.checkpointPending}
             onClick={() => {
               const at = getPos();
@@ -2487,14 +2479,14 @@ function LatexRawBlockView({ node, editor, getPos }: NodeViewProps) {
       </div>
       <p className="scient-latex-visual-raw-reason">
         {node.attrs.reason
-          ? messages(String(node.attrs.reason))
-          : gt("This block needs LaTeX source editing.")}
+          ? messages(node.attrs.reason as string | Msg)
+          : gt`This block needs LaTeX source editing.`}
       </p>
       {active ? (
         <textarea
           ref={sourceField}
           autoFocus
-          aria-label={gt("Block LaTeX source")}
+          aria-label={gt`Block LaTeX source`}
           rows={Math.min(12, Math.max(1, raw.split(/\r?\n/u).length))}
           value={source?.active?.draft ?? raw}
           disabled={source?.disabled}
@@ -2516,7 +2508,7 @@ function LatexRawBlockView({ node, editor, getPos }: NodeViewProps) {
         <pre
           role="button"
           tabIndex={0}
-          aria-label={gt("Edit this block’s LaTeX")}
+          aria-label={gt`Edit this block’s LaTeX`}
           onClick={open}
           onFocus={selectBlock}
           onKeyDown={(event) => {
@@ -2775,7 +2767,7 @@ function LatexFigureImage(props: {
       aria-label={props.alt || props.path}
       style={style}
     >
-      <span>{failed ? gt("Image preview unavailable") : gt("Loading image preview…")}</span>
+      <span>{failed ? gt`Image preview unavailable` : gt`Loading image preview…`}</span>
       <code>{props.path || "Choose a project image"}</code>
       {failed ? (
         <button
@@ -3311,9 +3303,7 @@ function LatexRichPreviewView({
     authoring.reportError?.(
       applied
         ? null
-        : gt(
-            "This table change could not be applied. Finish any pending cell edit, then try again.",
-          ),
+        : gt`This table change could not be applied. Finish any pending cell edit, then try again.`,
     );
     return applied;
   };
@@ -3507,7 +3497,7 @@ function LatexRichPreviewView({
       >
         <h2>{languageLabels.abstract}</h2>
         <LatexTextField
-          aria-label={gt("Abstract")}
+          aria-label={gt`Abstract`}
           draftKey={fieldDraft("body")}
           disabled={!editorEditable || !structureEditable}
           rows={1}
@@ -3540,9 +3530,9 @@ function LatexRichPreviewView({
           editor={editor}
           root={objectRoot}
           selected={selected}
-          label={gt("Part tools")}
-          name={gt("Part", { $context: "LaTeX object" })}
-          position={gt("Part", { $context: "LaTeX object" })}
+          label={gt`Part tools`}
+          name={gt({ context: "LaTeX object" })`Part`}
+          position={gt({ context: "LaTeX object" })`Part`}
           inline
         >
           <PartNumberedOption
@@ -3553,7 +3543,7 @@ function LatexRichPreviewView({
             updateAttributes={updateAttributes}
           />
           <LatexFooterLabel
-            label={gt("Part reference label")}
+            label={gt`Part reference label`}
             value={String(node.attrs.label ?? "")}
             disabled={!editorEditable || !structureEditable}
             draftKey={fieldDraft("label")}
@@ -3567,7 +3557,7 @@ function LatexRichPreviewView({
           </div>
         )}
         <LatexTextField
-          aria-label={gt("Part title")}
+          aria-label={gt`Part title`}
           rows={1}
           draftKey={fieldDraft("title")}
           disabled={!editorEditable || !structureEditable}
@@ -3611,7 +3601,7 @@ function LatexRichPreviewView({
             <div className="scient-latex-color-box-title">
               <LatexStatementTitle
                 editor={editor}
-                label={gt("Box title")}
+                label={gt`Box title`}
                 value={String(node.attrs.title)}
                 source={escapeText(String(node.attrs.title))}
                 editing={statementTitleEditing}
@@ -3622,7 +3612,7 @@ function LatexRichPreviewView({
                 onExit={() =>
                   objectRoot.current
                     ?.querySelector<HTMLTextAreaElement>(
-                      `[aria-label=${JSON.stringify(gt("Code listing"))}]`,
+                      `[aria-label=${JSON.stringify(gt`Code listing`)}]`,
                     )
                     ?.focus({ preventScroll: true })
                 }
@@ -3653,9 +3643,9 @@ function LatexRichPreviewView({
               editor={editor}
               root={objectRoot}
               selected={selected}
-              label={gt("Code tools")}
-              name={gt("Code", { $context: "LaTeX object" })}
-              position={gt("Code", { $context: "LaTeX object" })}
+              label={gt`Code tools`}
+              name={gt({ context: "LaTeX object" })`Code`}
+              position={gt({ context: "LaTeX object" })`Code`}
               inline
             >
               <LatexCodeControls
@@ -3670,7 +3660,7 @@ function LatexRichPreviewView({
                   requestAnimationFrame(() =>
                     objectRoot.current
                       ?.querySelector<HTMLTextAreaElement>(
-                        `[aria-label=${JSON.stringify(gt("Listing caption"))}]`,
+                        `[aria-label=${JSON.stringify(gt`Listing caption`)}]`,
                       )
                       ?.focus({ preventScroll: true }),
                   );
@@ -3731,7 +3721,7 @@ function LatexRichPreviewView({
               ? undefined
               : Number(compiledAlgorithmPresentation.number)
           }
-          label={gt("Compiled algorithm")}
+          label={gt`Compiled algorithm`}
         />
       </NodeViewWrapper>
     );
@@ -3820,7 +3810,7 @@ function LatexRichPreviewView({
                 >
                   <button
                     type="button"
-                    aria-label={gt("Go to {title}", { title: String(entry.title ?? "") })}
+                    aria-label={gt`Go to ${{ title: String(entry.title ?? "") }}`}
                     onClick={() =>
                       navigateToEquation(editor.view, {
                         position: entry.position,
@@ -3843,12 +3833,10 @@ function LatexRichPreviewView({
         ) : (
           <p>
             {listKind === "contents"
-              ? gt(
-                  "The table of contents will be generated from headings and explicit contents entries.",
-                )
+              ? gt`The table of contents will be generated from headings and explicit contents entries.`
               : listKind === "figures"
-                ? gt("No captioned figures yet.")
-                : gt("No captioned tables yet.")}
+                ? gt`No captioned figures yet.`
+                : gt`No captioned tables yet.`}
           </p>
         )}
       </NodeViewWrapper>
@@ -3879,7 +3867,7 @@ function LatexRichPreviewView({
       <NodeViewWrapper
         className="scient-latex-column-mode"
         contentEditable={false}
-        aria-label={gt("Column transition")}
+        aria-label={gt`Column transition`}
       />
     );
   if (kind === "rule")
@@ -3887,7 +3875,7 @@ function LatexRichPreviewView({
       <NodeViewWrapper
         className="scient-latex-content-rule"
         contentEditable={false}
-        aria-label={gt("Printed rule")}
+        aria-label={gt`Printed rule`}
         style={{
           width: String(sourceMeta?.width ?? "100%"),
           height: String(sourceMeta?.height ?? "0px"),
@@ -3900,7 +3888,7 @@ function LatexRichPreviewView({
       String(node.attrs.raw ?? "").trim() === "\\clearpage" ? "\\clearpage" : "\\newpage";
     return (
       <NodeViewWrapper
-        aria-label={gt("{command} page break", { command })}
+        aria-label={gt`${{ command }} page break`}
         className="scient-latex-page-break"
         contentEditable={false}
       />
@@ -3938,8 +3926,8 @@ function LatexRichPreviewView({
         objectRoot.current
           ?.querySelector<HTMLTextAreaElement>(
             index === undefined
-              ? `[aria-label=${JSON.stringify(gt("Figure caption"))}]`
-              : `[aria-label=${JSON.stringify(gt("Panel {number} caption", { number: index + 1 }))}]`,
+              ? `[aria-label=${JSON.stringify(gt`Figure caption`)}]`
+              : `[aria-label=${JSON.stringify(gt`Panel ${{ number: index + 1 }} caption`)}]`,
           )
           ?.focus({ preventScroll: true }),
       );
@@ -3954,13 +3942,13 @@ function LatexRichPreviewView({
           editor={editor}
           root={objectRoot}
           selected={selected}
-          label={gt("Figure tools")}
-          name={gt("Figure", { $context: "LaTeX object" })}
-          position={gt("Figure", { $context: "LaTeX object" })}
+          label={gt`Figure tools`}
+          name={gt({ context: "LaTeX object" })`Figure`}
+          position={gt({ context: "LaTeX object" })`Figure`}
           inline
         >
           {panels.length > 1 && (
-            <DockMenu icon={undefined} label={gt("Panel")} commandScope="latex">
+            <DockMenu icon={undefined} label={gt`Panel`} commandScope="latex">
               <MenuRadioGroup value={String(activePanel)}>
                 {panels.map((_panel, index) => (
                   <DockCommandRadioItem
@@ -3970,7 +3958,7 @@ function LatexRichPreviewView({
                     size="compact"
                     onClick={() => setDescriptionItem(index)}
                   >
-                    {gt("Panel {number}", { number: index + 1 })}
+                    {gt`Panel ${{ number: index + 1 }}`}
                   </DockCommandRadioItem>
                 ))}
               </MenuRadioGroup>
@@ -3983,7 +3971,7 @@ function LatexRichPreviewView({
             workspace.relativePath && (
               <DockMenu
                 icon={undefined}
-                label={gt("Replace")}
+                label={gt`Replace`}
                 commandScope="latex"
                 disabled={!editable}
               >
@@ -4012,7 +4000,7 @@ function LatexRichPreviewView({
           )}
           {Boolean(sourceMeta?.labelRange) && (
             <LatexFooterLabel
-              label={gt("Figure reference label")}
+              label={gt`Figure reference label`}
               value={tableLabel}
               disabled={!editable}
               draftKey={fieldDraft("label")}
@@ -4031,7 +4019,7 @@ function LatexRichPreviewView({
           )}
           {panel?.labelRange && item && (
             <LatexFooterLabel
-              label={gt("Panel reference label")}
+              label={gt`Panel reference label`}
               value={item.label}
               disabled={!editable}
               draftKey={fieldDraft(`panel:${activePanel}:label`)}
@@ -4089,7 +4077,7 @@ function LatexRichPreviewView({
                         />
                       ) : (
                         <LatexTextField
-                          aria-label={gt("Figure panel {number} text", { number: index + 1 })}
+                          aria-label={gt`Figure panel ${{ number: index + 1 }} text`}
                           draftKey={fieldDraft(`panel:${index}:body`)}
                           disabled={!editable}
                           rows={1}
@@ -4102,7 +4090,7 @@ function LatexRichPreviewView({
                       <div className="scient-latex-subfigure-caption">
                         {letter ? <span>({letter})</span> : null}
                         <LatexTextField
-                          aria-label={gt("Panel {number} caption", { number: index + 1 })}
+                          aria-label={gt`Panel ${{ number: index + 1 }} caption`}
                           draftKey={fieldDraft(`panel:${index}:caption`)}
                           disabled={!editable}
                           rows={1}
@@ -4124,7 +4112,7 @@ function LatexRichPreviewView({
                 </span>
               ) : null}
               <LatexTextField
-                aria-label={gt("Figure caption")}
+                aria-label={gt`Figure caption`}
                 draftKey={fieldDraft("caption")}
                 disabled={!editable}
                 rows={1}
@@ -4150,7 +4138,7 @@ function LatexRichPreviewView({
             </span>
           ) : null}
           <LatexTextField
-            aria-label={gt("Figure caption")}
+            aria-label={gt`Figure caption`}
             rows={1}
             disabled={!figureEditable}
             onRemoveEmpty={removeEmptyCaption}
@@ -4196,7 +4184,7 @@ function LatexRichPreviewView({
             requestAnimationFrame(() =>
               objectRoot.current
                 ?.querySelector<HTMLTextAreaElement>(
-                  `[aria-label=${JSON.stringify(gt("Figure caption"))}]`,
+                  `[aria-label=${JSON.stringify(gt`Figure caption`)}]`,
                 )
                 ?.focus(),
             );
@@ -4225,7 +4213,7 @@ function LatexRichPreviewView({
     const exitTitle = () => {
       objectRoot.current
         ?.querySelector<HTMLTextAreaElement>(
-          `textarea[aria-label=${JSON.stringify(gt("Scientific statement body"))}]`,
+          `textarea[aria-label=${JSON.stringify(gt`Scientific statement body`)}]`,
         )
         ?.focus();
     };
@@ -4283,7 +4271,7 @@ function LatexRichPreviewView({
           </strong>
         </div>
         <LatexTextField
-          aria-label={gt("Scientific statement body")}
+          aria-label={gt`Scientific statement body`}
           disabled={!scientificEditable}
           rows={1}
           draftKey={fieldDraft("body")}
@@ -4307,7 +4295,7 @@ function LatexRichPreviewView({
         ) : null}
         {captionEditable ? (
           <LatexTextField
-            aria-label={gt("Table caption")}
+            aria-label={gt`Table caption`}
             draftKey={fieldDraft("caption")}
             onRemoveEmpty={removeEmptyCaption}
             onFocus={() => setCaptionEditing(true)}
@@ -4369,14 +4357,14 @@ function LatexRichPreviewView({
             editor={editor}
             root={objectRoot}
             selected={selected}
-            label={gt("Description list tools")}
-            name={gt("Description list", { $context: "LaTeX object" })}
-            position={gt("List", { $context: "LaTeX object" })}
+            label={gt`Description list tools`}
+            name={gt({ context: "LaTeX object" })`Description list`}
+            position={gt({ context: "LaTeX object" })`List`}
             inline
           >
             <DockMenu
               icon={undefined}
-              label={gt("Items")}
+              label={gt`Items`}
               commandScope="latex"
               disabled={!editorEditable || !descriptionEditable}
             >
@@ -4443,7 +4431,7 @@ function LatexRichPreviewView({
         <figure
           ref={tableRoot}
           tabIndex={-1}
-          aria-label={gt("Table selection")}
+          aria-label={gt`Table selection`}
           data-table-style={String(node.attrs.tableStyle ?? "plain")}
           data-table-kind={String(node.attrs.tableKind ?? "fixed")}
           data-table-float={tablePresentation.hasFloat || undefined}
@@ -4513,7 +4501,7 @@ function LatexRichPreviewView({
               requestAnimationFrame(() =>
                 tableRoot.current
                   ?.querySelector<HTMLTextAreaElement>(
-                    `[aria-label=${JSON.stringify(gt("Table caption"))}]`,
+                    `[aria-label=${JSON.stringify(gt`Table caption`)}]`,
                   )
                   ?.focus(),
               );
@@ -4707,10 +4695,7 @@ function LatexRichPreviewView({
                             owner={editor}
                             extensions={inlineFieldExtensions}
                             source={cell}
-                            label={gt("Table row {row} column {column}", {
-                              row: rowIndex + 1,
-                              column: cellIndex + 1,
-                            })}
+                            label={gt`Table row ${{ row: rowIndex + 1 }} column ${{ column: cellIndex + 1 }}`}
                             cell={`${rowIndex}-${cellIndex}`}
                             width={
                               columnKind === "flexible"
@@ -5098,7 +5083,7 @@ function LatexScientificView(props: NodeViewProps) {
     return (
       <NodeViewWrapper className="scient-latex-abstract-preview">
         <h2 contentEditable={false}>{languageLabels.abstract}</h2>
-        <NodeViewContent className="scient-latex-abstract-body" aria-label={gt("Abstract")} />
+        <NodeViewContent className="scient-latex-abstract-body" aria-label={gt`Abstract`} />
       </NodeViewWrapper>
     );
   if (node.attrs.layout?.kind === "algorithm")
@@ -5142,9 +5127,7 @@ function LatexScientificView(props: NodeViewProps) {
         style={{ background: latexColorCss(node.attrs.layout.background) ?? undefined }}
       >
         <NodeViewContent
-          aria-label={
-            environment === "tcblower" ? gt("Lower box content") : gt("Upper box content")
-          }
+          aria-label={environment === "tcblower" ? gt`Lower box content` : gt`Upper box content`}
         />
       </NodeViewWrapper>
     );
@@ -5170,7 +5153,7 @@ function LatexScientificView(props: NodeViewProps) {
           } as CSSProperties
         }
       >
-        <NodeViewContent aria-label={gt("Framed text")} />
+        <NodeViewContent aria-label={gt`Framed text`} />
       </NodeViewWrapper>
     );
   }
@@ -5262,7 +5245,7 @@ function LatexScientificView(props: NodeViewProps) {
               {presentation?.number ? ` ${presentation.number}` : ""}:{" "}
             </span>
             <LatexTextField
-              aria-label={table ? gt("Table caption") : gt("Figure caption")}
+              aria-label={table ? gt`Table caption` : gt`Figure caption`}
               disabled={!editable}
               rows={1}
               value={String(node.attrs.caption ?? "")}
@@ -5274,10 +5257,10 @@ function LatexScientificView(props: NodeViewProps) {
           className="scient-latex-content-layout-body"
           aria-label={
             float
-              ? gt("Float content")
+              ? gt`Float content`
               : layout.kind === "macroHeading"
-                ? gt("Custom heading")
-                : gt("Formatted content")
+                ? gt`Custom heading`
+                : gt`Formatted content`
           }
         />
       </NodeViewWrapper>
@@ -5295,7 +5278,7 @@ function LatexScientificView(props: NodeViewProps) {
           } as CSSProperties
         }
       >
-        <NodeViewContent aria-label={gt("Aligned content")} />
+        <NodeViewContent aria-label={gt`Aligned content`} />
       </NodeViewWrapper>
     );
   if (node.attrs.layout?.kind === "framedFigure")
@@ -5305,7 +5288,7 @@ function LatexScientificView(props: NodeViewProps) {
         ref={root}
       >
         <figure>
-          <NodeViewContent aria-label={gt("Figure content")} />
+          <NodeViewContent aria-label={gt`Figure content`} />
           {node.attrs.layout.captioned && (
             <figcaption className="scient-latex-figure-numbered-caption" contentEditable={false}>
               {figurePresentation?.number && (
@@ -5314,7 +5297,7 @@ function LatexScientificView(props: NodeViewProps) {
                 </span>
               )}
               <LatexTextField
-                aria-label={gt("Figure caption")}
+                aria-label={gt`Figure caption`}
                 disabled={!editable}
                 rows={1}
                 value={String(node.attrs.caption ?? "")}
@@ -5328,9 +5311,9 @@ function LatexScientificView(props: NodeViewProps) {
             editor={editor}
             root={root}
             selected={selected}
-            label={gt("Figure tools")}
-            name={gt("Figure", { $context: "LaTeX object" })}
-            position={gt("Figure", { $context: "LaTeX object" })}
+            label={gt`Figure tools`}
+            name={gt({ context: "LaTeX object" })`Figure`}
+            position={gt({ context: "LaTeX object" })`Figure`}
             inline
           >
             <button
@@ -5340,7 +5323,7 @@ function LatexScientificView(props: NodeViewProps) {
               onClick={() =>
                 root.current
                   ?.querySelector<HTMLTextAreaElement>(
-                    `[aria-label=${JSON.stringify(gt("Figure caption"))}]`,
+                    `[aria-label=${JSON.stringify(gt`Figure caption`)}]`,
                   )
                   ?.focus()
               }
@@ -5349,7 +5332,7 @@ function LatexScientificView(props: NodeViewProps) {
             </button>
             {node.attrs.label && (
               <LatexFooterLabel
-                label={gt("Figure reference label")}
+                label={gt`Figure reference label`}
                 value={node.attrs.label}
                 disabled={!editable}
                 onCommit={(label) => updateAttributes({ label })}
@@ -5386,10 +5369,10 @@ function LatexScientificView(props: NodeViewProps) {
           className="scient-latex-page-layout-body"
           aria-label={
             layout.kind === "columns"
-              ? gt("Column text")
+              ? gt`Column text`
               : layout.kind === "row"
-                ? gt("Minipage row")
-                : gt("Minipage text")
+                ? gt`Minipage row`
+                : gt`Minipage text`
           }
         />
         <LatexObjectToolbar
@@ -5398,15 +5381,15 @@ function LatexScientificView(props: NodeViewProps) {
           selected={selected}
           position={
             layout.kind === "columns"
-              ? gt("Columns", { $context: "LaTeX object" })
-              : gt("Panel", { $context: "LaTeX object" })
+              ? gt({ context: "LaTeX object" })`Columns`
+              : gt({ context: "LaTeX object" })`Panel`
           }
           name={
             layout.kind === "columns"
-              ? gt("Columns", { $context: "LaTeX object" })
-              : gt("Panel", { $context: "LaTeX object" })
+              ? gt({ context: "LaTeX object" })`Columns`
+              : gt({ context: "LaTeX object" })`Panel`
           }
-          label={layout.kind === "columns" ? gt("Columns tools") : gt("Panel tools")}
+          label={layout.kind === "columns" ? gt`Columns tools` : gt`Panel tools`}
           inline
         >
           <LatexLayoutControls node={node} editor={editor} getPos={getPos} />
@@ -5601,14 +5584,14 @@ function LatexScientificStatementView({
         root={root}
         selected={selected}
         name={displayTitle}
-        label={gt("{displayTitle} tools", { displayTitle })}
+        label={gt`${{ displayTitle }} tools`}
         position={displayTitle}
         inline
       >
         {referenceLabels.map((label) => (
           <LatexFooterLabel
             key={label.position}
-            label={gt("Statement reference label")}
+            label={gt`Statement reference label`}
             value={label.argument}
             disabled={!editable}
             onCommit={(value) => setLabel(String(label.position - ((position ?? 0) + 1)), value)}
@@ -5647,7 +5630,7 @@ function LatexScientificStatementView({
       )}
       <NodeViewContent
         className="scient-latex-scientific-body"
-        aria-label={gt("Scientific statement body")}
+        aria-label={gt`Scientific statement body`}
       />
       {toolbar}
     </NodeViewWrapper>
@@ -6264,10 +6247,8 @@ export function LatexVisualEditor(props: LatexVisualEditorProps) {
     return (
       <div className="scient-latex-placeholder" role="status" aria-busy={!failure}>
         {failure
-          ? gt(
-              "Visual could not prepare this document. Your source is unchanged and remains available in Source.",
-            )
-          : gt("Preparing Visual…")}
+          ? gt`Visual could not prepare this document. Your source is unchanged and remains available in Source.`
+          : gt`Preparing Visual…`}
         {failure && (
           <button type="button" onClick={() => setRetry((value) => value + 1)}>
             <T>Retry Visual</T>
@@ -6718,7 +6699,7 @@ function LatexVisualEditorReady(
   >(null);
   const notice =
     noticeState !== null && typeof noticeState !== "string"
-      ? gt("Adding image to the project…")
+      ? gt`Adding image to the project…`
       : noticeState;
   const canEditRoot = props.canEditRoot === true;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps refs mirroring the source-edit projection functions for the editor to call
@@ -6917,7 +6898,7 @@ function LatexVisualEditorReady(
       )
         return {
           accepted: false,
-          reason: gt("The source snapshot is no longer current."),
+          reason: gt`The source snapshot is no longer current.`,
         };
       const outcome = onEdit.current({ snapshot, edit });
       if (outcome.accepted) {
@@ -7015,7 +6996,7 @@ function LatexVisualEditorReady(
     }
     setUnsynced(true);
     setNotice(
-      gt("The source changed elsewhere. This edit could not be saved; check the current source."),
+      gt`The source changed elsewhere. This edit could not be saved; check the current source.`,
     );
     return false;
   });
@@ -7056,9 +7037,7 @@ function LatexVisualEditorReady(
           if (snapshot) reveal(snapshot.sourceOwner);
           else
             setNotice(
-              gt(
-                "This content could not be mapped to the current source. Try again after finishing the edit.",
-              ),
+              gt`This content could not be mapped to the current source. Try again after finishing the edit.`,
             );
         });
       });
@@ -7153,10 +7132,8 @@ function LatexVisualEditorReady(
         if (retainLiveText) setUnsynced(true);
         setNotice(
           retainLiveText
-            ? gt(
-                "Your writing is retained in the editor. It could not yet be synchronized to LaTeX.",
-              )
-            : gt("That structure is source-only. Your LaTeX was not changed."),
+            ? gt`Your writing is retained in the editor. It could not yet be synchronized to LaTeX.`
+            : gt`That structure is source-only. Your LaTeX was not changed.`,
         );
         if (!retainLiveText) installProjection(projection.current, true);
         return false;
@@ -7180,9 +7157,7 @@ function LatexVisualEditorReady(
       cancelSourcePublish.current = afterEditorPaint(() => flushSourceEditRef.current());
       setNotice(
         changed.materializedGenerator
-          ? gt(
-              "The edited loop is now ordinary LaTeX. Its generated content can be edited independently.",
-            )
+          ? gt`The edited loop is now ordinary LaTeX. Its generated content can be edited independently.`
           : null,
       );
       return true;
@@ -7292,9 +7267,7 @@ function LatexVisualEditorReady(
         retainOwnTyping(expected, doc);
         setUnsynced(true);
         setNotice(
-          gt(
-            "Your writing is retained in the editor and its recovery copy. Its source changed before conversion.",
-          ),
+          gt`Your writing is retained in the editor and its recovery copy. Its source changed before conversion.`,
         );
         return;
       }
@@ -7346,9 +7319,7 @@ function LatexVisualEditorReady(
               setNotice(
                 result?.kind === "change" && result.notices.length
                   ? result.notices.join(" ")
-                  : gt(
-                      "Your writing is retained in the editor and its recovery copy. Visual could not synchronize it yet.",
-                    ),
+                  : gt`Your writing is retained in the editor and its recovery copy. Visual could not synchronize it yet.`,
               );
               return;
             }
@@ -7443,7 +7414,7 @@ function LatexVisualEditorReady(
       setNotice(
         (previous) =>
           previous ??
-          gt("Editing is paused. Resolve the document's save or recovery status, then retry."),
+          gt`Editing is paused. Resolve the document's save or recovery status, then retry.`,
       );
       return false;
     }
@@ -7471,7 +7442,7 @@ function LatexVisualEditorReady(
       setNotice(
         (previous) =>
           previous ??
-          gt("Finish the pending text edit before saving this formula. Your input is kept here."),
+          gt`Finish the pending text edit before saving this formula. Your input is kept here.`,
       );
       return false;
     }
@@ -7547,7 +7518,7 @@ function LatexVisualEditorReady(
       adoptAcceptedProjection(change, outcome, transaction.doc);
       checkpointVisualDraft(draftKeyRef.current, outcome.snapshot.source, sourceRevision.current);
       setUnsynced(false);
-      setNotice(change.materializedGenerator ? gt("The edited loop is now ordinary LaTeX.") : null);
+      setNotice(change.materializedGenerator ? gt`The edited loop is now ordinary LaTeX.` : null);
     } else refusedChanges.current++;
     if (!supported)
       setNotice(
@@ -7555,7 +7526,7 @@ function LatexVisualEditorReady(
           previous ??
           (outcome && !outcome.accepted
             ? outcome.reason
-            : gt("This edit is unavailable in Visual. Edit this part in Source.")),
+            : gt`This edit is unavailable in Visual. Edit this part in Source.`),
       );
     return supported;
   });
@@ -7621,12 +7592,12 @@ function LatexVisualEditorReady(
     );
     if (!images.length) return false;
     if (images.length !== 1) {
-      setNotice(gt("Add one image at a time."));
+      setNotice(gt`Add one image at a time.`);
       return true;
     }
     const { environmentId, cwd, documentPath } = imageContext.current;
     if (!environmentId || !cwd || !documentPath) {
-      setNotice(gt("Open a LaTeX document in a project before adding an image."));
+      setNotice(gt`Open a LaTeX document in a project before adding an image.`);
       return true;
     }
     const file = images[0]!;
@@ -7660,9 +7631,7 @@ function LatexVisualEditorReady(
         view.dispatch(removeLatexImageUpload(view.state.tr, id).setMeta("addToHistory", false));
         if (!figure) {
           setNotice(
-            gt("Image saved as {path}, but the figure could not be inserted.", {
-              path: uploaded.relativePath,
-            }),
+            gt`Image saved as ${{ path: uploaded.relativePath }}, but the figure could not be inserted.`,
           );
           return;
         }
@@ -7671,9 +7640,7 @@ function LatexVisualEditorReady(
         const inserted = current.chain().focus().insertContent(figure).run();
         if (!inserted || current.state.doc === before)
           setNotice(
-            gt("Image saved as {path}, but the figure could not be inserted.", {
-              path: uploaded.relativePath,
-            }),
+            gt`Image saved as ${{ path: uploaded.relativePath }}, but the figure could not be inserted.`,
           );
         else
           setNotice((previous) =>
@@ -7686,7 +7653,7 @@ function LatexVisualEditorReady(
         const current = editorRef.current;
         if (current?.view === view)
           view.dispatch(removeLatexImageUpload(view.state.tr, id).setMeta("addToHistory", false));
-        setNotice(gt("Could not add the image. Use a PNG or JPEG under 20 MB."));
+        setNotice(gt`Could not add the image. Use a PNG or JPEG under 20 MB.`);
       },
     );
     return true;
@@ -7770,7 +7737,7 @@ function LatexVisualEditorReady(
         const position = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos;
         const handled = handleImageTransfer(view, event.dataTransfer, position);
         event.preventDefault();
-        if (!handled) setNotice(gt("Drop a PNG or JPEG image into the document."));
+        if (!handled) setNotice(gt`Drop a PNG or JPEG image into the document.`);
         return true;
       },
       handleKeyDown(view, event) {
@@ -7792,7 +7759,7 @@ function LatexVisualEditorReady(
       },
       attributes: {
         class: "scient-latex-visual-document",
-        "aria-label": gt("Visual LaTeX document editor"),
+        "aria-label": gt`Visual LaTeX document editor`,
       },
     },
     onCreate: ({ editor: created }) => {
@@ -8410,7 +8377,7 @@ function LatexVisualEditorReady(
     if (editor && !readOnly) {
       const target = latexEditingTarget(editor);
       if (display && target !== editor && !tex) {
-        setNotice(gt("Use inline math inside a table cell."));
+        setNotice(gt`Use inline math inside a table cell.`);
         return;
       }
       insertVisualMath(target, display && target === editor, tex);
@@ -8455,7 +8422,7 @@ function LatexVisualEditorReady(
     ) {
       if (insertion)
         setNotice(
-          gt("The document changed while the picker was open. Place the cursor and try again."),
+          gt`The document changed while the picker was open. Place the cursor and try again.`,
         );
       return;
     }
@@ -8500,9 +8467,7 @@ function LatexVisualEditorReady(
       (!insertLatexBlock(editor, nodes, wrap) || refusedChanges.current !== refused)
     ) {
       setNotice(
-        gt(
-          "This insertion cannot preserve the selected content here. Place the cursor in ordinary text or edit Source.",
-        ),
+        gt`This insertion cannot preserve the selected content here. Place the cursor in ordinary text or edit Source.`,
       );
       return false;
     }
@@ -8519,7 +8484,7 @@ function LatexVisualEditorReady(
     if (!editor || !target || editor.isDestroyed || !editor.isEditable) return false;
     if (editor.state.doc !== target.doc) {
       setNotice(
-        gt("The document changed while the picker was open. Place the cursor and try again."),
+        gt`The document changed while the picker was open. Place the cursor and try again.`,
       );
       return false;
     }
@@ -8571,9 +8536,7 @@ function LatexVisualEditorReady(
     const setup = withoutComments(currentSetupSource.current);
     if (/\\(?:printbibliography|bibliography)\b|\\begin\{thebibliography\}/u.test(setup)) {
       setNotice(
-        gt(
-          "A bibliography is already configured in the root document. Open its Source to edit it.",
-        ),
+        gt`A bibliography is already configured in the root document. Open its Source to edit it.`,
       );
       return;
     }
@@ -8641,9 +8604,7 @@ function LatexVisualEditorReady(
     }
     if (!changed)
       setNotice(
-        gt(
-          "This list change cannot preserve all of the selected content in Visual. Edit its LaTeX source instead.",
-        ),
+        gt`This list change cannot preserve all of the selected content in Visual. Edit its LaTeX source instead.`,
       );
     return changed;
   };
@@ -8776,20 +8737,20 @@ function LatexVisualEditorReady(
     editor &&
     (!editor.state.selection.$from.parent.isTextblock ||
       editor.state.selection instanceof NodeSelection)
-      ? gt("Place the cursor in ordinary text to insert this item.")
+      ? gt`Place the cursor in ordinary text to insert this item.`
       : undefined;
   // A link wraps text inside one paragraph; the button, the menu entry and the
   // shortcut all refuse the same selections the action itself would refuse.
   const linkUnavailableReason =
     inlineInsertReason ??
     (editor && !editor.state.selection.$from.sameParent(editor.state.selection.$to)
-      ? gt("Select text within one paragraph to link it.")
+      ? gt`Select text within one paragraph to link it.`
       : undefined);
   const insertActions: LatexInsertAction[] = [
     ...LATEX_HEADING_STYLES.map(({ level, label }) => ({
       id: `heading-${level}`,
       label: messages(label),
-      description: gt("Add a heading to the document outline"),
+      description: gt`Add a heading to the document outline`,
       group: "Text",
       run: () => {
         editor?.chain().focus().setHeading({ level }).run();
@@ -8798,7 +8759,7 @@ function LatexVisualEditorReady(
     {
       id: "paragraph",
       label: messages(WRITING_COMMAND_LABELS.text),
-      description: gt("Continue with ordinary text"),
+      description: gt`Continue with ordinary text`,
       group: "Text",
       run: () => {
         editor?.chain().focus().setParagraph().run();
@@ -8806,68 +8767,68 @@ function LatexVisualEditorReady(
     },
     {
       id: "inline-math",
-      label: gt("Inline math"),
-      description: gt("Write mathematics within a sentence (Alt+=)"),
+      label: gt`Inline math`,
+      description: gt`Write mathematics within a sentence (Alt+=)`,
       group: "Math",
       run: () => insertMath(false),
     },
     {
       id: "equation",
-      label: gt("Display math"),
-      description: gt("Write an equation on its own line"),
+      label: gt`Display math`,
+      description: gt`Write an equation on its own line`,
       group: "Math",
       run: () => insertMath(true),
     },
     {
       id: "aligned",
-      label: gt("Aligned equations"),
-      description: gt("Write multiple equations aligned at a relation"),
+      label: gt`Aligned equations`,
+      description: gt`Write multiple equations aligned at a relation`,
       group: "Math",
       run: alignedEquations,
     },
     {
       id: "matrix",
-      label: gt("Matrix"),
-      description: gt("Choose rows, columns, and brackets"),
+      label: gt`Matrix`,
+      description: gt`Choose rows, columns, and brackets`,
       group: "Math",
       run: () => openMathPicker("matrix"),
     },
     {
       id: "cases",
-      label: gt("Cases"),
-      description: gt("Write a piecewise expression with conditions"),
+      label: gt`Cases`,
+      description: gt`Write a piecewise expression with conditions`,
       group: "Math",
       run: () => insertMath(true, LATEX_CASES_TEMPLATE),
     },
     {
       id: "math-symbols",
-      label: gt("Symbols"),
-      description: gt("Find symbols, fractions, roots, and other math structures"),
+      label: gt`Symbols`,
+      description: gt`Find symbols, fractions, roots, and other math structures`,
       group: "Math",
       run: () => openMathPicker("symbols"),
     },
     {
       id: "figure",
-      label: gt("Figure"),
-      description: gt("Choose an image from your project"),
+      label: gt`Figure`,
+      description: gt`Choose an image from your project`,
       group: "Objects",
       run: () =>
         props.rootRelativePath
           ? captureInsertion() && setFigureOpen(true)
-          : setNotice(gt("Choose a root document before inserting a figure.")),
+          : setNotice(gt`Choose a root document before inserting a figure.`),
     },
     // Results live in a project's Compute record, so a document outside one has none to insert.
     ...(props.environmentId && props.cwd
       ? [
           {
             id: "result",
-            label: gt("Result"),
-            description: gt("A value, table or figure from a script run"),
+            label: gt`Result`,
+            description: gt`A value, table or figure from a script run`,
             group: "Objects",
             run: () =>
               props.rootRelativePath
                 ? captureInsertion() && setResultOpen(true)
-                : setNotice(gt("Choose a root document before inserting a result.")),
+                : setNotice(gt`Choose a root document before inserting a result.`),
           },
         ]
       : []),
@@ -8884,7 +8845,7 @@ function LatexVisualEditorReady(
     ].map((environment) => ({
       id: environment,
       label: environment[0]!.toUpperCase() + environment.slice(1),
-      description: gt("Add an academic statement"),
+      description: gt`Add an academic statement`,
       group: "Academic",
       run: () => {
         const source = latexVisualScientificSource(environment);
@@ -8894,16 +8855,16 @@ function LatexVisualEditorReady(
     {
       id: "reference",
       disabledReason: inlineInsertReason,
-      label: gt("Cross-reference"),
-      description: gt("Refer to a labelled heading, equation, figure, table, or theorem"),
+      label: gt`Cross-reference`,
+      description: gt`Refer to a labelled heading, equation, figure, table, or theorem`,
       group: "References",
       run: () => openReferences("reference"),
     },
     {
       id: "citation",
       disabledReason: inlineInsertReason,
-      label: gt("Citation"),
-      description: gt("Cite one or more bibliography sources"),
+      label: gt`Citation`,
+      description: gt`Cite one or more bibliography sources`,
       group: "References",
       run: () => openReferences("citation"),
     },
@@ -8911,7 +8872,7 @@ function LatexVisualEditorReady(
       id: "link",
       disabledReason: linkUnavailableReason,
       label: messages(WRITING_COMMAND_LABELS.link),
-      description: gt("Link text to a web or email address"),
+      description: gt`Link text to a web or email address`,
       group: "References",
       run: () => {
         const source = selectionInlineSource();
@@ -8930,15 +8891,15 @@ function LatexVisualEditorReady(
     {
       id: "footnote",
       disabledReason: inlineInsertReason,
-      label: gt("Footnote"),
-      description: gt("Add a note to this text"),
+      label: gt`Footnote`,
+      description: gt`Add a note to this text`,
       group: "References",
       run: () => {
         if (!editor || textReadOnly) return;
         const source = selectionInlineSource();
         if (source === null) {
           setNotice(
-            gt("Select text within one paragraph, or place the cursor in text, to add a footnote."),
+            gt`Select text within one paragraph, or place the cursor in text, to add a footnote.`,
           );
           return;
         }
@@ -8963,31 +8924,31 @@ function LatexVisualEditorReady(
     },
     ...(
       [
-        ["code", gt("Code block"), "lstlisting"],
-        ["verbatim", gt("Literal text"), "verbatim"],
-        ["quotation", gt("Long quotation"), "quotation"],
-        ["verse", gt("Verse", { $context: "A LaTeX block for poetry" }), "verse"],
-        ["left-text", gt("Left-aligned text"), "flushleft"],
-        ["right-text", gt("Right-aligned text"), "flushright"],
+        ["code", gt`Code block`, "lstlisting"],
+        ["verbatim", gt`Literal text`, "verbatim"],
+        ["quotation", gt`Long quotation`, "quotation"],
+        ["verse", gt({ context: "A LaTeX block for poetry" })`Verse`, "verse"],
+        ["left-text", gt`Left-aligned text`, "flushleft"],
+        ["right-text", gt`Right-aligned text`, "flushright"],
       ] as const
     ).map(([id, label, environment]) => ({
       id,
       label,
-      description: gt("Insert a text block"),
+      description: gt`Insert a text block`,
       group: "Text blocks",
       run: () => insertVisualSource("\\begin{" + environment + "}\n\n\\end{" + environment + "}"),
     })),
     {
       id: "bibliography",
-      label: gt("Bibliography"),
-      description: gt("Insert a reference list"),
+      label: gt`Bibliography`,
+      description: gt`Insert a reference list`,
       group: "References",
       run: insertBibliography,
     },
     {
       id: "part",
-      label: gt("Part"),
-      description: gt("Insert a document part"),
+      label: gt`Part`,
+      description: gt`Insert a document part`,
       group: "Document",
       run: () => insertVisualSource("\\part{}"),
     },
@@ -8995,18 +8956,18 @@ function LatexVisualEditorReady(
       id: "document-" + field,
       label:
         field === "title"
-          ? gt("Document title")
+          ? gt`Document title`
           : field === "author"
-            ? gt("Document author")
-            : gt("Document date"),
-      description: gt("Edit document metadata"),
+            ? gt`Document author`
+            : gt`Document date`,
+      description: gt`Edit document metadata`,
       group: "Document",
       run: () => openTitleField(field),
     })),
     {
       id: "abstract",
-      label: gt("Abstract"),
-      description: gt("Add a summary"),
+      label: gt`Abstract`,
+      description: gt`Add a summary`,
       group: "Academic",
       run: () => {
         if (!visitExisting("abstract")) insertVisualSource("\\begin{abstract}\n\n\\end{abstract}");
@@ -9014,8 +8975,8 @@ function LatexVisualEditorReady(
     },
     {
       id: "contents",
-      label: gt("Table of contents"),
-      description: gt("Use the document headings"),
+      label: gt`Table of contents`,
+      description: gt`Use the document headings`,
       group: "References",
       run: () => {
         if (!visitExisting("contents", /\\tableofcontents\b/u))
@@ -9024,8 +8985,8 @@ function LatexVisualEditorReady(
     },
     {
       id: "pagebreak",
-      label: gt("Page break"),
-      description: gt("Start the next content on a new page"),
+      label: gt`Page break`,
+      description: gt`Start the next content on a new page`,
       group: "Layout",
       run: () => insertVisualSource("\\newpage"),
     },
@@ -9155,7 +9116,7 @@ function LatexVisualEditorReady(
         (key) => ![owner, "ordinary-text", "source-publication"].includes(key),
       )
     ) {
-      setNotice(gt("Finish or cancel the other open field draft before changing document setup."));
+      setNotice(gt`Finish or cancel the other open field draft before changing document setup.`);
       return false;
     }
     if (!edit.patches.length && !edit.root?.patches.length) return true;
@@ -9207,7 +9168,7 @@ function LatexVisualEditorReady(
     const prepared = prepareLatexDocumentTitle(expected);
     if (!prepared) {
       setTitleHelp(
-        gt("This title uses a custom structure. Edit its LaTeX to preserve the existing layout."),
+        gt`This title uses a custom structure. Edit its LaTeX to preserve the existing layout.`,
       );
       return;
     }
@@ -9222,7 +9183,7 @@ function LatexVisualEditorReady(
         return;
       }
       setTitleHelp(
-        gt("This document has no title yet. Add one, or open the existing title in Source."),
+        gt`This document has no title yet. Add one, or open the existing title in Source.`,
       );
       return;
     }
@@ -9250,7 +9211,7 @@ function LatexVisualEditorReady(
     async (id: string, expected: string, next: string) => {
       if (readOnly || !flushTypingRef.current() || !flushSourceEditRef.current()) return false;
       if ([...pendingFields.current].some((field) => field !== "references")) {
-        setNotice(gt("Finish the current document field before saving a reference."));
+        setNotice(gt`Finish the current document field before saving a reference.`);
         return false;
       }
       const current = currentSource.current;
@@ -9283,7 +9244,7 @@ function LatexVisualEditorReady(
   const bibliographyDocuments: BibliographyDocument[] = [
     {
       id: "document",
-      path: props.relativePath ?? gt("Current document"),
+      path: props.relativePath ?? gt`Current document`,
       source: props.source,
       kind: "bibitem",
       readOnly,
@@ -9297,7 +9258,7 @@ function LatexVisualEditorReady(
   ) {
     bibliographyDocuments.push({
       id: "root",
-      path: props.rootRelativePath ?? gt("Root document"),
+      path: props.rootRelativePath ?? gt`Root document`,
       source: props.sourceSnapshot.rootSource,
       kind: "bibitem",
       readOnly: readOnly || !props.canEditRoot,
@@ -9429,28 +9390,28 @@ function LatexVisualEditorReady(
   // `key` identifies where the caret is; `label` is what the footer and screen readers say.
   const selectionContext = ((): { readonly key: string; readonly label: string } => {
     const at = (key: string, label: string) => ({ key, label });
-    const ctx = { $context: "where the caret is in the document" };
-    if (!editor) return at("Document", gt("Document", ctx));
+    const caretGt = gt({ context: "where the caret is in the document" });
+    if (!editor) return at("Document", caretGt`Document`);
     const selection = editor.state.selection as typeof editor.state.selection & {
       readonly node?: ProseMirrorNode;
     };
     const node = selection.node ?? selection.$from.parent;
     if (mathActive || node.type.name === "latexInlineMath" || node.type.name === "latexDisplayMath")
-      return at("Equation", gt("Equation", ctx));
+      return at("Equation", caretGt`Equation`);
     const contentLabel = (item: ProseMirrorNode) => {
       const kind = item.attrs.layout?.kind;
       return kind === "sourceColumns"
-        ? at("Columns", gt("Columns", ctx))
+        ? at("Columns", caretGt`Columns`)
         : kind === "macroHeading"
-          ? at("Heading", gt("Heading", ctx))
+          ? at("Heading", caretGt`Heading`)
           : kind === "fullWidthTitle"
-            ? at("Title", gt("Title", ctx))
+            ? at("Title", caretGt`Title`)
             : kind === "contentGroup"
-              ? at("Text", gt("Text", ctx))
+              ? at("Text", caretGt`Text`)
               : kind === "contentFloat"
                 ? item.attrs.layout.floatType === "table"
-                  ? at("Table", gt("Table", ctx))
-                  : at("Figure", gt("Figure", ctx))
+                  ? at("Table", caretGt`Table`)
+                  : at("Figure", caretGt`Figure`)
                 : at(String(item.attrs.environment), String(item.attrs.environment));
     };
     if (node.type.name === "latexScientific") return contentLabel(node);
@@ -9462,7 +9423,7 @@ function LatexVisualEditorReady(
       }
       const environment = node.attrs.environment;
       return environment == null
-        ? at("Statement", gt("Statement", ctx))
+        ? at("Statement", caretGt`Statement`)
         : at(String(environment), String(environment));
     }
     for (let depth = selection.$from.depth; depth > 0; depth--) {
@@ -9471,11 +9432,11 @@ function LatexVisualEditorReady(
     }
     if (node.type.name === "heading") {
       const level = String(node.attrs.level ?? 1);
-      return at(`heading-${level}`, gt("Heading {level}", { level }));
+      return at(`heading-${level}`, gt`Heading ${{ level }}`);
     }
     if (node.type.name === "bulletList" || node.type.name === "orderedList")
-      return at("List", gt("List", ctx));
-    return at("Body text", gt("Body text"));
+      return at("List", caretGt`List`);
+    return at("Body text", gt`Body text`);
   })();
   const notifyLayoutConfig = useEffectEvent((..._changes: readonly unknown[]) => {
     editor?.view.dom.dispatchEvent(new Event("scient-latex-layout-config"));
@@ -9845,7 +9806,7 @@ function LatexVisualEditorReady(
     {
       id: "latex.inlineCode",
       mathFormat: "monospace" as const,
-      label: mathActive ? gt("Monospace") : messages(WRITING_COMMAND_LABELS.inlineCode),
+      label: mathActive ? gt`Monospace` : messages(WRITING_COMMAND_LABELS.inlineCode),
       icon: <WritingCommandIcon command="inlineCode" />,
       action: () => shortcutAction("latex.inlineCode", false),
       active: editingPresentation.code,
@@ -9951,7 +9912,7 @@ function LatexVisualEditorReady(
       blockSource.draft !== blockSource.original &&
       blockSource.position !== position
     ) {
-      setNotice(gt("Apply or cancel this LaTeX draft before opening another block."));
+      setNotice(gt`Apply or cancel this LaTeX draft before opening another block.`);
       return;
     }
     if (!flushTypingRef.current() || !flushSourceEditRef.current()) return;
@@ -9985,7 +9946,7 @@ function LatexVisualEditorReady(
     editor.commands.setNodeSelection(position);
     requestAnimationFrame(() => {
       editor.view.dom
-        .querySelector<HTMLElement>(`[aria-label=${JSON.stringify(gt("Block LaTeX source"))}]`)
+        .querySelector<HTMLElement>(`[aria-label=${JSON.stringify(gt`Block LaTeX source`)}]`)
         ?.focus();
     });
   };
@@ -10036,7 +9997,7 @@ function LatexVisualEditorReady(
             !(ownDraft && id === "block-source"),
         )
       ) {
-        setNotice(gt("Finish or cancel the other draft before deleting this source block."));
+        setNotice(gt`Finish or cancel the other draft before deleting this source block.`);
         return;
       }
       if (position < 0 || position >= editor.state.doc.content.size) return;
@@ -10053,7 +10014,7 @@ function LatexVisualEditorReady(
           (blockSource.baseSource !== expected ||
             blockSource.snapshotId !== currentSnapshot.current.id))
       ) {
-        setNotice(gt("This source block changed. Reopen it before deleting it."));
+        setNotice(gt`This source block changed. Reopen it before deleting it.`);
         return;
       }
       const edit = latexVisualBlockSourceEdit(expected, block, "");
@@ -10105,7 +10066,7 @@ function LatexVisualEditorReady(
         currentSnapshot.current.id !== blockSource.snapshotId
       ) {
         setNotice(
-          gt("This block changed outside Visual. Copy your draft, then reopen the current block."),
+          gt`This block changed outside Visual. Copy your draft, then reopen the current block.`,
         );
         return;
       }
@@ -10113,7 +10074,7 @@ function LatexVisualEditorReady(
       const edit = latexVisualBlockSourceEdit(expected, block, blockSource.draft);
       if (!edit || !commitDocumentSource(edit, "block-source")) {
         setNotice(
-          gt("The LaTeX draft has not been saved. Resolve the file conflict and try Apply again."),
+          gt`The LaTeX draft has not been saved. Resolve the file conflict and try Apply again.`,
         );
         return;
       }
@@ -10124,7 +10085,7 @@ function LatexVisualEditorReady(
       setRawCheckpointPending(true);
       if (!finishRawCheckpoint.current())
         setNotice(
-          gt("The source accepted this draft, but its recovery checkpoint is not durable yet."),
+          gt`The source accepted this draft, but its recovery checkpoint is not durable yet.`,
         );
     },
   };
@@ -10145,7 +10106,7 @@ function LatexVisualEditorReady(
         <DockCommandRadioItem value="paragraph" disabled={textReadOnly} onClick={setStandardStyle}>
           <MenuRow
             icon={<WritingCommandIcon command="text" />}
-            label={gt("Paragraph")}
+            label={gt`Paragraph`}
             shortcut={menuShortcut("latex.paragraph")}
           />
         </DockCommandRadioItem>
@@ -10258,7 +10219,7 @@ function LatexVisualEditorReady(
         sizeMixed={editingPresentation.fontSizeMixed}
         disabled={readOnly || !editor || !formattingAvailable || mathActive}
         isAvailable={(name) => latexFontAvailable(fontEngine, name)}
-        unavailableNote={gt("Needs XeLaTeX or LuaLaTeX")}
+        unavailableNote={gt`Needs XeLaTeX or LuaLaTeX`}
         onFamily={(family) => setLatexFontFamily(editingTarget, family, fontEngine)}
         onSize={(size) => setLatexFontSize(editingTarget, size)}
         onStep={(steps) =>
@@ -10336,12 +10297,12 @@ function LatexVisualEditorReady(
   );
   const activeListLabel =
     listState?.type === "orderedList"
-      ? gt("List: Numbered")
+      ? gt`List: Numbered`
       : listState?.type === "bulletList"
-        ? gt("List: Bullet")
+        ? gt`List: Bullet`
         : listState?.type === "description"
-          ? gt("List: Description")
-          : gt("List: None");
+          ? gt`List: Description`
+          : gt`List: None`;
   const writingListTools = (
     <>
       <DockMenu
@@ -10369,7 +10330,7 @@ function LatexVisualEditorReady(
         disabled={readOnly}
         unavailableReason={
           mathActive
-            ? gt("Finish editing math to insert a document element. Math tools remain in Math.")
+            ? gt`Finish editing math to insert a document element. Math tools remain in Math.`
             : undefined
         }
         onInsertTable={insertTable}
@@ -10400,7 +10361,7 @@ function LatexVisualEditorReady(
   const writingMathTools = (
     <DockMenu
       commandScope="latex"
-      label={gt("Math")}
+      label={gt`Math`}
       // The word alone: "Math" says what it is.
       icon={
         <span className="text-[13px]">
@@ -10508,7 +10469,7 @@ function LatexVisualEditorReady(
             // Only when the document has none: adding a title is always a choice.
             <DockCommandItem
               disabled={readOnly || !canAddTitle}
-              title={canAddTitle ? undefined : gt("This title is controlled by its LaTeX source.")}
+              title={canAddTitle ? undefined : gt`This title is controlled by its LaTeX source.`}
               onClick={addTitleBlock}
             >
               <T>Add a title</T>
@@ -10537,7 +10498,7 @@ function LatexVisualEditorReady(
         </MenuSubTrigger>
         <MenuSubPopup
           className="w-96 max-w-[calc(100vw-2rem)]"
-          aria-label={gt("Document settings")}
+          aria-label={gt`Document settings`}
           data-dock-command-scope="latex"
           finalFocus={false}
         >
@@ -10571,16 +10532,16 @@ function LatexVisualEditorReady(
       const style = headingStyles.find((candidate) => String(candidate.level) === heading[1]);
       return style
         ? messages(style.label)
-        : gt("Heading", { $context: "where the caret is in the document" });
+        : gt({ context: "where the caret is in the document" })`Heading`;
     }
     const selected = (editor?.state.selection as { readonly node?: ProseMirrorNode } | undefined)
       ?.node;
-    if (selected?.type.name === "latexRawBlock") return gt("Source-only block");
+    if (selected?.type.name === "latexRawBlock") return gt`Source-only block`;
     if (objectPosition) return objectPosition;
     if (selectionContext.key === "Body text" || selectionContext.key === "List") {
       if (listState?.type === "bulletList") return messages(WRITING_COMMAND_LABELS.bulletList);
       if (listState?.type === "orderedList") return messages(WRITING_COMMAND_LABELS.numberedList);
-      if (listState?.type === "description") return gt("Description list");
+      if (listState?.type === "description") return gt`Description list`;
       return messages(WRITING_COMMAND_LABELS.text);
     }
     return selectionContext.label.slice(0, 1).toUpperCase() + selectionContext.label.slice(1);
@@ -10731,7 +10692,7 @@ function LatexVisualEditorReady(
                             }}
                           >
                             <DockOverflowRow
-                              label={gt("Writing tools")}
+                              label={gt`Writing tools`}
                               fixed
                               compactLabels
                               commandScope="latex"
@@ -10743,7 +10704,7 @@ function LatexVisualEditorReady(
                                   priority: 30,
                                   estimatedWidth: 70,
                                   bar: writingHistoryTools,
-                                  overflowLabel: gt("History", { $context: "toolbar group" }),
+                                  overflowLabel: gt({ context: "toolbar group" })`History`,
                                   overflow: (
                                     <>
                                       <DockCommandItem
@@ -10772,7 +10733,7 @@ function LatexVisualEditorReady(
                                   priority: 100,
                                   estimatedWidth: 62,
                                   bar: writingTextTools,
-                                  overflowLabel: gt("Text", { $context: "toolbar group" }),
+                                  overflowLabel: gt({ context: "toolbar group" })`Text`,
                                   overflow: <TextMenuItems {...writingTextContents} />,
                                 },
                                 {
@@ -10780,18 +10741,16 @@ function LatexVisualEditorReady(
                                   priority: 20,
                                   estimatedWidth: 48,
                                   bar: writingInsertTools,
-                                  overflowLabel: gt("Insert", { $context: "toolbar group" }),
+                                  overflowLabel: gt({ context: "toolbar group" })`Insert`,
                                   overflow: (
                                     <LatexDocumentInsertMenuContent
                                       actions={insertActions}
                                       onInsertTable={insertTable}
                                       unavailableReason={
                                         readOnly
-                                          ? gt("This document is read-only.")
+                                          ? gt`This document is read-only.`
                                           : mathActive
-                                            ? gt(
-                                                "Finish editing math to insert a document element.",
-                                              )
+                                            ? gt`Finish editing math to insert a document element.`
                                             : undefined
                                       }
                                     />
@@ -10802,7 +10761,7 @@ function LatexVisualEditorReady(
                                   priority: 90,
                                   estimatedWidth: 96,
                                   bar: writingMathBar,
-                                  overflowLabel: gt("Math", { $context: "toolbar group" }),
+                                  overflowLabel: gt({ context: "toolbar group" })`Math`,
                                   overflow: writingMathItems,
                                 },
                                 {
@@ -10810,7 +10769,7 @@ function LatexVisualEditorReady(
                                   priority: 40,
                                   estimatedWidth: 48,
                                   bar: writingListTools,
-                                  overflowLabel: gt("Lists", { $context: "toolbar group" }),
+                                  overflowLabel: gt({ context: "toolbar group" })`Lists`,
                                   overflow: writingListItems,
                                 },
                                 {
@@ -10821,14 +10780,14 @@ function LatexVisualEditorReady(
                                     <span className="inline-flex">
                                       <DockMenu
                                         commandScope="latex"
-                                        label={gt("Document")}
+                                        label={gt`Document`}
                                         icon={<FileText className="size-4" />}
                                       >
                                         {documentItems}
                                       </DockMenu>
                                     </span>
                                   ),
-                                  overflowLabel: gt("Document", { $context: "toolbar group" }),
+                                  overflowLabel: gt({ context: "toolbar group" })`Document`,
                                   overflow: documentItems,
                                 },
                               ]}
@@ -10988,9 +10947,7 @@ function LatexVisualEditorReady(
                                     variant="ghost"
                                     onClick={() =>
                                       setNotice(
-                                        gt(
-                                          "Your draft is kept locally and has not replaced the file.",
-                                        ),
+                                        gt`Your draft is kept locally and has not replaced the file.`,
                                       )
                                     }
                                   >
@@ -11060,14 +11017,11 @@ function LatexVisualEditorReady(
                           {documentLanguage.issues.length > 0 && (
                             <div className="scient-latex-visual-notice" role="status">
                               <span>
-                                {gt(
-                                  "{issues} Compare with PDF for the resolved language and direction.",
-                                  {
-                                    issues: documentLanguage.issues
-                                      .map((issue) => messages(issue))
-                                      .join(" "),
-                                  },
-                                )}
+                                {gt`${{
+                                  issues: documentLanguage.issues
+                                    .map((issue) => messages(issue))
+                                    .join(" "),
+                                }} Compare with PDF for the resolved language and direction.`}
                               </span>
                               <Button size="xs" variant="ghost" onClick={props.onOpenSource}>
                                 <T>Open Source</T>
@@ -11082,7 +11036,7 @@ function LatexVisualEditorReady(
                             {navigationOpen ? (
                               <aside
                                 className="scient-latex-document-navigation"
-                                aria-label={gt("Document navigation")}
+                                aria-label={gt`Document navigation`}
                               >
                                 <div className="scient-latex-navigation-section">
                                   <strong>
@@ -11090,10 +11044,10 @@ function LatexVisualEditorReady(
                                   </strong>
                                   <span>
                                     {props.relativePath?.split(/[\\/]/u).at(-1) ??
-                                      gt("LaTeX document")}
+                                      gt`LaTeX document`}
                                   </span>
                                 </div>
-                                <nav data-document-outline="" aria-label={gt("Document outline")}>
+                                <nav data-document-outline="" aria-label={gt`Document outline`}>
                                   <div className="scient-latex-navigation-heading">
                                     <T>Outline</T>
                                   </div>
@@ -11124,7 +11078,7 @@ function LatexVisualEditorReady(
                                         type="button"
                                       >
                                         {heading.title ||
-                                          (heading.untitled ? gt("Untitled heading") : "")}
+                                          (heading.untitled ? gt`Untitled heading` : "")}
                                       </button>
                                     ))
                                   )}
@@ -11195,9 +11149,7 @@ function LatexVisualEditorReady(
                                           top: event.clientY,
                                         })?.pos ?? view.state.doc.content.size;
                                       if (!handleImageTransfer(view, event.dataTransfer, position))
-                                        setNotice(
-                                          gt("Drop a PNG or JPEG image into the document."),
-                                        );
+                                        setNotice(gt`Drop a PNG or JPEG image into the document.`);
                                     }}
                                   >
                                     <LatexDocumentMathContext value={documentMathSetup.macros}>
@@ -11244,7 +11196,7 @@ function LatexVisualEditorReady(
                           {readerHost ? null : searchBar}
                           {readerHost ? (
                             <DocumentFooter
-                              label={gt("Document status")}
+                              label={gt`Document status`}
                               className="scient-latex-reader-footer"
                               dataRecovery={recovery !== null}
                               position={footerPosition}
@@ -11284,13 +11236,11 @@ function LatexVisualEditorReady(
                                   )}
                                   {hasLocalDraft ? (
                                     <ScientTooltip
-                                      content={gt(
-                                        "Editing draft: complete the field to update the LaTeX source.",
-                                      )}
+                                      content={gt`Editing draft: complete the field to update the LaTeX source.`}
                                     >
                                       <span
                                         className="scient-latex-footer-draft"
-                                        aria-label={gt("Editing draft")}
+                                        aria-label={gt`Editing draft`}
                                       >
                                         •
                                       </span>
@@ -11300,7 +11250,7 @@ function LatexVisualEditorReady(
                                   <DocumentReaderControls
                                     // Hosted in the surface header, the bar leaves the footer to the object options.
                                     {...(readerHost ? {} : { contextControls: contextTools })}
-                                    label={gt("Document")}
+                                    label={gt`Document`}
                                     ready={Boolean(editor)}
                                     page={Math.min(currentPage, pageCount)}
                                     pageCount={pageCount}
@@ -11362,13 +11312,11 @@ function LatexVisualEditorReady(
                               )}
                               {hasLocalDraft ? (
                                 <ScientTooltip
-                                  content={gt(
-                                    "Editing draft: complete the field to update the LaTeX source.",
-                                  )}
+                                  content={gt`Editing draft: complete the field to update the LaTeX source.`}
                                 >
                                   <span
                                     className="scient-latex-footer-draft"
-                                    aria-label={gt("Editing draft")}
+                                    aria-label={gt`Editing draft`}
                                   >
                                     •
                                   </span>
@@ -11377,7 +11325,7 @@ function LatexVisualEditorReady(
                               <DocumentReaderControls
                                 // Hosted in the surface header, the bar leaves the footer to the object options.
                                 {...(readerHost ? {} : { contextControls: contextTools })}
-                                label={gt("Document")}
+                                label={gt`Document`}
                                 ready={Boolean(editor)}
                                 page={Math.min(currentPage, pageCount)}
                                 pageCount={pageCount}
@@ -11400,8 +11348,8 @@ function LatexVisualEditorReady(
                           )}
                           <span className="sr-only" role="status">
                             {[
-                              readOnly ? gt("Read-only") : selectionContext.label,
-                              hasLocalDraft ? gt("Editing draft") : null,
+                              readOnly ? gt`Read-only` : selectionContext.label,
+                              hasLocalDraft ? gt`Editing draft` : null,
                               shortcutHint,
                             ]
                               .filter(Boolean)

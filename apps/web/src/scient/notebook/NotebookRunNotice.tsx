@@ -22,7 +22,7 @@ export function NotebookRunNotice(props: {
   const gt = useGT();
   const open = props.closedFor !== props.problemKey;
   const close = () => props.onClosedForChange(props.problemKey);
-  const label = gt("Problems in the last run");
+  const label = gt`Problems in the last run`;
   return (
     <Popover open={open} onOpenChange={(next) => (next ? props.onClosedForChange(null) : close())}>
       <ScientTooltip content={label}>
@@ -49,7 +49,7 @@ export function NotebookRunNotice(props: {
             size="icon-xs"
             variant="ghost-muted"
             focus="edge"
-            aria-label={gt("Close")}
+            aria-label={gt`Close`}
             className="-me-1 -mt-0.5 shrink-0"
             onClick={close}
           >

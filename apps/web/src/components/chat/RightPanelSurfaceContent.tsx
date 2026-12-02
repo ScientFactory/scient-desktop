@@ -139,9 +139,9 @@ export function RightPanelSurfaceContent(props: {
       if (!pullRequest.supported) {
         return (
           <PullRequestsUnavailableState
-            title={gt("Pull requests unavailable")}
+            title={gt`Pull requests unavailable`}
             // SCIENT-FORK:START — product language stays Scient.
-            error={gt("Update this environment's Scient server to browse pull requests.")}
+            error={gt`Update this environment's Scient server to browse pull requests.`}
             // SCIENT-FORK:END
           />
         );
@@ -199,8 +199,8 @@ export function RightPanelSurfaceContent(props: {
       if (!props.issuesSupported) {
         return (
           <PullRequestsUnavailableState
-            title={gt("Issues unavailable")}
-            error={gt("Update this environment's Scient server to browse issues.")}
+            title={gt`Issues unavailable`}
+            error={gt`Update this environment's Scient server to browse issues.`}
           />
         );
       }

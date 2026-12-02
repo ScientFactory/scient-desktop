@@ -363,10 +363,7 @@ export function useNewDocument(input: {
         type: "error",
         title: m(msg("The thesis rename needs review.")),
         description: m(
-          msg(
-            "Files may now be under {oldFolder} or {newFolder}. Automatic renaming and compensation stopped. Review the actual paths and retained versions before starting another operation.",
-            { oldFolder, newFolder },
-          ),
+          msg`Files may now be under ${{ oldFolder }} or ${{ newFolder }}. Automatic renaming and compensation stopped. Review the actual paths and retained versions before starting another operation.`,
         ),
       });
     };
@@ -384,10 +381,7 @@ export function useNewDocument(input: {
           type: "error",
           title: m(msg("The thesis could not be moved back whole.")),
           description: m(
-            msg("Its files are now split between {oldFolder} and {newFolder}.", {
-              oldFolder,
-              newFolder,
-            }),
+            msg`Its files are now split between ${{ oldFolder }} and ${{ newFolder }}.`,
           ),
         });
     };
@@ -569,7 +563,7 @@ export function useNewDocument(input: {
       // Changed meanwhile: it stays whole, with every file it reads.
       toastManager.add({
         type: "info",
-        title: m(msg("{path} was kept: it changed meanwhile.", { path: from.relativePath })),
+        title: m(msg`${{ path: from.relativePath }} was kept: it changed meanwhile.`),
       });
       return to;
     }
@@ -782,7 +776,7 @@ function LanguageMenu(props: {
         render={
           <button
             type="button"
-            aria-label={gt("Language")}
+            aria-label={gt`Language`}
             onMouseDown={(event) => event.preventDefault()}
           />
         }

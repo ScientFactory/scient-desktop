@@ -63,7 +63,7 @@ export function ComputeVariablesView(props: {
           <Button
             size="icon-xs"
             variant="ghost-muted"
-            aria-label={gt("Refresh variables")}
+            aria-label={gt`Refresh variables`}
             disabled={props.loading}
             onClick={props.onRefresh}
           >
@@ -84,7 +84,7 @@ export function ComputeVariablesView(props: {
           </p>
         ) : (
           <div className="@container min-w-0 overflow-hidden rounded-[6px] border border-border/70">
-            <ScrollArea className="h-auto" aria-label={gt("Current variables")}>
+            <ScrollArea className="h-auto" aria-label={gt`Current variables`}>
               <table className="w-full table-fixed text-left text-xs">
                 <thead className="border-b border-border/60 bg-muted/30 text-[10px] uppercase tracking-wide text-muted-foreground">
                   <tr>

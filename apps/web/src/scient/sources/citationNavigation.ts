@@ -257,10 +257,7 @@ async function openEntry(
       if (reveal.notice) {
         toastManager.add({
           type: "info",
-          ...passageNotice(
-            reveal.notice,
-            m(msg("Showing page {page}.", { page: reveal.pageLabel })),
-          ),
+          ...passageNotice(reveal.notice, m(msg`Showing page ${{ page: reveal.pageLabel }}.`)),
         });
       }
       return;

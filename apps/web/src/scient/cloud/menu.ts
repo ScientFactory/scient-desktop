@@ -21,10 +21,10 @@ export function shareMenuItems(
     return [
       {
         id: "share",
-        label: resolve(msg("Share", { $context: "verb, share the thread" })),
+        label: resolve(msg({ context: "verb, share the thread" })`Share`),
         icon: "user-plus",
         children: [
-          { id: "share-link", label: resolve(msg("Link…", { $context: "share by link" })) },
+          { id: "share-link", label: resolve(msg({ context: "share by link" })`Link…`) },
           { id: "share-guest", label: resolve(msg("Invite people…")) },
         ],
       },

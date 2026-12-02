@@ -119,8 +119,8 @@ function ParameterControl(props: {
         value={json}
         onChange={(event) => onChange(event.target.value)}
       >
-        <option value="true">{gt("True")}</option>
-        <option value="false">{gt("False")}</option>
+        <option value="true">{gt`True`}</option>
+        <option value="false">{gt`False`}</option>
       </NativeSelect>
     );
   }
@@ -150,8 +150,9 @@ export function NotebookParameterControls(props: {
   readonly mismatch?: boolean | undefined;
   readonly disabled?: boolean | undefined;
 }) {
+  const gt = useGT();
   return (
-    <section aria-label={useGT()("Parameters")} className="@container/parameters">
+    <section aria-label={gt`Parameters`} className="@container/parameters">
       <div className="flex flex-wrap items-start gap-3 px-4 py-2">
         {props.parameters.map((parameter) => {
           const input = Object.hasOwn(props.pending, parameter.name)

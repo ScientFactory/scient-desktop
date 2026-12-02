@@ -57,8 +57,8 @@ export function TemplateNameDialog(props: {
             autoFocus
             // Ready to type over, the way a rename field opens.
             onFocus={(event) => event.currentTarget.select()}
-            aria-label={gt("Template name")}
-            placeholder={gt("Template name")}
+            aria-label={gt`Template name`}
+            placeholder={gt`Template name`}
             value={name}
             spellCheck={false}
             onChange={(event) => setName(event.target.value)}

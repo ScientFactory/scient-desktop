@@ -39,6 +39,7 @@ export function toolGroupSummaryIconName(
       return "device";
     case "search":
       return "globe";
+    case "file-search":
     case "code-search":
       return "search";
     case "other":
@@ -124,7 +125,10 @@ export function buildToolCallExpandedBody(
           ? workEntry.toolData.input
           : undefined;
     if (input !== undefined) {
-      addBlock(resolve(msg("Tool input\n{input}", { input: JSON.stringify(input, null, 2) })));
+      addBlock(
+        resolve(msg`Tool input
+${{ input: JSON.stringify(input, null, 2) }}`),
+      );
     }
   }
   const command = workEntry.command?.trim();

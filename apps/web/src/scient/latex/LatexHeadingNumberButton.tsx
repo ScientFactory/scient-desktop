@@ -29,8 +29,8 @@ export function LatexHeadingNumberButton({
       <ScientTooltip
         content={
           checked
-            ? gt("Numbering is on. Click to turn it off.")
-            : gt("Numbering is off. Click to turn it on.")
+            ? gt`Numbering is on. Click to turn it off.`
+            : gt`Numbering is off. Click to turn it on.`
         }
       >
         <Button

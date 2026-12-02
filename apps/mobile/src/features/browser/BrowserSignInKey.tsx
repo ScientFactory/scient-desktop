@@ -43,7 +43,7 @@ export function BrowserSignInKey(props: {
   return (
     <Menu
       accessible
-      accessibilityLabel={gt("Saved sign-ins")}
+      accessibilityLabel={gt`Saved sign-ins`}
       accessibilityRole="button"
       actions={logins.map((account) => ({
         id: account.accountId,
@@ -60,7 +60,7 @@ export function BrowserSignInKey(props: {
         })
       }
     >
-      <ControlPill icon="person.crop.circle" accessibilityLabel={gt("Saved sign-ins")} />
+      <ControlPill icon="person.crop.circle" accessibilityLabel={gt`Saved sign-ins`} />
     </Menu>
   );
 }

@@ -1,4 +1,4 @@
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   type EnvironmentId,
@@ -54,23 +54,23 @@ import { m, type MessageResolver } from "~/i18n/messages";
 type PendingAction = "plan" | "start" | "cancel" | null;
 
 const RUNTIME_ACTION_TITLES = {
-  install: msg("Install {provider}"),
-  update: msg("Update {provider}"),
-  repair: msg("Repair {provider}"),
-  remove: msg("Remove {provider}"),
-} satisfies Record<ProviderManagedRuntimeAction, string>;
+  install: (provider: string) => msg`Install ${{ provider }}`,
+  update: (provider: string) => msg`Update ${{ provider }}`,
+  repair: (provider: string) => msg`Repair ${{ provider }}`,
+  remove: (provider: string) => msg`Remove ${{ provider }}`,
+} satisfies Record<ProviderManagedRuntimeAction, (provider: string) => unknown>;
 const CANCEL_RETRY_LABELS = {
-  install: msg("Cancel {provider} install retry"),
-  update: msg("Cancel {provider} update retry"),
-  repair: msg("Cancel {provider} repair retry"),
-  remove: msg("Cancel {provider} remove retry"),
-} satisfies Record<ProviderManagedRuntimeAction, string>;
+  install: (provider: string) => msg`Cancel ${{ provider }} install retry`,
+  update: (provider: string) => msg`Cancel ${{ provider }} update retry`,
+  repair: (provider: string) => msg`Cancel ${{ provider }} repair retry`,
+  remove: (provider: string) => msg`Cancel ${{ provider }} remove retry`,
+} satisfies Record<ProviderManagedRuntimeAction, (provider: string) => unknown>;
 const RETRY_ACTION_NOUNS = {
-  install: msg("install", { $context: "noun, the requested runtime action" }),
-  update: msg("update", { $context: "noun, the requested runtime action" }),
-  repair: msg("repair", { $context: "noun, the requested runtime action" }),
-  remove: msg("remove", { $context: "noun, the requested runtime action" }),
-} satisfies Record<ProviderManagedRuntimeAction, string>;
+  install: msg({ context: "noun, the requested runtime action" })`install`,
+  update: msg({ context: "noun, the requested runtime action" })`update`,
+  repair: msg({ context: "noun, the requested runtime action" })`repair`,
+  remove: msg({ context: "noun, the requested runtime action" })`remove`,
+} satisfies Record<ProviderManagedRuntimeAction, string | Msg>;
 type StartedRuntimeOperation = {
   readonly action: ProviderManagedRuntimeAction;
   readonly operationId: ProviderRuntimeOperation["operationId"];
@@ -357,9 +357,7 @@ export function ProviderRuntimeSection(props: {
               operationId,
               message: providerLifecycleFailureMessage(
                 failure,
-                gt("Scient could not start the {provider} runtime operation.", {
-                  provider: runtimeDisplayName,
-                }),
+                gt`Scient could not start the ${{ provider: runtimeDisplayName }} runtime operation.`,
               ),
             });
           }
@@ -436,9 +434,7 @@ export function ProviderRuntimeSection(props: {
               action,
               message: providerLifecycleFailureMessage(
                 squashAtomCommandFailure(result),
-                gt("Scient could not prepare the {provider} setup plan.", {
-                  provider: runtimeDisplayName,
-                }),
+                gt`Scient could not prepare the ${{ provider: runtimeDisplayName }} setup plan.`,
               ),
             });
           }
@@ -508,9 +504,7 @@ export function ProviderRuntimeSection(props: {
       if (!isAtomCommandInterrupted(result)) {
         const message = providerLifecycleFailureMessage(
           squashAtomCommandFailure(result),
-          gt("Scient could not cancel the {provider} runtime operation.", {
-            provider: runtimeDisplayName,
-          }),
+          gt`Scient could not cancel the ${{ provider: runtimeDisplayName }} runtime operation.`,
         );
         setLocalFailure(
           activeOperation
@@ -538,7 +532,7 @@ export function ProviderRuntimeSection(props: {
           <div className="min-w-0 flex-1">
             <p className="text-sm font-medium text-foreground">
               {activeOperation.background
-                ? `${gt("Downloading in the background")}${progress === null ? "" : ` · ${progress}%`}`
+                ? `${gt`Downloading in the background`}${progress === null ? "" : ` · ${progress}%`}`
                 : activeOperation.message}
             </p>
             {!props.compact ? (
@@ -555,7 +549,7 @@ export function ProviderRuntimeSection(props: {
           <div
             className="space-y-1"
             role="progressbar"
-            aria-label={gt("Provider download progress")}
+            aria-label={gt`Provider download progress`}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={progress}
@@ -578,7 +572,7 @@ export function ProviderRuntimeSection(props: {
           {props.compact && progress !== null ? (
             <span
               className="text-xs tabular-nums text-muted-foreground"
-              aria-label={gt("Download progress {percent}%", { percent: progress })}
+              aria-label={gt`Download progress ${{ percent: progress }}%`}
             >
               {progress}%
             </span>
@@ -731,9 +725,7 @@ export function ProviderRuntimeSection(props: {
             </T>
           </p>
           <Button
-            aria-label={messages(CANCEL_RETRY_LABELS[pendingRecovery.action], {
-              provider: runtimeDisplayName,
-            })}
+            aria-label={messages(CANCEL_RETRY_LABELS[pendingRecovery.action](runtimeDisplayName))}
             type="button"
             size="sm"
             variant="ghost-destructive-action"
@@ -789,8 +781,8 @@ export function ProviderRuntimeSection(props: {
                 <Button
                   aria-label={
                     isSystemManagedSwitch
-                      ? gt("Use Scient-managed {provider}", { provider: runtimeDisplayName })
-                      : messages(RUNTIME_ACTION_TITLES[action], { provider: runtimeDisplayName })
+                      ? gt`Use Scient-managed ${{ provider: runtimeDisplayName }}`
+                      : messages(RUNTIME_ACTION_TITLES[action](runtimeDisplayName))
                   }
                   key={action}
                   type="button"
@@ -822,13 +814,13 @@ export function ProviderRuntimeSection(props: {
                   )}
                   {action === "install"
                     ? isSystemManagedSwitch
-                      ? gt("Use Scient-managed")
-                      : gt("Install", { $context: "verb, provider runtime action" })
+                      ? gt`Use Scient-managed`
+                      : gt({ context: "verb, provider runtime action" })`Install`
                     : action === "update"
-                      ? gt("Update", { $context: "verb, provider runtime action" })
+                      ? gt({ context: "verb, provider runtime action" })`Update`
                       : action === "repair"
-                        ? gt("Repair", { $context: "verb, provider runtime action" })
-                        : gt("Remove", { $context: "verb, provider runtime action" })}
+                        ? gt({ context: "verb, provider runtime action" })`Repair`
+                        : gt({ context: "verb, provider runtime action" })`Remove`}
                 </Button>
               );
               return isSystemManagedSwitch ? (

@@ -731,6 +731,31 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`b4b58d231cb14c83ce12820c5475546d6db13d4e` is recorded in
+[the 2026-12-02 b4b58d231cb receipt](docs/internals/t3-upstream-sync-20261202-b4b58d231cb.md), Scient PR #1224.
+Literal merge `ec98a27becd7fe183960e987862fe803a30cc0ca` retains the 140 official commits after
+`0a5e0e3660e`, starting from owned base `ab4115bc11863374acba6f6c59a4ea8482fd1135`.
+It moves Scient to General Translation v12 with T3, carrying Scient's code and catalogs over.
+
+The previous committed alignment through
+`0f7ae4e8aea9be49497376b6b3494519b5eb8b74` is recorded in
+[the 2026-12-01 0f7ae4e8aea receipt](docs/internals/t3-upstream-sync-20261201-0f7ae4e8aea.md), Scient PR #1206.
+Literal merge `1ad755dd903f9ccccb43318764f202544c85106a` retains the 50 official commits after
+`e18269f9377`, starting from owned base `143994cc7068fd86ef0206f256829b6371d87d00`.
+The range improves thread reconnects, composer behavior, and file handling. The
+owned-main catch-up includes Scient's long-path editor and PR URL fixes.
+The next account-deletion email service and Grok transition require owner decisions.
+
+The previous committed alignment through
+`e18269f9377a07437fe77a95676a6ac6c437eae2` is recorded in
+[the 2026-11-30 e18269f9377 receipt](docs/internals/t3-upstream-sync-20261130-e18269f9377.md), Scient PR #1204.
+Literal merge `ecaa83ff19f27714c2b86849e25e2c7179d71f87` has owned base
+`068feda5959959392c291923731c37fefc6b5dab` and the frozen official target as parents, retaining
+the 255 official commits after `589c443725b`. The range lets thread moves choose a destination
+checkout, clarifies tool details and deletes subagent threads with their parent. Agent feedback
+stays off. Release remains separate.
+
+The previous committed alignment through
 `589c443725be1e578a4aa10239708066e9fdbf82` is recorded in
 [the 2026-11-30 589c443725b receipt](docs/internals/t3-upstream-sync-20261130-589c443725b.md), Scient PR #1201.
 Literal merge `dd8567b355ce6975d335285b43bd5cc55aa4da3a` has owned base

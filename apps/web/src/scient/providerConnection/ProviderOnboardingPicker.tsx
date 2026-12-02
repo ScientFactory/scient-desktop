@@ -52,12 +52,12 @@ export function providerOnboardingStatusLabel(
   resolve: MessageResolver = m,
 ): string {
   if (!entry) return resolve(msg("Not configured"));
-  if (!entry.enabled) return resolve(msg("Disabled", { $context: "provider status" }));
+  if (!entry.enabled) return resolve(msg({ context: "provider status" })`Disabled`);
   if (isProviderInstancePickerReady(entry))
-    return resolve(msg("Ready", { $context: "provider status" }));
+    return resolve(msg({ context: "provider status" })`Ready`);
   switch (providerConnectionPresentation(entry.snapshot).kind) {
     case "not-installed":
-      return resolve(msg("Not installed", { $context: "provider status" }));
+      return resolve(msg({ context: "provider status" })`Not installed`);
     case "not-connected":
       return resolve(msg("Sign in required"));
     case "setting-up":
@@ -66,9 +66,9 @@ export function providerOnboardingStatusLabel(
       return resolve(msg("Connecting"));
     case "connected":
     case "not-required":
-      return resolve(msg("Needs attention", { $context: "provider status" }));
+      return resolve(msg({ context: "provider status" })`Needs attention`);
     case "unsupported":
-      return resolve(msg("Manual setup", { $context: "provider status" }));
+      return resolve(msg({ context: "provider status" })`Manual setup`);
     case "unavailable":
       return resolve(msg("Unavailable"));
   }
@@ -206,8 +206,8 @@ export function ProviderOnboardingPicker(props: {
     : undefined;
   const TriggerIcon = reconnectDefinition?.icon ?? BlocksIcon;
   const triggerLabel = reconnectEntry
-    ? gt("Reconnect {provider}", { provider: reconnectEntry.displayName })
-    : gt("Choose your AI");
+    ? gt`Reconnect ${{ provider: reconnectEntry.displayName }}`
+    : gt`Choose your AI`;
 
   const readySelection = readyProviderModelSelection(
     selectedEntry,
@@ -268,7 +268,7 @@ export function ProviderOnboardingPicker(props: {
             render={
               <ComposerControl
                 ref={pickerTriggerRef}
-                aria-label={reconnectEntry ? triggerLabel : gt("Choose and connect your AI")}
+                aria-label={reconnectEntry ? triggerLabel : gt`Choose and connect your AI`}
                 className={cn(
                   "min-w-0 justify-between whitespace-nowrap",
                   props.compact ? "max-w-48 shrink-0" : "max-w-60 shrink sm:max-w-64",
@@ -311,13 +311,13 @@ export function ProviderOnboardingPicker(props: {
               data-provider-onboarding-picker="true"
             >
               <aside
-                aria-label={gt("AI providers")}
+                aria-label={gt`AI providers`}
                 className="w-11 shrink-0 overflow-y-auto bg-muted/30 p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
               >
                 <RailButton
                   active={showHome}
                   icon={BlocksIcon}
-                  label={gt("Choose a provider")}
+                  label={gt`Choose a provider`}
                   onClick={() => {
                     setSelectedDriver(null);
                     setQuery("");
@@ -353,7 +353,7 @@ export function ProviderOnboardingPicker(props: {
                     <input
                       className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-placeholder"
                       onChange={(event) => setQuery(event.currentTarget.value)}
-                      placeholder={gt("Search providers…")}
+                      placeholder={gt`Search providers…`}
                       type="search"
                       value={query}
                     />
@@ -435,8 +435,8 @@ export function ProviderOnboardingPicker(props: {
                   />
                 ) : (
                   <ProviderSetupDetail
-                    displayName={selectedDefinition?.label ?? gt("Provider")}
-                    status={gt("Not configured")}
+                    displayName={selectedDefinition?.label ?? gt`Provider`}
+                    status={gt`Not configured`}
                     onManage={openSettings}
                   />
                 )}

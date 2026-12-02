@@ -86,8 +86,8 @@ export function useSignInRecording(input: {
           toastManager.add({
             type: "success",
             title: profileName
-              ? m(msg("{site} saved to Accounts for {profile}", { site, profile: profileName }))
-              : m(msg("{site} saved to Accounts", { site })),
+              ? m(msg`${{ site }} saved to Accounts for ${{ profile: profileName }}`)
+              : m(msg`${{ site }} saved to Accounts`),
             actionProps: {
               children: m(msg("Undo")),
               onClick: () => void remove({ accountId: created }),

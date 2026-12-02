@@ -26,13 +26,13 @@ export function announcePdfSaveCopyResult(
   const revealAction =
     result._tag === "saved" && revealSavedAsset
       ? {
-          children: m(msg("Show in {manager}", { manager: fileManagerName() })),
+          children: m(msg`Show in ${{ manager: fileManagerName() }}`),
           onClick: () => {
             const manager = fileManagerName();
             void revealSavedAsset(result.path).catch((error) => {
               toastManager.add({
                 type: "error",
-                title: m(msg("Unable to show PDF in {manager}", { manager })),
+                title: m(msg`Unable to show PDF in ${{ manager }}`),
                 description: error instanceof Error ? error.message : m(msg("An error occurred.")),
               });
             });

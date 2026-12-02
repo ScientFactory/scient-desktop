@@ -37,6 +37,8 @@
         "qualify-managed-runtime-catalog.ts",
         // Run inside a multi-line windows-packaging.yml step, which knip does not trace.
         "qualify-windows-install-folder.mjs",
+        // SCIENT-FORK: run the same way.
+        "qualify-windows-install-timing.mjs",
         "mobile-behavior/run.ts",
         "mobile-native-client.ts",
         // e2e loads its config and the scenarios by path, and starts the app script.

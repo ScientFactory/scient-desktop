@@ -3,7 +3,7 @@ import {
   sessionGrantsScope,
   type ScopedProjectRef,
 } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { T, useGT, plural, part } from "gt-react";
 import { ArrowRightIcon } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 
@@ -49,8 +49,8 @@ export function ScientProjectImportAction({ onImported }: { readonly onImported?
       } catch {
         toastManager.add({
           type: "error",
-          title: gt("Could not open the imported project"),
-          description: gt("Your imported projects are still available in the sidebar."),
+          title: gt`Could not open the imported project`,
+          description: gt`Your imported projects are still available in the sidebar.`,
         });
         return false;
       }
@@ -59,17 +59,14 @@ export function ScientProjectImportAction({ onImported }: { readonly onImported?
     if (importWarning) {
       toastManager.add({
         type: "warning",
-        title: gt("Some history was not imported"),
+        title: gt`Some history was not imported`,
         description: importWarning,
         timeout: 0,
       });
     } else if (importedThreadCount > 0) {
       toastManager.add({
         type: "success",
-        title: gt(
-          "{count, plural, one {Imported {count} thread} other {Imported {count} threads}}",
-          { count: importedThreadCount },
-        ),
+        title: gt`${plural({ count: importedThreadCount }, { one: part`Imported ${{ count: importedThreadCount }} thread`, other: part`Imported ${{ count: importedThreadCount }} threads` })}`,
       });
     }
     return true;

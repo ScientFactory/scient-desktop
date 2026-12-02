@@ -70,9 +70,9 @@ export function CliPasswordStoreRow({
             domain={store === "bitwarden" ? "bitwarden.com" : "proton.me"}
             status={
               connected
-                ? [gt("Connected"), current?.email].filter(Boolean).join(" · ")
+                ? [gt`Connected`, current?.email].filter(Boolean).join(" · ")
                 : state === "locked"
-                  ? [gt("Locked"), current?.email].filter(Boolean).join(" · ")
+                  ? [gt`Locked`, current?.email].filter(Boolean).join(" · ")
                   : STATUS_WORDS[state] && messages(STATUS_WORDS[state])
             }
           />
@@ -123,21 +123,15 @@ export function CliPasswordStoreRow({
         <div className="grid gap-3 px-4 pb-4 text-sm">
           <p>
             {store === "bitwarden"
-              ? gt(
-                  "Install {cli}, then run {login} in your terminal. For Vaultwarden, run {config} with your server URL before logging in. Unlock here with your master password once.",
-                  { cli: "bw", login: "bw login", config: "bw config server" },
-                )
-              : gt(
-                  "Install {cli} and run {login} (and {unlock}, if needed) in your terminal, then connect.",
-                  { cli: "pass-cli", login: "pass-cli login", unlock: "session unlock" },
-                )}
+              ? gt`Install ${{ cli: "bw" }}, then run ${{ login: "bw login" }} in your terminal. For Vaultwarden, run ${{ config: "bw config server" }} with your server URL before logging in. Unlock here with your master password once.`
+              : gt`Install ${{ cli: "pass-cli" }} and run ${{ login: "pass-cli login" }} (and ${{ unlock: "session unlock" }}, if needed) in your terminal, then connect.`}
           </p>
           {store === "bitwarden" ? (
             <Input
-              aria-label={gt("Bitwarden master password")}
+              aria-label={gt`Bitwarden master password`}
               type="password"
               autoComplete="off"
-              placeholder={gt("Master password (once)")}
+              placeholder={gt`Master password (once)`}
               value={password}
               onChange={(event) => setPassword(event.target.value)}
             />
@@ -149,7 +143,7 @@ export function CliPasswordStoreRow({
               disabled={!canWrite || !permitted || busy}
               onClick={() => void act("connect")}
             >
-              {store === "bitwarden" ? gt("Unlock") : gt("Connect")}
+              {store === "bitwarden" ? gt`Unlock` : gt`Connect`}
             </Button>
             <Button
               size="xs"
@@ -207,7 +201,7 @@ export function CliPasswordPicker({
     <div className="grid gap-2">
       <div className="flex gap-2">
         <Input
-          aria-label={gt("{store} search", { store: cliStoreNames[store] })}
+          aria-label={gt`${{ store: cliStoreNames[store] }} search`}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
@@ -230,11 +224,11 @@ export function CliPasswordPicker({
         </Button>
       </div>
       <NativeSelect
-        aria-label={gt("{store} item", { store: cliStoreNames[store] })}
+        aria-label={gt`${{ store: cliStoreNames[store] }} item`}
         value={selected}
         onChange={(event) => pick(event.target.value, field)}
       >
-        <option value="">{gt("Choose an item…")}</option>
+        <option value="">{gt`Choose an item…`}</option>
         {items.map((item, index) => (
           <option key={`${item.vaultId ?? ""}:${item.itemId}`} value={String(index)}>
             {item.name}
@@ -242,7 +236,7 @@ export function CliPasswordPicker({
         ))}
       </NativeSelect>
       <NativeSelect
-        aria-label={gt("{store} field", { store: cliStoreNames[store] })}
+        aria-label={gt`${{ store: cliStoreNames[store] }} field`}
         value={field}
         onChange={(event) => pick(selected, event.target.value)}
       >
@@ -261,8 +255,8 @@ export function CliPasswordPicker({
       </NativeSelect>
       {store === "proton-pass" ? (
         <Input
-          aria-label={gt("Proton Pass custom field")}
-          placeholder={gt("Custom field name")}
+          aria-label={gt`Proton Pass custom field`}
+          placeholder={gt`Custom field name`}
           value={field}
           onChange={(event) => pick(selected, event.target.value)}
         />

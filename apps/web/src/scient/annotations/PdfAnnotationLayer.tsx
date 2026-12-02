@@ -299,8 +299,8 @@ function AnnotationNotePopover(props: {
       >
         <div className="flex flex-col gap-2">
           <Textarea
-            aria-label={gt("Note", { $context: "noun, a note on a source" })}
-            placeholder={gt("Add a note")}
+            aria-label={gt({ context: "noun, a note on a source" })`Note`}
+            placeholder={gt`Add a note`}
             rows={2}
             size="sm"
             readOnly={props.readOnly}
@@ -323,7 +323,7 @@ function AnnotationNotePopover(props: {
                     <T>Another computer's version</T>
                   </span>
                   <p className="whitespace-pre-wrap break-words">
-                    {version.note || (version.highlighted ? gt("Highlight only") : "")}
+                    {version.note || (version.highlighted ? gt`Highlight only` : "")}
                   </p>
                   <Button
                     type="button"
@@ -343,7 +343,7 @@ function AnnotationNotePopover(props: {
           {annotation && citation.kind === "choose" && choosing ? (
             <div
               role="group"
-              aria-label={gt("Source to cite")}
+              aria-label={gt`Source to cite`}
               className="flex flex-col gap-1 border-t border-border pt-2 text-xs"
             >
               <span className="text-muted-foreground">
@@ -385,9 +385,7 @@ function AnnotationNotePopover(props: {
               {annotation && chosenCitation ? (
                 <div className="flex items-center justify-between gap-1 text-xs">
                   <span className="min-w-0 truncate text-muted-foreground">
-                    {gt("Quotes cite {work}", {
-                      work: chosenCitation.title ?? `@${chosenCitation.citationKey}`,
-                    })}
+                    {gt`Quotes cite ${{ work: chosenCitation.title ?? `@${chosenCitation.citationKey}` }}`}
                   </span>
                   <Button
                     type="button"

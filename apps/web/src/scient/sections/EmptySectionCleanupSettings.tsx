@@ -37,13 +37,11 @@ export function EmptySectionCleanupSettings() {
         serverScoped
         settingKeys={SETTING_KEYS}
         {...setting("delete-empty-sections")}
-        description={gt(
-          "Remove sidebar sections that have held no threads for this long. General is never removed.",
-        )}
+        description={gt`Remove sidebar sections that have held no threads for this long. General is never removed.`}
         resetAction={
           afterDays !== DEFAULT_UNIFIED_SETTINGS.threadSectionsDeleteEmptyAfterDays ? (
             <SettingResetButton
-              ariaLabel={gt("Reset empty-section cleanup to default")}
+              ariaLabel={gt`Reset empty-section cleanup to default`}
               onClick={() => update(DEFAULT_UNIFIED_SETTINGS.threadSectionsDeleteEmptyAfterDays)}
             />
           ) : null
@@ -52,7 +50,7 @@ export function EmptySectionCleanupSettings() {
           <Switch
             checked={afterDays !== null}
             onCheckedChange={(checked) => update(checked ? DEFAULT_DAYS : null)}
-            aria-label={gt("Delete empty sections")}
+            aria-label={gt`Delete empty sections`}
           />
         }
       />
@@ -61,7 +59,7 @@ export function EmptySectionCleanupSettings() {
           serverScoped
           settingKeys={SETTING_KEYS}
           title={setting("days-before-deleting-empty-sections").title}
-          description={gt("Adding a thread to a section restarts its count.")}
+          description={gt`Adding a thread to a section restarts its count.`}
           control={<DaysInput value={afterDays} onCommit={update} />}
         />
       ) : null}
@@ -95,7 +93,7 @@ function DaysInput(props: { readonly value: number; readonly onCommit: (days: nu
         }
       }}
       onBlur={() => setDraft({ saved: props.value, text: String(props.value) })}
-      aria-label={gt("Days before deleting an empty section")}
+      aria-label={gt`Days before deleting an empty section`}
     />
   );
 }

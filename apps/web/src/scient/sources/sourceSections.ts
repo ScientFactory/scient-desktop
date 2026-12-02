@@ -21,10 +21,10 @@ export interface ScientSourceSection {
 }
 
 const ADDED_SECTION_LABELS = {
-  today: msg("Today", { $context: "list heading, sources added today" }),
-  week: msg("This week", { $context: "list heading, sources added this week" }),
-  month: msg("This month", { $context: "list heading, sources added this month" }),
-  earlier: msg("Earlier", { $context: "list heading, sources added before this month" }),
+  today: msg({ context: "list heading, sources added today" })`Today`,
+  week: msg({ context: "list heading, sources added this week" })`This week`,
+  month: msg({ context: "list heading, sources added this month" })`This month`,
+  earlier: msg({ context: "list heading, sources added before this month" })`Earlier`,
   unknown: msg("Date added unknown"),
 } as const;
 

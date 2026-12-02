@@ -34,7 +34,7 @@ export function LatexLengthField(props: {
         value={amount}
         min={0}
         step="any"
-        placeholder={props.automatic ? gt("Automatic") : undefined}
+        placeholder={props.automatic ? gt`Automatic` : undefined}
         disabled={props.disabled}
         onChange={(event) => props.onChange(make(event.target.value, unit))}
       />
@@ -45,7 +45,7 @@ export function LatexLengthField(props: {
         value={amount}
         min={0}
         step="any"
-        placeholder={props.automatic ? gt("Automatic") : undefined}
+        placeholder={props.automatic ? gt`Automatic` : undefined}
         disabled={props.disabled}
         onChange={(event) => props.onChange(make(event.target.value, unit))}
       />
@@ -61,7 +61,7 @@ export function LatexLengthField(props: {
         )}
         <LatexSelect
           size={props.size ?? "default"}
-          aria-label={gt("{label} unit", { label: props.label })}
+          aria-label={gt`${{ label: props.label }} unit`}
           value={unit}
           disabled={props.disabled === true}
           width={props.width === "content" ? "options" : "default"}
@@ -76,10 +76,10 @@ export function LatexLengthField(props: {
                   value: `\\${basis}`,
                   label:
                     basis === "textwidth"
-                      ? gt("% of text")
+                      ? gt`% of text`
                       : basis === "columnwidth"
-                        ? gt("% of column")
-                        : gt("% of line"),
+                        ? gt`% of column`
+                        : gt`% of line`,
                 }))
               : []),
           ]}

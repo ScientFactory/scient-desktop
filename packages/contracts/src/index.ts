@@ -43,6 +43,7 @@ export * from "./git.ts";
 export * from "./vcs.ts";
 export * from "./sourceControl.ts";
 export * from "./projectClone.ts";
+export * from "./projectFolderCopy.ts";
 export * from "./speech.ts";
 export * from "./pullRequest.ts";
 // SCIENT-ORCHESTRATION:START — historical data keeps its canonical codecs

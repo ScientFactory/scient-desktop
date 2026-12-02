@@ -47,8 +47,8 @@ export function CodeBlockActions({
       if (timer.current !== null) clearTimeout(timer.current);
     };
   }, []);
-  const wrapLabel = wrapped ? gt("Disable line wrap") : gt("Wrap lines");
-  const copyLabel = copied ? gt("Copied") : gt("Copy code");
+  const wrapLabel = wrapped ? gt`Disable line wrap` : gt`Wrap lines`;
+  const copyLabel = copied ? gt`Copied` : gt`Copy code`;
   const source = readCode();
   const command = source.trim();
   const canRun =
@@ -83,7 +83,7 @@ export function CodeBlockActions({
     <span
       className="flex shrink-0 items-center gap-0.5"
       role="toolbar"
-      aria-label={gt("Code block actions")}
+      aria-label={gt`Code block actions`}
     >
       <Tooltip>
         <TooltipTrigger
@@ -112,7 +112,7 @@ export function CodeBlockActions({
                 variant="ghost-muted"
                 size="icon-xs"
                 onClick={() => onRunShellCommand?.(command)}
-                aria-label={gt("Run in terminal")}
+                aria-label={gt`Run in terminal`}
               />
             }
           >

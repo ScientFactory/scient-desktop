@@ -56,6 +56,9 @@ const mocks = vi.hoisted(() => ({
   recordingTabIds: new Set<string>(),
   recordingRuntimeTabId: null as string | null,
   recordVisitForThread: vi.fn(),
+  captureScreenshot: vi.fn(),
+  stopBrowserRecording: vi.fn(),
+  readArtifact: vi.fn(async (_path: string) => new Uint8Array([1, 2, 3])),
 }));
 
 const STUB_BROWSER_DEFAULTS = {
@@ -73,6 +76,9 @@ vi.mock(import("./previewBridge"), async (original) => ({
   previewBridge: {
     navigate: mocks.navigate,
     pickElement: mocks.pickElement,
+    captureScreenshot: mocks.captureScreenshot,
+    readArtifact: mocks.readArtifact,
+    revealArtifact: vi.fn(async () => undefined),
     annotationVoice: { onEvent: () => () => {}, update: async () => {} },
     setAnnotationSendEnabled: mocks.setAnnotationSendEnabled,
     cancelPickElement: mocks.cancelPickElement,
@@ -184,6 +190,7 @@ vi.mock(import("~/browser/browserRecording"), async (original) => ({
   ...(await original()),
   findActiveBrowserRecordingRuntimeTabId: () => mocks.recordingRuntimeTabId,
   useActiveBrowserRecordingTabIds: () => mocks.recordingTabIds,
+  stopBrowserRecording: mocks.stopBrowserRecording,
 }));
 vi.mock(import("./useDiscoveredLocalServers"), async (original) => ({
   ...(await original()),
@@ -192,6 +199,15 @@ vi.mock(import("./useDiscoveredLocalServers"), async (original) => ({
 vi.mock(import("./usePreviewSession"), async (original) => ({
   ...(await original()),
   usePreviewSession: () => {},
+}));
+
+// Capture toasts belong to the capture's thread and only render while it is open.
+vi.mock(import("~/hooks/useThreadRouteTarget"), async (original) => ({
+  ...(await original()),
+  useThreadRouteTarget: () => ({
+    kind: "server" as const,
+    threadRef: { environmentId: "environment-1", threadId: "thread-1" } as never,
+  }),
 }));
 
 vi.mock(import("~/browser/previewRuntime"), async (original) => ({
@@ -217,7 +233,11 @@ import { commitBrowserViewportChange } from "~/browser/browserViewportActions";
 import { resolveResponsiveBrowserViewportSize } from "~/browser/browserViewportLayout";
 import { useBrowserPointerStore } from "~/browser/browserPointerStore";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
-import { usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
+import {
+  browserMiniPlayerSource,
+  selectThreadPreviewMiniPlayer,
+  usePreviewMiniPlayerStore,
+} from "~/previewMiniPlayerStore";
 import { dispatchPreviewAction } from "./previewActionBus";
 // SCIENT-FORK:START
 import { useRightPanelStore } from "~/rightPanelStore";
@@ -226,6 +246,8 @@ import { openPreviewSession } from "./openPreviewSession";
 // SCIENT-FORK:END
 import { PreviewView } from "./PreviewView";
 import { ToastProvider } from "~/components/ui/toast";
+import { ComposerHandleContext } from "~/composerHandleContext";
+import type { ChatComposerHandle } from "../chat/ChatComposer";
 
 const visits = () =>
   useBrowserShortcuts.getState().profiles[DEFAULT_BROWSER_PROFILE_ID]?.visits ?? {};
@@ -486,24 +508,6 @@ describe("PreviewView", () => {
   });
   // SCIENT-FORK:END
 
-  // SCIENT-FORK:START — restore the original behavior guard.
-
-  // regression: f4c394323d Add background preview capture and picture-in-picture support (#4397)
-  it("opens and closes a thread-scoped floating preview for the active tab", async () => {
-    setup();
-    await using _screen = await render(view());
-    await userEvent.click(page.getByRole("button", { name: "Float preview over chat" }));
-    expect(usePreviewMiniPlayerStore.getState().byThreadKey).toMatchObject({
-      // SCIENT-FORK: the floating player holds content, which may also be a static artifact.
-      "environment-1:thread-1": { content: { kind: "browser", tabId: "tab-1" } },
-    });
-    const closeButton = page.getByRole("button", { name: "Close floating preview" });
-    await expect.element(closeButton).toHaveAttribute("aria-pressed", "true");
-    await userEvent.click(closeButton);
-    expect(usePreviewMiniPlayerStore.getState().byThreadKey).toEqual({});
-  });
-  // SCIENT-FORK:END
-
   // SCIENT-FORK:START
   it("enables the PDF control for a remote server owner and disables it when no renderer owns export", async () => {
     setup();
@@ -535,27 +539,20 @@ describe("PreviewView", () => {
     await screen.rerender(view());
     expect(document.body.textContent).toContain("Agent controlling browser");
   });
-  it("opens the active browser in its thread, closes the panel, and closes the floating preview on repeat", async () => {
+  it("opens the active browser in its thread and closes the panel", async () => {
     setup();
-    const player = usePreviewMiniPlayerStore.getState();
-    const open = vi.spyOn(player, "open");
-    const close = vi.spyOn(player, "close");
+    const open = vi.spyOn(usePreviewMiniPlayerStore.getState(), "open");
     const closePanel = vi.spyOn(useRightPanelStore.getState(), "close");
     try {
       await using _screen = await render(view());
       await expect
         .element(page.getByRole("button", { name: "Float preview over chat" }))
-        .toHaveAttribute("aria-pressed", "false");
+        .toBeEnabled();
       await userEvent.click(page.getByRole("button", { name: "Float preview over chat" }));
       expect(open).toHaveBeenCalledWith(TEST_THREAD_REF, { kind: "browser", tabId: "tab-1" });
       expect(closePanel).toHaveBeenCalledWith(TEST_THREAD_REF);
-      const closeButton = page.getByRole("button", { name: "Close floating preview" });
-      await expect.element(closeButton).toHaveAttribute("aria-pressed", "true");
-      await userEvent.click(closeButton);
-      expect(close).toHaveBeenCalledWith(TEST_THREAD_REF);
     } finally {
       open.mockRestore();
-      close.mockRestore();
       closePanel.mockRestore();
     }
   });
@@ -619,6 +616,133 @@ describe("PreviewView", () => {
     await userEvent.click(page.getByRole("button", { name: "Dismiss notification" }));
   });
   // SCIENT-FORK:END
+  const savedCapture = (kind: "screenshot" | "recording", sizeBytes = 3) => {
+    const artifact =
+      kind === "screenshot"
+        ? { id: "shot", path: "/artifacts/shot.png", mimeType: "image/png", sizeBytes }
+        : { id: "clip", path: "/artifacts/clip.webm", mimeType: "video/webm", sizeBytes };
+    if (kind === "recording") {
+      mocks.recordingRuntimeTabId = TEST_RUNTIME_TAB_ID;
+      mocks.stopBrowserRecording.mockResolvedValue(artifact);
+    } else {
+      mocks.captureScreenshot.mockResolvedValue(artifact);
+    }
+    return artifact;
+  };
+
+  const renderWithComposer = (handle: Partial<ChatComposerHandle>) =>
+    render(
+      <ComposerHandleContext value={{ current: handle as ChatComposerHandle }}>
+        <ToastProvider timeout={0}>{view()}</ToastProvider>
+      </ComposerHandleContext>,
+    );
+
+  it.each([
+    { kind: "screenshot", capture: "Capture screenshot", saved: "Screenshot saved" },
+    { kind: "recording", capture: "Stop recording", saved: "Recording saved" },
+  ] as const)("stages a saved $kind in its chat from Attach to chat", async (capture) => {
+    setup();
+    const artifact = savedCapture(capture.kind);
+    const attachFilesToThread = vi.fn(async (_threadRef: unknown, _files: File[]) => true);
+    const attachmentLimitFor = vi.fn(() => ({ maxBytes: 1024 }));
+    await using _screen = await renderWithComposer({ attachFilesToThread, attachmentLimitFor });
+    await userEvent.click(page.getByRole("button", { name: capture.capture }));
+    await expect.element(page.getByText(capture.saved)).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Copy path" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Copy image" })).not.toBeInTheDocument();
+    await userEvent.click(page.getByRole("button", { name: "Attach to chat" }));
+
+    await vi.waitFor(() => expect(attachFilesToThread).toHaveBeenCalledOnce());
+    expect(attachmentLimitFor).toHaveBeenCalledWith(TEST_THREAD_REF, {
+      name: artifact.path.slice(11),
+      type: artifact.mimeType,
+    });
+    expect(mocks.readArtifact).toHaveBeenCalledWith(artifact.id, 1024);
+    const [threadRef, [file]] = attachFilesToThread.mock.calls[0]!;
+    expect(threadRef).toBe(TEST_THREAD_REF);
+    expect(file).toMatchObject({ name: artifact.path.slice(11), type: artifact.mimeType, size: 3 });
+
+    attachmentLimitFor.mockReturnValue(null as never);
+    await userEvent.click(page.getByRole("button", { name: "Attach to chat" }));
+    await expect
+      .element(page.getByText("Open the chat this capture came from and try again."))
+      .toBeVisible();
+    expect(mocks.readArtifact).toHaveBeenCalledOnce();
+  });
+
+  it("reports a capture the chat's intake declines, and keeps that result past Copy path", async () => {
+    setup();
+    savedCapture("recording");
+    await using _screen = await renderWithComposer({
+      attachFilesToThread: async () => false,
+      attachmentLimitFor: () => ({ maxBytes: 1024 }),
+    });
+    using writeText = vi
+      .spyOn(navigator.clipboard, "writeText")
+      .mockRejectedValueOnce(new Error("Clipboard write denied."))
+      .mockResolvedValue(undefined);
+    await userEvent.click(page.getByRole("button", { name: "Stop recording" }));
+    await userEvent.click(page.getByRole("button", { name: "Attach to chat" }));
+
+    await expect
+      .element(page.getByText("The chat isn't ready to accept input right now."))
+      .toBeVisible();
+    await expect
+      .element(page.getByText("Open the chat this capture came from and try again."))
+      .not.toBeInTheDocument();
+    // A failed copy is reported on its own; the attach result stays.
+    await userEvent.click(page.getByRole("button", { name: "Copy path" }));
+    await expect.element(page.getByText("Unable to copy recording path")).toBeVisible();
+    await expect.element(page.getByText("Clipboard write denied.")).toBeVisible();
+    await expect
+      .element(page.getByText("The chat isn't ready to accept input right now."))
+      .toBeVisible();
+
+    await userEvent.click(page.getByRole("button", { name: "Copy path" }));
+    await expect.element(page.getByRole("button", { name: "Copied!" })).toBeVisible();
+    await expect
+      .element(page.getByText("The chat isn't ready to accept input right now."))
+      .toBeVisible();
+    expect(writeText).toHaveBeenCalledWith("/artifacts/clip.webm");
+  });
+
+  it("rejects a recording over the chat's file limit without reading it", async () => {
+    setup();
+    savedCapture("recording", 2 * 1024 * 1024);
+    const attachFilesToThread = vi.fn(async () => true);
+    await using _screen = await renderWithComposer({
+      attachFilesToThread,
+      attachmentLimitFor: () => ({ maxBytes: 1024 * 1024 }),
+    });
+    await userEvent.click(page.getByRole("button", { name: "Stop recording" }));
+    await userEvent.click(page.getByRole("button", { name: "Attach to chat" }));
+
+    await expect.element(page.getByText("Unable to add to chat")).toBeVisible();
+    await expect.element(page.getByText(/clip\.webm.*1 MB/)).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Copy path" })).toBeEnabled();
+    // The label names the platform's file manager ("Reveal in Finder", "Reveal in Files", ...).
+    await expect.element(page.getByRole("button", { name: /^Reveal in / })).toBeEnabled();
+    expect(mocks.readArtifact).not.toHaveBeenCalled();
+    expect(attachFilesToThread).not.toHaveBeenCalled();
+  });
+
+  it("floats in one click while the panel shows a tab that was floated before", async () => {
+    setup();
+    usePreviewMiniPlayerStore.getState().open(TEST_THREAD_REF, browserMiniPlayerSource("tab-1"));
+    await using _screen = await render(view());
+    const float = page.getByRole("button", { name: "Float preview over chat" });
+    await expect.element(float).toBeEnabled();
+    await userEvent.click(float);
+
+    expect(
+      selectThreadPreviewMiniPlayer(
+        usePreviewMiniPlayerStore.getState().byThreadKey,
+        TEST_THREAD_REF,
+        // SCIENT-FORK:START — the Scient player holds keyed content, not the bare source.
+      )?.content,
+    ).toMatchObject(browserMiniPlayerSource("tab-1"));
+    // SCIENT-FORK:END
+  });
 
   it("shows a desktop navigation before its backend status echo arrives", async () => {
     setup();

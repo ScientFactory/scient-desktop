@@ -22,11 +22,7 @@ import {
 const PROJECT_SEARCH_ENTRIES_MAX_LIMIT = 200;
 const PROJECT_SEARCH_CONTENTS_MAX_LIMIT = 500;
 export const PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH = 256;
-const PROJECT_WRITE_FILE_PATH_MAX_LENGTH = 512;
-// Reads accept absolute host paths anywhere on the machine, so they share the
-// host path limit rather than the shorter workspace-relative one.
-const PROJECT_READ_FILE_PATH_MAX_LENGTH = 4096;
-const PROJECT_DIRECTORY_PATH_MAX_LENGTH = 512;
+const PROJECT_FILE_PATH_MAX_LENGTH = 4096;
 
 export const ProjectScriptIcon = Schema.Literals([
   "play",
@@ -292,6 +288,7 @@ export const ProjectSearchEntriesInput = Schema.Struct({
 });
 export type ProjectSearchEntriesInput = typeof ProjectSearchEntriesInput.Type;
 
+// Paths keep the spaces a file name has, as in the file read and write results.
 export const ProjectEntry = Schema.Struct({
   path: FilePathString,
   kind: ProjectEntryKind,
@@ -368,9 +365,7 @@ export type ProjectDirectoryEntry = typeof ProjectDirectoryEntry.Type;
 
 export const ProjectListDirectoryInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
-  relativeDirectory: DirectoryPathString.check(
-    Schema.isMaxLength(PROJECT_DIRECTORY_PATH_MAX_LENGTH),
-  ),
+  relativeDirectory: DirectoryPathString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),
   view: ProjectDirectoryView,
 });
 export type ProjectListDirectoryInput = typeof ProjectListDirectoryInput.Type;
@@ -411,7 +406,7 @@ export const ProjectListIgnoredFilesInput = Schema.Struct({
 export type ProjectListIgnoredFilesInput = typeof ProjectListIgnoredFilesInput.Type;
 
 export const ProjectIgnoredFile = Schema.Struct({
-  path: TrimmedNonEmptyString,
+  path: Schema.NonEmptyString,
   byteLength: NonNegativeInt,
 });
 export type ProjectIgnoredFile = typeof ProjectIgnoredFile.Type;
@@ -572,7 +567,7 @@ export class ProjectListDirectoryError extends Schema.TaggedError<ProjectListDir
 export const ProjectReadFileInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
   // Workspace-relative or absolute host path; only workspace-relative paths are writable.
-  relativePath: FilePathString.check(Schema.isMaxLength(PROJECT_READ_FILE_PATH_MAX_LENGTH)),
+  relativePath: FilePathString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),
   // Optional files can be absent without failing the read.
   allowMissing: Schema.optional(Schema.Boolean),
 });
@@ -737,7 +732,7 @@ export class ProjectReadFileError extends Schema.TaggedError<ProjectReadFileErro
 
 export const ProjectWriteFileInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
-  relativePath: FilePathString.check(Schema.isMaxLength(PROJECT_WRITE_FILE_PATH_MAX_LENGTH)),
+  relativePath: FilePathString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),
   contents: Schema.String,
   expectedRevision: Schema.optional(TrimmedNonEmptyString),
   mutationId: Schema.optional(TrimmedNonEmptyString),
@@ -817,10 +812,8 @@ export class ProjectWriteFileError extends Schema.TaggedError<ProjectWriteFileEr
 
 export const ProjectRenameFileInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
-  relativePath: FilePathString.check(Schema.isMaxLength(PROJECT_WRITE_FILE_PATH_MAX_LENGTH)),
-  destinationRelativePath: FilePathString.check(
-    Schema.isMaxLength(PROJECT_WRITE_FILE_PATH_MAX_LENGTH),
-  ),
+  relativePath: FilePathString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),
+  destinationRelativePath: FilePathString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),
   /**
    * The revision the client last read. Omitted only for a file it cannot read
    * whole (binary or truncated), which is then renamed without a content check.
@@ -873,7 +866,7 @@ export class ProjectRenameFileError extends Schema.TaggedError<ProjectRenameFile
 
 export const ProjectDeleteFileInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
-  relativePath: FilePathString.check(Schema.isMaxLength(PROJECT_WRITE_FILE_PATH_MAX_LENGTH)),
+  relativePath: FilePathString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),
   /** The revision the client last read: a file changed since then is never deleted. */
   expectedRevision: TrimmedNonEmptyString,
   mutationId: Schema.optional(TrimmedNonEmptyString),

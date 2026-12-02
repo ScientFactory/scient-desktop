@@ -32,7 +32,7 @@ export function ProjectSkills({ environmentId }: { readonly environmentId: Envir
     <SettingsSourceGroup
       activePanelId={expandedProject ? `project-skills-${expandedProject.id}` : null}
     >
-      <SettingsSourceStrip label={gt("Projects")}>
+      <SettingsSourceStrip label={gt`Projects`}>
         {projects.map((project, index) => {
           const expanded = expandedProjectId === project.id;
           return (

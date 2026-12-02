@@ -57,7 +57,7 @@ function EnvironmentCorrectionModelPicker({
     projectId: null,
     selections: [selected],
   });
-  const pickerLabel = label ?? gt("Correction model");
+  const pickerLabel = label ?? gt`Correction model`;
   const instanceEntry = targets.entries.find((entry) => entry.instanceId === selected.instanceId);
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 text-sm">

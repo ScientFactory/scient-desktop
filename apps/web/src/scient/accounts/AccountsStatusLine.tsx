@@ -19,9 +19,7 @@ export function AccountsStatusLine({ environmentId }: { environmentId: Environme
     return (
       <SettingsRow
         title={
-          computer
-            ? gt("Couldn't load accounts on {computer}", { computer })
-            : gt("Couldn't load accounts")
+          computer ? gt`Couldn't load accounts on ${{ computer }}` : gt`Couldn't load accounts`
         }
         description={error}
         control={
@@ -37,5 +35,5 @@ export function AccountsStatusLine({ environmentId }: { environmentId: Environme
         <Skeleton className="h-4 w-40" />
       </div>
     );
-  return canWrite ? null : <SettingsRow title={gt("Read only on this device")} />;
+  return canWrite ? null : <SettingsRow title={gt`Read only on this device`} />;
 }

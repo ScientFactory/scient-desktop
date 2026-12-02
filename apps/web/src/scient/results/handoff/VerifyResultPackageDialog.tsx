@@ -4,7 +4,7 @@ import type {
   ResultHandoffOutputFinding,
   ResultHandoffVerifyResult,
 } from "@t3tools/contracts";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, plural, part, n } from "gt-react";
 import { TriangleAlertIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -70,13 +70,13 @@ export function VerifyResultPackageDialog(props: {
   const [result, setResult] = useState<ResultHandoffVerifyResult | null>(null);
 
   const backgroundStatus = busy
-    ? gt("Result package verification is running")
+    ? gt`Result package verification is running`
     : result?.report.status === "cancelled"
-      ? gt("Result package verification was cancelled")
+      ? gt`Result package verification was cancelled`
       : result !== null
-        ? gt("Result package verification finished")
+        ? gt`Result package verification finished`
         : message;
-  const reopenLabel = gt("View verification");
+  const reopenLabel = gt`View verification`;
   const { onReopen, open } = props;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sync the persistent toast with the hidden dialog and verification result
   useEffect(() => {
@@ -130,7 +130,7 @@ export function VerifyResultPackageDialog(props: {
     if (outcome._tag === "Success") {
       setResult(outcome.value);
       if (outcome.value.report.files.some((file) => file.separatelySupplied)) setInputsOpen(true);
-    } else setMessage(resultErrorMessage(outcome, gt("The result package could not be verified.")));
+    } else setMessage(resultErrorMessage(outcome, gt`The result package could not be verified.`));
     setVerificationId(null);
     setCancelling(false);
   };
@@ -144,9 +144,7 @@ export function VerifyResultPackageDialog(props: {
       setMessage(
         resultErrorMessage(
           outcome,
-          gt(
-            "The cancellation could not be requested. Try again if the verification is still running.",
-          ),
+          gt`The cancellation could not be requested. Try again if the verification is still running.`,
         ),
       );
     }
@@ -185,8 +183,8 @@ export function VerifyResultPackageDialog(props: {
                 </AlertDescription>
               </Alert>
               <VerificationFolderField
-                label={gt("Package folder")}
-                chooseLabel={gt("Choose package folder")}
+                label={gt`Package folder`}
+                chooseLabel={gt`Choose package folder`}
                 value={packageFolder}
                 onChange={setPackageFolder}
                 disabled={busy}
@@ -199,8 +197,8 @@ export function VerifyResultPackageDialog(props: {
                 onOpenChange={setInputsOpen}
               >
                 <VerificationFolderField
-                  label={gt("Folder with separately supplied inputs")}
-                  chooseLabel={gt("Choose separately supplied inputs folder")}
+                  label={gt`Folder with separately supplied inputs`}
+                  chooseLabel={gt`Choose separately supplied inputs folder`}
                   value={inputsFolder}
                   onChange={setInputsFolder}
                   disabled={busy}
@@ -211,27 +209,20 @@ export function VerifyResultPackageDialog(props: {
                 title={<T>Verification settings</T>}
                 summary={
                   invalidSettings ? (
-                    gt("Check tolerances and time limit")
+                    gt`Check tolerances and time limit`
                   ) : (
                     <>
                       <span className="block">
-                        {executable.trim() === "" ? (
-                          gt("Automatic runtime")
-                        ) : (
-                          <bdi>{executable}</bdi>
-                        )}
+                        {executable.trim() === "" ? gt`Automatic runtime` : <bdi>{executable}</bdi>}
                         {" · "}
-                        {gt("{minutes} min", { minutes: timeoutMinutes })}
+                        {gt`${{ minutes: timeoutMinutes }} min`}
                       </span>
                       <span className="block">
-                        {gt("Tolerances {absolute} absolute · {relative} relative", {
-                          absolute,
-                          relative,
-                        })}
+                        {gt`Tolerances ${{ absolute }} absolute · ${{ relative }} relative`}
                       </span>
                       <span className="block">
                         {verifierName.trim() === "" ? (
-                          gt("No name on report")
+                          gt`No name on report`
                         ) : (
                           <bdi>{verifierName}</bdi>
                         )}
@@ -251,7 +242,7 @@ export function VerifyResultPackageDialog(props: {
                       render={<Input dir="auto" />}
                       value={executable}
                       disabled={busy}
-                      placeholder={gt("Automatic")}
+                      placeholder={gt`Automatic`}
                       onChange={(event) => setExecutable(event.target.value)}
                     />
                   </Field>
@@ -339,7 +330,7 @@ export function VerifyResultPackageDialog(props: {
                 className="flex items-center gap-2 self-center text-xs text-muted-foreground sm:me-auto"
               >
                 <Spinner size="xs" aria-hidden />
-                {cancelling ? gt("Cancelling…") : gt("Running verification…")}
+                {cancelling ? gt`Cancelling…` : gt`Running verification…`}
               </p>
               <Button
                 type="button"
@@ -435,9 +426,7 @@ function VerificationOutcome(props: {
           {other.length === 0 ? null : <VerificationOutputs outputs={other} />}
           {matched.length === 0 ? null : (
             <PackageDisclosure
-              title={gt("{count, plural, one {# matched output} other {# matched outputs}}", {
-                count: matched.length,
-              })}
+              title={gt`${plural({ count: matched.length }, { one: part`${n} matched output`, other: part`${n} matched outputs` })}`}
             >
               <VerificationOutputs outputs={matched} />
             </PackageDisclosure>
@@ -471,11 +460,11 @@ function VerificationOutcome(props: {
           <div className="grid grid-cols-2 gap-2">
             {[
               {
-                title: gt("Saved figure"),
+                title: gt`Saved figure`,
                 path: figure.originalPath,
                 preview: figure.originalPreview,
               },
-              { title: gt("Rerun figure"), path: figure.rerunPath, preview: figure.rerunPreview },
+              { title: gt`Rerun figure`, path: figure.rerunPath, preview: figure.rerunPreview },
             ].map(({ title, path, preview }) => (
               <figure key={title} className="flex min-w-0 flex-col gap-1">
                 <figcaption>{title}</figcaption>
@@ -508,9 +497,7 @@ function VerificationOutcome(props: {
       ))}
       {report.environment === null && report.environmentChanges.length === 0 ? null : (
         <PackageDisclosure
-          title={gt("Rerun environment · {count, plural, one {# change} other {# changes}}", {
-            count: report.environmentChanges.length,
-          })}
+          title={gt`Rerun environment · ${plural({ count: report.environmentChanges.length }, { one: part`${n} change`, other: part`${n} changes` })}`}
         >
           {report.environment === null ? null : (
             <p className="text-muted-foreground" dir="auto">
@@ -525,11 +512,7 @@ function VerificationOutcome(props: {
             <ul className="flex flex-col gap-1">
               {report.environmentChanges.map((change) => (
                 <li key={change.name} dir="auto">
-                  {gt("{name} changed from {recorded} to {rerun}", {
-                    name: change.name,
-                    recorded: change.recorded ?? gt("unknown"),
-                    rerun: change.rerun ?? gt("unknown"),
-                  })}
+                  {gt`${{ name: change.name }} changed from ${{ recorded: change.recorded ?? gt`unknown` }} to ${{ rerun: change.rerun ?? gt`unknown` }}`}
                 </li>
               ))}
             </ul>
@@ -568,41 +551,31 @@ function VerificationOutputs(props: {
           {" · "}
           {file.status === "matched"
             ? file.maxAbsoluteError && file.maxAbsoluteError.error > 0
-              ? gt("Matched within tolerance")
-              : gt("Matched")
+              ? gt`Matched within tolerance`
+              : gt`Matched`
             : file.status === "differs"
               ? file.differenceCount === undefined
-                ? gt("Differs")
-                : gt("{count, plural, one {# value differs} other {# values differ}}", {
-                    count: file.differenceCount,
-                  })
+                ? gt`Differs`
+                : gt`${plural({ count: file.differenceCount }, { one: part`${n} value differs`, other: part`${n} values differ` })}`
               : file.status === "missing"
-                ? gt("Missing")
-                : gt("Not compared")}
+                ? gt`Missing`
+                : gt`Not compared`}
           {file.message ? ` · ${file.message}` : null}
           {file.values === undefined ? null : (
             <ul className="ps-4">
               {file.values.map((value) => (
                 <li key={value.pointer}>
-                  {gt("{field}: saved {before}, rerun {after}", {
-                    field: value.pointer || gt("Value"),
-                    before: value.expected ?? gt("missing"),
-                    after: value.actual ?? gt("missing"),
-                  })}
+                  {gt`${{ field: value.pointer || gt`Value` }}: saved ${{ before: value.expected ?? gt`missing` }}, rerun ${{ after: value.actual ?? gt`missing` }}`}
                   {value.absoluteDifference === undefined ? null : (
                     <>
                       {" · "}
-                      {gt("absolute difference {difference}", {
-                        difference: String(value.absoluteDifference),
-                      })}
+                      {gt`absolute difference ${{ difference: String(value.absoluteDifference) }}`}
                     </>
                   )}
                   {value.relativeDifference === undefined ? null : (
                     <>
                       {" · "}
-                      {gt("relative difference {difference}", {
-                        difference: String(value.relativeDifference),
-                      })}
+                      {gt`relative difference ${{ difference: String(value.relativeDifference) }}`}
                     </>
                   )}
                 </li>

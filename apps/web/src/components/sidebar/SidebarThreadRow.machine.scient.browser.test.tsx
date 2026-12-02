@@ -80,7 +80,6 @@ function Card({
           projectDisplayName={null}
           providerEntryByInstanceId={new Map()}
           timestampFormat="locale"
-          snoozeNow="2026-11-25T12:00:00.000Z"
           onThreadClick={noop}
           onThreadActivate={noop}
           onStartRename={noop}
@@ -95,7 +94,6 @@ function Card({
           onUnsettle={noop}
           onSnooze={noop}
           onUnsnooze={noop}
-          onPin={noop}
           onUnpin={noop}
           onAcknowledgeWoke={noop}
         />

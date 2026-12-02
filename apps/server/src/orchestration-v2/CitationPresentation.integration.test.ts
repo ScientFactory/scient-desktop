@@ -90,22 +90,20 @@ type ClientPresenters = {
   ) => ReadonlyArray<ClientMessageEntry>;
 };
 // SCIENT-FORK:START — gt-react-native loads react-native, which the server's runner cannot
-// parse; the mobile presenter only needs English, as the mobile test runner provides.
-const englishText = (source: string, variables?: Record<string, unknown>) =>
-  source.replace(/\{(\w+)\}/gu, (whole, name: string) =>
-    variables !== undefined && name in variables ? String(variables[name]) : whole,
-  );
+// parse; the mobile presenter only needs English, which GT's own runtime renders.
 const mobileGT = vi.hoisted(() =>
   require("node:module")
     .createRequire(new URL("../../../mobile/package.json", import.meta.url))
     .resolve("gt-react-native"),
 );
-vi.mock(mobileGT, () => ({
-  msg: (source: string) => source,
-  decodeOptions: () => undefined,
-  getReactI18nCache: () => ({ lookupTranslation: () => undefined }),
-  gtFallback: (source: string, variables?: Record<string, unknown>) =>
-    englishText(source, variables),
+const gtRuntime = vi.hoisted(() =>
+  require("node:module")
+    .createRequire(new URL("../../../../packages/client-runtime/package.json", import.meta.url))
+    .resolve("gt-i18n"),
+);
+vi.mock(mobileGT, async () => ({
+  ...(await import(gtRuntime)),
+  getCurrentMessages: () => undefined,
 }));
 // SCIENT-FORK:END
 // Load the actual client presenters under the test runner's client module resolution,

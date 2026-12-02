@@ -15,7 +15,7 @@ import {
   type ThreadSectionProjectRef,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
@@ -41,7 +41,6 @@ import {
 import { useThreadSectionCatalogs } from "./catalog";
 import {
   environmentGroupOrder,
-  GENERAL_SECTION_GROUP_ID,
   groupThreadsBySection,
   type SectionGroup,
   type SectionRef,
@@ -50,6 +49,7 @@ import {
   sectionRefFromGroupId,
   SidebarViewMode,
 } from "./logic";
+import { GENERAL_SECTION_GROUP_ID } from "@t3tools/shared/threadSectionCatalog";
 import {
   rememberSectionForNewThread,
   useApplyPendingNewThreadSections,
@@ -379,9 +379,7 @@ export function useSidebarSections(input: {
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: m(
-              msg("A section named “{name}” already exists", { name: result.existing.name }),
-            ),
+            title: m(msg`A section named “${{ name: result.existing.name }}” already exists`),
           }),
         );
       }
@@ -431,12 +429,9 @@ export function useSidebarSections(input: {
     const confirmed = await settlePromise(() =>
       api.dialogs.confirm(
         memberCount === 0
-          ? m(msg("Delete the section “{name}”?", { name: section.name }))
-          : `${m(msg("Delete the section “{name}”?", { name: section.name }))}\n\n${m(
-              msg(
-                "{count, plural, one {Its {count} thread will move to General. No conversations are deleted.} other {Its {count} threads will move to General. No conversations are deleted.}}",
-                { count: memberCount },
-              ),
+          ? m(msg`Delete the section “${{ name: section.name }}”?`)
+          : `${m(msg`Delete the section “${{ name: section.name }}”?`)}\n\n${m(
+              msg`${plural({ count: memberCount }, { one: part`Its ${{ count: memberCount }} thread will move to General. No conversations are deleted.`, other: part`Its ${{ count: memberCount }} threads will move to General. No conversations are deleted.` })}`,
             )}`,
         { variant: "destructive" },
       ),
@@ -451,7 +446,7 @@ export function useSidebarSections(input: {
     }
     toastManager.add({
       type: "success",
-      title: m(msg("Deleted section “{name}”", { name: section.name })),
+      title: m(msg`Deleted section “${{ name: section.name }}”`),
       actionProps: {
         children: m(msg("Undo")),
         onClick: () => {

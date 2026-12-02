@@ -41,7 +41,7 @@ describe("Scient file surface seams", () => {
     expect(controls).toContain("Stop session");
     expect(results).not.toContain("<Pause");
     expect(results).toContain('role="tablist"');
-    expect(results).toContain('aria-label={gt("Compute view")}');
+    expect(results).toContain("aria-label={gt`Compute view`}");
     expect(results).not.toContain("setVariablesOpen");
     expect(results).not.toContain("showVariablesTab");
     expect(output).toContain("<ComputeFigure");

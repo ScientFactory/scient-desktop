@@ -148,11 +148,9 @@ function SharePageContent({
             <h1 className="truncate text-base font-medium">{snapshot.thread.title}</h1>
             <p className="text-xs text-muted-foreground">
               {[
-                gt("Shared from Scient"),
+                gt`Shared from Scient`,
                 sharedAt ? formatDate(sharedAt) : null,
-                info.versions.length > 1
-                  ? gt("version {version}", { version: info.currentVersion })
-                  : null,
+                info.versions.length > 1 ? gt`version ${{ version: info.currentVersion }}` : null,
               ]
                 .filter((part) => part !== null)
                 .join(" · ")}

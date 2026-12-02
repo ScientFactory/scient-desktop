@@ -55,7 +55,7 @@ export function LatexLinkDialog(props: {
             <label className="grid gap-1 text-xs">
               <T context="link text field">Text</T>
               <Input
-                aria-label={gt("Link text")}
+                aria-label={gt`Link text`}
                 value={text}
                 onChange={(event) => setText(event.target.value)}
               />
@@ -64,7 +64,7 @@ export function LatexLinkDialog(props: {
               <T context="link URL">Address</T>
               <Input
                 ref={addressInput}
-                aria-label={gt("Link destination")}
+                aria-label={gt`Link destination`}
                 type="url"
                 placeholder="https://"
                 value={url}

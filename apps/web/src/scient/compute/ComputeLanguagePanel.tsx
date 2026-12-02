@@ -193,7 +193,7 @@ export function ComputeLanguagePanel({
     <>
       <SettingsRow
         id={`${languageId}-runtime`}
-        title={gt("Runtime")}
+        title={gt`Runtime`}
         {...(needs === null
           ? {}
           : { description: <span data-compute-summary={languageId}>{needs}</span> })}
@@ -295,7 +295,7 @@ function RuntimePicker({
           computeRuntimePickerLabel(selected, name, language.installations),
           messages,
         )
-      : gt("Choose a runtime");
+      : gt`Choose a runtime`;
   if (language.installations.length < 2 && !preference.executable.trim()) {
     return selected ? (
       <span className="text-xs text-muted-foreground">
@@ -318,7 +318,7 @@ function RuntimePicker({
       <SelectTrigger
         size="sm"
         className="w-auto max-w-64"
-        aria-label={gt("Choose {name} runtime", { name })}
+        aria-label={gt`Choose ${{ name }} runtime`}
         data-compute-runtime={selected?.executable ?? ""}
       >
         <SelectValue>{current}</SelectValue>
@@ -334,7 +334,7 @@ function RuntimePicker({
           value={AUTOMATIC_RUNTIME_OPTION}
           data-compute-runtime={AUTOMATIC_RUNTIME_OPTION}
         >
-          {explicit ? gt("Automatic", { $context: "runtime choice" }) : current}
+          {explicit ? gt({ context: "runtime choice" })`Automatic` : current}
         </SelectItem>
         <SelectSeparator />
         {language.installations.map((installation) => (
@@ -394,7 +394,7 @@ function FoundInstallations({
         label={foundCountLabel(found.length + tools.length, messages)}
         note={
           languageId === "sql" && tools.length > 0
-            ? gt("Scient runs SQL in DuckDB. Agents can use these from a shell.")
+            ? gt`Scient runs SQL in DuckDB. Agents can use these from a shell.`
             : undefined
         }
         onOpen={() => setOpen(true)}
@@ -443,7 +443,7 @@ function FoundInstallations({
         >
           <AddLocationForm
             name={name}
-            action={gt("Use", { $context: "verb, uses a program path" })}
+            action={gt({ context: "verb, uses a program path" })`Use`}
             path={path}
             onPathChange={setPath}
             disabled={disabled || selection.disabled}
@@ -456,7 +456,7 @@ function FoundInstallations({
 }
 
 export function foundCountLabel(count: number, resolve: MessageResolver = m): string {
-  return count === 0 ? resolve(msg("None", { $context: "nothing found" })) : String(count);
+  return count === 0 ? resolve(msg({ context: "nothing found" })`None`) : String(count);
 }
 
 /** The one row that says what was found. Opening it shows the list. */
@@ -477,7 +477,7 @@ export function FoundRow({
   return (
     <SettingsRow
       id={`${languageId}-found`}
-      title={gt("Found on this computer")}
+      title={gt`Found on this computer`}
       description={note}
       control={
         <div className="flex items-center gap-1">
@@ -485,7 +485,7 @@ export function FoundRow({
             size="xs"
             variant="ghost-muted"
             aria-haspopup="dialog"
-            aria-label={gt("Found on this computer: {count}", { count: label })}
+            aria-label={gt`Found on this computer: ${{ count: label }}`}
             onClick={onOpen}
           >
             {label}
@@ -523,15 +523,15 @@ export function FoundDialog({
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogPopup className="max-w-2xl">
         <DialogHeader>
-          <DialogTitle>{gt("{name} on this computer", { name })}</DialogTitle>
+          <DialogTitle>{gt`${{ name }} on this computer`}</DialogTitle>
         </DialogHeader>
         <DialogPanel>
           <div className="grid gap-3">
             {entries.length >= SEARCH_FROM ? (
               <Input
                 type="search"
-                aria-label={gt("Find {name} on this computer", { name })}
-                placeholder={gt("Search {count} installations", { count: entries.length })}
+                aria-label={gt`Find ${{ name }} on this computer`}
+                placeholder={gt`Search ${{ count: entries.length }} installations`}
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
               />
@@ -584,7 +584,7 @@ export function FoundToolRow({
             {[
               tool.version,
               tool.origin === null
-                ? gt("System", { $context: "where a runtime comes from" })
+                ? gt({ context: "where a runtime comes from" })`System`
                 : computeRuntimeText(tool.origin, messages),
             ]
               .filter(Boolean)
@@ -629,8 +629,8 @@ export function AddLocationForm({
         className="min-w-0 flex-1"
         value={path}
         disabled={disabled}
-        placeholder={gt("Add a program path")}
-        aria-label={gt("{name} program path", { name })}
+        placeholder={gt`Add a program path`}
+        aria-label={gt`${{ name }} program path`}
         onChange={(event) => onPathChange(event.currentTarget.value)}
       />
       <Button variant="outline" type="submit" disabled={disabled || !path.trim()}>
@@ -657,7 +657,7 @@ export function RefreshRuntimesButton({
             size="icon-xs"
             variant="ghost-muted"
             disabled={busy}
-            aria-label={gt("Refresh scientific runtimes")}
+            aria-label={gt`Refresh scientific runtimes`}
             onClick={() => void onRefresh()}
           >
             <RefreshCwIcon className={cn(busy ? "animate-spin" : undefined)} />
@@ -719,16 +719,16 @@ export function ComputeScientPartSection({
       : undefined;
   const title =
     part === "connection"
-      ? gt("MATLAB connection")
+      ? gt`MATLAB connection`
       : part === "kernel"
         ? (status?.displayName ?? name)
-        : gt("Scient-managed Python");
-  const owner = ownKernel ? gt("Your {name}", { name }) : gt("Private to Scient");
+        : gt`Scient-managed Python`;
+  const owner = ownKernel ? gt`Your ${{ name }}` : gt`Private to Scient`;
   const detail =
     part === "connection"
-      ? gt("Connects Scient to MATLAB")
+      ? gt`Connects Scient to MATLAB`
       : languageId === "sql"
-        ? gt("Includes DuckDB")
+        ? gt`Includes DuckDB`
         : part === "kernel" && status?.runtimeVersion
           ? `${status.runtimeVersion} · ${owner}`
           : owner;
@@ -743,7 +743,7 @@ export function ComputeScientPartSection({
             installationActions={
               managed ? (
                 <MenuItem onClick={() => copyToClipboard(managed.executable, undefined)}>
-                  {isCopied ? gt("Copied") : gt("Copy path")}
+                  {isCopied ? gt`Copied` : gt`Copy path`}
                 </MenuItem>
               ) : null
             }

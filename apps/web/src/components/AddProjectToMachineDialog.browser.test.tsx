@@ -118,7 +118,10 @@ const PROJECT = {
   id: projectRef.projectId,
   title: "Repo",
   workspaceRoot: "/repo",
-  repositoryIdentity: null,
+  repositoryIdentity: {
+    rootPath: "/repo",
+    locator: { remoteUrl: "https://example.com/repo.git" },
+  },
 };
 
 function CloneDialogWithToasts() {
@@ -177,6 +180,21 @@ describe("AddProjectToMachineDialog", () => {
     reply.resolve(projectId);
     await expect.element(progress).toBeVisible();
     await expect.element(screen.getByText(/Clone Next repo/)).toBeVisible();
+  });
+
+  it("drops a clone error once the folder is edited", async () => {
+    project.setup(PROJECT);
+    clone.mockRejectedValueOnce(new Error("Destination already exists."));
+    await using screen = await render(<AddProjectToMachineDialogHost />);
+
+    await act(() => openAddProjectToMachine({ projectRef, targetEnvironmentId: null }));
+    const folder = screen.getByRole("textbox", { name: /^Folder on/ });
+    await folder.fill("/checkout");
+    await userEvent.keyboard("{Enter}");
+    const failed = screen.getByText("Destination already exists.");
+    await expect.element(failed).toBeVisible();
+    await folder.fill("/checkout-2");
+    await expect.element(failed).not.toBeInTheDocument();
   });
 
   it("closes when its project goes away", async () => {

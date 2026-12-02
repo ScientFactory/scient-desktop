@@ -1,4 +1,4 @@
-import { T, useGT } from "gt-react";
+import { T, useGT, select, part, plural } from "gt-react";
 import type { EnvironmentId, ScientSourcesExportRequest } from "@t3tools/contracts";
 import { Upload } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -74,9 +74,9 @@ export function useSourcesExport(props: {
               type: "warning",
               title:
                 missing === 1
-                  ? gt("1 selected source is not in this file")
-                  : gt("{missing} selected sources are not in this file", { missing }),
-              description: gt("They are no longer in the Library."),
+                  ? gt`1 selected source is not in this file`
+                  : gt`${{ missing }} selected sources are not in this file`,
+              description: gt`They are no longer in the Library.`,
             });
           }
           if (result.notKept.length > 0) {
@@ -87,14 +87,14 @@ export function useSourcesExport(props: {
               .join(", ");
             toastManager.add({
               type: "warning",
-              title: gt("Some details are not in this file"),
-              description: gt("{label} has no place for: {lost}.", { label: option.label, lost }),
+              title: gt`Some details are not in this file`,
+              description: gt`${{ label: option.label }} has no place for: ${{ lost }}.`,
             });
           }
         } catch (cause) {
           toastManager.add({
             type: "error",
-            title: gt("Export failed"),
+            title: gt`Export failed`,
             description: sourcesErrorMessage(cause),
           });
         }
@@ -131,14 +131,8 @@ export function SourcesExportSubmenu(props: {
             <MenuGroup>
               <MenuGroupLabel>
                 {props.scope
-                  ? gt(
-                      "{kind, select, selected {Export {count} selected} other {Export {count} shown}}",
-                      { count: count.toLocaleString(), kind: props.scope.kind },
-                    )
-                  : gt("{count, plural, =1 {Export 1 source} other {Export all {shown} sources}}", {
-                      count,
-                      shown: count.toLocaleString(),
-                    })}
+                  ? gt`${select({ kind: props.scope.kind }, { selected: part`Export ${{ count: count.toLocaleString() }} selected`, other: part`Export ${{ count: count.toLocaleString() }} shown` })}`
+                  : gt`${plural({ count }, { "=1": "Export 1 source", other: part`Export all ${{ shown: count.toLocaleString() }} sources` })}`}
               </MenuGroupLabel>
               {FORMATS.map((option) => (
                 <MenuItem key={option.format} onClick={() => void exporter.exportAs(option)}>

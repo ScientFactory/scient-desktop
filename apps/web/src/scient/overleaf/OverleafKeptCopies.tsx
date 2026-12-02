@@ -68,7 +68,7 @@ function KeptInLinkedCopy(props: {
   const handleNewThread = useNewThreadHandler();
   const [message, setMessage] = useState<string | null>(null);
   return (
-    <section className="mt-4 flex flex-col gap-2 text-xs" aria-label={gt("Kept by Overleaf sync")}>
+    <section className="mt-4 flex flex-col gap-2 text-xs" aria-label={gt`Kept by Overleaf sync`}>
       <p className="font-medium">
         <T>Kept by Overleaf sync</T>
       </p>
@@ -87,7 +87,7 @@ function KeptInLinkedCopy(props: {
               handleNewThread,
               relativePath: props.relativePath,
             }).then((opened) => {
-              if (!opened) setMessage(gt("The main copy's file couldn't be opened."));
+              if (!opened) setMessage(gt`The main copy's file couldn't be opened.`);
             })
           }
         >
@@ -170,7 +170,7 @@ export function OverleafKeptCopies(props: {
     if (result._tag === "Failure")
       toastManager.add({
         type: "error",
-        title: gt("Unable to reveal file"),
+        title: gt`Unable to reveal file`,
         description: copy.path,
       });
   };
@@ -203,7 +203,7 @@ export function OverleafKeptCopies(props: {
   };
 
   return (
-    <section className="mt-4 flex flex-col gap-2 text-xs" aria-label={gt("Kept by Overleaf sync")}>
+    <section className="mt-4 flex flex-col gap-2 text-xs" aria-label={gt`Kept by Overleaf sync`}>
       <p className="font-medium">
         <T>Kept by Overleaf sync</T>
       </p>
@@ -221,9 +221,7 @@ export function OverleafKeptCopies(props: {
             <li key={copy.kept} className="flex items-center gap-2">
               <span className="min-w-0 flex-1 truncate">
                 {copy.state === "changed"
-                  ? gt("{time} · changed since kept", {
-                      time: new Date(copy.retainedAt).toLocaleString(),
-                    })
+                  ? gt`${{ time: new Date(copy.retainedAt).toLocaleString() }} · changed since kept`
                   : new Date(copy.retainedAt).toLocaleString()}
               </span>
               <Button

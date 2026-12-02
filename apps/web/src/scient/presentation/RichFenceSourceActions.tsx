@@ -29,7 +29,7 @@ export function RichFenceSourceMenuItem(props: {
   return (
     <MenuItem onClick={editSource ?? props.onToggleSource}>
       <Code2Icon />
-      {editSource ? gt("Edit source") : props.sourceVisible ? gt("Hide source") : gt("Show source")}
+      {editSource ? gt`Edit source` : props.sourceVisible ? gt`Hide source` : gt`Show source`}
     </MenuItem>
   );
 }
