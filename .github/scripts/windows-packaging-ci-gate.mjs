@@ -281,6 +281,7 @@ const REMOTE_SERVER_INPUTS = new Set([
   "apps/mobile/modules/t3-composer-editor/LICENSE",
   "scripts/lib/brand-assets.ts",
   "scripts/lib/cached-tests.ts",
+  "scripts/lib/cli-test-files.ts",
   "scripts/lib/cli-bundle-aliases.ts",
   "scripts/lib/cli-executable-imports.ts",
   "scripts/lib/cli-external-packages.ts",

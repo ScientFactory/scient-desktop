@@ -393,7 +393,7 @@ function AddCommentGutterButton(props: { readonly onClick: () => void }) {
     <button
       type="button"
       className="flex size-5 cursor-pointer items-center justify-center rounded-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-      aria-label={gt("Add comment")}
+      aria-label={gt`Add comment`}
       onClick={props.onClick}
     >
       <MessageSquarePlus className="size-3" />

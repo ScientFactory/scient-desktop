@@ -14,10 +14,10 @@ function runtimeSourceTitle(
   const value = source?.runtime?.source;
   if (value === "scient_managed") return resolve(msg("Scient-managed"));
   if (value === "registry") return resolve(msg("Scient-owned ACP Registry"));
-  if (value === "system") return resolve(msg("System", { $context: "runtime source" }));
-  if (value === "custom") return resolve(msg("Custom", { $context: "runtime source" }));
-  if (value === "missing") return resolve(msg("Missing", { $context: "runtime source" }));
-  return resolve(msg("Unknown", { $context: "runtime source" }));
+  if (value === "system") return resolve(msg({ context: "runtime source" })`System`);
+  if (value === "custom") return resolve(msg({ context: "runtime source" })`Custom`);
+  if (value === "missing") return resolve(msg({ context: "runtime source" })`Missing`);
+  return resolve(msg({ context: "runtime source" })`Unknown`);
 }
 
 export function resolveProviderRuntimeDiagnostics(
@@ -71,7 +71,7 @@ export function ProviderRuntimeDiagnosticsDetails(props: {
             <T>Version</T>
           </dt>
           <dd className="min-w-0 truncate text-right text-foreground">
-            {diagnostics.version ?? gt("Unknown", { $context: "version is not known" })}
+            {diagnostics.version ?? gt({ context: "version is not known" })`Unknown`}
           </dd>
           <dt className="text-muted-foreground">
             <T>Server backend</T>
@@ -89,8 +89,8 @@ export function ProviderRuntimeDiagnosticsDetails(props: {
                 <T>Installer</T>
               </dt>
               <dd className="min-w-0 truncate text-right text-foreground">
-                <ScientTooltip content={installation.installer ?? gt("Not recorded")}>
-                  <code>{installation.installer ?? gt("Not recorded")}</code>
+                <ScientTooltip content={installation.installer ?? gt`Not recorded`}>
+                  <code>{installation.installer ?? gt`Not recorded`}</code>
                 </ScientTooltip>
               </dd>
               <dt className="text-muted-foreground">
@@ -108,11 +108,9 @@ export function ProviderRuntimeDiagnosticsDetails(props: {
           </dt>
           <dd className="min-w-0 truncate text-right text-foreground">
             <ScientTooltip
-              content={diagnostics.homePath ?? gt("Default", { $context: "default home folder" })}
+              content={diagnostics.homePath ?? gt({ context: "default home folder" })`Default`}
             >
-              <span>
-                {diagnostics.homePath ?? gt("Default", { $context: "default home folder" })}
-              </span>
+              <span>{diagnostics.homePath ?? gt({ context: "default home folder" })`Default`}</span>
             </ScientTooltip>
           </dd>
           <dt className="self-center text-muted-foreground">
@@ -123,7 +121,7 @@ export function ProviderRuntimeDiagnosticsDetails(props: {
               <code className="min-w-0 truncate font-mono">{diagnostics.executable}</code>
             </ScientTooltip>
             <Button
-              aria-label={gt("Copy {provider} executable path", { provider: props.displayName })}
+              aria-label={gt`Copy ${{ provider: props.displayName }} executable path`}
               className="shrink-0"
               onClick={() => copyToClipboard(diagnostics.executable, undefined)}
               size="icon-micro"

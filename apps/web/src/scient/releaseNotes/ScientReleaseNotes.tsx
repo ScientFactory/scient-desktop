@@ -93,13 +93,13 @@ function ScientReleaseNotesCard({
 
   return (
     <section
-      aria-label={gt("New in Scient")}
+      aria-label={gt`New in Scient`}
       className="group-data-[collapsible=icon]:hidden relative mb-1 w-full overflow-hidden rounded-xl border border-[color-mix(in_srgb,var(--scient-burgundy)_13%,var(--border))] bg-white shadow-[0_8px_26px_-22px_color-mix(in_srgb,var(--scient-burgundy)_55%,transparent)] dark:bg-[#151315]"
       data-scient-release-card
     >
       <ScientSymbol className="pointer-events-none absolute -bottom-7 -right-6 size-28 opacity-[0.055] dark:opacity-[0.09]" />
       <button
-        aria-label={gt("Read what is new in Scient version {version}", { version: displayVersion })}
+        aria-label={gt`Read what is new in Scient version ${{ version: displayVersion }}`}
         className="group relative flex w-full flex-col items-start px-3 pb-3 pt-3.5 pe-8 text-left outline-none transition-colors hover:bg-[color-mix(in_srgb,var(--scient-warm-white)_72%,transparent)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color-mix(in_srgb,var(--scient-slate)_62%,transparent)]"
         onClick={onOpen}
         type="button"
@@ -118,7 +118,7 @@ function ScientReleaseNotesCard({
         </span>
       </button>
       <button
-        aria-label={gt("Dismiss this release note")}
+        aria-label={gt`Dismiss this release note`}
         className="absolute right-1.5 top-1.5 z-10 inline-flex size-6 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-[color-mix(in_srgb,var(--scient-warm-white)_72%,transparent)] hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color-mix(in_srgb,var(--scient-slate)_62%,transparent)]"
         onClick={onDismiss}
         type="button"
@@ -377,8 +377,8 @@ function ScientReleaseHistory({
             <button
               aria-label={
                 isCurrent
-                  ? gt("Read release notes for Scient {version}, current version", { version })
-                  : gt("Read release notes for Scient {version}", { version })
+                  ? gt`Read release notes for Scient ${{ version }}, current version`
+                  : gt`Read release notes for Scient ${{ version }}`
               }
               className={
                 isCurrent

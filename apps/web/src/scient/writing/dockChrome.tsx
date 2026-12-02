@@ -542,7 +542,7 @@ export function DockOverflowRow(props: {
           >
             {showOverflowMenu ? (
               <DockMenu
-                label={props.overflowButtonLabel ?? gt("More actions")}
+                label={props.overflowButtonLabel ?? gt`More actions`}
                 commandScope={props.commandScope}
                 icon={props.overflowButtonIcon ?? <Ellipsis className="size-4" />}
                 chevron={false}
@@ -581,7 +581,7 @@ export function DockOverflowRow(props: {
  */
 function DockCollapseHandle(props: { readonly expanded: boolean; readonly onToggle: () => void }) {
   const gt = useGT();
-  const label = props.expanded ? gt("Hide formatting tools") : gt("Show formatting tools");
+  const label = props.expanded ? gt`Hide formatting tools` : gt`Show formatting tools`;
   return (
     <Tooltip>
       <TooltipTrigger

@@ -36,13 +36,13 @@ export function describeProviderRuntimeCatalog(
     catalog.failure === null &&
     !catalog.checksDisabled;
   const releases = available
-    ? resolve(msg("Update {version} available"), { version: available })
+    ? resolve(msg`Update ${{ version: available }} available`)
     : current
       ? resolve(msg("Up to date"))
       : runtime.source === "scient_managed" &&
           qualified !== null &&
           qualified !== runtime.managedVersion
-        ? resolve(msg("Latest qualified {version}"), { version: qualified })
+        ? resolve(msg`Latest qualified ${{ version: qualified }}`)
         : null;
   // After the releases phrase the freshness continues the line; alone it starts it.
   const lead = releases === null;
@@ -54,23 +54,20 @@ export function describeProviderRuntimeCatalog(
       ? catalog.checkedAt
         ? resolve(
             lead
-              ? msg("Couldn't check for updates {failedAt}, last checked {checkedAt}")
-              : msg("couldn't check for updates {failedAt}, last checked {checkedAt}"),
-            {
-              failedAt: relativeTime(catalog.failure.at),
-              checkedAt: relativeTime(catalog.checkedAt),
-            },
+              ? msg`Couldn't check for updates ${{ failedAt: relativeTime(catalog.failure.at) }}, last checked ${{ checkedAt: relativeTime(catalog.checkedAt) }}`
+              : msg`couldn't check for updates ${{ failedAt: relativeTime(catalog.failure.at) }}, last checked ${{ checkedAt: relativeTime(catalog.checkedAt) }}`,
           )
         : resolve(
             lead
-              ? msg("Couldn't check for updates {failedAt}")
-              : msg("couldn't check for updates {failedAt}"),
-            { failedAt: relativeTime(catalog.failure.at) },
+              ? msg`Couldn't check for updates ${{ failedAt: relativeTime(catalog.failure.at) }}`
+              : msg`couldn't check for updates ${{ failedAt: relativeTime(catalog.failure.at) }}`,
           )
       : catalog.checkedAt
-        ? resolve(lead ? msg("Checked {time}") : msg("checked {time}"), {
-            time: relativeTime(catalog.checkedAt),
-          })
+        ? resolve(
+            lead
+              ? msg`Checked ${{ time: relativeTime(catalog.checkedAt) }}`
+              : msg`checked ${{ time: relativeTime(catalog.checkedAt) }}`,
+          )
         : null;
   const text = [releases, freshness].filter((part) => part !== null).join(" · ");
   if (!text) return null;

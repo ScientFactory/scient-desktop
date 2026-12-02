@@ -1,4 +1,4 @@
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 import { loginUserKey } from "@t3tools/shared/scientLoginIdentity";
 import * as Schema from "effect/Schema";
 import {
@@ -228,10 +228,7 @@ export function mergeSourceProfiles(
 
 const cookieCount = (count: number, resolve: MessageResolver) =>
   resolve(
-    msg("{count, plural, one {{formatted} cookie} other {{formatted} cookies}}", {
-      count,
-      formatted: count.toLocaleString(),
-    }),
+    msg`${plural({ count }, { one: part`${{ formatted: count.toLocaleString() }} cookie`, other: part`${{ formatted: count.toLocaleString() }} cookies` })}`,
   );
 
 /** How many cookies a browser profile holds, when its browser lets Scient count them. */
@@ -249,13 +246,7 @@ export function importedLabel(
   if (cookies === 0) return resolve(msg("nothing to import"));
   if (!sites) return cookieCount(cookies, resolve);
   return resolve(
-    msg(
-      "{count, plural, one {cookies for {formatted} site} other {cookies for {formatted} sites}}",
-      {
-        count: sites,
-        formatted: sites.toLocaleString(),
-      },
-    ),
+    msg`${plural({ count: sites }, { one: part`cookies for ${{ formatted: sites.toLocaleString() }} site`, other: part`cookies for ${{ formatted: sites.toLocaleString() }} sites` })}`,
   );
 }
 
@@ -576,7 +567,7 @@ export function wrongAccountField(name: string, details: AccountDetails) {
         details.proxyUrl.length > 2048 ||
         !details.proxyUrl.includes("{url}"))
     )
-      return msg("Check the library link: paste one that shows {url} for the article.");
+      return msg`Check the library link: paste one that shows {url} for the article.`;
     if ((details.username?.length ?? 0) > 256) return msg("Check the username.");
   }
   if (details.kind === "api-key" && !details.sites.every(isSite))
@@ -674,9 +665,7 @@ export function foldedNotice(
   return merged.length
     ? {
         text: resolve(
-          msg("Merged into Main: {profiles}.", {
-            profiles: merged.map(({ name }) => name).join(", "),
-          }),
+          msg`Merged into Main: ${{ profiles: merged.map(({ name }) => name).join(", ") }}.`,
         ),
         merged,
       }
@@ -1129,8 +1118,8 @@ export function accountStatusLabel(
       const who = account.details?.kind === "website" ? account.details.username : undefined;
       const time = relativeTime(signIn.at);
       return who
-        ? resolve(msg("Signed in as {who} · {time}", { who, time }))
-        : resolve(msg("Signed in · {time}", { time }));
+        ? resolve(msg`Signed in as ${{ who }} · ${{ time }}`)
+        : resolve(msg`Signed in · ${{ time }}`);
     }
     case "signed-out":
       // A university the person signed out of stays that way until they sign in.
@@ -1158,7 +1147,7 @@ export function accountStatusLabel(
             : resolve(msg("Couldn't check"));
     // A failed attempt holds automatic sign-ins for a while (`signInHeld`); Sign in sits beside it.
     case "failed":
-      return resolve(msg("Sign-in failed · {time}", { time: relativeTime(signIn.at) }));
+      return resolve(msg`Sign-in failed · ${{ time: relativeTime(signIn.at) }}`);
   }
 }
 
@@ -1268,8 +1257,8 @@ export type ApiKeyRow = {
 /** Where a key not kept in Accounts lives, or nothing when it is kept. */
 export function onlyIn(row: ApiKeyRow, resolve: MessageResolver = m) {
   if (row.stored === "agent")
-    return resolve(msg("Only in {agent} settings", { agent: row.uses[0]?.label ?? "" }));
-  return row.stored === "files" ? resolve(msg("Only in {file}", { file: row.file })) : undefined;
+    return resolve(msg`Only in ${{ agent: row.uses[0]?.label ?? "" }} settings`);
+  return row.stored === "files" ? resolve(msg`Only in ${{ file: row.file }}`) : undefined;
 }
 
 /**

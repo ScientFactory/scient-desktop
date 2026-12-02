@@ -205,7 +205,7 @@ export function RoomThread({
           ) : null}
           <div className="relative flex min-h-0 flex-1">
             <section
-              aria-label={gt("Thread", { $context: "the conversation" })}
+              aria-label={gt({ context: "the conversation" })`Thread`}
               className="flex min-w-0 flex-1 flex-col"
             >
               <div className="relative min-h-0 flex-1">
@@ -263,7 +263,7 @@ export function RoomThread({
               {role !== "watch" ? (
                 <div className="chat-content-lane shrink-0 px-4 pb-4">
                   <RoomComposeBox
-                    placeholder={direct ? gt("Message the agent") : gt("Message everyone")}
+                    placeholder={direct ? gt`Message the agent` : gt`Message everyone`}
                     onSubmit={post}
                     agentSwitch={
                       role === "agent" ? (
@@ -297,10 +297,10 @@ function RoomFaces({ view, expiry }: { readonly view: RoomGuestView; readonly ex
   const gt = useGT();
   const messages = useMessages();
   return (
-    <ul aria-label={gt("People")} className="flex shrink-0 -space-x-1">
+    <ul aria-label={gt`People`} className="flex shrink-0 -space-x-1">
       {view.participants.map((person) => {
         const me = person.participantId === view.me.participantId;
-        const name = me ? gt("{name} (you)", { name: person.name }) : person.name;
+        const name = me ? gt`${{ name: person.name }} (you)` : person.name;
         const role = roomRoleLabel(person.role, messages);
         return (
           <li key={person.participantId}>
@@ -319,8 +319,8 @@ function RoomFaces({ view, expiry }: { readonly view: RoomGuestView; readonly ex
                 {initialsOf(person.name)}
                 <span className="sr-only">
                   {person.online
-                    ? gt("{name}, {role}, here now", { name, role })
-                    : gt("{name}, {role}", { name, role })}
+                    ? gt`${{ name }}, ${{ role }}, here now`
+                    : gt`${{ name }}, ${{ role }}`}
                 </span>
               </TooltipTrigger>
               <TooltipPopup side="bottom">

@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./threadSectionCatalog": {
+      "types": "./src/threadSectionCatalog.ts",
+      "import": "./src/threadSectionCatalog.ts"
+    },
     "./savedDataView": {
       "types": "./src/savedDataView.ts",
       "import": "./src/savedDataView.ts"
@@ -42,6 +46,10 @@
     "./scientSetupPage": {
       "types": "./src/scientSetupPage.ts",
       "import": "./src/scientSetupPage.ts"
+    },
+    "./scientInstallerTimes": {
+      "types": "./src/scientInstallerTimes.ts",
+      "import": "./src/scientInstallerTimes.ts"
     },
     "./scientPageSeal": {
       "types": "./src/scientPageSeal.ts",
@@ -775,6 +783,10 @@
       "types": "./src/markdownLinks.ts",
       "import": "./src/markdownLinks.ts"
     },
+    "./markdownScriptPunctuationAutolinks": {
+      "types": "./src/markdownScriptPunctuationAutolinks.ts",
+      "import": "./src/markdownScriptPunctuationAutolinks.ts"
+    },
     "./fileLinks": {
       "types": "./src/fileLinks.ts",
       "import": "./src/fileLinks.ts"
@@ -887,7 +899,7 @@
     "effect": "catalog:",
     "ffi-rs": "1.3.2",
     "get-east-asian-width": "^1.6.0",
-    "gt-i18n": "1.0.40",
+    "gt-i18n": "2.0.0-samsara.15",
     "hast-util-sanitize": "^5.0.2",
     "mdast-util-directive": "catalog:",
     "mdast-util-to-hast": "^13.2.1",

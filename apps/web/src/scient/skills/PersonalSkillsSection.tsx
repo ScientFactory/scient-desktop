@@ -46,7 +46,7 @@ const folderName = (path: string) => path.split(/[\\/]/u).pop() ?? path;
 function statusOf(skill: ScientSkillCatalogItem, resolve: MessageResolver): string {
   const parts = [
     skill.personal?.source
-      ? resolve(msg("From {source}", { source: skill.personal.source }))
+      ? resolve(msg`From ${{ source: skill.personal.source }}`)
       : resolve(msg("Your skill")),
   ];
   if (skill.personal?.changedBy === "agent") parts.push(resolve(msg("Changed by an agent")));
@@ -141,7 +141,7 @@ export function PersonalSkillsSection({
       return;
     toastManager.add({
       type: "success",
-      title: m(msg("Removed {skill}", { skill: name })),
+      title: m(msg`Removed ${{ skill: name }}`),
       actionProps: { children: m(msg("Undo")), onClick: () => undoChange(name) },
     });
   };
@@ -154,7 +154,7 @@ export function PersonalSkillsSection({
     else
       toastManager.add({
         type: "error",
-        title: m(msg("Could not export {skill}", { skill: name })),
+        title: m(msg`Could not export ${{ skill: name }}`),
         description: commandFailureMessage(result) ?? undefined,
       });
   };
@@ -230,7 +230,7 @@ export function PersonalSkillsSection({
                         <Button
                           size="icon-sm"
                           variant="ghost-muted"
-                          aria-label={gt("More for {name}", { name: skill.name })}
+                          aria-label={gt`More for ${{ name: skill.name }}`}
                         />
                       }
                     >
@@ -320,13 +320,13 @@ function ProblemRow({
   readonly onRemove: (() => void) | undefined;
 }) {
   const gt = useGT();
-  const name = problem.path ? folderName(problem.path) : gt("A skill");
+  const name = problem.path ? folderName(problem.path) : gt`A skill`;
   return (
     <div className="flex items-start justify-between gap-3 px-4 py-3">
       <div className="grid min-w-0 gap-0.5">
         <p className="truncate text-sm font-medium">{name}</p>
         <p className="text-xs text-destructive-foreground [overflow-wrap:anywhere]">
-          {gt("Does not load: {problem}", { problem: problem.message })}
+          {gt`Does not load: ${{ problem: problem.message }}`}
         </p>
       </div>
       <span className="flex shrink-0 items-center gap-1">
@@ -338,11 +338,7 @@ function ProblemRow({
         <Menu>
           <MenuTrigger
             render={
-              <Button
-                size="icon-sm"
-                variant="ghost-muted"
-                aria-label={gt("More for {name}", { name })}
-              />
+              <Button size="icon-sm" variant="ghost-muted" aria-label={gt`More for ${{ name }}`} />
             }
           >
             <EllipsisIcon aria-hidden />

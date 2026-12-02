@@ -42,21 +42,17 @@ export function ScientProjectInitializationDialog(props: {
             <DialogHeader>
               <DialogTitle>
                 {recovering
-                  ? gt("Finish setting up this Scient project?")
+                  ? gt`Finish setting up this Scient project?`
                   : inspection.state === "conflicting"
-                    ? gt("This folder needs attention")
-                    : gt("Open “{folder}”", { folder: scientProjectFolderName(inspection.root) })}
+                    ? gt`This folder needs attention`
+                    : gt`Open “${{ folder: scientProjectFolderName(inspection.root) }}”`}
               </DialogTitle>
               <DialogDescription>
                 {recovering
-                  ? gt(
-                      "A previous setup stopped before it finished. Scient can safely continue it without replacing your files.",
-                    )
+                  ? gt`A previous setup stopped before it finished. Scient can safely continue it without replacing your files.`
                   : inspection.state === "conflicting"
-                    ? gt(
-                        "Scient will not replace or repair these files automatically. You can still open the folder normally.",
-                      )
-                    : gt("Choose whether to add Scient's small, portable project foundation.")}
+                    ? gt`Scient will not replace or repair these files automatically. You can still open the folder normally.`
+                    : gt`Choose whether to add Scient's small, portable project foundation.`}
               </DialogDescription>
             </DialogHeader>
 
@@ -86,18 +82,12 @@ export function ScientProjectInitializationDialog(props: {
                     </span>
                     <span className="min-w-0">
                       <span className="block text-sm font-semibold leading-5 text-foreground">
-                        {recovering ? gt("Finish setup") : gt("Set up a Scient project")}
+                        {recovering ? gt`Finish setup` : gt`Set up a Scient project`}
                       </span>
                       <span className="mt-0.5 block text-xs leading-5 text-muted-foreground">
                         {recovering
-                          ? gt("Continue only the unchanged setup files.")
-                          : gt(
-                              "Create {projectFile}, {agentsFile}, and a durable local identity.",
-                              {
-                                projectFile: "PROJECT.md",
-                                agentsFile: "AGENTS.md",
-                              },
-                            )}
+                          ? gt`Continue only the unchanged setup files.`
+                          : gt`Create ${{ projectFile: "PROJECT.md" }}, ${{ agentsFile: "AGENTS.md" }}, and a durable local identity.`}
                       </span>
                     </span>
                   </button>

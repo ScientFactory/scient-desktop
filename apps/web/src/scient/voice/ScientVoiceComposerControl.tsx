@@ -212,11 +212,11 @@ function VoiceModelSetupPicker({
                     {recommended ? (
                       <Badge size="sm" variant="info">
                         {snapshot?.recommendation?.language ? (
-                          gt("Recommended for {language}", {
+                          gt`Recommended for ${{
                             language: new Intl.DisplayNames(undefined, { type: "language" }).of(
                               snapshot.recommendation.language,
                             ),
-                          })
+                          }}`
                         ) : (
                           <T>Recommended</T>
                         )}
@@ -396,7 +396,7 @@ export function ScientVoiceComposerControl({
               <VoiceWaveform levels={controller.levels} />
               <span
                 dir="ltr"
-                aria-label={remainingMs <= 30_000 ? gt("Time remaining") : gt("Time recorded")}
+                aria-label={remainingMs <= 30_000 ? gt`Time remaining` : gt`Time recorded`}
                 className="w-9 shrink-0 text-muted-foreground text-xs tabular-nums"
               >
                 {formatVoiceTimer(remainingMs <= 30_000 ? remainingMs : controller.elapsedMs)}
@@ -416,12 +416,12 @@ export function ScientVoiceComposerControl({
                 role="status"
               >
                 {controller.phase === "requesting-permission"
-                  ? gt("Waiting for microphone access…")
+                  ? gt`Waiting for microphone access…`
                   : controller.phase === "transcribing"
                     ? controller.waitingForWorker
-                      ? gt("Waiting for the recording transcription…")
-                      : gt("Transcribing…")
-                    : gt("Correcting transcript…")}
+                      ? gt`Waiting for the recording transcription…`
+                      : gt`Transcribing…`
+                    : gt`Correcting transcript…`}
               </span>
               <span aria-hidden="true" className="w-9 shrink-0" />
             </>
@@ -435,7 +435,7 @@ export function ScientVoiceComposerControl({
               <TooltipTrigger
                 render={
                   <Button
-                    aria-label={gt("Cancel recording (Esc)")}
+                    aria-label={gt`Cancel recording (Esc)`}
                     onClick={() => void controller.cancel()}
                     size="icon-sm"
                     variant="ghost"
@@ -452,7 +452,7 @@ export function ScientVoiceComposerControl({
               <TooltipTrigger
                 render={
                   <Button
-                    aria-label={gt("Transcribe and insert (Enter)")}
+                    aria-label={gt`Transcribe and insert (Enter)`}
                     onClick={() => void controller.stop(false)}
                     size="icon-sm"
                     variant="ghost"
@@ -470,7 +470,7 @@ export function ScientVoiceComposerControl({
                 <TooltipTrigger
                   render={
                     <Button
-                      aria-label={gt("Transcribe and send")}
+                      aria-label={gt`Transcribe and send`}
                       onClick={() => void controller.stop(true)}
                       size="icon-sm"
                       variant="round-primary"
@@ -496,8 +496,8 @@ export function ScientVoiceComposerControl({
             <Button
               aria-label={
                 controller.phase === "requesting-permission"
-                  ? gt("Cancel microphone request")
-                  : gt("Cancel transcription")
+                  ? gt`Cancel microphone request`
+                  : gt`Cancel transcription`
               }
               onClick={() => void controller.cancel()}
               size="icon-sm"
@@ -529,7 +529,7 @@ export function ScientVoiceComposerControl({
             }
           />
           <Button
-            aria-label={gt("Dismiss voice setup")}
+            aria-label={gt`Dismiss voice setup`}
             onClick={controller.dismissSetup}
             size="icon-sm"
             variant="ghost"
@@ -552,7 +552,7 @@ export function ScientVoiceComposerControl({
               <TooltipTrigger
                 render={
                   <Button
-                    aria-label={gt("Cancel voice setup")}
+                    aria-label={gt`Cancel voice setup`}
                     onClick={() => void controller.cancel()}
                     size="icon-sm"
                     variant="ghost"
@@ -570,10 +570,8 @@ export function ScientVoiceComposerControl({
       ) : (
         <>
           <ComposerControl
-            aria-label={ariaLabel ?? gt("Dictate a voice message")}
-            title={
-              shortcutLabel ? gt("Dictate ({shortcut})", { shortcut: shortcutLabel }) : undefined
-            }
+            aria-label={ariaLabel ?? gt`Dictate a voice message`}
+            title={shortcutLabel ? gt`Dictate (${{ shortcut: shortcutLabel }})` : undefined}
             disabled={disabled || controller.phase !== "idle"}
             onPointerDown={(event) => event.preventDefault()}
             onClick={() => void controller.activate()}

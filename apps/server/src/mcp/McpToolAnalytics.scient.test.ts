@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema";
 import * as ServerConfig from "../config.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
+import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import { disabledAnalyticsService } from "../telemetry/ScientAnalytics.ts";
@@ -263,6 +264,7 @@ it.effect("an HTML refusal reports its own code and reason, to the agent and to 
           Layer.provide(McpToolAccessTestkit.fullAccessCapturedPolicyLayer),
           Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
           Layer.provide(McpProviderSessions.layer),
+          Layer.provide(ThreadViewers.layer),
           Layer.provide(PreviewBrowser.layer),
           Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "scient-mcp-html-" })),
           Layer.provide(

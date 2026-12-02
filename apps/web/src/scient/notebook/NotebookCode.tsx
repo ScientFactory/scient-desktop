@@ -1,4 +1,4 @@
-import { useGT } from "gt-react";
+import { useGT, plural, part, n } from "gt-react";
 import { ChevronRight } from "lucide-react";
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 
@@ -36,7 +36,7 @@ export function NotebookCodeHeader(props: {
   const hasIcon = hasSpecificPierreIconForFileName(fileName);
   const folded = props.folded === true;
   const status = folded
-    ? gt("{count, plural, one {# line} other {# lines}}", { count: lineCount(props.readCode()) })
+    ? gt`${plural({ count: lineCount(props.readCode()) }, { one: part`${n} line`, other: part`${n} lines` })}`
     : props.status;
   const label = (
     <>
@@ -88,7 +88,7 @@ export function NotebookCodeHeader(props: {
             props.onFoldChange?.(!folded);
           }}
         >
-          <span className="sr-only">{folded ? gt("Show code") : gt("Hide code")}</span>
+          <span className="sr-only">{folded ? gt`Show code` : gt`Hide code`}</span>
           {label}
         </button>
       )}

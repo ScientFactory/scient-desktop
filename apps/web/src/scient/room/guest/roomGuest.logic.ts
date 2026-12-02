@@ -114,11 +114,11 @@ export function roomRoleLabel(role: RoomRole, resolve: MessageResolver = m): str
 
 export function formatRoomExpiry(expiresAt: string, nowMs: number, resolve: MessageResolver = m) {
   const minutes = Math.floor((Date.parse(expiresAt) - nowMs) / 60_000);
-  if (minutes <= 0) return resolve(msg("Expired", { $context: "the room link has expired" }));
+  if (minutes <= 0) return resolve(msg({ context: "the room link has expired" })`Expired`);
   if (minutes >= 1440) {
-    return resolve(msg("{days}d left", { days: Math.floor(minutes / 1440) }));
+    return resolve(msg`${{ days: Math.floor(minutes / 1440) }}d left`);
   }
   return minutes >= 60
-    ? resolve(msg("{hours}h left", { hours: Math.floor(minutes / 60) }))
-    : resolve(msg("{minutes}m left", { minutes }));
+    ? resolve(msg`${{ hours: Math.floor(minutes / 60) }}h left`)
+    : resolve(msg`${{ minutes }}m left`);
 }

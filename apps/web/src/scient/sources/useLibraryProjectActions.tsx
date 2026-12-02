@@ -117,8 +117,8 @@ export function useLibraryProjectActions(
         description:
           outcome.error ??
           (outcome.failed === 1
-            ? gt("1 source is no longer in the Library.")
-            : gt("{failed} sources are no longer in the Library.", { failed: outcome.failed })),
+            ? gt`1 source is no longer in the Library.`
+            : gt`${{ failed: outcome.failed }} sources are no longer in the Library.`),
       });
     }
   };

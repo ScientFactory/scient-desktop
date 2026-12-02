@@ -30,7 +30,7 @@ import {
 } from "lucide-react";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -146,12 +146,12 @@ function computeBatchStatusLabel(
   switch (run.receipt.status) {
     case "queued":
       return run.queuePosition
-        ? resolve(msg("Waiting · {position} in queue", { position: run.queuePosition }))
+        ? resolve(msg`Waiting · ${{ position: run.queuePosition }} in queue`)
         : resolve(msg("Waiting"));
     case "starting":
       return run.phase === "launching"
-        ? resolve(msg("Launching {runtime}", { runtime: runtimeLabel }))
-        : resolve(msg("Starting {runtime}", { runtime: runtimeLabel }));
+        ? resolve(msg`Launching ${{ runtime: runtimeLabel }}`)
+        : resolve(msg`Starting ${{ runtime: runtimeLabel }}`);
     case "running":
       if (run.receipt.cancellationRequested) return resolve(msg("Stopping"));
       if (run.phase === "capturing") return resolve(msg("Capturing figures"));
@@ -160,7 +160,7 @@ function computeBatchStatusLabel(
     case "succeeded":
       return resolve(msg("Succeeded"));
     case "failed":
-      return resolve(msg("Failed", { $context: "run status" }));
+      return resolve(msg({ context: "run status" })`Failed`);
     case "cancelled":
       return resolve(msg("Stopped"));
     case "lost":
@@ -250,7 +250,7 @@ export function RunOutputView(props: {
           {props.run.writtenFiles !== undefined && props.run.writtenFiles.length > 0 ? (
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
               <span className="text-muted-foreground">
-                {gt("Wrote", { $context: "files the run wrote" })}
+                {gt({ context: "files the run wrote" })`Wrote`}
               </span>
               {props.run.writtenFiles.map((path) => (
                 <button
@@ -330,7 +330,7 @@ export function RunOutputView(props: {
                                 key={key}
                                 className="font-mono text-[11px] text-muted-foreground"
                               >
-                                {frame.functionName ?? gt("External MATLAB frame")}
+                                {frame.functionName ?? gt`External MATLAB frame`}
                                 {frame.line ? `:${frame.line}` : ""}
                               </span>
                             ),
@@ -341,10 +341,7 @@ export function RunOutputView(props: {
                   {diagnostic.related.length > 0 ? (
                     <details className="mt-1">
                       <summary className="cursor-pointer text-[11px] text-muted-foreground">
-                        {gt(
-                          "{count, plural, one {{count} related cause} other {{count} related causes}}",
-                          { count: diagnostic.related.length },
-                        )}
+                        {gt`${plural({ count: diagnostic.related.length }, { one: part`${{ count: diagnostic.related.length }} related cause`, other: part`${{ count: diagnostic.related.length }} related causes` })}`}
                       </summary>
                       <div className="mt-1 space-y-1 text-[11px] text-muted-foreground">
                         {withOccurrenceKeys(
@@ -492,18 +489,18 @@ function runtimeStatus(
   runtimeLabel: string,
   resolve: MessageResolver = m,
 ): string {
-  if (!profile) return resolve(msg("Checking {runtime}…", { runtime: runtimeLabel }));
+  if (!profile) return resolve(msg`Checking ${{ runtime: runtimeLabel }}…`);
   if (profile.availability === "available") {
     const versionLabel = profile.version ? ` ${profile.version}` : "";
     if (profile.verification?.status === "ready")
-      return resolve(msg("{runtime} · Ready", { runtime: `${runtimeLabel}${versionLabel}` }));
+      return resolve(msg`${{ runtime: `${runtimeLabel}${versionLabel}` }} · Ready`);
     if (profile.verification) {
       const statusLabel = resolve(RUNTIME_VERIFICATION_LABELS[profile.verification.status]);
       return `${runtimeLabel}${versionLabel} · ${statusLabel}`;
     }
     return `${runtimeLabel}${versionLabel}`;
   }
-  return profile.detail ?? resolve(msg("{runtime} is unavailable.", { runtime: runtimeLabel }));
+  return profile.detail ?? resolve(msg`${{ runtime: runtimeLabel }} is unavailable.`);
 }
 
 const EMPTY_RUNS: ReadonlyArray<AnalysisRunSnapshot> = [];
@@ -670,10 +667,7 @@ export function useComputeBatchRun(
         ) {
           onStartRejected?.(requestedRunId);
         }
-        reportFailure(
-          m(msg("Unable to run {runtime} file", { runtime: source.runtimeLabel })),
-          result,
-        );
+        reportFailure(m(msg`Unable to run ${{ runtime: source.runtimeLabel }} file`), result);
         refreshRuntime();
       }
       return null;
@@ -959,10 +953,7 @@ export function ComputeBatchResults({
     const retained = selectedRun.localStorage.totalBytes;
     if (
       !globalThis.confirm(
-        gt(
-          "Remove {size} of local output and artifacts from this run? Its status, diagnostics, hashes, and provenance will remain in history.",
-          { size: formatBytes(retained) },
-        ),
+        gt`Remove ${{ size: formatBytes(retained) }} of local output and artifacts from this run? Its status, diagnostics, hashes, and provenance will remain in history.`,
       )
     ) {
       return;
@@ -979,7 +970,7 @@ export function ComputeBatchResults({
       refreshRuns();
       refreshStorage();
     } else if (!isAtomCommandInterrupted(result)) {
-      reportFailure(gt("Unable to remove local run data"), result);
+      reportFailure(gt`Unable to remove local run data`, result);
       setHistoryCursor(null);
       setLoadedHistory([]);
       refreshRuns();
@@ -991,14 +982,7 @@ export function ComputeBatchResults({
     if (!storage || storage.totalBytes === 0) return;
     if (
       !globalThis.confirm(
-        gt(
-          "Remove {size} of retained {runtime} output and artifacts across {count} local runs? Run metadata, diagnostics, hashes, and provenance will remain.",
-          {
-            size: formatBytes(storage.totalBytes),
-            runtime: props.runtimeLabel,
-            count: storage.retainedRunCount,
-          },
-        ),
+        gt`Remove ${{ size: formatBytes(storage.totalBytes) }} of retained ${{ runtime: props.runtimeLabel }} output and artifacts across ${{ count: storage.retainedRunCount }} local runs? Run metadata, diagnostics, hashes, and provenance will remain.`,
       )
     ) {
       return;
@@ -1015,7 +999,7 @@ export function ComputeBatchResults({
       refreshRuns();
       refreshStorage();
     } else if (!isAtomCommandInterrupted(result)) {
-      reportFailure(gt("Unable to clean up local analysis data"), result);
+      reportFailure(gt`Unable to clean up local analysis data`, result);
       setHistoryCursor(null);
       setLoadedHistory([]);
       refreshRuns();
@@ -1043,13 +1027,13 @@ export function ComputeBatchResults({
         stackedThreadToast({
           type: "success",
           title: result.value.reused
-            ? gt("Project result already saved")
-            : gt("Saved result to project"),
+            ? gt`Project result already saved`
+            : gt`Saved result to project`,
           description: result.value.directoryRelativePath,
         }),
       );
     } else if (!isAtomCommandInterrupted(result)) {
-      reportFailure(gt("Unable to save result to project"), result);
+      reportFailure(gt`Unable to save result to project`, result);
     }
   };
 
@@ -1096,18 +1080,18 @@ export function ComputeBatchResults({
       !model.canStart;
   const runtimeStatusText =
     runtimeResult._tag === "Failure" && profile === null
-      ? gt("Unable to check {runtime}", { runtime: props.runtimeLabel })
+      ? gt`Unable to check ${{ runtime: props.runtimeLabel }}`
       : runtimeStatus(profile, props.runtimeLabel, messages);
 
   const busy = operation !== null || model.isStarting || model.isCancelling;
   const operationStatus = model.isStarting
-    ? gt("Verifying source")
+    ? gt`Verifying source`
     : model.isCancelling
-      ? gt("Stopping")
+      ? gt`Stopping`
       : operation === "promote"
-        ? gt("Saving result to project…")
+        ? gt`Saving result to project…`
         : operation
-          ? gt("Removing local data…")
+          ? gt`Removing local data…`
           : null;
   const submittedRunId = model.runId;
   const [previousSubmittedRunId, setPreviousSubmittedRunId] = useState<string | null>(null);
@@ -1156,7 +1140,7 @@ export function ComputeBatchResults({
     <section
       ref={sectionRef}
       className="flex min-h-0 flex-1 flex-col bg-background"
-      aria-label={gt("{runtime} results", { runtime: props.runtimeLabel })}
+      aria-label={gt`${{ runtime: props.runtimeLabel }} results`}
     >
       <div className="flex min-h-9 shrink-0 items-center gap-2 border-b border-border/60 px-3 py-1">
         {resultPicker}
@@ -1180,12 +1164,12 @@ export function ComputeBatchResults({
                   size="xs"
                   variant="ghost-muted"
                   className="max-w-44"
-                  aria-label={gt("{runtime} runs of this file", { runtime: props.runtimeLabel })}
+                  aria-label={gt`${{ runtime: props.runtimeLabel }} runs of this file`}
                 >
                   <span className="truncate">
                     {selectedRun
                       ? formatTimestamp(selectedRun.receipt.startedAt, timestampFormat)
-                      : gt("Runs", { $context: "noun, runs of a file" })}
+                      : gt({ context: "noun, runs of a file" })`Runs`}
                   </span>
                   <ChevronDown className="size-3 shrink-0" />
                 </Button>
@@ -1198,10 +1182,7 @@ export function ComputeBatchResults({
               >
                 {runs.map((run) => (
                   <MenuRadioItem key={run.receipt.runId} value={run.receipt.runId} size="compact">
-                    {gt("{status} · {time}", {
-                      status: computeBatchStatusLabel(run, props.runtimeLabel, messages),
-                      time: formatTimestamp(run.receipt.startedAt, timestampFormat),
-                    })}
+                    {gt`${{ status: computeBatchStatusLabel(run, props.runtimeLabel, messages) }} · ${{ time: formatTimestamp(run.receipt.startedAt, timestampFormat) }}`}
                   </MenuRadioItem>
                 ))}
               </MenuRadioGroup>
@@ -1224,7 +1205,7 @@ export function ComputeBatchResults({
             onClick={() => void model.cancel()}
           >
             {model.isCancelling ? <LoaderCircle className="animate-spin" /> : <Square />}
-            {gt("Stop", { $context: "verb, stops a run" })}
+            {gt({ context: "verb, stops a run" })`Stop`}
           </Button>
         ) : showRunControls ? (
           <Button
@@ -1248,10 +1229,10 @@ export function ComputeBatchResults({
               <Play />
             )}
             {primaryActionIsSetup
-              ? gt("Set up {runtime}", { runtime: props.runtimeLabel })
+              ? gt`Set up ${{ runtime: props.runtimeLabel }}`
               : props.sourcePending
-                ? gt("Saving…")
-                : gt("Run {runtime}", { runtime: props.runtimeLabel })}
+                ? gt`Saving…`
+                : gt`Run ${{ runtime: props.runtimeLabel }}`}
           </Button>
         ) : null}
         <ScientTooltip
@@ -1272,7 +1253,7 @@ export function ComputeBatchResults({
               : operationStatus
                 ? operationStatus
                 : projectNotInitialized
-                  ? gt("Add this folder to Scient to run it")
+                  ? gt`Add this folder to Scient to run it`
                   : failed || stoppedEarly
                     ? computeBatchStatusLabel(selectedRun, props.runtimeLabel, messages)
                     : shownRuntimeText}
@@ -1283,11 +1264,11 @@ export function ComputeBatchResults({
             <T>Ask agent</T>
           </Button>
         ) : (
-          <ScientTooltip content={gt("Ask in chat")}>
+          <ScientTooltip content={gt`Ask in chat`}>
             <Button
               size="icon-xs"
               variant="ghost-muted"
-              aria-label={gt("Ask in chat")}
+              aria-label={gt`Ask in chat`}
               onClick={() => askAboutRun(askableRun)}
             >
               <MessageSquarePlus className="size-3" />
@@ -1299,7 +1280,7 @@ export function ComputeBatchResults({
           <Menu>
             <MenuTrigger
               render={
-                <Button size="icon-xs" variant="ghost-muted" aria-label={gt("More run actions")}>
+                <Button size="icon-xs" variant="ghost-muted" aria-label={gt`More run actions`}>
                   {operation === null ? <Ellipsis /> : <LoaderCircle className="animate-spin" />}
                 </Button>
               }
@@ -1357,7 +1338,7 @@ export function ComputeBatchResults({
           role="alert"
         >
           {selectedRun.artifactReceipt.failureMessage ??
-            gt("The run finished, but Scient could not collect its generated figures.")}
+            gt`The run finished, but Scient could not collect its generated figures.`}
         </div>
       ) : null}
 
@@ -1390,8 +1371,8 @@ export function ComputeBatchResults({
       ) : !projectNotInitialized && (model.isStarting || awaitingOwnedRun) ? (
         <div role="status" className="p-3 text-xs text-muted-foreground">
           {model.isStarting
-            ? gt("Starting {runtime}…", { runtime: props.runtimeLabel })
-            : gt("Waiting for this run…")}
+            ? gt`Starting ${{ runtime: props.runtimeLabel }}…`
+            : gt`Waiting for this run…`}
         </div>
       ) : !projectNotInitialized && runtimeReady ? (
         <div className="p-3 text-xs text-muted-foreground">

@@ -40,6 +40,8 @@ interface FindIndexRow extends FindRow {
     readonly messageId?: MessageId;
   };
 }
+// A `text` field holding only whitespace, as raw or escaped JSON. It may also match other escapes.
+const BLANK_TEXT_FIELD = /"text":"(?:\s|\\[nrtfb]|\\u[0-9a-fA-F]{4})*"/;
 // SCIENT-FORK:END
 interface FindPayload extends FindRow {
   readonly payload: string;
@@ -251,9 +253,9 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       entryId: row.item.messageId ?? row.sourceItemId,
       runId: row.item.runId,
       type: row.item.type,
-      // A payload naming an empty text anywhere only widens which tool rows load; the
+      // A payload naming a blank text anywhere only widens which tool rows load; the
       // decoded reply is checked again before its fallback is hidden.
-      emptyText: payloads[index]!.includes('"text":""'),
+      emptyText: BLANK_TEXT_FIELD.test(payloads[index]!),
     }));
   });
   // SCIENT-FORK:END
@@ -448,7 +450,9 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             const key = textKey(decoded.item, cwd, input.skills ?? [], input.theme);
             const segments =
               decoded.item.type === "assistant_message" &&
-              decoded.item.text === "" &&
+              row.emptyText &&
+              // SCIENT-FORK: the payload test above only widens; the decoded reply decides.
+              decoded.item.text.trim() === "" &&
               embeddedResultRunIds.has(decoded.item.runId)
                 ? []
                 : yield* Cache.get(

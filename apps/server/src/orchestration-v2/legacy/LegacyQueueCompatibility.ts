@@ -4,6 +4,7 @@ import {
   type ScientThreadQueueListRequest,
   type ScientThreadQueueControlRequest,
   type ScientThreadQueueSnapshot,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
@@ -15,6 +16,7 @@ import { OrchestratorV2 } from "../Orchestrator.ts";
 import { ThreadManagementService } from "../ThreadManagementService.ts";
 import { EventSinkV2 } from "../EventSink.ts";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 type Request =
   | { readonly method: "list"; readonly payload: ScientThreadQueueListRequest }
@@ -33,16 +35,31 @@ export const makeLegacyQueueCompatibility = Effect.gen(function* () {
   const orchestrator = yield* OrchestratorV2;
   const threads = yield* ThreadManagementService;
   const sink = yield* EventSinkV2;
+  const sql = yield* SqlClient.SqlClient;
+  // An edit changes a run's model and its message together, so both come from one snapshot.
+  const readQueuedRuns = Effect.fn("LegacyQueueCompatibility.readQueuedRuns")(
+    function* (threadId: ThreadId) {
+      const records = yield* orchestrator.getThreadRecords(threadId, ["runs"], {
+        runStatuses: ["queued"],
+      });
+      const runs = records.runs.filter((run) => run.status === "queued");
+      const legacyRuns = runs.filter((run) => run.legacyQueue !== undefined);
+      const messages = yield* orchestrator.getMessagesById(
+        threadId,
+        legacyRuns.map((run) => run.userMessageId),
+      );
+      return { runs, legacyRuns, messages };
+    },
+    (effect) => sql.withTransaction(effect).pipe(NodeSqliteClient.readOnly),
+  );
   const execute = Effect.fn("LegacyQueueCompatibility.execute")(function* (request: Request) {
     const { threadId } = request.payload;
-    const projection = yield* orchestrator.getThreadProjection(threadId);
-    if (projection.thread.deletedAt !== null)
-      return yield* new ScientThreadQueueOperationError({
-        message: "The thread no longer exists.",
-      });
-    if (request.method !== "list" && projection.thread.archivedAt !== null)
-      return yield* new ScientThreadQueueOperationError({ message: "Unarchive the thread first." });
     if (request.method === "list") {
+      const { thread } = yield* orchestrator.getThreadRecords(threadId, []);
+      if (thread.deletedAt !== null)
+        return yield* new ScientThreadQueueOperationError({
+          message: "The thread no longer exists.",
+        });
       const recoveryError = () =>
         new ScientThreadQueueOperationError({
           message:
@@ -62,10 +79,19 @@ export const makeLegacyQueueCompatibility = Effect.gen(function* () {
         });
         if (legacy.items.length > 0) return yield* recoveryError();
       }
-    }
-    const commandId = CommandId.make(`legacy-queue-api:${yield* randomUuidV4}`);
-    const ownedRuns = projection.runs.filter((run) => run.legacyQueue !== undefined);
-    if (request.method === "control") {
+    } else {
+      // Keep all run statuses so repeated extract/stash still finds its cancelled run.
+      const { thread, runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
+      if (thread.deletedAt !== null)
+        return yield* new ScientThreadQueueOperationError({
+          message: "The thread no longer exists.",
+        });
+      if (thread.archivedAt !== null)
+        return yield* new ScientThreadQueueOperationError({
+          message: "Unarchive the thread first.",
+        });
+      const commandId = CommandId.make(`legacy-queue-api:${yield* randomUuidV4}`);
+      const ownedRuns = runs.filter((run) => run.legacyQueue !== undefined);
       const payload = request.payload;
       const action = payload.action;
       if (action === "resume") {
@@ -101,7 +127,7 @@ export const makeLegacyQueueCompatibility = Effect.gen(function* () {
             runId: run.id,
           });
         } else if (action === "steer") {
-          const active = projection.runs.find((candidate) =>
+          const active = runs.find((candidate) =>
             ["starting", "running", "waiting"].includes(candidate.status),
           );
           if (active === undefined)
@@ -123,21 +149,18 @@ export const makeLegacyQueueCompatibility = Effect.gen(function* () {
       }
     }
 
-    const current = yield* orchestrator.getThreadProjection(threadId);
+    const { runs: queuedRuns, legacyRuns, messages } = yield* readQueuedRuns(threadId);
     const revision = yield* sink.latestSequence({ threadId });
     return {
       threadId,
       revision,
       nativeQueue: true,
-      awaitingCompletion: current.runs.some(
-        (run) => run.status === "queued" && run.queueHeld === true,
-      ),
+      awaitingCompletion: queuedRuns.some((run) => run.queueHeld === true),
       paused: null,
-      items: current.runs
-        .filter((run) => run.status === "queued" && run.legacyQueue !== undefined)
+      items: legacyRuns
         .toSorted((a, b) => (a.queuePosition ?? a.ordinal) - (b.queuePosition ?? b.ordinal))
         .flatMap((run) => {
-          const message = current.messages.find((message) => message.id === run.userMessageId);
+          const message = messages.get(run.userMessageId);
           if (message === undefined) return [];
           return [
             {

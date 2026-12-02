@@ -77,21 +77,21 @@ export function ThreadRoomMessage(props: {
         <View className="flex-row gap-1">
           <Button
             size="compact"
-            label={gt("Send to agent")}
+            label={gt`Send to agent`}
             tone="text"
             disabled={busy}
             onPress={() => void run("send")}
           />
           <Button
             size="compact"
-            label={gt("Delete", { $context: "verb, deletes the message" })}
+            label={gt({ context: "verb, deletes the message" })`Delete`}
             tone="text"
             disabled={busy}
             onPress={() =>
               Dialog.confirm({
                 title: m(msg("Delete this message?")),
                 message: m(msg("The message text and files will be removed for everyone.")),
-                confirmText: m(msg("Delete", { $context: "verb, deletes the message" })),
+                confirmText: m(msg({ context: "verb, deletes the message" })`Delete`),
                 destructive: true,
                 onConfirm: () => void run("delete"),
               })

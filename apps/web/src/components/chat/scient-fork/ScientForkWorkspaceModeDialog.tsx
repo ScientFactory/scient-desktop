@@ -343,8 +343,8 @@ export function ScientForkWorkspaceModeDialog({
       if (outcome === "not-accepted" && !openSinceSubmit.current && !declinedImages.current) {
         toastManager.add({
           type: "error",
-          title: gt("The fork did not finish"),
-          description: gt("Fork from the same message again to resume it."),
+          title: gt`The fork did not finish`,
+          description: gt`Fork from the same message again to resume it.`,
         });
       }
     } catch (error) {
@@ -379,7 +379,7 @@ export function ScientForkWorkspaceModeDialog({
               <Input
                 id={`${formId}-title`}
                 ref={titleInputRef}
-                aria-label={gt("Thread title")}
+                aria-label={gt`Thread title`}
                 size="default"
                 value={displayedTitle}
                 disabled={disabled || locked || !titleOverrideSupported}
@@ -415,7 +415,7 @@ export function ScientForkWorkspaceModeDialog({
                 )}
               </span>
               <Switch
-                aria-label={gt("New worktree")}
+                aria-label={gt`New worktree`}
                 checked={selectedNewWorktree}
                 disabled={disabled || locked || checking || !worktreeAvailability.available}
                 onCheckedChange={(checked) => setNewWorktree(Boolean(checked))}
@@ -440,7 +440,7 @@ export function ScientForkWorkspaceModeDialog({
         </DialogPanel>
         <DialogFooter variant="bare" padding="compact">
           <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
-            {disabled && skippedImages === null ? gt("Close") : gt("Cancel")}
+            {disabled && skippedImages === null ? gt`Close` : gt`Cancel`}
           </Button>
           <Button
             form={formId}
@@ -457,14 +457,14 @@ export function ScientForkWorkspaceModeDialog({
             disabled={!skippedImages && (disabled || checking || !submission.ok)}
           >
             {skippedImages
-              ? gt("Fork without these images")
+              ? gt`Fork without these images`
               : disabled
-                ? gt("Forking…")
+                ? gt`Forking…`
                 : checking
-                  ? gt("Checking…")
+                  ? gt`Checking…`
                   : locked || error
-                    ? gt("Retry")
-                    : gt("Fork", { $context: "verb, button that forks the chat" })}
+                    ? gt`Retry`
+                    : gt({ context: "verb, button that forks the chat" })`Fork`}
           </Button>
         </DialogFooter>
       </DialogPopup>

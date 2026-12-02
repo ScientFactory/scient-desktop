@@ -1566,6 +1566,8 @@ export const make = Effect.gen(function* () {
   const handleUpdateAvailable = Effect.fn("desktop.updates.handleUpdateAvailable")(function* (
     raw: unknown,
   ) {
+    // SCIENT-FORK: package sizes tell a full download from a differential one.
+    yield* outcomes.updateOffered(raw);
     yield* decodeUpdateInfo(raw).pipe(
       Effect.flatMap(
         Effect.fn("desktop.updates.applyUpdateAvailable")(function* (info) {
@@ -1587,7 +1589,8 @@ export const make = Effect.gen(function* () {
 
           const checkedAt = yield* currentIsoTimestamp;
           const { releaseNotes, omittedReleaseCount } = normalizeDesktopUpdateReleaseNotes(
-            releaseNotesOfOfferedVersion(info),
+            // A mirror's notes come from the offered version's own manifest, not a GitHub feed entry.
+            policy.feedUrl !== undefined ? info.releaseNotes : releaseNotesOfOfferedVersion(info),
             info.version,
             state.channel,
             releaseDateText(info.releaseDate),
@@ -1707,6 +1710,8 @@ export const make = Effect.gen(function* () {
   const handleDownloadProgress = Effect.fn("desktop.updates.handleDownloadProgress")(function* (
     raw: unknown,
   ) {
+    // SCIENT-FORK: what the download transferred, for its outcome.
+    yield* outcomes.downloadProgress(raw);
     yield* decodeDownloadProgressInfo(raw).pipe(
       Effect.flatMap(
         Effect.fn("desktop.updates.applyDownloadProgress")(function* (progress) {

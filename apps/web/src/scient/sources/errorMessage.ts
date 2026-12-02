@@ -59,23 +59,17 @@ export function scientSourcesErrorMessage(error: unknown, development: boolean):
   // The rest of the message is the endpoint's own words, which stay as they came.
   if (error.message.startsWith(INVALID_RESPONSE_PREFIX)) {
     return m(
-      msg("The selected environment returned an invalid response{rest}", {
-        rest: error.message.slice(INVALID_RESPONSE_PREFIX.length),
-      }),
+      msg`The selected environment returned an invalid response${{ rest: error.message.slice(INVALID_RESPONSE_PREFIX.length) }}`,
     );
   }
   if (error.message.startsWith(ENDPOINT_PREFIX)) {
     return m(
-      msg("The selected environment endpoint{rest}", {
-        rest: error.message.slice(ENDPOINT_PREFIX.length),
-      }),
+      msg`The selected environment endpoint${{ rest: error.message.slice(ENDPOINT_PREFIX.length) }}`,
     );
   }
   if (error.message.startsWith(FETCH_PREFIX)) {
     return m(
-      msg("Scient could not reach the selected environment endpoint{rest}", {
-        rest: error.message.slice(FETCH_PREFIX.length),
-      }),
+      msg`Scient could not reach the selected environment endpoint${{ rest: error.message.slice(FETCH_PREFIX.length) }}`,
     );
   }
   return error.message;

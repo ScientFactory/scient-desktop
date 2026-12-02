@@ -1,6 +1,6 @@
 import { useEffectEvent } from "react";
 
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 
 import {
   AlignCenter,
@@ -350,7 +350,7 @@ function FormattingMenuItems({
       mark: "code",
       shortcut: "inlineCode",
     },
-    { command: "strike", label: gt("Strikethrough"), mark: "strike", shortcut: "strike" },
+    { command: "strike", label: gt`Strikethrough`, mark: "strike", shortcut: "strike" },
   ];
   return (
     <>
@@ -375,7 +375,7 @@ function FormattingMenuItems({
       >
         <MenuRow
           icon={<RemoveFormatting className="size-4 text-muted-foreground" />}
-          label={gt("Clear formatting")}
+          label={gt`Clear formatting`}
           shortcut={scientMarkdownShortcut("clearFormatting")}
         />
       </MenuItem>
@@ -432,9 +432,9 @@ function FontSizeButton({
           <button
             type="button"
             className={cn(dockButtonClass(false), "px-2 text-xs tabular-nums")}
-            aria-label={gt("Font and size")}
+            aria-label={gt`Font and size`}
           >
-            {snapshot.fontSize ?? gt("Aa", { $context: "sample letters on the font button" })}
+            {snapshot.fontSize ?? gt({ context: "sample letters on the font button" })`Aa`}
           </button>
         }
       />
@@ -457,7 +457,7 @@ function markdownTextContents(
     direction: <DirectionMenuItems controller={controller} snapshot={snapshot} />,
     directionLabel: snapshot.inTable
       ? resolve(msg("Table direction"))
-      : resolve(msg("Direction", { $context: "text direction menu" })),
+      : resolve(msg({ context: "text direction menu" })`Direction`),
   };
 }
 
@@ -667,13 +667,13 @@ function InsertBlockMenu({
 
 const DIRECTION_ITEMS: ReadonlyArray<{
   readonly command: ScientMarkdownCommand;
-  readonly label: string;
-  readonly accessibleLabel: string;
+  readonly label: string | Msg;
+  readonly accessibleLabel: string | Msg;
 }> = [
   {
     command: "direction-auto",
-    label: msg("Auto", { $context: "text direction" }),
-    accessibleLabel: msg("Auto", { $context: "text direction" }),
+    label: msg({ context: "text direction" })`Auto`,
+    accessibleLabel: msg({ context: "text direction" })`Auto`,
   },
   { command: "direction-ltr", label: "LTR", accessibleLabel: msg("Left-to-right") },
   { command: "direction-rtl", label: "RTL", accessibleLabel: msg("Right-to-left") },
@@ -698,7 +698,7 @@ function DirectionMenuItems({
           value={item.command}
           aria-label={
             snapshot.inTable && item.command === "direction-auto"
-              ? gt("Auto (detect from table)")
+              ? gt`Auto (detect from table)`
               : messages(item.accessibleLabel)
           }
           onClick={() => controller.execute(item.command)}
@@ -707,7 +707,7 @@ function DirectionMenuItems({
             icon={commandIcon(item.command)}
             label={
               snapshot.inTable && item.command === "direction-auto"
-                ? gt("Auto (detect from table)")
+                ? gt`Auto (detect from table)`
                 : messages(item.label)
             }
           />
@@ -767,7 +767,7 @@ function BlockActionsMenuItems({
                     index === snapshot.outlineActiveIndex && "font-medium",
                   )}
                 >
-                  {item.text || gt("Untitled heading")}
+                  {item.text || gt`Untitled heading`}
                 </span>
               </MenuItem>
             ))}
@@ -902,7 +902,7 @@ function LinkEditorTrigger({
               <button
                 type="button"
                 className={dockButtonClass(active)}
-                aria-label={gt("Add or edit link")}
+                aria-label={gt`Add or edit link`}
                 aria-keyshortcuts={shortcut.ariaKeyShortcuts}
                 data-preserve-icon-weight="true"
               >
@@ -1006,9 +1006,9 @@ function LinkEditorPopup({
             </div>
             <Input
               ref={inputRef}
-              aria-label={gt("Link destination")}
+              aria-label={gt`Link destination`}
               inputMode="url"
-              placeholder={gt("https://... or relative path")}
+              placeholder={gt`https://... or relative path`}
               size="compact"
               value={href}
               onChange={(event) => setHref(event.target.value)}
@@ -1069,19 +1069,19 @@ export function TableMenuItems({ controller }: { readonly controller: ScientMark
         </span>
       </MenuItem>
       <MenuSeparator />
-      <MenuItem disabled title={gt("Markdown tables use one header row.")}>
+      <MenuItem disabled title={gt`Markdown tables use one header row.`}>
         <PanelTop />
         <span>
           <T>Toggle header cell</T>
         </span>
       </MenuItem>
-      <MenuItem disabled title={gt("Merged cells cannot be saved in a Markdown table.")}>
+      <MenuItem disabled title={gt`Merged cells cannot be saved in a Markdown table.`}>
         <Merge />
         <span>
           <T>Merge selected cells</T>
         </span>
       </MenuItem>
-      <MenuItem disabled title={gt("Merged cells cannot be saved in a Markdown table.")}>
+      <MenuItem disabled title={gt`Merged cells cannot be saved in a Markdown table.`}>
         <Split />
         <span>
           <T>Split cell</T>
@@ -1147,39 +1147,39 @@ export function TableActions({
     <span
       className="flex shrink-0 items-center gap-0.5"
       role="group"
-      aria-label={gt("Table actions")}
+      aria-label={gt`Table actions`}
     >
       <CommandButton
         controller={controller}
         command="add-row-after"
-        label={gt("Add row below")}
+        label={gt`Add row below`}
         icon={<BetweenHorizontalEnd className="size-4" />}
       />
       <CommandButton
         controller={controller}
         command="add-column-after"
-        label={gt("Add column after")}
+        label={gt`Add column after`}
         icon={<BetweenVerticalEnd className="size-4" />}
       />
       <DockDivider />
       <CommandButton
         controller={controller}
         command="align-column-left"
-        label={gt("Align column left")}
+        label={gt`Align column left`}
         icon={<AlignLeft className="size-4" />}
         active={snapshot.tableAlignment === "left"}
       />
       <CommandButton
         controller={controller}
         command="align-column-center"
-        label={gt("Align column center")}
+        label={gt`Align column center`}
         icon={<AlignCenter className="size-4" />}
         active={snapshot.tableAlignment === "center"}
       />
       <CommandButton
         controller={controller}
         command="align-column-right"
-        label={gt("Align column right")}
+        label={gt`Align column right`}
         icon={<AlignRight className="size-4" />}
         active={snapshot.tableAlignment === "right"}
       />
@@ -1316,7 +1316,7 @@ function SelectionToolbar({
       className="scient-markdown-selection-toolbar"
       data-keybinding-capture=""
       role="toolbar"
-      aria-label={gt("Text formatting")}
+      aria-label={gt`Text formatting`}
       aria-hidden={!visible}
       style={{
         left: anchor.left,
@@ -1392,7 +1392,7 @@ function DocumentSettingsMenu({
       </MenuSubTrigger>
       <MenuSubPopup
         className="w-96 max-w-[calc(100vw-2rem)]"
-        aria-label={gt("Document settings")}
+        aria-label={gt`Document settings`}
         finalFocus={false}
       >
         {open ? (
@@ -1501,7 +1501,7 @@ export function ScientMarkdownControls({
               <DockDivider />
             </>
           ),
-          overflowLabel: gt("History", { $context: "undo and redo commands" }),
+          overflowLabel: gt({ context: "undo and redo commands" })`History`,
           overflow: (
             <>
               <MenuItem
@@ -1576,16 +1576,16 @@ export function ScientMarkdownControls({
           bar: (
             <span ref={mathMenuAnchor} className="inline-flex">
               <DockMenu
-                label={gt("Math")}
+                label={gt`Math`}
                 // The word alone: "Math" says what it is.
-                icon={<span className="text-[13px]">{gt("Math")}</span>}
+                icon={<span className="text-[13px]">{gt`Math`}</span>}
                 popupClassName="w-max [&_[role=menuitem]]:whitespace-nowrap"
               >
                 <MathMenuItems controller={controller} />
               </DockMenu>
             </span>
           ),
-          overflowLabel: gt("Math"),
+          overflowLabel: gt`Math`,
           overflow: <MathMenuItems controller={controller} />,
         },
         {
@@ -1598,7 +1598,7 @@ export function ScientMarkdownControls({
               <DockDivider />
             </>
           ),
-          overflowLabel: gt("Lists"),
+          overflowLabel: gt`Lists`,
           overflow: <ListsMenuItems controller={controller} snapshot={snapshot} />,
         },
       ];
@@ -1606,8 +1606,8 @@ export function ScientMarkdownControls({
   return (
     <>
       <DockOverflowRow
-        label={gt("Document actions")}
-        overflowButtonLabel={gt("Document", { $context: "menu of actions on the document" })}
+        label={gt`Document actions`}
+        overflowButtonLabel={gt({ context: "menu of actions on the document" })`Document`}
         overflowPosition="after-groups"
         overflowButtonIcon={<FileText className="size-4" />}
         expanded={expanded}
@@ -1670,7 +1670,7 @@ export function ScientMarkdownControls({
         <div
           className="scient-markdown-slash-menu flex max-h-72 w-56 flex-col gap-0.5 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-lg"
           role="listbox"
-          aria-label={gt("Insert block")}
+          aria-label={gt`Insert block`}
         >
           <div className="px-2 py-1 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
             <T>Blocks</T>
@@ -1707,7 +1707,7 @@ function LibraryCitationMenu(props: {
     <div
       className="scient-markdown-slash-menu scient-markdown-citation-menu flex max-h-72 w-72 flex-col gap-0.5 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-lg"
       role="listbox"
-      aria-label={gt("Cite from Library")}
+      aria-label={gt`Cite from Library`}
     >
       <div className="px-2 py-1 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
         <T context="the project's library of sources">Library</T>

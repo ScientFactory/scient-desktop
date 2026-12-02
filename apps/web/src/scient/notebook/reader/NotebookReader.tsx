@@ -260,7 +260,7 @@ export function NotebookReader(props: {
 
   const shownParameters = parameters.filter((parameter) => Object.hasOwn(setting, parameter.name));
   const revisionIds = new Set(alternatives.map((run) => run.revision));
-  const missing = gt("Value unavailable");
+  const missing = gt`Value unavailable`;
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="max-h-52 shrink-0 overflow-auto border-b border-border/60">
@@ -274,7 +274,7 @@ export function NotebookReader(props: {
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2">
           <div
             role="status"
-            aria-label={gt("Saved run status")}
+            aria-label={gt`Saved run status`}
             className="flex flex-wrap items-baseline gap-x-3 gap-y-1"
           >
             <span className="text-sm font-medium">

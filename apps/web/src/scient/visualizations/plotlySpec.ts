@@ -182,11 +182,7 @@ function parseErrorMessage(source: string, error: ParseError, resolve: MessageRe
   const location = sourceLocation(source, error.offset);
   const reason = printParseErrorCode(error.error).replace(/([a-z])([A-Z])/g, "$1 $2");
   return resolve(
-    msg("Invalid JSON at line {line}, column {column}: {reason}.", {
-      line: location.line,
-      column: location.column,
-      reason,
-    }),
+    msg`Invalid JSON at line ${{ line: location.line }}, column ${{ column: location.column }}: ${{ reason }}.`,
   );
 }
 

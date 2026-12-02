@@ -149,7 +149,7 @@ function FigurePicker(
         props.onBusyChange(false);
         if (live.current) {
           setPendingUpload(false);
-          setError(gt("Could not import the image. Use a PNG or JPEG under 20 MB."));
+          setError(gt`Could not import the image. Use a PNG or JPEG under 20 MB.`);
         }
         return;
       }
@@ -191,8 +191,8 @@ function FigurePicker(
         className="scient-writing-search"
         value={query}
         onChange={(event) => setQuery(event.target.value)}
-        placeholder={gt("Find a PNG, JPEG, or PDF image…")}
-        aria-label={gt("Find project image")}
+        placeholder={gt`Find a PNG, JPEG, or PDF image…`}
+        aria-label={gt`Find project image`}
       />
       <div className="scient-writing-choices">
         {images
@@ -217,8 +217,8 @@ function FigurePicker(
         {images.length === 0 ? (
           <p>
             {files.isPending
-              ? gt("Loading images…")
-              : gt("Add an image to your project folder, then refresh this list.")}
+              ? gt`Loading images…`
+              : gt`Add an image to your project folder, then refresh this list.`}
           </p>
         ) : null}
       </div>
@@ -243,7 +243,7 @@ function FigurePicker(
         <input
           value={caption}
           onChange={(event) => setCaption(event.target.value)}
-          placeholder={gt("Describe the figure")}
+          placeholder={gt`Describe the figure`}
         />
       </label>
       <label className="scient-writing-field">
@@ -251,10 +251,10 @@ function FigurePicker(
         <LatexSelect
           value={width}
           onValueChange={(value) => setWidth(Number(value))}
-          aria-label={gt("Figure width")}
+          aria-label={gt`Figure width`}
           options={[25, 50, 75, 80, 100].map((value) => ({
             value: String(value),
-            label: gt("{value}% of text width", { value }),
+            label: gt`${{ value }}% of text width`,
           }))}
         />
       </label>
@@ -267,7 +267,7 @@ function FigurePicker(
         <T>Cancel</T>
       </Button>
       <button className="scient-writing-primary" type="submit" disabled={!valid || pendingUpload}>
-        {pendingUpload ? gt("Importing image…") : gt("Insert figure")}
+        {pendingUpload ? gt`Importing image…` : gt`Insert figure`}
       </button>
     </form>
   );

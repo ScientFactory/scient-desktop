@@ -16,12 +16,8 @@ import { Popover, PopoverPopup, PopoverTitle } from "../../components/ui/popover
 import { readThreadShell, useQuietThreadShells } from "../../state/entities";
 import { useThreadSectionCatalogs } from "./catalog";
 import { loadedThreadEnvironmentsKeyAtom } from "./loadedEnvironments";
-import {
-  GENERAL_SECTION_GROUP_ID,
-  type SectionRef,
-  sectionGroupId,
-  sectionGroupIdsInProjectScope,
-} from "./logic";
+import { type SectionRef, sectionGroupId, sectionGroupIdsInProjectScope } from "./logic";
+import { GENERAL_SECTION_GROUP_ID } from "@t3tools/shared/threadSectionCatalog";
 import type { SectionCreateAnchor } from "./NewSectionPopover";
 import { type SectionPickerEntry, sectionPickerList } from "./picker";
 import { readSidebarSectionScope } from "./sidebarScope";
@@ -157,21 +153,21 @@ function SectionPicker(props: Parameters<typeof SectionPickerPopover>[0]) {
         onClick={() => choose(entry)}
       >
         <span className="min-w-0 flex-1 truncate">{entry.name}</span>
-        {entry.id === current ? <CheckIcon aria-label={gt("Current section")} /> : null}
+        {entry.id === current ? <CheckIcon aria-label={gt`Current section`} /> : null}
       </AutocompleteItem>
     ));
   const groups = [
     {
       key: "recent",
-      label: gt("Recent", { $context: "recently used sections" }),
+      label: gt({ context: "recently used sections" })`Recent`,
       entries: list.recent,
     },
     {
       key: "sections",
-      label: list.recent.length > 0 ? gt("All sections") : null,
+      label: list.recent.length > 0 ? gt`All sections` : null,
       entries: list.sections,
     },
-    { key: "other-projects", label: gt("Other projects"), entries: list.otherProjects },
+    { key: "other-projects", label: gt`Other projects`, entries: list.otherProjects },
   ].filter((group) => group.entries.length > 0);
 
   return (
@@ -179,8 +175,8 @@ function SectionPicker(props: Parameters<typeof SectionPickerPopover>[0]) {
       <div className="sr-only">
         <PopoverTitle size="compact">
           {props.threadRefs.length > 1
-            ? gt("Move {count} threads to a section", { count: props.threadRefs.length })
-            : gt("Move to section")}
+            ? gt`Move ${{ count: props.threadRefs.length }} threads to a section`
+            : gt`Move to section`}
         </PopoverTitle>
       </div>
       <Autocomplete
@@ -196,8 +192,8 @@ function SectionPicker(props: Parameters<typeof SectionPickerPopover>[0]) {
         }}
       >
         <AutocompleteInput
-          aria-label={gt("Search sections")}
-          placeholder={gt("Search or create a section")}
+          aria-label={gt`Search sections`}
+          placeholder={gt`Search or create a section`}
           size="sm"
           autoFocus
           maxLength={80}

@@ -83,13 +83,13 @@ function TagChoices(props: {
           autoFocus
           value={query}
           onChange={(event) => setQuery(event.currentTarget.value)}
-          placeholder={gt("Search tags")}
-          aria-label={gt("Search tags")}
+          placeholder={gt`Search tags`}
+          aria-label={gt`Search tags`}
         />
       ) : null}
       {visible.length === 0 ? (
         <MenuItem disabled>
-          {props.tags.length === 0 ? gt("No tags yet") : gt("No matching tags")}
+          {props.tags.length === 0 ? gt`No tags yet` : gt`No matching tags`}
         </MenuItem>
       ) : null}
       {visible.map((entry) => (
@@ -127,8 +127,8 @@ function TopicChoices(props: {
           autoFocus
           value={query}
           onChange={(event) => setQuery(event.currentTarget.value)}
-          placeholder={gt("Search topics")}
-          aria-label={gt("Search topics")}
+          placeholder={gt`Search topics`}
+          aria-label={gt`Search topics`}
         />
       ) : null}
       <MenuRadioGroup
@@ -200,8 +200,8 @@ export function SourcesFilterMenu(props: {
   const canSave = organize.filterActive || props.query.trim().length > 0;
   const newCollection = () =>
     props.onRequestName({
-      title: gt("New collection"),
-      label: gt("Collection name"),
+      title: gt`New collection`,
+      label: gt`Collection name`,
       initialName: "",
       action: "Create",
       onSubmit: async (name) => {
@@ -212,8 +212,8 @@ export function SourcesFilterMenu(props: {
     });
   const saveSearch = () =>
     props.onRequestName({
-      title: gt("Save search"),
-      label: gt("Search name"),
+      title: gt`Save search`,
+      label: gt`Search name`,
       initialName: organize.savedSearch?.name ?? "",
       action: "Save",
       onSubmit: async (name) => (await organize.saveSearch(name)) !== null,
@@ -231,7 +231,7 @@ export function SourcesFilterMenu(props: {
                   size="icon-xs"
                   variant="ghost"
                   className="shrink-0"
-                  aria-label={gt("Filter sources")}
+                  aria-label={gt`Filter sources`}
                 />
               }
             />
@@ -250,7 +250,7 @@ export function SourcesFilterMenu(props: {
             <span className="flex-1">
               <T context="noun, a collection of sources">Collection</T>
             </span>
-            <SubmenuValue>{organize.collection?.name ?? gt("All sources")}</SubmenuValue>
+            <SubmenuValue>{organize.collection?.name ?? gt`All sources`}</SubmenuValue>
           </MenuSubTrigger>
           {/* A long name would stretch the submenu over its parent menu; it truncates instead. */}
           <MenuSubPopup className="max-w-64">
@@ -331,7 +331,7 @@ export function SourcesFilterMenu(props: {
             </span>
             <SubmenuValue>
               {selectedTagCount === 0
-                ? gt("Any", { $context: "filter, no restriction" })
+                ? gt({ context: "filter, no restriction" })`Any`
                 : `${selectedTagCount} selected`}
             </SubmenuValue>
           </MenuSubTrigger>
@@ -348,7 +348,7 @@ export function SourcesFilterMenu(props: {
             <SubmenuValue>
               {filter.type
                 ? m(SCIENT_SOURCE_TYPE_LABELS[filter.type])
-                : gt("Any", { $context: "filter, no restriction" })}
+                : gt({ context: "filter, no restriction" })`Any`}
             </SubmenuValue>
           </MenuSubTrigger>
           <MenuSubPopup>
@@ -380,7 +380,7 @@ export function SourcesFilterMenu(props: {
               <SubmenuValue>
                 {filter.studyDesign
                   ? m(SCIENT_SOURCE_STUDY_DESIGN_LABELS[filter.studyDesign])
-                  : gt("Any", { $context: "filter, no restriction" })}
+                  : gt({ context: "filter, no restriction" })`Any`}
               </SubmenuValue>
             </MenuSubTrigger>
             <MenuSubPopup>
@@ -420,7 +420,7 @@ export function SourcesFilterMenu(props: {
                 <T>Topic</T>
               </span>
               <SubmenuValue>
-                {filter.topic ?? gt("Any", { $context: "filter, no restriction" })}
+                {filter.topic ?? gt({ context: "filter, no restriction" })`Any`}
               </SubmenuValue>
             </MenuSubTrigger>
             <MenuSubPopup>
@@ -434,10 +434,10 @@ export function SourcesFilterMenu(props: {
             <span className="flex-1">PDF</span>
             <SubmenuValue>
               {filter.hasPdf === undefined
-                ? gt("Any", { $context: "filter, no restriction" })
+                ? gt({ context: "filter, no restriction" })`Any`
                 : filter.hasPdf
-                  ? gt("With PDF")
-                  : gt("Without PDF")}
+                  ? gt`With PDF`
+                  : gt`Without PDF`}
             </SubmenuValue>
           </MenuSubTrigger>
           <MenuSubPopup>

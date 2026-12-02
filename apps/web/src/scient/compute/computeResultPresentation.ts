@@ -6,7 +6,7 @@ import {
   type ComputeProjectedOutput,
 } from "@t3tools/contracts";
 import { normalizeTerminalOutput } from "@t3tools/shared/terminalOutput";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
@@ -207,12 +207,12 @@ export function mergeComputeOutputs(
 
 /** `msg()` strings. */
 const SOURCE_ORIGIN_LABELS = {
-  file: msg("File", { $context: "a run of the whole file" }),
-  selection: msg("Selection", { $context: "a run of selected code" }),
-  cell: msg("Cell", { $context: "a run of one notebook-style cell" }),
+  file: msg({ context: "a run of the whole file" })`File`,
+  selection: msg({ context: "a run of selected code" })`Selection`,
+  cell: msg({ context: "a run of one notebook-style cell" })`Cell`,
 } as const satisfies Record<
   Extract<ComputeExecutionSource, { _tag: "document" }>["origin"],
-  string
+  string | Msg
 >;
 
 /** The origin with its line or line range. */
@@ -224,28 +224,28 @@ function sourceOriginRangeLabel(
   switch (origin) {
     case "file":
       return resolve(
-        msg("File {range}", { range, $context: "a run of the whole file, then its lines" }),
+        msg({ context: "a run of the whole file, then its lines" })`File ${{ range }}`,
       );
     case "selection":
       return resolve(
-        msg("Selection {range}", { range, $context: "a run of selected code, then its lines" }),
+        msg({ context: "a run of selected code, then its lines" })`Selection ${{ range }}`,
       );
     case "cell":
-      return resolve(msg("Cell {range}", { range, $context: "a run of one cell, then its lines" }));
+      return resolve(msg({ context: "a run of one cell, then its lines" })`Cell ${{ range }}`);
   }
 }
 
 /** `msg()` strings. */
 const EXECUTION_STATUS_LABELS = {
   queued: msg("Queued"),
-  submitting: msg("Starting", { $context: "run status" }),
+  submitting: msg({ context: "run status" })`Starting`,
   running: msg("Running"),
   succeeded: msg("Succeeded"),
-  failed: msg("Failed", { $context: "run status" }),
+  failed: msg({ context: "run status" })`Failed`,
   interrupting: msg("Stopping…"),
   cancelled: msg("Stopped"),
   lost: msg("Session ended"),
-} as const satisfies Record<ComputeExecutionStatus, string>;
+} as const satisfies Record<ComputeExecutionStatus, string | Msg>;
 
 /** `msg()` strings. */
 const SYSTEM_EVENT_LABELS = {
@@ -297,7 +297,7 @@ export function computeExecutionStatusLabel(
   }
   return result.queuePosition <= 1
     ? resolve(msg("Queued · next"))
-    : resolve(msg("Queued · {count} ahead", { count: result.queuePosition }));
+    : resolve(msg`Queued · ${{ count: result.queuePosition }} ahead`);
 }
 
 export function computeSystemEventLabel(

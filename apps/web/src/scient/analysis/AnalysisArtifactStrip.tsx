@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import { type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 
 import { resolveAssetUrl, useAssetUrls } from "~/assets/assetUrls";
 import { m } from "~/i18n/messages";
@@ -87,9 +87,9 @@ interface ArtifactChoiceMenu {
 
 const ARTIFACT_DRAG_THRESHOLD = 7;
 
-const STATUS_LABELS: Readonly<Record<ArtifactDisplayStatus, string>> = {
-  current: msg("Current", { $context: "an analysis result is up to date" }),
-  updating: msg("Updating…", { $context: "an analysis result is being rebuilt" }),
+const STATUS_LABELS: Readonly<Record<ArtifactDisplayStatus, string | Msg>> = {
+  current: msg({ context: "an analysis result is up to date" })`Current`,
+  updating: msg({ context: "an analysis result is being rebuilt" })`Updating…`,
   stale: msg("Source changed"),
   partial: msg("Partial run"),
   "failed-latest": msg("Last good · latest failed"),
@@ -460,7 +460,7 @@ export function AnalysisArtifactStrip(props: {
   };
 
   return (
-    <div className="border-t border-border bg-background" aria-label={gt("Analysis figures")}>
+    <div className="border-t border-border bg-background" aria-label={gt`Analysis figures`}>
       <div className="flex items-center justify-between gap-3 px-3 py-1.5 text-xs">
         <button
           type="button"
@@ -477,9 +477,7 @@ export function AnalysisArtifactStrip(props: {
             <ChevronRight className="size-3.5" aria-hidden="true" />
           )}
           <span>
-            {gt("{count, plural, =1 {1 figure} other {{count} figures}}", {
-              count: props.run.artifacts.length,
-            })}
+            {gt`${plural({ count: props.run.artifacts.length }, { "=1": "1 figure", other: part`${{ count: props.run.artifacts.length }} figures` })}`}
           </span>
         </button>
         <span className="text-muted-foreground" role="status">
@@ -521,7 +519,7 @@ export function AnalysisArtifactStrip(props: {
                         anchor: event.currentTarget,
                       });
                     }}
-                    aria-label={gt("Choose how to open {figure}", { figure: card.artifact.label })}
+                    aria-label={gt`Choose how to open ${{ figure: card.artifact.label }}`}
                     aria-haspopup="menu"
                     aria-expanded={choiceMenu?.artifactId === card.artifact.artifactId}
                   >
@@ -553,7 +551,7 @@ export function AnalysisArtifactStrip(props: {
                         variant="ghost"
                         disabled={pendingAction !== null}
                         onClick={() => void downloadNative(card.artifact)}
-                        aria-label={gt("Download native {figure}", { figure: card.artifact.label })}
+                        aria-label={gt`Download native ${{ figure: card.artifact.label }}`}
                       >
                         {downloadPending ? <LoaderCircle className="animate-spin" /> : <Download />}
                       </Button>

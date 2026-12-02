@@ -7,7 +7,7 @@ import {
   type ProviderInstanceId,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
@@ -22,8 +22,8 @@ export function modelUnavailableHint(
   resolve: MessageResolver = m,
 ): string {
   return driver === "droid"
-    ? resolve(msg("{status}. Use Check again to refresh Droid's list", { status }))
-    : resolve(msg("{status}. Check the model ID and limits in Edit", { status }));
+    ? resolve(msg`${{ status }}. Use Check again to refresh Droid's list`)
+    : resolve(msg`${{ status }}. Check the model ID and limits in Edit`);
 }
 
 /**
@@ -55,8 +55,8 @@ export function connectionKeyMissing(
 
 /** A connection's saved key is gone or unusable; only re-entering it helps. */
 export const MISSING_KEY_STATUS = msg("Saved key unavailable");
-const NEEDS_SETUP_STATUS = msg("Needs setup", { $context: "custom model status" });
-const CHECK_AGENT_STATUS = msg("Check agent", { $context: "custom model status" });
+const NEEDS_SETUP_STATUS = msg({ context: "custom model status" })`Needs setup`;
+const CHECK_AGENT_STATUS = msg({ context: "custom model status" })`Check agent`;
 
 /** What a custom model's attachment to one agent needs; the label is only for display. */
 export type ModelConnectionStatusKind =
@@ -90,11 +90,11 @@ export function modelConnectionStatusLabel(
 ): string {
   switch (kind) {
     case "disabled":
-      return resolve(msg("Disabled", { $context: "custom model status: the agent is off" }));
+      return resolve(msg({ context: "custom model status: the agent is off" })`Disabled`);
     case "not-installed":
-      return resolve(msg("Not installed", { $context: "custom model status" }));
+      return resolve(msg({ context: "custom model status" })`Not installed`);
     case "checking":
-      return resolve(msg("Checking", { $context: "custom model status" }));
+      return resolve(msg({ context: "custom model status" })`Checking`);
     case "check-agent":
       return resolve(CHECK_AGENT_STATUS);
     case "missing-key":
@@ -165,15 +165,15 @@ export function customModelPresetId(connection: CustomModelConnection): string {
 
 const DROID_LADDER = new Set(["low", "medium", "high"]);
 
-const REASONING_LEVEL_NAMES: Readonly<Record<string, string>> = {
-  off: msg("Off", { $context: "reasoning effort level" }),
-  none: msg("None", { $context: "reasoning effort level" }),
-  minimal: msg("Minimal", { $context: "reasoning effort level" }),
-  low: msg("Low", { $context: "reasoning effort level" }),
-  medium: msg("Medium", { $context: "reasoning effort level" }),
-  high: msg("High", { $context: "reasoning effort level" }),
-  xhigh: msg("Extra-high", { $context: "reasoning effort level" }),
-  max: msg("Max", { $context: "reasoning effort level" }),
+const REASONING_LEVEL_NAMES: Readonly<Record<string, string | Msg>> = {
+  off: msg({ context: "reasoning effort level" })`Off`,
+  none: msg({ context: "reasoning effort level" })`None`,
+  minimal: msg({ context: "reasoning effort level" })`Minimal`,
+  low: msg({ context: "reasoning effort level" })`Low`,
+  medium: msg({ context: "reasoning effort level" })`Medium`,
+  high: msg({ context: "reasoning effort level" })`High`,
+  xhigh: msg({ context: "reasoning effort level" })`Extra-high`,
+  max: msg({ context: "reasoning effort level" })`Max`,
 };
 
 /** A reasoning level's name: "Extra-high" for xhigh; an unknown level is capitalized. */
@@ -193,8 +193,8 @@ function listLevels(
   const items = names.slice(0, -1).join(", ");
   const last = names.at(-1)!;
   return conjunction === "and"
-    ? resolve(msg("{items} and {last}", { items, last, $context: "joins the last item of a list" }))
-    : resolve(msg("{items} or {last}", { items, last, $context: "joins the last item of a list" }));
+    ? resolve(msg({ context: "joins the last item of a list" })`${{ items }} and ${{ last }}`)
+    : resolve(msg({ context: "joins the last item of a list" })`${{ items }} or ${{ last }}`);
 }
 
 /**
@@ -237,14 +237,9 @@ export function droidDefaultReasoningNote(
   const used = preferredReasoningLevel(applied, input.metadataDefault);
   const level = reasoningLevelName(input.defaultLevel, resolve);
   return used === undefined
-    ? resolve(
-        msg("Droid cannot apply {level} to this model and uses no reasoning level.", { level }),
-      )
+    ? resolve(msg`Droid cannot apply ${{ level }} to this model and uses no reasoning level.`)
     : resolve(
-        msg("Droid cannot apply {level} to this model and uses {used} instead.", {
-          level,
-          used: reasoningLevelName(used, resolve),
-        }),
+        msg`Droid cannot apply ${{ level }} to this model and uses ${{ used: reasoningLevelName(used, resolve) }} instead.`,
       );
 }
 
@@ -276,17 +271,14 @@ export function droidReasoningNote(
   const offeredLevels = listLevels(offered, "and", resolve);
   const plain =
     offered.length > 0
-      ? resolve(msg("Droid offers {levels} for this model.", { levels: offeredLevels }))
+      ? resolve(msg`Droid offers ${{ levels: offeredLevels }} for this model.`)
       : resolve(msg("Droid offers no level for this model."));
   if (messages)
     return adaptive
       ? plain
       : offered.length > 0
         ? resolve(
-            msg(
-              "Droid offers {levels} for this model. It sends other levels only to the Claude models it knows as adaptive.",
-              { levels: offeredLevels },
-            ),
+            msg`Droid offers ${{ levels: offeredLevels }} for this model. It sends other levels only to the Claude models it knows as adaptive.`,
           )
         : resolve(
             msg(
@@ -297,15 +289,10 @@ export function droidReasoningNote(
   const extraLevels = listLevels(extra, "or", resolve);
   return offered.length > 0
     ? resolve(
-        msg("Droid offers {levels} for this model, and {extra} only as its default level.", {
-          levels: offeredLevels,
-          extra: extraLevels,
-        }),
+        msg`Droid offers ${{ levels: offeredLevels }} for this model, and ${{ extra: extraLevels }} only as its default level.`,
       )
     : resolve(
-        msg("Droid offers no level for this model, and {extra} only as its default level.", {
-          extra: extraLevels,
-        }),
+        msg`Droid offers no level for this model, and ${{ extra: extraLevels }} only as its default level.`,
       );
 }
 
@@ -371,13 +358,11 @@ export function modelTestGuidance(
     agentNames.length < 2
       ? agentNames.join("")
       : resolve(
-          msg("{items} or {last}", {
-            items: agentNames.slice(0, -1).join(", "),
-            last: agentNames.at(-1)!,
-            $context: "joins the last item of a list",
-          }),
+          msg({
+            context: "joins the last item of a list",
+          })`${{ items: agentNames.slice(0, -1).join(", ") }} or ${{ last: agentNames.at(-1)! }}`,
         );
   return resolve(
-    msg("To test this model, select an enabled agent under Use with (Edit): {names}.", { names }),
+    msg`To test this model, select an enabled agent under Use with (Edit): ${{ names }}.`,
   );
 }

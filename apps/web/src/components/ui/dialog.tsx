@@ -185,7 +185,7 @@ function DialogPopup({
         {children}
         {showCloseButton && (
           <DialogPrimitive.Close
-            aria-label={gt("Close", { $context: "button, closes the dialog" })}
+            aria-label={gt({ context: "button, closes the dialog" })`Close`}
             className="absolute end-2 top-2"
             // SCIENT-FORK:START — use the shared single-edge focus treatment on Close.
             render={<Button size={closeButtonSize} variant="ghost" focus="edge" />}

@@ -11,7 +11,7 @@ import {
   type EnvironmentId,
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, plural, part, n } from "gt-react";
 import { Bot, ChevronRight, CircleAlert } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
@@ -107,10 +107,10 @@ function AgentRunLink(props: { readonly environmentId: EnvironmentId; readonly a
   const thread = useQuietThreadShell(threadRef);
   if (!thread)
     return (
-      <ScientTooltip content={gt("Agent thread unavailable")}>
+      <ScientTooltip content={gt`Agent thread unavailable`}>
         <span
           role="img"
-          aria-label={gt("Agent thread unavailable")}
+          aria-label={gt`Agent thread unavailable`}
           className="grid size-7 shrink-0 place-items-center text-muted-foreground"
         >
           <Bot aria-hidden className="size-3.5" />
@@ -123,7 +123,7 @@ function AgentRunLink(props: { readonly environmentId: EnvironmentId; readonly a
         variant="ghost-muted"
         size="icon-compact"
         focus="edge"
-        aria-label={gt("Open agent thread: {title}", { title: thread.title })}
+        aria-label={gt`Open agent thread: ${{ title: thread.title }}`}
         render={<Link to="/$environmentId/$threadId" params={threadRef} />}
       >
         <Bot aria-hidden />
@@ -386,12 +386,12 @@ function NotebookBatchCells(
               focusRun && "executionId" in focusRun && id === focusRun.executionId ? focusRun : null
             }
             environmentId={shared.environmentId}
-            label={index === undefined ? gt("Cell") : gt("Cell {number}", { number: index + 1 })}
+            label={index === undefined ? gt`Cell` : gt`Cell ${{ number: index + 1 }}`}
             metadata={preview || undefined}
             status={execution.result?.status ?? "queued"}
             outcome={
               stoppedBeforeStart
-                ? gt("Not run")
+                ? gt`Not run`
                 : computeExecutionStatusLabel(execution.result, messages)
             }
           >
@@ -662,19 +662,14 @@ export function ComputeResultsFeed(
                     key={entry.key}
                     environmentId={shared.environmentId}
                     focusRun={shouldFocus ? focusRun : null}
-                    label={source._tag === "document" ? source.path : preview || gt("Snippet")}
+                    label={source._tag === "document" ? source.path : preview || gt`Snippet`}
                     metadata={
                       batch
                         ? batch.mode === "all"
                           ? runningCell === undefined
-                            ? gt(
-                                "Run all · {count, plural, one {# code cell} other {# code cells}}",
-                                { count: batch.count },
-                              )
-                            : gt("Run all")
-                          : gt("{count, plural, one {# code cell} other {# code cells}}", {
-                              count: batch.count,
-                            })
+                            ? gt`Run all · ${plural({ count: batch.count }, { one: part`${n} code cell`, other: part`${n} code cells` })}`
+                            : gt`Run all`
+                          : gt`${plural({ count: batch.count }, { one: part`${n} code cell`, other: part`${n} code cells` })}`
                         : entry.session.label
                     }
                     detailLanguage={batch ? entry.session.label : undefined}
@@ -682,16 +677,9 @@ export function ComputeResultsFeed(
                     status={status}
                     outcome={
                       batch && runningCell !== undefined
-                        ? gt("Running · cell {cell} of {count}", {
-                            cell: runningCell,
-                            count: batch.count,
-                          })
+                        ? gt`Running · cell ${{ cell: runningCell }} of ${{ count: batch.count }}`
                         : batch?.status === "failed" && batch.failedCell !== undefined
-                          ? gt("Failed at cell {cell} of {count} · {notRun} not run", {
-                              cell: batch.failedCell,
-                              count: batch.count,
-                              notRun: batch.notRun ?? 0,
-                            })
+                          ? gt`Failed at cell ${{ cell: batch.failedCell }} of ${{ count: batch.count }} · ${{ notRun: batch.notRun ?? 0 }} not run`
                           : computeExecutionStatusLabel({ status, queuePosition: null }, messages)
                     }
                     submittedAt={submittedAt}

@@ -84,11 +84,11 @@ function SetupForm(
     };
     for (const { id, name, value } of parameters) {
       if (name.trim() === "" || names.has(name)) {
-        reject({ id, field: "name", message: gt("Give each parameter a different name.") });
+        reject({ id, field: "name", message: gt`Give each parameter a different name.` });
         return;
       }
       if (!isJson(value)) {
-        reject({ id, field: "value", message: gt("Enter valid JSON. Put text in double quotes.") });
+        reject({ id, field: "value", message: gt`Enter valid JSON. Put text in double quotes.` });
         return;
       }
       names.add(name);
@@ -150,7 +150,7 @@ function SetupForm(
                 type="button"
                 size="xs"
                 variant="ghost-inset"
-                aria-label={gt("Remove parameter {name}", { name })}
+                aria-label={gt`Remove parameter ${{ name }}`}
                 onClick={() => setParameters((rows) => rows.filter((row) => row.id !== id))}
               >
                 <T>Remove</T>
@@ -203,7 +203,7 @@ export function ResultDeclaredInputs(
     const separator = path.lastIndexOf("/");
     const name = path.slice(separator + 1);
     const parent = all.some((other) => other !== path && other.split("/").at(-1) === name)
-      ? path.slice(0, separator) || gt("Project root")
+      ? path.slice(0, separator) || gt`Project root`
       : null;
     return (
       <span className="min-w-0">
@@ -235,7 +235,7 @@ export function ResultDeclaredInputs(
               type="button"
               size="xs"
               variant="ghost-inset"
-              aria-label={gt("Remove input {path}", { path })}
+              aria-label={gt`Remove input ${{ path }}`}
               onClick={() => props.onChange(inputs.filter((entry) => entry !== path))}
             >
               <T>Remove</T>
@@ -267,7 +267,7 @@ export function ResultDeclaredInputs(
                 size="xs"
                 variant="ghost-inset"
                 disabled={inputs.length >= 200}
-                aria-label={gt("Declare {path}", { path })}
+                aria-label={gt`Declare ${{ path }}`}
                 onClick={() => addInput(path)}
               >
                 <T>Add</T>
@@ -284,7 +284,7 @@ export function ResultDeclaredInputs(
             gap="none"
             bottomStickOnMobile={false}
             showCloseButton={false}
-            aria-label={gt("Add an input file")}
+            aria-label={gt`Add an input file`}
           >
             <ProjectFilePickerForTarget
               target={{
@@ -293,7 +293,7 @@ export function ResultDeclaredInputs(
                 projectName: props.scriptPath,
               }}
               setOpen={setPicker}
-              actionLabel={gt("Add file")}
+              actionLabel={gt`Add file`}
               compactPaths
               onSelectFile={(path) => {
                 addInput(path);

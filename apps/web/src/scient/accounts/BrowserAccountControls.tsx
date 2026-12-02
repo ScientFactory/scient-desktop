@@ -128,13 +128,11 @@ function SaveSignIn({
           className="w-72"
           role="dialog"
           aria-label={
-            comparison.result === "password-changed" ? gt("Update password?") : gt("Save sign-in?")
+            comparison.result === "password-changed" ? gt`Update password?` : gt`Save sign-in?`
           }
         >
           <div className="text-sm font-medium">
-            {comparison.result === "password-changed"
-              ? gt("Update password?")
-              : gt("Save sign-in?")}
+            {comparison.result === "password-changed" ? gt`Update password?` : gt`Save sign-in?`}
           </div>
           <div className="my-2 text-xs text-muted-foreground">
             {[new URL(origin).hostname, capture.username].filter(Boolean).join(" · ")}
@@ -178,8 +176,8 @@ function SaveSignIn({
               onClick={() => void submit()}
             >
               {comparison.result === "password-changed"
-                ? gt("Update", { $context: "verb, saves the changed password" })
-                : gt("Save", { $context: "verb, saves the sign-in" })}
+                ? gt({ context: "verb, saves the changed password" })`Update`
+                : gt({ context: "verb, saves the sign-in" })`Save`}
             </Button>
             <Button
               size="xs"
@@ -338,9 +336,7 @@ function DesktopBrowserAccountControls({
     const remove = login.remove;
     const id = toastManager.add({
       type: "success",
-      title: m(
-        msg("Saved {username}", { username: capture.username || new URL(capture.url).hostname }),
-      ),
+      title: m(msg`Saved ${{ username: capture.username || new URL(capture.url).hostname }}`),
       ...(remove
         ? {
             actionProps: {
@@ -554,7 +550,7 @@ function DesktopBrowserAccountControls({
                 type="button"
                 size="icon-xs"
                 variant="ghost"
-                aria-label={gt("Couldn't load saved sign-ins. Retry")}
+                aria-label={gt`Couldn't load saved sign-ins. Retry`}
                 onClick={refresh}
               />
             }
@@ -576,7 +572,7 @@ function DesktopBrowserAccountControls({
           size="icon-xs"
           variant="ghost"
           disabled
-          aria-label={gt("Loading saved sign-ins")}
+          aria-label={gt`Loading saved sign-ins`}
         >
           <KeyRoundIcon />
         </Button>
@@ -592,7 +588,7 @@ function DesktopBrowserAccountControls({
                 type="button"
                 size="icon-xs"
                 variant="ghost"
-                aria-label={gt("Read only on this device")}
+                aria-label={gt`Read only on this device`}
               />
             }
           >
@@ -618,7 +614,7 @@ function DesktopBrowserAccountControls({
                   size="icon-xs"
                   variant="ghost"
                   disabled={busy}
-                  aria-label={gt("Fill a strong password")}
+                  aria-label={gt`Fill a strong password`}
                   onClick={() =>
                     void fillStrongPassword(
                       appAtomRegistry,

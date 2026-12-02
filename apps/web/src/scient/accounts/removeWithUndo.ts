@@ -77,13 +77,11 @@ export function useRemoveWithUndo(environmentId: EnvironmentId) {
     );
     toastManager.add({
       type: "success",
-      title: m(msg("Removed {name}", { name })),
+      title: m(msg`Removed ${{ name }}`),
       ...(uses.length
         ? {
             description: m(
-              msg("Used by {uses}", {
-                uses: new Intl.ListFormat(undefined, { type: "conjunction" }).format(uses),
-              }),
+              msg`Used by ${{ uses: new Intl.ListFormat(undefined, { type: "conjunction" }).format(uses) }}`,
             ),
           }
         : {}),

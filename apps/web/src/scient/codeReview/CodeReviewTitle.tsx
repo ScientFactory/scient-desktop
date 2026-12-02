@@ -41,7 +41,7 @@ export function CodeReviewTitle({
     <>
       <h1 className="sr-only">{title}</h1>
       <ToggleGroup
-        aria-label={gt("Code review")}
+        aria-label={gt`Code review`}
         className="shrink-0 [-webkit-app-region:no-drag]"
         value={[current]}
         onValueChange={(value) => {

@@ -7,7 +7,8 @@ import revision7 from "../fixtures/contract-v7.json" with { type: "json" };
 import revision8 from "../fixtures/contract-v8.json" with { type: "json" };
 import revision9 from "../fixtures/contract-v9.json" with { type: "json" };
 import revision10 from "../fixtures/contract-v10.json" with { type: "json" };
-import fixture from "../fixtures/contract-v11.json" with { type: "json" };
+import revision11 from "../fixtures/contract-v11.json" with { type: "json" };
+import fixture from "../fixtures/contract-v12.json" with { type: "json" };
 import { buildAnalyticsConformanceFixture } from "./conformance.ts";
 import { ANALYTICS_EVENT_NAMES, normalizeInheritedEvent } from "./contract.ts";
 import { eventContractViolation, type PrivacyLevel } from "./wireContract.ts";
@@ -16,6 +17,17 @@ describe("analytics contract conformance corpus", () => {
   // The gateway runs the same check on this corpus; a case it rejects would be dropped there.
   it("accepts every case of the current corpus", () => {
     for (const entry of fixture.cases)
+      expect(
+        eventContractViolation({
+          ...entry,
+          privacyLevel: entry.privacyLevel as PrivacyLevel,
+          consentLevel: entry.consentLevel as PrivacyLevel,
+        }),
+        entry.case,
+      ).toBeNull();
+  });
+  it("continues accepting the complete revision 11 corpus", () => {
+    for (const entry of revision11.cases)
       expect(
         eventContractViolation({
           ...entry,

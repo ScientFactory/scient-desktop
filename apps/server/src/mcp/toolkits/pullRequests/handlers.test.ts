@@ -16,6 +16,7 @@ import {
   type PullRequestReviewGuideResult,
   type ThreadPullRequestLink,
   type RuntimeMode,
+  SourceControlProviderError,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
@@ -226,7 +227,12 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       addressedProject: () => Effect.succeed(project ?? undefined),
       ...options.pullRequests,
     }),
-    Layer.mock(GitManager.GitManager)(options.git ?? {}),
+    Layer.mock(GitManager.GitManager)({
+      pullRequestDetail: ({ reference }) =>
+        options.pullRequests?.detail?.({ ...reference, allowStale: false }) ??
+        Effect.die("pullRequests.detail is not mocked"),
+      ...options.git,
+    }),
     Layer.succeed(SecureRandom.SecureRandom, testCrypto),
     ServerSettings.layerTest({}, options.managedPolicy),
     McpToolAccessTestkit.liveThreadsLayer,
@@ -1048,12 +1054,11 @@ describe("source control tools", () => {
       expect(compact.conversation).toBeUndefined();
       expect(compact.unresolvedThreadsTruncated).toBeUndefined();
       const result = yield* harness.call("pull_request_read", { include: ["body", "threads"] });
-      expect(asked[1]).toEqual({
+      expect(asked[1]).toMatchObject({
         projectId: PROJECT_ID,
         host: "github.com",
         repository: "t3tools/t3code",
         number: 42,
-        allowStale: false,
       });
       expect(result.body).toBe("Adds tools.");
       expect(result.checkRuns).toBeUndefined();
@@ -1071,6 +1076,24 @@ describe("source control tools", () => {
       expect(commentsOnly.conversation?.truncated).toBe(false);
       const threadsOnly = yield* harness.call("pull_request_read", { include: ["threads"] });
       expect(threadsOnly.conversation?.truncated).toBe(true);
+    }),
+  );
+
+  it.effect("reads the detail through the thread's checkout", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        thread: branchThread,
+        pullRequests: { activity: () => Effect.succeed(activity) },
+        git: {
+          pullRequestDetail: ({ cwd }) =>
+            Effect.succeed({ ...detail, headSha: cwd === "/workspace/worktree" ? "def456" : "" }),
+        },
+      });
+      expect((yield* harness.call("pull_request_read", {})).headSha).toBe("def456");
+      expect(
+        (yield* harness.call("pull_request_read", { url: branchThread.branchPullRequest.url }))
+          .headSha,
+      ).toBe("def456");
     }),
   );
 
@@ -1107,6 +1130,54 @@ describe("source control tools", () => {
       ]);
     }),
   );
+
+  // SCIENT-FORK:START — explicit PR reads from projects without a remote.
+  it.effect("routes PR details and CI logs by URL from a project without a remote", () =>
+    Effect.gen(function* () {
+      const asked: Array<PullRequestRef> = [];
+      const logs = [
+        { name: "Lint", url: null, log: "lint failed", truncated: false, detail: null },
+      ];
+      const harness = yield* makeHarness({
+        project: makeProject(null),
+        thread: makeThread([makeLink(42, { source: "created" })]),
+        git: {
+          pullRequestDetail: () => Effect.die("An external PR read must not inspect the checkout"),
+        },
+        pullRequests: {
+          detail: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as(detail)),
+          activity: () => Effect.succeed(activity),
+          checkLogs: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as(logs)),
+        },
+      });
+      const url = "https://github.com/Example/Project/pull/123";
+      const input = { url, repository: "branch/other", number: 42 };
+      const target = { host: "github.com", repository: "example/project", number: 123 };
+
+      expect(yield* harness.call("pull_request_read", input)).toMatchObject({
+        ...target,
+        url,
+        headSha: "abc123",
+      });
+      expect(yield* harness.call("ci_logs", { url, check: "Lint", tailLines: 30 })).toEqual({
+        ...target,
+        url,
+        checks: logs,
+      });
+      const ref = { ...target, projectId: PROJECT_ID };
+      expect(asked).toEqual([
+        { ...ref, allowStale: false },
+        { ...ref, check: "Lint", tailLines: 30 },
+      ]);
+
+      for (const tool of ["pull_request_read", "ci_logs"] as const) {
+        const denied = yield* harness.call(tool, input, []).pipe(Effect.flip);
+        expect(denied._tag).toBe("McpCapabilityUnavailableError");
+      }
+      expect(asked).toHaveLength(2);
+    }),
+  );
+  // SCIENT-FORK:END
 
   it.effect("pages a long conversation and the PR list through the cursors they return", () =>
     Effect.gen(function* () {
@@ -1425,6 +1496,74 @@ describe("source control tools", () => {
       expect(yield* Ref.get(harness.commands)).toMatchObject([
         { type: "thread.pull-request.link", number: 43, source: "created" },
       ]);
+    }),
+  );
+
+  it.effect("links the PR it opened and says when it could not be made a draft", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        thread: makeThread([]),
+        git: {
+          createPullRequest: (input) =>
+            Effect.succeed({
+              status: "created" as const,
+              url: "https://github.com/t3tools/t3code/pull/43",
+              number: 43,
+              baseBranch: "main",
+              headBranch: "tools",
+              title: input.title,
+              notDrafted: "This host cannot draft a change request.",
+            }),
+        },
+      });
+      const result = yield* harness.call("pull_request_create", {
+        title: "Add tools",
+        body: "Adds tools.",
+        draft: true,
+      });
+      expect(result).toMatchObject({
+        number: 43,
+        url: "https://github.com/t3tools/t3code/pull/43",
+        created: true,
+        note: "It is open, and was not made a draft: This host cannot draft a change request. Say so, and leave it open.",
+      });
+      expect(yield* Ref.get(harness.commands)).toMatchObject([
+        { type: "thread.pull-request.link", number: 43, source: "created" },
+      ]);
+    }),
+  );
+
+  it.effect("says the branch was pushed and why the PR did not open", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        thread: makeThread([]),
+        git: {
+          createPullRequest: () =>
+            Effect.fail(
+              new GitManager.GitPullRequestNotOpenedError({
+                cwd: "/repo",
+                branch: "tools",
+                push: "pushed",
+                pushedTo: "origin/tools",
+                cause: new SourceControlProviderError({
+                  provider: SourceControlProviderKind.make("github"),
+                  operation: "listChangeRequests",
+                  cwd: "/repo",
+                  detail:
+                    "GitHub API rate limit exceeded. Requests resume at 2026-11-30 18:05:00 UTC.",
+                }),
+              }),
+            ),
+        },
+      });
+      const error = yield* Effect.flip(
+        harness.call("pull_request_create", { title: "Add tools", body: "Adds tools." }),
+      );
+      expect(error).toMatchObject({ _tag: "PullRequestForgeError" });
+      expect(error.message).toContain(
+        "Pushed tools to origin/tools, but could not open the pull request.",
+      );
+      expect(error.message).toContain("Requests resume at 2026-11-30 18:05:00 UTC.");
     }),
   );
 

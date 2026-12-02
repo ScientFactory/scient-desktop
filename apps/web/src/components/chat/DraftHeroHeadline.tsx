@@ -162,8 +162,8 @@ export function DraftHeroHeadline({
   );
   const pickerItems: readonly PickerItem[] = [
     ...orderedProjectItems,
-    { value: ADD_PROJECT_VALUE, label: gt("Add project") },
-    ...(canStartScratch ? [{ value: NO_PROJECT_VALUE, label: gt("No project") }] : []),
+    { value: ADD_PROJECT_VALUE, label: gt`Add project` },
+    ...(canStartScratch ? [{ value: NO_PROJECT_VALUE, label: gt`No project` }] : []),
   ];
   // SCIENT-FORK:END
   const pickerSearch = pickerQuery.trim();
@@ -273,9 +273,7 @@ export function DraftHeroHeadline({
           )}
           <DraftProjectName
             value={
-              isScratchDraft
-                ? gt("No project")
-                : (activeProjectDisplayName ?? gt("Choose a workspace"))
+              isScratchDraft ? gt`No project` : (activeProjectDisplayName ?? gt`Choose a workspace`)
             }
             singleLine
           />
@@ -294,8 +292,8 @@ export function DraftHeroHeadline({
       >
         {/* SCIENT-FORK:END */}
         <ComboboxSearchInput
-          aria-label={gt("Search projects")}
-          placeholder={gt("Search projects...")}
+          aria-label={gt`Search projects`}
+          placeholder={gt`Search projects...`}
           value={pickerQuery}
           onChange={(event) => setPickerQuery(event.target.value)}
           onKeyDown={(event) => {
@@ -367,7 +365,7 @@ export function DraftHeroHeadline({
       className="pointer-events-auto min-w-0 max-w-full"
     >
       <FolderPlusIcon className="shrink-0" />
-      <DraftProjectName value={activeProjectTitle ?? gt("Add a project")} singleLine />
+      <DraftProjectName value={activeProjectTitle ?? gt`Add a project`} singleLine />
     </Button>
   );
   // SCIENT-FORK:END

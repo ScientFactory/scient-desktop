@@ -353,7 +353,7 @@ function isTransientSessionError(error: unknown) {
 function RootRouteErrorView({ error }: ErrorComponentProps) {
   const router = useRouter();
   const gt = useGT();
-  const message = errorMessage(error) ?? gt("An unexpected router error occurred.");
+  const message = errorMessage(error) ?? gt`An unexpected router error occurred.`;
   const reconnecting = isTransientSessionError(error);
   // Router pathname rather than window.location: desktop uses hash history, where the window path is always "/".
   const pathname = useLocation({ select: (location) => location.pathname });
@@ -389,12 +389,10 @@ function RootRouteErrorView({ error }: ErrorComponentProps) {
     <StandalonePage>
       {/* SCIENT-FORK:START — a transient session outage reads as reconnecting, not a failure. */}
       <StandalonePageHeader
-        title={reconnecting ? gt("Connecting to your server") : gt("Something went wrong.")}
+        title={reconnecting ? gt`Connecting to your server` : gt`Something went wrong.`}
         description={
           reconnecting
-            ? gt(
-                "The server is temporarily unavailable. Scient will reconnect automatically when it is ready.",
-              )
+            ? gt`The server is temporarily unavailable. Scient will reconnect automatically when it is ready.`
             : message
         }
       />
@@ -459,7 +457,7 @@ function CopyErrorButton({ report }: { report: string }) {
   return (
     <Button size="sm" variant="outline" onClick={() => copyToClipboard(report)}>
       {isCopied ? <CheckIcon className="text-success" /> : <CopyIcon />}
-      {isCopied ? gt("Copied") : gt("Copy error")}
+      {isCopied ? gt`Copied` : gt`Copy error`}
     </Button>
   );
 }

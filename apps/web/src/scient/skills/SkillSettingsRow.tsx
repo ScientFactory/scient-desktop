@@ -72,17 +72,15 @@ export function SkillSettingsRow(props: {
               variant="ghost"
               className="w-fit min-w-0"
               icon={<ChevronDownIcon className="size-3 opacity-70" strokeWidth={2.25} />}
-              aria-label={gt("{skill} use", { skill: skill.name })}
+              aria-label={gt`${{ skill: skill.name }} use`}
             >
               <SelectValue>
-                {skill.active
-                  ? m(invocationPolicyLabel(skill.invocationPolicy))
-                  : gt("Deactivated")}
+                {skill.active ? m(invocationPolicyLabel(skill.invocationPolicy)) : gt`Deactivated`}
               </SelectValue>
             </SelectTrigger>
             <SelectPopup>
-              <SelectItem value="automatic">{gt("Agent access")}</SelectItem>
-              <SelectItem value="explicit">{gt("$name only")}</SelectItem>
+              <SelectItem value="automatic">{gt`Agent access`}</SelectItem>
+              <SelectItem value="explicit">{gt`$name only`}</SelectItem>
             </SelectPopup>
           </Select>
         </span>
@@ -96,7 +94,7 @@ export function SkillSettingsRow(props: {
             checked={skill.active}
             motion="none"
             disabled={pending || disabled}
-            aria-label={gt("Make {skill} available", { skill: skill.name })}
+            aria-label={gt`Make ${{ skill: skill.name }} available`}
             onCheckedChange={(checked) => onUpdate({ active: Boolean(checked) })}
           />
         </span>

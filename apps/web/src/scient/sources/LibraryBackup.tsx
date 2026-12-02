@@ -54,6 +54,8 @@ export interface LibraryCopyEnding {
  * to another project or a reopened panel.
  */
 const following = new Map<string, string | null>();
+/** The latest backup or addition ending reported for each environment and kind. */
+const lastCopyEnding = new Map<string, string>();
 /** How restores ended that this window has already said, by environment and restore. */
 const said = new Set<string>();
 
@@ -74,6 +76,20 @@ function stopFollowing(environmentId: EnvironmentId, kind: CopyKind): string | n
   return operationId;
 }
 
+function finishFollowedCopy(
+  environmentId: EnvironmentId,
+  kind: "backup" | "join",
+  terminalId: string,
+): string | null | undefined {
+  const operationId = stopFollowing(environmentId, kind);
+  if (operationId === undefined) return undefined;
+  const key = followKey(environmentId, kind);
+  // A late already-running reply can resume following after the terminal status was reported.
+  if (operationId === null && lastCopyEnding.get(key) === terminalId) return undefined;
+  lastCopyEnding.set(key, terminalId);
+  return operationId;
+}
+
 function backupEnding(
   environmentId: EnvironmentId,
   backup: ScientSourcesBackupStatus,
@@ -83,7 +99,9 @@ function backupEnding(
     return null;
   }
   if (backup.state === "none") return null;
-  const operationId = stopFollowing(environmentId, "backup");
+  const terminalId =
+    backup.state === "done" ? `${backup.finishedAt}\0${backup.path}` : backup.finishedAt;
+  const operationId = finishFollowedCopy(environmentId, "backup", terminalId);
   if (operationId === undefined) return null;
   const ending = { key: `backup\0${backup.finishedAt}`, environmentId, kind: "backup" as const };
   return backup.state === "done"
@@ -112,11 +130,12 @@ function joinEnding(
     return null;
   }
   if (join.state === "none") return null;
-  const operationId = stopFollowing(environmentId, "join");
+  const terminalId = join.state === "done" ? join.joinId : join.failedAt;
+  const operationId = finishFollowedCopy(environmentId, "join", terminalId);
   if (operationId === undefined) return null;
   if (join.state === "done") {
     return {
-      key: `join\0${join.joinId}`,
+      key: `join\0${terminalId}`,
       environmentId,
       kind: "join",
       operationId,
@@ -127,7 +146,7 @@ function joinEnding(
   }
   // Some sources may have arrived before it failed: say so, not "nothing was added".
   return {
-    key: `join\0${join.failedAt}`,
+    key: `join\0${terminalId}`,
     environmentId,
     kind: "join",
     operationId,

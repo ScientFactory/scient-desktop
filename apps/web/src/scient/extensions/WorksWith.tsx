@@ -58,7 +58,7 @@ function LimitedAgentTile({
 }) {
   const gt = useGT();
   const [shown, setShown] = useState<"closed" | "shown" | "pinned">("closed");
-  const reason = entry.reason ?? gt("Works with limits");
+  const reason = entry.reason ?? gt`Works with limits`;
   return (
     <Tooltip
       open={shown !== "closed"}
@@ -73,7 +73,7 @@ function LimitedAgentTile({
         render={
           <button
             type="button"
-            aria-label={gt("{agent}: {reason}", { agent: entry.displayName, reason })}
+            aria-label={gt`${{ agent: entry.displayName }}: ${{ reason }}`}
             onClick={() => setShown((current) => (current === "pinned" ? "closed" : "pinned"))}
             className={cn(
               AGENT_TILE_CLASS,
@@ -132,7 +132,7 @@ export function WorksWithValue({
         render={
           <button
             type="button"
-            aria-label={gt("Works with: {names}", { names: count })}
+            aria-label={gt`Works with: ${{ names: count }}`}
             className={cn(GHOST_LINK_CLASS, "text-foreground")}
           />
         }
@@ -147,7 +147,7 @@ export function WorksWithValue({
         sideOffset={8}
         collisionAvoidance={{ side: "flip", align: "shift", fallbackAxisSide: "none" }}
         padding="comfortable"
-        aria-label={gt("Agents")}
+        aria-label={gt`Agents`}
         initialFocus={(openType) => openType === "keyboard"}
         className="w-max"
       >
@@ -234,10 +234,7 @@ export function WorksWithAgents({
                   aria-label={
                     entry.status === "supported"
                       ? entry.displayName
-                      : gt("{agent}: {reason}", {
-                          agent: entry.displayName,
-                          reason: entry.reason ?? gt("Works with limits"),
-                        })
+                      : gt`${{ agent: entry.displayName }}: ${{ reason: entry.reason ?? gt`Works with limits` }}`
                   }
                 />
               }
@@ -252,10 +249,7 @@ export function WorksWithAgents({
             <TooltipPopup side="top">
               {entry.status === "supported"
                 ? entry.displayName
-                : gt("{agent}: {reason}", {
-                    agent: entry.displayName,
-                    reason: entry.reason ?? gt("Works with limits"),
-                  })}
+                : gt`${{ agent: entry.displayName }}: ${{ reason: entry.reason ?? gt`Works with limits` }}`}
             </TooltipPopup>
           </Tooltip>
         </li>

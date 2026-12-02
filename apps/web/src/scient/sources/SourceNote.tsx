@@ -182,7 +182,7 @@ function useSourceNoteState(input: {
         if (mountedRef.current) {
           setStatus("conflict");
           setSavedElsewhere(remote);
-          setError(gt("This note changed elsewhere. Your text is preserved here."));
+          setError(gt`This note changed elsewhere. Your text is preserved here.`);
         }
         return;
       }
@@ -200,7 +200,7 @@ function useSourceNoteState(input: {
       .catch(async () => {
         if (mountedRef.current) {
           setStatus("error");
-          setError(gt("Note could not be saved. Keep typing or leave and return to retry."));
+          setError(gt`Note could not be saved. Keep typing or leave and return to retry.`);
         }
       })
       .finally(() => {
@@ -475,8 +475,8 @@ function SourceNoteEditor(props: {
           contentEditable={
             <ContentEditable
               className="h-full w-full overflow-y-auto whitespace-pre-wrap break-words outline-none"
-              aria-label={props.label ?? gt("Source note")}
-              aria-placeholder={gt("Add a note…")}
+              aria-label={props.label ?? gt`Source note`}
+              aria-placeholder={gt`Add a note…`}
               placeholder={<span />}
               onBlur={props.onBlur}
             />
@@ -524,7 +524,7 @@ function NotePreview(props: {
       <button
         type="button"
         className="absolute inset-0 cursor-text rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        aria-label={props.editLabel ?? gt("Edit source note")}
+        aria-label={props.editLabel ?? gt`Edit source note`}
         onClick={props.onEdit}
       />
       <div className="pointer-events-none relative px-2 py-1.5 text-start [&_a]:pointer-events-auto [&_button]:pointer-events-auto">
@@ -554,9 +554,7 @@ function InlineNoteEditor(props: {
         onEdit={() => setEditing(true)}
         {...(props.label
           ? {
-              editLabel: gt("Edit {toLocaleLowerCase}", {
-                toLocaleLowerCase: props.label.toLocaleLowerCase(),
-              }),
+              editLabel: gt`Edit ${{ toLocaleLowerCase: props.label.toLocaleLowerCase() }}`,
             }
           : {})}
       />
@@ -658,7 +656,7 @@ function QuickNoteResizeHandle() {
   return (
     <div
       role="button"
-      aria-label={gt("Resize quick note")}
+      aria-label={gt`Resize quick note`}
       tabIndex={0}
       className="absolute end-0 bottom-0 z-10 size-8 cursor-nwse-resize touch-none outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       onPointerDown={(event) => {
@@ -768,11 +766,11 @@ export function useSourceNoteControls(props: {
                 <T>Quick note</T>
               </p>
               <div className="flex items-center gap-px">
-                <ScientTooltip content={gt("Bold")}>
+                <ScientTooltip content={gt`Bold`}>
                   <Button
                     size="icon-micro"
                     variant={activeFormats.bold ? "selected" : "ghost"}
-                    aria-label={gt("Bold", { $context: "text formatting" })}
+                    aria-label={gt({ context: "text formatting" })`Bold`}
                     aria-pressed={activeFormats.bold}
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={() => applyFormat("bold")}
@@ -782,11 +780,11 @@ export function useSourceNoteControls(props: {
                     </span>
                   </Button>
                 </ScientTooltip>
-                <ScientTooltip content={gt("Italic")}>
+                <ScientTooltip content={gt`Italic`}>
                   <Button
                     size="icon-micro"
                     variant={activeFormats.italic ? "selected" : "ghost"}
-                    aria-label={gt("Italic", { $context: "text formatting" })}
+                    aria-label={gt({ context: "text formatting" })`Italic`}
                     aria-pressed={activeFormats.italic}
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={() => applyFormat("italic")}
@@ -797,11 +795,11 @@ export function useSourceNoteControls(props: {
                   </Button>
                 </ScientTooltip>
               </div>
-              <ScientTooltip content={gt("Close quick note")}>
+              <ScientTooltip content={gt`Close quick note`}>
                 <PopoverClose
                   className="justify-self-end"
                   render={
-                    <Button size="icon-xs" variant="ghost" aria-label={gt("Close quick note")} />
+                    <Button size="icon-xs" variant="ghost" aria-label={gt`Close quick note`} />
                   }
                 >
                   <X />

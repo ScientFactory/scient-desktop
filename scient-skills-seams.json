@@ -211,6 +211,11 @@
       "purpose": "Carry provider-native mutation capability and truthful read-only explanations in provider snapshots."
     },
     {
+      "path": "scripts/knip-check.ts",
+      "anchor": "\"packages/scient-skills\",",
+      "purpose": "Keep the Skills workspace in the unused-export check that T3 moved from package.json into its Knip runner."
+    },
+    {
       "path": "package.json",
       "anchor": "skills:seams:check",
       "purpose": "Expose the fork seam audit as a repository command."

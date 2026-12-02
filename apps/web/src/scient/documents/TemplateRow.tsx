@@ -119,7 +119,7 @@ export function TemplateRow(props: {
 
   return (
     <div className="scient-new-document-bar">
-      <div role="radiogroup" aria-label={gt("Template")}>
+      <div role="radiogroup" aria-label={gt`Template`}>
         <DndContext
           sensors={sensors}
           collisionDetection={closestCenter}
@@ -156,9 +156,7 @@ export function TemplateRow(props: {
               />
             }
           >
-            {chosenInMore
-              ? nameOf(chosenInMore)
-              : gt("More", { $context: "menu of more templates" })}
+            {chosenInMore ? nameOf(chosenInMore) : gt({ context: "menu of more templates" })`More`}
             <ChevronDown aria-hidden="true" />
           </MenuTrigger>
           <MenuPopup
@@ -209,16 +207,16 @@ export function TemplateRow(props: {
       {preview ? <TemplatePreviewDialog {...preview} onClose={() => setPreview(null)} /> : null}
       <TemplateNameDialog
         open={naming !== null}
-        title={naming === "new" ? gt("New template") : gt("Rename template")}
+        title={naming === "new" ? gt`New template` : gt`Rename template`}
         initialName={
           naming === null || naming === "new"
-            ? gt("{name} copy", { name: nameOf(props.selected) })
+            ? gt`${{ name: nameOf(props.selected) }} copy`
             : nameOf(naming.rename)
         }
         actionFor={() =>
           naming === "new"
-            ? gt("Create", { $context: "button, creates the template" })
-            : gt("Rename", { $context: "button, renames the template" })
+            ? gt({ context: "button, creates the template" })`Create`
+            : gt({ context: "button, renames the template" })`Rename`
         }
         onSubmit={async (name) => {
           if (naming === "new") await props.onNewTemplate(name);
@@ -309,7 +307,7 @@ function MoreTemplate(props: {
         <button
           type="button"
           className="scient-template-actions"
-          aria-label={gt("{label} options", { label: props.name })}
+          aria-label={gt`${{ label: props.name }} options`}
           onPointerDown={keepToItself}
           onMouseUp={keepToItself}
           onClick={(event) => {

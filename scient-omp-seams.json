@@ -175,6 +175,11 @@
       "purpose": "List Oh My Pi in provider settings through Scient's provider clients."
     },
     {
+      "path": "scripts/knip-check.ts",
+      "anchor": "\"packages/effect-omp-rpc\",",
+      "purpose": "Keep the Oh My Pi RPC workspace in the unused-export check that T3 moved from package.json into its Knip runner."
+    },
+    {
       "path": "knip.jsonc",
       "anchor": "scripts/qualify-omp-rpc.ts",
       "purpose": "Register the Oh My Pi RPC qualification entry spawned by the catalog workflow."
@@ -261,6 +266,11 @@
       "path": "packages/scient-analytics/fixtures/contract-v11.json",
       "anchor": "\"provider\": \"omp\"",
       "purpose": "Retain external Oh My Pi attribution in the shared generated revision-11 analytics fixture with account and profile event coverage."
+    },
+    {
+      "path": "packages/scient-analytics/fixtures/contract-v12.json",
+      "anchor": "\"provider\": \"omp\"",
+      "purpose": "Retain external Oh My Pi attribution in the shared generated revision-12 analytics fixture with update, startup and install timing."
     },
     {
       "path": ".github/workflows/managed-provider-runtime-update-provider.yml",

@@ -90,7 +90,7 @@ interface PreviewMiniPlayerStoreState {
   readonly removeThread: (ref: ScopedThreadRef) => void;
 }
 
-function previewMiniPlayerSourceKey(source: PreviewMiniPlayerSource): string {
+export function previewMiniPlayerSourceKey(source: PreviewMiniPlayerSource): string {
   return source.kind === "browser"
     ? `browser:${source.tabId}`
     : `device:${encodeURIComponent(source.hostId)}:${encodeURIComponent(source.deviceId)}`;
@@ -207,6 +207,7 @@ export function selectThreadPreviewMiniPlayer(
   return byThreadKey[scopedThreadKey(ref)] ?? null;
 }
 
+// SCIENT-FORK:START — Scient browser presentation matches the floating player by tab.
 export function selectThreadPreviewMiniPlayerTabId(
   byThreadKey: Record<string, PreviewMiniPlayerState>,
   ref: ScopedThreadRef | null | undefined,
@@ -214,3 +215,4 @@ export function selectThreadPreviewMiniPlayerTabId(
   const content = selectThreadPreviewMiniPlayer(byThreadKey, ref)?.content;
   return content?.kind === "browser" ? content.tabId : null;
 }
+// SCIENT-FORK:END

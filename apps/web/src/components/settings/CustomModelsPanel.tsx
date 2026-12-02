@@ -148,7 +148,7 @@ function PrimaryCustomModelsContent(props: ContentProps) {
     <EditableCustomModelsContent {...props} />
   ) : (
     <p className="text-sm text-muted-foreground">
-      {access === "pending" ? gt("Checking access…") : gt("Model setup requires edit access.")}
+      {access === "pending" ? gt`Checking access…` : gt`Model setup requires edit access.`}
     </p>
   );
 }
@@ -164,7 +164,7 @@ function RemoteCustomModelsContent(props: ContentProps) {
     <EditableCustomModelsContent {...props} />
   ) : (
     <p className="text-sm text-muted-foreground">
-      {access === "pending" ? gt("Checking access…") : gt("Model setup requires edit access.")}
+      {access === "pending" ? gt`Checking access…` : gt`Model setup requires edit access.`}
     </p>
   );
 }
@@ -299,8 +299,8 @@ export function EditableCustomModelsContent({
       messages,
     );
     return state
-      ? gt("Key: {name} · {state}", { name: account.name, state })
-      : gt("Key: {name}", { name: account.name });
+      ? gt`Key: ${{ name: account.name }} · ${{ state }}`
+      : gt`Key: ${{ name: account.name }}`;
   };
   const keyConnection = catalog.connections.find(({ id }) => id === choosingKey);
   const onSave = async (input: CustomModelSaveInput) => {
@@ -319,7 +319,7 @@ export function EditableCustomModelsContent({
         setNotice({
           key: connection.id + ":" + model.id,
           revision: catalog.revision,
-          text: error instanceof Error ? error.message : gt("Could not check this model."),
+          text: error instanceof Error ? error.message : gt`Could not check this model.`,
           error: true,
         });
       }
@@ -356,7 +356,7 @@ export function EditableCustomModelsContent({
         setNotice({
           key,
           revision: catalog.revision,
-          text: gt("{agent} · Test passed", { agent: name }),
+          text: gt`${{ agent: name }} · Test passed`,
           error: false,
           agent: target,
         });
@@ -364,7 +364,7 @@ export function EditableCustomModelsContent({
         setNotice({
           key,
           revision: catalog.revision,
-          text: namedTestFailure(name, cause instanceof Error ? cause.message : gt("Test failed.")),
+          text: namedTestFailure(name, cause instanceof Error ? cause.message : gt`Test failed.`),
           error: true,
           agent: target,
         });
@@ -427,7 +427,7 @@ export function EditableCustomModelsContent({
               <Button
                 size="icon-xs"
                 variant="ghost-muted"
-                aria-label={gt("Add model to {connection}", { connection: connection.name })}
+                aria-label={gt`Add model to ${{ connection: connection.name }}`}
                 disabled={busy}
                 onClick={() => setEditor({ target: { connection }, settings: catalog })}
               >
@@ -436,7 +436,7 @@ export function EditableCustomModelsContent({
               <Button
                 size="icon-xs"
                 variant="ghost-muted"
-                aria-label={gt("Manage {connection}", { connection: connection.name })}
+                aria-label={gt`Manage ${{ connection: connection.name }}`}
                 disabled={busy}
                 onClick={() => setManaging({ connection, revision: catalog.revision })}
               >
@@ -461,11 +461,9 @@ export function EditableCustomModelsContent({
               const agentNames =
                 model.instanceIds
                   .map(
-                    (id) =>
-                      agents.find((a) => a.id === id)?.name ??
-                      gt("{agent} (removed)", { agent: id }),
+                    (id) => agents.find((a) => a.id === id)?.name ?? gt`${{ agent: id }} (removed)`,
                   )
-                  .join(", ") || gt("Not connected");
+                  .join(", ") || gt`Not connected`;
               const rowKey = connection.id + ":" + model.id;
               const attachments = model.instanceIds.map((id) => {
                 const provider = providers?.find((entry) => entry.instanceId === id);
@@ -529,15 +527,8 @@ export function EditableCustomModelsContent({
                                 assessment.contextWindow ? (
                                   <p key={id}>
                                     {assessment.maxOutputTokens
-                                      ? gt("{agent}: {context} context, {output} output", {
-                                          agent: name,
-                                          context: assessment.contextWindow.toLocaleString(),
-                                          output: assessment.maxOutputTokens.toLocaleString(),
-                                        })
-                                      : gt("{agent}: {context} context", {
-                                          agent: name,
-                                          context: assessment.contextWindow.toLocaleString(),
-                                        })}
+                                      ? gt`${{ agent: name }}: ${{ context: assessment.contextWindow.toLocaleString() }} context, ${{ output: assessment.maxOutputTokens.toLocaleString() }} output`
+                                      : gt`${{ agent: name }}: ${{ context: assessment.contextWindow.toLocaleString() }} context`}
                                     {assessment.source ? " · " + assessment.source : ""}
                                   </p>
                                 ) : (
@@ -566,7 +557,7 @@ export function EditableCustomModelsContent({
                   <Button
                     size="icon-xs"
                     variant="ghost-muted"
-                    aria-label={gt("Edit {model}", { model: model.name })}
+                    aria-label={gt`Edit ${{ model: model.name }}`}
                     disabled={busy}
                     onClick={() => setEditor({ target: { connection, model }, settings: catalog })}
                   >
@@ -575,7 +566,7 @@ export function EditableCustomModelsContent({
                   <Button
                     size="icon-xs"
                     variant="ghost-muted"
-                    aria-label={gt("Remove model {model}", { model: model.name })}
+                    aria-label={gt`Remove model ${{ model: model.name }}`}
                     disabled={busy}
                     onClick={() => {
                       setRemoveError(null);
@@ -591,14 +582,14 @@ export function EditableCustomModelsContent({
           <div className="flex flex-wrap items-center gap-2 px-1 text-xs text-muted-foreground">
             <span className="mr-auto">
               {keyMissing(connection)
-                ? gt("Key unavailable")
+                ? gt`Key unavailable`
                 : accountFor(connection)
                   ? keyLine(accountFor(connection)!)
                   : connection.accountId
-                    ? gt("Checking saved key…")
+                    ? gt`Checking saved key…`
                     : connection.credentialId
-                      ? gt("API key saved")
-                      : gt("No key needed")}
+                      ? gt`API key saved`
+                      : gt`No key needed`}
             </span>
             {keyMissing(connection) && !dedicated(connection) && accounts.data ? (
               <Button
@@ -718,16 +709,12 @@ export function EditableCustomModelsContent({
         <DialogPopup>
           <DialogHeader>
             <DialogTitle>
-              {gt("Remove {name}?", {
-                name: removing?.model?.name ?? removing?.connection.name ?? "",
-              })}
+              {gt`Remove ${{ name: removing?.model?.name ?? removing?.connection.name ?? "" }}?`}
             </DialogTitle>
             <DialogDescription>
               {removing?.model
-                ? gt("Removes this model from connected agents. The connection and key are kept.")
-                : gt(
-                    "Removes this connection, its saved key and its models from connected agents.",
-                  )}
+                ? gt`Removes this model from connected agents. The connection and key are kept.`
+                : gt`Removes this connection, its saved key and its models from connected agents.`}
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
@@ -775,7 +762,7 @@ export function EditableCustomModelsContent({
                     })
                     .catch((cause) =>
                       setRemoveError(
-                        cause instanceof Error ? cause.message : gt("Could not remove connection."),
+                        cause instanceof Error ? cause.message : gt`Could not remove connection.`,
                       ),
                     )
                     .finally(() => setBusy(false));
@@ -802,7 +789,7 @@ export function CustomModelsPanel() {
   return (
     <SettingsPageContainer>
       <SettingsSection
-        title={gt("Custom models")}
+        title={gt`Custom models`}
         id="custom-models"
         variant="plain"
         icon={<BrainCircuitIcon className="size-4 text-muted-foreground" />}
@@ -821,7 +808,7 @@ export function CustomModelsPanel() {
         {environments.length > 1 ? (
           <div className="mb-5 max-w-xs">
             <Choice
-              label={gt("Execution environment")}
+              label={gt`Execution environment`}
               value={environment?.environmentId ?? ""}
               onChange={setSelected}
             >

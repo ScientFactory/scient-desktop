@@ -4,7 +4,7 @@ import type {
   FeedbackScreen,
   FeedbackSource,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, plural, part, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
@@ -39,19 +39,19 @@ function openedFrom(source: FeedbackSource, screen: FeedbackScreen, resolve: Mes
   const from = resolve(SOURCE_LABELS[source]);
   switch (screen) {
     case "chat":
-      return resolve(msg("{source}, in a conversation", { source: from }));
+      return resolve(msg`${{ source: from }}, in a conversation`);
     case "settings":
-      return resolve(msg("{source}, in Settings", { source: from }));
+      return resolve(msg`${{ source: from }}, in Settings`);
     case "other":
       return from;
   }
 }
 
-const PLATFORM_LABELS: Record<FeedbackAppDetails["platform"], string> = {
+const PLATFORM_LABELS: Record<FeedbackAppDetails["platform"], string | Msg> = {
   darwin: "macOS",
   win32: "Windows",
   linux: "Linux",
-  other: msg("Other", { $context: "operating system" }),
+  other: msg({ context: "operating system" })`Other`,
 };
 
 function recentProblems(details: FeedbackAppDetails, resolve: MessageResolver): string {
@@ -59,25 +59,20 @@ function recentProblems(details: FeedbackAppDetails, resolve: MessageResolver): 
   if (details.recentFailures.length > 0) {
     parts.push(
       resolve(
-        msg(
-          "{count, plural, one {{count} failed operation, by name and trace ID} other {{count} failed operations, by name and trace ID}}",
-          { count: details.recentFailures.length },
-        ),
+        msg`${plural({ count: details.recentFailures.length }, { one: part`${{ count: details.recentFailures.length }} failed operation, by name and trace ID`, other: part`${{ count: details.recentFailures.length }} failed operations, by name and trace ID` })}`,
       ),
     );
   }
   if (details.rendererCrashes24h > 0) {
     parts.push(
       resolve(
-        msg("{count, plural, one {{count} window crash} other {{count} window crashes}}", {
-          count: details.rendererCrashes24h,
-        }),
+        msg`${plural({ count: details.rendererCrashes24h }, { one: part`${{ count: details.rendererCrashes24h }} window crash`, other: part`${{ count: details.rendererCrashes24h }} window crashes` })}`,
       ),
     );
   }
   return parts.length === 0
     ? resolve(msg("None in the last day"))
-    : resolve(msg("{problems}, in the last day", { problems: parts.join("; ") }));
+    : resolve(msg`${{ problems: parts.join("; ") }}, in the last day`);
 }
 
 /** The "What's sent" list: one row per part of the report the app will upload. */
@@ -87,13 +82,13 @@ export function feedbackPreviewRows(
 ): ReadonlyArray<FeedbackPreviewRow> {
   const { details } = input;
   const rows: Array<FeedbackPreviewRow> = [];
-  const asShown = resolve(msg("As shown", { $context: "sent as it is shown above" }));
+  const asShown = resolve(msg({ context: "sent as it is shown above" })`As shown`);
   if (input.message.trim().length > 0) {
     rows.push({ label: resolve(msg("Your message")), value: resolve(msg("As written")) });
   }
   if (input.error !== null) {
     rows.push({
-      label: resolve(msg("Error", { $context: "the error attached to a feedback report" })),
+      label: resolve(msg({ context: "the error attached to a feedback report" })`Error`),
       value:
         input.error.code || input.error.class
           ? resolve(msg("As shown, with its error code"))
@@ -113,7 +108,7 @@ export function feedbackPreviewRows(
   rows.push(
     { label: resolve(msg("Scient version")), value: `${details.version} (${details.channel})` },
     {
-      label: resolve(msg("System", { $context: "operating system" })),
+      label: resolve(msg({ context: "operating system" })`System`),
       value: `${resolve(PLATFORM_LABELS[details.platform])} ${details.osVersion}, ${details.arch}, ${details.locale}`,
     },
     { label: resolve(msg("Recent problems")), value: recentProblems(details, resolve) },

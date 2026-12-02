@@ -322,7 +322,7 @@ function FileName(props: { readonly name: string; readonly onEnter: (() => void)
         <button
           type="button"
           className="scient-new-document-enter"
-          aria-label={gt("Name the file")}
+          aria-label={gt`Name the file`}
           onMouseDown={(event) => event.preventDefault()}
           onClick={props.onEnter}
         >
@@ -353,8 +353,8 @@ function NameLine(props: {
       <input
         ref={field}
         data-document-name=""
-        aria-label={gt("Document name")}
-        placeholder={gt("Document name")}
+        aria-label={gt`Document name`}
+        placeholder={gt`Document name`}
         value={value}
         spellCheck={false}
         onChange={(event) => setValue(event.target.value)}

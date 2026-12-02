@@ -12,7 +12,7 @@ import type {
   ProviderInstanceId,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { EllipsisIcon, PlusIcon } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 
@@ -128,15 +128,9 @@ export function ActionFeedback({
       {testResult ? (
         <p role="status" className="text-xs text-muted-foreground">
           {testResult.outcome === "ok"
-            ? gt("{outcome} · {count, plural, one {{count} tool} other {{count} tools}}", {
-                outcome: messages(TEST_OUTCOME_LABELS[testResult.outcome]),
-                count: testResult.tools.length,
-              })
+            ? gt`${{ outcome: messages(TEST_OUTCOME_LABELS[testResult.outcome]) }} · ${plural({ count: testResult.tools.length }, { one: part`${{ count: testResult.tools.length }} tool`, other: part`${{ count: testResult.tools.length }} tools` })}`
             : testResult.message
-              ? gt("{outcome} · {message}", {
-                  outcome: messages(TEST_OUTCOME_LABELS[testResult.outcome]),
-                  message: testResult.message,
-                })
+              ? gt`${{ outcome: messages(TEST_OUTCOME_LABELS[testResult.outcome]) }} · ${{ message: testResult.message }}`
               : messages(TEST_OUTCOME_LABELS[testResult.outcome])}
         </p>
       ) : null}
@@ -164,11 +158,7 @@ function ItemMenu({
     <Menu>
       <MenuTrigger
         render={
-          <Button
-            size="icon-sm"
-            variant="ghost-muted"
-            aria-label={gt("More for {name}", { name })}
-          />
+          <Button size="icon-sm" variant="ghost-muted" aria-label={gt`More for ${{ name }}`} />
         }
       >
         <EllipsisIcon aria-hidden />
@@ -176,7 +166,7 @@ function ItemMenu({
       <MenuPopup align="end">
         {target ? (
           <MenuItem onClick={() => open(target)}>
-            {gt("Open", { $context: "verb, opens an extension's page" })}
+            {gt({ context: "verb, opens an extension's page" })`Open`}
           </MenuItem>
         ) : null}
         {target && children ? <MenuSeparator /> : null}
@@ -199,18 +189,18 @@ function ConnectorMenuItems({
   return (
     <>
       <MenuItem disabled={actions.locked || !allowed.canTest} onClick={() => void actions.test()}>
-        {gt("Test", { $context: "verb, tests a connector" })}
+        {gt({ context: "verb, tests a connector" })`Test`}
       </MenuItem>
       {connector.auth.type === "oauth" ? (
         <MenuItem disabled={!actions.canSignIn} onClick={() => void actions.signIn()}>
-          {connector.status === "connected" ? gt("Sign in again") : gt("Sign in")}
+          {connector.status === "connected" ? gt`Sign in again` : gt`Sign in`}
         </MenuItem>
       ) : null}
       <MenuItem
         disabled={actions.locked}
         onClick={() => void actions.setEnabled(!connector.enabled)}
       >
-        {connector.enabled ? gt("Turn off") : gt("Turn on")}
+        {connector.enabled ? gt`Turn off` : gt`Turn on`}
       </MenuItem>
       {connector.local !== undefined ? (
         <MenuItem disabled={actions.locked} onClick={() => void actions.restart()}>
@@ -311,9 +301,7 @@ export function ConnectorItem({
         connector.url
       }
       status={
-        actions.busy === "sign-in"
-          ? gt("Opening sign-in…")
-          : connectorStatusText(connector, messages)
+        actions.busy === "sign-in" ? gt`Opening sign-in…` : connectorStatusText(connector, messages)
       }
       trailing={
         <ItemMenu name={entry ? entryName(entry) : connector.displayName} target={target}>
@@ -365,7 +353,7 @@ function NewEntryItem({ entry }: { readonly entry: DiscoverEntry }) {
         name={name}
         iconUrl={entry.iconUrl}
         tagline={entryTagline(entry)}
-        status={actions.busy === "add" ? gt("Adding…") : null}
+        status={actions.busy === "add" ? gt`Adding…` : null}
         trailing={
           entry.installedConnectorId === undefined ? (
             actions.canAdd || entryNeedsSetup(entry) ? (
@@ -378,11 +366,7 @@ function NewEntryItem({ entry }: { readonly entry: DiscoverEntry }) {
                     : void actions.add(agents)
                 }
                 trigger={
-                  <Button
-                    size="icon-sm"
-                    variant="ghost-muted"
-                    aria-label={gt("Add {name}", { name })}
-                  >
+                  <Button size="icon-sm" variant="ghost-muted" aria-label={gt`Add ${{ name }}`}>
                     <PlusIcon aria-hidden />
                   </Button>
                 }
@@ -391,7 +375,7 @@ function NewEntryItem({ entry }: { readonly entry: DiscoverEntry }) {
               <Button
                 size="icon-sm"
                 variant="ghost-muted"
-                aria-label={gt("Why {name} can't be added", { name })}
+                aria-label={gt`Why ${{ name }} can't be added`}
                 onClick={() => open(target)}
               >
                 <PlusIcon aria-hidden />
@@ -437,7 +421,7 @@ function PluginMenuItems({
           disabled={actions.locked}
           onClick={() => void actions.setEnabled(!plugin.enabled)}
         >
-          {plugin.enabled ? gt("Turn off") : gt("Turn on")}
+          {plugin.enabled ? gt`Turn off` : gt`Turn on`}
         </MenuItem>
       ) : null}
       {plugin.canRemove ? (
@@ -463,10 +447,10 @@ export function PluginItem({ plugin }: { readonly plugin: ScientPluginSummary })
       name={plugin.displayName}
       glyph={pluginGlyph(plugin)}
       tagline={plugin.description}
-      type={plugin.origin === "built-in" ? undefined : gt("Plugin")}
+      type={plugin.origin === "built-in" ? undefined : gt`Plugin`}
       status={
         plugin.origin === "bundle" && !plugin.enabled
-          ? gt("Off", { $context: "connector status, turned off" })
+          ? gt({ context: "connector status, turned off" })`Off`
           : null
       }
       trailing={
@@ -517,15 +501,15 @@ export function ProviderPluginItem({
       tagline={plugin.description}
       status={
         !plugin.enabled
-          ? gt("Off", { $context: "connector status, turned off" })
+          ? gt({ context: "connector status, turned off" })`Off`
           : keyStatus
             ? keyStatus
             : plugin.apps?.length
               ? plugin.apps.some((app) => !app.enabled)
-                ? gt("Disabled in Codex")
+                ? gt`Disabled in Codex`
                 : plugin.apps.every((app) => app.connected)
-                  ? gt("Connected")
-                  : gt("Needs sign-in")
+                  ? gt`Connected`
+                  : gt`Needs sign-in`
               : null
       }
       trailing={
@@ -535,7 +519,7 @@ export function ProviderPluginItem({
               disabled={actions.locked}
               onClick={() => void actions.setEnabled(!plugin.enabled)}
             >
-              {plugin.enabled ? gt("Turn off") : gt("Turn on")}
+              {plugin.enabled ? gt`Turn off` : gt`Turn on`}
             </MenuItem>
           ) : null}
           {plugin.canUninstall === true ? (
@@ -563,9 +547,7 @@ export function mcpServerSummary(
   return server.toolCount === undefined
     ? undefined
     : resolve(
-        msg("{count, plural, one {{count} tool} other {{count} tools}}", {
-          count: server.toolCount,
-        }),
+        msg`${plural({ count: server.toolCount }, { one: part`${{ count: server.toolCount }} tool`, other: part`${{ count: server.toolCount }} tools` })}`,
       );
 }
 
@@ -596,7 +578,7 @@ export function ProviderServerItem({
       // An app the agent has through its own account, not a server it runs.
       type={
         server.scope === "chatgpt" || server.scope === "claudeai"
-          ? gt("App", { $context: "a ChatGPT app" })
+          ? gt({ context: "a ChatGPT app" })`App`
           : undefined
       }
       tagline={server.error ?? mcpServerSummary(server, messages)}
@@ -605,7 +587,7 @@ export function ProviderServerItem({
         <ItemMenu name={server.name} target={target}>
           {server.canStartSignIn === true || server.connectUrl ? (
             <MenuItem disabled={actions.locked} onClick={() => void actions.signIn()}>
-              {providerServerConnectLabel(server, messages) ?? gt("Sign in")}
+              {providerServerConnectLabel(server, messages) ?? gt`Sign in`}
             </MenuItem>
           ) : null}
         </ItemMenu>
@@ -665,7 +647,7 @@ export function ProviderAppConnect({
           )
         }
       >
-        {gt("Connect in ChatGPT")}
+        {gt`Connect in ChatGPT`}
       </Button>
       <ActionFeedback feedback={lock.feedback} />
     </>

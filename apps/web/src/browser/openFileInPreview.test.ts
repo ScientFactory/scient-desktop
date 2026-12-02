@@ -10,7 +10,8 @@ describe("workspace file link routing", () => {
   it.each(["paper.pdf", "sources/PAPER.PDF", "paper.pdf?download=1", "paper.pdf#page=4"])(
     "routes PDF link %s to the Scient file surface",
     (path) => {
-      expect(isBrowserPreviewFile(path)).toBe(true);
+      // A workspace filename may hold `?` or `#`; link routing strips them, file checks do not.
+      expect(isBrowserPreviewFile(path.split(/[?#]/u, 1)[0] ?? "")).toBe(true);
       expect(resolveWorkspaceFileLinkOpenTarget(path)).toBe("file");
     },
   );

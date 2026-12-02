@@ -392,10 +392,10 @@ function SidebarUpdateControl({
         : showUpdateDetails
           ? state
             ? getDesktopUpdateButtonTooltip(state, messages)
-            : gt("Update available")
+            : gt`Update available`
           : showCheckIcon
-            ? gt("Checking for updates…")
-            : (idleTooltip?.title ?? gt("Check for updates"));
+            ? gt`Checking for updates…`
+            : (idleTooltip?.title ?? gt`Check for updates`);
   const disabled = showCheckIcon
     ? true
     : runsEverything
@@ -526,11 +526,11 @@ function SidebarUpdateControl({
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: gt("Could not check for updates"),
+            title: gt`Could not check for updates`,
             description:
               updatesDenial ??
               result.state.message ??
-              gt("Automatic updates are not available in this build."),
+              gt`Automatic updates are not available in this build.`,
           }),
         );
       })
@@ -538,8 +538,8 @@ function SidebarUpdateControl({
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: gt("Could not check for updates"),
-            description: thrownErrorMessage(error, m) ?? gt("Update check failed."),
+            title: gt`Could not check for updates`,
+            description: thrownErrorMessage(error, m) ?? gt`Update check failed.`,
           }),
         );
       });
@@ -553,6 +553,7 @@ function SidebarUpdateControl({
     const bridge = window.desktopBridge;
     setAskingPass(null);
     // SCIENT-FORK:END
+    if (!everything.hasUpdates && localUpdateVersion === null) return;
     setIsActionPending(true);
     const result = await settlePromise(() =>
       everything.run({
@@ -576,8 +577,8 @@ function SidebarUpdateControl({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt("Could not update everything"),
-          description: thrownErrorMessage(error, m) ?? gt("An unexpected error occurred."),
+          title: gt`Could not update everything`,
+          description: thrownErrorMessage(error, m) ?? gt`An unexpected error occurred.`,
         }),
       );
     }
@@ -658,9 +659,9 @@ function SidebarUpdateControl({
       type="button"
       aria-label={
         isDownloading && updateLabel
-          ? gt("Downloading update ({progress})", { progress: updateLabel })
+          ? gt`Downloading update (${{ progress: updateLabel }})`
           : updateLabel
-            ? gt("{label}: {tooltip}", { label: updateLabel, tooltip })
+            ? gt`${{ label: updateLabel }}: ${{ tooltip }}`
             : tooltip
       }
       aria-disabled={isInteractionDisabled || undefined}
@@ -855,7 +856,7 @@ function SidebarUpdateControl({
         {showReleaseNotesPopover && state ? (
           <PopoverPopup
             align="center"
-            aria-label={gt("Update release notes")}
+            aria-label={gt`Update release notes`}
             initialFocus={false}
             onKeyDownCapture={(event) => {
               if (

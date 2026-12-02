@@ -428,7 +428,7 @@ function WorkStep({
   const gt = useGT();
   if (step.kind === "reasoning") {
     return (
-      <Disclosure summary={gt("Thought", { $context: "noun, the agent's reasoning" })}>
+      <Disclosure summary={gt({ context: "noun, the agent's reasoning" })`Thought`}>
         <ChatMarkdown
           text={step.reasoning.text}
           cwd={undefined}
@@ -468,11 +468,11 @@ function WorkEntry({
   const details: ReactNode[] = [];
   if (entry._tag === "tool") {
     if (entry.command)
-      details.push(<BoundedBlock key="command" label={gt("Command")} text={entry.command} />);
+      details.push(<BoundedBlock key="command" label={gt`Command`} text={entry.command} />);
     if (entry.detail)
-      details.push(<BoundedBlock key="detail" label={gt("Details")} text={entry.detail} />);
+      details.push(<BoundedBlock key="detail" label={gt`Details`} text={entry.detail} />);
     if (entry.output)
-      details.push(<BoundedBlock key="output" label={gt("Output")} text={entry.output} />);
+      details.push(<BoundedBlock key="output" label={gt`Output`} text={entry.output} />);
     if (entry.changedFiles.length > 0) {
       details.push(
         <ChangedFiles
@@ -484,7 +484,7 @@ function WorkEntry({
       );
     }
   } else if ((entry._tag === "task" || entry._tag === "notice") && entry.detail) {
-    details.push(<BoundedBlock key="detail" label={gt("Details")} text={entry.detail} />);
+    details.push(<BoundedBlock key="detail" label={gt`Details`} text={entry.detail} />);
   } else if (entry._tag === "plan-steps") {
     details.push(
       <ol key="steps" className="list-decimal ps-5 text-sm">

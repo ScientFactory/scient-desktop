@@ -4,7 +4,7 @@ import type {
   OrchestrationV2AppThread,
 } from "@t3tools/contracts";
 import { importTimesShiftedNotice } from "@scientfactory/conversation";
-import { msg, T, useMessages, Var } from "gt-react";
+import { msg, T, useMessages, Var, plural, part } from "gt-react";
 import { ImportIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
@@ -20,37 +20,32 @@ function omissionLabel(
 ): string {
   switch (omission._tag) {
     case "work-log-excluded":
-      return resolve(
-        msg("the work log", { $context: "item in a list of what an import left out" }),
-      );
+      return resolve(msg({ context: "item in a list of what an import left out" })`the work log`);
     case "reasoning-excluded":
-      return resolve(msg("reasoning", { $context: "item in a list of what an import left out" }));
+      return resolve(msg({ context: "item in a list of what an import left out" })`reasoning`);
     case "range-truncated":
       return resolve(
-        msg("messages after message {number}", {
-          number: omission.throughMessageN,
-          $context: "item in a list of what an import left out",
-        }),
+        msg({
+          context: "item in a list of what an import left out",
+        })`messages after message ${{ number: omission.throughMessageN }}`,
       );
     case "running-turn-omitted":
       return resolve(
-        msg("a turn that was still running", {
-          $context: "item in a list of what an import left out",
-        }),
+        msg({
+          context: "item in a list of what an import left out",
+        })`a turn that was still running`,
       );
     case "attachments-unavailable":
       return resolve(
-        msg(
-          "{count, plural, one {{count} unavailable attachment} other {{count} unavailable attachments}}",
-          { count: omission.count, $context: "item in a list of what an import left out" },
-        ),
+        msg({
+          context: "item in a list of what an import left out",
+        })`${plural({ count: omission.count }, { one: part`${{ count: omission.count }} unavailable attachment`, other: part`${{ count: omission.count }} unavailable attachments` })}`,
       );
     case "records-skipped":
       return resolve(
-        msg(
-          "{count, plural, one {{count} unsupported record} other {{count} unsupported records}}",
-          { count: omission.count, $context: "item in a list of what an import left out" },
-        ),
+        msg({
+          context: "item in a list of what an import left out",
+        })`${plural({ count: omission.count }, { one: part`${{ count: omission.count }} unsupported record`, other: part`${{ count: omission.count }} unsupported records` })}`,
       );
   }
 }
@@ -58,11 +53,9 @@ function omissionLabel(
 function listLabels(labels: ReadonlyArray<string>, resolve: MessageResolver): string {
   if (labels.length <= 1) return labels.join("");
   return resolve(
-    msg("{items} and {last}", {
-      items: labels.slice(0, -1).join(", "),
-      last: labels.at(-1),
-      $context: "joins the last item of a list",
-    }),
+    msg({
+      context: "joins the last item of a list",
+    })`${{ items: labels.slice(0, -1).join(", ") }} and ${{ last: labels.at(-1) }}`,
   );
 }
 
@@ -98,7 +91,7 @@ export function conversationImportNotice(
             ? resolve(msg("Text copied from a Scient Markdown export, which anyone can edit."))
             : resolve(msg("Copied from a Scient conversation file, which anyone can edit.")),
       omitted.length > 0
-        ? resolve(msg("Not included: {list}.", { list: listLabels(omitted, resolve) }))
+        ? resolve(msg`Not included: ${{ list: listLabels(omitted, resolve) }}.`)
         : null,
       // The file's own notes, which the server keeps only when no omission says the same.
       ...new Set(conversationImport.notices ?? []),
@@ -157,9 +150,7 @@ export function ConversationImportProvenanceBadge({
           <span>
             ·{" "}
             {messages(
-              msg("{count, plural, one {{count} omission} other {{count} omissions}}", {
-                count: conversationImport.omissions.length,
-              }),
+              msg`${plural({ count: conversationImport.omissions.length }, { one: part`${{ count: conversationImport.omissions.length }} omission`, other: part`${{ count: conversationImport.omissions.length }} omissions` })}`,
             )}
           </span>
         ) : null}

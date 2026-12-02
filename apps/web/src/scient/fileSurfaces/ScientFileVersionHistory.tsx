@@ -1,10 +1,11 @@
-import type {
-  EnvironmentId,
-  ProjectFilePublicationAttention,
-  ProjectListFileVersionsResult,
-  ProjectReadFileResult,
+import {
   ProjectWriteFileInput,
+  type EnvironmentId,
+  type ProjectFilePublicationAttention,
+  type ProjectListFileVersionsResult,
+  type ProjectReadFileResult,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import type { DocumentPersistenceCurrentReview } from "@scientfactory/scient-document";
 import { History } from "lucide-react";
 import { msg, T, useGT, Var } from "gt-react";
@@ -23,6 +24,8 @@ import { documentCurrentMissingReview } from "~/scient/markdownEditor/persistenc
 import { m } from "~/i18n/messages";
 import { randomUUID } from "~/lib/utils";
 import { OverleafKeptCopies } from "~/scient/overleaf/OverleafKeptCopies";
+
+const isWritableFilePath = Schema.is(ProjectWriteFileInput.fields.relativePath);
 
 type Version = ProjectListFileVersionsResult["versions"][number];
 type CurrentReview =
@@ -163,10 +166,10 @@ function ScientFileVersionHistoryPanel(props: {
         <div
           className="flex flex-col gap-2"
           role="group"
-          aria-label={gt("Reviewed current disk version")}
+          aria-label={gt`Reviewed current disk version`}
         >
           <p className="font-medium">
-            {props.currentReview.missing ? gt("The file is not on disk") : gt("On disk now")}
+            {props.currentReview.missing ? gt`The file is not on disk` : gt`On disk now`}
           </p>
           <p>
             <T>Continuing applies only to this version and keeps your text.</T>
@@ -215,11 +218,11 @@ function ScientFileVersionHistoryPanel(props: {
       {props.history ? (
         <>
           <p>
-            {gt("{bytes} retained bytes", { bytes: props.history.retainedBytes.toLocaleString() })}
+            {gt`${{ bytes: props.history.retainedBytes.toLocaleString() }} retained bytes`}
             {" · "}
             {props.history.limitBytes === null
-              ? gt("No retention limit configured")
-              : gt("Limit {bytes} bytes", { bytes: props.history.limitBytes.toLocaleString() })}
+              ? gt`No retention limit configured`
+              : gt`Limit ${{ bytes: props.history.limitBytes.toLocaleString() }} bytes`}
           </p>
           {props.history.versions.length === 0 ? (
             <p>
@@ -231,12 +234,12 @@ function ScientFileVersionHistoryPanel(props: {
                 <li key={version.versionId} className="flex flex-col gap-1">
                   <span>
                     {new Date(version.retainedAt).toLocaleString()} ·{" "}
-                    {gt("{bytes} bytes", { bytes: version.byteLength.toLocaleString() })}
+                    {gt`${{ bytes: version.byteLength.toLocaleString() }} bytes`}
                   </span>
                   <span className="break-all text-muted-foreground">
                     {version.versionId}
                     {version.revision === null
-                      ? ` · ${gt("Revision unavailable")}`
+                      ? ` · ${gt`Revision unavailable`}`
                       : ` · ${version.revision}`}
                   </span>
                   <div className="flex flex-wrap gap-1">
@@ -338,7 +341,7 @@ function ScientFileVersionHistoryPanel(props: {
         <div
           className="flex flex-col gap-2"
           role="group"
-          aria-label={gt("Confirm discard retained version")}
+          aria-label={gt`Confirm discard retained version`}
         >
           <p>
             <T>
@@ -377,7 +380,7 @@ function ScientFileVersionHistoryPanel(props: {
           onSubmit={(event) => {
             event.preventDefault();
             const path = normalizeRenamePath(destination, props.relativePath);
-            if (path === null) {
+            if (!isWritableFilePath(path)) {
               setInvalidPath(true);
               return;
             }
@@ -394,7 +397,7 @@ function ScientFileVersionHistoryPanel(props: {
           </p>
           <Input
             size="compact"
-            aria-label={gt("Copy file path")}
+            aria-label={gt`Copy file path`}
             value={destination}
             disabled={props.busy}
             onChange={(event) => {
@@ -567,8 +570,8 @@ export function ScientFileVersionHistory(props: {
           <Button
             size="icon-sm"
             variant="ghost"
-            aria-label={gt("Retained file versions")}
-            title={gt("Retained file versions")}
+            aria-label={gt`Retained file versions`}
+            title={gt`Retained file versions`}
           />
         }
       >
@@ -737,7 +740,7 @@ export function ScientFileVersionHistory(props: {
                       },
                     });
                     if (result._tag !== "Success") {
-                      setError(gt("The notebook version could not be restored."));
+                      setError(gt`The notebook version could not be restored.`);
                       return false;
                     }
                     refreshProjectEntriesQuery(props.environmentId, props.cwd);

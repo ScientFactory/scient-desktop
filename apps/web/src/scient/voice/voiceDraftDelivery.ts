@@ -106,7 +106,7 @@ function showVoiceDraftNotice(notice: VoiceDraftNotice): void {
     return;
   }
   const open = {
-    children: m(msg("Open", { $context: "verb, opens the draft" })),
+    children: m(msg({ context: "verb, opens the draft" })`Open`),
     onClick: notice.origin.open,
   };
   const title = notice.origin.title;
@@ -123,7 +123,7 @@ function showVoiceDraftNotice(notice: VoiceDraftNotice): void {
           ? {
               type: "info",
               title: title
-                ? m(msg("Transcript saved to “{title}”", { title }))
+                ? m(msg`Transcript saved to “${{ title }}”`)
                 : m(msg("Transcript saved to its draft")),
               description: m(msg("Message not sent.")),
               actionProps: open,
@@ -131,7 +131,7 @@ function showVoiceDraftNotice(notice: VoiceDraftNotice): void {
           : {
               type: "info",
               title: title
-                ? m(msg("Transcript added to “{title}”", { title }))
+                ? m(msg`Transcript added to “${{ title }}”`)
                 : m(msg("Transcript added to its draft")),
               actionProps: open,
             },

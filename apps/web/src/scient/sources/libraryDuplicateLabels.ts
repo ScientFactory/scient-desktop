@@ -5,7 +5,7 @@ import type {
   ScientSourcesDuplicatesResult,
   ScientSourcesOrganizeResult,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
@@ -19,21 +19,21 @@ export const DUPLICATE_LABELS = {
   menuItem: msg("Possible duplicates"),
   title: msg("Possible duplicates"),
   pairsSection: msg("Possible duplicates"),
-  mergedSection: msg("Merged", { $context: "section heading, sources merged earlier" }),
+  mergedSection: msg({ context: "section heading, sources merged earlier" })`Merged`,
   noPairs: msg("No possible duplicates in your Library."),
   noMerges: msg("No merges that can be undone."),
   noMergesAtAll: msg("No merges yet."),
-  canUndo: msg("Can undo", { $context: "filter, merges that can be undone" }),
-  allMerges: msg("All", { $context: "filter, every merge" }),
-  undoneState: msg("Undone", { $context: "state of a merge that was undone" }),
+  canUndo: msg({ context: "filter, merges that can be undone" })`Can undo`,
+  allMerges: msg({ context: "filter, every merge" })`All`,
+  undoneState: msg({ context: "state of a merge that was undone" })`Undone`,
   loadFailed: msg("Possible duplicates could not be loaded"),
   tryAgain: msg("Try again"),
-  merge: msg("Merge", { $context: "verb, button" }),
+  merge: msg({ context: "verb, button" })`Merge`,
   notDuplicates: msg("Not duplicates"),
-  undo: msg("Undo", { $context: "verb, button" }),
-  review: msg("Review", { $context: "verb, button" }),
+  undo: msg({ context: "verb, button" })`Undo`,
+  review: msg({ context: "verb, button" })`Review`,
   keepThis: msg("Keep this one"),
-  suggested: msg("Suggested", { $context: "the copy suggested to keep" }),
+  suggested: msg({ context: "the copy suggested to keep" })`Suggested`,
   mergeFailed: msg("The sources were not merged"),
   notDuplicatesFailed: msg("The sources were not marked"),
   oneGone: msg("One of them is no longer in the Library."),
@@ -49,46 +49,44 @@ export const DUPLICATE_LABELS = {
   untitled: msg("Untitled"),
   automatic: msg("Merged automatically when the Library moved"),
   requested: msg("Merged on request"),
-  keptSide: msg("Kept", { $context: "the copy a merge kept" }),
-  mergedSide: msg("Merged away", { $context: "the copy a merge removed" }),
-  none: msg("none", { $context: "no value for a field" }),
+  keptSide: msg({ context: "the copy a merge kept" })`Kept`,
+  mergedSide: msg({ context: "the copy a merge removed" })`Merged away`,
+  none: msg({ context: "no value for a field" })`none`,
   showMore: msg("Show more"),
   restarted: msg("The list changed, so it starts again from the top."),
 } as const;
 
 /** How a merge's different-value fields read in a sentence. */
-const FIELD_WORDS: Readonly<Record<string, string>> = {
-  type: msg("type", { $context: "a source field named in a sentence" }),
-  customType: msg("type", { $context: "a source field named in a sentence" }),
-  title: msg("title", { $context: "a source field named in a sentence" }),
-  creators: msg("authors", { $context: "a source field named in a sentence" }),
-  issuedRaw: msg("date", { $context: "a source field named in a sentence" }),
-  issuedYear: msg("year", { $context: "a source field named in a sentence" }),
-  abstract: msg("abstract", { $context: "a source field named in a sentence" }),
-  abstractSections: msg("abstract", { $context: "a source field named in a sentence" }),
-  containerTitle: msg("journal", { $context: "a source field named in a sentence" }),
-  publisher: msg("publisher", { $context: "a source field named in a sentence" }),
-  volume: msg("volume", { $context: "a source field named in a sentence" }),
-  issue: msg("issue", { $context: "a source field named in a sentence" }),
-  pages: msg("pages", { $context: "a source field named in a sentence" }),
-  language: msg("language", { $context: "a source field named in a sentence" }),
-  url: msg("web address", { $context: "a source field named in a sentence" }),
-  more: msg("more details", { $context: "a source field named in a sentence" }),
-  identifiers: msg("identifiers", { $context: "a source field named in a sentence" }),
-  attachments: msg("PDF", { $context: "a source field named in a sentence" }),
-  note: msg("note", { $context: "a source field named in a sentence" }),
-  readingStatus: msg("reading state", { $context: "a source field named in a sentence" }),
-  starred: msg("star", { $context: "a source field named in a sentence" }),
-  citationKey: msg("citation key", { $context: "a source field named in a sentence" }),
-  verification: msg("registry check", { $context: "a source field named in a sentence" }),
-  editorialStatus: msg("editorial notices", { $context: "a source field named in a sentence" }),
+const FIELD_WORDS: Readonly<Record<string, string | Msg>> = {
+  type: msg({ context: "a source field named in a sentence" })`type`,
+  customType: msg({ context: "a source field named in a sentence" })`type`,
+  title: msg({ context: "a source field named in a sentence" })`title`,
+  creators: msg({ context: "a source field named in a sentence" })`authors`,
+  issuedRaw: msg({ context: "a source field named in a sentence" })`date`,
+  issuedYear: msg({ context: "a source field named in a sentence" })`year`,
+  abstract: msg({ context: "a source field named in a sentence" })`abstract`,
+  abstractSections: msg({ context: "a source field named in a sentence" })`abstract`,
+  containerTitle: msg({ context: "a source field named in a sentence" })`journal`,
+  publisher: msg({ context: "a source field named in a sentence" })`publisher`,
+  volume: msg({ context: "a source field named in a sentence" })`volume`,
+  issue: msg({ context: "a source field named in a sentence" })`issue`,
+  pages: msg({ context: "a source field named in a sentence" })`pages`,
+  language: msg({ context: "a source field named in a sentence" })`language`,
+  url: msg({ context: "a source field named in a sentence" })`web address`,
+  more: msg({ context: "a source field named in a sentence" })`more details`,
+  identifiers: msg({ context: "a source field named in a sentence" })`identifiers`,
+  attachments: msg({ context: "a source field named in a sentence" })`PDF`,
+  note: msg({ context: "a source field named in a sentence" })`note`,
+  readingStatus: msg({ context: "a source field named in a sentence" })`reading state`,
+  starred: msg({ context: "a source field named in a sentence" })`star`,
+  citationKey: msg({ context: "a source field named in a sentence" })`citation key`,
+  verification: msg({ context: "a source field named in a sentence" })`registry check`,
+  editorialStatus: msg({ context: "a source field named in a sentence" })`editorial notices`,
 };
 
 function joinWords(words: ReadonlyArray<string>, resolve: MessageResolver): string {
   if (words.length <= 1) return words.join("");
-  return resolve(
-    msg("{items} and {last}", { items: words.slice(0, -1).join(", "), last: words.at(-1)! }),
-  );
+  return resolve(msg`${{ items: words.slice(0, -1).join(", ") }} and ${{ last: words.at(-1)! }}`);
 }
 
 function fieldWords(fields: ReadonlyArray<string>, resolve: MessageResolver): string {
@@ -106,12 +104,12 @@ function fieldWords(fields: ReadonlyArray<string>, resolve: MessageResolver): st
 }
 
 const quoted = (title: string | null, resolve: MessageResolver) =>
-  resolve(msg("“{title}”", { title: title ?? resolve(DUPLICATE_LABELS.untitled) }));
+  resolve(msg`“${{ title: title ?? resolve(DUPLICATE_LABELS.untitled) }}”`);
 
 const capitalized = (text: string) => `${text.charAt(0).toLocaleUpperCase()}${text.slice(1)}`;
 
 export function mergedTitleLabel(keptTitle: string | null, resolve: MessageResolver = m): string {
-  return resolve(msg("Merged into {title}", { title: quoted(keptTitle, resolve) }));
+  return resolve(msg`Merged into ${{ title: quoted(keptTitle, resolve) }}`);
 }
 
 /** The toast's second sentence; null when the two had no different values. */
@@ -122,9 +120,7 @@ export function keptDifferentLabel(
   return fields.length === 0
     ? null
     : resolve(
-        msg("Where they differed, the kept one's {fields} stayed.", {
-          fields: fieldWords(fields, resolve),
-        }),
+        msg`Where they differed, the kept one's ${{ fields: fieldWords(fields, resolve) }} stayed.`,
       );
 }
 
@@ -150,24 +146,21 @@ export function mergedRowLabel(
   const { mergedTitle, kept } = merge;
   const merged = quoted(mergedTitle, resolve);
   if (!kept) {
-    return resolve(msg("{merged} merged into a source no longer in your Library", { merged }));
+    return resolve(msg`${{ merged }} merged into a source no longer in your Library`);
   }
   if (kept.title !== mergedTitle) {
-    return resolve(
-      msg("{merged} merged into {kept}", { merged, kept: quoted(kept.title, resolve) }),
-    );
+    return resolve(msg`${{ merged }} merged into ${{ kept: quoted(kept.title, resolve) }}`);
   }
   return merge.differences.length > 0
     ? resolve(
-        msg("Two copies of {merged} merged. Their {fields} differed.", {
-          merged,
+        msg`Two copies of ${{ merged }} merged. Their ${{
           fields: fieldWords(
             merge.differences.map(({ field }) => field),
             resolve,
           ),
-        }),
+        }} differed.`,
       )
-    : resolve(msg("Two copies of {merged} merged", { merged }));
+    : resolve(msg`Two copies of ${{ merged }} merged`);
 }
 
 /**
@@ -184,7 +177,7 @@ export function namedDifferencesLabel(
     fields.map(({ field }) => field),
     resolve,
   );
-  return resolve(msg("{fields} differed.", { fields: capitalized(words) }));
+  return resolve(msg`${{ fields: capitalized(words) }} differed.`);
 }
 
 /** One field the two differed in, with both values: "Volume: none (kept), 12 (merged away)". */
@@ -195,11 +188,7 @@ export function mergeDifferenceLabel(
   const word = fieldWords([difference.field], resolve);
   const value = (text: string | null) => text ?? resolve(DUPLICATE_LABELS.none);
   return resolve(
-    msg("{field}: {kept} (kept), {other} (merged away)", {
-      field: capitalized(word),
-      kept: value(difference.kept),
-      other: value(difference.other),
-    }),
+    msg`${{ field: capitalized(word) }}: ${{ kept: value(difference.kept) }} (kept), ${{ other: value(difference.other) }} (merged away)`,
   );
 }
 
@@ -233,52 +222,49 @@ export function shownOfTotalLabel(
 ): string | null {
   return total > shown
     ? resolve(
-        msg("Showing {shown} of {total}.", {
-          shown: shown.toLocaleString(),
-          total: total.toLocaleString(),
-        }),
+        msg`Showing ${{ shown: shown.toLocaleString() }} of ${{ total: total.toLocaleString() }}.`,
       )
     : null;
 }
 
-const MATCH_WORDS: Readonly<Record<string, string>> = {
+const MATCH_WORDS: Readonly<Record<string, string | Msg>> = {
   "possible-item-match": msg("Same Zotero item"),
   "possible-identifier-match": msg("Same identifier"),
   "possible-pdf-match": msg("Same PDF"),
   "possible-version-match": msg("Same title and first author"),
 };
 
-const REASON_WORDS: Readonly<Record<ScientSourcesDuplicateReason, string>> = {
-  "merge-undone": msg("but their merge was undone", {
-    $context: "after a match reason, why it was not merged",
-  }),
-  "merge-record-unreadable": msg("but the details of an earlier merge of one could not be read", {
-    $context: "after a match reason, why it was not merged",
-  }),
-  "title-missing": msg("but one has no title", {
-    $context: "after a match reason, why it was not merged",
-  }),
-  "titles-differ": msg("but the titles differ", {
-    $context: "after a match reason, why it was not merged",
-  }),
-  "type-unknown": msg("but one has no known type", {
-    $context: "after a match reason, why it was not merged",
-  }),
-  "preprint-and-published": msg("but one is a preprint and the other published", {
-    $context: "after a match reason, why it was not merged",
-  }),
-  "types-differ": msg("but the types differ", {
-    $context: "after a match reason, why it was not merged",
-  }),
-  "arxiv-versions-differ": msg("but different arXiv versions", {
-    $context: "after a match reason, why it was not merged",
-  }),
-  "identifiers-conflict": msg("but other identifiers differ", {
-    $context: "after a match reason, why it was not merged",
-  }),
-  "conflicting-group": msg("but it also links copies that disagree", {
-    $context: "after a match reason, why it was not merged",
-  }),
+const REASON_WORDS: Readonly<Record<ScientSourcesDuplicateReason, string | Msg>> = {
+  "merge-undone": msg({
+    context: "after a match reason, why it was not merged",
+  })`but their merge was undone`,
+  "merge-record-unreadable": msg({
+    context: "after a match reason, why it was not merged",
+  })`but the details of an earlier merge of one could not be read`,
+  "title-missing": msg({
+    context: "after a match reason, why it was not merged",
+  })`but one has no title`,
+  "titles-differ": msg({
+    context: "after a match reason, why it was not merged",
+  })`but the titles differ`,
+  "type-unknown": msg({
+    context: "after a match reason, why it was not merged",
+  })`but one has no known type`,
+  "preprint-and-published": msg({
+    context: "after a match reason, why it was not merged",
+  })`but one is a preprint and the other published`,
+  "types-differ": msg({
+    context: "after a match reason, why it was not merged",
+  })`but the types differ`,
+  "arxiv-versions-differ": msg({
+    context: "after a match reason, why it was not merged",
+  })`but different arXiv versions`,
+  "identifiers-conflict": msg({
+    context: "after a match reason, why it was not merged",
+  })`but other identifiers differ`,
+  "conflicting-group": msg({
+    context: "after a match reason, why it was not merged",
+  })`but it also links copies that disagree`,
 };
 
 /** Why Scient did not merge a pair that shares an item, identifier or PDF; null for the others. */
@@ -291,12 +277,7 @@ export function pairReasonLabel(
 ): string | null {
   const match = MATCH_WORDS[pair.kind];
   return match && pair.reason
-    ? resolve(
-        msg("{match}, {reason}.", {
-          match: resolve(match),
-          reason: resolve(REASON_WORDS[pair.reason]),
-        }),
-      )
+    ? resolve(msg`${{ match: resolve(match) }}, ${{ reason: resolve(REASON_WORDS[pair.reason]) }}.`)
     : null;
 }
 
@@ -306,7 +287,7 @@ export function otherProjectsLabel(
 ): string | null {
   return names.length === 0
     ? null
-    : resolve(msg("Also in {projects}", { projects: joinWords(names, resolve) }));
+    : resolve(msg`Also in ${{ projects: joinWords(names, resolve) }}`);
 }
 
 /** What the pair's two sides differ in, in the order the rows show them. */
@@ -328,14 +309,14 @@ export const DUPLICATE_FIELDS = [
 ] as const;
 export type DuplicateField = (typeof DUPLICATE_FIELDS)[number];
 
-const DIFFERS_WORDS: Record<DuplicateField, string> = {
-  title: msg("title", { $context: "a source field named in a sentence" }),
-  authors: msg("authors", { $context: "a source field named in a sentence" }),
-  year: msg("year", { $context: "a source field named in a sentence" }),
-  journal: msg("journal", { $context: "a source field named in a sentence" }),
-  identifiers: msg("identifiers", { $context: "a source field named in a sentence" }),
-  pdf: msg("PDF", { $context: "a source field named in a sentence" }),
-  projects: msg("projects", { $context: "a source field named in a sentence" }),
+const DIFFERS_WORDS: Record<DuplicateField, string | Msg> = {
+  title: msg({ context: "a source field named in a sentence" })`title`,
+  authors: msg({ context: "a source field named in a sentence" })`authors`,
+  year: msg({ context: "a source field named in a sentence" })`year`,
+  journal: msg({ context: "a source field named in a sentence" })`journal`,
+  identifiers: msg({ context: "a source field named in a sentence" })`identifiers`,
+  pdf: msg({ context: "a source field named in a sentence" })`PDF`,
+  projects: msg({ context: "a source field named in a sentence" })`projects`,
 };
 
 export function differsLabel(
@@ -345,12 +326,12 @@ export function differsLabel(
   return fields.length === 0
     ? resolve(msg("Same details."))
     : resolve(
-        msg("Different {fields}.", {
+        msg`Different ${{
           fields: joinWords(
             fields.map((field) => resolve(DIFFERS_WORDS[field])),
             resolve,
           ),
-        }),
+        }}.`,
       );
 }
 
@@ -420,9 +401,7 @@ export function unrevertedLabel(
 ): string | null {
   return fields && fields.length > 0
     ? resolve(
-        msg("Changes made after the merge were kept: {fields}.", {
-          fields: fieldWords(fields, resolve),
-        }),
+        msg`Changes made after the merge were kept: ${{ fields: fieldWords(fields, resolve) }}.`,
       )
     : null;
 }
@@ -456,9 +435,6 @@ export function damagedReceiptsLabel(count: number, resolve: MessageResolver = m
         ),
       )
     : resolve(
-        msg(
-          "The details of {count} merges could not be read. The sources they name are not merged automatically until their files are repaired.",
-          { count },
-        ),
+        msg`The details of ${{ count }} merges could not be read. The sources they name are not merged automatically until their files are repaired.`,
       );
 }

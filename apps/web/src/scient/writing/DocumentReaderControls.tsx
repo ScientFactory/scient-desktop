@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, Var, plural, part } from "gt-react";
 import {
   ChevronDown,
   ChevronLeft,
@@ -129,8 +129,8 @@ export function ReaderSearchField(props: ReaderSearch & { readonly label: string
         <input
           ref={input}
           value={props.query}
-          placeholder={gt("Search", { $context: "search field placeholder" })}
-          aria-label={gt("Search {document}", { document: props.label })}
+          placeholder={gt({ context: "search field placeholder" })`Search`}
+          aria-label={gt`Search ${{ document: props.label }}`}
           spellCheck={false}
           onFocus={props.onFocus}
           onBlur={() => setExplained(false)}
@@ -163,7 +163,7 @@ export function ReaderSearchField(props: ReaderSearch & { readonly label: string
               </span>
               <button
                 type="button"
-                aria-label={gt("Previous result")}
+                aria-label={gt`Previous result`}
                 disabled={props.total === 0}
                 onClick={() => props.onNavigate(true)}
               >
@@ -171,7 +171,7 @@ export function ReaderSearchField(props: ReaderSearch & { readonly label: string
               </button>
               <button
                 type="button"
-                aria-label={gt("Next result")}
+                aria-label={gt`Next result`}
                 disabled={props.total === 0}
                 onClick={() => props.onNavigate(false)}
               >
@@ -275,8 +275,8 @@ export function DocumentReaderControls(props: {
         className="scient-pdf-action-sidebar"
         label={
           props.sidebarOpen
-            ? gt("Hide {document} sidebar", { document: props.label })
-            : gt("Show {document} sidebar", { document: props.label })
+            ? gt`Hide ${{ document: props.label }} sidebar`
+            : gt`Show ${{ document: props.label }} sidebar`
         }
         onClick={props.onToggleSidebar}
       >
@@ -287,7 +287,7 @@ export function DocumentReaderControls(props: {
           <div className="scient-pdf-toolbar-separator" />
           <ReaderButton
             className="scient-pdf-action-page-step"
-            label={gt("Previous page")}
+            label={gt`Previous page`}
             disabled={!props.ready || props.page <= 1}
             onClick={() => props.onPage(props.page - 1)}
           >
@@ -297,7 +297,7 @@ export function DocumentReaderControls(props: {
             <input
               value={pageInput}
               inputMode="numeric"
-              aria-label={gt("Page number")}
+              aria-label={gt`Page number`}
               // As wide as the longest page number, with two digits as the minimum.
               style={{ width: `calc(${Math.max(2, String(props.pageCount).length)}ch + 12px)` }}
               disabled={!props.ready}
@@ -313,16 +313,14 @@ export function DocumentReaderControls(props: {
               }}
             />
             <span
-              aria-label={gt("{count, plural, other {{count} pages}}", {
-                count: props.pageCount,
-              })}
+              aria-label={gt`${plural({ count: props.pageCount }, { other: part`${{ count: props.pageCount }} pages` })}`}
             >
               / {props.pageCount || "–"}
             </span>
           </div>
           <ReaderButton
             className="scient-pdf-action-page-step"
-            label={gt("Next page")}
+            label={gt`Next page`}
             disabled={!props.ready || props.page >= props.pageCount}
             onClick={() => props.onPage(props.page + 1)}
           >
@@ -338,19 +336,19 @@ export function DocumentReaderControls(props: {
         className="scient-pdf-action-zoom-step"
         label={
           props.shortcutLabel("pdf.zoomOut")
-            ? gt("Zoom out ({shortcut})", { shortcut: props.shortcutLabel("pdf.zoomOut") })
-            : gt("Zoom out")
+            ? gt`Zoom out (${{ shortcut: props.shortcutLabel("pdf.zoomOut") }})`
+            : gt`Zoom out`
         }
         disabled={!props.ready}
         onClick={() => props.onZoom(stepPdfZoom(props.scale, "out"))}
       >
         <Minus />
       </ReaderButton>
-      <ScientTooltip content={gt("Fit width")}>
+      <ScientTooltip content={gt`Fit width`}>
         <button
           type="button"
           className="scient-pdf-zoom-label"
-          aria-label={gt("Fit width, zoom {zoom}", { zoom: formatPdfZoom(props.scale) })}
+          aria-label={gt`Fit width, zoom ${{ zoom: formatPdfZoom(props.scale) }}`}
           disabled={!props.ready}
           onClick={() => props.onFitWidth()}
         >
@@ -361,8 +359,8 @@ export function DocumentReaderControls(props: {
         className="scient-pdf-action-zoom-step"
         label={
           props.shortcutLabel("pdf.zoomIn")
-            ? gt("Zoom in ({shortcut})", { shortcut: props.shortcutLabel("pdf.zoomIn") })
-            : gt("Zoom in")
+            ? gt`Zoom in (${{ shortcut: props.shortcutLabel("pdf.zoomIn") }})`
+            : gt`Zoom in`
         }
         disabled={!props.ready}
         onClick={() => props.onZoom(stepPdfZoom(props.scale, "in"))}
@@ -376,7 +374,7 @@ export function DocumentReaderControls(props: {
       ref={toolbarRef}
       className={cn("scient-pdf-toolbar", host ? "scient-pdf-toolbar-hosted" : null)}
       role="toolbar"
-      aria-label={gt("{document} controls", { document: props.label })}
+      aria-label={gt`${{ document: props.label }} controls`}
     >
       {host ? (
         // In a surface's header: its status, search and view switch first;
@@ -407,11 +405,8 @@ export function DocumentReaderControls(props: {
           className="scient-pdf-action-search"
           label={
             props.shortcutLabel("pdf.find")
-              ? gt("Search {document} ({shortcut})", {
-                  document: props.label,
-                  shortcut: props.shortcutLabel("pdf.find"),
-                })
-              : gt("Search {document}", { document: props.label })
+              ? gt`Search ${{ document: props.label }} (${{ shortcut: props.shortcutLabel("pdf.find") }})`
+              : gt`Search ${{ document: props.label }}`
           }
           aria-pressed={props.searchOpen}
           onClick={props.onToggleSearch}
@@ -440,7 +435,7 @@ export function DocumentReaderControls(props: {
           render={
             <ReaderButton
               className="scient-pdf-action-more"
-              label={gt("More {document} actions", { document: props.label })}
+              label={gt`More ${{ document: props.label }} actions`}
             />
           }
         >
@@ -475,14 +470,14 @@ export function DocumentReaderControls(props: {
               <DropdownMenuItem onClick={props.onToggleSidebar}>
                 <ListTree />{" "}
                 {props.sidebarOpen
-                  ? gt("Hide sidebar")
+                  ? gt`Hide sidebar`
                   : props.sidebarContents === "outline"
-                    ? gt("Show outline")
+                    ? gt`Show outline`
                     : props.sidebarContents === "pages"
-                      ? gt("Show pages")
+                      ? gt`Show pages`
                       : props.sidebarContents === "slides"
-                        ? gt("Show slides")
-                        : gt("Show pages and outline")}
+                        ? gt`Show slides`
+                        : gt`Show pages and outline`}
               </DropdownMenuItem>
             </IfRowHidden>
             <IfRowHidden selector=".scient-reader-search, .scient-pdf-action-search">

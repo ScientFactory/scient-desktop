@@ -436,10 +436,8 @@ export async function withdrawCopies(environmentId: EnvironmentId) {
 /** After removing a computer that didn't answer: its copies stay until this desktop's access goes. */
 export const copiesStayToast = (label: string) => ({
   type: "info" as const,
-  title: m(msg("{label} is offline", { label })),
+  title: m(msg`${{ label }} is offline`),
   description: m(
-    msg("The sign-ins copied there stay until you remove this computer's access on {label}.", {
-      label,
-    }),
+    msg`The sign-ins copied there stay until you remove this computer's access on ${{ label }}.`,
   ),
 });

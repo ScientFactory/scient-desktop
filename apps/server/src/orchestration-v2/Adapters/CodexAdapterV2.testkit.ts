@@ -362,6 +362,8 @@ export function withIssuedCodexMcpReplayExpectations(
                     ...frame,
                     params: {
                       ...native,
+                      // SCIENT-FORK: recordings that predate thread sources started user threads.
+                      ...(frame.method === "thread/start" ? { threadSource: "user" } : {}),
                       ...params,
                       config: {
                         ...(Predicate.isObject(params.config) ? params.config : {}),

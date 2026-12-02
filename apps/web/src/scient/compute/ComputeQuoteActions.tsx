@@ -194,8 +194,8 @@ export function ComputeQuoteActions(
         if (!accepted)
           toastManager.add({
             type: "warning",
-            title: gt("Could not add the citation"),
-            description: gt("The chat input is not ready. Your selection is unchanged."),
+            title: gt`Could not add the citation`,
+            description: gt`The chat input is not ready. Your selection is unchanged.`,
           });
         return accepted;
       }}

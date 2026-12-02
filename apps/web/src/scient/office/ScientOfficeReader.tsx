@@ -100,11 +100,11 @@ export function ScientOfficeReader(props: {
   const { find: findIn } = office;
   const gt = useGT();
   const presentation = office.kind === "presentation";
-  const pageLabel = presentation ? gt("Slide") : gt("Page", { $context: "a page of a document" });
+  const pageLabel = presentation ? gt`Slide` : gt({ context: "a page of a document" })`Page`;
   // The file's kind inside the reader's sentences: "Search presentation".
   const label = presentation
-    ? gt("presentation", { $context: "kind of file, inside a sentence" })
-    : gt("document", { $context: "kind of file, inside a sentence" });
+    ? gt({ context: "kind of file, inside a sentence" })`presentation`
+    : gt({ context: "kind of file, inside a sentence" })`document`;
   const rootRef = useRef<HTMLDivElement>(null);
   const file = use(OfficeFileContext);
   // A quote opened from the chat: its page, and its text marked there until the reader is used.
@@ -279,7 +279,7 @@ export function ScientOfficeReader(props: {
     <div
       ref={rootRef}
       className="scient-pdf-reader"
-      aria-label={presentation ? gt("Slides") : gt("Pages")}
+      aria-label={presentation ? gt`Slides` : gt`Pages`}
       // Reading on before the remembered place is reached keeps where the reader went.
       onPointerDownCapture={stopRestoring}
       onWheelCapture={stopRestoring}

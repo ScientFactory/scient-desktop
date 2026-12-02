@@ -246,7 +246,7 @@ export function DataFileTable(props: {
               <SelectTrigger
                 size="xs"
                 className="w-fit max-w-40 shrink-0"
-                aria-label={gt("Sheet", { $context: "spreadsheet worksheet picker" })}
+                aria-label={gt({ context: "spreadsheet worksheet picker" })`Sheet`}
               >
                 <SelectValue>{sheets[sheet]}</SelectValue>
               </SelectTrigger>
@@ -267,7 +267,7 @@ export function DataFileTable(props: {
     <>
       {savedView !== null && viewError !== null ? (
         <FileSurfaceFailure
-          title={gt("Couldn't read this table")}
+          title={gt`Couldn't read this table`}
           description={viewError}
           onRetry={() => {
             setViewState(null);
@@ -315,20 +315,20 @@ function SavedViewBanner(props: {
   );
   return (
     <section
-      aria-label={gt("Saved view")}
+      aria-label={gt`Saved view`}
       className="mx-3 mt-2 shrink-0 space-y-1 rounded-lg bg-muted/50 px-3 py-2"
     >
       <div className="flex items-center justify-between gap-2">
-        <p className="text-sm font-medium">{gt("Saved view")}</p>
+        <p className="text-sm font-medium">{gt`Saved view`}</p>
         {props.onShowSql ? (
           <Button focus="edge" variant="ghost" size="xs" onClick={props.onShowSql}>
-            {gt("Show SQL")}
+            {gt`Show SQL`}
           </Button>
         ) : null}
       </div>
       {paths.length > 0 ? (
         <div className="space-y-1">
-          <p className="text-xs text-muted-foreground">{gt("Reads")}</p>
+          <p className="text-xs text-muted-foreground">{gt`Reads`}</p>
           {list(paths.slice(0, 2))}
         </div>
       ) : null}
@@ -340,15 +340,15 @@ function SavedViewBanner(props: {
             )}
           >
             {untraced.length
-              ? gt("Source coverage is incomplete")
-              : gt("{count} more sources", { count: more.length })}
+              ? gt`Source coverage is incomplete`
+              : gt`${{ count: more.length }} more sources`}
           </CollapsibleTrigger>
           <CollapsiblePanel>
             <div className="space-y-1">
               {more.length ? list(more) : null}
               {untraced.length ? (
                 <>
-                  <p className="text-xs text-muted-foreground">{gt("Untraced references")}</p>
+                  <p className="text-xs text-muted-foreground">{gt`Untraced references`}</p>
                   {list(untraced)}
                 </>
               ) : null}
@@ -357,7 +357,7 @@ function SavedViewBanner(props: {
         </Collapsible>
       ) : null}
       {untraced.length === 0 && paths.length === 0 ? (
-        <p className="text-xs text-muted-foreground">{gt("Scient found no file references.")}</p>
+        <p className="text-xs text-muted-foreground">{gt`Scient found no file references.`}</p>
       ) : null}
     </section>
   );

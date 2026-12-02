@@ -19,7 +19,7 @@ export function ProviderFailureInfo(props: { readonly title: string; readonly de
             type="button"
             size="icon-tiny"
             variant="ghost-muted"
-            aria-label={gt("{title}: show why", { title: props.title })}
+            aria-label={gt`${{ title: props.title }}: show why`}
             className="flex-none self-center"
           />
         }
@@ -51,7 +51,7 @@ export function ProviderSetupFailureLine(props: {
   );
   const gt = useGT();
   if (presentation.kind !== "failed" || !presentation.detail) return null;
-  const title = presentation.statusLabel ?? gt("Setup failed", { $context: "provider status" });
+  const title = presentation.statusLabel ?? gt({ context: "provider status" })`Setup failed`;
   return (
     <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
       <span className="size-1.5 shrink-0 rounded-full bg-destructive" aria-hidden />

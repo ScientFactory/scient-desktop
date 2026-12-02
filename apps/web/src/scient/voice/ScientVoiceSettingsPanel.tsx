@@ -57,17 +57,17 @@ function TranscriptionPrivacy({ environmentId }: { environmentId: EnvironmentId 
   const rows = [
     {
       key: "agentsMayUseCloudEngines",
-      label: gt("Agents may send audio to cloud engines"),
+      label: gt`Agents may send audio to cloud engines`,
       checked: preferences.agentsMayUseCloudEngines,
     },
     {
       key: "agentsMayTranscribe",
-      label: gt("Agents may start and check transcriptions"),
+      label: gt`Agents may start and check transcriptions`,
       checked: preferences.agentsMayTranscribe !== false,
     },
     {
       key: "agentsMaySuggestWords",
-      label: gt("Agents may suggest Words"),
+      label: gt`Agents may suggest Words`,
       checked: preferences.agentsMaySuggestWords !== false,
     },
   ] as const;
@@ -168,7 +168,7 @@ export function ScientVoiceSettingsPanel(): ReactNode {
   return (
     <SettingsPageContainer>
       <SettingsSection
-        title={gt("Dictation")}
+        title={gt`Dictation`}
         icon={<Mic2Icon className="size-4 text-muted-foreground" />}
       >
         {environmentId ? (
@@ -182,12 +182,12 @@ export function ScientVoiceSettingsPanel(): ReactNode {
         ) : null}
         <SettingsRow
           id="speech-language"
-          title={gt("Language", { $context: "voice dictation language" })}
+          title={gt({ context: "voice dictation language" })`Language`}
           control={
             <VoiceLanguagePicker
-              label={gt("Choose voice language")}
+              label={gt`Choose voice language`}
               languages={VOICE_TRANSCRIPTION_LANGUAGE_CODES}
-              special={{ value: "auto", label: gt("Automatic"), recommended: true }}
+              special={{ value: "auto", label: gt`Automatic`, recommended: true }}
               value={languagePreference}
               onChange={(language) => {
                 const fields = voiceLanguageRequestFields(
@@ -203,12 +203,12 @@ export function ScientVoiceSettingsPanel(): ReactNode {
         />
         <SettingsRow
           id="speech-post-processing"
-          title={gt("Clean up dictation")}
-          description={gt("Fix spelling and punctuation after dictation.")}
+          title={gt`Clean up dictation`}
+          description={gt`Fix spelling and punctuation after dictation.`}
           descriptionSize="compact"
           control={
             <Switch
-              aria-label={gt("Clean up dictation")}
+              aria-label={gt`Clean up dictation`}
               checked={correctionEnabled}
               onCheckedChange={(checked) =>
                 void updateClientSettings({ voiceTranscriptCorrectionEnabled: checked })
@@ -223,12 +223,12 @@ export function ScientVoiceSettingsPanel(): ReactNode {
           <>
             <SettingsRow
               id="speech-silence-filtering"
-              title={gt("Silence filtering")}
-              description={gt("Skip pauses in local dictation.")}
+              title={gt`Silence filtering`}
+              description={gt`Skip pauses in local dictation.`}
               descriptionSize="compact"
               control={
                 <Switch
-                  aria-label={gt("Silence filtering")}
+                  aria-label={gt`Silence filtering`}
                   checked={silenceFiltering}
                   disabled={!localDictation}
                   onCheckedChange={(speechSilenceFiltering) =>
@@ -239,12 +239,12 @@ export function ScientVoiceSettingsPanel(): ReactNode {
             />
             <SettingsRow
               id="remove-filler-words"
-              title={gt("Remove filler words")}
-              description={gt("Drop “um” and “uh” from local dictation.")}
+              title={gt`Remove filler words`}
+              description={gt`Drop “um” and “uh” from local dictation.`}
               descriptionSize="compact"
               control={
                 <Switch
-                  aria-label={gt("Remove filler words")}
+                  aria-label={gt`Remove filler words`}
                   checked={removeFillerWords}
                   disabled={!localDictation}
                   onCheckedChange={(speechRemoveFillerWords) =>
@@ -260,7 +260,7 @@ export function ScientVoiceSettingsPanel(): ReactNode {
         <RecordingDefaultsSettings prepared={prepared} catalog={catalog} key={cloudRevision} />
       ) : null}
       {prepared ? (
-        <SettingsSection id="voice-models" title={gt("Speech models")} variant="plain">
+        <SettingsSection id="voice-models" title={gt`Speech models`} variant="plain">
           <DictationEngineCatalog
             catalog={catalog}
             prepared={prepared}
@@ -270,38 +270,30 @@ export function ScientVoiceSettingsPanel(): ReactNode {
         </SettingsSection>
       ) : null}
       {prepared || environmentId ? (
-        <SettingsSection id="voice-cloud" title={gt("Cloud engines")}>
+        <SettingsSection id="voice-cloud" title={gt`Cloud engines`}>
           <SettingsRow
             title="ChatGPT"
             alignControl="start"
             description={
               !chatGpt.pinned && chatGpt.connection.ready && chatGpt.connection.selected
-                ? gt(
-                    "Dictation uses your chat’s connection when available. Otherwise uses {connection}.",
-                    {
-                      connection:
-                        chatGpt.connection.selected.displayName ??
-                        chatGpt.connection.selected.driver,
-                    },
-                  )
+                ? gt`Dictation uses your chat’s connection when available. Otherwise uses ${{
+                    connection:
+                      chatGpt.connection.selected.displayName ?? chatGpt.connection.selected.driver,
+                  }}.`
                 : chatGpt.connection.selected
                   ? chatGpt.connection.ready
-                    ? gt("Signed in with {connection}", {
-                        connection: chatGpt.connection.selected.displayName,
-                      })
-                    : gt("Sign in again with {connection}", {
-                        connection: chatGpt.connection.selected.displayName,
-                      })
-                  : gt("Use your ChatGPT sign-in.")
+                    ? gt`Signed in with ${{ connection: chatGpt.connection.selected.displayName }}`
+                    : gt`Sign in again with ${{ connection: chatGpt.connection.selected.displayName }}`
+                  : gt`Use your ChatGPT sign-in.`
             }
             control={
               <div className="flex min-w-0 flex-wrap items-start gap-2 @min-[32rem]/settings-row:justify-end">
                 {chatGpt.connection.choices.length ? (
                   <TranscriptionSelect
-                    label={gt("ChatGPT connection")}
+                    label={gt`ChatGPT connection`}
                     value={chatGpt.pinned ?? ""}
                     options={[
-                      { value: "", label: gt("Automatic") },
+                      { value: "", label: gt`Automatic` },
                       ...chatGpt.connection.choices.map((provider) => ({
                         value: provider.instanceId,
                         label: provider.displayName ?? provider.instanceId,
@@ -316,10 +308,10 @@ export function ScientVoiceSettingsPanel(): ReactNode {
                 ) : null}
                 <Button size="sm" variant="outline" render={<Link to="/settings/providers" />}>
                   {chatGpt.connection.ready
-                    ? gt("Manage sign-in…")
+                    ? gt`Manage sign-in…`
                     : chatGpt.connection.selected
-                      ? gt("Sign in again")
-                      : gt("Sign in")}
+                      ? gt`Sign in again`
+                      : gt`Sign in`}
                 </Button>
               </div>
             }
@@ -333,7 +325,7 @@ export function ScientVoiceSettingsPanel(): ReactNode {
             />
           ) : null}
           <SettingsRow
-            title={gt("Keys")}
+            title={gt`Keys`}
             control={
               <Button
                 size="sm"
@@ -354,7 +346,7 @@ export function ScientVoiceSettingsPanel(): ReactNode {
           />
           {catalogDictated && hasLegacyModels && client?.removeLegacyModels ? (
             <SettingsRow
-              title={gt("Previous dictation models")}
+              title={gt`Previous dictation models`}
               status={
                 errorMessage ? (
                   <span className="text-destructive" role="alert">
@@ -362,7 +354,7 @@ export function ScientVoiceSettingsPanel(): ReactNode {
                   </span>
                 ) : null
               }
-              description={gt("You can free up space by removing the old model files.")}
+              description={gt`You can free up space by removing the old model files.`}
               control={
                 <Button
                   size="sm"
@@ -380,7 +372,7 @@ export function ScientVoiceSettingsPanel(): ReactNode {
       <DictationInputSettings />
       <WordsSettingsSection />
       {environmentId ? (
-        <SettingsSection id="voice-agents" title={gt("Agents")}>
+        <SettingsSection id="voice-agents" title={gt`Agents`}>
           <TranscriptionPrivacy environmentId={environmentId} />
         </SettingsSection>
       ) : null}

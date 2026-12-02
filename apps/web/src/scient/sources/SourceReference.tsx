@@ -138,7 +138,7 @@ export function SourceReference(props: {
             size="xs"
             variant="ghost"
             className="min-w-0 max-w-full"
-            aria-label={gt("Citation style: {styleLabel}", { styleLabel })}
+            aria-label={gt`Citation style: ${{ styleLabel }}`}
             onClick={() => setPicking(true)}
           >
             <PenLine className="size-3.5" aria-hidden="true" />
@@ -156,7 +156,7 @@ export function SourceReference(props: {
               size="xs"
               variant="ghost"
               className="w-auto min-w-0 cursor-pointer"
-              aria-label={gt("Reference style")}
+              aria-label={gt`Reference style`}
             >
               <PenLine className="size-3.5" aria-hidden="true" />
               <SelectValue className="flex-none" />
@@ -198,7 +198,7 @@ export function SourceReference(props: {
                     size="icon-xs"
                     variant="ghost"
                     className="shrink-0"
-                    aria-label={isCopied ? gt("Reference copied") : gt("Copy reference")}
+                    aria-label={isCopied ? gt`Reference copied` : gt`Copy reference`}
                     onClick={() => copyToClipboard(reference.value, undefined)}
                   >
                     {isCopied ? <Check /> : <Copy />}
@@ -206,20 +206,15 @@ export function SourceReference(props: {
                 }
               />
               <TooltipPopup side="top">
-                {isCopied ? gt("Reference copied") : gt("Copy reference")}
+                {isCopied ? gt`Reference copied` : gt`Copy reference`}
               </TooltipPopup>
             </Tooltip>
           </>
         ) : reference.status === "error" ? (
           <p className="text-sm text-muted-foreground">
             {projectStyle?._tag === "ready"
-              ? gt(
-                  "{title} could not format this reference. Check the source metadata, or choose another citation style.",
-                  { title: projectStyle.title },
-                )
-              : gt(
-                  "Scient could not format this reference. Check the source metadata and try again.",
-                )}
+              ? gt`${{ title: projectStyle.title }} could not format this reference. Check the source metadata, or choose another citation style.`
+              : gt`Scient could not format this reference. Check the source metadata and try again.`}
           </p>
         ) : (
           <p className="text-sm text-muted-foreground" role="status">

@@ -58,7 +58,7 @@ export function useNotebookFreshRun(input: {
         updates.refresh();
       }
     } else {
-      setError({ scope, message: gt("The notebook could not start.") });
+      setError({ scope, message: gt`The notebook could not start.` });
     }
     setStarting((current) => (current === scope ? null : current));
   };
@@ -68,7 +68,7 @@ export function useNotebookFreshRun(input: {
       () => null,
     );
     if (result?._tag !== "Success")
-      setError({ scope, message: gt("The notebook run could not be stopped.") });
+      setError({ scope, message: gt`The notebook run could not be stopped.` });
   };
   return {
     job,

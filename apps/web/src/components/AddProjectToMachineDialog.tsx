@@ -21,12 +21,12 @@ import {
   withoutRemoteUrlCredentials,
 } from "@t3tools/shared/cloneUrl";
 import { ArrowRightIcon } from "lucide-react";
-import { useId, useState } from "react";
-import { T, useGT, Var } from "gt-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { T, useGT, Var, plural, part } from "gt-react";
 import { create } from "zustand";
 
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
-import { useAddProjectTargets } from "../hooks/useAddProjectTargets";
+import { useAddProjectTargets, type AddProjectTarget } from "../hooks/useAddProjectTargets";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
 import {
@@ -35,6 +35,7 @@ import {
   addProjectToMachine,
   isDefaultCopiedFile,
 } from "../lib/addProjectToMachine";
+import { copyProjectFolder, type FolderCopyProgress } from "../lib/copyProjectFolder";
 import { formatBytes } from "../lib/formatBytes";
 import { seedDraftModelSelection } from "../lib/seedDraftModelSelection";
 import { newProjectId } from "../lib/utils";
@@ -112,7 +113,9 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
     ? availableTargets.filter((target) => target.environmentId === request.targetEnvironmentId)
     : availableTargets;
   const [targetId, setTargetId] = useState(request.targetEnvironmentId);
-  const target = targets.find((t) => t.environmentId === targetId) ?? targets[0] ?? null;
+  const [copyTarget, setCopyTarget] = useState<AddProjectTarget | null>(null);
+  const target =
+    copyTarget ?? targets.find((t) => t.environmentId === targetId) ?? targets[0] ?? null;
   const source = environments.find((env) => env.environmentId === request.projectRef.environmentId);
   // An environment on an older version reports the remote URL as configured, login included.
   const sourceUrl = withoutRemoteUrlCredentials(
@@ -120,6 +123,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
       project?.repositoryIdentity?.locator.remoteUrl ??
       "",
   );
+  const copyFolder = project !== null && !project.repositoryIdentity?.locator.remoteUrl;
   const [protocol, setProtocol] = useState<CloneProtocol | null>(() => cloneUrlProtocol(sourceUrl));
   const sshUrl = cloneUrlForProtocol(sourceUrl, "ssh");
   const httpsUrl = cloneUrlForProtocol(sourceUrl, "https");
@@ -129,16 +133,18 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
   const targetEnvironment = environments.find((env) => env.environmentId === target?.environmentId);
   const defaultPath = getCloneDestinationPath(
     getAddProjectInitialQuery(targetEnvironment?.serverConfig?.settings.addProjectBaseDirectory),
-    getCloneDirectoryPath(
-      sourceUrl,
-      targetEnvironment?.serverConfig?.settings.ghqCloneLayout === true,
-    ),
+    copyFolder
+      ? (project.workspaceRoot.split(/[\\/]/u).filter(Boolean).at(-1) ?? "project")
+      : getCloneDirectoryPath(
+          sourceUrl,
+          targetEnvironment?.serverConfig?.settings.ghqCloneLayout === true,
+        ),
   );
   const [pathOverride, setPathOverride] = useState<string | null>(null);
   const destinationPath = pathOverride ?? defaultPath;
 
   const capabilities = source?.serverConfig?.environment.capabilities;
-  const canListFiles = capabilities?.ignoredFileListing === true;
+  const canListFiles = !copyFolder && capabilities?.ignoredFileListing === true;
   const canSearchFiles = canListFiles && capabilities?.ignoredFileSearch === true;
   const allIgnoredFiles = useEnvironmentQuery(
     project && canListFiles
@@ -188,7 +194,21 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
   );
 
   const [submitting, setSubmitting] = useState(false);
+  const [progress, setProgress] = useState<FolderCopyProgress | null>(null);
+  const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const pendingFolderCopy = useRef<AbortController | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Release the socket copy if the owning dialog is replaced or unmounted.
+  useEffect(() => () => pendingFolderCopy.current?.abort(), []);
+  const dismiss = () => {
+    if (progress?.phase === "finishing") return;
+    if (pendingFolderCopy.current) {
+      setCancelling(true);
+      pendingFolderCopy.current.abort();
+      return;
+    }
+    close();
+  };
 
   // The project or every target can vanish while the dialog is open. Submitting
   // before the file list loads would hide the user's file-selection choices.
@@ -239,12 +259,47 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
   const submit = async () => {
     if (!project || !target || submitting || unavailable) return;
     if (destinationPath.trim().length === 0) {
-      setError(gt("Choose a folder on the other machine."));
+      setError(gt`Choose a folder on the other machine.`);
       return;
     }
     setSubmitting(true);
     setError(null);
     const requestedId = newProjectId();
+    if (copyFolder) {
+      const controller = new AbortController();
+      pendingFolderCopy.current = controller;
+      setCopyTarget(target);
+      try {
+        const projectId = await copyProjectFolder({
+          source: request.projectRef,
+          target: target.environmentId,
+          projectId: requestedId,
+          title: project.title,
+          destinationPath: destinationPath.trim(),
+          signal: controller.signal,
+          onProgress: setProgress,
+        });
+        pendingFolderCopy.current = null;
+        if (useRequest.getState().request === request) {
+          const targetRef = scopeProjectRef(target.environmentId, projectId);
+          close();
+          if (request.onReady) request.onReady(targetRef);
+          else openClonedProject(targetRef);
+        }
+      } catch (cause) {
+        pendingFolderCopy.current = null;
+        if (useRequest.getState().request === request) {
+          if (controller.signal.aborted) close();
+          else {
+            setError(thrownErrorMessage(cause, m) ?? gt`Could not copy the project folder.`);
+            setSubmitting(false);
+            setProgress(null);
+            setCopyTarget(null);
+          }
+        }
+      }
+      return;
+    }
     // The clone list can arrive before the start reply.
     const releaseToastHold = holdProjectCloneToasts(
       scopeProjectRef(target.environmentId, requestedId),
@@ -278,7 +333,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
       }
     } catch (cause) {
       if (useRequest.getState().request === request) {
-        setError(thrownErrorMessage(cause, m) ?? gt("Could not start the clone."));
+        setError(thrownErrorMessage(cause, m) ?? gt`Could not start the clone.`);
         setSubmitting(false);
       }
     }
@@ -289,7 +344,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) close();
+        if (!open) dismiss();
       }}
     >
       <DialogPopup className="sm:max-w-xl">
@@ -305,10 +360,18 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
               <T>Add to another machine</T>
             </DialogTitle>
             <DialogDescription>
-              <T>
-                Clone <Var>{project?.repositoryIdentity?.displayName ?? project?.title}</Var>. Only
-                files you explicitly select below will be copied to the other machine.
-              </T>
+              {copyFolder ? (
+                <T>
+                  Copy <Var>{project.title}</Var> to a new folder. This includes hidden and ignored
+                  files, which may contain secrets. Git history stays on the source. Folders with
+                  symbolic links or special files cannot be copied.
+                </T>
+              ) : (
+                <T>
+                  Clone <Var>{project?.repositoryIdentity?.displayName ?? project?.title}</Var>.
+                  Only files you explicitly select below will be copied to the other machine.
+                </T>
+              )}
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
@@ -319,37 +382,51 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                     kind={resolveEnvironmentMachineKind(source?.serverConfig ?? null)}
                     className="size-3.5 shrink-0"
                   />
-                  <span className="truncate">{source?.label ?? gt("This machine")}</span>
+                  <span className="truncate">{source?.label ?? gt`This machine`}</span>
                 </span>
                 <span className="flex min-w-0 font-mono text-muted-foreground text-xs">
                   <MiddleTruncate value={project?.workspaceRoot ?? ""} />
                 </span>
               </div>
               <div className="flex w-28 flex-col items-center gap-0.5 text-muted-foreground text-xs">
-                {/* oxlint-disable-next-line t3code/no-untranslated-copy -- git command name */}
-                <span>git clone</span>
+                {copyFolder ? (
+                  <span>
+                    <T>Copy files</T>
+                  </span>
+                ) : (
+                  // oxlint-disable-next-line t3code/no-untranslated-copy -- git command name
+                  <span>git clone</span>
+                )}
                 <span className="flex w-full items-center">
                   <span className="h-px flex-1 bg-border" />
                   <ArrowRightIcon className="-ms-1 size-3.5" aria-hidden />
                 </span>
-                <span>
-                  {selectedFiles.size === 0
-                    ? gt("no files")
-                    : gt("{count, plural, one {+ {count} file} other {+ {count} files}}", {
-                        count: selectedFiles.size,
-                      })}
-                </span>
+                {copyFolder ? null : (
+                  <span>
+                    {selectedFiles.size === 0
+                      ? gt`no files`
+                      : gt`${plural(
+                          { count: selectedFiles.size },
+                          {
+                            one: part`+ ${{ count: selectedFiles.size }} file`,
+                            other: part`+ ${{ count: selectedFiles.size }} files`,
+                          },
+                        )}`}
+                  </span>
+                )}
               </div>
               <div className="flex min-w-0 flex-col gap-1">
-                {targets.length > 1 ? (
+                {targets.length > 1 && copyTarget === null ? (
                   <Select
                     value={target?.environmentId ?? null}
                     onValueChange={(value) => {
-                      if (value) setTargetId(value);
+                      if (!value) return;
+                      setTargetId(value);
+                      setError(null);
                     }}
                     items={targets.map((t) => ({ value: t.environmentId, label: t.label }))}
                   >
-                    <SelectTrigger size="sm" aria-label={gt("Machine to add the project to")}>
+                    <SelectTrigger size="sm" aria-label={gt`Machine to add the project to`}>
                       {target ? (
                         <EnvironmentMachineIcon kind={target.machine} className="size-3.5" />
                       ) : null}
@@ -371,7 +448,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                     {target ? (
                       <EnvironmentMachineIcon kind={target.machine} className="size-3.5 shrink-0" />
                     ) : null}
-                    <span className="truncate">{target?.label ?? gt("No machine available")}</span>
+                    <span className="truncate">{target?.label ?? gt`No machine available`}</span>
                   </span>
                 )}
                 <span className="flex min-w-0 font-mono text-muted-foreground text-xs">
@@ -380,38 +457,46 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
               </div>
             </div>
 
-            <div className="flex flex-col gap-1.5">
-              <Label>
-                <T>Clone over</T>
-              </Label>
-              {sshUrl && httpsUrl ? (
-                <ToggleGroup
-                  aria-label={gt("Clone protocol")}
-                  value={protocol ? [protocol] : []}
-                  onValueChange={(next) => {
-                    const value = next[0];
-                    if (value === "ssh" || value === "https") setProtocol(value);
-                  }}
-                >
-                  <Toggle value="ssh">SSH</Toggle>
-                  <Toggle value="https">HTTPS</Toggle>
-                </ToggleGroup>
-              ) : null}
-              <span className="truncate font-mono text-muted-foreground text-xs">{remoteUrl}</span>
-            </div>
+            {copyFolder ? null : (
+              <div className="flex flex-col gap-1.5">
+                <Label>
+                  <T>Clone over</T>
+                </Label>
+                {sshUrl && httpsUrl ? (
+                  <ToggleGroup
+                    aria-label={gt`Clone protocol`}
+                    value={protocol ? [protocol] : []}
+                    onValueChange={(next) => {
+                      const value = next[0];
+                      if (value !== "ssh" && value !== "https") return;
+                      setProtocol(value);
+                      setError(null);
+                    }}
+                  >
+                    <Toggle value="ssh">SSH</Toggle>
+                    <Toggle value="https">HTTPS</Toggle>
+                  </ToggleGroup>
+                ) : null}
+                <span className="truncate font-mono text-muted-foreground text-xs">
+                  {remoteUrl}
+                </span>
+              </div>
+            )}
 
             <div className="flex flex-col gap-1.5">
               <Label htmlFor={`${id}-path`}>
                 {target
-                  ? gt("Folder on {machine}", { machine: target.label })
-                  : gt("Folder on the other machine")}
+                  ? gt`Folder on ${{ machine: target.label }}`
+                  : gt`Folder on the other machine`}
               </Label>
               <Input
                 id={`${id}-path`}
                 value={destinationPath}
-                onChange={(event) =>
-                  setPathOverride(resolvePastedPath(destinationPath, event.target.value))
-                }
+                disabled={copyFolder && submitting}
+                onChange={(event) => {
+                  setPathOverride(resolvePastedPath(destinationPath, event.target.value));
+                  setError(null);
+                }}
                 spellCheck={false}
                 autoComplete="off"
               />
@@ -426,16 +511,13 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                   {copyable.length > 0 ? (
                     <>
                       <span className="text-muted-foreground text-xs">
-                        {gt("{selected} of {total}", {
-                          selected: selectedFiles.size,
-                          total: allIgnoredFiles.data?.files.length ?? 0,
-                        })}
+                        {gt`${{ selected: selectedFiles.size }} of ${{ total: allIgnoredFiles.data?.files.length ?? 0 }}`}
                         {selectedBytes > 0 ? ` · ${formatBytes(selectedBytes)}` : ""}
                       </span>
                       <Button type="button" variant="ghost" size="xs" onClick={toggleShownFiles}>
                         {allCopyableSelected
-                          ? gt("None", { $context: "select no files" })
-                          : gt("All", { $context: "select all files" })}
+                          ? gt({ context: "select no files" })`None`
+                          : gt({ context: "select all files" })`All`}
                       </Button>
                     </>
                   ) : null}
@@ -447,8 +529,8 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                     type="text"
                     role="searchbox"
                     enterKeyHint="search"
-                    aria-label={gt("Search ignored files")}
-                    placeholder={gt("Search ignored files")}
+                    aria-label={gt`Search ignored files`}
+                    placeholder={gt`Search ignored files`}
                     value={fileQuery}
                     maxLength={256}
                     onChange={(event) => setFileQuery(event.target.value)}
@@ -471,10 +553,10 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                 ) : files.length === 0 ? (
                   <p className="text-muted-foreground text-xs">
                     {!ignoredFiles.isSuccess
-                      ? gt("Finding ignored files…")
+                      ? gt`Finding ignored files…`
                       : searching
-                        ? gt("No ignored files match.")
-                        : gt("No ignored files to copy.")}
+                        ? gt`No ignored files match.`
+                        : gt`No ignored files to copy.`}
                   </p>
                 ) : (
                   <div className="max-h-52 overflow-y-auto rounded-md border">
@@ -492,16 +574,20 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                 {ignoredFiles.data?.truncated ? (
                   <p className="text-muted-foreground text-xs">
                     {canSearchFiles
-                      ? gt(
-                          "{count, plural, one {Showing the first {count} files. Search to find the rest.} other {Showing the first {count} files. Search to find the rest.}}",
-                          {
-                            count: files.length,
-                          },
-                        )
-                      : gt(
-                          "{count, plural, one {Showing the first {count} files.} other {Showing the first {count} files.}}",
+                      ? gt`${plural(
                           { count: files.length },
-                        )}
+                          {
+                            one: part`Showing the first ${{ count: files.length }} files. Search to find the rest.`,
+                            other: part`Showing the first ${{ count: files.length }} files. Search to find the rest.`,
+                          },
+                        )}`
+                      : gt`${plural(
+                          { count: files.length },
+                          {
+                            one: part`Showing the first ${{ count: files.length }} files.`,
+                            other: part`Showing the first ${{ count: files.length }} files.`,
+                          },
+                        )}`}
                   </p>
                 ) : null}
                 <p className="text-muted-foreground text-xs">
@@ -514,18 +600,42 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
               </div>
             ) : null}
 
-            {error ? <p className="text-destructive-foreground text-sm">{error}</p> : null}
+            {progress ? (
+              <p role="status" className="text-muted-foreground text-sm">
+                {cancelling
+                  ? gt`Cancelling copy…`
+                  : progress.phase === "preparing"
+                    ? gt`Preparing project files…`
+                    : progress.phase === "copying"
+                      ? gt`Copying files… ${{ percent: progress.percent }}%`
+                      : gt`Opening the copied project…`}
+              </p>
+            ) : null}
+            {error ? (
+              <p role="alert" className="text-destructive-foreground text-sm">
+                {error}
+              </p>
+            ) : null}
           </DialogPanel>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={close}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={dismiss}
+              disabled={cancelling || progress?.phase === "finishing"}
+            >
               <T>Cancel</T>
             </Button>
             <Button type="submit" disabled={unavailable || submitting}>
-              {submitting
-                ? gt("Starting…")
-                : target
-                  ? gt("Clone to {machine}", { machine: target.label })
-                  : gt("Clone to machine")}
+              {copyFolder
+                ? target
+                  ? gt`Copy to ${{ machine: target.label }}`
+                  : gt`Copy to machine`
+                : submitting
+                  ? gt`Starting…`
+                  : target
+                    ? gt`Clone to ${{ machine: target.label }}`
+                    : gt`Clone to machine`}
             </Button>
           </DialogFooter>
         </form>
@@ -581,7 +691,7 @@ function IgnoredFileRow({
       />
       <span className="min-w-0 flex-1 truncate font-mono text-xs">{file.path}</span>
       <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
-        {tooLarge ? gt("Over 1 MB") : formatBytes(file.byteLength)}
+        {tooLarge ? gt`Over 1 MB` : formatBytes(file.byteLength)}
       </span>
     </label>
   );

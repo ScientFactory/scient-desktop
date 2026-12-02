@@ -3,7 +3,7 @@ import { composerCitationsToPlainText } from "@t3tools/shared/composerCitations"
 import { stripInlineContextReferences } from "../../lib/composerContextReferences";
 import { buildTemporaryWorktreeBranchName } from "@t3tools/shared/git";
 import { randomHex } from "~/lib/utils";
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import {
@@ -241,10 +241,13 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
           stackedThreadToast({
             type: "success",
             title: m(
-              msg(
-                "{count, plural, one {Started {count} thread in background} other {Started {count} threads in background}}",
+              msg`${plural(
                 { count: startedCount },
-              ),
+                {
+                  one: part`Started ${{ count: startedCount }} thread in background`,
+                  other: part`Started ${{ count: startedCount }} threads in background`,
+                },
+              )}`,
             ),
           }),
         );

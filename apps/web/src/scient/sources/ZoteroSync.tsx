@@ -1,4 +1,4 @@
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
 import type {
@@ -154,7 +154,7 @@ export function useZoteroSync(input: {
         } catch (cause) {
           toastManager.add({
             type: "error",
-            title: gt("Zotero could not be read"),
+            title: gt`Zotero could not be read`,
             description: errorText(cause),
           });
         }
@@ -171,15 +171,13 @@ export function useZoteroSync(input: {
       if (status.state !== "ready" || !canWrite) {
         toastManager.add({
           type: "warning",
-          title: gt("Not sent to Zotero"),
+          title: gt`Not sent to Zotero`,
           description:
             status.state !== "ready"
               ? status.message
               : groupId
-                ? gt("The Zotero key in Accounts cannot write to this group.")
-                : gt(
-                    "The Zotero key in Accounts can only read. Save a zotero.org key that can write.",
-                  ),
+                ? gt`The Zotero key in Accounts cannot write to this group.`
+                : gt`The Zotero key in Accounts can only read. Save a zotero.org key that can write.`,
         });
         return;
       }
@@ -210,18 +208,18 @@ export function useZoteroSync(input: {
             : "warning",
         title:
           item?.outcome === "created"
-            ? gt("Added to Zotero")
+            ? gt`Added to Zotero`
             : item?.outcome === "updated"
-              ? gt("Updated in Zotero")
+              ? gt`Updated in Zotero`
               : item?.outcome === "unchanged"
-                ? gt("Zotero already has this source")
-                : gt("Not sent to Zotero"),
+                ? gt`Zotero already has this source`
+                : gt`Not sent to Zotero`,
         description: description || undefined,
       });
     } catch (cause) {
       toastManager.add({
         type: "error",
-        title: gt("Not sent to Zotero"),
+        title: gt`Not sent to Zotero`,
         description: errorText(cause),
       });
     }
@@ -259,10 +257,7 @@ function refreshSummary(result: ScientSourceZoteroRefreshResult, resolve: Messag
       : resolve(msg("Everything matches Zotero."));
   }
   return resolve(
-    msg(
-      "{count, plural, =1 {Updated 1 source from Zotero.} other {Updated {count} sources from Zotero.}}",
-      { count: updated },
-    ),
+    msg`${plural({ count: updated }, { "=1": "Updated 1 source from Zotero.", other: part`Updated ${{ count: updated }} sources from Zotero.` })}`,
   );
 }
 
@@ -297,11 +292,8 @@ export function ZoteroRefreshDialog(props: {
           <DialogDescription>
             {state?.phase === "running"
               ? state.checked !== undefined && state.total !== undefined
-                ? gt("Reading your Zotero library… {checked} of {total} sources checked.", {
-                    checked: state.checked.toLocaleString(),
-                    total: state.total.toLocaleString(),
-                  })
-                : gt("Reading your Zotero library…")
+                ? gt`Reading your Zotero library… ${{ checked: state.checked.toLocaleString() }} of ${{ total: state.total.toLocaleString() }} sources checked.`
+                : gt`Reading your Zotero library…`
               : state?.phase === "problem"
                 ? state.message
                 : done
@@ -322,19 +314,15 @@ export function ZoteroRefreshDialog(props: {
                     return (
                       <div key={key} className="grid gap-1 border-t border-border pt-3">
                         <div className="truncate font-medium">
-                          {item.title ?? gt("Untitled source")} ·{" "}
+                          {item.title ?? gt`Untitled source`} ·{" "}
                           {m(SOURCE_FIELD_LABELS[conflict.field])}
                         </div>
                         <div className="text-xs text-muted-foreground">
                           <div className="line-clamp-2">
-                            {gt("Here: {value}", {
-                              value: conflict.local || gt("empty", { $context: "no value" }),
-                            })}
+                            {gt`Here: ${{ value: conflict.local || gt({ context: "no value" })`empty` }}`}
                           </div>
                           <div className="line-clamp-2">
-                            {gt("In Zotero: {value}", {
-                              value: conflict.zotero || gt("empty", { $context: "no value" }),
-                            })}
+                            {gt`In Zotero: ${{ value: conflict.zotero || gt({ context: "no value" })`empty` }}`}
                           </div>
                         </div>
                         <div className="mt-1 flex gap-1">
@@ -367,9 +355,7 @@ export function ZoteroRefreshDialog(props: {
                 <div className="grid gap-1">
                   {problems.map((item) => (
                     <div key={item.sourceId} className="flex min-w-0 gap-2 text-xs">
-                      <span className="min-w-0 truncate">
-                        {item.title ?? gt("Untitled source")}
-                      </span>
+                      <span className="min-w-0 truncate">{item.title ?? gt`Untitled source`}</span>
                       <span className="shrink-0 text-muted-foreground">{item.message}</span>
                     </div>
                   ))}
@@ -393,7 +379,7 @@ export function ZoteroRefreshDialog(props: {
         ) : null}
         <DialogFooter>
           <Button size="sm" variant="ghost" onClick={props.onClose}>
-            {state?.phase === "running" ? gt("Close") : gt("Done")}
+            {state?.phase === "running" ? gt`Close` : gt`Done`}
           </Button>
           {state?.phase === "problem" ? (
             <Button size="sm" onClick={props.onCheckAgain}>

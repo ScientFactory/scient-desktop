@@ -5,7 +5,7 @@ import { databaseReclaimMinutes, type EnvironmentId } from "@t3tools/contracts";
 import type { AnyRouter } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 
 import { toastManager } from "../../components/ui/toast";
 import { m } from "../../i18n/messages";
@@ -53,16 +53,10 @@ export function startDatabaseStorageReminders(router: AnyRouter): () => void {
         const minutes = databaseReclaimMinutes(status);
         const id = toastManager.add({
           title: m(
-            msg("Scient can free {size} on {computer}", {
-              size: formatGiB(status.reclaimableBytes),
-              computer: label,
-            }),
+            msg`Scient can free ${{ size: formatGiB(status.reclaimableBytes) }} on ${{ computer: label }}`,
           ),
           description: m(
-            msg(
-              "{minutes, plural, one {Cleaned-up history left unused space in its database. Reclaiming it restarts Scient, which is unavailable for about {minutes} minute. You choose when.} other {Cleaned-up history left unused space in its database. Reclaiming it restarts Scient, which is unavailable for about {minutes} minutes. You choose when.}}",
-              { minutes },
-            ),
+            msg`${plural({ minutes }, { one: part`Cleaned-up history left unused space in its database. Reclaiming it restarts Scient, which is unavailable for about ${{ minutes }} minute. You choose when.`, other: part`Cleaned-up history left unused space in its database. Reclaiming it restarts Scient, which is unavailable for about ${{ minutes }} minutes. You choose when.` })}`,
           ),
           timeout: 0,
           onClose: persistDismissal,

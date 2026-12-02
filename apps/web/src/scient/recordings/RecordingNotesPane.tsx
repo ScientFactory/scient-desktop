@@ -50,12 +50,12 @@ export function RecordingNotesPane({
   );
   const current = notes.data?.find((note) => note.threadId === selected) ?? notes.data?.[0];
   const labels: Record<RecordingNoteRecipe, string> = {
-    summary: gt("Summary"),
-    "study-notes": gt("Study notes"),
-    "action-items": gt("Action items"),
-    lesson: gt("Lesson notes"),
-    meeting: gt("Meeting notes"),
-    interview: gt("Interview notes"),
+    summary: gt`Summary`,
+    "study-notes": gt`Study notes`,
+    "action-items": gt`Action items`,
+    lesson: gt`Lesson notes`,
+    meeting: gt`Meeting notes`,
+    interview: gt`Interview notes`,
   };
   const make = async (next: RecordingNoteRecipe) => {
     setRecipe(next);
@@ -88,7 +88,7 @@ export function RecordingNotesPane({
   const status =
     notes.isError || error ? (
       <p role="status" className="text-xs text-muted-foreground">
-        {gt("Could not load or make notes")}
+        {gt`Could not load or make notes`}
       </p>
     ) : null;
   const modelPicker = needsModel ? (
@@ -96,11 +96,11 @@ export function RecordingNotesPane({
       <CorrectionModelPicker
         selection={model}
         onChange={setModel}
-        label={gt("Choose a model for notes")}
+        label={gt`Choose a model for notes`}
         providerOnly
       />
       <Button size="sm" disabled={blocked} onClick={() => void make(recipe)}>
-        {gt("Make notes")}
+        {gt`Make notes`}
       </Button>
     </div>
   ) : null;
@@ -109,7 +109,7 @@ export function RecordingNotesPane({
     return (
       <div
         role="region"
-        aria-label={gt("Recording notes")}
+        aria-label={gt`Recording notes`}
         tabIndex={-1}
         data-recording-focus
         className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto py-4"
@@ -117,11 +117,11 @@ export function RecordingNotesPane({
         {notes.data ? (
           <>
             <div>
-              <h2 className="text-sm font-medium">{gt("Make notes from this transcript")}</h2>
+              <h2 className="text-sm font-medium">{gt`Make notes from this transcript`}</h2>
               <p className="text-sm text-muted-foreground">
                 {completed
-                  ? gt("Notes are saved as a document in the project.")
-                  : gt("Available when the transcription finishes.")}
+                  ? gt`Notes are saved as a document in the project.`
+                  : gt`Available when the transcription finishes.`}
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -141,7 +141,7 @@ export function RecordingNotesPane({
           </>
         ) : notes.isError ? null : (
           <p role="status" className="text-sm text-muted-foreground">
-            {gt("Loading notes…")}
+            {gt`Loading notes…`}
           </p>
         )}
         {status}
@@ -152,14 +152,14 @@ export function RecordingNotesPane({
   return (
     <div
       role="region"
-      aria-label={gt("Recording notes")}
+      aria-label={gt`Recording notes`}
       tabIndex={-1}
       data-recording-focus
       className="flex min-h-0 flex-1 flex-col overflow-auto"
     >
       <div className="flex flex-wrap items-center gap-2 pb-2">
         <RecordingSelect
-          label={gt("Notes version")}
+          label={gt`Notes version`}
           value={current?.threadId ?? ""}
           onChange={setSelected}
           options={notes.data.map((note, index) => ({
@@ -183,14 +183,14 @@ export function RecordingNotesPane({
                 });
               }}
             >
-              {gt("Open as document")}
+              {gt`Open as document`}
             </Button>
           )}
           <Menu>
             <MenuTrigger
               render={<Button variant="outline" size="sm" disabled={!completed || waiting} />}
             >
-              {gt("New notes")}
+              {gt`New notes`}
               <ChevronDownIcon />
             </MenuTrigger>
             <MenuPopup align="end">
@@ -211,7 +211,7 @@ export function RecordingNotesPane({
         </Suspense>
       ) : (
         <p role="status" className="py-3 text-sm text-muted-foreground">
-          {gt("Writing notes…")}
+          {gt`Writing notes…`}
         </p>
       )}
     </div>

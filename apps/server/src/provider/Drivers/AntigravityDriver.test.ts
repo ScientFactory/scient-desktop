@@ -57,6 +57,7 @@ import {
 } from "./AntigravityDriver.ts";
 import { bundledAntigravityAcpAsset } from "../../scient/providerLifecycle/antigravityAcpCatalog.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { writeProviderStatusCache } from "../providerStatusCache.ts";
 
 const hostPlatform = HostProcess.Platform.defaultValue();
 const windowsHost = hostPlatform === "win32";
@@ -135,6 +136,9 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     readonly enabled?: boolean;
     /** Extra instance variables, such as ones a parent T3 turn already exported. */
     readonly environment?: ReadonlyArray<{ readonly name: string; readonly value: string }>;
+    /** Provider status saved by an earlier server run. */
+    readonly statusCache?: (instanceId: ProviderInstanceId) => ServerProvider;
+    readonly pathRuntime?: boolean;
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -213,7 +217,9 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const waiting = yield* makeExecutable("runtime waiting", { loginRequired: true, stalled: true });
   const stalled = yield* makeExecutable("runtime stalled", { stalled: true });
   const controls = {
-    selected: first as AntigravityInstallation.AntigravityExecutable,
+    selected: (options.pathRuntime
+      ? { ...first, source: "path", version: null }
+      : first) as AntigravityInstallation.AntigravityExecutable,
     failResolution: false,
     beforeAcquire: Effect.void,
     beforeSpawn: Effect.void,
@@ -235,7 +241,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     forceFileStorage: string | undefined;
     credentialKeys: ReadonlyArray<string>;
     geminiApiKey: string | undefined;
-    tempDirectory: string | undefined;
+    agent: boolean;
     handle: ChildProcessSpawner.ChildProcessHandle;
   }> = [];
 
@@ -298,6 +304,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       start: Effect.die("Installation must not start in driver tests"),
       startRelease: () => Effect.die("Installation must not start in driver tests"),
       checkForUpdate: Effect.void,
+      invalidateUpdateCheck: Effect.void,
       cancel: () => Effect.die("Installation must not cancel in driver tests"),
       remove: () => Effect.die("Installation must not remove in driver tests"),
     }),
@@ -326,14 +333,19 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
           blockedCredentialKeys.has(key.toUpperCase()),
         ),
         geminiApiKey: env("GEMINI_API_KEY"),
-        tempDirectory:
-          environment.ANTIGRAVITY_HARNESS_PATH === undefined ? undefined : env("TMPDIR"),
+        agent: environment.ANTIGRAVITY_HARNESS_PATH !== undefined,
         handle,
       });
       if (environment.ANTIGRAVITY_HARNESS_PATH !== undefined) yield* controls.afterSpawn;
       return handle;
     }),
   );
+  if (options.statusCache) {
+    yield* writeProviderStatusCache({
+      filePath: path.join(config.providerStatusCacheDir, `${instanceId}.json`),
+      provider: options.statusCache(instanceId),
+    });
+  }
   const instance = yield* AntigravityDriver.create({
     instanceId,
     displayName: "Google test account",
@@ -370,7 +382,6 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       yield* launch.handle.exitCode.pipe(Effect.ignore);
       expect(yield* launch.handle.isRunning).toBe(false);
       if (launch.cwd) expect(yield* fs.exists(launch.cwd)).toBe(false);
-      if (launch.tempDirectory) expect(yield* fs.exists(launch.tempDirectory)).toBe(false);
     }
   });
   return {
@@ -410,7 +421,7 @@ const actionsFor = (h: DriverHarness) => {
   return { actions: h.instance.connectionActions, auth: h.instance.auth };
 };
 
-// Only child-owned extraction files close here. Workspace and manager/MCP
+// Only child processes close here. Workspace and manager/MCP
 // lifetimes stay owned by their caller; a native turn can respawn after sign-in.
 const assertProcessesClosed = Effect.fn("assertAntigravityProcessesClosed")(function* (
   h: DriverHarness,
@@ -419,7 +430,6 @@ const assertProcessesClosed = Effect.fn("assertAntigravityProcessesClosed")(func
   for (const launch of launches) {
     yield* launch.handle.exitCode.pipe(Effect.ignore);
     expect(yield* launch.handle.isRunning).toBe(false);
-    if (launch.tempDirectory) expect(yield* h.fs.exists(launch.tempDirectory)).toBe(false);
   }
 }, Effect.orDie);
 
@@ -562,6 +572,42 @@ const testLayer = ProviderHostLive.layer.pipe(
 );
 
 it.layer(testLayer)("AntigravityDriver", (it) => {
+  it.effect("starts a PATH agy from the version and commands in the saved provider status", () =>
+    Effect.gen(function* () {
+      const saved = (instanceId: ProviderInstanceId, type = "oauth-personal") =>
+        ({
+          instanceId,
+          driver: ProviderDriverKind.make("antigravity"),
+          status: "ready",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated", type },
+          checkedAt: "2026-11-30T00:00:00.000Z",
+          version: "1.5.20",
+          models: [],
+          slashCommands: [{ name: "compact" }],
+          skills: [],
+        }) satisfies ServerProvider;
+
+      const h = yield* makeHarness({ statusCache: saved, pathRuntime: true });
+      expect(yield* h.instance.snapshot.refresh).toMatchObject({
+        installed: true,
+        version: "1.5.20",
+        slashCommands: [{ name: "compact" }],
+      });
+      expect(h.launches.filter((launch) => launch.agent)).toEqual([]);
+
+      const otherSignIn = yield* makeHarness({
+        statusCache: (instanceId) => saved(instanceId, "gemini-api-key"),
+        pathRuntime: true,
+      });
+      expect(yield* otherSignIn.instance.snapshot.refresh).toMatchObject({
+        version: null,
+        slashCommands: [],
+      });
+    }),
+  );
+
   it.effect.skipIf(windowsHost)(
     "classifies low, medium and high native variants by their Antigravity catalog family",
     () =>
@@ -650,14 +696,6 @@ it.layer(testLayer)("AntigravityDriver", (it) => {
         yield* targetNative.turn(1);
         const beforeSignIn = (yield* target.readRequests).length;
         const oldLaunches = [...nativeLaunches(target)];
-        for (const launch of oldLaunches) {
-          if (launch.tempDirectory) {
-            yield* target.fs.writeFileString(
-              target.path.join(launch.tempDirectory, "owned.bin"),
-              "fixture",
-            );
-          }
-        }
         const { actions } = actionsFor(target);
         let authSpawnObserved = false;
         target.controls.beforeSpawn = Effect.gen(function* () {

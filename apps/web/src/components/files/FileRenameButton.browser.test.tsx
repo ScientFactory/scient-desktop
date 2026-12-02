@@ -212,15 +212,12 @@ describe("File rename durable admission and recovery", () => {
         ),
     );
   }
-  async function enterDestination(_fixture: _Fixture) {
+  async function enterDestination(_fixture: _Fixture, path = destination.relativePath) {
     await act(async () => _fixture.container.querySelector<HTMLButtonElement>("button")!.click());
     const input = _fixture.container.querySelector<HTMLInputElement>("input")!;
     if (input.disabled) return;
     await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
-        input,
-        destination.relativePath,
-      );
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, path);
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
   }
@@ -231,6 +228,21 @@ describe("File rename durable admission and recovery", () => {
         .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
     );
   }
+
+  it("renames the open document to a supported long relative path", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    const path = ["a".repeat(180), "b".repeat(180), "c".repeat(160), "report.tex"].join("/");
+
+    await render(_fixture, await journal());
+    await enterDestination(_fixture, path);
+    await submit(_fixture);
+
+    expect(visiblePath).toBe(path);
+    expect(disk.get(common.relativePath)).toBeUndefined();
+    expect(disk.get(path)).toEqual({ source: "A", revision: "rA" });
+  });
 
   it("follows a fresh acknowledged rename only after its exact durable journal commits", async () => {
     await using _fixture = _createFixture();

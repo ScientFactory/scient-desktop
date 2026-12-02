@@ -116,13 +116,13 @@ function OpenSubagentThreadButton(props: {
   return (
     <button
       type="button"
-      aria-label={gt("Open child thread")}
+      aria-label={gt`Open child thread`}
       onClick={props.onOpen}
       className="ms-7 mt-1 self-start text-xs text-muted-foreground hover:text-foreground"
     >
       {props.title === null
-        ? gt("Open subagent thread ›")
-        : gt("Open {title} thread ›", { title: props.title })}
+        ? gt`Open subagent thread ›`
+        : gt`Open ${{ title: props.title }} thread ›`}
     </button>
   );
 }
@@ -245,9 +245,7 @@ const AgentSpawnRow = memo(function AgentSpawnRow(
                           childThreadId && props.onOpenThread ? (
                             <button
                               type="button"
-                              aria-label={gt("Open {agent} thread", {
-                                agent: compactScientAgentLabel(agent.title),
-                              })}
+                              aria-label={gt`Open ${{ agent: compactScientAgentLabel(agent.title) }} thread`}
                               onClick={() => props.onOpenThread?.(childThreadId)}
                               className="mb-1 ms-1 max-w-full self-start rounded-sm text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
                             >

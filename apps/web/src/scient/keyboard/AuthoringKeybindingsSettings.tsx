@@ -123,7 +123,7 @@ export function AuthoringKeybindingsSettings({
       setError("");
       return true;
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : gt("Shortcuts were not saved."));
+      setError(cause instanceof Error ? cause.message : gt`Shortcuts were not saved.`);
       return false;
     }
   };
@@ -188,10 +188,10 @@ export function AuthoringKeybindingsSettings({
       data-keybinding-capture=""
       autoFocus
       readOnly
-      aria-label={gt("Shortcut for {command}", { command: label })}
-      title={gt("Press successive keys for a sequence; Escape cancels")}
+      aria-label={gt`Shortcut for ${{ command: label }}`}
+      title={gt`Press successive keys for a sequence; Escape cancels`}
       value={activeEdit.captured ? activeEdit.draft : ""}
-      placeholder={gt("Press shortcut")}
+      placeholder={gt`Press shortcut`}
       font="mono"
       size="sm"
       className="w-44"
@@ -232,7 +232,7 @@ export function AuthoringKeybindingsSettings({
             <PopoverPopup
               ref={setMathOptionsCard}
               align="start"
-              aria-label={gt("Math input behavior and preset")}
+              aria-label={gt`Math input behavior and preset`}
               className="w-[34rem] max-w-[calc(100vw-2rem)]"
               padding="none"
               side="bottom"
@@ -242,7 +242,7 @@ export function AuthoringKeybindingsSettings({
                   <div>
                     <SettingsRow
                       className={MATH_OPTION_ROW_CLASS}
-                      title={gt("Math preset")}
+                      title={gt`Math preset`}
                       control={
                         <Select
                           value={snapshot.preferences.mathPreset}
@@ -253,12 +253,12 @@ export function AuthoringKeybindingsSettings({
                           <SelectTrigger
                             size="sm"
                             className="w-44 max-w-full"
-                            aria-label={gt("Math shortcut preset")}
+                            aria-label={gt`Math shortcut preset`}
                           >
                             <SelectValue>
                               {snapshot.preferences.mathPreset === "lyx"
                                 ? "LyX"
-                                : gt("Minimal", { $context: "math shortcut preset" })}
+                                : gt({ context: "math shortcut preset" })`Minimal`}
                             </SelectValue>
                           </SelectTrigger>
                           <SelectContent
@@ -279,7 +279,7 @@ export function AuthoringKeybindingsSettings({
                     />
                     <SettingsRow
                       className={MATH_OPTION_ROW_CLASS}
-                      title={gt("Command completion")}
+                      title={gt`Command completion`}
                       control={
                         <Select
                           value={snapshot.preferences.completion}
@@ -290,7 +290,7 @@ export function AuthoringKeybindingsSettings({
                           <SelectTrigger
                             size="sm"
                             className="w-full sm:w-40"
-                            aria-label={gt("Math command completion")}
+                            aria-label={gt`Math command completion`}
                           >
                             <SelectValue />
                           </SelectTrigger>
@@ -317,10 +317,10 @@ export function AuthoringKeybindingsSettings({
                   <div className="border-t border-border/40 sm:border-t-0 sm:border-l sm:pl-3">
                     <SettingsRow
                       className={MATH_OPTION_ROW_CLASS}
-                      title={gt("Shift+Enter adds a matrix row")}
+                      title={gt`Shift+Enter adds a matrix row`}
                       control={
                         <Switch
-                          aria-label={gt("Shift+Enter adds a matrix row")}
+                          aria-label={gt`Shift+Enter adds a matrix row`}
                           checked={snapshot.preferences.matrixEnter}
                           onCheckedChange={(checked) => update({ matrixEnter: checked })}
                         />
@@ -330,10 +330,8 @@ export function AuthoringKeybindingsSettings({
                   <div className="border-t border-border/40 sm:col-span-2">
                     <SettingsRow
                       className={MATH_OPTION_ROW_CLASS}
-                      title={gt("Sequence timeout")}
-                      description={gt(
-                        "Applies to Write, Tables, Markdown, Math, and PDF shortcuts.",
-                      )}
+                      title={gt`Sequence timeout`}
+                      description={gt`Applies to Write, Tables, Markdown, Math, and PDF shortcuts.`}
                       control={
                         <Select
                           value={String(snapshot.preferences.sequenceTimeoutMs)}
@@ -342,7 +340,7 @@ export function AuthoringKeybindingsSettings({
                           <SelectTrigger
                             size="sm"
                             className="w-full sm:w-32"
-                            aria-label={gt("Shortcut sequence timeout")}
+                            aria-label={gt`Shortcut sequence timeout`}
                           >
                             <SelectValue />
                           </SelectTrigger>
@@ -363,7 +361,7 @@ export function AuthoringKeybindingsSettings({
                               .sort((a, b) => a - b)
                               .map((ms) => (
                                 <SelectItem key={ms} value={String(ms)}>
-                                  {gt("{seconds} seconds", { seconds: ms / 1000 })}
+                                  {gt`${{ seconds: ms / 1000 }} seconds`}
                                 </SelectItem>
                               ))}
                           </SelectContent>
@@ -381,12 +379,12 @@ export function AuthoringKeybindingsSettings({
         <div
           className="flex flex-wrap items-center justify-end gap-1"
           role="group"
-          aria-label={gt("Document shortcut profile")}
+          aria-label={gt`Document shortcut profile`}
         >
           <input
             ref={importInput}
             hidden
-            aria-label={gt("Import document shortcuts file")}
+            aria-label={gt`Import document shortcuts file`}
             type="file"
             accept=".json,application/json"
             onChange={(event) => {
@@ -395,7 +393,7 @@ export function AuthoringKeybindingsSettings({
               if (!file) return;
               const expected = snapshot;
               if (file.size > 1000000) {
-                setError(gt("Shortcut file is too large."));
+                setError(gt`Shortcut file is too large.`);
                 return;
               }
               void file
@@ -404,15 +402,13 @@ export function AuthoringKeybindingsSettings({
                   const imported = importKeyboardPreferences(text);
                   if (
                     window.confirm(
-                      gt(
-                        "Replace Write, Tables, Markdown, Math, and PDF shortcuts, custom math actions, and math behavior with this file? Application keybindings will not change.",
-                      ),
+                      gt`Replace Write, Tables, Markdown, Math, and PDF shortcuts, custom math actions, and math behavior with this file? Application keybindings will not change.`,
                     )
                   )
                     save(imported, expected);
                 })
                 .catch((cause) =>
-                  setError(cause instanceof Error ? cause.message : gt("Import failed.")),
+                  setError(cause instanceof Error ? cause.message : gt`Import failed.`),
                 );
             }}
           />
@@ -449,7 +445,7 @@ export function AuthoringKeybindingsSettings({
             </PopoverTrigger>
             <PopoverPopup
               align="end"
-              aria-label={gt("Restore document shortcut defaults")}
+              aria-label={gt`Restore document shortcut defaults`}
               className="w-80 max-w-[calc(100vw-2rem)]"
               side="bottom"
             >
@@ -526,17 +522,17 @@ export function AuthoringKeybindingsSettings({
                   {scope === "writing" ? (
                     <span className="text-xs text-muted-foreground">
                       {command.scope === "latex"
-                        ? gt("Write", { $context: "shortcut section for writing documents" })
+                        ? gt({ context: "shortcut section for writing documents" })`Write`
                         : command.scope === "table"
-                          ? gt("Table", { $context: "shortcut section for tables" })
-                          : gt("Math")}
+                          ? gt({ context: "shortcut section for tables" })`Table`
+                          : gt`Math`}
                     </span>
                   ) : null}
                   {customized ? (
                     <Badge variant="outline" size="sm">
                       {disabled
-                        ? gt("Disabled", { $context: "shortcut is turned off" })
-                        : gt("Custom", { $context: "shortcut was changed from the default" })}
+                        ? gt({ context: "shortcut is turned off" })`Disabled`
+                        : gt({ context: "shortcut was changed from the default" })`Custom`}
                     </Badge>
                   ) : null}
                 </span>
@@ -545,10 +541,10 @@ export function AuthoringKeybindingsSettings({
                 hasOverlap || reserved ? (
                   <span role="status">
                     {hasOverlap
-                      ? `${gt("Also used by an application command; this shortcut takes priority only in its focused document.")} `
+                      ? `${gt`Also used by an application command; this shortcut takes priority only in its focused document.`} `
                       : ""}
                     {reserved
-                      ? gt("This shortcut may be reserved by the operating system or input method.")
+                      ? gt`This shortcut may be reserved by the operating system or input method.`
                       : ""}
                   </span>
                 ) : undefined
@@ -570,9 +566,7 @@ export function AuthoringKeybindingsSettings({
                           <Button
                             size="icon-sm"
                             variant="ghost-muted-row"
-                            aria-label={gt("Actions for {command}", {
-                              command: messages(command.label),
-                            })}
+                            aria-label={gt`Actions for ${{ command: messages(command.label) }}`}
                           />
                         }
                       >
@@ -637,9 +631,7 @@ export function AuthoringKeybindingsSettings({
                       <Button
                         size="icon-xs"
                         variant="ghost-muted-row"
-                        aria-label={gt("Add shortcut for {command}", {
-                          command: messages(command.label),
-                        })}
+                        aria-label={gt`Add shortcut for ${{ command: messages(command.label) }}`}
                         onClick={() => beginEditing(command.id, keys.length, "")}
                       >
                         <PlusIcon />
@@ -656,10 +648,7 @@ export function AuthoringKeybindingsSettings({
                         key={identity}
                         type="button"
                         className={SHORTCUT_PILL_BUTTON_CLASS}
-                        aria-label={gt("Edit {command}: {keys}", {
-                          command: command.id,
-                          keys: labelKeys(key, mac),
-                        })}
+                        aria-label={gt`Edit ${{ command: command.id }}: ${{ keys: labelKeys(key, mac) }}`}
                         onClick={() => beginEditing(command.id, index, key)}
                       >
                         <ShortcutKeys value={key} />
@@ -673,12 +662,12 @@ export function AuthoringKeybindingsSettings({
                       <Button
                         size="xs"
                         variant="ghost-muted"
-                        aria-label={gt("Edit {command}", { command: command.id })}
+                        aria-label={gt`Edit ${{ command: command.id }}`}
                         onClick={() => beginEditing(command.id, 0, "")}
                       >
                         {disabled
-                          ? gt("Disabled", { $context: "shortcut is turned off" })
-                          : gt("Assign shortcut")}
+                          ? gt({ context: "shortcut is turned off" })`Disabled`
+                          : gt`Assign shortcut`}
                       </Button>
                     )
                   ) : null}

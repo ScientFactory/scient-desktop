@@ -13,7 +13,8 @@ import { readThreadShell } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { useThreadSectionActions } from "./actions";
 import { useThreadSectionCatalogs } from "./catalog";
-import type { SectionOrigin, SectionRef } from "./logic";
+import type { SectionRef } from "./logic";
+import type { SectionOrigin } from "@t3tools/shared/threadSectionCatalog";
 import { NewSectionPopover, type SectionCreateAnchor } from "./NewSectionPopover";
 import { SectionPickerPopover } from "./SectionPickerPopover";
 import { readSidebarSectionScope } from "./sidebarScope";
@@ -193,9 +194,7 @@ export function useNewSectionForThreads(
           type: "error",
           title: m(msg("Section not created everywhere")),
           description: m(
-            msg("Could not create it on {computers}. Those threads were not moved.", {
-              computers: labels.join(", "),
-            }),
+            msg`Could not create it on ${{ computers: labels.join(", ") }}. Those threads were not moved.`,
           ),
         }),
       );

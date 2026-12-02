@@ -75,7 +75,7 @@ export function RecordingNameInput({
         });
       onDone(true);
     } catch {
-      toastManager.add({ type: "error", title: gt("Could not rename the recording") });
+      toastManager.add({ type: "error", title: gt`Could not rename the recording` });
       onDone(false);
     }
   };
@@ -84,7 +84,7 @@ export function RecordingNameInput({
       size="sm"
       // The text stays where the name was.
       className="-ms-2.5"
-      aria-label={gt("Name")}
+      aria-label={gt`Name`}
       maxLength={200}
       value={value}
       ref={(input) => {

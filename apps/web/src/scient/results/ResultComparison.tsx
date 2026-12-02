@@ -108,10 +108,7 @@ function CompareRevisions(props: CompareTarget) {
   const revisions = history.data?.revisions ?? [];
   const choices = revisions.map((entry, index) => {
     const number = revisions.length - index;
-    const label = gt("Revision {number} · {time}", {
-      number,
-      time: resultTime(entry.finishedAt, "medium"),
-    });
+    const label = gt`Revision ${{ number }} · ${{ time: resultTime(entry.finishedAt, "medium") }}`;
     const parameters = resultParameters(entry.parameters);
     return { ...entry, number, label: parameters ? `${label} · ${parameters}` : label };
   });
@@ -156,7 +153,7 @@ function CompareRevisions(props: CompareTarget) {
                 <RevisionSide
                   {...props}
                   className="col-start-1 row-start-1"
-                  side={gt("From")}
+                  side={gt`From`}
                   selected={from}
                   choices={choices.filter(({ revision }) => revision !== to.revision)}
                   incomplete={incompleteInputEvidence(comparison.data?.from)}
@@ -165,19 +162,19 @@ function CompareRevisions(props: CompareTarget) {
                 <RevisionSide
                   {...props}
                   className="col-start-3 row-start-1"
-                  side={gt("To")}
+                  side={gt`To`}
                   selected={to}
                   choices={choices.filter(({ revision }) => revision !== from.revision)}
                   incomplete={incompleteInputEvidence(comparison.data?.to)}
                   onSelect={(value) => setSelection([from.revision, value])}
                 />
                 <div className="col-start-2 row-start-1 mt-4">
-                  <ScientTooltip content={gt("Swap sides")}>
+                  <ScientTooltip content={gt`Swap sides`}>
                     <Button
                       type="button"
                       size="icon-sm"
                       variant="ghost-inset"
-                      aria-label={gt("Swap sides")}
+                      aria-label={gt`Swap sides`}
                       onClick={() => setSelection([to.revision, from.revision])}
                     >
                       <ArrowLeftRightIcon />
@@ -187,7 +184,7 @@ function CompareRevisions(props: CompareTarget) {
               </div>
               <label className="col-span-2 row-start-4 flex w-fit items-center gap-2 text-xs @min-[420px]:col-span-1 @min-[420px]:col-start-2 @min-[420px]:row-start-1 @min-[420px]:me-6">
                 <Checkbox
-                  aria-label={gt("Show unchanged")}
+                  aria-label={gt`Show unchanged`}
                   checked={showUnchanged}
                   onCheckedChange={setShowUnchanged}
                 />
@@ -244,12 +241,12 @@ function RevisionSide(
     <SelectTrigger
       size="sm"
       className="w-full min-w-0"
-      aria-label={gt("{side} revision", { side: props.side })}
+      aria-label={gt`${{ side: props.side }} revision`}
       aria-describedby={detailsId}
     >
       <SelectValue>
         <span className="min-w-0 truncate tabular-nums">
-          {gt("Revision {number}", { number: props.selected.number })}
+          {gt`Revision ${{ number: props.selected.number }}`}
         </span>
       </SelectValue>
     </SelectTrigger>
@@ -283,14 +280,14 @@ function RevisionSide(
           cwd={props.cwd}
           scriptPath={props.summary.scriptPath}
           revision={props.selected.revision}
-          menuLabel={gt("{side} revision actions", { side: props.side })}
+          menuLabel={gt`${{ side: props.side }} revision actions`}
         />
       </div>
       <div id={detailsId} className="grid min-w-0 gap-1 text-xs text-muted-foreground tabular-nums">
         <time dateTime={props.selected.finishedAt}>
           {resultTime(props.selected.finishedAt, "medium")}
         </time>
-        <bdi className="truncate">{parameters || gt("No recorded parameters")}</bdi>
+        <bdi className="truncate">{parameters || gt`No recorded parameters`}</bdi>
       </div>
       {props.incomplete ? (
         <span className="text-xs text-muted-foreground">
@@ -383,9 +380,7 @@ function ComparisonValue(props: { readonly value: string; readonly compact?: str
         size="toolbar"
         className="max-w-full justify-end"
         aria-label={
-          isCopied
-            ? gt("Copied {value}", { value: props.value })
-            : gt("Copy {value}", { value: props.value })
+          isCopied ? gt`Copied ${{ value: props.value }}` : gt`Copy ${{ value: props.value }}`
         }
         onClick={() => copyToClipboard(props.value, undefined)}
       >
@@ -414,10 +409,10 @@ function ComparisonDetails(
     style: "percent",
   });
   const changes = {
-    added: gt("Added"),
-    removed: gt("Removed"),
-    changed: gt("Changed"),
-    same: gt("Same"),
+    added: gt`Added`,
+    removed: gt`Removed`,
+    changed: gt`Changed`,
+    same: gt`Same`,
   };
   const parameters = data.parameters.filter(({ from, to }) => showUnchanged || from !== to);
   const inputs = data.inputs.filter(
@@ -429,10 +424,10 @@ function ComparisonDetails(
   ) => (
     <span className="whitespace-normal wrap-anywhere">
       {entry.origin === "both"
-        ? gt("Declared and observed")
+        ? gt`Declared and observed`
         : entry.origin === "declared"
-          ? gt("Declared")
-          : gt("Observed")}
+          ? gt`Declared`
+          : gt`Observed`}
       {entry.via === undefined ? null : (
         <bdi className="block text-muted-foreground">{entry.via}</bdi>
       )}
@@ -484,12 +479,12 @@ function ComparisonDetails(
           {data.codeChanged === null
             ? resultCauseText({ kind: "script-unconfirmed", path: data.to.scriptPath }, messages)
             : data.codeChanged
-              ? gt("Changed")
-              : gt("Same")}
+              ? gt`Changed`
+              : gt`Same`}
         </p>
       ) : null}
       <ComparisonTable
-        heading={gt("Parameters")}
+        heading={gt`Parameters`}
         rows={parameters.map(({ name, from, to }) => ({
           name,
           before: valueCell(from),
@@ -506,29 +501,25 @@ function ComparisonDetails(
         </p>
       ) : null}
       <ComparisonTable
-        heading={gt("Inputs")}
+        heading={gt`Inputs`}
         rows={inputs.map(({ path, change, evidence, contentUnchecked }) => ({
           name: path,
           before: evidence
             ? inputEvidence(evidence.from)
             : change === "added"
               ? null
-              : gt("Recorded"),
-          after: evidence
-            ? inputEvidence(evidence.to)
-            : change === "removed"
-              ? null
-              : gt("Recorded"),
-          change: contentUnchecked ? gt("Bytes not compared") : changes[change],
+              : gt`Recorded`,
+          after: evidence ? inputEvidence(evidence.to) : change === "removed" ? null : gt`Recorded`,
+          change: contentUnchecked ? gt`Bytes not compared` : changes[change],
           different: change !== "same",
         }))}
       />
       {showUnchanged || data.runtime.changed ? (
         <ComparisonTable
-          heading={gt("Runtime")}
+          heading={gt`Runtime`}
           rows={[
             {
-              name: gt("Interpreter"),
+              name: gt`Interpreter`,
               before: runtime(data.runtime.from, data.from.language),
               after: runtime(data.runtime.to, data.to.language),
               different: data.runtime.changed,
@@ -537,12 +528,9 @@ function ComparisonDetails(
         />
       ) : null}
       <ComparisonTable
-        heading={gt("Environment")}
+        heading={gt`Environment`}
         rows={data.environment.map(({ name, from, to, kind }) => ({
-          name:
-            kind === "lockfile"
-              ? gt("Lockfile · {name}", { name })
-              : gt("Package · {name}", { name }),
+          name: kind === "lockfile" ? gt`Lockfile · ${{ name }}` : gt`Package · ${{ name }}`,
           before: valueCell(from, kind === "lockfile" ? from?.slice(0, 12) : undefined),
           after: valueCell(to, kind === "lockfile" ? to?.slice(0, 12) : undefined),
           different: true,
@@ -559,7 +547,7 @@ function ComparisonDetails(
         </p>
       ) : null}
       <ComparisonTable
-        heading={gt("Values")}
+        heading={gt`Values`}
         numeric
         rows={values.map(({ output, pointer, from, to, delta, relativeChange, typeChanged }) => ({
           name: output,
@@ -568,16 +556,13 @@ function ComparisonDetails(
           after: valueCell(to),
           different: from !== to || typeChanged === true,
           change: typeChanged
-            ? gt("Type changed")
+            ? gt`Type changed`
             : delta !== undefined
               ? relativeChange === undefined
                 ? formatDelta.format(delta)
-                : gt("{delta} ({relative})", {
-                    delta: formatDelta.format(delta),
-                    relative: formatRelative.format(relativeChange),
-                  })
+                : gt`${{ delta: formatDelta.format(delta) }} (${{ relative: formatRelative.format(relativeChange) }})`
               : from !== to
-                ? gt("Changed")
+                ? gt`Changed`
                 : undefined,
         }))}
       />

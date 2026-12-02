@@ -48,7 +48,7 @@ function crumbBrowseLabel(
   projectName: string,
   gt: ReturnType<typeof useGT>,
 ): string {
-  return gt("Browse {name}", { name: crumb.kind === "project" ? projectName : crumb.path });
+  return gt`Browse ${{ name: crumb.kind === "project" ? projectName : crumb.path }}`;
 }
 
 function PickerStatus(props: {
@@ -119,7 +119,7 @@ function FileBreadcrumbPickerMenu(props: {
   return (
     <MenuPopup
       align="start"
-      aria-label={gt("{folder} contents", { folder: directoryLabel })}
+      aria-label={gt`${{ folder: directoryLabel }} contents`}
       className="w-72 max-w-[calc(100vw-1rem)]"
       side="bottom"
       sideOffset={6}
@@ -143,7 +143,7 @@ function FileBreadcrumbPickerMenu(props: {
           </>
         ) : null}
         {listing.state === "loading" ? (
-          <PickerStatus kind="loading" message={gt("Loading workspace files…")} />
+          <PickerStatus kind="loading" message={gt`Loading workspace files…`} />
         ) : listing.state === "error" ? (
           <PickerStatus kind="error" message={listing.message} onRetry={entriesQuery.refresh} />
         ) : (
@@ -175,7 +175,7 @@ function FileBreadcrumbPickerMenu(props: {
                   {entry.kind === "directory" ? (
                     <ChevronRight aria-hidden className="ms-auto" />
                   ) : currentFile ? (
-                    <Check aria-label={gt("Current file")} className="ms-auto" />
+                    <Check aria-label={gt`Current file`} className="ms-auto" />
                   ) : null}
                 </MenuItem>
               );
@@ -188,9 +188,7 @@ function FileBreadcrumbPickerMenu(props: {
                 }
               >
                 <ChevronDown />
-                {gt("Show {count} more", {
-                  count: Math.min(hiddenEntryCount, FILE_BREADCRUMB_PICKER_PAGE_SIZE),
-                })}
+                {gt`Show ${{ count: Math.min(hiddenEntryCount, FILE_BREADCRUMB_PICKER_PAGE_SIZE) }} more`}
               </MenuItem>
             ) : null}
             {listing.message ? <PickerStatus kind="message" message={listing.message} /> : null}

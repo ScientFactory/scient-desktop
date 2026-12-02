@@ -13,7 +13,7 @@ import {
   formatSubagentTokenCount,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { Bot, Braces, Check, ChevronDown, ChevronRight, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -28,24 +28,25 @@ import { Button } from "~/components/ui/button";
  * stalled/waiting/queued subagent is still the fleet doing its job, not a
  * user problem). Only settled states differentiate.
  */
-const STATUS_VISUALS: Record<RuntimeSubagent["status"], { dotClass: string; label: string }> = {
-  pending: { dotClass: "bg-info", label: msg("Working", { $context: "subagent status" }) },
-  running: { dotClass: "bg-info", label: msg("Working", { $context: "subagent status" }) },
-  waiting: { dotClass: "bg-info", label: msg("Working", { $context: "subagent status" }) },
-  // Idle reads as settled (muted, not sky): a resting Codex child looks done
-  // unless resumed — live-test: sky idle dots read as stuck in-progress.
-  idle: { dotClass: "bg-muted-foreground/50", label: msg("Idle · resumable") },
-  completed: { dotClass: "bg-success", label: msg("Completed", { $context: "subagent status" }) },
-  failed: { dotClass: "bg-destructive", label: msg("Failed", { $context: "subagent status" }) },
-  cancelled: {
-    dotClass: "bg-muted-foreground/60",
-    label: msg("Stopped", { $context: "subagent status" }),
-  },
-  interrupted: {
-    dotClass: "bg-muted-foreground/60",
-    label: msg("Stopped", { $context: "subagent status" }),
-  },
-};
+const STATUS_VISUALS: Record<RuntimeSubagent["status"], { dotClass: string; label: string | Msg }> =
+  {
+    pending: { dotClass: "bg-info", label: msg({ context: "subagent status" })`Working` },
+    running: { dotClass: "bg-info", label: msg({ context: "subagent status" })`Working` },
+    waiting: { dotClass: "bg-info", label: msg({ context: "subagent status" })`Working` },
+    // Idle reads as settled (muted, not sky): a resting Codex child looks done
+    // unless resumed — live-test: sky idle dots read as stuck in-progress.
+    idle: { dotClass: "bg-muted-foreground/50", label: msg("Idle · resumable") },
+    completed: { dotClass: "bg-success", label: msg({ context: "subagent status" })`Completed` },
+    failed: { dotClass: "bg-destructive", label: msg({ context: "subagent status" })`Failed` },
+    cancelled: {
+      dotClass: "bg-muted-foreground/60",
+      label: msg({ context: "subagent status" })`Stopped`,
+    },
+    interrupted: {
+      dotClass: "bg-muted-foreground/60",
+      label: msg({ context: "subagent status" })`Stopped`,
+    },
+  };
 
 function StatusDot({ status }: { status: RuntimeSubagent["status"] }) {
   return (
@@ -143,7 +144,7 @@ function AgentRow({ agent }: { agent: RuntimeSubagent }) {
   const visuals = STATUS_VISUALS[agent.status];
   const statusLabel =
     agent.status === "idle" && (agent.historical || agent.kind === "subagent_batch")
-      ? gt("Idle", { $context: "subagent status" })
+      ? gt({ context: "subagent status" })`Idle`
       : messages(visuals.label);
   const activity = agentActivityText(agent);
   const modelLabel = formatSubagentModelLabel(agent.model, agent.effort);
@@ -154,18 +155,15 @@ function AgentRow({ agent }: { agent: RuntimeSubagent }) {
   const metadata = [
     modelLabel,
     agent.usage?.totalTokens !== undefined
-      ? gt("{tokens} tok", {
-          tokens: formatSubagentTokenCount(agent.usage.totalTokens),
-          $context: "token count, abbreviated",
-        })
-      : gt("Unknown tokens"),
+      ? gt({
+          context: "token count, abbreviated",
+        })`${{ tokens: formatSubagentTokenCount(agent.usage.totalTokens) }} tok`
+      : gt`Unknown tokens`,
     agent.usage?.toolUses !== undefined
-      ? gt("{count, plural, one {{count} tool} other {{count} tools}}", {
-          count: agent.usage.toolUses,
-        })
+      ? gt`${plural({ count: agent.usage.toolUses }, { one: part`${{ count: agent.usage.toolUses }} tool`, other: part`${{ count: agent.usage.toolUses }} tools` })}`
       : null,
     agent.activationCount > 1
-      ? gt("run {number}", { number: agent.activationCount, $context: "subagent run number" })
+      ? gt({ context: "subagent run number" })`run ${{ number: agent.activationCount }}`
       : null,
   ].filter((value): value is string => value !== null);
 
@@ -309,7 +307,7 @@ function WorkflowScriptView({
           size="icon-micro"
           variant="ghost-muted"
           onClick={onClose}
-          aria-label={gt("Close script")}
+          aria-label={gt`Close script`}
           className="ml-auto"
         >
           <X aria-hidden className="size-3" />
@@ -319,7 +317,7 @@ function WorkflowScriptView({
         {result._tag === "Success" ? (
           <pre className="whitespace-pre-wrap break-words font-mono text-2xs leading-relaxed text-foreground/90">
             {result.value.contents}
-            {result.value.truncated ? `\n${gt("… (truncated)")}` : ""}
+            {result.value.truncated ? `\n${gt`… (truncated)`}` : ""}
           </pre>
         ) : result._tag === "Failure" ? (
           <p className="text-xs text-destructive-foreground">
@@ -383,13 +381,10 @@ function PhaseSection({
         <span>{phase.title}</span>
         <span className="font-normal normal-case text-muted-foreground/70">
           {phase.state === "pending" && phase.members.length === 0
-            ? gt("pending", { $context: "workflow phase not started" })
+            ? gt({ context: "workflow phase not started" })`pending`
             : phase.state === "done"
-              ? gt("{count} done", { count: phase.settledCount })
-              : gt("{active} active · {settled} done", {
-                  active: phase.activeCount,
-                  settled: phase.settledCount,
-                })}
+              ? gt`${{ count: phase.settledCount }} done`
+              : gt`${{ active: phase.activeCount }} active · ${{ settled: phase.settledCount }} done`}
         </span>
         {!open && phase.members.length > 0 ? (
           <span className="ml-auto flex items-center gap-0.5">
@@ -453,13 +448,13 @@ function ExpandedWorkflowSection({
           </button>
         ) : null}
         <span className="ml-auto font-mono normal-case text-muted-foreground/80">
-          {gt("{settled}/{total} settled", { settled, total: members.length })}
+          {gt`${{ settled }}/${{ total: members.length }} settled`}
         </span>
         <Button
           size="icon-micro"
           variant="ghost-muted"
           onClick={onCollapse}
-          aria-label={gt("Collapse workflow")}
+          aria-label={gt`Collapse workflow`}
         >
           <ChevronDown aria-hidden className="size-3" />
         </Button>
@@ -525,23 +520,18 @@ function CollapsedWorkflowSection({
         </span>
         <span className="ml-auto flex items-center gap-1.5 font-mono text-2xs text-muted-foreground/80">
           {failed > 0 ? (
-            <span className="text-destructive-foreground">
-              {gt("{count} failed", { count: failed })}
-            </span>
+            <span className="text-destructive-foreground">{gt`${{ count: failed }} failed`}</span>
           ) : null}
           <span>
-            {gt("{count, plural, one {{count} agent} other {{count} agents}}", {
-              count: members.length,
-            })}
+            {gt`${plural({ count: members.length }, { one: part`${{ count: members.length }} agent`, other: part`${{ count: members.length }} agents` })}`}
           </span>
           <span className="tabular-nums">
             ·{" "}
             {totalTokens === null
-              ? gt("Unknown tok", { $context: "token count unknown, abbreviated" })
-              : gt("{tokens} tok", {
-                  tokens: formatSubagentTokenCount(totalTokens),
-                  $context: "token count, abbreviated",
-                })}
+              ? gt({ context: "token count unknown, abbreviated" })`Unknown tok`
+              : gt({
+                  context: "token count, abbreviated",
+                })`${{ tokens: formatSubagentTokenCount(totalTokens) }} tok`}
           </span>
           {elapsed ? <span className="tabular-nums">· {elapsed}</span> : null}
           <ChevronRight aria-hidden className="size-3" />
@@ -629,24 +619,21 @@ export function AgentsPanel({
         <span className="flex items-center gap-2">
           {model.runningCount + model.waitingCount > 0 ? (
             <span className="text-info-foreground">
-              ● {gt("{count} working", { count: model.runningCount + model.waitingCount })}
+              ● {gt`${{ count: model.runningCount + model.waitingCount }} working`}
             </span>
           ) : null}
-          {model.idleCount > 0 ? (
-            <span>{gt("{count} idle", { count: model.idleCount })}</span>
-          ) : null}
+          {model.idleCount > 0 ? <span>{gt`${{ count: model.idleCount }} idle`}</span> : null}
           {model.settledCount > 0 ? (
-            <span>{gt("{count} settled", { count: model.settledCount })}</span>
+            <span>{gt`${{ count: model.settledCount }} settled`}</span>
           ) : null}
         </span>
         <span className="tabular-nums">
           Σ{" "}
           {model.totalTokens === null
-            ? gt("Unknown tok", { $context: "token count unknown, abbreviated" })
-            : gt("{tokens} tok", {
-                tokens: formatSubagentTokenCount(model.totalTokens),
-                $context: "token count, abbreviated",
-              })}
+            ? gt({ context: "token count unknown, abbreviated" })`Unknown tok`
+            : gt({
+                context: "token count, abbreviated",
+              })`${{ tokens: formatSubagentTokenCount(model.totalTokens) }} tok`}
         </span>
       </footer>
     </div>

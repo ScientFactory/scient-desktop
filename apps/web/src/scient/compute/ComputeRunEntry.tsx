@@ -105,7 +105,7 @@ function ConsoleCode(props: {
           className="cursor-pointer text-[11px] text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground"
           onClick={props.onToggle}
         >
-          {open ? gt("Show less") : gt("Show all {count} lines", { count: lines.length })}
+          {open ? gt`Show less` : gt`Show all ${{ count: lines.length }} lines`}
         </button>
       ) : null}
     </div>
@@ -134,7 +134,7 @@ export function ComputeRunStop(
       },
     });
     if (result._tag !== "Success" && !isAtomCommandInterrupted(result)) {
-      reportComputeFailure(gt("Unable to cancel this run"), result);
+      reportComputeFailure(gt`Unable to cancel this run`, result);
     }
   };
 
@@ -165,7 +165,7 @@ export function ComputeStopButton(props: {
       size={props.labeled ? "compact" : "icon-xs"}
       variant={props.labeled ? "ghost-destructive" : "ghost-muted"}
       focus="edge"
-      aria-label={gt("Stop run")}
+      aria-label={gt`Stop run`}
       disabled={props.stopping || pending}
       onClick={() => {
         setPending(true);
@@ -289,7 +289,7 @@ export function ComputeRunEntry(props: ComputeRunEntryProps) {
       ref={article}
       {...computeRunAttributes(quotePlace)}
       className={cn("group/run min-w-0", !props.historyDetail && "px-3 py-2")}
-      aria-label={gt("{label} run", { label })}
+      aria-label={gt`${{ label }} run`}
     >
       <header
         hidden={props.historyDetail}
@@ -321,7 +321,7 @@ export function ComputeRunEntry(props: ComputeRunEntryProps) {
         )}
         {props.fresh ? (
           <span className="shrink-0 text-muted-foreground/70">
-            {gt("Fresh", { $context: "a run in a fresh session" })}
+            {gt({ context: "a run in a fresh session" })`Fresh`}
           </span>
         ) : null}
         {actor ? (
@@ -336,11 +336,11 @@ export function ComputeRunEntry(props: ComputeRunEntryProps) {
         {source._tag === "console" ? null : <span className="flex-1" />}
         {terminal && ask !== null ? (
           <span className="opacity-0 transition-opacity group-hover/run:opacity-100 focus-within:opacity-100">
-            <ScientTooltip content={gt("Ask in chat")}>
+            <ScientTooltip content={gt`Ask in chat`}>
               <Button
                 size="icon-xs"
                 variant="ghost-muted"
-                aria-label={gt("Ask in chat")}
+                aria-label={gt`Ask in chat`}
                 onClick={() => {
                   if (article.current === null) return;
                   ask({
@@ -362,7 +362,7 @@ export function ComputeRunEntry(props: ComputeRunEntryProps) {
                 {computeExecutionStatusLabel(execution.result, messages)}
               </span>
             ) : (
-              <LoaderCircle className="size-3 shrink-0 animate-spin" aria-label={gt("Running")} />
+              <LoaderCircle className="size-3 shrink-0 animate-spin" aria-label={gt`Running`} />
             )}
             {hasSessionInterrupt ? null : (
               <ComputeRunStop
@@ -376,7 +376,7 @@ export function ComputeRunEntry(props: ComputeRunEntryProps) {
         ) : status !== "succeeded" && !explained ? (
           <span className={cn("shrink-0", failed && "text-destructive")}>
             {computeNotebookCellNotRun(execution)
-              ? gt("Not run")
+              ? gt`Not run`
               : computeExecutionStatusLabel(execution.result, messages)}
           </span>
         ) : null}

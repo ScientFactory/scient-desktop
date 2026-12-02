@@ -43,10 +43,10 @@ const CLOSE_WAIT_MS = 2_000;
 function PhaseLine({ phase, line }: { readonly phase: Phase; readonly line: string | null }) {
   const gt = useGT();
   const label = {
-    connecting: gt("Connecting…"),
-    listening: gt("Listening", { $context: "voice call status" }),
-    working: gt("Thinking", { $context: "voice call status" }),
-    speaking: gt("Speaking", { $context: "voice call status" }),
+    connecting: gt`Connecting…`,
+    listening: gt({ context: "voice call status" })`Listening`,
+    working: gt({ context: "voice call status" })`Thinking`,
+    speaking: gt({ context: "voice call status" })`Speaking`,
   }[phase];
   return (
     <div className="space-y-1 py-1">
@@ -140,7 +140,7 @@ function OpenAiTalk(props: {
       else if (type === "response.output_audio_transcript.delta" && typeof delta === "string") {
         answer += delta;
         setLine(answer);
-      } else if (type === "error") onEnded(gt("The conversation stopped."));
+      } else if (type === "error") onEnded(gt`The conversation stopped.`);
     };
     void (async () => {
       try {
@@ -154,7 +154,7 @@ function OpenAiTalk(props: {
         await peer.applyAnswer(sdpAnswer);
         setPhase("listening");
       } catch {
-        if (!closed) onEnded(gt("Could not start the conversation."));
+        if (!closed) onEnded(gt`Could not start the conversation.`);
       }
     })();
     const close = () => {

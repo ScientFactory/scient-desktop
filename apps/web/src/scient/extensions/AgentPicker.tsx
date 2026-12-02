@@ -95,7 +95,7 @@ export function AddForAgents({
         align="end"
         sideOffset={6}
         padding="comfortable"
-        aria-label={gt("Add {name} for", { name })}
+        aria-label={gt`Add ${{ name }} for`}
         className="w-64"
       >
         <div className="grid gap-3">
@@ -130,8 +130,8 @@ export function AddForAgents({
             }}
           >
             {chosen.size === 0
-              ? gt("Choose an agent")
-              : gt("Add", { $context: "verb, adds an extension" })}
+              ? gt`Choose an agent`
+              : gt({ context: "verb, adds an extension" })`Add`}
           </Button>
         </div>
       </PopoverPopup>

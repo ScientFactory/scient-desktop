@@ -117,9 +117,7 @@ function useProjectPackage(props: {
       });
       toastManager.add({
         type: "success",
-        title: gt("Saved the project package to {packagePath}", {
-          packagePath: result.packagePath ?? gt("the project"),
-        }),
+        title: gt`Saved the project package to ${{ packagePath: result.packagePath ?? gt`the project` }}`,
         ...(result.packageReport ? { description: exportedDescription(result.packageReport) } : {}),
       });
     }, "The project package was not saved");
@@ -139,8 +137,8 @@ function useProjectPackage(props: {
           type: "info",
           title:
             result.outcome === "already-undone"
-              ? gt("That import was already undone")
-              : gt("The import receipt was not found"),
+              ? gt`That import was already undone`
+              : gt`The import receipt was not found`,
         });
         return;
       }
@@ -160,12 +158,12 @@ function useProjectPackage(props: {
         .join(" ");
       toastManager.add({
         type: "success",
-        title: gt("Import undone"),
+        title: gt`Import undone`,
         ...(description ? { description } : {}),
         ...(retained.length > 0 && props.onShowSources
           ? {
               actionProps: {
-                children: gt("Show them"),
+                children: gt`Show them`,
                 onClick: () => props.onShowSources?.(retained),
               },
             }
@@ -179,14 +177,14 @@ function useProjectPackage(props: {
       if (result.outcome === "package-changed") {
         toastManager.add({
           type: "error",
-          title: gt("Not imported: files in the package changed after it was saved"),
+          title: gt`Not imported: files in the package changed after it was saved`,
         });
         return;
       }
       if (result.outcome === "not-a-package") {
         toastManager.add({
           type: "error",
-          title: gt("{relativePath} is not a project package", { relativePath }),
+          title: gt`${{ relativePath }} is not a project package`,
         });
         return;
       }
@@ -195,12 +193,12 @@ function useProjectPackage(props: {
       const importId = report?.importId;
       const id = toastManager.add({
         type: report?.failed?.length ? "warning" : "success",
-        title: gt("Imported {relativePath}", { relativePath }),
+        title: gt`Imported ${{ relativePath }}`,
         ...(report ? { description: importedDescription(report) } : {}),
         ...(importId
           ? {
               actionProps: {
-                children: gt("Undo", { $context: "verb, button that undoes a change" }),
+                children: gt({ context: "verb, button that undoes a change" })`Undo`,
                 onClick: () => {
                   toastManager.close(id);
                   void undoImport(importId);
@@ -224,12 +222,12 @@ function useProjectPackage(props: {
         type: result.outcome === "archive-changed" ? "error" : "info",
         title:
           result.outcome === "restored"
-            ? gt("Recovered sources from before the move")
+            ? gt`Recovered sources from before the move`
             : result.outcome === "no-archive"
-              ? gt("No copy from before the move was found")
+              ? gt`No copy from before the move was found`
               : result.outcome === "project-store-present"
-                ? gt("Sources are already in this project's folder")
-                : gt("The copy from before the move changed and was not recovered"),
+                ? gt`Sources are already in this project's folder`
+                : gt`The copy from before the move changed and was not recovered`,
       });
     }, "Sources could not be recovered");
 

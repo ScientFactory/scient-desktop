@@ -58,7 +58,7 @@ export function DataViewExportMenuItem(props: {
   if (menu === null) return null;
   return (
     <MenuItem focus="edge" disabled={!permission} onClick={() => menu.launch(props.onOpen)}>
-      {gt("Export table…")}
+      {gt`Export table…`}
     </MenuItem>
   );
 }
@@ -101,7 +101,7 @@ export function DataViewActions(
     kind === "export" ? `${base}.parquet` : "",
   );
   const [selected, setSelected] = useState<ReadonlySet<number>>(() => new Set());
-  const title = kind === "save" ? gt("Save as view…") : gt("Export derived table…");
+  const title = kind === "save" ? gt`Save as view…` : gt`Export derived table…`;
 
   const onOpenChange = (next: boolean) => {
     if (busy) return;
@@ -175,9 +175,7 @@ export function DataViewActions(
       if (isDataViewError(failure) && failure.reason === "search-not-saved") {
         setConfirmWithoutSearch(true);
         setError(
-          gt(
-            "Search isn’t saved: Scient couldn’t verify that DuckDB returns the same rows as the grid.",
-          ),
+          gt`Search isn’t saved: Scient couldn’t verify that DuckDB returns the same rows as the grid.`,
         );
       } else {
         setError(failure instanceof Error ? failure.message : String(failure));
@@ -202,15 +200,8 @@ export function DataViewActions(
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription className="wrap-anywhere">
             {kind === "save"
-              ? gt(
-                  "Save the current filters, search, sort and selected columns as a DuckDB SQL file.",
-                )
-              : gt(
-                  "Export all rows from {view} that match the grid’s search and filters, in grid order.",
-                  {
-                    view: file.path,
-                  },
-                )}
+              ? gt`Save the current filters, search, sort and selected columns as a DuckDB SQL file.`
+              : gt`Export all rows from ${{ view: file.path }} that match the grid’s search and filters, in grid order.`}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -224,7 +215,7 @@ export function DataViewActions(
             <div className="grid gap-4 sm:grid-cols-[minmax(8rem,1fr)_minmax(0,2fr)]">
               {kind === "export" ? (
                 <Field className="min-w-0">
-                  <FieldLabel htmlFor={formatId}>{gt("Format")}</FieldLabel>
+                  <FieldLabel htmlFor={formatId}>{gt`Format`}</FieldLabel>
                   <Select
                     value={format}
                     disabled={busy}
@@ -237,17 +228,17 @@ export function DataViewActions(
                     }}
                   >
                     <SelectTrigger id={formatId} className="w-full">
-                      <SelectValue>{format === "csv" ? gt("CSV") : gt("Parquet")}</SelectValue>
+                      <SelectValue>{format === "csv" ? gt`CSV` : gt`Parquet`}</SelectValue>
                     </SelectTrigger>
                     <SelectPopup align="start">
-                      <SelectItem value="csv">{gt("CSV")}</SelectItem>
-                      <SelectItem value="parquet">{gt("Parquet")}</SelectItem>
+                      <SelectItem value="csv">{gt`CSV`}</SelectItem>
+                      <SelectItem value="parquet">{gt`Parquet`}</SelectItem>
                     </SelectPopup>
                   </Select>
                 </Field>
               ) : null}
               <Field className={kind === "save" ? "sm:col-span-2" : undefined}>
-                <FieldLabel>{gt("Project file path")}</FieldLabel>
+                <FieldLabel>{gt`Project file path`}</FieldLabel>
                 <FieldControl
                   render={<Input />}
                   value={destination}
@@ -268,12 +259,12 @@ export function DataViewActions(
             !confirmWithoutSearch &&
             /\.(csv|tsv|tab)$/iu.test(file.path) ? (
               <p className="text-sm text-muted-foreground">
-                {gt("To preserve the search, the view reads each column as text.")}
+                {gt`To preserve the search, the view reads each column as text.`}
               </p>
             ) : null}
             {kind === "save" ? (
               <fieldset className="max-h-48 overflow-auto" disabled={busy}>
-                <legend className="text-sm font-medium">{gt("Columns to include")}</legend>
+                <legend className="text-sm font-medium">{gt`Columns to include`}</legend>
                 {view.columns.map((column, index) => (
                   <label key={column.name} className="flex items-center gap-2 py-1 text-sm">
                     <Checkbox
@@ -301,7 +292,7 @@ export function DataViewActions(
               render={<Button focus="edge" variant="outline" type="button" />}
               disabled={busy}
             >
-              {gt("Cancel")}
+              {gt`Cancel`}
             </DialogClose>
             <Button
               focus="edge"
@@ -316,12 +307,12 @@ export function DataViewActions(
               }
             >
               {busy
-                ? gt("Writing file…")
+                ? gt`Writing file…`
                 : confirmWithoutSearch
-                  ? gt("Save without search")
+                  ? gt`Save without search`
                   : kind === "save"
-                    ? gt("Save view")
-                    : gt("Export table")}
+                    ? gt`Save view`
+                    : gt`Export table`}
             </Button>
           </DialogFooter>
         </form>

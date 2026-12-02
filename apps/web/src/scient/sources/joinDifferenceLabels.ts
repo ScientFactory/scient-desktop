@@ -3,7 +3,7 @@ import type {
   ScientSourcesJoinDifferences,
   ScientSourcesOrganizeResult,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, select, part, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 import { dayLabel } from "./dayLabel";
@@ -14,10 +14,10 @@ export const JOIN_DIFFERENCES_LABELS = {
   empty: msg("No differences are left from this addition."),
   more: msg("Show more"),
   loading: msg("Reading both Libraries…"),
-  here: msg("Here", { $context: "column heading, this Library" }),
+  here: msg({ context: "column heading, this Library" })`Here`,
   addNote: msg("Add to my note"),
   useNote: msg("Use this note"),
-  attach: msg("Attach", { $context: "verb, attach a PDF" }),
+  attach: msg({ context: "verb, attach a PDF" })`Attach`,
   addSeparately: msg("Add separately"),
   removedHere: msg("Removed here, still in the other Library (not brought back)"),
   untitled: msg("Untitled source"),
@@ -30,7 +30,7 @@ export function otherLibraryName(
 ): string {
   if (listed.from === "replaced") return resolve(msg("The Library a restore replaced"));
   return listed.backupCreatedAt
-    ? resolve(msg("Backup of {day}", { day: dayLabel(listed.backupCreatedAt) }))
+    ? resolve(msg`Backup of ${{ day: dayLabel(listed.backupCreatedAt) }}`)
     : resolve(msg("The backup"));
 }
 
@@ -42,10 +42,7 @@ export function differencesIntro(
   const kind =
     listed.from === "replaced" ? "replaced" : listed.backupCreatedAt ? "dated" : "backup";
   return resolve(
-    msg(
-      "{kind, select, replaced {These papers of the Library a restore replaced} dated {These papers of the backup of {day}} other {These papers of the backup}} were not added: this Library has them or may have them.",
-      { kind, day: listed.backupCreatedAt ? dayLabel(listed.backupCreatedAt) : "" },
-    ),
+    msg`${select({ kind }, { replaced: "These papers of the Library a restore replaced", dated: part`These papers of the backup of ${{ day: listed.backupCreatedAt ? dayLabel(listed.backupCreatedAt) : "" }}`, other: "These papers of the backup" })} were not added: this Library has them or may have them.`,
   );
 }
 
@@ -55,10 +52,7 @@ export function differencesAway(
   resolve: MessageResolver = m,
 ): string {
   return resolve(
-    msg(
-      "The other Library's folder cannot be read now ({folder}). This is what was recorded when the sources were added.",
-      { folder: listed.folder },
-    ),
+    msg`The other Library's folder cannot be read now (${{ folder: listed.folder }}). This is what was recorded when the sources were added.`,
   );
 }
 
@@ -74,9 +68,7 @@ export function relationLabel(
     case "same-id":
       return resolve(msg("Saved in both Libraries"));
     case "merged-here":
-      return resolve(
-        msg("Merged here into “{title}”", { title: titleOf(row.here?.title, resolve) }),
-      );
+      return resolve(msg`Merged here into “${{ title: titleOf(row.here?.title, resolve) }}”`);
     case "rebuilt-there":
       return resolve(
         msg("The other Library's copy was rebuilt from a project and may lack details"),
@@ -90,11 +82,11 @@ export function relationLabel(
     case "possibly-same":
       return row.candidates.length > 1
         ? resolve(
-            msg("May be one of these papers here: {titles}", {
+            msg`May be one of these papers here: ${{
               titles: row.candidates
                 .map((candidate) => `“${titleOf(candidate.title, resolve)}”`)
                 .join(", "),
-            }),
+            }}`,
           )
         : resolve(msg("May be the same paper as this one here"));
   }
@@ -108,13 +100,13 @@ export function rowTitle(
   return titleOf(row.here?.title ?? row.other?.title ?? row.otherTitle, resolve);
 }
 
-const PART_WORDS: Record<ScientSourcesJoinDifferenceRow["parts"][number], string> = {
-  details: msg("details", { $context: "a part of a paper that differs" }),
-  tags: msg("tags", { $context: "a part of a paper that differs" }),
-  note: msg("a note", { $context: "a part of a paper that differs" }),
-  reading: msg("read or star", { $context: "a part of a paper that differs" }),
-  pdfs: msg("PDFs", { $context: "a part of a paper that differs" }),
-  highlights: msg("highlights", { $context: "a part of a paper that differs" }),
+const PART_WORDS: Record<ScientSourcesJoinDifferenceRow["parts"][number], string | Msg> = {
+  details: msg({ context: "a part of a paper that differs" })`details`,
+  tags: msg({ context: "a part of a paper that differs" })`tags`,
+  note: msg({ context: "a part of a paper that differs" })`a note`,
+  reading: msg({ context: "a part of a paper that differs" })`read or star`,
+  pdfs: msg({ context: "a part of a paper that differs" })`PDFs`,
+  highlights: msg({ context: "a part of a paper that differs" })`highlights`,
 };
 
 /** What was recorded as differing, for a row whose other version cannot be read now. */
@@ -124,9 +116,7 @@ export function recordedParts(
 ): string {
   return row.parts.length > 0
     ? resolve(
-        msg("Recorded as differing: {parts}.", {
-          parts: row.parts.map((part) => resolve(PART_WORDS[part])).join(", "),
-        }),
+        msg`Recorded as differing: ${{ parts: row.parts.map((part) => resolve(PART_WORDS[part])).join(", ") }}.`,
       )
     : "";
 }

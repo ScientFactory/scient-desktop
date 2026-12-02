@@ -434,6 +434,7 @@ export const CodexDriver: ScientProviderDriver<
         ),
       checkProvider,
       checkUsageLimits,
+      awaitEnrichmentOnRefresh: true,
       // SCIENT-FORK:START — Scient Extensions: beside the version advisory, the machine inventory is
       // listed after each healthy probe, off its path; a failed probe keeps the
       // last inventory without another spawn.
@@ -471,7 +472,7 @@ export const CodexDriver: ScientProviderDriver<
     const textGeneration = yield* makeCodexTextGeneration(
       effectiveConfig,
       processEnv,
-      snapshot.getSnapshot.pipe(Effect.map((value) => value.models)),
+      snapshot.getSnapshot,
     );
     const probeSkills = yield* makeCodexSkillsProbe(codexHelper).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),

@@ -57,18 +57,18 @@ export function SettingsAccountsRouteScreen({
   const keys = accounts.filter((account) => account.details.kind === "api-key");
   const state = (account: AccountSummary) =>
     account.controls.access === "off"
-      ? gt("Off for agents")
+      ? gt`Off for agents`
       : account.secrets.password?.refusedAt !== undefined ||
           account.signIn?.state === "password-rejected"
-        ? gt("Password refused")
+        ? gt`Password refused`
         : account.signIn?.state === "signed-in"
-          ? gt("Signed in")
+          ? gt`Signed in`
           : account.signIn?.state === "signed-out"
-            ? gt("Signed out")
+            ? gt`Signed out`
             : account.signIn?.unreachable
-              ? gt("Can't reach")
+              ? gt`Can't reach`
               : account.status === "needs-attention"
-                ? gt("Needs attention")
+                ? gt`Needs attention`
                 : undefined;
   const setAccess = (copies: ReadonlyArray<AccountSummary>, access: "allowed" | "off") => {
     for (const copy of copies)
@@ -87,17 +87,17 @@ export function SettingsAccountsRouteScreen({
   };
   // Every action in the menu: a native alert keeps only three buttons on Android.
   const actionsOf = (copies: ReadonlyArray<AccountSummary>): MenuAction[] => [
-    { id: "check", title: gt("Check") },
+    { id: "check", title: gt`Check` },
     ...(copies.some((copy) => copy.controls.access === "off")
-      ? [{ id: "on", title: gt("Turn on for agents") }]
+      ? [{ id: "on", title: gt`Turn on for agents` }]
       : []),
     ...(copies.some((copy) => copy.controls.access !== "off")
-      ? [{ id: "off", title: gt("Turn off for agents") }]
+      ? [{ id: "off", title: gt`Turn off for agents` }]
       : []),
     ...(copies[0]!.details.kind === "website" && grouped
       ? [
-          { id: "show", title: gt("Show password") },
-          { id: "copy", title: gt("Copy password") },
+          { id: "show", title: gt`Show password` },
+          { id: "copy", title: gt`Copy password` },
         ]
       : []),
   ];
@@ -110,10 +110,10 @@ export function SettingsAccountsRouteScreen({
         Alert.alert(
           first.name,
           result.value.result === "works"
-            ? gt("Works")
+            ? gt`Works`
             : result.value.result === "refused"
-              ? gt("Key refused")
-              : gt("Value readable"),
+              ? gt`Key refused`
+              : gt`Value readable`,
         );
       });
     else if (action === "check")
@@ -141,7 +141,7 @@ export function SettingsAccountsRouteScreen({
     </Menu>
   );
   return (
-    <SettingsScreen title={gt("Accounts & secrets")}>
+    <SettingsScreen title={gt`Accounts & secrets`}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
@@ -150,14 +150,14 @@ export function SettingsAccountsRouteScreen({
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         {!data ? (
-          <Text className="px-2 text-sm text-foreground-muted">{gt("Loading…")}</Text>
+          <Text className="px-2 text-sm text-foreground-muted">{gt`Loading…`}</Text>
         ) : (
           <>
             {/* What waits for the person with no chat here to show it, as on Home. */}
             <HomeAccountWaits environmentIds={[environmentId]} threads={threads} placement="list" />
-            <SettingsSection title={gt("Agents")}>
+            <SettingsSection title={gt`Agents`}>
               <ListToggleRow
-                label={gt("Let agents use your accounts")}
+                label={gt`Let agents use your accounts`}
                 value={data.agentAccess}
                 onValueChange={(enabled) =>
                   void setAgentAccess({ environmentId, input: { enabled } })
@@ -165,16 +165,16 @@ export function SettingsAccountsRouteScreen({
               />
             </SettingsSection>
             {data.renewAutomatically === undefined ? null : (
-              <SettingsSection title={gt("Sign-ins")}>
+              <SettingsSection title={gt`Sign-ins`}>
                 <ListToggleRow
-                  label={gt("Renew sign-ins automatically")}
+                  label={gt`Renew sign-ins automatically`}
                   value={data.renewAutomatically}
                   onValueChange={(enabled) => void setRenew({ environmentId, input: { enabled } })}
                 />
               </SettingsSection>
             )}
             {logins.length > 0 ? (
-              <SettingsSection title={gt("Saved passwords")}>
+              <SettingsSection title={gt`Saved passwords`}>
                 {logins.map((copies) => {
                   const first = copies[0]!;
                   const username =
@@ -189,9 +189,7 @@ export function SettingsAccountsRouteScreen({
                       ? {
                           description: [
                             username,
-                            copies.length > 1
-                              ? gt("{count} copies", { count: copies.length })
-                              : undefined,
+                            copies.length > 1 ? gt`${{ count: copies.length }} copies` : undefined,
                           ]
                             .filter(Boolean)
                             .join(" · "),
@@ -203,7 +201,7 @@ export function SettingsAccountsRouteScreen({
               </SettingsSection>
             ) : null}
             {keys.length > 0 ? (
-              <SettingsSection title={gt("API keys")}>
+              <SettingsSection title={gt`API keys`}>
                 {keys.map((key) => {
                   const detail = state(key);
                   return row([key], { label: key.name, ...(detail ? { detail } : {}) });

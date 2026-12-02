@@ -1,5 +1,5 @@
 import type { EnvironmentId, ProviderDriverKind } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, type Msg, T, useGT, useMessages } from "gt-react";
 import { ArrowLeftIcon, PlusIcon } from "lucide-react";
 import { type ComponentType, type ReactNode, useEffect, useId, useRef, useState } from "react";
 
@@ -31,10 +31,10 @@ import {
 } from "./model";
 import type { ScientOnboardingStep } from "./policy";
 
-const ONBOARDING_STEP_LABELS: Readonly<Record<ScientOnboardingStep, string>> = {
-  agent: msg("Connect", { $context: "onboarding step: connect an AI" }),
+const ONBOARDING_STEP_LABELS: Readonly<Record<ScientOnboardingStep, string | Msg>> = {
+  agent: msg({ context: "onboarding step: connect an AI" })`Connect`,
   preferences: msg("Your work"),
-  start: msg("Start", { $context: "onboarding step: start working" }),
+  start: msg({ context: "onboarding step: start working" })`Start`,
 };
 
 export function ScientGettingStartedShell(props: {
@@ -73,7 +73,7 @@ export function ScientGettingStartedShell(props: {
                   <ArrowLeftIcon aria-hidden /> <T>Back</T>
                 </Button>
                 <ol
-                  aria-label={gt("Getting started steps")}
+                  aria-label={gt`Getting started steps`}
                   className="flex w-fit items-center gap-4 text-[11px]"
                 >
                   {props.journey.map((step, index) => {
@@ -160,10 +160,8 @@ export function GettingStartedAgentStep(props: {
     return (
       <div>
         <GettingStartedStepHeading
-          description={gt(
-            "Use the provider’s existing secure setup. Your password never passes through Scient.",
-          )}
-          title={gt("Choose an AI")}
+          description={gt`Use the provider’s existing secure setup. Your password never passes through Scient.`}
+          title={gt`Choose an AI`}
         />
         <div
           className="mt-5 border-t border-border/70 pt-5 [&_[data-antigravity-setup-surface=true]]:min-h-0 [&_[data-antigravity-setup-surface=true]]:items-start [&_[data-antigravity-setup-surface=true]]:px-0 [&_[data-antigravity-setup-surface=true]]:py-1 [&_[data-antigravity-setup-surface=true]]:text-left [&_[data-provider-onboarding-view]]:px-0 [&_[data-provider-onboarding-view]]:pb-0"
@@ -188,13 +186,13 @@ export function GettingStartedAgentStep(props: {
   return (
     <div>
       <GettingStartedStepHeading
-        description={gt("Use a ChatGPT, Claude, or Google subscription you already have.")}
-        title={gt("Choose an AI")}
+        description={gt`Use a ChatGPT, Claude, or Google subscription you already have.`}
+        title={gt`Choose an AI`}
       />
       <div
         id={providerListId}
         role="region"
-        aria-label={gt("AI providers")}
+        aria-label={gt`AI providers`}
         tabIndex={0}
         className="mt-3 max-h-[14rem] overflow-y-auto overscroll-y-contain divide-y divide-border/70 border-t border-border/70"
       >
@@ -319,8 +317,8 @@ export function GettingStartedPreferencesStep(props: {
   return (
     <div>
       <GettingStartedStepHeading
-        description={gt("Choose any that fit. You can change this later.")}
-        title={gt("How will you use Scient?")}
+        description={gt`Choose any that fit. You can change this later.`}
+        title={gt`How will you use Scient?`}
       />
       <fieldset className="mt-5 max-w-md">
         <legend className="sr-only">
@@ -354,7 +352,7 @@ export function GettingStartedPreferencesStep(props: {
           {props.otherSelected ? (
             <input
               ref={otherInputRef}
-              aria-label={gt("Describe how you use Scient")}
+              aria-label={gt`Describe how you use Scient`}
               autoCapitalize="sentences"
               className="h-8.5 min-w-28 flex-1 rounded-none border-0 border-b border-border/60 bg-transparent px-0 leading-8.5 text-foreground outline-none placeholder:text-placeholder transition-colors focus:border-primary/75 sm:h-7.5 sm:leading-7.5"
               maxLength={SCIENT_OTHER_WORK_MAX_LENGTH}
@@ -366,7 +364,7 @@ export function GettingStartedPreferencesStep(props: {
                   ),
                 )
               }
-              placeholder={gt("Tell us what you do")}
+              placeholder={gt`Tell us what you do`}
               type="text"
               value={props.otherWork}
             />
@@ -375,14 +373,14 @@ export function GettingStartedPreferencesStep(props: {
       </fieldset>
       <div className="mt-5 grid max-w-md gap-3 sm:grid-cols-2">
         <GettingStartedChoice
-          label={gt("Your field")}
+          label={gt`Your field`}
           labels={SCIENT_FIELD_LABELS}
           onChange={props.onFieldChange}
           value={props.field}
           values={SCIENT_FIELD_VALUES}
         />
         <GettingStartedChoice
-          label={gt("Your role")}
+          label={gt`Your role`}
           labels={SCIENT_ROLE_LABELS}
           onChange={props.onRoleChange}
           value={props.role}
@@ -450,8 +448,8 @@ export function GettingStartedStartStep(props: {
   return (
     <div>
       <GettingStartedStepHeading
-        description={gt("Add a project to give your tasks a workspace.")}
-        title={gt("Start working")}
+        description={gt`Add a project to give your tasks a workspace.`}
+        title={gt`Start working`}
       />
       <div className="mt-7 flex flex-wrap items-center gap-2">
         <Button onClick={props.onAddProject} size="sm" type="button">

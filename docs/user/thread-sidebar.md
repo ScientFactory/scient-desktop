@@ -62,6 +62,9 @@ last project you opened or chose on that device. If neither is available, the
 project picker opens. Turn off **Settings → General → Use last project** to
 choose a project every time.
 
+- **Resize or hide** (web/desktop): Drag the sidebar's right edge past its minimum width to hide it; hover the left window edge and click or drag the handle to bring it back.
+- **Drop files onto a thread** (web/desktop): Drag files from your computer onto any thread row to open it and attach them to its composer.
+
 ## Keep the computer awake
 
 In the desktop app, **Settings > Maintenance > Keep computer awake** stops this computer
@@ -330,6 +333,18 @@ has its own sections:
 Before this, one section list served every environment. A thread on another environment that was
 filed into that list now shows in **General**; file it again into a section of its own machine.
 Update Scient everywhere you use it, since older versions still file every thread into one list.
+
+### Organize sections from chat
+
+Ask the agent to list sections, create or rename one, change their order, or move threads to a
+section or back to **General**. Moving a thread keeps its pin, snooze, and settled state. The
+section list shows where a section was created and which projects actually use it. Its active
+count includes every non-archived thread that isn't settled, including pinned and snoozed threads.
+
+A thread's agent can move threads in that project on the same machine. Catalog changes require
+full access. To delete a section from chat, first move its non-archived threads elsewhere in every
+project that uses it. You can ask any agent with full access to undo the deletion for 30 days, even
+from a new conversation or after restarting Scient.
 
 ### Removing empty sections
 

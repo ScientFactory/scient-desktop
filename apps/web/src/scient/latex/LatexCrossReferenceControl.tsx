@@ -42,16 +42,16 @@ export function LatexCrossReferenceControl(props: {
   return (
     <DockMenu
       icon={undefined}
-      label={gt("Target", { $context: "cross-reference target" })}
+      label={gt({ context: "cross-reference target" })`Target`}
       commandScope="latex"
       disabled={props.disabled}
     >
-      <LatexContextMenuForm label={gt("Find reference target")}>
+      <LatexContextMenuForm label={gt`Find reference target`}>
         <Input
           size="compact"
           type="search"
-          aria-label={gt("Find reference target")}
-          placeholder={gt("Search targets")}
+          aria-label={gt`Find reference target`}
+          placeholder={gt`Search targets`}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />

@@ -310,6 +310,8 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
   readonly nativePublicationHelper?: string | undefined;
   readonly resolveRetentionStorageDirectory: () => Promise<string>;
   readonly retentionDirectoryFor: (canonicalRoot: string, parentPath: string) => Promise<string>;
+  /** For plain reads only: also resolves drives whose native realpath fails. */
+  readonly realpathForRead?: (target: string) => Promise<string>;
   readonly retentionLimitBytes?: number | null;
   /** Where earlier versions of overwritten files go. */
   readonly fileHistoryDirectory?: string;
@@ -430,6 +432,7 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
   const resolveTarget = Effect.fn("WorkspaceFileSystem.resolveMutationTarget")(function* (
     input: { cwd: string; relativePath: string },
     history = false,
+    realpath: (target: string) => Promise<string> = NodeFSP.realpath,
   ) {
     const named = yield* workspacePaths.resolveRelativePathWithinRoot({
       workspaceRoot: input.cwd,
@@ -437,13 +440,13 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
     });
     const resolved = yield* Effect.tryPromise({
       try: async () => {
-        const root = await NodeFSP.realpath(input.cwd),
+        const root = await realpath(input.cwd),
           requestedPath = NodePath.join(root, named.relativePath);
         let candidate = named.absolutePath;
         const missing: string[] = [];
         for (;;) {
           try {
-            const canonical = await NodeFSP.realpath(candidate),
+            const canonical = await realpath(candidate),
               target = NodePath.join(canonical, ...missing);
             if (history && !within(root, target))
               return {
@@ -4015,6 +4018,7 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
         folder = NodePath.dirname(folder);
       }
     };
+    const realpathForRead = deps.realpathForRead ?? NodeFSP.realpath;
     /**
      * Reads run while owning the root, so they never pair a newer epoch with older bytes.
      * `missingOf` names the path whose absence the read should report, if any.
@@ -4033,7 +4037,7 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
         { cwd: input.cwd, relativePath: input.relativePath ?? "." },
         normalized,
         async (signal) => {
-          const root = await NodeFSP.realpath(normalized);
+          const root = await realpathForRead(normalized);
           // A plain read publishes nothing, so the host's own identity tells it the folder stayed
           // the same; on Windows reads then work even when the native helper is unavailable.
           const identity = await hostDirectoryIdentity(root);
@@ -4043,7 +4047,7 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
               { signal },
             );
             // What was read must not answer for a different folder now at this path.
-            const stillRoot = await NodeFSP.realpath(normalized)
+            const stillRoot = await realpathForRead(normalized)
               .then(async (current) =>
                 current === root
                   ? sameIdentity(await hostDirectoryIdentity(root), identity)
@@ -4065,7 +4069,7 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
     const settledFileRead: WorkspaceFileMutationMethods["withSettledFileRead"] = (input, read) =>
       ownedRead(
         input,
-        async () => missing((await runPromise(resolveTarget(input, true))).target),
+        async () => missing((await runPromise(resolveTarget(input, true, realpathForRead))).target),
         read,
       );
     // As the native read: only a path inside the root is checked for absence.
@@ -4080,7 +4084,11 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
           const target = path === undefined ? null : NodePath.resolve(root, path);
           if (target === null || target === root || !within(root, target)) return false;
           const resolved = await runPromise(
-            resolveTarget({ cwd: root, relativePath: NodePath.relative(root, target) }, true),
+            resolveTarget(
+              { cwd: root, relativePath: NodePath.relative(root, target) },
+              true,
+              realpathForRead,
+            ),
           );
           return missing(resolved.target);
         },

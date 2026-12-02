@@ -14,7 +14,7 @@ import { askLibraryInsertion } from "./askLibrary";
 export function AskLibraryButton() {
   const gt = useGT();
   const composer = useComposerHandleContext();
-  const label = gt("Ask the Library");
+  const label = gt`Ask the Library`;
   const ask = () => {
     const handle = composer?.current;
     const draft = handle?.getSendContext();
@@ -25,10 +25,10 @@ export function AskLibraryButton() {
     }
     toastManager.add({
       type: "error",
-      title: gt("Couldn't add to the chat"),
+      title: gt`Couldn't add to the chat`,
       description: draft?.answeringPendingUserInput
-        ? gt("Answer the agent's question first, then try again.")
-        : gt("The chat isn't ready for text right now."),
+        ? gt`Answer the agent's question first, then try again.`
+        : gt`The chat isn't ready for text right now.`,
     });
   };
   const button = (
@@ -38,7 +38,7 @@ export function AskLibraryButton() {
     </Button>
   );
   return (
-    <ScientTooltip content={composer === null ? gt("Open a chat to ask the Library.") : label}>
+    <ScientTooltip content={composer === null ? gt`Open a chat to ask the Library.` : label}>
       {/* A disabled button gets no pointer events, so the tooltip hangs on its wrapper. */}
       <span className="inline-flex">{button}</span>
     </ScientTooltip>

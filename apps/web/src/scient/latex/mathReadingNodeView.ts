@@ -126,8 +126,7 @@ export function mathReadingNodeView(
     for (const [index, row] of rows.entries()) {
       const label = document.createElement("span");
       label.dataset.latexEquationRow = String(index);
-      if (row.number)
-        label.setAttribute("aria-label", m(msg("Equation {number}", { number: row.number })));
+      if (row.number) label.setAttribute("aria-label", m(msg`Equation ${{ number: row.number }}`));
       label.textContent = row.display ?? "";
       band.append(label);
     }

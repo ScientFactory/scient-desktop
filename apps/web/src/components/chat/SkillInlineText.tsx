@@ -131,14 +131,14 @@ export function SkillChipPopover(props: {
       kind="skill"
       icon={<SkillChipIcon />}
       label={props.label}
-      accessibleLabel={gt("Skill {label}", { label: props.label })}
+      accessibleLabel={gt`Skill ${{ label: props.label }}`}
       copyMarkdown={props.copyMarkdown}
     >
       {/* SCIENT-FORK:START — Scient's skill details look and View Skill action. */}
       <div className="space-y-2 p-1.5 text-sm">
         <p className="font-medium leading-none">{props.label}</p>
         <p className="rounded-md border border-border/60 bg-muted/35 px-2.5 py-2 font-mono text-2xs leading-relaxed text-muted-foreground select-text">
-          {props.description || gt("No description is available for this skill.")}
+          {props.description || gt`No description is available for this skill.`}
         </p>
         {props.onViewInstructions ? (
           <div className="flex justify-end">

@@ -92,33 +92,24 @@ export function checkedCitationEntries(
         notices.push({
           title: bibliography
             ? m(
-                msg(
-                  "In this document, {key} is another work ({bibliography}), not the Library source.",
-                  { key, bibliography },
-                ),
+                msg`In this document, ${{ key }} is another work (${{ bibliography }}), not the Library source.`,
               )
-            : m(msg("In this document, {key} is another work, not the Library source.", { key })),
+            : m(msg`In this document, ${{ key }} is another work, not the Library source.`),
         });
         continue;
       case "not-library":
         notices.push({
-          title: m(msg("In this document, {key} is not a Library source.", { key })),
+          title: m(msg`In this document, ${{ key }} is not a Library source.`),
         });
         continue;
       case "unconfirmed":
         notices.push({
           title: bibliography
             ? m(
-                msg(
-                  "Not confirmed to be the Library source: {bibliography} defines {key} without an identifier to compare.",
-                  { bibliography, key },
-                ),
+                msg`Not confirmed to be the Library source: ${{ bibliography }} defines ${{ key }} without an identifier to compare.`,
               )
             : m(
-                msg(
-                  "Not confirmed to be the Library source: what {key} names in this document could not be checked.",
-                  { key },
-                ),
+                msg`Not confirmed to be the Library source: what ${{ key }} names in this document could not be checked.`,
               ),
         });
         break;

@@ -3,7 +3,7 @@ import type {
   ScientSourceRestoreResult,
   ScientSourcesOverviewResult,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, part, plural, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
@@ -11,30 +11,30 @@ type EditorialStatus = NonNullable<ScientSourceDetailResult["editorialStatus"]>;
 type NoticeChange = NonNullable<ScientSourcesOverviewResult["noticeChanges"]>[number];
 type Verification = NonNullable<ScientSourceDetailResult["verification"]>;
 
-const FIELD_LABELS: Readonly<Record<string, string>> = {
-  type: msg("type", { $context: "a source field named in a sentence" }),
-  customType: msg("type", { $context: "a source field named in a sentence" }),
-  title: msg("title", { $context: "a source field named in a sentence" }),
-  creators: msg("authors", { $context: "a source field named in a sentence" }),
-  issuedRaw: msg("date", { $context: "a source field named in a sentence" }),
-  issuedYear: msg("date", { $context: "a source field named in a sentence" }),
-  identifiers: msg("identifiers", { $context: "a source field named in a sentence" }),
-  abstract: msg("abstract", { $context: "a source field named in a sentence" }),
-  abstractSections: msg("abstract", { $context: "a source field named in a sentence" }),
-  note: msg("note", { $context: "a source field named in a sentence" }),
-  containerTitle: msg("journal", { $context: "a source field named in a sentence" }),
-  publisher: msg("publisher", { $context: "a source field named in a sentence" }),
-  volume: msg("volume", { $context: "a source field named in a sentence" }),
-  issue: msg("issue", { $context: "a source field named in a sentence" }),
-  pages: msg("pages", { $context: "a source field named in a sentence" }),
-  language: msg("language", { $context: "a source field named in a sentence" }),
-  url: msg("link", { $context: "a source field named in a sentence" }),
-  tags: msg("tags", { $context: "a source field named in a sentence" }),
-  more: msg("more details", { $context: "a source field named in a sentence" }),
-  attachments: msg("PDFs", { $context: "a source field named in a sentence" }),
-  verification: msg("identifier check", { $context: "a source field named in a sentence" }),
-  editorialStatus: msg("retraction status", { $context: "a source field named in a sentence" }),
-  externalReferences: msg("Zotero link", { $context: "a source field named in a sentence" }),
+const FIELD_LABELS: Readonly<Record<string, string | Msg>> = {
+  type: msg({ context: "a source field named in a sentence" })`type`,
+  customType: msg({ context: "a source field named in a sentence" })`type`,
+  title: msg({ context: "a source field named in a sentence" })`title`,
+  creators: msg({ context: "a source field named in a sentence" })`authors`,
+  issuedRaw: msg({ context: "a source field named in a sentence" })`date`,
+  issuedYear: msg({ context: "a source field named in a sentence" })`date`,
+  identifiers: msg({ context: "a source field named in a sentence" })`identifiers`,
+  abstract: msg({ context: "a source field named in a sentence" })`abstract`,
+  abstractSections: msg({ context: "a source field named in a sentence" })`abstract`,
+  note: msg({ context: "a source field named in a sentence" })`note`,
+  containerTitle: msg({ context: "a source field named in a sentence" })`journal`,
+  publisher: msg({ context: "a source field named in a sentence" })`publisher`,
+  volume: msg({ context: "a source field named in a sentence" })`volume`,
+  issue: msg({ context: "a source field named in a sentence" })`issue`,
+  pages: msg({ context: "a source field named in a sentence" })`pages`,
+  language: msg({ context: "a source field named in a sentence" })`language`,
+  url: msg({ context: "a source field named in a sentence" })`link`,
+  tags: msg({ context: "a source field named in a sentence" })`tags`,
+  more: msg({ context: "a source field named in a sentence" })`more details`,
+  attachments: msg({ context: "a source field named in a sentence" })`PDFs`,
+  verification: msg({ context: "a source field named in a sentence" })`identifier check`,
+  editorialStatus: msg({ context: "a source field named in a sentence" })`retraction status`,
+  externalReferences: msg({ context: "a source field named in a sentence" })`Zotero link`,
 };
 
 /** What a source's details lack, in plain words ("Not found: date, identifiers"). */
@@ -50,9 +50,7 @@ export function missingDetailsLabel(
       }),
     ),
   ];
-  return labels.length > 0
-    ? resolve(msg("Not found: {fields}", { fields: labels.join(", ") }))
-    : "";
+  return labels.length > 0 ? resolve(msg`Not found: ${{ fields: labels.join(", ") }}`) : "";
 }
 
 /** Plain names for what a revision changed, without repeats or bookkeeping fields. */
@@ -70,7 +68,7 @@ export function changedFieldsLabel(
   ];
   if (labels.length === 0) return "";
   const text = labels.join(", ");
-  return resolve(msg("Changed {fields}", { fields: text }));
+  return resolve(msg`Changed ${{ fields: text }}`);
 }
 
 export function restoreProblem(
@@ -93,13 +91,13 @@ export function restoreProblem(
   }
 }
 
-const EDITORIAL_STATE_WORDS: Readonly<Record<Exclude<EditorialStatus["state"], "none">, string>> = {
-  retracted: msg("Retracted", { $context: "editorial status of a paper" }),
-  withdrawn: msg("Withdrawn", { $context: "editorial status of a paper" }),
-  "expression-of-concern": msg("Expression of concern", {
-    $context: "editorial status of a paper",
-  }),
-  corrected: msg("Corrected", { $context: "editorial status of a paper" }),
+const EDITORIAL_STATE_WORDS: Readonly<
+  Record<Exclude<EditorialStatus["state"], "none">, string | Msg>
+> = {
+  retracted: msg({ context: "editorial status of a paper" })`Retracted`,
+  withdrawn: msg({ context: "editorial status of a paper" })`Withdrawn`,
+  "expression-of-concern": msg({ context: "editorial status of a paper" })`Expression of concern`,
+  corrected: msg({ context: "editorial status of a paper" })`Corrected`,
 };
 
 const NOTICE_FOR_STATE = {
@@ -121,7 +119,7 @@ function noticeDate(value: string | undefined): string {
 
 /** Evidence a project package brought: another computer's check, never one made here. */
 const carried = (label: string, resolve: MessageResolver) =>
-  resolve(msg("{label} (from another computer's check)", { label }));
+  resolve(msg`${{ label }} (from another computer's check)`);
 
 /** The line shown on a source, or null when the registry reported nothing to warn about. */
 export function editorialStatusLine(
@@ -140,8 +138,8 @@ export function editorialStatusLine(
   const dated = !date
     ? word
     : notice?.date?.length === 4
-      ? resolve(msg("{state} in {year}", { state: word, year: date }))
-      : resolve(msg("{state} on {date}", { state: word, date }));
+      ? resolve(msg`${{ state: word }} in ${{ year: date }}`)
+      : resolve(msg`${{ state: word }} on ${{ date }}`);
   return {
     text: status.carriedAt ? carried(dated, resolve) : dated,
     serious: state === "retracted" || state === "withdrawn",
@@ -182,23 +180,23 @@ export const NOTICE_CHANGES_SHOWN = msg("Found by the weekly check");
 const NOTICE_CHANGE_WORDS = [
   [
     "retraction",
-    msg("{count, plural, one {{count} paper was retracted} other {{count} papers were retracted}}"),
+    (count: number) =>
+      msg`${plural({ count }, { one: part`${{ count }} paper was retracted`, other: part`${{ count }} papers were retracted` })}`,
   ],
   [
     "expression-of-concern",
-    msg(
-      "{count, plural, one {{count} paper was flagged with an expression of concern} other {{count} papers were flagged with an expression of concern}}",
-    ),
+    (count: number) =>
+      msg`${plural({ count }, { one: part`${{ count }} paper was flagged with an expression of concern`, other: part`${{ count }} papers were flagged with an expression of concern` })}`,
   ],
   [
     "correction",
-    msg("{count, plural, one {{count} paper was corrected} other {{count} papers were corrected}}"),
+    (count: number) =>
+      msg`${plural({ count }, { one: part`${{ count }} paper was corrected`, other: part`${{ count }} papers were corrected` })}`,
   ],
   [
     "withdrawn",
-    msg(
-      "{count, plural, one {{count} paper was reinstated} other {{count} papers were reinstated}}",
-    ),
+    (count: number) =>
+      msg`${plural({ count }, { one: part`${{ count }} paper was reinstated`, other: part`${{ count }} papers were reinstated` })}`,
   ],
 ] as const;
 
@@ -220,9 +218,9 @@ export function noticeChangesLine(
   }
   const parts = NOTICE_CHANGE_WORDS.flatMap(([kind, words]) => {
     const count = counted.get(kind) ?? 0;
-    return count === 0 ? [] : [resolve(words, { count })];
+    return count === 0 ? [] : [resolve(words(count))];
   });
   return parts.length > 0
-    ? resolve(msg("The weekly check found: {findings}.", { findings: parts.join(", ") }))
+    ? resolve(msg`The weekly check found: ${{ findings: parts.join(", ") }}.`)
     : null;
 }
