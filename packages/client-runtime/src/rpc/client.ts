@@ -159,7 +159,7 @@ export const isRpcClientError = Schema.is(RpcClientError.RpcClientError);
 const isEnvironmentAuthorizationError = Schema.is(EnvironmentAuthorizationError);
 
 export function scopeRequiredError(scope: AuthEnvironmentScope): EnvironmentAuthorizationError {
-  const text = msg("This connection requires {scope}.", { scope });
+  const text = msg`This connection requires ${{ scope }}.`;
   return withI18nMessage(
     new EnvironmentAuthorizationError({
       ...authScopeRequiredResponse(scope),
@@ -214,9 +214,7 @@ export const currentSession = Effect.fn("EnvironmentRpc.currentSession")(functio
           Effect.fail(
             new EnvironmentRpcUnavailableError({
               environmentId: supervisor.target.environmentId,
-              ...translatableMessage(
-                msg("{host} is not connected.", { host: supervisor.target.label }),
-              ),
+              ...translatableMessage(msg`${{ host: supervisor.target.label }} is not connected.`),
             }),
           ),
         onSome: Effect.succeed,
@@ -277,6 +275,11 @@ export const requestInSession = Effect.fn("EnvironmentRpc.request")(function* <
     method: tag,
     // SCIENT-FORK:START — Julia startup and result verification have their own status.
     ...(tag === WS_METHODS.computeResultsVerify ||
+    ((tag === WS_METHODS.projectsFolderCopyRead || tag === WS_METHODS.projectsFolderCopyWrite) &&
+      typeof input === "object" &&
+      input !== null &&
+      "_tag" in input &&
+      (input._tag === "prepare" || input._tag === "finish")) ||
     (tag === WS_METHODS.computeStartSession &&
       typeof input === "object" &&
       input !== null &&

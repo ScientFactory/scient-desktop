@@ -9,7 +9,7 @@ import {
   PaletteIcon,
   RefreshCwIcon,
 } from "lucide-react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, select } from "gt-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { AssetImageDimensions, ScopedThreadRef } from "@t3tools/contracts";
 
@@ -97,8 +97,8 @@ export function ScientPendingWorkspaceImage(props: {
       </span>
       <span className="mt-2 block text-muted-foreground text-sm">
         {props.reason === "streaming"
-          ? gt("Image preview will appear when this response finishes.")
-          : gt("Image preview is unavailable without an active workspace.")}
+          ? gt`Image preview will appear when this response finishes.`
+          : gt`Image preview is unavailable without an active workspace.`}
       </span>
       <ScientTooltip content={props.image.displayPath}>
         <span
@@ -170,7 +170,7 @@ function InlineImageActionsMenu(props: {
             <MenuTrigger
               render={
                 <Button
-                  aria-label={gt("More image actions")}
+                  aria-label={gt`More image actions`}
                   disabled={props.activeAction != null}
                   size={compact ? "icon-xs" : "icon-sm"}
                   type="button"
@@ -198,14 +198,14 @@ function InlineImageActionsMenu(props: {
           onClick={props.onCopyImage}
         >
           <CopyIcon />
-          {props.activeAction === "copy-image" ? gt("Copying image…") : gt("Copy image")}
+          {props.activeAction === "copy-image" ? gt`Copying image…` : gt`Copy image`}
         </MenuItem>
         <MenuItem
           disabled={!props.hasImage || props.activeAction != null}
           onClick={props.onDownload}
         >
           <DownloadIcon />
-          {props.activeAction === "download" ? gt("Preparing download…") : gt("Download original")}
+          {props.activeAction === "download" ? gt`Preparing download…` : gt`Download original`}
         </MenuItem>
         <MenuItem disabled={props.activeAction != null} onClick={props.onCopyPath}>
           {props.copiedKind === "copy-path" ? <CheckIcon /> : <CopyIcon />}
@@ -219,10 +219,7 @@ function InlineImageActionsMenu(props: {
         ) : null}
         <MenuItem onClick={props.onCycleBackground}>
           <PaletteIcon />
-          {gt(
-            "{background, select, light {Background: light} dark {Background: dark} other {Background: automatic}}",
-            { background: props.background },
-          )}
+          {gt`${select({ background: props.background }, { light: "Background: light", dark: "Background: dark", other: "Background: automatic" })}`}
         </MenuItem>
         <MenuItem onClick={props.onRefresh}>
           <RefreshCwIcon />
@@ -271,13 +268,13 @@ function InlineImageDialog(props: {
           <div
             className="flex items-center gap-1"
             role="toolbar"
-            aria-label={gt("Expanded image actions")}
+            aria-label={gt`Expanded image actions`}
           >
             <Tooltip>
               <TooltipTrigger
                 render={
                   <Button
-                    aria-label={gt("Open image file")}
+                    aria-label={gt`Open image file`}
                     disabled={props.activeAction != null}
                     onClick={() => {
                       props.onOpenChange(false);
@@ -532,31 +529,31 @@ export function ScientInlineWorkspaceImage(props: {
       asset: { environmentId: props.threadRef.environmentId, resource },
     };
     return [
-      { id: "open-file", label: gt("Open image file"), closeViewer: true, run: handleOpenFile },
+      { id: "open-file", label: gt`Open image file`, closeViewer: true, run: handleOpenFile },
       {
         id: "copy-image",
-        label: gt("Copy image"),
+        label: gt`Copy image`,
         run: () => copyStaticImage(resolveActionUrl(location)),
       },
       {
         id: "download-image",
-        label: gt("Download original"),
+        label: gt`Download original`,
         run: async () =>
           downloadStaticImage(await resolveActionUrl(location), props.image.fileName),
       },
       {
         id: "copy-source",
-        label: gt("Copy image source"),
+        label: gt`Copy image source`,
         run: () => navigator.clipboard.writeText(props.authoredSource ?? props.image.source),
       },
       {
         id: "copy-full-path",
-        label: gt("Copy full path"),
+        label: gt`Copy full path`,
         run: () => navigator.clipboard.writeText(props.image.absolutePath),
       },
       {
         id: "copy-relative-path",
-        label: gt("Copy relative path"),
+        label: gt`Copy relative path`,
         run: () => navigator.clipboard.writeText(props.image.relativePath),
       },
     ];
@@ -628,9 +625,9 @@ export function ScientInlineWorkspaceImage(props: {
             revisionKey={revisionKey}
           />
         ) : (
-          <VisualCardToolbar className="absolute top-1 right-1 z-10" label={gt("Image actions")}>
+          <VisualCardToolbar className="absolute top-1 right-1 z-10" label={gt`Image actions`}>
             {loaded ? (
-              <ImageActionButton label={gt("Expand image")} onClick={() => setExpanded(true)}>
+              <ImageActionButton label={gt`Expand image`} onClick={() => setExpanded(true)}>
                 <Maximize2Icon className="size-3" strokeWidth={1.5} />
               </ImageActionButton>
             ) : null}
@@ -678,7 +675,7 @@ export function ScientInlineWorkspaceImage(props: {
           </span>
         ) : (
           <button
-            aria-label={gt("Expand {name}", { name: props.image.alt })}
+            aria-label={gt`Expand ${{ name: props.image.alt }}`}
             className={cn(
               "flex max-h-[32rem] max-w-full cursor-zoom-in items-center justify-center rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
               loaded ? "opacity-100" : "opacity-0",

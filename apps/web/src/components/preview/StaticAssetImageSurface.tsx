@@ -102,7 +102,7 @@ export function StaticAssetImageSurface(props: {
         )}
       >
         {asset._tag !== "Failure" ? (
-          gt("Loading figure…")
+          gt`Loading figure…`
         ) : (
           <div className="flex items-center gap-2">
             <span>
@@ -123,7 +123,7 @@ export function StaticAssetImageSurface(props: {
       {...(props.className === undefined ? {} : { className: props.className })}
       {...(props.image.statusLabel === undefined
         ? asset._tag === "Failure"
-          ? { statusLabel: gt("Unable to refresh") }
+          ? { statusLabel: gt`Unable to refresh` }
           : {}
         : { statusLabel: props.image.statusLabel })}
       onLoadError={() => {

@@ -2,7 +2,7 @@
 // and every linked folder on this computer, by project; Project Settings ▸
 // Overleaf holds one project's links.
 import type { EnvironmentId, ScientOverleafUnreadableRecord } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { ChevronDownIcon, ExternalLinkIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -177,8 +177,7 @@ function OverleafProjectLinks(props: {
           ? {
               "data-slot": "settings-row",
               role: "group",
-              "aria-label":
-                connection.folder === "" ? gt("Project's top folder") : connection.folder,
+              "aria-label": connection.folder === "" ? gt`Project's top folder` : connection.folder,
             }
           : {})}
         className={cn(
@@ -189,7 +188,7 @@ function OverleafProjectLinks(props: {
       >
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-medium tracking-subtle text-foreground">
-            {connection.folder === "" ? gt("Project's top folder") : connection.folder}
+            {connection.folder === "" ? gt`Project's top folder` : connection.folder}
           </p>
           {view.state === "problem" ? (
             <p className="text-xs text-destructive">{view.detail}</p>
@@ -204,7 +203,7 @@ function OverleafProjectLinks(props: {
                 },
                 messages,
               )}
-              {connection.linkedHere ? "" : ` · ${gt("Another copy")}`}
+              {connection.linkedHere ? "" : ` · ${gt`Another copy`}`}
             </p>
           )}
         </div>
@@ -216,7 +215,7 @@ function OverleafProjectLinks(props: {
               disabled={syncing}
               onClick={() => void runOverleafSync({ environmentId, workspaceRoot, connection })}
             >
-              {syncing ? gt("Syncing…") : gt("Sync now")}
+              {syncing ? gt`Syncing…` : gt`Sync now`}
             </Button>
           )}
           <Button
@@ -241,7 +240,7 @@ function OverleafProjectLinks(props: {
   // Rows of the card itself: the settings group divides them like its other rows.
   if (asSettingsRows) return <>{rows}</>;
   return (
-    <div className="grid gap-1" aria-label={props.projectName ?? gt("Linked folders")}>
+    <div className="grid gap-1" aria-label={props.projectName ?? gt`Linked folders`}>
       {props.projectName ? (
         <p className="text-xs font-medium text-muted-foreground">{props.projectName}</p>
       ) : null}
@@ -251,7 +250,7 @@ function OverleafProjectLinks(props: {
 }
 
 const listErrorText = (error: string, resolve: MessageResolver) =>
-  resolve(msg("Couldn't read the linked folders. {error}", { error }));
+  resolve(msg`Couldn't read the linked folders. ${{ error }}`);
 
 /**
  * Link records this release can't read (damaged, or made by a newer Scient), one row each
@@ -298,10 +297,7 @@ function OverleafUnreadableRecords(props: {
   return (
     <div className="grid gap-3">
       <p className="text-xs text-foreground">
-        {gt(
-          "{count, plural, =1 {Scient can't read one of its Overleaf link records.} other {Scient can't read {count} of its Overleaf link records.}}",
-          { count: records.length },
-        )}
+        {gt`${plural({ count: records.length }, { "=1": "Scient can't read one of its Overleaf link records.", other: part`Scient can't read ${{ count: records.length }} of its Overleaf link records.` })}`}
       </p>
       {records.some((record) => record.setAside !== "held") ? (
         <p className="text-xs text-muted-foreground">
@@ -323,7 +319,7 @@ function OverleafUnreadableRecords(props: {
               data-unreadable-record
             >
               <p className="break-all text-xs font-medium text-foreground">
-                {record.folder ?? gt("Folder not recorded")}
+                {record.folder ?? gt`Folder not recorded`}
               </p>
               <p className="text-xs text-muted-foreground">{lines.state}</p>
               <p className="text-xs text-muted-foreground">{lines.holds}</p>
@@ -429,11 +425,7 @@ export function OverleafSyncedFolderRow(props: { readonly environmentId: Environ
               <span className="truncate text-sm font-medium text-foreground">Overleaf</span>
             </div>
             <p className="text-xs leading-normal text-muted-foreground/80" role="status">
-              {!token.loaded
-                ? gt("Checking…")
-                : token.saved
-                  ? gt("Token saved")
-                  : gt("No token saved")}
+              {!token.loaded ? gt`Checking…` : token.saved ? gt`Token saved` : gt`No token saved`}
             </p>
           </div>
           <Button
@@ -441,7 +433,7 @@ export function OverleafSyncedFolderRow(props: { readonly environmentId: Environ
             variant="ghost-muted"
             onClick={() => setExpanded((open) => !open)}
             aria-expanded={expanded}
-            aria-label={gt("Toggle Overleaf details")}
+            aria-label={gt`Toggle Overleaf details`}
           >
             <ChevronDownIcon
               className={cn("size-3.5 transition-transform", expanded && "rotate-180")}
@@ -493,7 +485,7 @@ export function OverleafProjectSettingsSection(props: {
       <OverleafProjectLinks
         environmentId={props.environmentId}
         workspaceRoot={props.workspaceRoot}
-        empty={gt("No folder is linked.")}
+        empty={gt`No folder is linked.`}
         asSettingsRows
       />
     </SettingsSection>

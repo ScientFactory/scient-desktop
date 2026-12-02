@@ -77,7 +77,7 @@ export function useScientProjectInitialization() {
         title: m(msg("Scient project ready")),
         description:
           result.created.length > 0
-            ? m(msg("Created {files}.", { files: result.created.join(", ") }))
+            ? m(msg`Created ${{ files: result.created.join(", ") }}.`)
             : m(msg("The existing Scient project foundation is ready.")),
       });
     };
@@ -147,9 +147,7 @@ export function useScientProjectInitialization() {
         type: "warning",
         title: m(msg("Scient project setup could not be checked")),
         description: m(
-          msg("{error} The folder will open without changing its files.", {
-            error: errorMessage(error),
-          }),
+          msg`${{ error: errorMessage(error) }} The folder will open without changing its files.`,
         ),
       });
       return { root: input.root, initialize: false };

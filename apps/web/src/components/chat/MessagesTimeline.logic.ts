@@ -1,5 +1,5 @@
 import * as DateTime from "effect/DateTime";
-import { msg } from "gt-react";
+import { msg, plural, part, n } from "gt-react";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
@@ -300,14 +300,14 @@ export function liveWorkEntryLabel(
     }
     return resolve(
       status === "inProgress"
-        ? msg("Running {program}", { program })
+        ? msg`Running ${{ program }}`
         : status === "failed"
-          ? msg("Failed {program}", { program })
+          ? msg`Failed ${{ program }}`
           : status === "declined"
-            ? msg("Declined {program}", { program })
+            ? msg`Declined ${{ program }}`
             : status === "stopped"
-              ? msg("Stopped {program}", { program })
-              : msg("Ran {program}", { program }),
+              ? msg`Stopped ${{ program }}`
+              : msg`Ran ${{ program }}`,
     );
   }
   return (
@@ -1392,10 +1392,10 @@ function deriveTurnFolds(input: {
     const duration = elapsedMs !== null ? formatDuration(elapsedMs, resolve) : null;
     const label = isStoppedTurn
       ? duration
-        ? resolve(msg("You stopped after {duration}", { duration }))
+        ? resolve(msg`You stopped after ${{ duration }}`)
         : resolve(msg("You stopped this response"))
       : duration
-        ? resolve(msg("Worked for {duration}", { duration }))
+        ? resolve(msg`Worked for ${{ duration }}`)
         : resolve(msg("Worked"));
 
     // The top row keeps the whole turn's time, steers included. Work after a
@@ -1431,9 +1431,7 @@ function deriveTurnFolds(input: {
         entryIds: new Set(entries.map((entry) => entry.id)),
         label:
           segmentMs !== null
-            ? resolve(
-                msg("Continued for {duration}", { duration: formatDuration(segmentMs, resolve) }),
-              )
+            ? resolve(msg`Continued for ${{ duration: formatDuration(segmentMs, resolve) }}`)
             : resolve(msg("Continued")),
       });
     }
@@ -2026,7 +2024,7 @@ export function deriveMessagesTimelineRows(
     const reason = compactionRuns.get(runId);
     if (reason !== undefined) return resolve(IDLE_COMPACTION_TITLES[reason]);
     const age = resumeCompactionAgeByEntryId.get(entryId);
-    return age ? resolve(msg("Context compacted after {age} idle", { age })) : undefined;
+    return age ? resolve(msg`Context compacted after ${{ age }} idle`) : undefined;
   };
   const activeCompactionEntry = timelineEntries.find(
     (entry): entry is Extract<TimelineEntry, { kind: "work" }> =>
@@ -2426,9 +2424,7 @@ export function deriveMessagesTimelineRows(
               // SCIENT-FORK:START — Multiple Compute calls keep one counted disclosure.
               computeGroup
                 ? resolve(
-                    msg("{count, plural, one {# Compute run} other {# Compute runs}}", {
-                      count: visibleGroupedEntries.length,
-                    }),
+                    msg`${plural({ count: visibleGroupedEntries.length }, { one: part`${n} Compute run`, other: part`${n} Compute runs` })}`,
                   )
                 : singleEntry !== null && !workLogEntryIsToolLike(singleEntry)
                   ? singleEntry.label

@@ -249,7 +249,7 @@ function ProjectFileSession(props: {
         ? (documentFailureReason(admissionError) ??
           (admissionError instanceof Error
             ? admissionError.message
-            : gt("Could not open {path}.", { path })))
+            : gt`Could not open ${{ path }}.`))
         : query.error;
 
   const { pending, failure, reported, update } = props;
@@ -266,7 +266,7 @@ function ProjectFileSession(props: {
     failure(
       path,
       needsAttention
-        ? m(msg("Could not save {path}. Open its Source view to resolve the save.", { path }))
+        ? m(msg`Could not save ${{ path }}. Open its Source view to resolve the save.`)
         : null,
     );
   }, [path, needsAttention, failure]);
@@ -648,7 +648,7 @@ export function LatexProjectVisualEditor(props: Props) {
     for (const [path, edit] of plan.edits) {
       const file = current.files.get(path)!;
       const state = current.states.get(path);
-      if (!state) return refuse(m(msg("The source session for {path} is unavailable.", { path })));
+      if (!state) return refuse(m(msg`The source session for ${{ path }} is unavailable.`));
       if (path === props.relativePath) {
         const outcome = props.onEdit({
           snapshot: current.selectedSnapshot,
@@ -659,9 +659,7 @@ export function LatexProjectVisualEditor(props: Props) {
       } else {
         const outcome = state.applyEdit(edit);
         if (!outcome.accepted)
-          return refuse(
-            m(msg("The source edit was refused ({reason}).", { reason: outcome.reason })),
-          );
+          return refuse(m(msg`The source edit was refused (${{ reason: outcome.reason }}).`));
       }
       const lease =
         path === props.relativePath

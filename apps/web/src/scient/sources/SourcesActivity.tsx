@@ -197,8 +197,8 @@ export function SourcesActivityButton(props: {
       variant="ghost"
       aria-label={
         activity.count > 0
-          ? gt("Activity: {count}", { count: activity.count })
-          : gt("Activity", { $context: "running and finished Library work" })
+          ? gt`Activity: ${{ count: activity.count }}`
+          : gt({ context: "running and finished Library work" })`Activity`
       }
       onClick={() => props.onOpenChange(true)}
     >
@@ -223,18 +223,18 @@ export function SourcesActivityButton(props: {
               <T context="running and finished Library work">Activity</T>
             </DialogTitle>
             <DialogDescription>
-              {activity.summary ?? (activity.count === 0 ? gt("Nothing running.") : null)}
+              {activity.summary ?? (activity.count === 0 ? gt`Nothing running.` : null)}
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
             <ActivitySection
-              title={gt("Running", { $context: "status of a task" })}
+              title={gt({ context: "status of a task" })`Running`}
               items={activity.running}
             />
-            <ActivitySection title={gt("Needs you")} items={choices} />
-            <ActivitySection title={gt("Other notices")} items={notices} />
+            <ActivitySection title={gt`Needs you`} items={choices} />
+            <ActivitySection title={gt`Other notices`} items={notices} />
             {result ? (
-              <section aria-label={gt("Latest result")} className="space-y-2">
+              <section aria-label={gt`Latest result`} className="space-y-2">
                 <h3 className="text-xs font-medium text-muted-foreground">
                   <T>Latest result</T>
                 </h3>

@@ -4425,7 +4425,7 @@ describe("Codex restored Policy", () => {
 
     it.effect("resolves Windows command shims through the shared spawn policy", () =>
       Effect.gen(function* () {
-        const command = yield* CodexAdapterV2.makeCodexAppServerSpawnCommand({
+        const { command } = yield* CodexAdapterV2.makeCodexAppServerSpawnCommand({
           command: "codex",
           args: ["app-server", "argument with spaces"],
           cwd: "C:\\workspace",
@@ -4463,7 +4463,7 @@ describe("Codex restored Policy", () => {
 
     it.effect("uses direct execution for native executables", () =>
       Effect.gen(function* () {
-        const command = yield* CodexAdapterV2.makeCodexAppServerSpawnCommand({
+        const { command } = yield* CodexAdapterV2.makeCodexAppServerSpawnCommand({
           command: "codex.exe",
           args: ["app-server"],
         });

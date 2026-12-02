@@ -12,7 +12,7 @@ import type {
   ZoteroConnection,
   ZoteroImportScope,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 
 import { randomUUID } from "../../lib/utils";
@@ -919,7 +919,7 @@ export function useScientSources(input: {
         error:
           invalidFiles.length === 1
             ? invalidFiles.at(0)?.name !== undefined
-              ? m(msg("{name} is not a PDF.", { name: invalidFiles.at(0)!.name }))
+              ? m(msg`${{ name: invalidFiles.at(0)!.name }} is not a PDF.`)
               : m(msg("The selected file is not a PDF."))
             : m(msg("Choose at least one PDF file.")),
       });
@@ -928,10 +928,7 @@ export function useScientSources(input: {
     const invalidFilesMessage =
       invalidFiles.length > 0
         ? m(
-            msg(
-              "{count, plural, one {Skipped {count} non-PDF file.} other {Skipped {count} non-PDF files.}}",
-              { count: invalidFiles.length },
-            ),
+            msg`${plural({ count: invalidFiles.length }, { one: part`Skipped ${{ count: invalidFiles.length }} non-PDF file.`, other: part`Skipped ${{ count: invalidFiles.length }} non-PDF files.` })}`,
           )
         : null;
     dispatch({ type: "operationCleared" });

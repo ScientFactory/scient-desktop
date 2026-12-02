@@ -70,37 +70,24 @@ export function CliCommandSettingsRow() {
   const removable = installed || state.legacyInstalled;
   const description = state.shadowedBy
     ? resolve(
-        msg(
-          "Another CLI at {path} runs first in a new terminal. Resolve that conflict to use Scient's command.",
-          { path: state.shadowedBy },
-        ),
+        msg`Another CLI at ${{ path: state.shadowedBy }} runs first in a new terminal. Resolve that conflict to use Scient's command.`,
       )
     : !installed
       ? resolve(msg("Run Scient's CLI as `scient` from any terminal."))
       : state.onPath
         ? resolve(
-            msg("Installed at {path}. Open a new terminal to use it.", {
-              path: state.installedPath,
-            }),
+            msg`Installed at ${{ path: state.installedPath }}. Open a new terminal to use it.`,
           )
         : state.pathSetup?.added
           ? resolve(
-              msg(
-                "Installed at {path} and added to PATH in {file}. Open a new terminal to use it.",
-                { path: state.installedPath, file: state.pathSetup.file },
-              ),
+              msg`Installed at ${{ path: state.installedPath }} and added to PATH in ${{ file: state.pathSetup.file }}. Open a new terminal to use it.`,
             )
           : state.pathSetup
             ? resolve(
-                msg("Installed at {path}, which is not on your PATH yet.", {
-                  path: state.installedPath,
-                }),
+                msg`Installed at ${{ path: state.installedPath }}, which is not on your PATH yet.`,
               )
             : resolve(
-                msg(
-                  "Installed at {path}, which is not on your PATH yet. Add its folder to your PATH to run `scient`.",
-                  { path: state.installedPath },
-                ),
+                msg`Installed at ${{ path: state.installedPath }}, which is not on your PATH yet. Add its folder to your PATH to run \`scient\`.`,
               );
 
   return (
@@ -121,12 +108,12 @@ export function CliCommandSettingsRow() {
               disabled={busy || Boolean(state.shadowedBy)}
               onClick={() => run("install")}
             >
-              {resolve(msg("Install scient", { $context: "button, installs the scient command" }))}
+              {resolve(msg({ context: "button, installs the scient command" })`Install scient`)}
             </Button>
           ) : null}
           {removable ? (
             <Button size="sm" variant="outline" disabled={busy} onClick={() => run("uninstall")}>
-              {resolve(msg("Remove", { $context: "verb, uninstalls the scient command" }))}
+              {resolve(msg({ context: "verb, uninstalls the scient command" })`Remove`)}
             </Button>
           ) : null}
         </div>

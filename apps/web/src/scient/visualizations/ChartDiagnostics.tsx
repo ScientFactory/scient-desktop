@@ -77,7 +77,7 @@ function ChartActionsMenuContent({ children, warnings }: ChartActionsMenuProps) 
           <MenuItem closeOnClick={false} onClick={() => navigate(true)} ref={focusNavigationItem}>
             <TriangleAlertIcon aria-hidden="true" />
             <span className="min-w-0 flex-1">
-              {gt("Chart warnings ({count})", { count: warnings.length })}
+              {gt`Chart warnings (${{ count: warnings.length }})`}
             </span>
             <ChevronRightIcon aria-hidden="true" className="rtl:rotate-180" />
           </MenuItem>

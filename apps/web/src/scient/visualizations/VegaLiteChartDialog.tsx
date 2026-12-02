@@ -191,7 +191,7 @@ export function VegaLiteChartDialog({
             </DialogDescription>
           </div>
           <Button
-            aria-label={gt("Reset chart interaction")}
+            aria-label={gt`Reset chart interaction`}
             disabled={status !== "ready" || activeAction != null}
             onClick={handleReset}
             size="sm"
@@ -207,7 +207,7 @@ export function VegaLiteChartDialog({
                   <MenuTrigger
                     render={
                       <Button
-                        aria-label={gt("More chart actions")}
+                        aria-label={gt`More chart actions`}
                         disabled={activeAction != null}
                         size="icon-sm"
                         type="button"
@@ -226,7 +226,7 @@ export function VegaLiteChartDialog({
             <MenuPopup align="end" className="min-w-52">
               <MenuItem disabled={activeAction != null} onClick={handleCopySource}>
                 {actionNotice?.copiedKind === "source" ? <CheckIcon /> : <CopyIcon />}
-                {activeAction === "copy-source" ? gt("Copying source…") : gt("Copy source")}
+                {activeAction === "copy-source" ? gt`Copying source…` : gt`Copy source`}
               </MenuItem>
               <MenuItem disabled={activeAction != null} onClick={handleDownloadSource}>
                 <FileBracesIcon />
@@ -258,7 +258,7 @@ export function VegaLiteChartDialog({
                 }
               >
                 <ImageIcon />
-                {activeAction === "copy-png" ? gt("Copying image…") : gt("Copy current image")}
+                {activeAction === "copy-png" ? gt`Copying image…` : gt`Copy current image`}
               </MenuItem>
               <MenuItem
                 disabled={status !== "ready" || activeAction != null}
@@ -272,7 +272,7 @@ export function VegaLiteChartDialog({
                 }
               >
                 <FileImageIcon />
-                {activeAction === "download-png" ? gt("Creating PNG…") : gt("Download current PNG")}
+                {activeAction === "download-png" ? gt`Creating PNG…` : gt`Download current PNG`}
               </MenuItem>
             </MenuPopup>
           </Menu>
@@ -301,7 +301,7 @@ export function VegaLiteChartDialog({
           ) : null}
           {status === "error" ? (
             <div className="flex min-h-64 items-center justify-center text-muted-foreground text-sm">
-              {errorMessage || gt("Unable to render this chart.")}
+              {errorMessage || gt`Unable to render this chart.`}
             </div>
           ) : (
             <VegaLiteView

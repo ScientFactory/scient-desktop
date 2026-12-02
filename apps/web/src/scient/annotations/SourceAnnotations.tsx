@@ -1,4 +1,4 @@
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, type Msg, T, useGT, useMessages } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
 import { PdfTarget } from "@scientfactory/document-artifacts";
 import {
@@ -205,8 +205,8 @@ function AttachmentAnnotations(props: {
     <section className="space-y-2">
       <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
         {props.titled
-          ? gt("Highlights and notes · {fileName}", { fileName: attachment.fileName })
-          : gt("Highlights and notes")}
+          ? gt`Highlights and notes · ${{ fileName: attachment.fileName }}`
+          : gt`Highlights and notes`}
       </h3>
       <ul className="space-y-1">
         {annotations.map((annotation) => (
@@ -239,7 +239,7 @@ function AttachmentAnnotations(props: {
                   type="button"
                   size="icon-xs"
                   variant="ghost-muted-row"
-                  aria-label={gt("Quote in my document")}
+                  aria-label={gt`Quote in my document`}
                   onClick={() => {
                     const pages = scientAnnotationPages(annotation);
                     // The PDF is not open here: it is read briefly for its printed page labels.
@@ -264,7 +264,7 @@ function AttachmentAnnotations(props: {
                 type="button"
                 size="icon-xs"
                 variant="ghost-muted-row"
-                aria-label={gt("Remove", { $context: "verb, button" })}
+                aria-label={gt({ context: "verb, button" })`Remove`}
                 disabled={!canChange}
                 onClick={() => void removeAnnotation(pdf, annotation)}
               >
@@ -309,7 +309,7 @@ function AttachmentAnnotations(props: {
                     type="button"
                     size="icon-xs"
                     variant="ghost-muted-row"
-                    aria-label={gt("Remove", { $context: "verb, button" })}
+                    aria-label={gt({ context: "verb, button" })`Remove`}
                     disabled={!canChange}
                     onClick={() => void removeUnplacedAnnotation(pdf, entry, props.onChanged)}
                   >
@@ -329,25 +329,23 @@ function annotationMeta(annotation: ScientPdfAnnotation, resolve: MessageResolve
   const pages = scientAnnotationPages(annotation);
   const where =
     pages.length === 1
-      ? resolve(msg("Page {page}", { page: pages[0]! }))
-      : resolve(msg("Pages {first}–{last}", { first: pages[0]!, last: pages.at(-1)! }));
-  return annotation.createdBy === "agent"
-    ? resolve(msg("{where} · Added by an agent", { where }))
-    : where;
+      ? resolve(msg`Page ${{ page: pages[0]! }}`)
+      : resolve(msg`Pages ${{ first: pages[0]! }}–${{ last: pages.at(-1)! }}`);
+  return annotation.createdBy === "agent" ? resolve(msg`${{ where }} · Added by an agent`) : where;
 }
 
-const UNPLACED_KINDS: Readonly<Record<ScientUnplacedAnnotation["kind"], string | null>> = {
+const UNPLACED_KINDS: Readonly<Record<ScientUnplacedAnnotation["kind"], string | Msg | null>> = {
   highlight: null,
-  underline: msg("Underline", { $context: "a kind of PDF annotation" }),
+  underline: msg({ context: "a kind of PDF annotation" })`Underline`,
   note: msg("Note on the page"),
   text: msg("Text on the page"),
   image: MARKED_AREA,
-  ink: msg("Drawing", { $context: "a kind of PDF annotation" }),
+  ink: msg({ context: "a kind of PDF annotation" })`Drawing`,
 };
 
 function unplacedMeta(entry: ScientUnplacedAnnotation, resolve: MessageResolver): string {
   const words = UNPLACED_KINDS[entry.kind];
   const kind = words === null ? null : resolve(words);
-  const where = entry.page === null ? null : resolve(msg("Page {page}", { page: entry.page }));
+  const where = entry.page === null ? null : resolve(msg`Page ${{ page: entry.page }}`);
   return [where, kind].filter(Boolean).join(" · ");
 }

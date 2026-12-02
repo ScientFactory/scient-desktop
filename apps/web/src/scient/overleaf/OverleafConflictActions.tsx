@@ -220,7 +220,7 @@ export function OverleafConflictActions<Annotation>(props: {
           {block.startVisible ? (
             <div
               role="group"
-              aria-label={gt("Overleaf conflict at line {line}", { line: block.startLine + 1 })}
+              aria-label={gt`Overleaf conflict at line ${{ line: block.startLine + 1 }}`}
               className="pointer-events-auto absolute flex items-center gap-0.5 rounded-md border border-border/70 bg-popover px-0.5 shadow-xs"
               style={{ top: block.top + 1, right: 12 }}
             >

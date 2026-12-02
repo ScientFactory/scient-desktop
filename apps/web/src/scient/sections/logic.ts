@@ -23,7 +23,7 @@ export type SidebarViewMode = typeof SidebarViewMode.Type;
 export function newSectionTitle(threadCount: number, resolve: MessageResolver = m): string {
   if (threadCount === 1) return resolve(msg("New section for this thread"));
   return threadCount > 1
-    ? resolve(msg("New section for {count} threads", { count: threadCount }))
+    ? resolve(msg`New section for ${{ count: threadCount }} threads`)
     : resolve(msg("New section"));
 }
 

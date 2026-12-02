@@ -21,13 +21,12 @@ function markdownCaretPosition(
 ): string {
   if (snapshot.inTable && state)
     return (
-      tableCaretPosition(state, resolve) ??
-      resolve(msg("Table", { $context: "caret is in a table" }))
+      tableCaretPosition(state, resolve) ?? resolve(msg({ context: "caret is in a table" })`Table`)
     );
   if (snapshot.blockType === "heading")
     return snapshot.headingLevel === null
       ? resolve(msg("Heading"))
-      : resolve(msg("Heading {level}", { level: snapshot.headingLevel }));
+      : resolve(msg`Heading ${{ level: snapshot.headingLevel }}`);
   if (snapshot.blockType === "code_block") return resolve(msg("Code block"));
   if (snapshot.listKind === "bullet") return resolve(WRITING_COMMAND_LABELS.bulletList);
   if (snapshot.listKind === "ordered") return resolve(WRITING_COMMAND_LABELS.numberedList);
@@ -59,7 +58,7 @@ export function ScientMarkdownFooter({
   const selected = state ? countSelectedWords(state) : null;
   return (
     <DocumentFooter
-      label={gt("Document status")}
+      label={gt`Document status`}
       position={markdownCaretPosition(snapshot, state, messages)}
       words={document ? { total, selected } : null}
     >
@@ -68,9 +67,9 @@ export function ScientMarkdownFooter({
           <TableActions controller={controller} snapshot={snapshot} />
           <DockDivider />
           <DockMenu
-            label={gt("More table actions")}
+            label={gt`More table actions`}
             icon={<TableIcon className="size-4" />}
-            groupLabel={gt("Table", { $context: "table actions menu group" })}
+            groupLabel={gt({ context: "table actions menu group" })`Table`}
             popupClassName="w-56"
           >
             <TableMenuItems controller={controller} />

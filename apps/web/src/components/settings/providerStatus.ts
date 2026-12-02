@@ -47,18 +47,13 @@ function providerEndpointText(
   const endpoint = auth.endpoint;
   if (auth.endpointSource === "claude-settings")
     return resolve(
-      msg("Sends requests to {endpoint}. Set by ANTHROPIC_BASE_URL in Claude's settings.", {
-        endpoint,
-      }),
+      msg`Sends requests to ${{ endpoint }}. Set by ANTHROPIC_BASE_URL in Claude's settings.`,
     );
   if (auth.endpointSource === "environment")
     return resolve(
-      msg(
-        "Sends requests to {endpoint}. Set by the ANTHROPIC_BASE_URL environment variable, in this provider's settings or on this computer.",
-        { endpoint },
-      ),
+      msg`Sends requests to ${{ endpoint }}. Set by the ANTHROPIC_BASE_URL environment variable, in this provider's settings or on this computer.`,
     );
-  return resolve(msg("Sends requests to {endpoint}.", { endpoint }));
+  return resolve(msg`Sends requests to ${{ endpoint }}.`);
 }
 // SCIENT-FORK:END
 
@@ -96,7 +91,7 @@ export function getProviderSummary(
   }
   if (!provider.enabled || provider.status === "disabled") {
     return {
-      headline: resolve(msg("Disabled", { $context: "provider status" })),
+      headline: resolve(msg({ context: "provider status" })`Disabled`),
       detail:
         provider.message ??
         resolve(msg("This provider is installed but disabled for new sessions in Scient.")),
@@ -104,7 +99,7 @@ export function getProviderSummary(
   }
   if (!provider.installed) {
     return {
-      headline: resolve(msg("Not found", { $context: "provider status, CLI is missing" })),
+      headline: resolve(msg({ context: "provider status, CLI is missing" })`Not found`),
       // Lifecycle presentation already provides the next action; passive probe details belong in diagnostics.
       // Repeating executable paths and PATH troubleshooting in a collapsed row exposes internals.
       detail: null,
@@ -114,7 +109,7 @@ export function getProviderSummary(
     const authLabel = providerAuthLabel(provider.auth, resolve);
     return {
       headline: authLabel
-        ? resolve(msg("Not authenticated · {method}", { method: authLabel }))
+        ? resolve(msg`Not authenticated · ${{ method: authLabel }}`)
         : resolve(msg("Not authenticated")),
       detail: provider.message ?? null,
     };
@@ -135,7 +130,7 @@ export function getProviderSummary(
   }
   if (provider.status === "error") {
     return {
-      headline: resolve(msg("Unavailable", { $context: "provider status" })),
+      headline: resolve(msg({ context: "provider status" })`Unavailable`),
       detail: provider.message ?? resolve(msg("The provider failed its startup checks.")),
     };
   }
@@ -143,7 +138,7 @@ export function getProviderSummary(
     const authLabel = providerAuthLabel(provider.auth, resolve);
     return {
       headline: authLabel
-        ? resolve(msg("Authenticated · {method}", { method: authLabel }))
+        ? resolve(msg`Authenticated · ${{ method: authLabel }}`)
         : resolve(msg("Authenticated")),
       // SCIENT-FORK:START — a custom endpoint names its server and where it was set.
       detail:
@@ -154,7 +149,7 @@ export function getProviderSummary(
     };
   }
   return {
-    headline: resolve(msg("Available", { $context: "provider status" })),
+    headline: resolve(msg({ context: "provider status" })`Available`),
     detail: provider.message ?? null,
   };
 }
@@ -206,7 +201,7 @@ export function getProviderVersionAdvisoryPresentation(
       detail:
         compatibility.message ??
         (recommendation
-          ? resolve(msg("Use {version} for full support.", { version: recommendation }))
+          ? resolve(msg`Use ${{ version: recommendation }} for full support.`)
           : resolve(msg("Update for full support."))),
       updateCommand:
         targetVersion || latestIsIncompatible || isAlreadyLatest
@@ -233,7 +228,7 @@ export function getProviderVersionAdvisoryPresentation(
     detail:
       advisory.message ??
       (versionLabel
-        ? resolve(msg("Update available: install {version}.", { version: versionLabel }))
+        ? resolve(msg`Update available: install ${{ version: versionLabel }}.`)
         : resolve(msg("Update available: install the latest provider version."))),
     updateCommand: advisory.updateCommand,
     emphasis: "normal" as const,

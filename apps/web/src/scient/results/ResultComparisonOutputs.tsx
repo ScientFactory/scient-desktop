@@ -44,7 +44,7 @@ export function ResultComparisonOutputs(
   const available = props.outputs.filter((output) => output.kind === props.kind);
   const output = available.find((entry) => entry.name === chosen) ?? available[0];
   if (output === undefined) return null;
-  const label = props.kind === "figure" ? gt("Figure") : gt("CSV table");
+  const label = props.kind === "figure" ? gt`Figure` : gt`CSV table`;
   return (
     <section className="flex min-w-0 flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
@@ -72,10 +72,10 @@ export function ResultComparisonOutputs(
         {output.change !== "same" ? (
           <span className="text-xs text-muted-foreground">
             {output.change === "changed"
-              ? gt("File differs")
+              ? gt`File differs`
               : output.change === "added"
-                ? gt("Added")
-                : gt("Removed")}
+                ? gt`Added`
+                : gt`Removed`}
           </span>
         ) : null}
       </div>
@@ -108,8 +108,8 @@ function OutputPair(
   return (
     <div className="grid min-w-0 grid-cols-1 gap-3 @min-[720px]:grid-cols-2">
       {[
-        { label: gt("From"), view: earlier, table: left, other: right, side: "earlier" },
-        { label: gt("To"), view: later, table: right, other: left, side: "later" },
+        { label: gt`From`, view: earlier, table: left, other: right, side: "earlier" },
+        { label: gt`To`, view: later, table: right, other: left, side: "later" },
       ].map(({ label, view, table, other, side }) => (
         <div key={side} className="flex min-w-0 flex-col gap-1">
           <h4 className="text-xs text-muted-foreground">{label}</h4>
@@ -223,7 +223,7 @@ function FigurePreview(props: {
           size="xs"
           variant="ghost"
           onClick={() => setExpanded(true)}
-          aria-label={gt("Enlarge {name}", { name: props.name })}
+          aria-label={gt`Enlarge ${{ name: props.name }}`}
         >
           <T>Enlarge</T>
         </Button>

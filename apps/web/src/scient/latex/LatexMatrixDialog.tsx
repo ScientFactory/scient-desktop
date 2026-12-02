@@ -57,7 +57,7 @@ export function LatexMatrixDialog({
               <label>
                 <T>Rows</T>{" "}
                 <Input
-                  aria-label={gt("Matrix rows")}
+                  aria-label={gt`Matrix rows`}
                   type="number"
                   min={1}
                   max={20}
@@ -68,7 +68,7 @@ export function LatexMatrixDialog({
               <label>
                 <T>Columns</T>{" "}
                 <Input
-                  aria-label={gt("Matrix columns")}
+                  aria-label={gt`Matrix columns`}
                   type="number"
                   min={1}
                   max={20}

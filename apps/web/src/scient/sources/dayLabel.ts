@@ -34,8 +34,8 @@ export function whenLabel(iso: string, resolve: MessageResolver = m, now = new D
   if (!date) return "";
   const daysAgo = calendarDay(now) - calendarDay(date);
   const time = timeFormat.format(date);
-  if (daysAgo === 0) return resolve(msg("Today, {time}", { time }));
-  if (daysAgo === 1) return resolve(msg("Yesterday, {time}", { time }));
+  if (daysAgo === 0) return resolve(msg`Today, ${{ time }}`);
+  if (daysAgo === 1) return resolve(msg`Yesterday, ${{ time }}`);
   return date.getFullYear() === now.getFullYear()
     ? thisYearFormat.format(date)
     : dayFormat.format(date);
@@ -50,5 +50,5 @@ export function byLine(
 ): string {
   const when = whenLabel(iso, resolve, now);
   if (by === "user") return when;
-  return when ? resolve(msg("Agent · {when}", { when })) : resolve(msg("Agent"));
+  return when ? resolve(msg`Agent · ${{ when }}`) : resolve(msg("Agent"));
 }

@@ -201,7 +201,7 @@ export function GrokInlineSetup(props: {
     const provider = await updateManagedOrExternalProviderRuntime(
       props.controller,
       props.provider,
-      gt("No Grok update is currently available."),
+      gt`No Grok update is currently available.`,
     );
     setLocalRuntime(provider.connection?.runtime ?? null);
   };
@@ -236,12 +236,12 @@ export function GrokInlineSetup(props: {
           icon={<LoaderIcon className="size-5 animate-spin text-primary" />}
           title={
             action === "repair"
-              ? gt("Repairing Grok")
+              ? gt`Repairing Grok`
               : action === "update"
-                ? gt("Updating Grok")
+                ? gt`Updating Grok`
                 : action === "remove"
-                  ? gt("Removing Grok")
-                  : gt("Installing Grok")
+                  ? gt`Removing Grok`
+                  : gt`Installing Grok`
           }
         />
         {activeRuntimeOperation ? (
@@ -290,7 +290,7 @@ export function GrokInlineSetup(props: {
           }
           icon={<TriangleAlertIcon className="size-5 text-warning" />}
           role="alert"
-          title={gt("Grok needs repair")}
+          title={gt`Grok needs repair`}
         />
         <AssistedSetupActions>
           <Button
@@ -316,8 +316,8 @@ export function GrokInlineSetup(props: {
           body={
             installationError ??
             (canInstall
-              ? gt("Scient can install a reviewed official Grok Build runtime privately.")
-              : gt("Assisted installation is not available on this computer."))
+              ? gt`Scient can install a reviewed official Grok Build runtime privately.`
+              : gt`Assisted installation is not available on this computer.`)
           }
           icon={
             installationError ? (
@@ -327,18 +327,18 @@ export function GrokInlineSetup(props: {
             )
           }
           role={installationError ? "alert" : undefined}
-          title={installationError ? gt("Grok installation couldn’t finish") : gt("Install Grok")}
+          title={installationError ? gt`Grok installation couldn’t finish` : gt`Install Grok`}
         />
         {canInstall ? (
           <AssistedSetupActions>
             <Button
-              aria-label={installationError ? gt("Retry installation of Grok") : gt("Install Grok")}
+              aria-label={installationError ? gt`Retry installation of Grok` : gt`Install Grok`}
               onClick={() => void run("install", () => runtimeAction("install"))}
               size="sm"
               variant="ghost-primary"
             >
               {installationError ? <RefreshCwIcon aria-hidden /> : <DownloadIcon aria-hidden />}
-              {installationError ? gt("Retry installation") : gt("Install")}
+              {installationError ? gt`Retry installation` : gt`Install`}
             </Button>
           </AssistedSetupActions>
         ) : null}
@@ -359,13 +359,13 @@ export function GrokInlineSetup(props: {
         <AssistedSetupStatus
           body={
             verifying
-              ? gt("Confirming your Grok account…")
+              ? gt`Confirming your Grok account…`
               : deviceFlow
-                ? gt("Enter this code on Grok’s secure sign-in page.")
-                : gt("Complete sign in in your browser.")
+                ? gt`Enter this code on Grok’s secure sign-in page.`
+                : gt`Complete sign in in your browser.`
           }
           icon={<LoaderIcon className="size-5 animate-spin text-primary" />}
-          title={verifying ? gt("Checking your account") : gt("Finish signing in")}
+          title={verifying ? gt`Checking your account` : gt`Finish signing in`}
         />
         {deviceFlow && activeConnectionOperation?.userCode ? (
           <AssistedSetupDeviceCode code={activeConnectionOperation.userCode} providerName="Grok" />
@@ -396,13 +396,13 @@ export function GrokInlineSetup(props: {
               >
                 <ExternalLinkIcon aria-hidden />
                 {activeConnectionOperation.authorizationUrlKind === "manual_fallback"
-                  ? gt("Open sign-in page")
-                  : gt("Reopen sign-in page")}
+                  ? gt`Open sign-in page`
+                  : gt`Reopen sign-in page`}
               </Button>
             ) : null}
             {activeConnectionOperation ? (
               <Button
-                aria-label={gt("Cancel Grok sign-in")}
+                aria-label={gt`Cancel Grok sign-in`}
                 onClick={() => void run("cancel-sign-in", cancelConnection)}
                 size="sm"
                 variant="ghost-destructive-action"
@@ -442,12 +442,12 @@ export function GrokInlineSetup(props: {
   }
 
   if (accountConnected) {
-    const account = providerAccountIdentity(props.provider) ?? gt("Grok subscription");
+    const account = providerAccountIdentity(props.provider) ?? gt`Grok subscription`;
     return (
       <AssistedSetupStatusFrame
         accountAction={props.accountAction}
         body={`${account} is connected.`}
-        title={gt("Grok is ready")}
+        title={gt`Grok is ready`}
       />
     );
   }
@@ -456,9 +456,9 @@ export function GrokInlineSetup(props: {
     return (
       <AssistedSetupFrame>
         <AssistedSetupStatus
-          body={gt("Grok is available through the xAI API key configured on this computer.")}
+          body={gt`Grok is available through the xAI API key configured on this computer.`}
           icon={<CheckCircle2Icon className="size-5 text-success" />}
-          title={gt("Ready via API key")}
+          title={gt`Ready via API key`}
           trailing={props.accountAction}
         />
         <AssistedSetupActions>
@@ -480,10 +480,10 @@ export function GrokInlineSetup(props: {
     return (
       <AssistedSetupFrame>
         <AssistedSetupStatus
-          body={props.provider.message ?? gt("Scient could not confirm Grok’s account state.")}
+          body={props.provider.message ?? gt`Scient could not confirm Grok’s account state.`}
           icon={<TriangleAlertIcon className="size-5 text-warning" />}
           role="alert"
-          title={gt("Couldn’t verify Grok")}
+          title={gt`Couldn’t verify Grok`}
         />
         {runtimeDiagnostics}
       </AssistedSetupFrame>
@@ -499,7 +499,7 @@ export function GrokInlineSetup(props: {
       <AssistedSetupStatus
         body={
           signInError ??
-          gt("Sign in with your existing Grok subscription. Scient never sees your password.")
+          gt`Sign in with your existing Grok subscription. Scient never sees your password.`
         }
         icon={
           signInError ? (
@@ -509,7 +509,7 @@ export function GrokInlineSetup(props: {
           )
         }
         role={signInError ? "alert" : undefined}
-        title={signInError ? gt("Grok sign-in didn’t finish") : gt("Sign in required")}
+        title={signInError ? gt`Grok sign-in didn’t finish` : gt`Sign in required`}
       />
       <AssistedSetupActions>
         <Button
@@ -522,12 +522,12 @@ export function GrokInlineSetup(props: {
           <T>Use device code</T>
         </Button>
         <Button
-          aria-label={signInError ? gt("Try again to sign in to Grok") : undefined}
+          aria-label={signInError ? gt`Try again to sign in to Grok` : undefined}
           onClick={() => void run("sign-in", () => startGrokSignIn(props.controller))}
           size="sm"
           variant="ghost-primary"
         >
-          <ExternalLinkIcon aria-hidden /> {signInError ? gt("Try again") : gt("Sign in with Grok")}
+          <ExternalLinkIcon aria-hidden /> {signInError ? gt`Try again` : gt`Sign in with Grok`}
         </Button>
       </AssistedSetupActions>
       {signInError && !props.managedRuntimePresentedExternally ? (

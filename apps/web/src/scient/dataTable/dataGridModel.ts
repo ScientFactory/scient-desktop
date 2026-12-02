@@ -1,5 +1,5 @@
 import type { DataTableColumn, DataTableColumnType } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
 
@@ -17,14 +17,14 @@ export const MAX_COPY_ROWS = 10_000;
 export const isNumericType = (type: DataTableColumnType) => type === "integer" || type === "number";
 
 const COLUMN_TYPE_NAMES = {
-  integer: msg("integer", { $context: "data column type" }),
-  number: msg("decimal", { $context: "data column type" }),
-  boolean: msg("true/false", { $context: "data column type" }),
-  date: msg("date", { $context: "data column type" }),
-  datetime: msg("date and time", { $context: "data column type" }),
-  text: msg("text", { $context: "data column type" }),
-  other: msg("other", { $context: "data column type" }),
-} satisfies Record<DataTableColumnType, string>;
+  integer: msg({ context: "data column type" })`integer`,
+  number: msg({ context: "data column type" })`decimal`,
+  boolean: msg({ context: "data column type" })`true/false`,
+  date: msg({ context: "data column type" })`date`,
+  datetime: msg({ context: "data column type" })`date and time`,
+  text: msg({ context: "data column type" })`text`,
+  other: msg({ context: "data column type" })`other`,
+} satisfies Record<DataTableColumnType, string | Msg>;
 
 export function dataColumnTypeName(type: DataTableColumnType, resolve: MessageResolver): string {
   return resolve(COLUMN_TYPE_NAMES[type]);

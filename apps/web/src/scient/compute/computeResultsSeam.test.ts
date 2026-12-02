@@ -143,7 +143,7 @@ describe("compute result surface seam", () => {
     expect(pythonActionsSource).toContain('className="flex shrink-0 items-center"');
     expect(managedRuntimeSource).toContain("failure.summary");
     expect(managedRuntimeSource).toContain("failure.detail");
-    expect(managedRuntimeSource).toContain('aria-label={gt("Copy error")}');
+    expect(managedRuntimeSource).toContain("aria-label={gt`Copy error`}");
     expect(managedRuntimeSource).toContain("<details");
     expect(managedRuntimeSource).toContain("whitespace-nowrap");
     expect(managedRuntimeSource).not.toContain("title={onRetry");
@@ -198,7 +198,7 @@ it("keeps default selection separate from installation actions using shared sett
   expect(languagePageSource).toContain("SettingsSourcePanel");
   expect(settingsSource).not.toContain("Python & MATLAB");
   expect(settingsSource).not.toContain("Advanced");
-  expect(languagePanelSource).toContain('title={gt("Runtime")}');
+  expect(languagePanelSource).toContain("title={gt`Runtime`}");
   expect(languagePanelSource).toContain("SelectTrigger");
   expect(languagePanelSource).toContain("computeRuntimePickerLabel");
   expect(languagePanelSource).not.toContain("<select");
@@ -206,6 +206,6 @@ it("keeps default selection separate from installation actions using shared sett
   expect(languagePanelSource).toContain("ManagedRuntimeMaintenanceMenu");
   expect(languagePanelSource).toContain("ComputeInstallationRow");
   expect(settingsSource).not.toContain("coming soon");
-  expect(languagePageSource).toContain('title={gt("Scientific Computing")}');
+  expect(languagePageSource).toContain("title={gt`Scientific Computing`}");
   expect(pythonActionsSource).toContain("runtimeVersion:");
 });

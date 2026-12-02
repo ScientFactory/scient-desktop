@@ -79,12 +79,12 @@ export default function PreviewImageContent(props: {
           ) : /* SCIENT-FORK:END */ natural.width ? (
             `${sizeFormat.format(natural.width)} × ${sizeFormat.format(natural.height)}`
           ) : (
-            gt("Loading image…")
+            gt`Loading image…`
           )}
         </span>
         <div className="flex items-center gap-1">
           <FileSurfaceAction
-            label={gt("Zoom out")}
+            label={gt`Zoom out`}
             disabled={!natural.width || scale <= 0.05}
             onPress={() => changeZoom(1 / 1.25)}
           >
@@ -92,21 +92,21 @@ export default function PreviewImageContent(props: {
           </FileSurfaceAction>
           <span className="min-w-10 text-center tabular-nums">{Math.round(scale * 100)}%</span>
           <FileSurfaceAction
-            label={gt("Zoom in")}
+            label={gt`Zoom in`}
             disabled={!natural.width || scale >= 8}
             onPress={() => changeZoom(1.25)}
           >
             <PlusIcon className="size-3.5" />
           </FileSurfaceAction>
           <FileSurfaceAction
-            label={gt("Fit image")}
+            label={gt`Fit image`}
             pressed={zoom === null}
             onPress={() => setZoom(null)}
           >
             <ScanIcon className="size-3.5" />
           </FileSurfaceAction>
           <FileSurfaceAction
-            label={gt("Actual image size")}
+            label={gt`Actual image size`}
             pressed={zoom === 1}
             onPress={() => setZoom(1)}
           >
@@ -124,7 +124,7 @@ export default function PreviewImageContent(props: {
         >
           <button
             type="button"
-            aria-label={gt("Zoom {name}", { name: props.name })}
+            aria-label={gt`Zoom ${{ name: props.name }}`}
             className="shrink-0 cursor-zoom-in"
             onClick={() => setExpanded(true)}
           >

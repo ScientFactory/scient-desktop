@@ -1,4 +1,4 @@
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
@@ -24,19 +24,9 @@ export function formatWordCount(count: DocumentWordCount, resolve: MessageResolv
   const total = count.total.toLocaleString("en-US");
   return count.selected === null || count.selected === 0
     ? resolve(
-        msg("{count, plural, one {{total} word} other {{total} words}}", {
-          count: count.total,
-          total,
-        }),
+        msg`${plural({ count: count.total }, { one: part`${{ total }} word`, other: part`${{ total }} words` })}`,
       )
     : resolve(
-        msg(
-          "{count, plural, one {{selected} of {total} word} other {{selected} of {total} words}}",
-          {
-            count: count.total,
-            selected: count.selected.toLocaleString("en-US"),
-            total,
-          },
-        ),
+        msg`${plural({ count: count.total }, { one: part`${{ selected: count.selected.toLocaleString("en-US") }} of ${{ total }} word`, other: part`${{ selected: count.selected.toLocaleString("en-US") }} of ${{ total }} words` })}`,
       );
 }

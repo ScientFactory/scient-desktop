@@ -4,71 +4,71 @@ import { mathSymbolCommand, type MathSymbol } from "./mathSymbols";
 /** Presentation groups share the catalog used for insertion and package discovery. */
 /** `label` is a `msg()` string: resolve it with `useMessages()` where it is shown. */
 export const MATH_PALETTE_GROUPS = [
-  { id: "common", label: msg("Common", { $context: "math symbol category" }), categories: [] },
+  { id: "common", label: msg({ context: "math symbol category" })`Common`, categories: [] },
   {
     id: "structures",
-    label: msg("Structures", { $context: "math symbol category" }),
+    label: msg({ context: "math symbol category" })`Structures`,
     categories: ["structures", "frac-square", "sqrt-square"],
   },
   {
     id: "annotations",
-    label: msg("Labels", { $context: "math symbol category" }),
+    label: msg({ context: "math symbol category" })`Labels`,
     categories: ["annotations"],
   },
   {
     id: "greek",
-    label: msg("Greek", { $context: "math symbol category" }),
+    label: msg({ context: "math symbol category" })`Greek`,
     categories: ["latex_greek"],
   },
   {
     id: "operators",
-    label: msg("Operators", { $context: "math symbol category" }),
+    label: msg({ context: "math symbol category" })`Operators`,
     categories: ["latex_bop", "latex_ams_ops"],
   },
-  { id: "sets", label: msg("Sets", { $context: "math symbol category" }), categories: [] },
+  { id: "sets", label: msg({ context: "math symbol category" })`Sets`, categories: [] },
   {
     id: "relations",
-    label: msg("Relations", { $context: "math symbol category" }),
+    label: msg({ context: "math symbol category" })`Relations`,
     categories: ["latex_brel", "latex_ams_rel", "latex_ams_nrel"],
   },
   {
     id: "arrows",
-    label: msg("Arrows", { $context: "math symbol category" }),
+    label: msg({ context: "math symbol category" })`Arrows`,
     categories: ["latex_arrow", "latex_ams_arrows"],
   },
   {
     id: "large",
-    label: msg("Calculus", { $context: "math symbol category" }),
+    label: msg({ context: "math symbol category" })`Calculus`,
     categories: ["latex_varsz"],
   },
   {
     id: "accents",
-    label: msg("Accents", { $context: "math symbol category" }),
+    label: msg({ context: "math symbol category" })`Accents`,
     categories: ["latex_deco"],
   },
   {
     id: "brackets",
-    label: msg("Brackets", { $context: "math symbol category" }),
+    label: msg({ context: "math symbol category" })`Brackets`,
     categories: ["latex_delim"],
   },
   {
     id: "functions",
-    label: msg("Functions", { $context: "math symbol category" }),
+    label: msg({ context: "math symbol category" })`Functions`,
     categories: ["functions"],
   },
   {
     id: "alphabets",
-    label: msg("Alphabets", { $context: "math symbol category" }),
+    label: msg({ context: "math symbol category" })`Alphabets`,
     categories: ["font"],
   },
   {
     id: "spacing",
-    label: msg("Spacing", { $context: "math symbol category" }),
+    label: msg({ context: "math symbol category" })`Spacing`,
     categories: ["space"],
   },
   {
     id: "other",
-    label: msg("More", { $context: "math symbol category" }),
+    label: msg({ context: "math symbol category" })`More`,
     categories: ["latex_dots", "style", "latex_misc", "latex_ams_misc"],
   },
 ] as const;

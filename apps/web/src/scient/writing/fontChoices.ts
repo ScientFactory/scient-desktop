@@ -8,7 +8,7 @@ import {
   type CatalogueFont,
   type FontCategory,
 } from "@scientfactory/scient-markdown/fonts";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 
 export { FONT_SIZE_MAX, FONT_SIZE_MIN, catalogueFont, normalizeFontSize };
 
@@ -17,15 +17,16 @@ export const FONT_SIZE_PRESETS: ReadonlyArray<number> = [
   8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72,
 ];
 
-const CATEGORY_LABELS: Readonly<Record<FontCategory, string>> = {
-  serif: msg("Serif", { $context: "font family" }),
-  "sans-serif": msg("Sans serif", { $context: "font family" }),
-  monospace: msg("Monospace", { $context: "font family" }),
+const CATEGORY_LABELS: Readonly<Record<FontCategory, string | Msg>> = {
+  serif: msg({ context: "font family" })`Serif`,
+  "sans-serif": msg({ context: "font family" })`Sans serif`,
+  monospace: msg({ context: "font family" })`Monospace`,
 };
 
 export interface FontGroup {
+  readonly category: "serif" | "sans-serif" | "monospace";
   /** Resolve with `useMessages()` where it shows. */
-  readonly label: string;
+  readonly label: string | Msg;
   readonly fonts: ReadonlyArray<CatalogueFont>;
 }
 
@@ -33,6 +34,7 @@ export interface FontGroup {
 export const FONT_GROUPS: ReadonlyArray<FontGroup> = (
   ["serif", "sans-serif", "monospace"] as const
 ).map((category) => ({
+  category,
   label: CATEGORY_LABELS[category],
   fonts: FONT_CATALOGUE.filter((font) => font.category === category),
 }));

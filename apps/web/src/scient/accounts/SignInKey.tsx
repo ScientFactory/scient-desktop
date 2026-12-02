@@ -84,9 +84,9 @@ export function SignInKey({
   const others = signInKeyOrder(rows.filter((row) => row !== filled));
   const status = (row: SignInKeyRow) =>
     row.refused
-      ? gt("Refused")
+      ? gt`Refused`
       : row.workedAt
-        ? gt("Worked {time}", { time: formatRelativeTimeLabel(row.workedAt, undefined, messages) })
+        ? gt`Worked ${{ time: formatRelativeTimeLabel(row.workedAt, undefined, messages) }}`
         : undefined;
   const rowMenu = (row: SignInKeyRow) => (
     <Menu>
@@ -96,7 +96,7 @@ export function SignInKey({
             type="button"
             size="icon-xs"
             variant="ghost"
-            aria-label={gt("More for {account}", { account: rowLabel(row, messages) })}
+            aria-label={gt`More for ${{ account: rowLabel(row, messages) }}`}
           />
         }
       >
@@ -104,7 +104,7 @@ export function SignInKey({
       </MenuTrigger>
       <MenuPopup align="end">
         <MenuItem onClick={() => void show(row.accountId)}>
-          {revealed?.accountId === row.accountId ? gt("Hide password") : gt("Show password")}
+          {revealed?.accountId === row.accountId ? gt`Hide password` : gt`Show password`}
         </MenuItem>
         <MenuItem onClick={() => onCopy(row.accountId)}>
           <T>Copy password</T>
@@ -143,8 +143,8 @@ export function SignInKey({
             variant={filled ? "secondary" : "ghost"}
             aria-label={
               filled
-                ? gt("Filled with {account}", { account: rowLabel(filled, messages) })
-                : gt("Saved sign-ins for {site}", { site })
+                ? gt`Filled with ${{ account: rowLabel(filled, messages) }}`
+                : gt`Saved sign-ins for ${{ site }}`
             }
           />
         }
@@ -167,7 +167,7 @@ export function SignInKey({
                   type="button"
                   size="icon-xs"
                   variant="ghost"
-                  aria-label={shownFor(filled) === null ? gt("Show password") : gt("Hide password")}
+                  aria-label={shownFor(filled) === null ? gt`Show password` : gt`Hide password`}
                   onClick={() => void show(filled.accountId)}
                 >
                   {shownFor(filled) === null ? <EyeIcon /> : <EyeOffIcon />}
@@ -179,7 +179,7 @@ export function SignInKey({
           {others.length > 0 ? (
             <section className="flex flex-col gap-1">
               <PopoverTitle size="compact">
-                {filled ? gt("Other saved sign-ins") : gt("Saved sign-ins for {site}", { site })}
+                {filled ? gt`Other saved sign-ins` : gt`Saved sign-ins for ${{ site }}`}
               </PopoverTitle>
               {others.map((row) => (
                 <div key={row.accountId} className="flex items-center gap-2">
@@ -192,7 +192,7 @@ export function SignInKey({
                     size="xs"
                     variant="outline"
                     disabled={busy}
-                    aria-label={gt("Fill {account}", { account: rowLabel(row, messages) })}
+                    aria-label={gt`Fill ${{ account: rowLabel(row, messages) }}`}
                     onClick={() => onFill(row.accountId)}
                   >
                     <T>Fill</T>

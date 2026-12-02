@@ -69,10 +69,10 @@ export function ComputeRuntimeTest({
         }
         return readiness === "ready" && connection === "verified"
           ? null
-          : (message ?? gt("The connection could not be verified."));
+          : (message ?? gt`The connection could not be verified.`);
       })
       .catch((cause: unknown) =>
-        cause instanceof Error ? cause.message : gt("The connection could not be verified."),
+        cause instanceof Error ? cause.message : gt`The connection could not be verified.`,
       );
     lock.current = false;
     if (!mounted.current) return;
@@ -94,7 +94,7 @@ export function ComputeRuntimeTest({
         ) : (
           <CheckIcon aria-hidden className="size-3" />
         )}
-        {testing ? gt("Testing…") : gt("Test passed")}
+        {testing ? gt`Testing…` : gt`Test passed`}
       </span>
     );
   }
@@ -107,7 +107,7 @@ export function ComputeRuntimeTest({
               size="xs"
               variant="ghost-muted"
               disabled={disabled}
-              aria-label={gt("Test failed: {error}", { error: error.slice(0, 200) })}
+              aria-label={gt`Test failed: ${{ error: error.slice(0, 200) }}`}
               onClick={() => void run()}
             />
           }
@@ -123,10 +123,10 @@ export function ComputeRuntimeTest({
       size="xs"
       variant="outline"
       disabled={disabled}
-      aria-label={gt("Test {name}", { name: label })}
+      aria-label={gt`Test ${{ name: label }}`}
       onClick={() => void run()}
     >
-      {gt("Test", { $context: "verb, tests a runtime" })}
+      {gt({ context: "verb, tests a runtime" })`Test`}
     </Button>
   );
 }

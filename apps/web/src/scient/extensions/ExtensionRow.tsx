@@ -29,9 +29,9 @@ function rowType(target: ExtensionTarget, resolve: MessageResolver): string {
     case "server":
       return resolve(msg("Connector"));
     case "plugin":
-      return resolve(msg("Built in", { $context: "extension type" }));
+      return resolve(msg({ context: "extension type" })`Built in`);
     case "account":
-      return resolve(msg("App", { $context: "a ChatGPT app" }));
+      return resolve(msg({ context: "a ChatGPT app" })`App`);
     case "provider-plugin":
     case "provider-store":
       return resolve(msg("Plugin"));

@@ -10,10 +10,10 @@ import { formatTiffValue, tiffAxisSteps, tiffRangeText, tiffRangeWidth } from ".
 import type { TiffPreviewState } from "./useTiffPreview";
 
 function depth(info: TiffPreviewInfo, resolve: MessageResolver) {
-  if (info.format === "float") return resolve(msg("{bits}-bit float", { bits: info.bits }));
+  if (info.format === "float") return resolve(msg`${{ bits: info.bits }}-bit float`);
   return info.format === "int"
-    ? resolve(msg("{bits}-bit signed", { bits: info.bits }))
-    : resolve(msg("{bits}-bit", { bits: info.bits }));
+    ? resolve(msg`${{ bits: info.bits }}-bit signed`)
+    : resolve(msg`${{ bits: info.bits }}-bit`);
 }
 
 type StepLabels = { readonly previous: string; readonly next: string };
@@ -99,14 +99,8 @@ export function TiffPreviewSummary(props: {
               <TooltipTrigger render={<span>{tiffRangeText(info.range, info.format)}</span>} />
               <TooltipPopup>
                 {info.display
-                  ? gt(
-                      "Values in this plane. Shown with automatic contrast from {low} to {high}.",
-                      {
-                        low: formatTiffValue(info.display[0], info.format),
-                        high: formatTiffValue(info.display[1], info.format),
-                      },
-                    )
-                  : gt("Values in this plane.")}
+                  ? gt`Values in this plane. Shown with automatic contrast from ${{ low: formatTiffValue(info.display[0], info.format) }} to ${{ high: formatTiffValue(info.display[1], info.format) }}.`
+                  : gt`Values in this plane.`}
               </TooltipPopup>
             </Tooltip>
           </span>
@@ -130,7 +124,7 @@ export function TiffPreviewSummary(props: {
           })
         : info.planes > 1 && (
             <Stepper
-              label={gt("Page {page} of {pages}", { page: info.plane + 1, pages: info.planes })}
+              label={gt`Page ${{ page: info.plane + 1 }} of ${{ pages: info.planes }}`}
               width={9 + 2 * pageDigits}
               steps={AXIS_STEP_LABELS.page}
               atStart={preview.requestedPlane === 0}

@@ -2,20 +2,20 @@ import type {
   ScientReferenceCheckReport,
   ScientReferenceFinding,
 } from "@scientfactory/scient-sources";
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
 export function targetLabel(value: string, resolve: MessageResolver = m): string {
   return value === "library"
-    ? resolve(msg("Library", { $context: "the personal Library of sources" }))
+    ? resolve(msg({ context: "the personal Library of sources" })`Library`)
     : value;
 }
 
 const GROUPS = [
-  { severity: "problem", title: msg("Problems", { $context: "reference check findings" }) },
-  { severity: "warning", title: msg("Warnings", { $context: "reference check findings" }) },
-  { severity: "note", title: msg("Notes", { $context: "reference check findings" }) },
+  { severity: "problem", title: msg({ context: "reference check findings" })`Problems` },
+  { severity: "warning", title: msg({ context: "reference check findings" })`Warnings` },
+  { severity: "note", title: msg({ context: "reference check findings" })`Notes` },
 ] as const;
 
 export function findingGroups(
@@ -41,20 +41,18 @@ export function referenceCheckSummary(
   const found = [
     problems > 0
       ? resolve(
-          msg("{count, plural, one {{count} problem} other {{count} problems}}", {
-            count: problems,
-          }),
+          msg`${plural({ count: problems }, { one: part`${{ count: problems }} problem`, other: part`${{ count: problems }} problems` })}`,
         )
       : null,
     warnings > 0
       ? resolve(
-          msg("{count, plural, one {{count} warning} other {{count} warnings}}", {
-            count: warnings,
-          }),
+          msg`${plural({ count: warnings }, { one: part`${{ count: warnings }} warning`, other: part`${{ count: warnings }} warnings` })}`,
         )
       : null,
     notes > 0
-      ? resolve(msg("{count, plural, one {{count} note} other {{count} notes}}", { count: notes }))
+      ? resolve(
+          msg`${plural({ count: notes }, { one: part`${{ count: notes }} note`, other: part`${{ count: notes }} notes` })}`,
+        )
       : null,
   ].filter((part): part is string => part !== null);
   const headline =
@@ -62,16 +60,10 @@ export function referenceCheckSummary(
       ? resolve(msg("No references found."))
       : found.length === 0
         ? resolve(
-            msg(
-              "{count, plural, one {No problems found in {count} reference.} other {No problems found in {count} references.}}",
-              { count: references },
-            ),
+            msg`${plural({ count: references }, { one: part`No problems found in ${{ count: references }} reference.`, other: part`No problems found in ${{ count: references }} references.` })}`,
           )
         : resolve(
-            msg(
-              "{count, plural, one {{found} in {count} reference.} other {{found} in {count} references.}}",
-              { found: found.join(", "), count: references },
-            ),
+            msg`${plural({ count: references }, { one: part`${{ found: found.join(", ") }} in ${{ count: references }} reference.`, other: part`${{ found: found.join(", ") }} in ${{ count: references }} references.` })}`,
           );
   return {
     headline,
@@ -87,10 +79,7 @@ export function referenceCheckSummary(
         : report.noIdentifier > 1
           ? [
               resolve(
-                msg(
-                  "{count} references have no DOI, PMID, arXiv ID or ISBN, so only their fields were checked.",
-                  { count: report.noIdentifier },
-                ),
+                msg`${{ count: report.noIdentifier }} references have no DOI, PMID, arXiv ID or ISBN, so only their fields were checked.`,
               ),
             ]
           : []),
@@ -98,10 +87,7 @@ export function referenceCheckSummary(
       ...(report.omittedFindings > 0
         ? [
             resolve(
-              msg(
-                "{count, plural, one {{count} more finding is not shown.} other {{count} more findings are not shown.}}",
-                { count: report.omittedFindings },
-              ),
+              msg`${plural({ count: report.omittedFindings }, { one: part`${{ count: report.omittedFindings }} more finding is not shown.`, other: part`${{ count: report.omittedFindings }} more findings are not shown.` })}`,
             ),
           ]
         : []),

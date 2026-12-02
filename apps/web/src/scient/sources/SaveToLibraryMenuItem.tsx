@@ -60,8 +60,8 @@ export function SaveToLibraryMenuItem(props: {
           if (!read) {
             toastManager.add({
               type: "error",
-              title: gt("Couldn't save this page"),
-              description: gt("Scient could not read this tab. Reload it, then try again."),
+              title: gt`Couldn't save this page`,
+              description: gt`Scient could not read this tab. Reload it, then try again.`,
             });
             return;
           }
@@ -79,7 +79,7 @@ export function SaveToLibraryMenuItem(props: {
           if (result.outcome === "not-added") {
             toastManager.add({
               type: "error",
-              title: gt("Not saved to Library"),
+              title: gt`Not saved to Library`,
               description: result.message,
             });
             return;
@@ -87,15 +87,15 @@ export function SaveToLibraryMenuItem(props: {
           const description = savedDescription(result.passageSaved);
           toastManager.add({
             type: "success",
-            title: result.outcome === "added" ? gt("Saved to Library") : gt("Already in Library"),
+            title: result.outcome === "added" ? gt`Saved to Library` : gt`Already in Library`,
             ...(description ? { description } : { data: { compact: true } }),
-            actionProps: { children: gt("Open Library"), onClick: openLibrary },
+            actionProps: { children: gt`Open Library`, onClick: openLibrary },
           });
         } catch (error) {
           toastManager.add({
             type: "error",
-            title: gt("Couldn't save this page"),
-            description: error instanceof Error ? error.message : gt("An error occurred."),
+            title: gt`Couldn't save this page`,
+            description: error instanceof Error ? error.message : gt`An error occurred.`,
           });
         }
       },

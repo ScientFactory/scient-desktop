@@ -388,13 +388,13 @@ export function scientRightPanelSurfaceTitle(
     case "recordings":
       return resolve(msg("Sessions"));
     case "sources":
-      return resolve(msg("Library", { $context: "the reference library panel" }));
+      return resolve(msg({ context: "the reference library panel" })`Library`);
     case "new-tab":
       return resolve(msg("New tab"));
     case "compute":
       return surface.contextId === undefined
         ? resolve(msg("Compute history"))
-        : resolve(msg("Console", { $context: "compute console panel" }));
+        : resolve(msg({ context: "compute console panel" })`Console`);
     case "source-pdf":
       return surface.fileName;
     case "artifact":

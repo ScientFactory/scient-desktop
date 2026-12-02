@@ -85,7 +85,7 @@ export function SaveStores({
       ) : null}
       {onePassword && vaults.length > 1 ? (
         <NativeSelect
-          aria-label={gt("1Password vault")}
+          aria-label={gt`1Password vault`}
           value={onePassword.vaultId}
           onChange={(event) => toggle({ type: "1password", vaultId: event.target.value }, true)}
         >

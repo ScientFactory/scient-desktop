@@ -91,10 +91,7 @@ function downloadBody(install: ScientLatexManagedInstallState, resolve: MessageR
   return bytesReceived === null || totalBytes === null || totalBytes <= 0
     ? resolve(msg("Downloading TinyTeX…"))
     : resolve(
-        msg("Downloading TinyTeX: {received} of {total}.", {
-          received: formatLatexDownloadSize(bytesReceived),
-          total: formatLatexDownloadSize(totalBytes),
-        }),
+        msg`Downloading TinyTeX: ${{ received: formatLatexDownloadSize(bytesReceived) }} of ${{ total: formatLatexDownloadSize(totalBytes) }}.`,
       );
 }
 
@@ -152,9 +149,7 @@ function latexSetupCardDetail(
 ): string | null {
   if (kind === "failed") {
     const detail = input.install?.failureDetail;
-    return detail === undefined || detail === ""
-      ? null
-      : resolve(msg("Details: {detail}", { detail }));
+    return detail === undefined || detail === "" ? null : resolve(msg`Details: ${{ detail }}`);
   }
   const unusable = input.unusableToolchain ?? null;
   if (unusable === null || !input.toolchainMissing || (input.requiredCompiler ?? null) !== null) {
@@ -165,10 +160,7 @@ function latexSetupCardDetail(
   return kind === "installing" || input.install?.state === "ready"
     ? null
     : resolve(
-        msg("Scient found {executable}, but it did not run: {reason}", {
-          executable: unusable.executable,
-          reason: unusable.reason,
-        }),
+        msg`Scient found ${{ executable: unusable.executable }}, but it did not run: ${{ reason: unusable.reason }}`,
       );
 }
 
@@ -203,15 +195,12 @@ function latexSetupCardPhase(
           ),
         )
       : resolve(
-          msg(
-            "One optional TinyTeX installation provides pdfLaTeX, XeLaTeX, and LuaLaTeX. Base download: {size}. Additional LaTeX packages may be downloaded during setup or a document build. Nothing downloads until you choose Install.",
-            { size: formatLatexDownloadSize(input.downloadBytes) },
-          ),
+          msg`One optional TinyTeX installation provides pdfLaTeX, XeLaTeX, and LuaLaTeX. Base download: ${{ size: formatLatexDownloadSize(input.downloadBytes) }}. Additional LaTeX packages may be downloaded during setup or a document build. Nothing downloads until you choose Install.`,
         );
   const needsTitle = (name: string | null) =>
     name === null
       ? resolve(msg("LaTeX tools are not installed"))
-      : resolve(msg("This document needs {compiler}", { compiler: name }));
+      : resolve(msg`This document needs ${{ compiler: name }}`);
   if (!input.canInstallManaged) {
     return {
       kind: "instructions",
@@ -220,10 +209,7 @@ function latexSetupCardPhase(
         compilerName === null
           ? resolve(msg("Install TeX Live, MiKTeX, or Tectonic on this computer, then rebuild."))
           : resolve(
-              msg(
-                "Install a TeX distribution with {compiler} on this computer, then rebuild. The document's compiler will not be changed.",
-                { compiler: compilerName },
-              ),
+              msg`Install a TeX distribution with ${{ compiler: compilerName }} on this computer, then rebuild. The document's compiler will not be changed.`,
             ),
       actionLabel: null,
       busy: false,
@@ -279,7 +265,7 @@ function latexSetupCardPhase(
             title:
               compilerName === null
                 ? resolve(msg("TinyTeX is installed, but no engine answered"))
-                : resolve(msg("{compiler} is still unavailable", { compiler: compilerName })),
+                : resolve(msg`${{ compiler: compilerName }} is still unavailable`),
             body: resolve(
               msg(
                 "The installation finished, but the required compiler still cannot run. Review the installation details or install again. The document's compiler has not been changed.",

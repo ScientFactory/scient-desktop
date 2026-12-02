@@ -8,10 +8,7 @@ import type { ProviderLifecycleController } from "./useProviderLifecycleControll
 import { ProviderRuntimeSection } from "./ProviderRuntimeSection";
 import { providerSettingsLifecyclePresentation } from "./providerSettingsLifecyclePresentation";
 
-const PI_MODEL_SETUP_HINT = msg(
-  "Add a custom model, or use {command} in Pi for a supported subscription.",
-  { command: "/login" },
-);
+const PI_MODEL_SETUP_HINT = msg`Add a custom model, or use ${{ command: "/login" }} in Pi for a supported subscription.`;
 
 /** Pi has a managed runtime, but no single provider-owned account flow. */
 export function PiInlineSetup(props: {
@@ -60,12 +57,12 @@ export function PiInlineSetup(props: {
             icon={<PiIcon className="size-5" />}
             title={
               props.provider.status === "error"
-                ? gt("Could not load Pi models")
-                : gt("Connect a model provider")
+                ? gt`Could not load Pi models`
+                : gt`Connect a model provider`
             }
             body={
               props.provider.status === "error"
-                ? (props.provider.message ?? gt("Refresh to try again."))
+                ? (props.provider.message ?? gt`Refresh to try again.`)
                 : messages(PI_MODEL_SETUP_HINT)
             }
           />

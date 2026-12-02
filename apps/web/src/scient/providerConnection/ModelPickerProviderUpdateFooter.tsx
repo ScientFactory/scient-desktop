@@ -21,18 +21,18 @@ export function ModelPickerProviderUpdateFooter(props: {
   const gt = useGT();
   const provider = props.displayName;
   const actionLabel = props.hasError
-    ? gt("Retry", { $context: "verb, retry the provider update" })
-    : gt("Update", { $context: "verb, update the provider" });
+    ? gt({ context: "verb, retry the provider update" })`Retry`
+    : gt({ context: "verb, update the provider" })`Update`;
   const accessibleActionLabel = props.disabledReason
-    ? gt("{provider} update unavailable. {reason}", { provider, reason: props.disabledReason })
+    ? gt`${{ provider }} update unavailable. ${{ reason: props.disabledReason }}`
     : props.hasError
-      ? gt("Retry {provider}", { provider })
-      : gt("Update {provider}", { provider });
+      ? gt`Retry ${{ provider }}`
+      : gt`Update ${{ provider }}`;
   const progressLabel = props.isWaitingForIdle
-    ? gt("{provider} will update when idle", { provider })
+    ? gt`${{ provider }} will update when idle`
     : props.isUpdating
-      ? gt("Updating {provider}…", { provider })
-      : gt("Preparing {provider} update…", { provider });
+      ? gt`Updating ${{ provider }}…`
+      : gt`Preparing ${{ provider }} update…`;
 
   return (
     <div className="flex shrink-0 items-center gap-2 border-t border-border/70 px-2 py-1">
@@ -68,9 +68,7 @@ export function ModelPickerProviderUpdateFooter(props: {
               props.hasError && "text-destructive",
             )}
           >
-            {props.hasError
-              ? gt("Couldn’t start update")
-              : gt("{provider} update available", { provider })}
+            {props.hasError ? gt`Couldn’t start update` : gt`${{ provider }} update available`}
           </p>
           <Button
             type="button"

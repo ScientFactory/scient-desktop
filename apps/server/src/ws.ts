@@ -1,3 +1,4 @@
+import * as ProjectFolderCopyService from "./project/ProjectFolderCopyService.ts";
 import { TranscriptionJobs } from "./transcription/TranscriptionJobs.ts";
 import {
   AgentToolsListError,
@@ -1659,6 +1660,7 @@ export const layerWsRpc = (
     speech: Speech.SpeechService["Service"];
     cloud: SpeechCloud.CloudEngines["Service"];
   },
+  sharedFolderCopy?: ProjectFolderCopyService.ProjectFolderCopyService["Service"],
 ) =>
   Layer.unwrap(
     Effect.gen(function* () {
@@ -2376,6 +2378,9 @@ export const layerWsRpc = (
       const mutateProject = Effect.fn("ws.projects.mutate")(function* (mutation: ProjectMutation) {
         return yield* mutateProjectWithClone(projectService, projectCloneTracker, mutation);
       });
+
+      // SCIENT-FORK: folder copies outlive socket reconnects.
+      const folderCopy = sharedFolderCopy ?? (yield* ProjectFolderCopyService.make);
 
       const handlers0 = WsWorkspaceRpcGroup.of({
         [WS_METHODS.documentsHostConnect]: (input) =>
@@ -3937,6 +3942,10 @@ export const layerWsRpc = (
               ),
             { "rpc.aggregate": "workspace" },
           ),
+        // SCIENT-FORK:START — authenticated cross-machine folder copies.
+        [WS_METHODS.projectsFolderCopyRead]: (input) => folderCopy.read(currentSession, input),
+        [WS_METHODS.projectsFolderCopyWrite]: (input) => folderCopy.write(currentSession, input),
+        // SCIENT-FORK:END
         [WS_METHODS.projectsListIgnoredFiles]: (input) =>
           // SCIENT-FORK:START — ignored-file discovery uses the same settled authority as listing.
           observeRpcEffect(
@@ -4849,6 +4858,7 @@ export const layer = Layer.unwrap(
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
     const sql = yield* SqlClient.SqlClient;
+    const folderCopy = yield* ProjectFolderCopyService.ProjectFolderCopyService;
     return HttpRouter.add(
       "GET",
       "/ws",
@@ -4923,6 +4933,7 @@ export const layer = Layer.unwrap(
               reportProfiles,
               readSettingsClient(url.value),
               { speech, cloud },
+              folderCopy,
             ).pipe(
               Layer.provideMerge(RpcSerialization.layerJson),
               // Handler-context reporters see only request defects, not server-wide defects.
@@ -5019,4 +5030,4 @@ export const layer = Layer.unwrap(
       ),
     );
   }),
-).pipe(Layer.provide(NpmRelease.layer));
+).pipe(Layer.provide(NpmRelease.layer), Layer.provide(ProjectFolderCopyService.layer));

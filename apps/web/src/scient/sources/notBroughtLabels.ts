@@ -12,7 +12,7 @@ export const NOT_BROUGHT_LABELS = {
   about: msg(
     "Zotero holds more for these references than Scient brought. All of it is still in Zotero. Not looked at: Zotero's Trash, saved searches and tag colours.",
   ),
-  show: msg("Show", { $context: "verb, shows the references a line names" }),
+  show: msg({ context: "verb, shows the references a line names" })`Show`,
   showAll: msg("Show all"),
   showFewer: msg("Show fewer"),
   shownSources: msg("References this was not brought for"),

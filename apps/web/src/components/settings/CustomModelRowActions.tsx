@@ -68,9 +68,7 @@ export function CustomModelRowActions({
                     size="xs"
                     variant="ghost-destructive"
                     disabled={busy}
-                    aria-label={gt("Test failed. {reason} Select to try again.", {
-                      reason: notice.text,
-                    })}
+                    aria-label={gt`Test failed. ${{ reason: notice.text }} Select to try again.`}
                     onClick={() =>
                       onTest(
                         testAgents.find((agent) => agent.id === notice.agent)?.id ??
@@ -93,7 +91,7 @@ export function CustomModelRowActions({
           {testAgents.length > 1 ? (
             <Menu>
               <MenuTrigger render={<Button size="xs" variant="ghost" disabled={busy} />}>
-                {testing ? gt("Testing…") : gt("Test", { $context: "verb, tests the model" })}
+                {testing ? gt`Testing…` : gt({ context: "verb, tests the model" })`Test`}
               </MenuTrigger>
               <MenuPopup align="end">
                 {/* A group label needs its group: Base UI throws on one outside. */}
@@ -127,7 +125,7 @@ export function CustomModelRowActions({
                   />
                 }
               >
-                {testing ? gt("Testing…") : gt("Test", { $context: "verb, tests the model" })}
+                {testing ? gt`Testing…` : gt({ context: "verb, tests the model" })`Test`}
               </TooltipTrigger>
               <TooltipPopup>
                 <T>

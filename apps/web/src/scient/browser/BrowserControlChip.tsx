@@ -48,7 +48,7 @@ export function browserControlChipState(
         ? {
             label: resolve(msg("You're in control")),
             action: {
-              label: resolve(msg("Release", { $context: "give up control of the page" })),
+              label: resolve(msg({ context: "give up control of the page" })`Release`),
               kind: "release",
             },
           }

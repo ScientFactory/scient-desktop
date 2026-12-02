@@ -34,12 +34,10 @@ export function ProjectBrowserProfile({
   const chosen = data.profileChoices?.projects[projectId];
   const value = profiles.some((profile) => profile.id === chosen) ? chosen! : NONE;
   return (
-    <SettingsSection title={gt("Browser")}>
+    <SettingsSection title={gt`Browser`}>
       <SettingsRow
-        title={gt("Browser profile")}
-        description={gt(
-          "Conversations in this project open web pages in this profile, unless they choose another.",
-        )}
+        title={gt`Browser profile`}
+        description={gt`Conversations in this project open web pages in this profile, unless they choose another.`}
         control={
           <Select
             value={value}
@@ -48,9 +46,9 @@ export function ProjectBrowserProfile({
               void choose({ projectId, profileId: next === NONE || next === null ? null : next })
             }
           >
-            <SelectTrigger size="sm" aria-label={gt("Browser profile for this project")}>
+            <SelectTrigger size="sm" aria-label={gt`Browser profile for this project`}>
               <SelectValue>
-                {profiles.find((profile) => profile.id === value)?.name ?? gt("New-tab default")}
+                {profiles.find((profile) => profile.id === value)?.name ?? gt`New-tab default`}
               </SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>

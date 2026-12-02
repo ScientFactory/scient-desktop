@@ -15,7 +15,7 @@ export function MermaidBlockedResourcesNote(props: { readonly addresses: Readonl
   return (
     <p
       role="note"
-      aria-label={gt("Outside content not loaded")}
+      aria-label={gt`Outside content not loaded`}
       className="flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap px-3 pb-2 text-xs text-muted-foreground"
     >
       <ImageOffIcon aria-hidden className="size-3.5 shrink-0" />
@@ -41,7 +41,7 @@ export function MermaidBlockedResourcesNote(props: { readonly addresses: Readonl
                   href={remote.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  aria-label={gt("Open {label} in browser", { label: remote.label })}
+                  aria-label={gt`Open ${{ label: remote.label }} in browser`}
                   className="inline-flex min-w-0 rounded-sm underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring"
                 >
                   <MiddleTruncate value={remote.label} showTitle={false} />

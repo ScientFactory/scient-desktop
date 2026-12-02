@@ -59,12 +59,12 @@ export function CustomModelConnectionDialog({
   const hasKey = Boolean(connection.accountId || connection.credentialId);
   const missing = hasKey && keyMissing;
   const keyStatus = !hasKey
-    ? gt("No API key")
+    ? gt`No API key`
     : missing
       ? messages(MISSING_KEY_STATUS)
       : connection.apiKeySuffix
-        ? gt("Key ending in {suffix}", { suffix: connection.apiKeySuffix })
-        : gt("Key saved");
+        ? gt`Key ending in ${{ suffix: connection.apiKeySuffix }}`
+        : gt`Key saved`;
   const submit = async () => {
     setBusy(true);
     setError(null);
@@ -88,7 +88,7 @@ export function CustomModelConnectionDialog({
         setApiKey("");
         onClose();
       } catch (cause) {
-        setError(cause instanceof Error ? cause.message : gt("Could not save this connection."));
+        setError(cause instanceof Error ? cause.message : gt`Could not save this connection.`);
       }
     } catch (cause) {
       actionFailure = { cause };
@@ -176,10 +176,10 @@ export function CustomModelConnectionDialog({
                 <label className="flex min-w-0 flex-col gap-1.5">
                   <span className="text-sm/4 font-medium text-foreground">
                     {dedicatedKey
-                      ? gt("Key for this connection")
+                      ? gt`Key for this connection`
                       : hasKey && !missing
-                        ? gt("Replace API key")
-                        : gt("API key")}
+                        ? gt`Replace API key`
+                        : gt`API key`}
                   </span>
                   <Input
                     type="password"
@@ -191,10 +191,10 @@ export function CustomModelConnectionDialog({
                     onChange={(e) => setApiKey(e.target.value)}
                     placeholder={
                       missing
-                        ? gt("Enter the API key again")
+                        ? gt`Enter the API key again`
                         : hasKey
-                          ? gt("Leave blank to keep")
-                          : gt("Optional")
+                          ? gt`Leave blank to keep`
+                          : gt`Optional`
                     }
                   />
                 </label>
@@ -208,7 +208,7 @@ export function CustomModelConnectionDialog({
                       setApiKey("");
                     }}
                   />
-                  {connection.accountId ? gt("Detach saved key") : gt("Remove saved key")}
+                  {connection.accountId ? gt`Detach saved key` : gt`Remove saved key`}
                 </label>
               ) : null}
             </fieldset>
@@ -222,7 +222,7 @@ export function CustomModelConnectionDialog({
                 <T>Delete connection</T>
               </Button>
               <Button type="submit" disabled={busy}>
-                {busy ? gt("Saving…") : gt("Save", { $context: "button, saves the connection" })}
+                {busy ? gt`Saving…` : gt({ context: "button, saves the connection" })`Save`}
               </Button>
             </div>
           </form>

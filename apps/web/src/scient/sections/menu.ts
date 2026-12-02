@@ -14,7 +14,7 @@ export function sectionMenuItem(
     id: "section",
     label:
       threadCount > 1
-        ? resolve(msg("Move to section ({count})…", { count: threadCount }))
+        ? resolve(msg`Move to section (${{ count: threadCount }})…`)
         : resolve(msg("Move to section…")),
     icon: "list-filter",
   };

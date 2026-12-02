@@ -32,7 +32,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
-import { useGT, useLocale } from "gt-react";
+import { useGT, useLocale, select, part } from "gt-react";
 import {
   AudioLinesIcon,
   ChevronDownIcon,
@@ -92,7 +92,7 @@ function RecordingProgress({ state }: { state: RecordingStatus["state"] }) {
       <span
         className="h-1 min-w-16 flex-1 rounded-full bg-muted-foreground/20"
         role="progressbar"
-        aria-label={gt("Transcription progress")}
+        aria-label={gt`Transcription progress`}
         aria-valuenow={percent}
       >
         <span
@@ -217,7 +217,7 @@ export function RecordingsPage({
     return [
       {
         id: "info",
-        label: gt("Info"),
+        label: gt`Info`,
         run: (at) => {
           const row = document.querySelector(`[data-recording="${CSS.escape(key)}"]`);
           setInfo({
@@ -232,10 +232,10 @@ export function RecordingsPage({
           });
         },
       },
-      { id: "rename", label: gt("Rename"), run: () => setRenaming(key) },
+      { id: "rename", label: gt`Rename`, run: () => setRenaming(key) },
       {
         id: "trash",
-        label: gt("{os, select, windows {Move to Recycle Bin} other {Move to Trash}}", { os }),
+        label: gt`${select({ os }, { windows: "Move to Recycle Bin", other: "Move to Trash" })}`,
         destructive: true,
         separatorBefore: true,
         disabled: busy,
@@ -266,11 +266,8 @@ export function RecordingsPage({
             return;
           }
           void trashRecording(managed, {
-            done: gt(
-              "{os, select, windows {Moved {name} to the Recycle Bin} other {Moved {name} to the Trash}}",
-              { os, name: managed.title },
-            ),
-            failed: gt("Could not move the recording"),
+            done: gt`${select({ os }, { windows: part`Moved ${{ name: managed.title }} to the Recycle Bin`, other: part`Moved ${{ name: managed.title }} to the Trash` })}`,
+            failed: gt`Could not move the recording`,
           }).then((trashed) => {
             if (!trashed) return;
             setSelection(new Set());
@@ -700,14 +697,14 @@ export function RecordingsPage({
   // The project is named on each row only when the list mixes projects.
   const manyProjects = new Set(rows.map((row) => row.project.id)).size > 1;
   const statusOptions = [
-    { value: "", label: gt("All recordings") },
-    { value: "completed", label: gt("Transcribed") },
-    { value: "queued", label: gt("Queued") },
-    { value: "transcribing", label: gt("Transcribing") },
-    { value: "paused", label: gt("Paused") },
-    { value: "review", label: gt("Needs review") },
-    { value: "failed", label: gt("Couldn’t finish") },
-    { value: "untranscribed", label: gt("No transcript") },
+    { value: "", label: gt`All recordings` },
+    { value: "completed", label: gt`Transcribed` },
+    { value: "queued", label: gt`Queued` },
+    { value: "transcribing", label: gt`Transcribing` },
+    { value: "paused", label: gt`Paused` },
+    { value: "review", label: gt`Needs review` },
+    { value: "failed", label: gt`Couldn’t finish` },
+    { value: "untranscribed", label: gt`No transcript` },
   ];
   const statusLabels = new Map(statusOptions.map(({ value, label }) => [value, label]));
   const formatWhen = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
@@ -728,19 +725,19 @@ export function RecordingsPage({
       title: row.title,
       rows: [
         recorded
-          ? [gt("Recorded"), formatWhen.format(recorded)]
-          : [gt("Added"), row.created > 0 ? formatWhen.format(row.created) : undefined],
-        [gt("Length"), row.duration ? recordingTime(row.duration) : undefined],
-        [gt("Size"), row.size > 0 ? formatBytes(row.size) : undefined],
-        [gt("Format"), /\.([^.]{1,5})$/.exec(row.source)?.[1]?.toUpperCase()],
-        [gt("Language"), row.language],
+          ? [gt`Recorded`, formatWhen.format(recorded)]
+          : [gt`Added`, row.created > 0 ? formatWhen.format(row.created) : undefined],
+        [gt`Length`, row.duration ? recordingTime(row.duration) : undefined],
+        [gt`Size`, row.size > 0 ? formatBytes(row.size) : undefined],
+        [gt`Format`, /\.([^.]{1,5})$/.exec(row.source)?.[1]?.toUpperCase()],
+        [gt`Language`, row.language],
         [
-          gt("Transcript"),
+          gt`Transcript`,
           status && row.versions && row.versions > 1
-            ? gt("{status} · {count} versions", { status, count: row.versions })
+            ? gt`${{ status }} · ${{ count: row.versions }} versions`
             : status,
         ],
-        [gt("Project"), row.project.title],
+        [gt`Project`, row.project.title],
       ],
     };
   };
@@ -853,7 +850,7 @@ export function RecordingsPage({
         <>
           <div className="flex items-center justify-between gap-3">
             <h1 className="text-lg font-medium">
-              {gt("Sessions")}{" "}
+              {gt`Sessions`}{" "}
               <span className="text-sm tabular-nums text-muted-foreground">{rows.length}</span>
             </h1>
             <div className="flex items-center gap-1.5">
@@ -864,7 +861,7 @@ export function RecordingsPage({
                   aria-pressed={showArchive}
                   onClick={() => setShowArchive((value) => !value)}
                 >
-                  {gt("Archive")}
+                  {gt`Archive`}
                 </Button>
               )}
               {trash.length > 0 && (
@@ -874,7 +871,7 @@ export function RecordingsPage({
                   aria-pressed={showTrash}
                   onClick={() => setShowTrash((value) => !value)}
                 >
-                  {gt("Trash")}
+                  {gt`Trash`}
                 </Button>
               )}
               <Button
@@ -884,7 +881,7 @@ export function RecordingsPage({
                 onClick={() => openRecordingCapture(destination?.id)}
               >
                 <span aria-hidden className="size-2.5 rounded-full bg-destructive" />
-                {gt("Record")}
+                {gt`Record`}
               </Button>
               <Menu>
                 <MenuTrigger
@@ -893,26 +890,26 @@ export function RecordingsPage({
                       size="sm"
                       variant="outline"
                       disabled={!available || !projects.length}
-                      aria-label={gt("Add recording")}
+                      aria-label={gt`Add recording`}
                     />
                   }
                 >
                   <PlusIcon aria-hidden />
-                  {gt("Add")}
+                  {gt`Add`}
                   <ChevronDownIcon aria-hidden className="-me-1 size-3.5 opacity-60" />
                 </MenuTrigger>
                 <MenuPopup align="end" className="w-max">
                   <MenuItem disabled={!canAdd || adding} onClick={() => picker.current?.click()}>
                     <FileAudioIcon aria-hidden />
-                    {gt("Audio or video files…")}
+                    {gt`Audio or video files…`}
                   </MenuItem>
                   <MenuItem disabled={!available} onClick={() => setFinding(true)}>
                     <FolderSearchIcon aria-hidden />
-                    {gt("From your projects…")}
+                    {gt`From your projects…`}
                   </MenuItem>
                   <MenuItem disabled={!canAdd} onClick={() => chooseTranscript()}>
                     <FileTextIcon aria-hidden />
-                    {gt("Import a transcript…")}
+                    {gt`Import a transcript…`}
                   </MenuItem>
                 </MenuPopup>
               </Menu>
@@ -951,15 +948,15 @@ export function RecordingsPage({
                   size="sm"
                   value={search}
                   onChange={(event) => setSearch(event.currentTarget.value)}
-                  aria-label={gt("Search recordings and transcripts")}
-                  placeholder={gt("Search")}
+                  aria-label={gt`Search recordings and transcripts`}
+                  placeholder={gt`Search`}
                 />
                 {search && (
                   <InputGroupAddon align="inline-end">
                     <Button
                       variant="ghost"
                       size="icon-xs"
-                      aria-label={gt("Clear search")}
+                      aria-label={gt`Clear search`}
                       onClick={() => setSearch("")}
                     >
                       <XIcon />
@@ -971,30 +968,30 @@ export function RecordingsPage({
             <div className="flex flex-wrap items-center gap-1">
               {!lockedProject && (
                 <RecordingSelect
-                  label={gt("Project")}
+                  label={gt`Project`}
                   value={projectFilter}
                   onChange={setProjectFilter}
                   options={[
-                    { value: "", label: gt("All projects") },
+                    { value: "", label: gt`All projects` },
                     ...projects.map((project) => ({ value: project.id, label: project.title })),
                   ]}
                 />
               )}
               <RecordingSelect
-                label={gt("Status")}
+                label={gt`Status`}
                 value={statusFilter}
                 options={statusOptions}
                 onChange={setStatusFilter}
               />
               <RecordingSelect
-                label={gt("Sort recordings")}
+                label={gt`Sort recordings`}
                 value={sort}
                 onChange={setSort}
                 options={[
-                  { value: "newest", label: gt("Newest") },
-                  { value: "oldest", label: gt("Oldest") },
-                  { value: "longest", label: gt("Longest") },
-                  { value: "name", label: gt("Title") },
+                  { value: "newest", label: gt`Newest` },
+                  { value: "oldest", label: gt`Oldest` },
+                  { value: "longest", label: gt`Longest` },
+                  { value: "name", label: gt`Title` },
                 ]}
               />
               {(query || projectFilter || statusFilter) && (
@@ -1007,7 +1004,7 @@ export function RecordingsPage({
                     setStatusFilter("");
                   }}
                 >
-                  {gt("Clear filters")}
+                  {gt`Clear filters`}
                 </Button>
               )}
             </div>
@@ -1015,13 +1012,13 @@ export function RecordingsPage({
           {dragging && (
             <div className="pointer-events-none absolute inset-3 z-10 grid place-items-center rounded-xl border border-dashed border-primary bg-background/95 text-sm">
               {destination
-                ? gt("Drop to add to {project}", { project: destination.title })
-                : gt("Drop to add recordings")}
+                ? gt`Drop to add to ${{ project: destination.title }}`
+                : gt`Drop to add recordings`}
             </div>
           )}
-          {openError && <p role="status">{gt("Could not open the recording thread")}</p>}
-          {jobActionError && <p role="status">{gt("Could not update the transcription job")}</p>}
-          {addError && <p role="status">{gt("Could not copy the recording into the project")}</p>}
+          {openError && <p role="status">{gt`Could not open the recording thread`}</p>}
+          {jobActionError && <p role="status">{gt`Could not update the transcription job`}</p>}
+          {addError && <p role="status">{gt`Could not copy the recording into the project`}</p>}
           {pendingImport && (
             <Dialog
               open
@@ -1031,11 +1028,11 @@ export function RecordingsPage({
             >
               <DialogPopup>
                 <DialogHeader>
-                  <DialogTitle>{gt("Choose a project")}</DialogTitle>
+                  <DialogTitle>{gt`Choose a project`}</DialogTitle>
                 </DialogHeader>
                 <DialogPanel>
                   <RecordingSelect
-                    label={gt("Destination project")}
+                    label={gt`Destination project`}
                     value={destinationId}
                     options={projects.map(({ id, title }) => ({ value: id, label: title }))}
                     onChange={setDestinationId}
@@ -1050,7 +1047,7 @@ export function RecordingsPage({
                       void add(pendingImport, chosenDestination);
                     }}
                   >
-                    {gt("Add recording")}
+                    {gt`Add recording`}
                   </Button>
                 </DialogFooter>
               </DialogPopup>
@@ -1085,11 +1082,11 @@ export function RecordingsPage({
           )}
           {sessionError && (
             <p role="status" className="text-sm text-muted-foreground">
-              {gt("Could not update the selected sessions. Check their files and try again.")}
+              {gt`Could not update the selected sessions. Check their files and try again.`}
             </p>
           )}
           {showArchive && archive.length > 0 && (
-            <section className="rounded-lg border p-2" aria-label={gt("Archived sessions")}>
+            <section className="rounded-lg border p-2" aria-label={gt`Archived sessions`}>
               {archive.map(({ project, session }) => (
                 <div
                   key={`${project.id}:${session.id}`}
@@ -1110,14 +1107,14 @@ export function RecordingsPage({
                         );
                     }}
                   >
-                    {gt("Open")}
+                    {gt`Open`}
                   </Button>
                 </div>
               ))}
             </section>
           )}
           {showTrash && trash.length > 0 && (
-            <section className="rounded-lg border p-2" aria-label={gt("Trashed sessions")}>
+            <section className="rounded-lg border p-2" aria-label={gt`Trashed sessions`}>
               {trash.map(({ project, session }) => (
                 <div
                   key={`${project.id}:${session.id}`}
@@ -1129,7 +1126,7 @@ export function RecordingsPage({
                     variant="outline"
                     onClick={() => void restore(project, session)}
                   >
-                    {gt("Restore")}
+                    {gt`Restore`}
                   </Button>
                 </div>
               ))}
@@ -1137,12 +1134,12 @@ export function RecordingsPage({
           )}
           {!available && (
             <p role="status" className="text-sm text-muted-foreground">
-              {gt("Recordings are unavailable in this session")}
+              {gt`Recordings are unavailable in this session`}
             </p>
           )}
           {list.data?.some((result) => result.status === "rejected") && (
             <p role="status" className="text-sm text-muted-foreground">
-              {gt("Could not load recordings from every project")}
+              {gt`Could not load recordings from every project`}
             </p>
           )}
           {available &&
@@ -1153,22 +1150,20 @@ export function RecordingsPage({
                   <AudioLinesIcon />
                 </EmptyMedia>
                 <EmptyTitle>
-                  {unfilteredRows.length ? gt("No matching recordings") : gt("No recordings yet")}
+                  {unfilteredRows.length ? gt`No matching recordings` : gt`No recordings yet`}
                 </EmptyTitle>
                 {unfilteredRows.length === 0 && (
                   <EmptyDescription>
-                    {gt(
-                      "Add a lecture, meeting or interview. Scient transcribes it here, in its project.",
-                    )}
+                    {gt`Add a lecture, meeting or interview. Scient transcribes it here, in its project.`}
                   </EmptyDescription>
                 )}
                 {unfilteredRows.length === 0 ? (
                   <div className="flex flex-wrap justify-center gap-2">
                     <Button disabled={!canAdd || adding} onClick={() => picker.current?.click()}>
-                      {gt("Add recording")}
+                      {gt`Add recording`}
                     </Button>
                     <Button variant="outline" onClick={() => setFinding(true)}>
-                      {gt("From your projects")}
+                      {gt`From your projects`}
                     </Button>
                   </div>
                 ) : (
@@ -1180,7 +1175,7 @@ export function RecordingsPage({
                       setStatusFilter("");
                     }}
                   >
-                    {gt("Clear filters")}
+                    {gt`Clear filters`}
                   </Button>
                 )}
               </Empty>
@@ -1207,7 +1202,7 @@ export function RecordingsPage({
                 return (
                   <div className="flex min-h-14 items-center gap-3 rounded-lg px-2 hover:bg-accent/60">
                     <Checkbox
-                      aria-label={gt("Select {recording}", { recording: title })}
+                      aria-label={gt`Select ${{ recording: title }}`}
                       checked={selection.has(key)}
                       onCheckedChange={(checked) => toggleSelection(key, checked === true)}
                     />
@@ -1224,8 +1219,7 @@ export function RecordingsPage({
                     >
                       <span className="block truncate text-sm font-medium">{title}</span>
                       <span className="block truncate text-xs text-muted-foreground">
-                        {gt("{count} parts", { count: item.session.parts.length })} ·{" "}
-                        {project.title}
+                        {gt`${{ count: item.session.parts.length }} parts`} · {project.title}
                       </span>
                     </button>
                     {duration ? (
@@ -1262,18 +1256,18 @@ export function RecordingsPage({
                 const actions: RecordingAction[] = [
                   {
                     id: "open",
-                    label: gt("Open"),
+                    label: gt`Open`,
                     run: () => void openRecording({ project, source, revisions: [] }),
                   },
                   {
                     id: "transcribe",
-                    label: gt("Transcribe…"),
+                    label: gt`Transcribe…`,
                     disabled: queued,
                     run: () => setTranscribe({ project, source }),
                   },
                   {
                     id: "import",
-                    label: gt("Import transcript"),
+                    label: gt`Import transcript`,
                     disabled: !canAdd || queued,
                     run: () => chooseTranscript({ project, source }),
                   },
@@ -1305,7 +1299,7 @@ export function RecordingsPage({
                       />
                       <span className="absolute inset-0 grid place-items-center opacity-0 group-hover/recording:opacity-100 group-focus-within/recording:opacity-100 has-[[aria-checked=true]]:opacity-100 pointer-coarse:opacity-100">
                         <Checkbox
-                          aria-label={gt("Select {recording}", { recording: fileName(source) })}
+                          aria-label={gt`Select ${{ recording: fileName(source) }}`}
                           checked={selection.has(key)}
                           disabled={queued || (!selection.has(key) && selectedFiles.length >= 20)}
                           onCheckedChange={(checked) =>
@@ -1347,7 +1341,7 @@ export function RecordingsPage({
                     )}
                     {queued ? (
                       <Badge variant="secondary" size="sm">
-                        {gt("Queued")}
+                        {gt`Queued`}
                       </Badge>
                     ) : (
                       <span className="opacity-0 group-hover/recording:opacity-100 group-focus-within/recording:opacity-100 pointer-coarse:opacity-100">
@@ -1356,7 +1350,7 @@ export function RecordingsPage({
                           size="sm"
                           onClick={() => setTranscribe({ project, source })}
                         >
-                          {gt("Transcribe")}
+                          {gt`Transcribe`}
                         </Button>
                       </span>
                     )}
@@ -1371,7 +1365,7 @@ export function RecordingsPage({
                           <Button
                             size="icon-sm"
                             variant="ghost-muted-row"
-                            aria-label={gt("Recording actions")}
+                            aria-label={gt`Recording actions`}
                           />
                         }
                       >
@@ -1390,7 +1384,7 @@ export function RecordingsPage({
               const actions: RecordingAction[] = [
                 {
                   id: "open",
-                  label: gt("Open"),
+                  label: gt`Open`,
                   run: () => void openRecording({ ...recording, source }),
                 },
                 ...(job.transcriptOnly
@@ -1398,7 +1392,7 @@ export function RecordingsPage({
                   : [
                       {
                         id: "import",
-                        label: gt("Import transcript"),
+                        label: gt`Import transcript`,
                         disabled: !canAdd || queued,
                         run: () => chooseTranscript({ project, source, revision: job.id }),
                       },
@@ -1409,7 +1403,7 @@ export function RecordingsPage({
                   ? [
                       {
                         id: "again",
-                        label: gt("Transcribe again"),
+                        label: gt`Transcribe again`,
                         run: () => setTranscribe({ project, source, previousId: job.id }),
                       },
                     ]
@@ -1465,13 +1459,13 @@ export function RecordingsPage({
                     {!queued && <RecordingProgress state={state} />}
                     {!queued && (state.stage === "paused" || state.stage === "interrupted") && (
                       <span className="block text-xs text-muted-foreground">
-                        {gt("Paused. Resumes where it stopped")}
+                        {gt`Paused. Resumes where it stopped`}
                       </span>
                     )}
                   </span>
                   {queued ? (
                     <Badge variant="secondary" size="sm">
-                      {gt("Queued")}
+                      {gt`Queued`}
                     </Badge>
                   ) : (
                     <RecordingBadge state={state} reviewCount={reviewCount} />
@@ -1490,7 +1484,7 @@ export function RecordingsPage({
                 >
                   {sessionProjects.has(project.id) && (
                     <Checkbox
-                      aria-label={gt("Select {recording}", { recording: title })}
+                      aria-label={gt`Select ${{ recording: title }}`}
                       checked={selection.has(key)}
                       disabled={working || (!selection.has(key) && selection.size >= 20)}
                       onCheckedChange={(checked) => toggleSelection(key, checked === true)}
@@ -1522,9 +1516,7 @@ export function RecordingsPage({
                         )
                       }
                     >
-                      {gt("Open match · {time}", {
-                        time: recordingTime(matchedRevision.matchTime),
-                      })}
+                      {gt`Open match · ${{ time: recordingTime(matchedRevision.matchTime) }}`}
                     </Button>
                   ) : queued ? null : ["decoding", "transcribing"].includes(state.stage) ? (
                     <Button
@@ -1533,7 +1525,7 @@ export function RecordingsPage({
                       disabled={jobActionPending}
                       onClick={() => void runJobAction(recording, "pause")}
                     >
-                      {gt("Pause")}
+                      {gt`Pause`}
                     </Button>
                   ) : (state.stage === "interrupted" || state.stage === "paused") &&
                     job.settings.engine === "local" &&
@@ -1544,7 +1536,7 @@ export function RecordingsPage({
                       disabled={jobActionPending}
                       onClick={() => void runJobAction(recording, "resume")}
                     >
-                      {gt("Resume")}
+                      {gt`Resume`}
                     </Button>
                   ) : state.stage === "failed" ? (
                     <Button
@@ -1552,7 +1544,7 @@ export function RecordingsPage({
                       variant="outline"
                       onClick={() => setTranscribe({ project, source, previousId: job.id })}
                     >
-                      {gt("Try again")}
+                      {gt`Try again`}
                     </Button>
                   ) : reviewCount ? (
                     <Button
@@ -1560,7 +1552,7 @@ export function RecordingsPage({
                       variant="outline"
                       onClick={() => void openRecording({ ...recording, source })}
                     >
-                      {gt("Review")}
+                      {gt`Review`}
                     </Button>
                   ) : null}
                   <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
@@ -1574,7 +1566,7 @@ export function RecordingsPage({
                         <Button
                           size="icon-sm"
                           variant="ghost-muted-row"
-                          aria-label={gt("Recording actions")}
+                          aria-label={gt`Recording actions`}
                         />
                       }
                     >
@@ -1591,7 +1583,7 @@ export function RecordingsPage({
           {batchProject && (
             <SelectionBar
               count={selectedRows.length}
-              clearLabel={gt("Clear selection")}
+              clearLabel={gt`Clear selection`}
               onClear={() => setSelection(new Set())}
             >
               {canCombine && (
@@ -1601,13 +1593,13 @@ export function RecordingsPage({
                   disabled={combining}
                   onClick={() => void combine()}
                 >
-                  {gt("Combine")}
+                  {gt`Combine`}
                 </Button>
               )}
               {selectedFiles.length > 0 && (
                 <Button
                   size="sm"
-                  aria-label={gt("Transcribe selected")}
+                  aria-label={gt`Transcribe selected`}
                   onClick={() =>
                     transcribeAll(
                       [...new Set(selectedFiles.map(({ project }) => project))].map((project) => ({
@@ -1619,7 +1611,7 @@ export function RecordingsPage({
                     )
                   }
                 >
-                  {gt("Transcribe")}
+                  {gt`Transcribe`}
                 </Button>
               )}
             </SelectionBar>
@@ -1634,14 +1626,14 @@ export function RecordingsPage({
           source={transcribe.source}
           title={
             transcribe.batchSources
-              ? gt("{count} recordings", {
+              ? gt`${{
                   count:
                     transcribe.batchSources.length +
                     (transcribe.otherBatches ?? []).reduce(
                       (sum, { sources }) => sum + sources.length,
                       0,
                     ),
-                })
+                }} recordings`
               : fileName(transcribe.source)
           }
           {...(transcribe.batchSources ? { batchSources: transcribe.batchSources } : {})}

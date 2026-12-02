@@ -15,14 +15,14 @@ import {
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 
 /** The switch's label on the browser's inspect page, resolved where it is shown. */
-export const REMOTE_DEBUGGING_SETTING = msg("Allow remote debugging for this browser instance", {
-  $context: "Chrome's own switch label on chrome://inspect; use Chrome's translation",
-});
+export const REMOTE_DEBUGGING_SETTING = msg({
+  context: "Chrome's own switch label on chrome://inspect; use Chrome's translation",
+})`Allow remote debugging for this browser instance`;
 
 /** The browser's own question, word for word, resolved where it is shown. */
-export const REMOTE_DEBUGGING_QUESTION = msg("Allow remote debugging?", {
-  $context: "Chrome's own dialog question; use Chrome's translation",
-});
+export const REMOTE_DEBUGGING_QUESTION = msg({
+  context: "Chrome's own dialog question; use Chrome's translation",
+})`Allow remote debugging?`;
 
 /** A browser Windows keeps from other apps that hands its sign-ins over itself. */
 export type ConnectableSource<S extends BrowserImportSource = BrowserImportSource> = S & {
@@ -44,7 +44,7 @@ function CopyAddress({ address }: { readonly address: string }) {
       </code>
       <Button size="xs" variant="outline" onClick={() => copyToClipboard(address, undefined)}>
         {isCopied ? <CheckIcon /> : <CopyIcon />}
-        {isCopied ? gt("Copied") : gt("Copy")}
+        {isCopied ? gt`Copied` : gt`Copy`}
       </Button>
     </span>
   );

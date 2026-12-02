@@ -1,4 +1,4 @@
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, Var, plural, part } from "gt-react";
 import type { ScientSourcesPreflightResult } from "@t3tools/contracts";
 import { AlertCircle, CheckCircle2, Download, FileText, LoaderCircle } from "lucide-react";
 import { useState } from "react";
@@ -86,9 +86,9 @@ export function ImportReview(props: {
         title={
           localFiles
             ? selectedCount === 1
-              ? gt("Review PDF")
-              : gt("Review {selectedCount} PDFs", { selectedCount })
-            : gt("Review import")
+              ? gt`Review PDF`
+              : gt`Review ${{ selectedCount }} PDFs`
+            : gt`Review import`
         }
         onBack={props.onBack}
         action={
@@ -117,16 +117,11 @@ export function ImportReview(props: {
           <span>
             {itemKeys.length > 0
               ? localFiles
-                ? gt("{count, plural, one {{count} PDF ready} other {{count} PDFs ready}}", {
-                    count: itemKeys.length,
-                  })
-                : gt(
-                    "{selected, plural, one {{count} of {selected} selected reference is ready to import} other {{count} of {selected} selected references are ready to import}}",
-                    { count: itemKeys.length, selected: selectedCount },
-                  )
+                ? gt`${plural({ count: itemKeys.length }, { one: part`${{ count: itemKeys.length }} PDF ready`, other: part`${{ count: itemKeys.length }} PDFs ready` })}`
+                : gt`${plural({ selected: selectedCount }, { one: part`${{ count: itemKeys.length }} of ${{ selected: selectedCount }} selected reference is ready to import`, other: part`${{ count: itemKeys.length }} of ${{ selected: selectedCount }} selected references are ready to import` })}`
               : localFiles
-                ? gt("Nothing new to add")
-                : gt("Nothing new to import")}
+                ? gt`Nothing new to add`
+                : gt`Nothing new to import`}
           </span>
           {localFiles && itemKeys.length + alreadyHereKeys.length > 0 ? (
             <Button
@@ -169,7 +164,7 @@ export function ImportReview(props: {
                 <div className="flex min-w-0 items-start gap-3">
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-medium">
-                      {item.candidate.title ?? gt("Untitled source")}
+                      {item.candidate.title ?? gt`Untitled source`}
                     </div>
                     {localFiles && item.duplicate.kind === "new" ? (
                       metadataSummary ? (
@@ -189,9 +184,9 @@ export function ImportReview(props: {
                         )}
                         <span>
                           {item.duplicate.kind === "new"
-                            ? gt("Ready to import")
+                            ? gt`Ready to import`
                             : importingPossibleMatch
-                              ? gt("Will import as a separate source")
+                              ? gt`Will import as a separate source`
                               : status}
                         </span>
                       </div>
@@ -223,7 +218,7 @@ export function ImportReview(props: {
                     <span>
                       <T>
                         <Var>{item.candidate.pdfAttachmentCount}</Var> PDFs in Zotero · importing{" "}
-                        <Var>{item.candidate.pdfFileName ?? gt("one PDF")}</Var>
+                        <Var>{item.candidate.pdfFileName ?? gt`one PDF`}</Var>
                       </T>
                     </span>
                   </div>

@@ -1,4 +1,4 @@
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import {
   CloudConversation,
@@ -149,9 +149,7 @@ function accessSummary(access: ShareAccess, resolve: MessageResolver = m): strin
       return resolve(msg("Only me"));
     case "people":
       return resolve(
-        msg("{count, plural, one {{count} person} other {{count} people}}", {
-          count: access.emails.length,
-        }),
+        msg`${plural({ count: access.emails.length }, { one: part`${{ count: access.emails.length }} person`, other: part`${{ count: access.emails.length }} people` })}`,
       );
   }
 }
@@ -164,12 +162,12 @@ function expiryLabel(expiresAt: string | null, resolve: MessageResolver = m): st
   return expiresAt === null
     ? resolve(msg("Never expires"))
     : resolve(
-        msg("Expires {date}", {
+        msg`Expires ${{
           date: new Date(expiresAt).toLocaleDateString(undefined, {
             month: "short",
             day: "numeric",
           }),
-        }),
+        }}`,
       );
 }
 
@@ -487,14 +485,14 @@ function ShareLinkDialog({
             setAccess(mode === "people" ? { mode, emails: [] } : { mode });
           }}
         >
-          <SelectTrigger size="sm" className="w-auto" aria-label={gt("Who can open it")}>
+          <SelectTrigger size="sm" className="w-auto" aria-label={gt`Who can open it`}>
             <SelectValue>
               {(mode: ShareAccess["mode"]) =>
                 mode === "link"
-                  ? gt("Anyone with the link")
+                  ? gt`Anyone with the link`
                   : mode === "me"
-                    ? gt("Only me")
-                    : gt("People I name")
+                    ? gt`Only me`
+                    : gt`People I name`
               }
             </SelectValue>
           </SelectTrigger>
@@ -513,8 +511,8 @@ function ShareLinkDialog({
       </label>
       {access.mode === "people" ? (
         <Input
-          aria-label={gt("Email addresses")}
-          placeholder={gt("Email addresses, separated by commas")}
+          aria-label={gt`Email addresses`}
+          placeholder={gt`Email addresses, separated by commas`}
           value={emails}
           onChange={(event) => setEmails(event.target.value)}
         />
@@ -524,7 +522,7 @@ function ShareLinkDialog({
           <T>Expires</T>
         </span>
         <Select value={expiry} onValueChange={(next) => next !== null && setExpiry(next)}>
-          <SelectTrigger size="sm" className="w-auto" aria-label={gt("Expires")}>
+          <SelectTrigger size="sm" className="w-auto" aria-label={gt`Expires`}>
             <SelectValue>
               {(choice: ExpiryValue) => {
                 if (choice === "current") return expiryLabel(existing?.expiresAt ?? null, messages);
@@ -561,11 +559,11 @@ function ShareLinkDialog({
           <label htmlFor="share-link-encrypted">
             <T>Encrypted</T>
           </label>
-          <InfoTip label={gt("About encryption")}>
+          <InfoTip label={gt`About encryption`}>
             {encrypted
-              ? gt("The key is part of the link, so Scient Cloud can't read what you share.")
-              : gt("Scient Cloud can read it, and the link previews the title.")}
-            {lockedEncryption ? ` ${gt("A link keeps the encryption it was created with.")}` : null}
+              ? gt`The key is part of the link, so Scient Cloud can't read what you share.`
+              : gt`Scient Cloud can read it, and the link previews the title.`}
+            {lockedEncryption ? ` ${gt`A link keeps the encryption it was created with.`}` : null}
           </InfoTip>
         </span>
         <Switch
@@ -607,13 +605,13 @@ function ShareLinkDialog({
           <div className="flex items-center gap-2">
             <Input
               readOnly
-              aria-label={gt("Share link")}
+              aria-label={gt`Share link`}
               value={link}
               onFocus={(event) => event.currentTarget.select()}
             />
             <Button size="sm" variant="outline" onClick={() => copyToClipboard(link)}>
               {isCopied ? <CheckIcon /> : <CopyIcon />}
-              {isCopied ? gt("Copied") : gt("Copy")}
+              {isCopied ? gt`Copied` : gt`Copy`}
             </Button>
           </div>
         ) : (
@@ -633,14 +631,14 @@ function ShareLinkDialog({
       </div>
     ) : null;
 
-  const title = showLink ? gt("Share link") : existing ? gt("Link settings") : gt("Share link");
+  const title = showLink ? gt`Share link` : existing ? gt`Link settings` : gt`Share link`;
   const description = showLink
     ? outdated === "yes"
-      ? gt("The conversation has changed since you shared it.")
+      ? gt`The conversation has changed since you shared it.`
       : null
     : existing
       ? null
-      : gt("Shares the conversation as it is now.");
+      : gt`Shares the conversation as it is now.`;
 
   return (
     <Dialog
@@ -701,7 +699,7 @@ function ShareLinkDialog({
                             : {
                                 markedMessageIds: redactedItems,
                                 messageAction: {
-                                  label: gt("Leave out"),
+                                  label: gt`Leave out`,
                                   onSelect: (messageId) =>
                                     changeContent(() =>
                                       setExcluded((current) => [...current, messageId]),
@@ -755,7 +753,7 @@ function ShareLinkDialog({
                 disabled={busy}
                 onClick={() => void stopSharing()}
               >
-                {busy ? gt("Stopping…") : gt("Stop sharing")}
+                {busy ? gt`Stopping…` : gt`Stop sharing`}
               </Button>
             </>
           ) : showLink ? (
@@ -778,7 +776,7 @@ function ShareLinkDialog({
               </Button>
               {outdated !== "no" || existingKeyMissing ? (
                 <Button size="sm" variant="outline" disabled={!ready || busy} onClick={startUpdate}>
-                  {busy ? gt("Updating…") : gt("Update link")}
+                  {busy ? gt`Updating…` : gt`Update link`}
                 </Button>
               ) : null}
               <Button size="sm" disabled={busy} onClick={onClose}>
@@ -803,21 +801,21 @@ function ShareLinkDialog({
                     : onClose
                 }
               >
-                {existing ? gt("Back") : gt("Cancel")}
+                {existing ? gt`Back` : gt`Cancel`}
               </Button>
               {existing && !republish ? (
                 <Button size="sm" disabled={busy} onClick={() => void saveSettings()}>
-                  {busy ? gt("Saving…") : gt("Save")}
+                  {busy ? gt`Saving…` : gt`Save`}
                 </Button>
               ) : (
                 <Button size="sm" disabled={!ready || busy} onClick={() => void doPublish()}>
                   {busy
                     ? existing
-                      ? gt("Updating link…")
-                      : gt("Creating link…")
+                      ? gt`Updating link…`
+                      : gt`Creating link…`
                     : existing
-                      ? gt("Update link")
-                      : gt("Create link")}
+                      ? gt`Update link`
+                      : gt`Create link`}
                 </Button>
               )}
             </>
@@ -868,7 +866,7 @@ function RedactionList({
         {build.kept.map((redaction) => (
           <li key={redaction.id} className="flex items-center gap-2">
             <span className="min-w-0 flex-1 truncate text-muted-foreground">
-              {gt("{label}: shown", { label: redaction.label })}
+              {gt`${{ label: redaction.label }}: shown`}
             </span>
             <Button size="xs" variant="ghost-muted" onClick={() => onBlank(redaction.id)}>
               <T>Hide</T>
@@ -878,10 +876,7 @@ function RedactionList({
       </ul>
       {excludedCount > 0 ? (
         <p className="flex items-center gap-2 text-xs text-muted-foreground">
-          {gt(
-            "{count, plural, one {{count} message left out.} other {{count} messages left out.}}",
-            { count: excludedCount },
-          )}
+          {gt`${plural({ count: excludedCount }, { one: part`${{ count: excludedCount }} message left out.`, other: part`${{ count: excludedCount }} messages left out.` })}`}
           <Button size="xs" variant="ghost-muted" onClick={onPutBack}>
             <T>Put back</T>
           </Button>

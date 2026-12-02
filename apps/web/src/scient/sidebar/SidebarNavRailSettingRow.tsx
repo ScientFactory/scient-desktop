@@ -17,14 +17,12 @@ export function SidebarNavRailSettingRow() {
   return (
     <SettingsRow
       {...searchableSetting("sidebar-nav-rail")}
-      description={gt(
-        "Show a column of icons along the sidebar's edge: Home, Library, Scheduled tasks, Extensions and code review at the top; Settings and other tools at the bottom.",
-      )}
+      description={gt`Show a column of icons along the sidebar's edge: Home, Library, Scheduled tasks, Extensions and code review at the top; Settings and other tools at the bottom.`}
       control={
         <Switch
           checked={settings.sidebarNavRailEnabled}
           onCheckedChange={(checked) => updateSettings({ sidebarNavRailEnabled: Boolean(checked) })}
-          aria-label={gt("Sidebar icon rail")}
+          aria-label={gt`Sidebar icon rail`}
         />
       }
     />

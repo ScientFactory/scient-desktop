@@ -73,7 +73,7 @@ export function computeLanguageGroups(
     : [
         ...groups,
         {
-          title: resolve(msg("Other", { $context: "languages outside the catalog groups" })),
+          title: resolve(msg({ context: "languages outside the catalog groups" })`Other`),
           entries: other.map((runtime) => ({
             languageId: runtime.descriptor.languageId,
             name: runtime.descriptor.displayName,
@@ -147,18 +147,18 @@ export function computeLanguagePrimaryAction(
     };
   }
   if ((part === "managed-python" && !managed?.installed) || summary.kind === "setup") {
-    return { label: resolve(msg("Set up", { $context: "verb" })), run: "setup", emphasis: false };
+    return { label: resolve(msg({ context: "verb" })`Set up`), run: "setup", emphasis: false };
   }
   if (
     summary.kind === "repair-managed" ||
     (part === "managed-python" && computeManagedPrimaryAction(managed) === "repair")
   ) {
-    return { label: resolve(msg("Repair", { $context: "verb" })), run: "repair", emphasis: false };
+    return { label: resolve(msg({ context: "verb" })`Repair`), run: "repair", emphasis: false };
   }
   // Maintenance belongs to the installed capability, not the selected runtime.
   // For MATLAB this updates Scient's helper, never the user's MATLAB installation.
   return managed?.installed && managed.updateAvailable
-    ? { label: resolve(msg("Update", { $context: "verb" })), run: "update", emphasis: true }
+    ? { label: resolve(msg({ context: "verb" })`Update`), run: "update", emphasis: true }
     : null;
 }
 

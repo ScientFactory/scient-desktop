@@ -76,7 +76,7 @@ export function ProviderSettingsLifecycleAction(props: ProviderSettingsLifecycle
   const progressLabel = operationActive
     ? presentation.statusLabel
     : externalUpdateActive
-      ? gt("Updating", { $context: "provider status" })
+      ? gt({ context: "provider status" })`Updating`
       : null;
   return (
     <ProviderSettingsActions
@@ -87,10 +87,7 @@ export function ProviderSettingsLifecycleAction(props: ProviderSettingsLifecycle
       {progressLabel !== null ? (
         <ActionDetail detail={operationActive ? presentation.detail : null}>
           <Button
-            aria-label={gt("{status} {provider}", {
-              status: progressLabel,
-              provider: props.displayName,
-            })}
+            aria-label={gt`${{ status: progressLabel }} ${{ provider: props.displayName }}`}
             onClick={() => props.onManage()}
             size="compact"
             type="button"
@@ -101,9 +98,7 @@ export function ProviderSettingsLifecycleAction(props: ProviderSettingsLifecycle
               {progressLabel}
               {operationActive && presentation.downloadPercent !== undefined ? (
                 <span
-                  aria-label={gt("Download progress {percent}%", {
-                    percent: presentation.downloadPercent,
-                  })}
+                  aria-label={gt`Download progress ${{ percent: presentation.downloadPercent }}%`}
                   className="text-[11px] font-normal tabular-nums text-muted-foreground"
                 >
                   {presentation.downloadPercent}%
@@ -139,7 +134,7 @@ export function ProviderSettingsLifecycleAction(props: ProviderSettingsLifecycle
               variant="ghost-primary"
             >
               {presentation.kind === "failed" ? <RefreshCwIcon /> : <LogInIcon />}
-              {presentation.kind === "failed" ? gt("Retry") : gt("Sign in")}
+              {presentation.kind === "failed" ? gt`Retry` : gt`Sign in`}
             </Button>
           )}
         </ActionDetail>
@@ -155,7 +150,7 @@ function ProviderSettingsActions(props: {
   readonly onManage: () => void;
 }) {
   const gt = useGT();
-  const manageLabel = gt("Manage {provider}", { provider: props.displayName });
+  const manageLabel = gt`Manage ${{ provider: props.displayName }}`;
   return (
     <div className="flex shrink-0 items-center gap-0.5">
       {props.children}
@@ -170,7 +165,7 @@ function ProviderSettingsActions(props: {
               variant="ghost-muted"
             >
               <Settings2Icon />
-              {props.labeled ? gt("Manage", { $context: "verb, provider settings button" }) : null}
+              {props.labeled ? gt({ context: "verb, provider settings button" })`Manage` : null}
             </Button>
           }
         />
@@ -232,7 +227,7 @@ function BrowserSignInButton(props: {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: m(msg("Could not sign in to {provider}", { provider: props.displayName })),
+          title: m(msg`Could not sign in to ${{ provider: props.displayName }}`),
           description: actionErrorMessage(error),
         }),
       );
@@ -242,7 +237,7 @@ function BrowserSignInButton(props: {
   return (
     <Button onClick={() => void signIn()} size="compact" type="button" variant="ghost-primary">
       {props.retry ? <RefreshCwIcon /> : <LogInIcon />}
-      {props.retry ? gt("Retry") : gt("Sign in")}
+      {props.retry ? gt`Retry` : gt`Sign in`}
     </Button>
   );
 }
@@ -278,7 +273,7 @@ function InstallRuntimeButton(props: {
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: m(msg("Could not install {provider}", { provider: props.displayName })),
+            title: m(msg`Could not install ${{ provider: props.displayName }}`),
             description: actionErrorMessage(error),
           }),
         );
@@ -292,14 +287,14 @@ function InstallRuntimeButton(props: {
   };
 
   const label = pending
-    ? gt("Installing", { $context: "provider status" })
-    : gt("Install", { $context: "verb, provider settings button" });
+    ? gt({ context: "provider status" })`Installing`
+    : gt({ context: "verb, provider settings button" })`Install`;
   return (
     <Button
       aria-label={
         pending
-          ? gt("Installing {provider}", { provider: props.displayName })
-          : gt("Install {provider}", { provider: props.displayName })
+          ? gt`Installing ${{ provider: props.displayName }}`
+          : gt`Install ${{ provider: props.displayName }}`
       }
       onClick={run}
       size="compact"

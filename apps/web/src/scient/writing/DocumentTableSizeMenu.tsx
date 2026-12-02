@@ -8,7 +8,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part, select } from "gt-react";
 import { Table as TableIcon } from "lucide-react";
 import type { MessageResolver } from "~/i18n/messages";
 import { MenuSub, MenuSubPopup, MenuSubTrigger } from "~/components/ui/menu";
@@ -151,10 +151,7 @@ function tableSizeLabel(
   resolve: MessageResolver,
 ): string {
   return resolve(
-    msg(
-      "{columns, plural, one {{columns} column} other {{columns} columns}} × {rows, plural, one {{rows} row} other {{rows} rows}}",
-      { columns: dimensions.columns, rows: dimensions.rows },
-    ),
+    msg`${plural({ columns: dimensions.columns }, { one: part`${{ columns: dimensions.columns }} column`, other: part`${{ columns: dimensions.columns }} columns` })} × ${plural({ rows: dimensions.rows }, { one: part`${{ rows: dimensions.rows }} row`, other: part`${{ rows: dimensions.rows }} rows` })}`,
   );
 }
 
@@ -168,7 +165,7 @@ export function DocumentTableSizeMenu({
   const gt = useGT();
   return (
     <DocumentGridSizeMenu
-      label={gt("Table", { $context: "insert a table" })}
+      label={gt({ context: "insert a table" })`Table`}
       kind="table"
       icon={<TableIcon className="size-4" />}
       onInsert={onInsert}
@@ -475,10 +472,7 @@ export function DocumentGridSizeMenu({
           >
             <div
               role="group"
-              aria-label={gt(
-                "{kind, select, table {Choose table size, columns by rows} matrix {Choose matrix size, columns by rows} other {Choose {object} size, columns by rows}}",
-                { kind: kind ?? "other", object: label.toLowerCase() },
-              )}
+              aria-label={gt`${select({ kind: kind ?? "other" }, { table: "Choose table size, columns by rows", matrix: "Choose matrix size, columns by rows", other: part`Choose ${{ object: label.toLowerCase() }} size, columns by rows` })}`}
               className="grid gap-[3px]"
               data-scient-table-size-columns={visibleSize.columns}
               data-scient-table-size-rows={visibleSize.rows}
@@ -492,14 +486,7 @@ export function DocumentGridSizeMenu({
               {tableSizeChoices(visibleSize).map((dimensions) => {
                 const selected =
                   dimensions.columns <= activeSize.columns && dimensions.rows <= activeSize.rows;
-                const cellLabel = gt(
-                  "{kind, select, table {Insert table with {size}} matrix {Insert matrix with {size}} other {Insert {object} with {size}}}",
-                  {
-                    kind: kind ?? "other",
-                    object: label.toLowerCase(),
-                    size: tableSizeLabel(dimensions, m),
-                  },
-                );
+                const cellLabel = gt`${select({ kind: kind ?? "other" }, { table: part`Insert table with ${{ size: tableSizeLabel(dimensions, m) }}`, matrix: part`Insert matrix with ${{ size: tableSizeLabel(dimensions, m) }}`, other: part`Insert ${{ object: label.toLowerCase() }} with ${{ size: tableSizeLabel(dimensions, m) }}` })}`;
                 return (
                   <MenuItem
                     key={`${dimensions.columns}×${dimensions.rows}`}

@@ -17,7 +17,7 @@ import {
   RefreshCw,
   Undo2,
 } from "lucide-react";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { lazy, Suspense, useEffect, useState } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -94,11 +94,11 @@ function changePath(change: ScientOverleafChange): string | null {
   return change.kind === "renamed" ? change.to : change.path;
 }
 
-const KIND_LABELS: Record<ScientOverleafChange["kind"], string> = {
-  added: msg("New", { $context: "kind of file change" }),
-  deleted: msg("Deleted", { $context: "kind of file change" }),
-  modified: msg("Changed", { $context: "kind of file change" }),
-  renamed: msg("Renamed", { $context: "kind of file change" }),
+const KIND_LABELS: Record<ScientOverleafChange["kind"], string | Msg> = {
+  added: msg({ context: "kind of file change" })`New`,
+  deleted: msg({ context: "kind of file change" })`Deleted`,
+  modified: msg({ context: "kind of file change" })`Changed`,
+  renamed: msg({ context: "kind of file change" })`Renamed`,
 };
 
 function ChangeList(props: {
@@ -162,16 +162,10 @@ function ChangeList(props: {
 function newFilesLine(count: number, sent: boolean, resolve: MessageResolver): string {
   return sent
     ? resolve(
-        msg(
-          "{count, plural, one {{count} new file was sent.} other {{count} new files were sent.}}",
-          { count },
-        ),
+        msg`${plural({ count }, { one: part`${{ count }} new file was sent.`, other: part`${{ count }} new files were sent.` })}`,
       )
     : resolve(
-        msg(
-          "{count, plural, one {{count} new file will be sent.} other {{count} new files will be sent.}}",
-          { count },
-        ),
+        msg`${plural({ count }, { one: part`${{ count }} new file will be sent.`, other: part`${{ count }} new files will be sent.` })}`,
       );
 }
 
@@ -237,7 +231,7 @@ export function OverleafReviewPanel(props: {
         current === pending
           ? {
               ...pending,
-              error: gt("Couldn’t read the diff. Check again or try Show in Diff again."),
+              error: gt`Couldn’t read the diff. Check again or try Show in Diff again.`,
             }
           : current,
       );
@@ -287,7 +281,7 @@ export function OverleafReviewPanel(props: {
     return (
       <div className="scient-reading-ui flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">
         {workspace.error ??
-          (workspace.loaded ? gt("This folder is no longer linked to Overleaf.") : gt("Loading…"))}
+          (workspace.loaded ? gt`This folder is no longer linked to Overleaf.` : gt`Loading…`)}
       </div>
     );
   }
@@ -312,8 +306,8 @@ export function OverleafReviewPanel(props: {
       if (!opened)
         toastManager.add({
           type: "warning",
-          title: gt("Couldn't open the linked copy's file"),
-          description: gt("Start a thread on the linked copy to open it."),
+          title: gt`Couldn't open the linked copy's file`,
+          description: gt`Start a thread on the linked copy to open it.`,
         });
     });
   };
@@ -369,10 +363,8 @@ export function OverleafReviewPanel(props: {
       if (!started)
         toastManager.add({
           type: "warning",
-          title: gt("Couldn't ask the agent"),
-          description: gt(
-            "The conflict marks are in the linked copy's files. Start a thread there to ask.",
-          ),
+          title: gt`Couldn't ask the agent`,
+          description: gt`The conflict marks are in the linked copy's files. Start a thread there to ask.`,
         });
       return;
     }
@@ -388,8 +380,8 @@ export function OverleafReviewPanel(props: {
         composer?.current?.focusAtEnd();
         toastManager.add({
           type: "info",
-          title: gt("The message for the agent is in your draft"),
-          description: gt("Send it when you're ready."),
+          title: gt`The message for the agent is in your draft`,
+          description: gt`Send it when you're ready.`,
         });
         return;
       }
@@ -398,15 +390,15 @@ export function OverleafReviewPanel(props: {
       appendAgentRequestToThreadDraft(threadRef, message);
       toastManager.add({
         type: "info",
-        title: gt("The message for the agent is in the thread's draft"),
-        description: gt("Open this thread's draft to review and send it."),
+        title: gt`The message for the agent is in the thread's draft`,
+        description: gt`Open this thread's draft to review and send it.`,
       });
       return;
     }
     toastManager.add({
       type: "warning",
-      title: gt("Couldn't ask the agent"),
-      description: gt("The conflict marks are in the files. Open a chat for this project to ask."),
+      title: gt`Couldn't ask the agent`,
+      description: gt`The conflict marks are in the files. Open a chat for this project to ask.`,
     });
   };
 
@@ -419,7 +411,7 @@ export function OverleafReviewPanel(props: {
         <div className="flex h-10 min-h-10 shrink-0 items-center gap-1.5 border-b border-border/60 px-3">
           <OverleafMark aria-hidden className="size-4 shrink-0" />
           <span className="min-w-0 flex-1 truncate text-sm font-medium">
-            {connection.folder === "" ? gt("This project") : connection.folder}
+            {connection.folder === "" ? gt`This project` : connection.folder}
           </span>
           {/* Line changes of a review still to run; one a sync applied is no longer current. */}
           {review && !synced && (review.incoming.length > 0 || review.outgoing.length > 0) ? (
@@ -429,7 +421,7 @@ export function OverleafReviewPanel(props: {
                   <Button
                     size="icon-xs"
                     variant="ghost-muted"
-                    aria-label={gt("Show in Diff")}
+                    aria-label={gt`Show in Diff`}
                     disabled={
                       shownDiff !== null && shownDiff.result === null && shownDiff.error === null
                     }
@@ -451,7 +443,7 @@ export function OverleafReviewPanel(props: {
                   <Button
                     size="icon-xs"
                     variant="ghost-muted"
-                    aria-label={gt("Undo send")}
+                    aria-label={gt`Undo send`}
                     disabled={syncing}
                     onClick={() => setUndoing(sentAttempt)}
                   />
@@ -470,7 +462,7 @@ export function OverleafReviewPanel(props: {
                 <Button
                   size="icon-xs"
                   variant="ghost-muted"
-                  aria-label={gt("Open in Overleaf")}
+                  aria-label={gt`Open in Overleaf`}
                   onClick={() => openOverleafProject(connection.projectId)}
                 />
               }
@@ -488,7 +480,7 @@ export function OverleafReviewPanel(props: {
             onClick={() => void (allChosen ? syncWithChoices() : syncNow())}
           >
             <RefreshCw aria-hidden className={syncing ? "size-3.5 animate-spin" : "size-3.5"} />
-            {syncing ? gt("Syncing…") : gt("Sync", { $context: "verb, button" })}
+            {syncing ? gt`Syncing…` : gt({ context: "verb, button" })`Sync`}
           </Button>
           {syncing ? (
             <Button
@@ -543,7 +535,7 @@ export function OverleafReviewPanel(props: {
               disabled={reading || syncing}
               onClick={readChanges}
             >
-              {reading ? gt("Checking…") : gt("Check again")}
+              {reading ? gt`Checking…` : gt`Check again`}
             </Button>
           )}
           {shownDiff ? (
@@ -571,16 +563,14 @@ export function OverleafReviewPanel(props: {
               </Suspense>
             ) : (
               <p role="status" className="px-1 text-sm text-muted-foreground">
-                {shownDiff.error ?? gt("Reading line changes…")}
+                {shownDiff.error ?? gt`Reading line changes…`}
               </p>
             )
           ) : null}
           {conflicts.length > 0 ? (
-            <section className="flex flex-col gap-2" aria-label={gt("Conflicts")}>
+            <section className="flex flex-col gap-2" aria-label={gt`Conflicts`}>
               <h3 className="px-1 text-xs font-medium text-muted-foreground">
-                {gt("{count, plural, one {{count} conflict} other {{count} conflicts}}", {
-                  count: conflicts.length,
-                })}
+                {gt`${plural({ count: conflicts.length }, { one: part`${{ count: conflicts.length }} conflict`, other: part`${{ count: conflicts.length }} conflicts` })}`}
               </h3>
               {chooseAgain ? (
                 <p className="px-1 text-xs text-warning-foreground" role="status">
@@ -610,8 +600,8 @@ export function OverleafReviewPanel(props: {
                     <ToggleGroup
                       aria-label={
                         conflict.paths[0]
-                          ? gt("Settle {path}", { path: conflict.paths[0] })
-                          : gt("Settle conflict")
+                          ? gt`Settle ${{ path: conflict.paths[0] }}`
+                          : gt`Settle conflict`
                       }
                       className="flex-wrap"
                       value={current ? [current] : []}
@@ -661,8 +651,8 @@ export function OverleafReviewPanel(props: {
               <ChangeList
                 title={
                   synced
-                    ? gt("Came in", { $context: "list heading: files Overleaf sent here" })
-                    : gt("To bring in", { $context: "list heading: files Overleaf will send here" })
+                    ? gt({ context: "list heading: files Overleaf sent here" })`Came in`
+                    : gt({ context: "list heading: files Overleaf will send here" })`To bring in`
                 }
                 icon={ArrowDownToLine}
                 changes={review.incoming}
@@ -672,8 +662,8 @@ export function OverleafReviewPanel(props: {
               <ChangeList
                 title={
                   sent
-                    ? gt("Sent", { $context: "list heading: files sent to Overleaf" })
-                    : gt("To send", { $context: "list heading: files to send to Overleaf" })
+                    ? gt({ context: "list heading: files sent to Overleaf" })`Sent`
+                    : gt({ context: "list heading: files to send to Overleaf" })`To send`
                 }
                 icon={ArrowUpFromLine}
                 changes={

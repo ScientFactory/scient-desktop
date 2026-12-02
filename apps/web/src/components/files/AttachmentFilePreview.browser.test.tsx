@@ -57,7 +57,6 @@ import {
   updateClientSettings,
 } from "~/hooks/useSettings";
 import { I18nProvider } from "~/i18n/I18nProvider";
-import { initializeI18n } from "~/i18n/initializeI18n";
 import { setI18nLanguage, startI18n } from "~/i18n/runtime";
 import { ensureLocalApi } from "~/localApi";
 import { refreshTheme, setAppearanceMode } from "~/hooks/useTheme";
@@ -71,7 +70,11 @@ import JSZip from "jszip";
 import { boundedZip } from "@t3tools/client-runtime/zip/bounded-zip";
 import BinaryViewer from "./BinaryViewer";
 import { decodeImagePreview } from "./decodeImagePreview";
-import { formatArchiveModifiedDate, type BinaryWorkerResult } from "./binaryPreviewProtocol";
+import {
+  ARCHIVE_ENTRY_MAX_BYTES,
+  formatArchiveModifiedDate,
+  type BinaryWorkerResult,
+} from "./binaryPreviewProtocol";
 import type { TextPreviewResult } from "./largeTextProtocol";
 import type { OfficeWorkerRequest, OfficeWorkerResult } from "./officePreviewProtocol";
 import { previewErrorText } from "./previewFailureMessages";
@@ -234,8 +237,8 @@ describe("bounded binary previews", () => {
     };
     member(0, "/a//hello.txt", "nested hello");
     member(1024, "a/hello.txt", "plain hello");
-    // `tar cf x.tar .` names every member from "./".
-    member(2048, "./a/dot.txt", "dot hello");
+    // `tar cf x.tar .` names every member from "./"; `tar cf x.tar a/./dot.txt` keeps the inner one.
+    member(2048, "./a/./dot.txt", "dot hello");
     // ...and starts with a directory member for the root itself, named ".".
     member(3072, ".", "", "5");
     const src = URL.createObjectURL(new Blob([bytes]));
@@ -266,6 +269,88 @@ describe("bounded binary previews", () => {
       await act(() => parent().click());
       expect(parent().disabled).toBe(true);
       expect(rows()).toEqual(["a"]);
+    } finally {
+      URL.revokeObjectURL(src);
+    }
+  });
+
+  it("keeps the archive listing after a dismissed member fails to open", async () => {
+    const size = ARCHIVE_ENTRY_MAX_BYTES + 512;
+    const header = new Uint8Array(512);
+    const encode = (value: string) => new TextEncoder().encode(value);
+    header.set(encode("large.txt"));
+    header.set(encode(size.toString(8).padStart(11, "0") + "\0"), 124);
+    header.fill(32, 148, 156);
+    header.set(encode("0"), 156);
+    const checksum = header.reduce((sum, byte) => sum + byte, 0);
+    header.set(encode(checksum.toString(8).padStart(6, "0") + "\0 "), 148);
+    const src = URL.createObjectURL(new Blob([header, new Uint8Array(size + 1024)]));
+    try {
+      await using screen = await render(<BinaryViewer src={src} name="large.tar" kind="archive" />);
+      const member = screen.getByRole("button", { name: "large.txt" });
+      await expect.element(member).toBeVisible();
+      const postMessage = Worker.prototype.postMessage;
+      let openMember: (() => Promise<BinaryWorkerResult>) | undefined;
+      using _hold = vi.spyOn(Worker.prototype, "postMessage").mockImplementation(function (
+        this: Worker,
+        message: { type: string },
+        options?: Transferable[] | StructuredSerializeOptions,
+      ) {
+        if (message.type !== "entry") {
+          Reflect.apply(postMessage, this, [message, options]);
+          return;
+        }
+        openMember = () =>
+          new Promise((resolve) => {
+            this.addEventListener("message", (event) => resolve(event.data), { once: true });
+            Reflect.apply(postMessage, this, [message, options]);
+          });
+      });
+
+      await member.click();
+      await screen.getByRole("button", { name: "Back to archive" }).click();
+      if (!openMember) throw new Error("Missing archive member request");
+      expect(await act(openMember)).toMatchObject({ code: "archive-entry-too-large" });
+      // SCIENT-FORK:START — Scient keeps the worker's message behind Details, so a text check
+      // would pass while an alert showed; the dismissed reply must show no failure at all.
+      expect(screen.getByRole("alert").query()).toBeNull();
+      // SCIENT-FORK:END
+      expect(screen.getByRole("table", { name: "Archive entries" }).query()).not.toBeNull();
+      const back = screen.getByRole("button", { name: "Back to archive" });
+      await member.click();
+      await act(async () => {
+        await openMember?.();
+        back.element().dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      });
+      await member.click();
+      await act(openMember);
+      // SCIENT-FORK:START — the worker's message is behind Details.
+      await screen.getByRole("button", { name: "Details", exact: true }).click();
+      await vi.waitFor(() =>
+        expect(screen.container.querySelector('[role="alert"]')?.textContent).toContain(
+          "Entry previews are limited to 10 MB.",
+        ),
+      );
+      // SCIENT-FORK:END
+    } finally {
+      URL.revokeObjectURL(src);
+    }
+  });
+
+  it("lists the payload of a gzip file named ..gz", async () => {
+    const gzip = new Blob(["sample\n"]).stream().pipeThrough(new CompressionStream("gzip"));
+    const src = URL.createObjectURL(await new Response(gzip).blob());
+    try {
+      await using screen = await render(<BinaryViewer src={src} name="..gz" kind="archive" />);
+      const buttons = () => [
+        ...screen.container.querySelectorAll<HTMLButtonElement>("tbody button"),
+      ];
+      await vi.waitFor(() => expect(buttons().map((b) => b.textContent)).toEqual(["."]), 10_000);
+      await act(() => buttons()[0]!.click());
+      await vi.waitFor(
+        () => expect(screen.container.querySelector("pre")?.textContent).toContain("sample"),
+        10_000,
+      );
     } finally {
       URL.revokeObjectURL(src);
     }
@@ -698,6 +783,7 @@ describe("bounded binary previews", () => {
           <I18nProvider>
             <BinaryViewer src={archiveSrc} name="bundle.zip" kind="archive" />
           </I18nProvider>,
+          { locale: false },
         );
         await vi.waitFor(() => {
           expect(screen.container.textContent).toContain("1.000 Einträge");
@@ -713,6 +799,7 @@ describe("bounded binary previews", () => {
           <I18nProvider>
             <BinaryViewer src={sqliteSrc} name="catalog.sqlite" kind="sqlite" />
           </I18nProvider>,
+          { locale: false },
         );
         await vi.waitFor(() => {
           expect(screen.container.textContent).toContain("items (1.050 Zeilen)");
@@ -725,8 +812,6 @@ describe("bounded binary previews", () => {
       URL.revokeObjectURL(sqliteSrc);
       await setLanguage("en");
       __resetClientSettingsPersistenceForTests();
-      // Restore the GT fallback locale for tests that render without an I18nProvider.
-      initializeI18n(() => {});
     }
   });
 });
@@ -1331,14 +1416,13 @@ describe("large text preview recovery", () => {
         <I18nProvider>
           <LargeTextViewer name="log.txt" text={"line\n".repeat(1234)} delimiter={null} />
         </I18nProvider>,
+        { locale: false },
       );
       const status = () => screen.container.querySelector('[role="status"]')?.textContent ?? "";
       await vi.waitFor(() => expect(status()).toMatch(/^1\.234 Zeilen/), 10_000);
     } finally {
       await setLanguage("en");
       __resetClientSettingsPersistenceForTests();
-      // Restore the GT fallback locale for tests that render without an I18nProvider.
-      initializeI18n(() => {});
     }
   });
 
@@ -1742,14 +1826,13 @@ it("groups a truncated attachment's byte count in the app language, not the brow
           file={file}
         />
       </I18nProvider>,
+      { locale: false },
     );
     const byteCount = () => /Datei mit (\S+) Byte/.exec(screen.container.textContent ?? "")?.[1];
     await vi.waitFor(() => expect(byteCount()).toBe("2.345.678"), 10_000);
   } finally {
     await setLanguage("en");
     __resetClientSettingsPersistenceForTests();
-    // Restore the GT fallback locale for tests that render without an I18nProvider.
-    initializeI18n(() => {});
   }
 });
 

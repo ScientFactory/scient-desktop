@@ -70,7 +70,7 @@ export function WordFileExportDialog(props: {
         try {
           const revision = await savedRevision();
           if (revision === null) {
-            setError(gt("Save the file before exporting it to Word."));
+            setError(gt`Save the file before exporting it to Word.`);
             break completeOperation;
           }
           const result =
@@ -98,13 +98,13 @@ export function WordFileExportDialog(props: {
           }
           toastManager.add({
             type: "success",
-            title: saved._tag === "saved" ? gt("Word file saved") : gt("Download started"),
+            title: saved._tag === "saved" ? gt`Word file saved` : gt`Download started`,
             description: saved._tag === "saved" ? saved.path : result.file.fileName,
           });
           if (result.warnings.length > 0) {
             toastManager.add({
               type: "warning",
-              title: gt("Exported with notes"),
+              title: gt`Exported with notes`,
               description: result.warnings.map((warning) => warning.message).join("\n"),
             });
           }
@@ -149,9 +149,7 @@ export function WordFileExportDialog(props: {
         <DialogPanel>
           {installed ? (
             <p className="text-muted-foreground text-sm" role="status">
-              {busy
-                ? gt("Converting the saved file to Word…")
-                : gt("Ready to export the saved file.")}
+              {busy ? gt`Converting the saved file to Word…` : gt`Ready to export the saved file.`}
             </p>
           ) : (
             <PandocInstallStatus controller={tool} showReady />
@@ -168,7 +166,7 @@ export function WordFileExportDialog(props: {
           </Button>
           {installed ? (
             <Button type="button" disabled={busy} onClick={() => void run()}>
-              {busy ? gt("Exporting…") : gt("Export", { $context: "verb, exports the file" })}
+              {busy ? gt`Exporting…` : gt({ context: "verb, exports the file" })`Export`}
             </Button>
           ) : null}
         </DialogFooter>

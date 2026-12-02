@@ -147,8 +147,8 @@ export function BrowserHistoryDialog({
               <InputGroupInput
                 autoFocus
                 type="search"
-                aria-label={gt("Search history")}
-                placeholder={gt("Search history")}
+                aria-label={gt`Search history`}
+                placeholder={gt`Search history`}
                 spellCheck={false}
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
@@ -166,9 +166,7 @@ export function BrowserHistoryDialog({
                 </div>
               ) : pages?.length === 0 ? (
                 <p className="py-10 text-center text-sm text-muted-foreground">
-                  {search
-                    ? gt("No pages match your search.")
-                    : gt("Pages you visit will appear here.")}
+                  {search ? gt`No pages match your search.` : gt`Pages you visit will appear here.`}
                 </p>
               ) : (
                 pagesByDay(pages ?? [], now, messages).map((day) => (

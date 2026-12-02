@@ -62,9 +62,7 @@ function figureNames(
   return {
     fileName,
     label:
-      projectPath === null
-        ? resolve(msg("Figure {number}", { number: runtimeDisplayOrdinal }))
-        : fileName,
+      projectPath === null ? resolve(msg`Figure ${{ number: runtimeDisplayOrdinal }}`) : fileName,
     sourcePath: projectPath,
   };
 }

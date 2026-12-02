@@ -3,7 +3,7 @@ import type {
   ScientSourcesFileImportResult,
   ScientSourcesPreflightResult,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, part, plural, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
@@ -154,150 +154,298 @@ export interface ImportReceipt {
 }
 
 /** A count for a plural message: `count` picks the form, `shown` is what it prints. */
-const amount = (count: number) => ({ count, shown: count.toLocaleString() });
+type Amount = { count: number; shown: string };
+type MixedAmount = Amount & { fresh: string; fromLibrary: string };
+type Copy = (amount: Amount) => string | Msg;
+const amount = (count: number): Amount => ({ count, shown: count.toLocaleString() });
 
 type Noun = "pdf" | "reference";
 type Place = "project" | "library";
 
 const IMPORT_LABELS = {
   itemFailed: msg("It could not be imported."),
-  noReferences: msg("No references found in {name}"),
+  noReferences: (name: string) => msg`No references found in ${{ name }}`,
   stoppedBeforeAnything: msg("The import was stopped before anything was imported"),
-  nothingFrom: msg("Nothing was imported from {name}"),
+  nothingFrom: (name: string) => msg`Nothing was imported from ${{ name }}`,
   nothing: msg("Nothing was imported"),
-  toCheck: msg(
-    "{count, plural, one {{shown} has details Scient could not find: check it} other {{shown} have details Scient could not find: check them}}",
-  ),
-  versions: msg(
-    "{count, plural, one {{shown} may be another version of a source already here (a preprint and its published paper): see Possible duplicates} other {{shown} may be another version of a source already here (a preprint and its published paper): see Possible duplicates}}",
-  ),
-  failed: msg(
-    "{count, plural, one {{shown} could not be imported} other {{shown} could not be imported}}",
-  ),
-  unprocessed: msg(
-    "{count, plural, one {The import was stopped; {shown} was not imported} other {The import was stopped; {shown} were not imported}}",
-  ),
+  toCheck: ({ count, shown }: Amount) =>
+    msg`${plural(
+      { count },
+      {
+        one: part`${{ shown }} has details Scient could not find: check it`,
+        other: part`${{ shown }} have details Scient could not find: check them`,
+      },
+    )}`,
+  versions: ({ count, shown }: Amount) =>
+    msg`${plural(
+      { count },
+      {
+        one: part`${{ shown }} may be another version of a source already here (a preprint and its published paper): see Possible duplicates`,
+        other: part`${{ shown }} may be another version of a source already here (a preprint and its published paper): see Possible duplicates`,
+      },
+    )}`,
+  failed: ({ count, shown }: Amount) =>
+    msg`${plural(
+      { count },
+      {
+        one: part`${{ shown }} could not be imported`,
+        other: part`${{ shown }} could not be imported`,
+      },
+    )}`,
+  unprocessed: ({ count, shown }: Amount) =>
+    msg`${plural(
+      { count },
+      {
+        one: part`The import was stopped; ${{ shown }} was not imported`,
+        other: part`The import was stopped; ${{ shown }} were not imported`,
+      },
+    )}`,
 } as const;
 
 const ADDED_HEADLINES = {
   library: {
-    pdf: msg(
-      "{count, plural, one {{shown} PDF imported and added to My Library} other {{shown} PDFs imported and added to My Library}}",
-    ),
-    reference: msg(
-      "{count, plural, one {{shown} reference imported and added to My Library} other {{shown} references imported and added to My Library}}",
-    ),
+    pdf: ({ count, shown }: Amount) =>
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ shown }} PDF imported and added to My Library`,
+          other: part`${{ shown }} PDFs imported and added to My Library`,
+        },
+      )}`,
+    reference: ({ count, shown }: Amount) =>
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ shown }} reference imported and added to My Library`,
+          other: part`${{ shown }} references imported and added to My Library`,
+        },
+      )}`,
   },
   project: {
-    pdf: msg(
-      "{count, plural, one {{shown} PDF imported and added to this project} other {{shown} PDFs imported and added to this project}}",
-    ),
-    reference: msg(
-      "{count, plural, one {{shown} reference imported and added to this project} other {{shown} references imported and added to this project}}",
-    ),
+    pdf: ({ count, shown }: Amount) =>
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ shown }} PDF imported and added to this project`,
+          other: part`${{ shown }} PDFs imported and added to this project`,
+        },
+      )}`,
+    reference: ({ count, shown }: Amount) =>
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ shown }} reference imported and added to this project`,
+          other: part`${{ shown }} references imported and added to this project`,
+        },
+      )}`,
   },
   fromLibrary: {
-    pdf: msg(
-      "{count, plural, one {{shown} PDF added to this project from My Library} other {{shown} PDFs added to this project from My Library}}",
-    ),
-    reference: msg(
-      "{count, plural, one {{shown} reference added to this project from My Library} other {{shown} references added to this project from My Library}}",
-    ),
+    pdf: ({ count, shown }: Amount) =>
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ shown }} PDF added to this project from My Library`,
+          other: part`${{ shown }} PDFs added to this project from My Library`,
+        },
+      )}`,
+    reference: ({ count, shown }: Amount) =>
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ shown }} reference added to this project from My Library`,
+          other: part`${{ shown }} references added to this project from My Library`,
+        },
+      )}`,
   },
   mixed: {
-    pdf: msg(
-      "{count, plural, one {{shown} PDF added to this project: {fresh} imported, {fromLibrary} already in My Library} other {{shown} PDFs added to this project: {fresh} imported, {fromLibrary} already in My Library}}",
-    ),
-    reference: msg(
-      "{count, plural, one {{shown} reference added to this project: {fresh} imported, {fromLibrary} already in My Library} other {{shown} references added to this project: {fresh} imported, {fromLibrary} already in My Library}}",
-    ),
+    pdf: ({ count, shown, fresh, fromLibrary }: MixedAmount) =>
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ shown }} PDF added to this project: ${{ fresh }} imported, ${{ fromLibrary }} already in My Library`,
+          other: part`${{ shown }} PDFs added to this project: ${{ fresh }} imported, ${{ fromLibrary }} already in My Library`,
+        },
+      )}`,
+    reference: ({ count, shown, fresh, fromLibrary }: MixedAmount) =>
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ shown }} reference added to this project: ${{ fresh }} imported, ${{ fromLibrary }} already in My Library`,
+          other: part`${{ shown }} references added to this project: ${{ fresh }} imported, ${{ fromLibrary }} already in My Library`,
+        },
+      )}`,
   },
-} as const satisfies Record<string, Record<Noun, string>>;
+} as const;
 
 /** A PDF added to a source already present: the headline names what, a note only counts. */
 const ATTACHED = {
   headline: {
     project: {
-      pdf: msg(
-        "{count, plural, one {{shown} PDF added to its source, already in this project} other {{shown} PDFs added to their sources, already in this project}}",
-      ),
-      reference: msg(
-        "{count, plural, one {{shown} reference added to its source, already in this project} other {{shown} references added to their sources, already in this project}}",
-      ),
+      pdf: ({ count, shown }: Amount) =>
+        msg`${plural(
+          { count },
+          {
+            one: part`${{ shown }} PDF added to its source, already in this project`,
+            other: part`${{ shown }} PDFs added to their sources, already in this project`,
+          },
+        )}`,
+      reference: ({ count, shown }: Amount) =>
+        msg`${plural(
+          { count },
+          {
+            one: part`${{ shown }} reference added to its source, already in this project`,
+            other: part`${{ shown }} references added to their sources, already in this project`,
+          },
+        )}`,
     },
     library: {
-      pdf: msg(
-        "{count, plural, one {{shown} PDF added to its source, already in My Library} other {{shown} PDFs added to their sources, already in My Library}}",
-      ),
-      reference: msg(
-        "{count, plural, one {{shown} reference added to its source, already in My Library} other {{shown} references added to their sources, already in My Library}}",
-      ),
+      pdf: ({ count, shown }: Amount) =>
+        msg`${plural(
+          { count },
+          {
+            one: part`${{ shown }} PDF added to its source, already in My Library`,
+            other: part`${{ shown }} PDFs added to their sources, already in My Library`,
+          },
+        )}`,
+      reference: ({ count, shown }: Amount) =>
+        msg`${plural(
+          { count },
+          {
+            one: part`${{ shown }} reference added to its source, already in My Library`,
+            other: part`${{ shown }} references added to their sources, already in My Library`,
+          },
+        )}`,
     },
   },
   note: {
-    project: msg(
-      "{count, plural, one {{shown} was added to its source, already in this project} other {{shown} were added to their sources, already in this project}}",
-    ),
-    library: msg(
-      "{count, plural, one {{shown} was added to its source, already in My Library} other {{shown} were added to their sources, already in My Library}}",
-    ),
+    project: ({ count, shown }: Amount) =>
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ shown }} was added to its source, already in this project`,
+          other: part`${{ shown }} were added to their sources, already in this project`,
+        },
+      )}`,
+    library: ({ count, shown }: Amount) =>
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ shown }} was added to its source, already in My Library`,
+          other: part`${{ shown }} were added to their sources, already in My Library`,
+        },
+      )}`,
   },
 } as const satisfies {
-  headline: Record<Place, Record<Noun, string>>;
-  note: Record<Place, string>;
+  headline: Record<Place, Record<Noun, Copy>>;
+  note: Record<Place, Copy>;
 };
 
 /** Sources the import found already present, by where they were. */
 const PRESENT = {
   here: {
     headline: {
-      pdf: msg(
-        "{count, plural, one {{shown} PDF was already in this project} other {{shown} PDFs were already in this project}}",
-      ),
-      reference: msg(
-        "{count, plural, one {{shown} reference was already in this project} other {{shown} references were already in this project}}",
-      ),
+      pdf: ({ count, shown }: Amount) =>
+        msg`${plural(
+          { count },
+          {
+            one: part`${{ shown }} PDF was already in this project`,
+            other: part`${{ shown }} PDFs were already in this project`,
+          },
+        )}`,
+      reference: ({ count, shown }: Amount) =>
+        msg`${plural(
+          { count },
+          {
+            one: part`${{ shown }} reference was already in this project`,
+            other: part`${{ shown }} references were already in this project`,
+          },
+        )}`,
     },
-    note: msg(
-      "{count, plural, one {{shown} was already in this project} other {{shown} were already in this project}}",
-    ),
+    note: ({ count, shown }: Amount) =>
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ shown }} was already in this project`,
+          other: part`${{ shown }} were already in this project`,
+        },
+      )}`,
   },
   pinned: {
     headline: {
-      pdf: msg(
-        "{count, plural, one {{shown} PDF was already in My Library and is in this project now} other {{shown} PDFs were already in My Library and are in this project now}}",
-      ),
-      reference: msg(
-        "{count, plural, one {{shown} reference was already in My Library and is in this project now} other {{shown} references were already in My Library and are in this project now}}",
-      ),
+      pdf: ({ count, shown }: Amount) =>
+        msg`${plural(
+          { count },
+          {
+            one: part`${{ shown }} PDF was already in My Library and is in this project now`,
+            other: part`${{ shown }} PDFs were already in My Library and are in this project now`,
+          },
+        )}`,
+      reference: ({ count, shown }: Amount) =>
+        msg`${plural(
+          { count },
+          {
+            one: part`${{ shown }} reference was already in My Library and is in this project now`,
+            other: part`${{ shown }} references were already in My Library and are in this project now`,
+          },
+        )}`,
     },
-    note: msg(
-      "{count, plural, one {{shown} was already in My Library and is in this project now} other {{shown} were already in My Library and are in this project now}}",
-    ),
+    note: ({ count, shown }: Amount) =>
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ shown }} was already in My Library and is in this project now`,
+          other: part`${{ shown }} were already in My Library and are in this project now`,
+        },
+      )}`,
   },
   inLibrary: {
     headline: {
-      pdf: msg(
-        "{count, plural, one {{shown} PDF was already in My Library} other {{shown} PDFs were already in My Library}}",
-      ),
-      reference: msg(
-        "{count, plural, one {{shown} reference was already in My Library} other {{shown} references were already in My Library}}",
-      ),
+      pdf: ({ count, shown }: Amount) =>
+        msg`${plural(
+          { count },
+          {
+            one: part`${{ shown }} PDF was already in My Library`,
+            other: part`${{ shown }} PDFs were already in My Library`,
+          },
+        )}`,
+      reference: ({ count, shown }: Amount) =>
+        msg`${plural(
+          { count },
+          {
+            one: part`${{ shown }} reference was already in My Library`,
+            other: part`${{ shown }} references were already in My Library`,
+          },
+        )}`,
     },
-    note: msg(
-      "{count, plural, one {{shown} was already in My Library} other {{shown} were already in My Library}}",
-    ),
+    note: ({ count, shown }: Amount) =>
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ shown }} was already in My Library`,
+          other: part`${{ shown }} were already in My Library`,
+        },
+      )}`,
   },
-} as const satisfies Record<string, { headline: Record<Noun, string>; note: string }>;
+} as const satisfies Record<string, { headline: Record<Noun, Copy>; note: Copy }>;
 
 const REVIEW_NOTES = {
-  project: msg(
-    "{count, plural, one {{shown} may already be in this project and was not imported} other {{shown} may already be in this project and were not imported}}",
-  ),
-  library: msg(
-    "{count, plural, one {{shown} may already be in My Library and was not imported} other {{shown} may already be in My Library and were not imported}}",
-  ),
-} as const satisfies Record<Place, string>;
+  project: ({ count, shown }: Amount) =>
+    msg`${plural(
+      { count },
+      {
+        one: part`${{ shown }} may already be in this project and was not imported`,
+        other: part`${{ shown }} may already be in this project and were not imported`,
+      },
+    )}`,
+  library: ({ count, shown }: Amount) =>
+    msg`${plural(
+      { count },
+      {
+        one: part`${{ shown }} may already be in My Library and was not imported`,
+        other: part`${{ shown }} may already be in My Library and were not imported`,
+      },
+    )}`,
+} as const satisfies Record<Place, Copy>;
 
 /** What a finished import did, counted from its items, with the reference file's exceptions. */
 export function describeImport(
@@ -373,45 +521,47 @@ export function describeImport(
   let headline: string;
   const added = fresh + fromLibrary;
   if (referenceFile && referenceFile.report.entryCount === 0) {
-    headline = resolve(IMPORT_LABELS.noReferences, { name: referenceFile.name });
+    headline = resolve(IMPORT_LABELS.noReferences(referenceFile.name));
   } else if (added > 0) {
     headline =
       target === "library"
-        ? resolve(ADDED_HEADLINES.library[noun], amount(fresh))
+        ? resolve(ADDED_HEADLINES.library[noun](amount(fresh)))
         : fromLibrary === 0
-          ? resolve(ADDED_HEADLINES.project[noun], amount(fresh))
+          ? resolve(ADDED_HEADLINES.project[noun](amount(fresh)))
           : fresh === 0
-            ? resolve(ADDED_HEADLINES.fromLibrary[noun], amount(fromLibrary))
-            : resolve(ADDED_HEADLINES.mixed[noun], {
-                ...amount(added),
-                fresh: fresh.toLocaleString(),
-                fromLibrary: fromLibrary.toLocaleString(),
-              });
+            ? resolve(ADDED_HEADLINES.fromLibrary[noun](amount(fromLibrary)))
+            : resolve(
+                ADDED_HEADLINES.mixed[noun]({
+                  ...amount(added),
+                  fresh: fresh.toLocaleString(),
+                  fromLibrary: fromLibrary.toLocaleString(),
+                }),
+              );
   } else if (attached > 0) {
-    headline = resolve(ATTACHED.headline[place][noun], amount(attached));
+    headline = resolve(ATTACHED.headline[place][noun](amount(attached)));
   } else if (present.length > 0) {
     const [first] = present.splice(0, 1);
-    headline = resolve(first!.copy.headline[noun], amount(first!.count));
+    headline = resolve(first!.copy.headline[noun](amount(first!.count)));
   } else if (operation?.state === "cancelled") {
     headline = resolve(IMPORT_LABELS.stoppedBeforeAnything);
   } else {
     headline = referenceFile
-      ? resolve(IMPORT_LABELS.nothingFrom, { name: referenceFile.name })
+      ? resolve(IMPORT_LABELS.nothingFrom(referenceFile.name))
       : resolve(IMPORT_LABELS.nothing);
   }
   if (added > 0 && attached > 0) {
-    notes.push(resolve(ATTACHED.note[place], amount(attached)));
+    notes.push(resolve(ATTACHED.note[place](amount(attached))));
   }
-  notes.push(...present.map((entry) => resolve(entry.copy.note, amount(entry.count))));
+  notes.push(...present.map((entry) => resolve(entry.copy.note(amount(entry.count)))));
   // What a PDF import could not find is said here, not left for the person to come across.
   const toCheck = pdfs && input.detailsMissing ? freshIds.filter(input.detailsMissing) : [];
   if (toCheck.length > 0) {
-    notes.push(resolve(IMPORT_LABELS.toCheck, amount(toCheck.length)));
+    notes.push(resolve(IMPORT_LABELS.toCheck(amount(toCheck.length))));
   }
   // Kept as its own source; Possible duplicates offers the merge.
   const versions = input.hasOtherVersion ? freshIds.filter(input.hasOtherVersion).length : 0;
   if (versions > 0) {
-    notes.push(resolve(IMPORT_LABELS.versions, amount(versions)));
+    notes.push(resolve(IMPORT_LABELS.versions(amount(versions))));
   }
   const file =
     referenceFile && referenceFile.report.entryCount > 0
@@ -425,9 +575,9 @@ export function describeImport(
         )
       : { notes: [], details: [] };
   notes.push(...file.notes);
-  if (review > 0) notes.push(resolve(REVIEW_NOTES[place], amount(review)));
-  if (failed > 0) notes.push(resolve(IMPORT_LABELS.failed, amount(failed)));
-  if (unprocessed > 0) notes.push(resolve(IMPORT_LABELS.unprocessed, amount(unprocessed)));
+  if (review > 0) notes.push(resolve(REVIEW_NOTES[place](amount(review))));
+  if (failed > 0) notes.push(resolve(IMPORT_LABELS.failed(amount(failed))));
+  if (unprocessed > 0) notes.push(resolve(IMPORT_LABELS.unprocessed(amount(unprocessed))));
   return {
     tone: failed > 0 ? "error" : added > 0 ? "success" : "info",
     headline,

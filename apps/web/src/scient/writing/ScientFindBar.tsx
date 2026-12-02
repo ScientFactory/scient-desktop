@@ -90,17 +90,14 @@ export function ScientFindBar({
     snapshot.findQuery === ""
       ? null
       : noMatches
-        ? gt("No results")
-        : gt("{current} of {total}", {
-            current: snapshot.findActiveIndex + 1,
-            total: snapshot.findMatchCount,
-          });
+        ? gt`No results`
+        : gt`${{ current: snapshot.findActiveIndex + 1 }} of ${{ total: snapshot.findMatchCount }}`;
 
   return (
     <div
       className="scient-markdown-find-bar flex flex-col gap-1 border-b border-border/80 bg-background/95 px-2 py-1 backdrop-blur-xs"
       role="search"
-      aria-label={gt("Find and replace")}
+      aria-label={gt`Find and replace`}
       onKeyDown={(event) => {
         if (!event.defaultPrevented && !event.nativeEvent.isComposing && event.key === "Escape") {
           event.preventDefault();
@@ -111,7 +108,7 @@ export function ScientFindBar({
       <div className="flex items-center gap-1">
         {snapshot.editable ? (
           <DockButton
-            label={replaceOpen ? gt("Hide replace") : gt("Show replace")}
+            label={replaceOpen ? gt`Hide replace` : gt`Show replace`}
             icon={
               <ChevronRight
                 className={cn(
@@ -129,8 +126,8 @@ export function ScientFindBar({
           <InputGroupInput
             ref={inputRef}
             size="sm"
-            aria-label={gt("Find text")}
-            placeholder={gt("Find", { $context: "search field placeholder" })}
+            aria-label={gt`Find text`}
+            placeholder={gt({ context: "search field placeholder" })`Find`}
             type="search"
             value={snapshot.findQuery}
             onChange={(event) => configure({ query: event.target.value })}
@@ -161,26 +158,26 @@ export function ScientFindBar({
         </InputGroup>
 
         <DockButton
-          label={gt("Match case")}
+          label={gt`Match case`}
           icon={<CaseSensitive className={findIconClassName} />}
           active={snapshot.findCaseSensitive}
           onClick={() => configure({ caseSensitive: !snapshot.findCaseSensitive })}
         />
         <DockButton
-          label={gt("Match whole word")}
+          label={gt`Match whole word`}
           icon={<WholeWord className={findIconClassName} />}
           active={snapshot.findWholeWord}
           onClick={() => configure({ wholeWord: !snapshot.findWholeWord })}
         />
         <DockButton
-          label={gt("Previous match")}
+          label={gt`Previous match`}
           icon={<ChevronUp className={findIconClassName} />}
           disabled={snapshot.findMatchCount === 0}
           shortcut={scientMarkdownShortcut("findPrevious")}
           onClick={() => controller.navigateFind(-1)}
         />
         <DockButton
-          label={gt("Next match")}
+          label={gt`Next match`}
           icon={<ChevronDown className={findIconClassName} />}
           disabled={snapshot.findMatchCount === 0}
           shortcut={scientMarkdownShortcut("findNext")}
@@ -188,7 +185,7 @@ export function ScientFindBar({
         />
         <div className="ms-auto">
           <DockButton
-            label={gt("Close")}
+            label={gt`Close`}
             icon={<X className={findIconClassName} />}
             shortcut={scientMarkdownShortcut("close")}
             onClick={close}
@@ -204,8 +201,8 @@ export function ScientFindBar({
           >
             <InputGroupInput
               size="sm"
-              aria-label={gt("Replacement text")}
-              placeholder={gt("Replace", { $context: "replacement text field placeholder" })}
+              aria-label={gt`Replacement text`}
+              placeholder={gt({ context: "replacement text field placeholder" })`Replace`}
               type="text"
               value={replacement}
               onChange={(event) => setReplacement(event.target.value)}
@@ -222,14 +219,14 @@ export function ScientFindBar({
             />
           </InputGroup>
           <DockButton
-            label={gt("Replace current match")}
+            label={gt`Replace current match`}
             icon={<Replace className={findIconClassName} />}
             disabled={snapshot.findMatchCount === 0}
             shortcut={scientMarkdownShortcut("replaceCurrent")}
             onClick={() => controller.replaceFind(replacement, false)}
           />
           <DockButton
-            label={gt("Replace all matches")}
+            label={gt`Replace all matches`}
             icon={<ReplaceAll className={findIconClassName} />}
             disabled={snapshot.findMatchCount === 0}
             onClick={() => controller.replaceFind(replacement, true)}

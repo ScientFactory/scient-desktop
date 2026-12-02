@@ -28,7 +28,7 @@ export function CustomMathActionDialog({
       }}
     >
       <DialogPopup data-keybinding-capture="">
-        <DialogTitle>{action ? gt("Edit math action") : gt("New math action")}</DialogTitle>
+        <DialogTitle>{action ? gt`Edit math action` : gt`New math action`}</DialogTitle>
         <form
           className="space-y-4 pt-3"
           onSubmit={(event) => {
@@ -48,7 +48,7 @@ export function CustomMathActionDialog({
               saveKeyboardPreferences({ ...original.preferences, customMath: commands }, original);
               onClose();
             } catch (cause) {
-              setError(cause instanceof Error ? cause.message : gt("Could not save the action."));
+              setError(cause instanceof Error ? cause.message : gt`Could not save the action.`);
             }
           }}
         >

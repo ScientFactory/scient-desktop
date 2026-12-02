@@ -58,7 +58,7 @@ export function MathInputTools({
   const matches = matchingMathCommands(panel.query, messages);
   const run = (id: string) => {
     if (controller.execute(id)) controller.close();
-    else setError(gt("This command is unavailable at the current selection."));
+    else setError(gt`This command is unavailable at the current selection.`);
   };
   return (
     <span className="scient-math-tools" data-scient-math-tools="true" contentEditable={false}>
@@ -70,14 +70,14 @@ export function MathInputTools({
       {anchor ? null : (
         <ScientTooltip
           content={
-            gt("Math and symbols") +
+            gt`Math and symbols` +
             (shortcutLabel("math.palette") ? " (" + shortcutLabel("math.palette") + ")" : "")
           }
         >
           <button
             ref={trigger}
             type="button"
-            aria-label={gt("Insert math or symbol")}
+            aria-label={gt`Insert math or symbol`}
             aria-expanded={panel.open}
             aria-controls={panel.open ? panelId : undefined}
             onMouseDown={(event) => event.preventDefault()}
@@ -108,7 +108,7 @@ export function MathInputTools({
             finalFocus={false}
             data-keybinding-capture=""
             data-scient-math-tools="true"
-            aria-label={gt("Math and symbols")}
+            aria-label={gt`Math and symbols`}
           >
             <span
               id={panelId}
@@ -127,7 +127,7 @@ export function MathInputTools({
                 </strong>
                 <button
                   type="button"
-                  aria-label={gt("Close math palette")}
+                  aria-label={gt`Close math palette`}
                   onClick={() => controller.close()}
                 >
                   ×
@@ -149,8 +149,8 @@ export function MathInputTools({
               </span>
               <input
                 ref={searchInput}
-                aria-label={gt("Find a math symbol or command")}
-                placeholder={gt("Search: alpha, fraction, arrow…")}
+                aria-label={gt`Find a math symbol or command`}
+                placeholder={gt`Search: alpha, fraction, arrow…`}
                 value={panel.query}
                 onChange={(event) => controller.search(event.target.value)}
                 onKeyDown={(event) => {
@@ -209,7 +209,7 @@ export function MathInputTools({
                 <label>
                   <T>Matrix</T>{" "}
                   <select
-                    aria-label={gt("Matrix style")}
+                    aria-label={gt`Matrix style`}
                     value={environment}
                     onChange={(event) => setEnvironment(event.target.value as MatrixEnvironment)}
                   >
@@ -223,7 +223,7 @@ export function MathInputTools({
                 <label>
                   <T>Rows</T>{" "}
                   <input
-                    aria-label={gt("Matrix rows")}
+                    aria-label={gt`Matrix rows`}
                     type="number"
                     min={1}
                     max={20}
@@ -234,7 +234,7 @@ export function MathInputTools({
                 <label>
                   <T>Columns</T>{" "}
                   <input
-                    aria-label={gt("Matrix columns")}
+                    aria-label={gt`Matrix columns`}
                     type="number"
                     min={1}
                     max={20}
@@ -256,9 +256,7 @@ export function MathInputTools({
                       controller.close();
                     else
                       setError(
-                        gt(
-                          "Use whole dimensions from 1 to 20 and place the caret in an editable equation or paragraph.",
-                        ),
+                        gt`Use whole dimensions from 1 to 20 and place the caret in an editable equation or paragraph.`,
                       );
                   }}
                 >
@@ -272,7 +270,7 @@ export function MathInputTools({
                     key={action}
                     onClick={() => {
                       if (controller.execute(`math.matrix.${action}`)) controller.close();
-                      else setError(gt("Place the caret inside a supported matrix cell first."));
+                      else setError(gt`Place the caret inside a supported matrix cell first.`);
                     }}
                   >
                     {messages(MATRIX_ACTION_LABELS[action])}
