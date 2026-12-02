@@ -14,6 +14,9 @@ import {
 const toolError = (code: ScientHandoffSummaryReadToolError["code"], message: string) =>
   new ScientHandoffSummaryReadToolError({ code, message });
 
+/** Longer than any webhook address the server prints. */
+const WEBHOOK_ADDRESS_MARGIN = 1_024;
+
 const readFailed = (threadId: ThreadId) => () =>
   toolError("orchestration_error", `Thread ${threadId} could not be read.`);
 
@@ -35,22 +38,25 @@ export const readHandoffSummaryForInvocation = Effect.fn("ScientThreadsToolkit.r
     if (target === null || target.deletedAt !== null)
       return yield* toolError("thread_not_found", "The thread was not found.");
     // Tokens are withheld before paging, so a page that starts inside one cannot show its rest.
-    const parts: Array<string> = [];
-    const found = yield* projections
-      .getContextHandoffSummaryPage(
-        input.threadId,
-        input.contextHandoffId,
-        0,
-        HANDOFF_SUMMARY_PAGE_CHARS,
-        (part) => Effect.sync(() => void parts.push(part)),
-      )
-      .pipe(Effect.mapError(readFailed(input.threadId)));
-    if (found === null)
-      return yield* toolError("thread_not_found", "That handoff is not retained by this thread.");
-    const text = withoutWebhookUrlToken(parts.join(""));
+    // Offsets count the withheld text. The read stops a margin past the page, so a webhook
+    // address cut at the read's end lies beyond the page; it reads further if withholding
+    // shortened the text below that.
     const offset = input.textOffset ?? 0;
     const end = offset + HANDOFF_SUMMARY_PAGE_CHARS;
-    return { text: text.slice(offset, end), nextTextOffset: end < text.length ? end : null };
+    let readChars = end + WEBHOOK_ADDRESS_MARGIN;
+    for (;;) {
+      const read = yield* projections
+        .getContextHandoffSummaryPage(input.threadId, input.contextHandoffId, 0, readChars)
+        .pipe(Effect.mapError(readFailed(input.threadId)));
+      if (read === null)
+        return yield* toolError("thread_not_found", "That handoff is not retained by this thread.");
+      const text = withoutWebhookUrlToken(read.text);
+      if (read.nextTextOffset === null)
+        return { text: text.slice(offset, end), nextTextOffset: end < text.length ? end : null };
+      if (text.length >= end + WEBHOOK_ADDRESS_MARGIN)
+        return { text: text.slice(offset, end), nextTextOffset: end };
+      readChars *= 2;
+    }
   },
 );
 
