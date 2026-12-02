@@ -3503,8 +3503,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           providerEntriesByEnvironment.get(thread.environmentId) ?? EMPTY_PROVIDER_ENTRIES
         }
         timestampFormat={timestampFormat}
-        snoozeNow={snoozeNow}
-        onThreadClick={handleThreadClick}
+        onThreadClick={handleThreadClickStable}
         onThreadActivate={navigateToThread}
         onStartRename={startThreadRename}
         onRenameTitleChange={setRenamingTitle}
@@ -3513,7 +3512,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         isRenaming={renamingThreadKey === threadKey}
         renamingTitle={renamingThreadKey === threadKey ? renamingTitle : ""}
         onContextMenu={handleThreadContextMenu}
-        onSettle={attemptSettle}
+        onSettle={attemptSettleStable}
         onUnsettle={attemptUnsettle}
         onSnooze={attemptSnooze}
         onUnsnooze={attemptUnsnooze}
@@ -4153,7 +4152,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             EMPTY_PROVIDER_ENTRIES
                           }
                           timestampFormat={timestampFormat}
-                          snoozeNow={snoozeNow}
                           onThreadClick={handleThreadClickStable}
                           onThreadActivate={navigateToThread}
                           onStartRename={startThreadRename}

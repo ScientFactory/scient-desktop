@@ -36,7 +36,7 @@ const NOTES = {
     worksShown: string;
     detail: string;
   }) =>
-    msg`${plural({ count: entries }, { one: part`${{ entriesShown }} entry`, other: part`${{ entriesShown }} entries` })} describe ${plural({ count: works }, { one: part`${{ worksShown }} work`, other: part`${{ worksShown }} works` })}; ${{ detail }}`,
+    msg`${plural({ entries }, { one: part`${{ entriesShown }} entry`, other: part`${{ entriesShown }} entries` })} describe ${plural({ works }, { one: part`${{ worksShown }} work`, other: part`${{ worksShown }} works` })}; ${{ detail }}`,
   eachRepeated: msg("each repeated entry's key cites the work it repeats"),
   taken: ({ key }: { key: string }) =>
     msg`${{ key }} already cites another source in this project, which keeps it`,

@@ -32295,25 +32295,23 @@
   ],
   "28d8548411c9ae90": [["key"], " 在文件中出现了两次"],
   "55d18c33df6d1cd4": [["key"], " 与 ", ["sameAs"], " 引用的是同一篇论文"],
-  "b5541019f3ee61de": [
+  "ab8022adf0b01603": [
     [
-      "count",
+      "entries",
       "plural",
       {
-        "one": [["entriesShown"], " entry"],
-        "other": [["entriesShown"], " entries"]
+        "other": [["entriesShown"], " 个条目"]
       }
     ],
-    " describe ",
+    "描述了 ",
     [
-      "count",
+      "works",
       "plural",
       {
-        "one": [["worksShown"], " work"],
-        "other": [["worksShown"], " works"]
+        "other": [["worksShown"], " 部作品"]
       }
     ],
-    "; ",
+    "；",
     ["detail"]
   ],
   "4e07fc3cbbbf47fb": "每个重复条目的键引用其所重复的作品",
@@ -32540,25 +32538,29 @@
   "2675a565911dab3d": "仅在另一个版本中的记录",
   "3e51295d730ebd9b": "由智能体",
   "0f3898b9c1ff40eb": [["count"], " 条结果"],
-  "14c65c74724fab07": [
+  "73476e859b409dd1": [
     [
       "count",
       "plural",
       {
-        "one": [["shown"], " record (", ["onlyShown"], " only in this version)"],
-        "other": [["shown"], " records (", ["onlyShown"], " only in this version)"]
+        "other": [["shown"], " 条记录"]
       }
-    ]
+    ],
+    "（",
+    ["onlyShown"],
+    " 条仅在此版本中）"
   ],
-  "4cf88f28f71fe1ee": [
+  "9ef9bd964dfeee06": [
     [
       "count",
       "plural",
       {
-        "one": [["shown"], " record (", ["onlyShown"], " only in the other version)"],
-        "other": [["shown"], " records (", ["onlyShown"], " only in the other version)"]
+        "other": [["shown"], " 条记录"]
       }
-    ]
+    ],
+    "（",
+    ["onlyShown"],
+    " 条仅在另一个版本中）"
   ],
   "6bd925cced336f7a": [
     [

@@ -2,18 +2,10 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import {
   AntigravitySettings,
   ProviderDriverKind,
-  type ProviderInstallState,
   ProviderSetupError,
   RuntimeMode,
-  type ServerProvider,
   settingsSecretLiteral,
 } from "@t3tools/contracts";
-import {
-  createProviderVersionAdvisory,
-  makeManualOnlyProviderMaintenanceCapabilities,
-  type ProviderMaintenanceCapabilities,
-} from "@t3tools/provider-core/server/maintenanceResolver";
-import type { ProviderMaintenanceManagedAction } from "@t3tools/provider-core/server/maintenance";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
@@ -133,52 +125,6 @@ const REFRESH_FAILED =
   "Could not refresh Antigravity models. The previous model list is unchanged.";
 const PYTHON_SOCKS_REQUIRED = "python-socks is required to use a SOCKS proxy";
 
-const INSTALLING_PHASES: ReadonlySet<ProviderInstallState["phase"]> = new Set([
-  "downloading",
-  "extracting",
-  "verifying",
-]);
-
-/**
- * The managed runtime can only move to the release the installation offers, so any other
- * version is behind it, the same rule as the setup section's update button.
- */
-function antigravityMaintenanceCapabilities(
-  state: ProviderInstallState | undefined,
-  run: ProviderMaintenanceManagedAction["run"],
-): ProviderMaintenanceCapabilities {
-  const manual = makeManualOnlyProviderMaintenanceCapabilities({
-    provider: DRIVER,
-    packageName: null,
-  });
-  if (state?.installedVersion == null) return manual;
-  return {
-    ...manual,
-    latestVersion: state.version,
-    compareVersions: (current, latest) => (current === latest ? 0 : -1),
-    managedUpdate: { lockKey: `${DRIVER}-managed`, run },
-  };
-}
-
-// The install state names the active runtime; the snapshot's version waits for the next probe.
-function withVersionAdvisory(
-  snapshot: ServerProvider,
-  state: ProviderInstallState | undefined,
-  run: ProviderMaintenanceManagedAction["run"],
-): ServerProvider {
-  if (state?.installedVersion == null || state.version === null) return snapshot;
-  return {
-    ...snapshot,
-    versionAdvisory: createProviderVersionAdvisory({
-      driver: DRIVER,
-      currentVersion: state.installedVersion,
-      latestVersion: state.version,
-      checkedAt: snapshot.checkedAt,
-      maintenanceCapabilities: antigravityMaintenanceCapabilities(state, run),
-    }),
-  };
-}
-
 // Keep upstream diagnostics in cause; only recognized, fixed text reaches clients.
 function refreshFailureDetail(cause: unknown) {
   return isAcpRequestError(cause) &&
@@ -240,7 +186,6 @@ export const AntigravityDriver: ScientProviderDriver<
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const host = yield* ProviderHost.ProviderHost;
     const selfInvocation = yield* resolveSelfInvocation();
-    const driverScope = yield* Effect.scope;
     const installation = yield* AntigravityInstallation.AntigravityInstallation;
     const loggers = yield* ProviderEventLoggers.ProviderEventLoggers;
     const modelCatalog = yield* ModelCatalog.ModelCatalog;
@@ -340,61 +285,12 @@ export const AntigravityDriver: ScientProviderDriver<
       stampBaseIdentity,
     });
     // SCIENT-FORK:END
-    // A custom executable path takes precedence over the managed runtime.
-    const managedRuntimeState = installation.state.pipe(
-      Effect.map((state) => (settings.binaryPath.trim() === "" ? state : undefined)),
-    );
-    const updateChecksEnabled = host.settings.get.pipe(
-      Effect.map((current) => current.enableProviderUpdateChecks),
-      Effect.orElseSucceed(() => true),
-    );
-    const updateManagedRuntime: ProviderMaintenanceManagedAction["run"] = Effect.fn(
-      "AntigravityDriver.updateManagedRuntime",
-    )(function* (onProgress) {
-      const started = yield* installation.start;
-      // Download progress repeats one state many times, so each phase reports once.
-      const finished = yield* installation.changes.pipe(
-        Stream.takeUntil(
-          (state) =>
-            state.operationId !== started.operationId || !INSTALLING_PHASES.has(state.phase),
-        ),
-        Stream.changesWith(
-          (previous, next) => previous.phase === next.phase && previous.message === next.message,
-        ),
-        Stream.tap((state) =>
-          state.message !== null && INSTALLING_PHASES.has(state.phase)
-            ? onProgress(state.message)
-            : Effect.void,
-        ),
-        Stream.runLast,
-        Effect.map(Option.getOrElse(() => started)),
-      );
-      if (finished.phase !== "succeeded") {
-        return yield* new AntigravityInstallation.AntigravityInstallationError({
-          operation: "update",
-          detail: finished.message ?? "Could not update the Antigravity runtime.",
-        });
-      }
-    });
-    const resolveMaintenance = managedRuntimeState.pipe(
-      Effect.map((state) => antigravityMaintenanceCapabilities(state, updateManagedRuntime)),
-    );
     // The manifest supplies catalog labels and known generation metadata;
     // preserve the account's native legacy status for unlisted models.
     const classifyModels = (draft: ServerProviderDraft) =>
-      Effect.all([currentCatalog, managedRuntimeState, updateChecksEnabled]).pipe(
-        Effect.flatMap(([catalog, state, checksEnabled]) =>
-          stampIdentity(
-            ModelCatalog.applyModelCatalog(draft, catalog, antigravityCatalogMatching),
-          ).pipe(
-            Effect.map((snapshot) =>
-              withVersionAdvisory(
-                snapshot,
-                checksEnabled ? state : undefined,
-                updateManagedRuntime,
-              ),
-            ),
-          ),
+      currentCatalog.pipe(
+        Effect.flatMap((catalog) =>
+          stampIdentity(ModelCatalog.applyModelCatalog(draft, catalog, antigravityCatalogMatching)),
         ),
       );
 
@@ -755,11 +651,6 @@ export const AntigravityDriver: ScientProviderDriver<
           detail: authConfigIssue,
         });
       }
-      // Rate-limited and gated on the update-checks setting inside the installation. Runs before
-      // resolution, so a runtime this release refuses is still offered its update.
-      if ((yield* managedRuntimeState)?.installedVersion != null) {
-        yield* Effect.forkIn(installation.checkForUpdate, driverScope);
-      }
       const executable = yield* installation.resolve(settings.binaryPath, processEnvironment).pipe(
         Effect.mapError(
           (cause) =>
@@ -826,31 +717,6 @@ export const AntigravityDriver: ScientProviderDriver<
     const provider = yield* makeAntigravityProvider(settings, {
       environment: processEnvironment,
       stampIdentity: classifyModels,
-      resolveMaintenance,
-      snapshotInputChanges: Stream.merge(
-        installation.changes.pipe(
-          Stream.changesWith(
-            (previous, next) =>
-              previous.version === next.version &&
-              previous.installedVersion === next.installedVersion,
-          ),
-        ),
-        host.settings.changes.pipe(
-          Stream.map((current) => current.enableProviderUpdateChecks),
-          Stream.changes,
-          Stream.tap((checksEnabled) =>
-            checksEnabled
-              ? managedRuntimeState.pipe(
-                  Effect.flatMap((state) =>
-                    state?.installedVersion != null
-                      ? Effect.forkIn(installation.checkForUpdate, driverScope)
-                      : Effect.void,
-                  ),
-                )
-              : Effect.void,
-          ),
-        ),
-      ),
       probe,
       probeUsage: usage.probe,
       clearUsage: usage.clear,
@@ -1053,7 +919,6 @@ export const AntigravityDriver: ScientProviderDriver<
       pluginActions: plugins.actions,
       nativeInventoryChanges: plugins.reports,
       // SCIENT-FORK:END
-      invalidateCaches: installation.invalidateUpdateCheck,
       // SCIENT-FORK: catalog reads take turns (see refreshGate).
       refreshModels: () => refreshGate.withPermits(1)(refreshModels()),
     } satisfies ScientProviderInstance;

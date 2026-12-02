@@ -703,7 +703,6 @@ type SidebarThreadRowProps = {
   projectDisplayName: string | null;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   timestampFormat: TimestampFormat;
-  snoozeNow: string;
   onThreadClick: (event: ReactMouseEvent, threadRef: ScopedThreadRef) => void;
   onThreadActivate: (threadRef: ScopedThreadRef) => void;
   onStartRename: (threadRef: ScopedThreadRef, title: string) => void;
@@ -1120,10 +1119,11 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
   // never reopen. The gate's clock is state, reset with the thread.
   const [snoozeGateClock, setSnoozeGateClock] = useState(() => ({
     thread,
-    now: props.snoozeNow,
+    now: new Date().toISOString(),
   }));
   if (snoozeGateClock.thread !== thread) {
-    setSnoozeGateClock({ thread, now: props.snoozeNow });
+    // oxlint-disable-next-line react/purity -- Reseeds the snooze gate clock only in the render-phase adjustment that runs when the thread changes.
+    setSnoozeGateClock({ thread, now: new Date().toISOString() });
   }
   const snoozeGateNow = snoozeGateClock.now;
   const snoozeGateExpiryMs = hasQueuedTurnStart(thread, { now: snoozeGateNow })

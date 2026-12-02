@@ -34682,25 +34682,25 @@
   ],
   "28d8548411c9ae90": [["key"], " apparaît deux fois dans le fichier"],
   "55d18c33df6d1cd4": [["key"], " cite le même article que ", ["sameAs"]],
-  "b5541019f3ee61de": [
+  "ab8022adf0b01603": [
     [
-      "count",
+      "entries",
       "plural",
       {
-        "one": [["entriesShown"], " entry"],
-        "other": [["entriesShown"], " entries"]
+        "one": [["entriesShown"], " entrée décrit"],
+        "other": [["entriesShown"], " entrées décrivent"]
       }
     ],
-    " describe ",
+    " ",
     [
-      "count",
+      "works",
       "plural",
       {
-        "one": [["worksShown"], " work"],
-        "other": [["worksShown"], " works"]
+        "one": [["worksShown"], " œuvre"],
+        "other": [["worksShown"], " œuvres"]
       }
     ],
-    "; ",
+    " ; ",
     ["detail"]
   ],
   "4e07fc3cbbbf47fb": "la clé de chaque entrée répétée cite l’œuvre qu’elle répète",
@@ -34952,25 +34952,31 @@
   "2675a565911dab3d": "Un enregistrement uniquement dans l’autre version",
   "3e51295d730ebd9b": "par un agent",
   "0f3898b9c1ff40eb": [["count"], " résultats"],
-  "14c65c74724fab07": [
+  "73476e859b409dd1": [
     [
       "count",
       "plural",
       {
-        "one": [["shown"], " record (", ["onlyShown"], " only in this version)"],
-        "other": [["shown"], " records (", ["onlyShown"], " only in this version)"]
+        "one": [["shown"], " enregistrement"],
+        "other": [["shown"], " enregistrements"]
       }
-    ]
+    ],
+    " (",
+    ["onlyShown"],
+    " uniquement dans cette version)"
   ],
-  "4cf88f28f71fe1ee": [
+  "9ef9bd964dfeee06": [
     [
       "count",
       "plural",
       {
-        "one": [["shown"], " record (", ["onlyShown"], " only in the other version)"],
-        "other": [["shown"], " records (", ["onlyShown"], " only in the other version)"]
+        "one": [["shown"], " enregistrement"],
+        "other": [["shown"], " enregistrements"]
       }
-    ]
+    ],
+    " (",
+    ["onlyShown"],
+    " uniquement dans l’autre version)"
   ],
   "6bd925cced336f7a": [
     [

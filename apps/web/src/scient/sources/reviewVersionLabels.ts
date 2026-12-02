@@ -212,11 +212,11 @@ export function searchText(
         : resolve(msg`${{ count: count(side.resultCount) }} results`),
       only === "here" && side.recordsOnlyThisSide > 0
         ? resolve(
-            msg`${plural({ count: side.records }, { one: part`${{ shown }} record (${{ onlyShown }} only in this version)`, other: part`${{ shown }} records (${{ onlyShown }} only in this version)` })}`,
+            msg`${plural({ count: side.records }, { one: part`${{ shown }} record`, other: part`${{ shown }} records` })} (${{ onlyShown }} only in this version)`,
           )
         : only === "other" && side.recordsOnlyThisSide > 0
           ? resolve(
-              msg`${plural({ count: side.records }, { one: part`${{ shown }} record (${{ onlyShown }} only in the other version)`, other: part`${{ shown }} records (${{ onlyShown }} only in the other version)` })}`,
+              msg`${plural({ count: side.records }, { one: part`${{ shown }} record`, other: part`${{ shown }} records` })} (${{ onlyShown }} only in the other version)`,
             )
           : resolve(
               msg`${plural({ count: side.records }, { one: part`${{ shown }} record`, other: part`${{ shown }} records` })}`,

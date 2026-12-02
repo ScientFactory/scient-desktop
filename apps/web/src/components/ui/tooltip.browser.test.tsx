@@ -114,13 +114,15 @@ it("keeps a fading shared tooltip in place when the combobox list scrolls", asyn
         <ComboboxTrigger>Projects</ComboboxTrigger>
         <ComboboxPopup render={<TooltipScrollDismissArea holdPositionOnExit />}>
           <ComboboxList>
-            <div className="h-20" />
+            {/* SCIENT-FORK:START — Scient's Tailwind skips test files, so size the spacers inline. */}
+            <div style={{ height: 80 }} />
             <ComboboxItem value="project">
               <SharedTooltipTrigger render={<span />} label="Project path">
                 Project
               </SharedTooltipTrigger>
             </ComboboxItem>
-            <div className="h-160" />
+            <div style={{ height: 640 }} />
+            {/* SCIENT-FORK:END */}
           </ComboboxList>
         </ComboboxPopup>
       </Combobox>

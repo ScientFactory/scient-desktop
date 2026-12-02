@@ -311,9 +311,10 @@ describe("bounded binary previews", () => {
       await screen.getByRole("button", { name: "Back to archive" }).click();
       if (!openMember) throw new Error("Missing archive member request");
       expect(await act(openMember)).toMatchObject({ code: "archive-entry-too-large" });
-      expect(screen.getByRole("alert").query()?.textContent ?? "").not.toContain(
-        "Entry previews are limited to 10 MB.",
-      );
+      // SCIENT-FORK:START — Scient keeps the worker's message behind Details, so a text check
+      // would pass while an alert showed; the dismissed reply must show no failure at all.
+      expect(screen.getByRole("alert").query()).toBeNull();
+      // SCIENT-FORK:END
       expect(screen.getByRole("table", { name: "Archive entries" }).query()).not.toBeNull();
       const back = screen.getByRole("button", { name: "Back to archive" });
       await member.click();
@@ -323,9 +324,14 @@ describe("bounded binary previews", () => {
       });
       await member.click();
       await act(openMember);
-      await expect
-        .element(screen.getByRole("alert"))
-        .toHaveTextContent("Entry previews are limited to 10 MB.");
+      // SCIENT-FORK:START — the worker's message is behind Details.
+      await screen.getByRole("button", { name: "Details", exact: true }).click();
+      await vi.waitFor(() =>
+        expect(screen.container.querySelector('[role="alert"]')?.textContent).toContain(
+          "Entry previews are limited to 10 MB.",
+        ),
+      );
+      // SCIENT-FORK:END
     } finally {
       URL.revokeObjectURL(src);
     }

@@ -804,7 +804,6 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
                 projectDisplayName={sample.project.title}
                 providerEntryByInstanceId={entries}
                 timestampFormat={timestampFormat}
-                snoozeNow={new Date(now).toISOString()}
                 onThreadClick={noop}
                 onThreadActivate={noop}
                 onStartRename={noop}

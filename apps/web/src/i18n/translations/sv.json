@@ -34285,22 +34285,22 @@
   ],
   "28d8548411c9ae90": [["key"], " förekommer två gånger i filen"],
   "55d18c33df6d1cd4": [["key"], " citerar samma artikel som ", ["sameAs"]],
-  "b5541019f3ee61de": [
+  "ab8022adf0b01603": [
     [
-      "count",
+      "entries",
       "plural",
       {
-        "one": [["entriesShown"], " entry"],
-        "other": [["entriesShown"], " entries"]
+        "one": [["entriesShown"], " post"],
+        "other": [["entriesShown"], " poster"]
       }
     ],
-    " describe ",
+    " beskriver ",
     [
-      "count",
+      "works",
       "plural",
       {
-        "one": [["worksShown"], " work"],
-        "other": [["worksShown"], " works"]
+        "one": [["worksShown"], " verk"],
+        "other": [["worksShown"], " verk"]
       }
     ],
     "; ",
@@ -34564,25 +34564,31 @@
   "2675a565911dab3d": "En post bara i den andra versionen",
   "3e51295d730ebd9b": "av agent",
   "0f3898b9c1ff40eb": [["count"], " resultat"],
-  "14c65c74724fab07": [
+  "73476e859b409dd1": [
     [
       "count",
       "plural",
       {
-        "one": [["shown"], " record (", ["onlyShown"], " only in this version)"],
-        "other": [["shown"], " records (", ["onlyShown"], " only in this version)"]
+        "one": [["shown"], " post"],
+        "other": [["shown"], " poster"]
       }
-    ]
+    ],
+    " (",
+    ["onlyShown"],
+    " bara i den här versionen)"
   ],
-  "4cf88f28f71fe1ee": [
+  "9ef9bd964dfeee06": [
     [
       "count",
       "plural",
       {
-        "one": [["shown"], " record (", ["onlyShown"], " only in the other version)"],
-        "other": [["shown"], " records (", ["onlyShown"], " only in the other version)"]
+        "one": [["shown"], " post"],
+        "other": [["shown"], " poster"]
       }
-    ]
+    ],
+    " (",
+    ["onlyShown"],
+    " bara i den andra versionen)"
   ],
   "6bd925cced336f7a": [
     [

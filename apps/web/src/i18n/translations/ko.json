@@ -32874,25 +32874,23 @@
   ],
   "28d8548411c9ae90": [["key"], "이(가) 파일에 두 번 나타납니다"],
   "55d18c33df6d1cd4": [["key"], "은(는) ", ["sameAs"], "과(와) 같은 논문을 인용합니다"],
-  "b5541019f3ee61de": [
+  "ab8022adf0b01603": [
     [
-      "count",
+      "entries",
       "plural",
       {
-        "one": [["entriesShown"], " entry"],
-        "other": [["entriesShown"], " entries"]
+        "other": ["항목 ", ["entriesShown"], "개"]
       }
     ],
-    " describe ",
+    "가 ",
     [
-      "count",
+      "works",
       "plural",
       {
-        "one": [["worksShown"], " work"],
-        "other": [["worksShown"], " works"]
+        "other": ["저작 ", ["worksShown"], "개"]
       }
     ],
-    "; ",
+    "를 설명합니다. ",
     ["detail"]
   ],
   "4e07fc3cbbbf47fb": "반복된 각 항목의 키는 반복 대상 저작을 인용합니다",
@@ -33130,25 +33128,29 @@
   "2675a565911dab3d": "다른 버전에만 있는 레코드",
   "3e51295d730ebd9b": "에이전트",
   "0f3898b9c1ff40eb": ["결과 ", ["count"], "개"],
-  "14c65c74724fab07": [
+  "73476e859b409dd1": [
     [
       "count",
       "plural",
       {
-        "one": [["shown"], " record (", ["onlyShown"], " only in this version)"],
-        "other": [["shown"], " records (", ["onlyShown"], " only in this version)"]
+        "other": ["레코드 ", ["shown"], "개"]
       }
-    ]
+    ],
+    "(이 버전에만 ",
+    ["onlyShown"],
+    "개)"
   ],
-  "4cf88f28f71fe1ee": [
+  "9ef9bd964dfeee06": [
     [
       "count",
       "plural",
       {
-        "one": [["shown"], " record (", ["onlyShown"], " only in the other version)"],
-        "other": [["shown"], " records (", ["onlyShown"], " only in the other version)"]
+        "other": ["레코드 ", ["shown"], "개"]
       }
-    ]
+    ],
+    "(다른 버전에만 ",
+    ["onlyShown"],
+    "개)"
   ],
   "6bd925cced336f7a": [
     [

@@ -33126,25 +33126,23 @@
   ],
   "28d8548411c9ae90": [["key"], " がファイル内に 2 回出現します"],
   "55d18c33df6d1cd4": [["key"], " は ", ["sameAs"], " と同じ論文を引用しています"],
-  "b5541019f3ee61de": [
+  "ab8022adf0b01603": [
     [
-      "count",
+      "entries",
       "plural",
       {
-        "one": [["entriesShown"], " entry"],
-        "other": [["entriesShown"], " entries"]
+        "other": [["entriesShown"], " 件のエントリー"]
       }
     ],
-    " describe ",
+    "が",
     [
-      "count",
+      "works",
       "plural",
       {
-        "one": [["worksShown"], " work"],
-        "other": [["worksShown"], " works"]
+        "other": [["worksShown"], " 件の文献"]
       }
     ],
-    "; ",
+    "を記述しています。",
     ["detail"]
   ],
   "4e07fc3cbbbf47fb": "重複している各エントリーのキーは、その重複元の文献を引用します",
@@ -33387,25 +33385,29 @@
   "2675a565911dab3d": "もう一方のバージョンにのみあるレコード",
   "3e51295d730ebd9b": "エージェントによる",
   "0f3898b9c1ff40eb": [["count"], " 件の結果"],
-  "14c65c74724fab07": [
+  "73476e859b409dd1": [
     [
       "count",
       "plural",
       {
-        "one": [["shown"], " record (", ["onlyShown"], " only in this version)"],
-        "other": [["shown"], " records (", ["onlyShown"], " only in this version)"]
+        "other": [["shown"], " 件のレコード"]
       }
-    ]
+    ],
+    " (このバージョンのみ ",
+    ["onlyShown"],
+    " 件)"
   ],
-  "4cf88f28f71fe1ee": [
+  "9ef9bd964dfeee06": [
     [
       "count",
       "plural",
       {
-        "one": [["shown"], " record (", ["onlyShown"], " only in the other version)"],
-        "other": [["shown"], " records (", ["onlyShown"], " only in the other version)"]
+        "other": [["shown"], " 件のレコード"]
       }
-    ]
+    ],
+    " (もう一方のバージョンのみ ",
+    ["onlyShown"],
+    " 件)"
   ],
   "6bd925cced336f7a": [
     [

@@ -34639,22 +34639,22 @@
   ],
   "28d8548411c9ae90": [["key"], " kommt in der Datei zweimal vor"],
   "55d18c33df6d1cd4": [["key"], " zitiert dasselbe Paper wie ", ["sameAs"]],
-  "b5541019f3ee61de": [
+  "ab8022adf0b01603": [
     [
-      "count",
+      "entries",
       "plural",
       {
-        "one": [["entriesShown"], " entry"],
-        "other": [["entriesShown"], " entries"]
+        "one": [["entriesShown"], " Eintrag beschreibt"],
+        "other": [["entriesShown"], " Einträge beschreiben"]
       }
     ],
-    " describe ",
+    " ",
     [
-      "count",
+      "works",
       "plural",
       {
-        "one": [["worksShown"], " work"],
-        "other": [["worksShown"], " works"]
+        "one": [["worksShown"], " Werk"],
+        "other": [["worksShown"], " Werke"]
       }
     ],
     "; ",
@@ -34927,25 +34927,31 @@
   "2675a565911dab3d": "Ein Datensatz nur in der anderen Version",
   "3e51295d730ebd9b": "von Agent",
   "0f3898b9c1ff40eb": [["count"], " Ergebnisse"],
-  "14c65c74724fab07": [
+  "73476e859b409dd1": [
     [
       "count",
       "plural",
       {
-        "one": [["shown"], " record (", ["onlyShown"], " only in this version)"],
-        "other": [["shown"], " records (", ["onlyShown"], " only in this version)"]
+        "one": [["shown"], " Datensatz"],
+        "other": [["shown"], " Datensätze"]
       }
-    ]
+    ],
+    " (",
+    ["onlyShown"],
+    " nur in dieser Version)"
   ],
-  "4cf88f28f71fe1ee": [
+  "9ef9bd964dfeee06": [
     [
       "count",
       "plural",
       {
-        "one": [["shown"], " record (", ["onlyShown"], " only in the other version)"],
-        "other": [["shown"], " records (", ["onlyShown"], " only in the other version)"]
+        "one": [["shown"], " Datensatz"],
+        "other": [["shown"], " Datensätze"]
       }
-    ]
+    ],
+    " (",
+    ["onlyShown"],
+    " nur in der anderen Version)"
   ],
   "6bd925cced336f7a": [
     [

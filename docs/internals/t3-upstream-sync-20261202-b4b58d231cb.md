@@ -52,10 +52,13 @@ committed as one merge of the exact target:
   `requestGTLocale` hook is removed.
 - **Migrations.** T3's migrations 123 and 124 are 128 (`WorkflowRunTagIndex`) and 129
   (`PullRequestThreadIndex`), after Scient's immutable ledger.
-- **Antigravity.** T3 #43423's sidebar Update button for an outdated managed runtime is adopted on
-  top of Scient's runtime identity and actions. T3's check that marks a pre-CLI install as needing
-  repair is not taken: Scient's installer supports the legacy CLI and the ACP harness, so that
-  check would flag valid Scient installs.
+- **Antigravity (#43423).** T3's generic sidebar update action for the managed runtime is not
+  taken. Scient's sidebar already updates its managed runtimes through its own flow, which waits
+  for running turns and closes sessions before activating; T3's action would call the installer
+  directly and skip that wait, and its advisory read a release version Scient's catalog never
+  sets. The driver stays Scient's. T3's `invalidateUpdateCheck` on the installer is kept. T3's
+  check that marks a pre-CLI install as needing repair is not taken either: Scient's installer
+  supports the legacy CLI and the ACP harness, so that check would flag valid installs.
 - **Reconfigured providers (#46880).** The retired-instance signal is composed inside Scient's
   native-session ownership wrapper, and the session manager releases sessions on it.
 - **Codex daemons (#47123).** The app-server's agent scope is stopped after the app-server exits.
@@ -75,6 +78,12 @@ committed as one merge of the exact target:
   thread-visit watermark (removed in Scient), the slow-fork navigation guard (already in Scient's
   fork hook).
 - **PR filters (#46900).** T3's keyboard-focus structure is applied to Scient's label groups.
+- **Sidebar rows (#47105).** Scient passed every row a fresh `snoozeNow` timestamp, so every row
+  re-rendered on each thread switch and T3's fix could not take effect. Rows now read the clock
+  as T3's do, and Scient's Sections view uses T3's stable callbacks too.
+- **Over-limit messages (#47087).** A message over the limit once quotes expand is now refused
+  when sent. Scient's own check of the complete current request (attached paths, instructions)
+  still refuses at the native offer; its test now sizes the message so only that check fires.
 
 ## Dependencies
 
@@ -89,6 +98,22 @@ lockfile; `hasBin` markers are unchanged (141).
   porting to v12 trees.
 - Scient's OpenCode fork still reads the full prompt history; T3 #47060 made rollback and fork
   cheaper upstream.
+
+## Independent review
+
+A Codex review (gpt-6.2-sol, high) of `ec98a27becd` found, and this PR fixes:
+
+- A hand-converted Library message bound two plurals to one variable, so importing a reference
+  file with repeated works threw before the result showed. The variables are `entries` and
+  `works` again, which also restores the old key and its translations.
+- Two Library version labels moved their parenthetical inside the plural, losing their
+  translations; restored.
+- T3's generic Antigravity update action (see Composition).
+- A stray root file and a comment naming T3's migration number.
+
+The same pass found a LaTeX notice shown with `String()` around a message object (it would read
+"[object Object]"); it is resolved as a message now. Scient's English `gt-react` test mock is
+updated to v12's tag form.
 
 ## Verification
 

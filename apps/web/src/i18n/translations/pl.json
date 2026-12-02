@@ -25834,7 +25834,7 @@
   "0696ec909941859b": "Sprawdź nazwę.",
   "055da5ab7907fe7c": "Sprawdź stronę: nazwa typu example.com lub adres https://.",
   "20bd18778311730c": "Sprawdź adres logowania: zaczyna się od https://.",
-  "09795f6c253d450e": "Check the library link: paste one that shows {url} for the article.",
+  "09795f6c253d450e": "Sprawdź link biblioteki: wklej taki, który pokazuje {url} dla artykułu.",
   "ff7cc7ba780cf37e": "Sprawdź nazwę użytkownika.",
   "fbdf336ae6c47e6a": "Sprawdź hosty API: nazwy typu api.example.com.",
   "7d24c51bc2f59a24": ["Scalono z Main: ", ["profiles"], "."],
@@ -37019,22 +37019,26 @@
   ],
   "28d8548411c9ae90": [["key"], " występuje dwa razy w pliku"],
   "55d18c33df6d1cd4": [["key"], " cytuje ten sam artykuł co ", ["sameAs"]],
-  "b5541019f3ee61de": [
+  "ab8022adf0b01603": [
     [
-      "count",
+      "entries",
       "plural",
       {
-        "one": [["entriesShown"], " entry"],
-        "other": [["entriesShown"], " entries"]
+        "few": [["entriesShown"], " wpisy opisują"],
+        "many": [["entriesShown"], " wpisów opisuje"],
+        "one": [["entriesShown"], " wpis opisuje"],
+        "other": [["entriesShown"], " wpisu opisują"]
       }
     ],
-    " describe ",
+    " ",
     [
-      "count",
+      "works",
       "plural",
       {
-        "one": [["worksShown"], " work"],
-        "other": [["worksShown"], " works"]
+        "few": [["worksShown"], " prace"],
+        "many": [["worksShown"], " prac"],
+        "one": [["worksShown"], " pracę"],
+        "other": [["worksShown"], " pracy"]
       }
     ],
     "; ",
@@ -37346,23 +37350,27 @@
   "2675a565911dab3d": "Rekord tylko w drugiej wersji",
   "3e51295d730ebd9b": "przez agenta",
   "0f3898b9c1ff40eb": ["Wyniki: ", ["count"]],
-  "14c65c74724fab07": [
+  "73476e859b409dd1": [
     [
       "count",
       "plural",
       {
-        "one": [["shown"], " record (", ["onlyShown"], " only in this version)"],
-        "other": [["shown"], " records (", ["onlyShown"], " only in this version)"]
+        "few": [["shown"], " rekordy (", ["onlyShown"], " tylko w tej wersji)"],
+        "many": [["shown"], " rekordów (", ["onlyShown"], " tylko w tej wersji)"],
+        "one": [["shown"], " rekord (", ["onlyShown"], " tylko w tej wersji)"],
+        "other": [["shown"], " rekordu (", ["onlyShown"], " tylko w tej wersji)"]
       }
     ]
   ],
-  "4cf88f28f71fe1ee": [
+  "9ef9bd964dfeee06": [
     [
       "count",
       "plural",
       {
-        "one": [["shown"], " record (", ["onlyShown"], " only in the other version)"],
-        "other": [["shown"], " records (", ["onlyShown"], " only in the other version)"]
+        "few": [["shown"], " rekordy (", ["onlyShown"], " tylko w drugiej wersji)"],
+        "many": [["shown"], " rekordów (", ["onlyShown"], " tylko w drugiej wersji)"],
+        "one": [["shown"], " rekord (", ["onlyShown"], " tylko w drugiej wersji)"],
+        "other": [["shown"], " rekordu (", ["onlyShown"], " tylko w drugiej wersji)"]
       }
     ]
   ],

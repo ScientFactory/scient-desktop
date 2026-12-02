@@ -1,6 +1,6 @@
 import { LatexResultFileDigests, latexPlacedImageUrl } from "./latexResultFileDigests";
 import { m } from "~/i18n/messages";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import type { PagedTableLayout } from "./latexPagedGeometry";
 import { resolvedLatexFontSize } from "./latexVisualLayout";
 import { useDocumentQuoteTarget } from "../annotations/documentQuoteTargets";
@@ -2478,7 +2478,7 @@ function LatexRawBlockView({ node, editor, getPos }: NodeViewProps) {
       </div>
       <p className="scient-latex-visual-raw-reason">
         {node.attrs.reason
-          ? messages(String(node.attrs.reason))
+          ? messages(node.attrs.reason as string | Msg)
           : gt`This block needs LaTeX source editing.`}
       </p>
       {active ? (
