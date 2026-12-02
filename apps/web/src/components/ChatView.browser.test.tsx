@@ -553,8 +553,11 @@ it.each(["image only", "text with an image"] as const)(
       .element(page.getByText("Send, stash or clear that conversation's current draft first."))
       .toBeVisible();
     await expect.element(editor).toHaveTextContent("next draft");
-    await userEvent.clear(editor);
-    await vi.waitFor(() => expect(editor.element().textContent).toBe(""));
+    // The rich editor can miss one clear while it settles, so clear until it is empty.
+    await vi.waitFor(async () => {
+      await userEvent.clear(editor);
+      expect(editor.element().textContent).toBe("");
+    });
     await restore.click();
     await expect.element(editor).toHaveTextContent("Describe this");
     // SCIENT-FORK:END
