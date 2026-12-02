@@ -6161,9 +6161,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
     instanceId,
     driver,
     mcpSessionInjection: options.mcpSessionInjection === true,
-    // SCIENT-FORK:START — background-wait recovery: sessions implement awaitBackgroundTasks.
-    backgroundWait: Effect.succeed(true),
-    // SCIENT-FORK:END
     getCapabilities: Effect.fn("OpencodeAdapter.getCapabilities")(function () {
       return Effect.succeed({
         ...OpenCode2ProviderCapabilities,

@@ -554,7 +554,7 @@ drop it on the composer; a multi-selection drops together. On any client, **Copy
 link to the thread that pastes into a composer as its chip. The chip shows the thread's
 current title and opens it when selected. Your prompt only carries a reference: the agent reads the thread's
 history on demand, so attaching a long thread costs nothing until the agent looks. Attaching a
-thread does not change it, and the agent cannot send messages to it unless you ask.
+thread does not change it, and the agent is told not to message or change it unless you ask.
 
 Type `@` and part of a project name to insert that project's folder path. Projects on the
 thread's machine are listed with their full paths, even outside the current workspace. This

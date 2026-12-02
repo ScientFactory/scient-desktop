@@ -31,7 +31,6 @@ import {
   launchModelSelection,
   readLatestMessages,
   readOutputSchema,
-  resolveThreadServerOrigin,
   resolveProject,
   threadCommand,
   type ThreadTools,
@@ -57,31 +56,6 @@ vi.mock("../auth/EnvironmentAuth.ts", async (importOriginal) => {
 
 const threadId = ThreadId.make("thread-1");
 const runId = RunId.make("run-1");
-
-it.effect.each(["http://127.0.0.1:3773", "http://localhost:3773", "http://[::1]:3773"])(
-  "uses the recorded local authority: %s",
-  (origin) =>
-    Effect.gen(function* () {
-      assert.equal(yield* resolveThreadServerOrigin({ origin, port: 3773 }), origin);
-    }),
-);
-
-it.effect.each([
-  "https://127.0.0.1:3773",
-  "http://remote.example:3773",
-  "http://127.attacker.example:3773",
-  "http://127.0.0.1:3774",
-  "http://user:password@127.0.0.1:3773",
-  "http://127.0.0.1:3773/mcp",
-  "http://127.0.0.1:3773/?destination=remote",
-  "http://127.0.0.1:3773/#remote",
-  "not a URL",
-])("rejects a nonlocal or mismatched saved authority: %s", (origin) =>
-  Effect.gen(function* () {
-    const result = yield* resolveThreadServerOrigin({ origin, port: 3773 }).pipe(Effect.flip);
-    assert.equal(result._tag, "ThreadUsageError");
-  }),
-);
 
 it.effect("list includes delegated threads across pages and still leaves out subagents", () =>
   Effect.gen(function* () {

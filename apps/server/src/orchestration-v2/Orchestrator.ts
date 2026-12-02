@@ -326,11 +326,7 @@ import {
 } from "./scient-fork/NativeWorkflowOwnership.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 // SCIENT-FORK: sidebar filing checks its project and target section under the command lock.
-import {
-  FilingCatalog,
-  SectionFiling,
-  withFilingCatalog,
-} from "../scient/threadSections/settingsGate.ts";
+import { FilingCatalog, withFilingCatalog } from "../scient/threadSections/settingsGate.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
 const isMessageQuestionAnswer = Schema.is(
@@ -19163,15 +19159,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const shell = yield* projectionStore
         .getThreadShell(threadId)
         .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
-      // SCIENT-FORK:START — a filing is refused outside its project before its thread's modes show.
-      const filing = command.type === "thread.section.set" ? yield* SectionFiling : undefined;
-      if (filing?.projectId !== undefined && shell !== null && shell.projectId !== filing.projectId)
-        return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: "The thread is no longer in the calling project.",
-        });
-      // SCIENT-FORK:END
       if (shell !== null) yield* refuseAboveDispatchModeLimit(command, threadId, shell);
     }
 

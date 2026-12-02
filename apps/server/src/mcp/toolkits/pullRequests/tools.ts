@@ -1,4 +1,3 @@
-import { ProviderSessionManagerV2 } from "../../../orchestration-v2/ProviderSessionManager.ts";
 import {
   McpCapabilityUnavailableError,
   OrchestratorMcpEnvironmentTarget,
@@ -45,7 +44,6 @@ import * as PullRequestService from "../../../pullRequest/PullRequestService.ts"
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
 
 const dependencies = [
-  ProviderSessionManagerV2,
   McpInvocationContext.McpInvocationContext,
   ThreadManagementService.ThreadManagementService,
   Orchestrator.OrchestratorV2,

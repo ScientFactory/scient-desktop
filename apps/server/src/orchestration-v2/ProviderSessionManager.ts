@@ -30,7 +30,7 @@ import {
 import { makePiSessionFileLeases } from "./scient-provider/PiSessionFileLeases.ts";
 // SCIENT-FORK: a stalled retry keeps its provider code, or names the stall.
 import { stalledRetryFailure } from "./scient-provider/StalledRetryFailure.ts";
-import { makeSessionAuthority, POLICY_RUN_STATUSES } from "./scient-provider/SessionAuthority.ts";
+import { makeSessionAuthority } from "./scient-provider/SessionAuthority.ts";
 import {
   makeStartupSessionReservations,
   registerStartupSessionReservations,
@@ -95,7 +95,6 @@ import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import type { McpThreadCaller } from "../mcp/McpInvocationContext.ts";
 import {
   EMPTY_MCP_PROVIDER_SESSION_TOOLS,
   type McpProviderSessionTools,
@@ -354,15 +353,6 @@ export interface ProviderSessionManagerV2Shape extends ProviderTextSnapshotManag
     providerSessionId: ProviderSessionId,
   ) => Effect.Effect<
     Option.Option<ProviderAdapter.ProviderAdapterV2SessionRuntime>,
-    ProviderSessionManagerV2Error
-  >;
-  /** Resolve execution authority only for the live native owner of this MCP credential. */
-  readonly resolveMcpInvocationPolicy: (
-    scope: Pick<McpThreadCaller, "threadId" | "providerInstanceId" | "providerSessionId">,
-  ) => Effect.Effect<
-    Option.Option<
-      Pick<ProviderAdapter.ProviderAdapterV2RuntimePolicy, "runtimeMode" | "interactionMode">
-    >,
     ProviderSessionManagerV2Error
   >;
   readonly isLive: (providerSessionId: ProviderSessionId) => Effect.Effect<boolean>;
@@ -979,17 +969,10 @@ export const layerWithOptions = (
       const prepareMcpSession = (
         threadId: ThreadId,
         providerInstanceId: ProviderInstanceId,
-        // SCIENT-FORK:START — background-wait recovery: the credential records wait support.
-        adapter:
-          | Pick<
-              ProviderAdapter.ProviderAdapterV2["Service"],
-              "driver" | "mcpSessionInjection" | "backgroundWait"
-            >
-          | Pick<
-              ProviderAdapter.ProviderAdapterV2SessionRuntime,
-              "driver" | "mcpSessionInjection" | "awaitBackgroundTasks"
-            >,
-        // SCIENT-FORK:END
+        adapter: Pick<
+          ProviderAdapter.ProviderAdapterV2["Service"],
+          "driver" | "mcpSessionInjection"
+        >,
         // SCIENT-FORK:START Scient Extensions: receipts name sessions without a credential.
         providerSessionId: ProviderSessionId,
         cwd?: string | null,
@@ -1140,15 +1123,14 @@ export const layerWithOptions = (
               Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
               Effect.orElseSucceed(() => false),
             );
-            // SCIENT-FORK:START — background-wait recovery: a session whose runtime can wait gets the grant.
-            const backgroundWait =
-              "awaitBackgroundTasks" in adapter
-                ? adapter.awaitBackgroundTasks !== undefined
-                : "backgroundWait" in adapter && adapter.backgroundWait !== undefined
-                  ? yield* adapter.backgroundWait
-                  : false;
-            if (backgroundWait) capabilities.add("background-wait");
-            // SCIENT-FORK:END
+            const backgroundWait = yield* registry.get(providerInstanceId).pipe(
+              Effect.flatMap((registered) => registered.getCapabilities()),
+              Effect.map((registered) => registered.tools.supportsBackgroundWait === true),
+              Effect.option,
+            );
+            if (Option.getOrElse(backgroundWait, () => false)) {
+              capabilities.add("background-wait");
+            }
             const existing = yield* mcpSessions.read(threadId);
             if (existing !== undefined) {
               // Reserve before async validation so release cannot revoke between validation and reservation.
@@ -1163,6 +1145,12 @@ export const layerWithOptions = (
                     ),
                   ),
                 );
+              // A failed capability read cannot tell that the live credential is wrong, so a reused
+              // credential keeps its grant. One issued instead never gets it from the old credential.
+              const expected =
+                Option.isNone(backgroundWait) && resolved?.capabilities.has("background-wait")
+                  ? new Set([...capabilities, "background-wait" as const])
+                  : capabilities;
               if (
                 resolved !== undefined &&
                 resolved.thread.threadId === threadId &&
@@ -1170,8 +1158,8 @@ export const layerWithOptions = (
                 // A credential issued while the lineage read failed is replaced once it works.
                 (resolved.thread.subagent === true) === subagent &&
                 // Reuse binds the whole explicit policy, including owned Scient operations.
-                resolved.capabilities.size === capabilities.size &&
-                (!capabilities.has("skills:read") || resolved.skillScope !== undefined) &&
+                resolved.capabilities.size === expected.size &&
+                (!expected.has("skills:read") || resolved.skillScope !== undefined) &&
                 // SCIENT-FORK:START — do not reuse a credential with stale plugin startup policy.
                 // Reissue stdio snapshots; unavailable accounts cannot reuse old delivery.
                 !existing.pluginKeyStdioServers?.length &&
@@ -1179,7 +1167,7 @@ export const layerWithOptions = (
                 samePluginKeyPolicies(existing.pluginKeyPolicies, pluginKeyPolicies) &&
                 // SCIENT-FORK:END
                 // SCIENT-FORK:START Scient Extensions: a changed connector set re-issues.
-                [...capabilities].every((capability) => resolved.capabilities.has(capability)) &&
+                [...expected].every((capability) => resolved.capabilities.has(capability)) &&
                 ConnectorSessionDelivery.sameDeliveredConnectors(
                   existing.connectors,
                   resolved.connectorIds,
@@ -1208,7 +1196,7 @@ export const layerWithOptions = (
                   );
                 // SCIENT-FORK:END
                 // SCIENT-FORK:START — a project verified or lost since issuance updates the text.
-                const manifest = yield* awarenessManifest(existing, capabilities);
+                const manifest = yield* awarenessManifest(existing, expected);
                 yield* mcpSessions.set({ ...existing, capabilities: manifest, tools });
                 // SCIENT-FORK:END
                 return { mcpCredentialId: existing.providerSessionId, issued: false };
@@ -4267,27 +4255,10 @@ export const layerWithOptions = (
       );
 
       // SCIENT-FORK:START — execution authority of the exact live native owner.
-      const authorityLookupError =
-        (invocation: { readonly providerSessionId: string }) => (cause: unknown) =>
-          new ProviderSessionLookupError({
-            providerSessionId: ProviderSessionId.make(invocation.providerSessionId),
-            cause,
-          });
       const sessionAuthority = makeSessionAuthority({
         sessions,
         sessionKey,
         releasingRuntimes,
-        readThreadRecords: (invocation) =>
-          projectionStore
-            // Runs on every thread-caller MCP call; only an active run can carry the policy.
-            .getThreadRecords(invocation.threadId, ["runs", "attempts", "providerThreads"], {
-              runStatuses: POLICY_RUN_STATUSES,
-            })
-            .pipe(Effect.mapError(authorityLookupError(invocation))),
-        readThreadShell: (invocation) =>
-          projectionStore
-            .getThreadShell(invocation.threadId)
-            .pipe(Effect.mapError(authorityLookupError(invocation))),
       });
       // SCIENT-FORK:END
 
@@ -4329,7 +4300,6 @@ export const layerWithOptions = (
         shutdown,
         // SCIENT-FORK:START — execution authority of the exact live native owner.
         withProviderWorkAdmission: sessionAuthority.withProviderWorkAdmission,
-        resolveMcpInvocationPolicy: sessionAuthority.resolveMcpInvocationPolicy,
         // SCIENT-FORK:END
         checkCompatible: Effect.fn("ProviderSessionManagerV2.checkCompatible")(function* (input) {
           const live = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));

@@ -29,7 +29,6 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
-import { fullAccessCapturedPolicyLayer } from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 
 const parentThreadId = ThreadId.make("thread:g5-parent");
@@ -140,7 +139,6 @@ const serviceLayer = (input: {
         Layer.mock(SecretRequests.SecretRequests)({}),
         Layer.mock(RemoteDelegation.RemoteDelegation)({}),
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-        fullAccessCapturedPolicyLayer,
       ),
     ),
     Layer.provideMerge(SqlitePersistence.layerMemory),
@@ -234,16 +232,15 @@ describe("OrchestratorMcpService task ID recovery", () => {
     readonly owner: ProjectId;
     readonly child: ProjectId;
     readonly childDeleted?: true;
-    readonly hint: "both" | "owner" | "none";
+    readonly hint: "both" | "owner";
   }> = [
     { name: "names its owner and child", owner: projectId, child: projectId, hint: "both" },
     {
-      name: "hides an owner in another project",
+      name: "names an owner and child in another project",
       owner: otherProject,
-      child: projectId,
-      hint: "none",
+      child: otherProject,
+      hint: "both",
     },
-    { name: "hides a child moved away", owner: projectId, child: otherProject, hint: "owner" },
     {
       name: "hides a deleted child",
       owner: projectId,
@@ -291,7 +288,7 @@ describe("OrchestratorMcpService task ID recovery", () => {
           : yield* Effect.flip(service.cancelTask(scope, { taskId }));
       }).pipe(Effect.provide(layer));
       assert.equal(error.code, "task_not_found");
-      assert.equal(error.message.includes(ownerThreadId), hint !== "none", error.message);
+      assert.include(error.message, ownerThreadId);
       assert.equal(error.message.includes(childThreadId), hint === "both", error.message);
     }),
   );

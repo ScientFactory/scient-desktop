@@ -33,6 +33,7 @@ import {
   decodeThreadWaitResult,
   declaredFailure,
   delegatedPrompt,
+  heldCallerPrefix,
   parentThreadId,
   projectId,
   type ToolkitFixture,
@@ -742,8 +743,98 @@ describe("orchestrator MCP thread operations", () => {
       ),
   );
 
+  it.live("holds a conversation between agents in two projects", () =>
+    withToolkit((fx) =>
+      Effect.gen(function* () {
+        yield* fx.startParent;
+        const otherProjectId = ProjectId.make("project:mcp-conversation");
+        const send = (scope: Parameters<typeof fx.invokeAs>[0], args: Record<string, unknown>) =>
+          fx.invokeAs(scope, "scient_thread_send", args).pipe(
+            Effect.flatMap((call) => decodeThreadSendResult(call.structuredContent)),
+            Effect.orDie,
+          );
+        const parentScope = yield* fx.callerScopeFor(parentThreadId);
+
+        const busyThreadId = ThreadId.make("thread:mcp-conversation-busy");
+        const busy = yield* fx.startThread({
+          threadId: busyThreadId,
+          projectId: otherProjectId,
+          text: "Finish the earlier work first.",
+          hold: true,
+        });
+        const found = yield* fx.invoke("scient_thread_list", { allProjects: true }).pipe(
+          Effect.flatMap((call) => decodeThreadListResult(call.structuredContent)),
+          Effect.orDie,
+        );
+        expect(found.threads.find((thread) => thread.threadId === busyThreadId)).toMatchObject({
+          projectId: otherProjectId,
+        });
+        const question = {
+          threadId: busyThreadId,
+          message: "What did you find in your project?",
+          mode: "queue",
+          clientRequestId: "conversation-question",
+        };
+        const asked = yield* send(parentScope, question);
+        expect(asked.delivery).toBe("queued");
+        expect((yield* send(parentScope, question)).runId).toBe(asked.runId);
+        yield* busy.release;
+        const answered = yield* fx
+          .invoke("scient_thread_wait", {
+            threadId: busyThreadId,
+            runId: asked.runId,
+            timeoutMs: 10_000,
+          })
+          .pipe(
+            Effect.flatMap((call) => decodeThreadWaitResult(call.structuredContent)),
+            Effect.orDie,
+          );
+        expect(answered).toMatchObject({ runId: asked.runId, status: "completed" });
+        const read = yield* fx.invoke("scient_thread_inspect", { threadId: busyThreadId }).pipe(
+          Effect.flatMap((call) => decodeThreadReadResult(call.structuredContent)),
+          Effect.orDie,
+        );
+        expect(
+          read.items.filter((item) => item.runId === asked.runId).map((item) => item.text),
+        ).toContain(`Codex completed: ${question.message}`);
+        expect((yield* fx.projection(busyThreadId)).runs).toHaveLength(2);
+
+        // A second agent there replies while its turn runs, to the thread its message names.
+        const replierId = ThreadId.make(`${heldCallerPrefix}conversation-replier`);
+        yield* fx.startThread({
+          threadId: replierId,
+          projectId: otherProjectId,
+          text: "Wait for a message.",
+        });
+        const replierScope = yield* fx.callerScopeFor(replierId);
+        const prompted = yield* send(parentScope, {
+          threadId: replierId,
+          message: "Please reply to my thread.",
+          mode: "queue",
+          clientRequestId: "conversation-request-reply",
+        });
+        const sender = (yield* fx.projection(replierId)).messages.find(
+          (message) => message.id === prompted.messageId,
+        )?.senderThreadId;
+        expect(sender).toBe(parentThreadId);
+        const reply = yield* send(replierScope, {
+          threadId: sender,
+          message: "Here is my answer.",
+          mode: "queue",
+          clientRequestId: "conversation-reply",
+        });
+        expect(reply.delivery).toBe("queued");
+        expect(
+          (yield* fx.projection(parentThreadId)).messages.find(
+            (message) => message.id === reply.messageId,
+          ),
+        ).toMatchObject({ text: "Here is my answer.", senderThreadId: replierId });
+      }),
+    ),
+  );
+
   it.live(
-    "refuses another project's thread without changing it and lists only this project's ordinary threads",
+    "changes a thread in another project, and lists this project's ordinary threads by default",
     () =>
       withToolkit((fx) =>
         Effect.gen(function* () {
@@ -756,37 +847,32 @@ describe("orchestrator MCP thread operations", () => {
             timeoutMs: 10_000,
             clientRequestId: "listed-subagent",
           });
-          const foreignThreadId = ThreadId.make("thread:mcp-foreign-project");
+          const otherThreadId = ThreadId.make("thread:mcp-other-project");
           yield* fx.orchestrator.dispatch({
             type: "thread.create",
             createdBy: "user",
             creationSource: "web",
-            commandId: CommandId.make("command:mcp-foreign-project:create"),
-            threadId: foreignThreadId,
-            projectId: ProjectId.make("project:mcp-foreign"),
-            title: "Foreign project thread",
+            commandId: CommandId.make("command:mcp-other-project:create"),
+            threadId: otherThreadId,
+            projectId: ProjectId.make("project:mcp-other"),
+            title: "Other project thread",
             modelSelection: { instanceId: codexInstanceId, model: codexModel },
             runtimeMode: "full-access",
             interactionMode: "default",
             branch: null,
             worktreePath: fx.cwd,
           });
-          const foreignSequence = yield* fx.orchestrator.getThreadEventSequence(foreignThreadId);
           for (const [name, args] of [
             ["scient_thread_organize", { action: "pin" }],
             ["scient_thread_inspect", {}],
-            ["scient_thread_update", { action: "rename", title: "Should stay foreign" }],
+            ["scient_thread_update", { action: "rename", title: "Renamed from afar" }],
           ] as const) {
-            expect(
-              declaredFailure(yield* fx.invoke(name, { threadId: foreignThreadId, ...args })),
-            ).toMatchObject({ _tag: "OrchestratorMcpFailure", code: "thread_not_found" });
+            const call = yield* fx.invoke(name, { threadId: otherThreadId, ...args });
+            expect(call.isError).toBe(false);
           }
-          const foreignShell = yield* fx.orchestrator.getThreadShell(foreignThreadId);
-          expect(foreignShell?.pinnedAt).toBeNull();
-          expect(foreignShell?.title).toBe("Foreign project thread");
-          expect(yield* fx.orchestrator.getThreadEventSequence(foreignThreadId)).toBe(
-            foreignSequence,
-          );
+          const otherShell = yield* fx.orchestrator.getThreadShell(otherThreadId);
+          expect(otherShell?.pinnedAt).not.toBeNull();
+          expect(otherShell?.title).toBe("Renamed from afar");
 
           const listed = yield* fx
             .invoke("scient_thread_list", { includeSubagents: false, limit: 100 })

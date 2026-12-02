@@ -11,18 +11,13 @@ import {
 import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
 
-import { ProviderSessionManagerV2 } from "../../../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import { WhatsAppService } from "../../../scient/whatsapp/WhatsAppService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const readDependencies = [McpInvocationContext.McpInvocationContext, WhatsAppService];
-// whatsapp_send checks the caller's live run and policy, as other writing host tools do.
-const sendDependencies = [
-  ...readDependencies,
-  ThreadManagementService.ThreadManagementService,
-  ProviderSessionManagerV2,
-];
+// whatsapp_send checks the calling thread, as other writing host tools do.
+const sendDependencies = [...readDependencies, ThreadManagementService.ThreadManagementService];
 
 const WhatsAppToolFailure = Schema.Union([
   WhatsAppToolError,

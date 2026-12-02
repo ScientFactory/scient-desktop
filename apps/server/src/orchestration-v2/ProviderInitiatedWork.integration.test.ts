@@ -15,7 +15,6 @@ import {
   ProviderTurnId,
   ThreadId,
   type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ProviderRuntimePolicy,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -107,9 +106,6 @@ const withInitiatedWork = <A, E, R>(
     markNativeRunning: Effect.Effect<void>;
     captureEntered: Effect.Effect<void>;
     releaseCapture: Effect.Effect<void>;
-    resolvePolicy: Effect.Effect<
-      Option.Option<Pick<OrchestrationV2ProviderRuntimePolicy, "runtimeMode" | "interactionMode">>
-    >;
     waitFor: (
       predicate: (p: OrchestrationV2ThreadProjection) => boolean,
     ) => Effect.Effect<OrchestrationV2ThreadProjection, OrchestratorV2Error>;
@@ -541,13 +537,6 @@ const withInitiatedWork = <A, E, R>(
             Effect.orDie,
           ),
           releaseCapture: Deferred.succeed(captureReleased, undefined).pipe(Effect.asVoid),
-          resolvePolicy: (yield* ProviderSessionManagerV2)
-            .resolveMcpInvocationPolicy({
-              threadId,
-              providerInstanceId: instanceId,
-              providerSessionId: `mcp-test:${threadId}`,
-            })
-            .pipe(Effect.orDie),
           dropped: () => dropped,
           waitFor,
         });
@@ -770,7 +759,6 @@ it.live(
         adopted,
         closes,
         loads,
-        resolvePolicy,
         markNativeRunning,
         waitFor,
         workspaceA,
@@ -871,10 +859,6 @@ it.live(
           assert.equal(
             adoptedWork.input.providerThread.providerSessionId,
             nativeOwner.providerSessionId,
-          );
-          assert.deepEqual(
-            yield* resolvePolicy,
-            Option.some({ runtimeMode: "approval-required", interactionMode: "plan" }),
           );
           const executing = yield* orchestrator.getThreadProjection(threadId);
           assert.deepEqual(executing.thread.modelSelection, laterSelection);

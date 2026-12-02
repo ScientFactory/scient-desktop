@@ -1,4 +1,3 @@
-import { ProviderSessionManagerV2 } from "../../../orchestration-v2/ProviderSessionManager.ts";
 import {
   BackgroundActivityProfile,
   BackgroundActivityProfileSelection,
@@ -40,9 +39,7 @@ const shared = {
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,
   dependencies: [
-    ProviderSessionManagerV2,
     McpInvocationContext.McpInvocationContext,
-    ProviderSessionManagerV2,
     ThreadManagementService.ThreadManagementService,
     ServerEnvironment.ServerEnvironment,
     Settings.ServerSettingsService,

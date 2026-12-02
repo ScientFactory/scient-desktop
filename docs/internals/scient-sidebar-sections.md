@@ -135,20 +135,21 @@ clients editing at once could each overwrite the other's edit.
   can erase them.
 
 **Agent edits use the same catalog and membership command.** The MCP tools count every
-non-archived thread, from the untrimmed shell index, and catalog edits need full access. A thread's
-agent can file its own project's threads, and each thread in a batch succeeds or fails on its own.
-Deletion refuses an occupied section and names the projects that use it.
+non-archived thread, from the untrimmed shell index, and catalog edits need full access, as T3's
+environment settings do. Agents can file threads from any project within T3's mode limits, and each
+thread in a batch succeeds or fails on its own. Agents can delete a section that still has threads,
+as people can: the threads keep its ID and show under General until it is restored.
 
-- **One gate:** filing and catalog edits share it, so a deletion and a new filing cannot both win.
-  Filing takes it inside the thread's lock. Waiting for that lock while holding the gate would let
-  one slow fork stall every section operation.
+- **One gate:** filing and catalog edits share it, so a thread is never filed into a section after
+  it is deleted. Filing takes it inside the thread's lock. Waiting for that lock while holding the
+  gate would let one slow fork stall every section operation.
 - **After the commit:** an agent's filing restarts the section's empty count under that gate, so a
-  refused move leaves it alone. Its project is checked before the thread's modes, so a thread that
-  left the project does not reveal them.
-- **Linked environments:** list and manage can target one. Move cannot, because a forwarded call
-  carries the thread's current modes, not its running turn's.
-- **Forks and unarchives need no gate:** if deletion sees the thread, it refuses. Otherwise the
-  result matches a deletion that ran first: the thread keeps its section ID and shows under General.
+  refused move leaves it alone.
+- **Linked environments:** list, manage and move can target one. A link paired below full access can
+  list sections and move only the threads it started, as T3 lets it organize those. Section changes
+  still need full access.
+- **Forks and unarchives need no gate:** if their section was deleted, they keep its ID and show
+  under General.
 - **Undo:** the settings write that deletes a section also saves it, with its two neighbors, to
   `threadSectionsDeleted`. It can be undone for 30 days, so a restart or a new session cannot lose
   it. The history stays on the server: clients neither receive nor write it, and a stale edit leaves

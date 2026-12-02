@@ -1,5 +1,3 @@
-import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
-import * as Option from "effect/Option";
 import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
@@ -26,7 +24,6 @@ import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import { liveThreadShell } from "./McpToolAccess.testkit.ts";
-import { isLiveCallerShell } from "./OrchestratorMcpService.ts";
 
 const supervisedThreadId = ThreadId.make("thread:supervised");
 const planThreadId = ThreadId.make("thread:plan");
@@ -112,7 +109,6 @@ const probe = {
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,
   dependencies: [
-    ProviderSessionManager.ProviderSessionManagerV2,
     McpInvocationContext.McpInvocationContext,
     ThreadManagement.ThreadManagementService,
   ],
@@ -209,22 +205,6 @@ const probeServer = (threads: Layer.Layer<ThreadManagement.ThreadManagementServi
   McpHttpServer.toolkitRegistration(ProbeToolkit, layerProbeHandlers).pipe(
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
     Layer.provideMerge(threads),
-    Layer.provide(
-      Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
-        resolveMcpInvocationPolicy: (caller) => {
-          const captured = shells.get(caller.threadId);
-          return Effect.succeed(
-            // Mirrors the native owner: an active run, or a background subagent it started.
-            captured === undefined || !isLiveCallerShell(captured, caller.providerInstanceId)
-              ? Option.none()
-              : Option.some({
-                  runtimeMode: captured.runtimeMode,
-                  interactionMode: captured.interactionMode,
-                }),
-          );
-        },
-      }),
-    ),
   );
 
 const decodeOutcome = Schema.decodeUnknownEffect(
@@ -455,22 +435,6 @@ const linkedProbeServer = McpHttpServer.toolkitRegistration(
         Effect.succeed({ ran: `${tool.name} in ${environmentId}` } as never),
     }),
   ),
-  Layer.provide(
-    Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
-      resolveMcpInvocationPolicy: (caller) => {
-        const captured = shells.get(caller.threadId);
-        return Effect.succeed(
-          // Mirrors the native owner: an active run, or a background subagent it started.
-          captured === undefined || !isLiveCallerShell(captured, caller.providerInstanceId)
-            ? Option.none()
-            : Option.some({
-                runtimeMode: captured.runtimeMode,
-                interactionMode: captured.interactionMode,
-              }),
-        );
-      },
-    }),
-  ),
 );
 
 it.effect.each([
@@ -532,9 +496,6 @@ it.effect("refuses a linked environment to a tool that acts as its calling threa
         McpToolAccess.toLayer(CallerToolkit, {
           acts_as_caller: McpToolAccess.actsAsCaller(ranHere),
         }),
-      ).pipe(
-        // Scient's handler layers also capture the native-owner invocation policy at build time.
-        Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
       ),
     ).pipe(Effect.scoped, Effect.exit);
     expect(Exit.isFailure(built) && Cause.hasDies(built.cause)).toBe(true);
@@ -554,13 +515,7 @@ it.effect.each(["reads_as_caller", "acts_as_caller"] as const)(
     }).pipe(
       Effect.provide(McpToolAccess.HandlersLayer.layer(layerProbeHandlers)),
       Effect.provideService(McpInvocationContext.McpInvocationContext, fullAccessClient),
-      Effect.provide(
-        Layer.mergeAll(
-          Layer.mock(ThreadManagement.ThreadManagementService)({}),
-          // SCIENT-FORK: Scient's handler layers capture the native-owner invocation policy.
-          Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
-        ),
-      ),
+      Effect.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
     ),
 );
 
@@ -572,9 +527,6 @@ it.effect("refuses to build a thread-bound tool that outside clients would be of
         McpToolAccess.toLayer(CallerToolkit, {
           reads_as_caller: McpToolAccess.readsAsCaller(() => ran),
         }),
-      ).pipe(
-        // SCIENT-FORK: Scient's handler layers capture the native-owner invocation policy at build.
-        Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
       ),
     ).pipe(Effect.scoped, Effect.exit);
     expect(Exit.isFailure(built) && Cause.pretty(built.cause)).toContain(

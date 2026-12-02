@@ -8,6 +8,7 @@ import {
   isRuntimeModeAbove,
   OrchestratorMcpFailure,
   type ProjectId,
+  type ProviderInstanceId,
   type ProviderInteractionMode,
   type RuntimeMode,
   ThreadId,
@@ -19,6 +20,7 @@ import {
   threadLinkCandidates,
   threadLinkRefs,
 } from "@t3tools/shared/threadLinks";
+import { hasPendingBackgroundSubagent } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 
@@ -27,10 +29,6 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import { fencingLinkOrigin } from "./linkOrigin.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
-import { requireInvocationPolicy } from "./InvocationPolicy.ts";
-// SCIENT-FORK:START — upstream liveness predicate, moved to a dependency-free module.
-import { isLiveCallerShell } from "./liveCallerShell.ts";
-// SCIENT-FORK:END
 
 const delegatedTaskPrefix = "thread:delegated-task:";
 
@@ -71,16 +69,11 @@ export const threadNotFound = Effect.fn("OrchestratorMcpService.threadNotFound")
   scope: McpInvocationContext.McpInvocationScope,
   threadId: ThreadId,
   message: string,
-  // SCIENT-FORK:START — never name a thread outside the caller's read authority.
-  canReadShell: (shell: OrchestrationV2ThreadShell) => boolean = () => true,
-  // SCIENT-FORK:END
 ) {
   let suggested: ThreadId | null = null;
   for (const candidate of candidateThreadIds(threadId, scope.environmentId)) {
     const shell = yield* threads.getThreadShell(candidate).pipe(Effect.orElseSucceed(() => null));
-    // SCIENT-FORK:START — never name a thread outside the caller's read authority.
-    if (shell !== null && shell.deletedAt === null && canReadShell(shell)) {
-      // SCIENT-FORK:END
+    if (shell !== null && shell.deletedAt === null) {
       suggested = candidate;
       break;
     }
@@ -199,9 +192,19 @@ export const assertTargetWithinLimits = (
     ),
   );
 
-// SCIENT-FORK:START — upstream callers import the liveness predicate from here.
-export { isLiveCallerShell };
-// SCIENT-FORK:END
+/** Background subagents retain credentials until provider exit; archived threads and other instances cannot act. */
+export const isLiveCallerShell = (
+  shell: Pick<
+    OrchestrationV2ThreadShell,
+    "archivedAt" | "activeRunId" | "providerInstanceId" | "pendingBackgroundTasks"
+  > | null,
+  providerInstanceId: ProviderInstanceId | undefined,
+) =>
+  shell !== null &&
+  shell.archivedAt === null &&
+  shell.providerInstanceId === providerInstanceId &&
+  (shell.activeRunId !== null ||
+    hasPendingBackgroundSubagent(shell.pendingBackgroundTasks, providerInstanceId));
 
 /** Thread callers need a live run or its background subagent in an unarchived thread. OAuth clients rely on their session and ceiling. */
 export function assertLiveCaller({ caller, scope }: Caller) {
@@ -215,16 +218,6 @@ export function assertLiveCaller({ caller, scope }: Caller) {
         }),
       );
 }
-export const readMutationCaller = Effect.fn("mcp.readMutationCaller")(function* () {
-  const context = yield* readCaller();
-  yield* assertLiveCaller(context);
-  const threadScope = yield* McpInvocationContext.requireThreadScope(
-    context.scope,
-    "Scient thread mutation",
-  );
-  const policy = yield* requireInvocationPolicy(threadScope);
-  return { ...context, policy };
-});
 
 export const assertFullAccess = (context: Caller, message: string) =>
   context.limits.runtimeMode === "full-access" && context.limits.interactionMode === "default"
@@ -276,34 +269,19 @@ const resolveThreadId = (context: Caller, threadId: ThreadId | undefined) =>
           }),
         );
 
-/** Thread credentials stay within the calling project; an omitted id means the caller. */
 export const readThread = Effect.fn("mcp.readThread")(function* <
   K extends ProjectionRecordField = never,
 >(threadId?: ThreadId, fields: ReadonlyArray<K> = [], filter?: ProjectionRecordFilter) {
   const context = yield* readCaller();
   const targetId = yield* resolveThreadId(context, threadId);
   const shell = yield* context.threads.getThreadShell(targetId).pipe(Effect.mapError(unavailable));
-  if (
-    shell !== null &&
-    context.caller !== undefined &&
-    shell.projectId !== context.caller.projectId
-  ) {
-    return yield* new OrchestratorMcpFailure({
-      code: "thread_not_found",
-      message: "The thread was not found.",
-    });
-  }
   if (shell === null || shell.deletedAt !== null) {
-    // SCIENT-FORK:START — thread credentials stay within the calling project.
     return yield* threadNotFound(
       context.threads,
       context.scope,
       targetId,
       "The thread was not found.",
-      (candidate) =>
-        context.caller === undefined || candidate.projectId === context.caller.projectId,
     );
-    // SCIENT-FORK:END
   }
   const projection = yield* context.threads
     .getProjectThreadRecords({ projectId: shell.projectId, threadId: targetId }, fields, {

@@ -223,11 +223,6 @@
       "purpose": "Resolve settings and connector name collisions after ACP selects its supported MCP transports."
     },
     {
-      "path": "packages/provider-acp/src/server/clientPolicy.ts",
-      "anchor": "sessionHasConnectors",
-      "purpose": "Keep connector tools out of the pre-approval Scient grants to its own server."
-    },
-    {
       "path": "packages/provider-core/src/server/McpProviderSessions.ts",
       "anchor": "config.connectors",
       "purpose": "Copy the delivered connector list with each provider-facing MCP session config."

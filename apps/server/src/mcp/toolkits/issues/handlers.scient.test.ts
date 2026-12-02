@@ -192,35 +192,23 @@ const makeHarness = Effect.fn("makeScientIssuesHarness")(function* () {
   return { call, trackerCalls };
 });
 
-describe("issue tools keep a thread credential in its own project", () => {
-  it.effect("refuses another project's thread, project and URL", () =>
+describe("issue tools reach every project", () => {
+  it.effect("reads, comments on and links issues in another project from a thread", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       expect(
-        yield* harness.call("list_thread_issues", { threadId: OTHER_THREAD }).pipe(Effect.flip),
-      ).toMatchObject({ _tag: "IssueThreadNotFoundError" });
-      expect(
-        yield* harness
-          .call("link_issue", { threadId: OTHER_THREAD, url: OTHER_URL })
-          .pipe(Effect.flip),
-      ).toMatchObject({ _tag: "IssueThreadNotFoundError" });
-      expect(
-        yield* harness.call("list_issues", { projectId: OTHER_PROJECT }).pipe(Effect.flip),
-      ).toMatchObject({ _tag: "IssueProjectNotFoundError" });
-      expect(
-        yield* harness.call("read_issue", { projectId: OTHER_PROJECT, key: "9" }).pipe(Effect.flip),
-      ).toMatchObject({ _tag: "IssueProjectNotFoundError" });
-      expect(
-        yield* harness.call("comment_on_issue", { url: OTHER_URL, body: "hi" }).pipe(Effect.flip),
-      ).toMatchObject({ _tag: "IssueOperationError", reason: "not-found" });
-      expect(yield* harness.call("link_issue", { url: OTHER_URL }).pipe(Effect.flip)).toMatchObject(
-        { _tag: "IssueOperationError", reason: "not-found" },
-      );
-      expect(yield* Ref.get(harness.trackerCalls)).toEqual([]);
+        (yield* harness.call("list_thread_issues", { threadId: OTHER_THREAD })).issues,
+      ).toMatchObject([{ projectId: OTHER_PROJECT }]);
+      expect((yield* harness.call("read_issue", { url: OTHER_URL })).projectId).toBe(OTHER_PROJECT);
+      yield* harness.call("comment_on_issue", { url: OTHER_URL, body: "hi" });
+      yield* harness.call("link_issue", { threadId: OTHER_THREAD, url: OTHER_URL });
+      const calls = yield* Ref.get(harness.trackerCalls);
+      expect(calls).toContain(`comment:${OTHER_PROJECT}`);
+      expect(calls).toContain(`link:${OTHER_THREAD}`);
     }),
   );
 
-  it.effect("still reads, comments and links within the caller's own project", () =>
+  it.effect("starts in the caller's own project", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       expect((yield* harness.call("list_thread_issues", {})).issues).toMatchObject([

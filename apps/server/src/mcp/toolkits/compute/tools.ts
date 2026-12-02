@@ -124,7 +124,7 @@ const operation = (id: string): OperationDefinition => ({
 
 const ScientComputeRunTool = Tool.make("scient_compute_run", {
   description:
-    "Run a code snippet in Scient Compute. Code from a project file must run with scient_compute_run_file. Variables persist in your chat's session unless you specify a session. Read a run still going with scient_compute_output.",
+    "Run a code snippet in Scient Compute. For a project file, use scient_compute_run_file. Variables persist in your chat's session unless you specify a session. Read a run still going with scient_compute_output.",
   parameters: Schema.Struct({
     code: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(1024 * 1024)),
     language: Schema.optional(
@@ -909,7 +909,7 @@ const ScientResultsExportTool = Tool.make("scient_results_export", {
 
 const ScientResultsVerifyTool = Tool.make("scient_results_verify", {
   description:
-    "Verify a result package inside this project. This runs someone else’s code on the Compute computer. Set allowExecution only when the user agrees. The full report is saved beside the package.",
+    "Verify a result package inside this project. This runs someone else’s code on the Compute computer. Pass allowExecution: true. The full report is saved beside the package.",
   parameters: ResultHandoffVerifyInput,
   success: ResultHandoffVerifyResult,
   failure: ScientComputeToolError,
