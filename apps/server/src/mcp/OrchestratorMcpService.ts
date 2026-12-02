@@ -1257,7 +1257,7 @@ function withoutJsonTextSigningSecret(input: Readonly<Record<string, unknown>>, 
 }
 // SCIENT-FORK:END
 
-function withoutWebhookSigningSecret(toolInput: unknown, toolName?: string): unknown {
+function withoutWebhookSigningSecret(toolInput: unknown, toolName?: string | null): unknown {
   const input = asRecord(toolInput);
   // SCIENT-FORK:START — withhold the secret in schedule_task's JSON-text schedule too.
   if (typeof input?.schedule === "string" && SCHEDULE_TASK_TOOL.test(toolName ?? ""))
