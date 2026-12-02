@@ -552,7 +552,7 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
         type: "dynamic_tool",
         // Another server's tool of the same name keeps its free text.
         toolName: "mcp__calendar__schedule_task",
-        input: { schedule: "Meet the secretary on Tuesday" },
+        input: { schedule: "Meet the secretary on Tuesday", reminder: { schedule: '"10.30"' } },
       },
     },
     {
@@ -702,7 +702,9 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
     const duplicateText = yield* itemText(duplicateSignatureItemId);
     expect(duplicateText).toContain("x-later");
     expect(duplicateText).not.toContain("dropped-s5");
-    expect(yield* itemText(otherToolScheduleItemId)).toContain("Meet the secretary on Tuesday");
+    const otherToolText = yield* itemText(otherToolScheduleItemId);
+    expect(otherToolText).toContain("Meet the secretary on Tuesday");
+    expect(otherToolText).toContain(String.raw`"\"10.30\""`);
     const wrappedText = yield* itemText(wrappedScheduleItemId);
     expect(wrappedText).toContain("x-kiro");
     expect(wrappedText).not.toContain("kiro-s6");

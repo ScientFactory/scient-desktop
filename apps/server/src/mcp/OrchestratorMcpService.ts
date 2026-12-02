@@ -1256,11 +1256,16 @@ function decodedJson(text: string): { readonly value: unknown } | undefined {
   }
 }
 
+const withoutObjectScheduleSecret = (schedule: unknown) =>
+  asRecord(withoutWebhookSigningSecret({ schedule }))?.schedule;
+
+// Only an object schedule can hold a secret; other text is shown as written.
 function withoutScheduleSecret(schedule: unknown): unknown {
-  if (typeof schedule !== "string")
-    return asRecord(withoutWebhookSigningSecret({ schedule }))?.schedule;
+  if (typeof schedule !== "string") return withoutObjectScheduleSecret(schedule);
   const decoded = decodedJson(schedule);
-  return decoded === undefined ? schedule : JSON.stringify(withoutScheduleSecret(decoded.value));
+  return asRecord(decoded?.value) === null
+    ? schedule
+    : JSON.stringify(withoutObjectScheduleSecret(decoded?.value));
 }
 
 function withoutWrappedScheduleSecret(value: unknown, depth: number): unknown {
