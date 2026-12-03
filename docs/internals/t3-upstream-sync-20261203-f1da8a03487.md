@@ -1,8 +1,8 @@
 # T3 alignment through f1da8a03487
 
 Scient PR #1228 integrates 315 official commits after `b4b58d231cb`. Most are fixes. The
-largest changes are Effect 4.2, moving a thread between projects with recovery of a missing
-workspace folder (T3 #47234), and Antigravity limits read through `agy usage` (T3 #47750).
+largest changes are Effect 4.2 and moving a thread between projects with recovery of a missing
+workspace folder (T3 #47234).
 
 ## Git boundary
 
@@ -41,13 +41,13 @@ was done by a Claude Haiku subagent and reviewed before it was kept.
   still runs after a rebuild, and Scient's test doubles use the new marker API. The timeline keeps
   Scient's setup card under the working row when setup outlives the handoff, composed with T3's
   answered-row handling.
-- **Antigravity limits (#47750).** T3's local `agy usage` reader replaces Scient's local quota
-  probe. Scient's hub-only helpers (account fingerprint, summary windows, Argon and Carbon labels)
-  move to `usage/antigravityHubQuota.ts` for the CLIProxyAPI hub. A local Antigravity account is
-  therefore no longer counted once with the same account reported by a hub or another
-  environment; T3's docs describe the same behaviour. The bundled model manifest's `>=0.0.42`
-  Antigravity entry now recommends `>=1.5.22 <2`, the first CLI with `agy usage`; shipped builds
-  ignore fetched entries below `0.6.0`, so this affects bundled copies only.
+- **Antigravity limits (#47750).** T3 restores Antigravity limits through `agy usage`, which
+  needs Antigravity 1.5.22. Scient's managed runtime is 1.4.5, so T3's reader would show no limits
+  to its users, and it reports no account fingerprint, so the same Google account would no longer
+  count once across environments and the hub. Scient keeps its own reader
+  (`antigravityUsageLimits.ts` and its tests as on main, #1135 and #1136); T3's five-minute
+  refresh throttle is taken. T3's two helpers for `agy usage` stay in `antigravityAuthSupport.ts`
+  as T3 wrote them, marked `@public` for knip. The model manifest is unchanged.
 - **Storage cleanup (#47403).** T3 fixed removal of worktrees of bare repositories, which
   `safe.bareRepository=explicit` refuses to discover from their own folder. Scient's isolating
   `git worktree move` (before removal) had the same problem; it now names the repository's Git
@@ -84,12 +84,26 @@ arrives with `apps/docs`, with T3's `oxc-transform-react` override. The lockfile
 
 ## Follow-ups
 
+- Take T3's `agy usage` reader once Scient's managed Antigravity runtime is 1.5.22 or newer and
+  the reader can match one Google account across environments and the hub.
 - T3's PDF viewer fixes (#47257 middle-click on an internal link, #47769 retry keeps focus) apply
   to the viewer Scient removed; check whether Scient's own PDF viewer needs the same behaviour.
 
 ## Independent review
 
-Pending.
+A Codex review (gpt-6.2-sol, medium) of `ac02529a64d` found, and this PR fixes:
+
+- T3's `agy usage` reader dropped Antigravity limits for Scient's managed 1.4.5 runtime and
+  stopped counting the same Google account once (see Composition).
+- A compatibility test case the manifest change had duplicated; it went with the manifest change.
+
+Not changed here, because the code is T3's as written:
+
+- A second thread may start on a shared restored checkout while the first runs its setup
+  (`runSetupOnce` returns without waiting).
+- When the missing-folder check fails, the generic error banner stays hidden.
+- T3's marketing site links to `/docs`, which Scient does not build; Scient does not publish that
+  site.
 
 ## Verification
 

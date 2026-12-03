@@ -736,7 +736,7 @@ The current committed alignment through
 [the 2026-12-03 f1da8a03487 receipt](docs/internals/t3-upstream-sync-20261203-f1da8a03487.md), Scient PR #1228.
 Literal merge `ac02529a64d32975e11c0cbfbb1347ad775b6db9` retains the 315 official commits after
 `b4b58d231cb`, starting from owned base `b9165f0cc97cd427e021788a4945e37dd97251b8`.
-It moves Scient to Effect 4.2 and adds thread moves, missing-folder recovery and `agy usage` limits.
+It moves Scient to Effect 4.2 and adds thread moves and missing-folder recovery.
 
 The previous committed alignment through
 `0f7ae4e8aea9be49497376b6b3494519b5eb8b74` is recorded in
