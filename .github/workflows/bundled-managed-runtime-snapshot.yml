@@ -28,11 +28,23 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
+      - id: app-token
+        name: Mint release app token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      # As the publisher does: removing checkout credentials walks the .repos gitlinks, which have
+      # no submodule URLs, so the app token stays configured for the push instead.
       - name: Checkout main
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: main
-          persist-credentials: false
+          token: ${{ steps.app-token.outputs.token }}
           sparse-checkout: |
             /*
             !/.repos/
@@ -65,16 +77,6 @@ jobs:
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - id: app-token
-        name: Mint release app token
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
-        with:
-          app-id: ${{ secrets.RELEASE_APP_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          permission-contents: write
-          permission-pull-requests: write
-
       # Each run replaces the previous proposal outright. Closing also leaves the merge queue,
       # so a superseded or withdrawn snapshot cannot land while this one is prepared.
       - name: Close the previous snapshot pull request
@@ -104,9 +106,7 @@ jobs:
           git commit \
             -m "chore(provider-runtime): snapshot soaked qualified runtimes into the bundle" \
             -m "$(cat "$RUNNER_TEMP/snapshot.txt")"
-          git push --force \
-            "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
-            "HEAD:refs/heads/$SNAPSHOT_BRANCH"
+          git push --force origin "HEAD:refs/heads/$SNAPSHOT_BRANCH"
 
           body="$RUNNER_TEMP/body.md"
           {
