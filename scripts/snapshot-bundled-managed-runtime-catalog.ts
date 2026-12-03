@@ -18,7 +18,7 @@ function argument(name: string): string | undefined {
 }
 
 const feedRef = argument("--feed-ref") ?? "origin/automation/managed-runtime-catalog-v1";
-const soakDays = Number(argument("--soak-days") ?? "3");
+const soakDays = Number(argument("--soak-days") ?? "7");
 if (!Number.isFinite(soakDays) || soakDays < 0) throw new Error("--soak-days must be >= 0.");
 const bundledPath = NodePath.resolve(
   argument("--bundled") ??
@@ -29,7 +29,16 @@ const report = (message: string) => process.stderr.write(`${message}\n`);
 const git = async (args: ReadonlyArray<string>) =>
   (await execFile("git", args, { maxBuffer: 64 * 1024 * 1024 })).stdout;
 
-const log = await git(["log", "--format=%H %ct", feedRef, "--", FEED_PATH]);
+// Oldest first in ancestry order: commit times have one-second resolution.
+const log = await git([
+  "log",
+  "--reverse",
+  "--topo-order",
+  "--format=%H %ct",
+  feedRef,
+  "--",
+  FEED_PATH,
+]);
 const commits = log
   .trim()
   .split("\n")

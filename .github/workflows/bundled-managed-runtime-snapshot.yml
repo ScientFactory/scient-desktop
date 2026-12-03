@@ -1,7 +1,7 @@
 name: Snapshot bundled provider runtimes
 
 # Keeps the app's offline/rollback floor near the qualified feed: once a week, every
-# bundled provider moves to the newest release the feed has offered for three days
+# bundled provider moves to the newest release the feed has offered for seven days
 # without withdrawing it, through an auto-merging pull request.
 on:
   schedule:
@@ -66,7 +66,6 @@ jobs:
           fi
 
       - id: app-token
-        if: steps.snapshot.outputs.changed == 'true'
         name: Mint release app token
         uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
         with:
@@ -75,6 +74,20 @@ jobs:
           owner: ${{ github.repository_owner }}
           permission-contents: write
           permission-pull-requests: write
+
+      # A withdrawal since the last run can leave nothing to change: retire the stale proposal.
+      - name: Close a snapshot pull request that is no longer needed
+        if: steps.snapshot.outputs.changed == 'false'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          set -euo pipefail
+          number="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$SNAPSHOT_BRANCH" --state open --json number --jq '.[0].number // empty')"
+          if [[ -n "$number" ]]; then
+            gh pr close "$number" --repo "$GITHUB_REPOSITORY" --delete-branch \
+              --comment "The bundled catalog already matches the soaked feed; closing this snapshot."
+          fi
 
       - name: Open or update the snapshot pull request
         if: steps.snapshot.outputs.changed == 'true'
@@ -87,6 +100,11 @@ jobs:
           user_id="$(gh api "/users/${APP_SLUG}[bot]" --jq .id)"
           git config user.name "${APP_SLUG}[bot]"
           git config user.email "${user_id}+${APP_SLUG}[bot]@users.noreply.github.com"
+          number="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$SNAPSHOT_BRANCH" --state open --json number --jq '.[0].number // empty')"
+          # Disarm before replacing the head, so a superseded snapshot cannot merge meanwhile.
+          if [[ -n "$number" ]]; then
+            gh pr merge "$number" --repo "$GITHUB_REPOSITORY" --disable-auto || true
+          fi
           git switch --create "$SNAPSHOT_BRANCH"
           git add "$BUNDLED_CATALOG_PATH"
           git commit \
@@ -98,13 +116,12 @@ jobs:
 
           body="$RUNNER_TEMP/body.md"
           {
-            echo "Moves the app's bundled provider runtimes (the offline and rollback floor) to the newest qualified releases the feed has offered for three days without withdrawing:"
+            echo "Moves the app's bundled provider runtimes (the offline and rollback floor) to the newest qualified releases the feed has offered for seven days without withdrawing:"
             echo
             sed 's/^/- /' "$RUNNER_TEMP/snapshot.txt"
             echo
             echo "Opened by \`.github/workflows/bundled-managed-runtime-snapshot.yml\`; it merges when the required checks pass."
           } > "$body"
-          number="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$SNAPSHOT_BRANCH" --state open --json number --jq '.[0].number // empty')"
           if [[ -z "$number" ]]; then
             gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$SNAPSHOT_BRANCH" \
               --title "chore(provider-runtime): snapshot soaked runtimes into the bundle" \
@@ -113,4 +130,5 @@ jobs:
           else
             gh pr edit "$number" --repo "$GITHUB_REPOSITORY" --body-file "$body"
           fi
-          gh pr merge "$number" --repo "$GITHUB_REPOSITORY" --merge --auto
+          gh pr merge "$number" --repo "$GITHUB_REPOSITORY" --merge --auto \
+            --match-head-commit "$(git rev-parse HEAD)"

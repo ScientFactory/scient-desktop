@@ -51,6 +51,15 @@ describe("snapshotBundledManagedRuntimeCatalog", () => {
     expect(changes).toEqual([{ provider: "claudeAgent", from: "2.1.100", to: "2.1.101" }]);
   });
 
+  it("does not take a fallback the feed first published after the cutoff", () => {
+    const { changes } = snapshot("2.1.100", [
+      published(1, "2.1.101"),
+      published(5, "2.1.103"),
+      published(9, "2.1.102"),
+    ]);
+    expect(changes).toEqual([]);
+  });
+
   it("never moves the bundled floor back", () => {
     const { catalog, changes } = snapshot("2.1.102", [published(1, "2.1.101")]);
     expect(changes).toEqual([]);

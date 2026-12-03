@@ -6,7 +6,7 @@ import {
 } from "@scientfactory/provider-runtime";
 
 import {
-  mergeQualifiedManagedRuntimeProvider,
+  validateManagedRuntimeCandidate,
   type ManagedRuntimeCatalogData,
   type ManagedRuntimeCatalogProviderData,
 } from "./managed-runtime-catalog.ts";
@@ -41,7 +41,8 @@ function currentContractRelease(
 
 /**
  * The release the feed offered at the soak cutoff, or an older one the feed fell back to
- * afterwards: a later step down means that release was withdrawn.
+ * afterwards: a later step down means that release was withdrawn. Either must itself have been
+ * published before the cutoff.
  */
 function soakedRelease(
   history: ReadonlyArray<PublishedManagedRuntimeCatalog>,
@@ -49,12 +50,14 @@ function soakedRelease(
   cutoff: number,
 ): ManagedRuntimeCatalogProviderData | undefined {
   let chosen: ManagedRuntimeCatalogProviderData | undefined;
+  const firstPublished = new Map<string, number>();
   for (const { publishedAt, catalog } of history) {
     const release = currentContractRelease(catalog, provider);
     if (!release) continue;
+    if (!firstPublished.has(release.version)) firstPublished.set(release.version, publishedAt);
     if (publishedAt <= cutoff || (chosen && isOlder(provider, chosen, release))) chosen = release;
   }
-  if (!chosen) return undefined;
+  if (!chosen || firstPublished.get(chosen.version)! > cutoff) return undefined;
   // Later same-version publications may only add approved targets or transport copies.
   const version = chosen.version;
   return history
@@ -65,7 +68,7 @@ function soakedRelease(
 /**
  * Move each bundled provider to the newest qualified feed release that has been published for
  * the soak period and never withdrawn. The bundle is the rollback floor, so it never moves back,
- * and a provider the bundle does not carry stays unbundled.
+ * and a provider the bundle does not carry stays unbundled. History is in publication order.
  */
 export function snapshotBundledManagedRuntimeCatalog(input: {
   readonly bundled: ManagedRuntimeCatalogData;
@@ -73,22 +76,21 @@ export function snapshotBundledManagedRuntimeCatalog(input: {
   readonly now: number;
   readonly soakMs: number;
 }): { readonly catalog: ManagedRuntimeCatalogData; readonly changes: BundledSnapshotChange[] } {
-  const history = input.history.toSorted((left, right) => left.publishedAt - right.publishedAt);
   const cutoff = input.now - input.soakMs;
-  let catalog = input.bundled;
+  const providers = { ...input.bundled.providers };
   const changes: BundledSnapshotChange[] = [];
   for (const provider of MANAGED_RUNTIME_CATALOG_PROVIDERS) {
-    const current = catalog.providers[provider];
+    const current = providers[provider];
     if (!current) continue;
-    const candidate = soakedRelease(history, provider, cutoff);
+    const candidate = soakedRelease(input.history, provider, cutoff);
     if (!candidate || compareManagedRuntimeReleases({ provider, current, candidate }) !== "newer")
       continue;
-    catalog = mergeQualifiedManagedRuntimeProvider({
-      current: catalog,
-      candidate: { schemaVersion: 1, providers: { [provider]: candidate } },
+    // Feed entries passed promotion when published; re-apply this checkout's policy only.
+    providers[provider] = validateManagedRuntimeCandidate(
+      { schemaVersion: 1, providers: { [provider]: candidate } },
       provider,
-    });
+    );
     changes.push({ provider, from: current.version, to: candidate.version });
   }
-  return { catalog, changes };
+  return { catalog: { ...input.bundled, providers }, changes };
 }
