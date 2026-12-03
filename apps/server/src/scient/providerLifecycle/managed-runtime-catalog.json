@@ -300,61 +300,64 @@
     "cursor": {
       "contractRevision": 1,
       "channel": "stable",
-      "version": "2026.12.02-5c6ebdc",
+      "version": "2026.12.02-8b70b6c",
+      "supersedes": [
+        "2026.12.02-5c6ebdc"
+      ],
       "artifacts": {
         "darwin-arm64": {
           "artifactName": "cursor-agent-darwin-arm64.tar.gz",
-          "url": "https://downloads.cursor.com/lab/2026.12.02-5c6ebdc/darwin/arm64/agent-cli-package.tar.gz",
+          "url": "https://downloads.cursor.com/lab/2026.12.02-8b70b6c/darwin/arm64/agent-cli-package.tar.gz",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "6b96bc56d27652673462397e17c977db6560405646c226335e1c2a4d3694cfb9"
+            "digest": "3f97cc775aa5547f37fcab37e80c8ca76c6db729c9df278c10ef351227f26547"
           },
-          "size": 175712185
+          "size": 175759690
         },
         "darwin-x64": {
           "artifactName": "cursor-agent-darwin-x64.tar.gz",
-          "url": "https://downloads.cursor.com/lab/2026.12.02-5c6ebdc/darwin/x64/agent-cli-package.tar.gz",
+          "url": "https://downloads.cursor.com/lab/2026.12.02-8b70b6c/darwin/x64/agent-cli-package.tar.gz",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "0161953c2ac66f04201254b8595331c061b6cf0ed01a93ce0967213a6a419e53"
+            "digest": "8440237f45efb484e84077d4de4c7294f2f0b5b7a90fc959f956f81d556dafa3"
           },
-          "size": 183435594
+          "size": 183459873
         },
         "linux-arm64-glibc": {
           "artifactName": "cursor-agent-linux-arm64.tar.gz",
-          "url": "https://downloads.cursor.com/lab/2026.12.02-5c6ebdc/linux/arm64/agent-cli-package.tar.gz",
+          "url": "https://downloads.cursor.com/lab/2026.12.02-8b70b6c/linux/arm64/agent-cli-package.tar.gz",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "5b1ec6f3b3653ff71e69e4ad835bbee44dac839ec229e6160c97687bbb38e2ff"
+            "digest": "716f0f243dc10201a239497494eafbefeabed5b7ec6d78e72235c2bb20a4d933"
           },
-          "size": 176245363
+          "size": 176297701
         },
         "linux-x64-glibc": {
           "artifactName": "cursor-agent-linux-x64.tar.gz",
-          "url": "https://downloads.cursor.com/lab/2026.12.02-5c6ebdc/linux/x64/agent-cli-package.tar.gz",
+          "url": "https://downloads.cursor.com/lab/2026.12.02-8b70b6c/linux/x64/agent-cli-package.tar.gz",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "1c862771d9ca8e9a41c6837f72f442d829a3883b97432100b4615ea4495ee0a0"
+            "digest": "bdc477a892e6547e905cf4b3bbaca5fcd2c5883f60bff15af97eeb7a740d3553"
           },
-          "size": 177755148
+          "size": 177800806
         },
         "win32-arm64": {
           "artifactName": "cursor-agent-win32-arm64.zip",
-          "url": "https://downloads.cursor.com/lab/2026.12.02-5c6ebdc/windows/arm64/agent-cli-package.zip",
+          "url": "https://downloads.cursor.com/lab/2026.12.02-8b70b6c/windows/arm64/agent-cli-package.zip",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "dba2b884d396f3669932f436dc19bb649165939cdc9af095300f9e9015693ed3"
+            "digest": "86e967b6e1d4aad151a9b2de8746711d9ed6526a512a129378b22e82c0dc8192"
           },
-          "size": 77525036
+          "size": 77552468
         },
         "win32-x64": {
           "artifactName": "cursor-agent-win32-x64.zip",
-          "url": "https://downloads.cursor.com/lab/2026.12.02-5c6ebdc/windows/x64/agent-cli-package.zip",
+          "url": "https://downloads.cursor.com/lab/2026.12.02-8b70b6c/windows/x64/agent-cli-package.zip",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "a64d33d130f2aef9b23174231248f90409919bf87ee82d6828bffde376ef3693"
+            "digest": "4a37354962f50026a675525447b6c987638a95a8677b96ff88f62700061b6062"
           },
-          "size": 80292400
+          "size": 80314150
         }
       }
     },
