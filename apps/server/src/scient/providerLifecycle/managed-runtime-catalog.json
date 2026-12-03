@@ -425,61 +425,61 @@
     "grok": {
       "contractRevision": 1,
       "channel": "stable",
-      "version": "1.0.98",
+      "version": "1.0.100",
       "artifacts": {
         "darwin-arm64": {
-          "artifactName": "grok-1.0.98-macos-aarch64",
-          "url": "https://x.ai/cli/grok-1.0.98-macos-aarch64",
+          "artifactName": "grok-1.0.100-macos-aarch64",
+          "url": "https://x.ai/cli/grok-1.0.100-macos-aarch64",
           "checksum": {
             "algorithm": "sha512",
-            "digest": "b48bfc44f56f356e45141c83ee5decb8c32e484766c9f53c7ceed632b27b0206c7dd50370e0440fcec57dce1cefb8bbded924085c4c9c9ea79ab58fb85b9dbff"
+            "digest": "3beb9e4aa69e3e6cc530b41cf1a5bd6365ef307b398f77d91feab29043381a0ccd9224d220c2a5d71994160785a753d234eadf0c399c68d75c17151e816756c3"
           },
-          "size": 192034928
+          "size": 192271936
         },
         "darwin-x64": {
-          "artifactName": "grok-1.0.98-macos-x86_64",
-          "url": "https://x.ai/cli/grok-1.0.98-macos-x86_64",
+          "artifactName": "grok-1.0.100-macos-x86_64",
+          "url": "https://x.ai/cli/grok-1.0.100-macos-x86_64",
           "checksum": {
             "algorithm": "sha512",
-            "digest": "af0dbeaf1d1052f003f2f3aef89a5c52ae1ef690e1ade03b41677c8d2bcd440d37d4a3000fd55cbad20599d20d6abfe28f3f51e69ac9c865d0cf12b95ca3e421"
+            "digest": "53cbbe507d48ce3d89ee29a72c8426b611d2fcc0b0943f09ce9e924301065cf0cf3ef3816e4069ff63fe47908d40922dde58ebade8880d3eb7871c708f66c487"
           },
-          "size": 207131520
+          "size": 207291024
         },
         "linux-arm64-glibc": {
-          "artifactName": "grok-1.0.98-linux-aarch64",
-          "url": "https://x.ai/cli/grok-1.0.98-linux-aarch64",
+          "artifactName": "grok-1.0.100-linux-aarch64",
+          "url": "https://x.ai/cli/grok-1.0.100-linux-aarch64",
           "checksum": {
             "algorithm": "sha512",
-            "digest": "73e9a64ecc63dcbc37ff30129b1287cc7f93762ed12a60a0d59080fa0b68ed8c34b9d5654590d3cbdd6feb7822ab515e87d84d4a539488242e5667826356943e"
+            "digest": "ff7f9c41f0301a1021023a79cc221e3f7dcbf9f7f5c20ee0aa328b4fdde8867d1c6f6dbc075316b096493ea191b248f6cc58b54d1615603532da65d06ba52d87"
           },
-          "size": 179488168
+          "size": 179582936
         },
         "linux-x64-glibc": {
-          "artifactName": "grok-1.0.98-linux-x86_64",
-          "url": "https://x.ai/cli/grok-1.0.98-linux-x86_64",
+          "artifactName": "grok-1.0.100-linux-x86_64",
+          "url": "https://x.ai/cli/grok-1.0.100-linux-x86_64",
           "checksum": {
             "algorithm": "sha512",
-            "digest": "a5b84a3d10e85186ac3a9b6a1092446fac72beea12c889768524f619cabfa2a62f8c52f6c6f27a2f8bddacd56bf56541e631b4ed71b2914355d53c3f7fc93d22"
+            "digest": "c8745cc601b5cc389453a559de29d9be539a579227cafc6243a239baa1db28f98994e46306a7ad0929f5ef4b564043213b24309aaa5472d150d17c1b4cb6b6cd"
           },
-          "size": 210447232
+          "size": 210856224
         },
         "win32-arm64": {
-          "artifactName": "grok-1.0.98-windows-aarch64.exe",
-          "url": "https://x.ai/cli/grok-1.0.98-windows-aarch64.exe",
+          "artifactName": "grok-1.0.100-windows-aarch64.exe",
+          "url": "https://x.ai/cli/grok-1.0.100-windows-aarch64.exe",
           "checksum": {
             "algorithm": "sha512",
-            "digest": "4b171acf51b87dff60584e64f601c60a508b1db51f5750a3dcab1f0da3cb7bfa02f542332009039e52b8042c74c7899f75bce56fb5fef101be8ea5af3037de2d"
+            "digest": "487083f412dbb326e0edc0900bcf0ce5df4f790c6ecae58169da120d7c18cd0c80e6a55fa1d3e75b927529fcf955ac0112bc5ffbea6eb6f3c74f9834ebcc69fe"
           },
-          "size": 160272528
+          "size": 160564368
         },
         "win32-x64": {
-          "artifactName": "grok-1.0.98-windows-x86_64.exe",
-          "url": "https://x.ai/cli/grok-1.0.98-windows-x86_64.exe",
+          "artifactName": "grok-1.0.100-windows-x86_64.exe",
+          "url": "https://x.ai/cli/grok-1.0.100-windows-x86_64.exe",
           "checksum": {
             "algorithm": "sha512",
-            "digest": "7ccb1c5a00d0ebd91ea2299df7f0f0f762f07135aa567676602acef7439e111dab3979840aa03920d3875971db1d2c90a20c8a036dc1824db855c244ceb7d270"
+            "digest": "aeb45a2fc0e98ac11a57dcda2a9e59ff8dffb4e1c9417eda33c36acfb1505a2917fdd0794f6069a3a0a32465ca0ac54d21c44f0b5c8b9477348769be0208323f"
           },
-          "size": 188848272
+          "size": 189093008
         }
       }
     },
