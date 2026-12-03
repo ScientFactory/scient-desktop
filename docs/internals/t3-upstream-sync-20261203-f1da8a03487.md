@@ -110,6 +110,11 @@ A Codex review (gpt-6.2-sol, medium) of `ac02529a64d` found, and this PR fixes:
   stopped counting the same Google account once (see Composition).
 - A compatibility test case the manifest change had duplicated; it went with the manifest change.
 
+A second Codex review of the CI fixes found that a shutdown landing just after an update took
+Scient's lifecycle lease could keep the lease; the lease is now acquired and released as one
+resource. It also noted that task-folder cleanup cannot confirm a checkout of a bare-repository
+project, so those folders are kept; that predates this merge and is fixed separately.
+
 Not changed here, because the code is T3's as written:
 
 - A second thread may start on a shared restored checkout while the first runs its setup
