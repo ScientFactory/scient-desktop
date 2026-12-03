@@ -112,8 +112,9 @@ A Codex review (gpt-6.2-sol, medium) of `ac02529a64d` found, and this PR fixes:
 
 A second Codex review of the CI fixes found that a shutdown landing just after an update took
 Scient's lifecycle lease could keep the lease; the lease is now acquired and released as one
-resource. It also noted that task-folder cleanup cannot confirm a checkout of a bare-repository
-project, so those folders are kept; that predates this merge and is fixed separately.
+resource. Its note that task-folder cleanup cannot probe a bare repository's own folder does not
+apply: task folders only record repositories with a `.git` entry, and a `.git` file naming a
+bare directory probes normally under `safe.bareRepository=explicit`.
 
 Not changed here, because the code is T3's as written:
 
