@@ -50,9 +50,14 @@ was done by a Claude Haiku subagent and reviewed before it was kept.
   as T3 wrote them, marked `@public` for knip. The model manifest is unchanged.
 - **Storage cleanup (#47403).** T3 fixed removal of worktrees of bare repositories, which
   `safe.bareRepository=explicit` refuses to discover from their own folder. Scient's isolating
-  `git worktree move` (before removal) had the same problem; it now names the repository's Git
-  directory. T3's "removes clean submodules recursively" test stays replaced by Scient's version:
-  Scient keeps a submodule worktree that Git cannot isolate.
+  `git worktree move` (before removal) had the same problem; it now runs as T3's removal does,
+  from the common Git directory read from the worktree, with `--git-dir=` naming it. T3's
+  "removes clean submodules recursively" test stays replaced by Scient's version: Scient keeps a
+  submodule worktree that Git cannot isolate.
+- **Provider updates (#47345).** T3 queues an update behind another installation's under the same
+  package-manager lock and mirrors update state onto enabled siblings of one installation. Scient
+  claimed its provider-wide lifecycle lease before that queue, so the queued update was refused;
+  the lease is now taken under T3's command lock, when the update runs.
 - **MCP analytics (#47238).** Scient's own analytics named a cancelled tool call `interrupted`,
   so T3's rule that a cancelled call is not noted as a tool failure never applied. Scient now uses
   T3's `cancelled`; the failure owner stays `cancelled`.
@@ -75,6 +80,14 @@ was done by a Claude Haiku subagent and reviewed before it was kept.
   T3's install-script staging step before.
 - **Tests.** Scient keeps its row for literal `~\` paths in `useFileMetadata.test.ts`. T3's
   composition test mock now returns the `parentPath` Scient's initial-folder prefetch reads.
+  Scient tests follow T3's changes: hashed OpenCode MCP server names (#43800), the receipt's
+  user-facing rejection reason, row expansion that survives a remount (#47746), an answered turn's
+  setup card above the reply, and the always-loaded background-wait tool (+32 bytes of tool list,
+  labelled `agent-context-increase`). A delegation test now waits for an interrupted follow-up's
+  result, which another reactor publishes after the effect drain.
+- **Checks.** T3's vendored libghostty-vt headers keep their trailing spaces (`.gitattributes`).
+  T3's lint rule now covers destructured `process.platform`; Scient's standalone packaging script
+  carries the repository's usual disable note.
 
 ## Dependencies
 
@@ -114,5 +127,12 @@ Not changed here, because the code is T3's as written:
   the 47 web browser test files the merge touched (858 tests).
 - `sshDeviceScript.test.ts` (3 tests) and `packages/ssh` `tunnel.test.ts` (2 tests) fail on this
   Mac on Scient main too.
+- The first CI run found what the local selection missed: 16 server and 5 web tests in other
+  files, the whitespace check and the lint rule above. Each was reproduced locally, fixed, and
+  rerun with the files around it.
+- Live check on a fresh dev app (`3bf3b4e3619`): adding a project by path, a custom model on a
+  local endpoint, prompt recall, the missing-folder warning and Change project folder, and Usage
+  limits work. Record and screenshots: `reviews/t3-sync-f1da8a03487-20261203/LIVE-REVIEW.md` in
+  the workspace.
 
 This record describes the committed integration, not delivery or release acceptance.
