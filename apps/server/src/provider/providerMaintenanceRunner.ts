@@ -756,24 +756,32 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         // SCIENT-FORK:START — the lifecycle claim is taken under the command lock, so an update
         // queued behind another installation's waits for it instead of being refused, and ends
         // with the update itself, not with its caller.
-        run: Effect.gen(function* () {
-          const operationId = `provider-update:${instanceId}`;
-          const reserved = yield* lifecycleCoordinator.reserve({
+        run: Effect.acquireUseRelease(
+          lifecycleCoordinator.reserve({
             instanceId,
             provider,
-            reservation: { operationId, kind: "maintenance" },
-          });
-          if (!reserved) {
-            yield* setUpdateState(null);
-            return yield* new ServerProviderUpdateError({
-              provider,
-              reason: "Another provider setup, connection, or update is already running.",
-            });
-          }
-          return yield* runProviderUpdate().pipe(
-            Effect.ensuring(lifecycleCoordinator.release({ operationId }).pipe(Effect.asVoid)),
-          );
-        }),
+            reservation: { operationId: `provider-update:${instanceId}`, kind: "maintenance" },
+          }),
+          (reserved) =>
+            reserved
+              ? runProviderUpdate()
+              : setUpdateState(null).pipe(
+                  Effect.andThen(
+                    Effect.fail(
+                      new ServerProviderUpdateError({
+                        provider,
+                        reason: "Another provider setup, connection, or update is already running.",
+                      }),
+                    ),
+                  ),
+                ),
+          (reserved) =>
+            reserved
+              ? lifecycleCoordinator
+                  .release({ operationId: `provider-update:${instanceId}` })
+                  .pipe(Effect.asVoid)
+              : Effect.void,
+        ),
         // SCIENT-FORK:END
       })
       .pipe(
