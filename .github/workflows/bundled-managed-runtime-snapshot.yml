@@ -75,21 +75,20 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
 
-      # A withdrawal since the last run can leave nothing to change: retire the stale proposal.
-      - name: Close a snapshot pull request that is no longer needed
-        if: steps.snapshot.outputs.changed == 'false'
+      # Each run replaces the previous proposal outright. Closing also leaves the merge queue,
+      # so a superseded or withdrawn snapshot cannot land while this one is prepared.
+      - name: Close the previous snapshot pull request
         shell: bash
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           set -euo pipefail
-          number="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$SNAPSHOT_BRANCH" --state open --json number --jq '.[0].number // empty')"
-          if [[ -n "$number" ]]; then
+          for number in $(gh pr list --repo "$GITHUB_REPOSITORY" --head "$SNAPSHOT_BRANCH" --state open --json number --jq '.[].number'); do
             gh pr close "$number" --repo "$GITHUB_REPOSITORY" --delete-branch \
-              --comment "The bundled catalog already matches the soaked feed; closing this snapshot."
-          fi
+              --comment "Superseded by the latest bundled runtime snapshot run."
+          done
 
-      - name: Open or update the snapshot pull request
+      - name: Open the snapshot pull request
         if: steps.snapshot.outputs.changed == 'true'
         shell: bash
         env:
@@ -100,11 +99,6 @@ jobs:
           user_id="$(gh api "/users/${APP_SLUG}[bot]" --jq .id)"
           git config user.name "${APP_SLUG}[bot]"
           git config user.email "${user_id}+${APP_SLUG}[bot]@users.noreply.github.com"
-          number="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$SNAPSHOT_BRANCH" --state open --json number --jq '.[0].number // empty')"
-          # Disarm before replacing the head, so a superseded snapshot cannot merge meanwhile.
-          if [[ -n "$number" ]]; then
-            gh pr merge "$number" --repo "$GITHUB_REPOSITORY" --disable-auto || true
-          fi
           git switch --create "$SNAPSHOT_BRANCH"
           git add "$BUNDLED_CATALOG_PATH"
           git commit \
@@ -122,13 +116,8 @@ jobs:
             echo
             echo "Opened by \`.github/workflows/bundled-managed-runtime-snapshot.yml\`; it merges when the required checks pass."
           } > "$body"
-          if [[ -z "$number" ]]; then
-            gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$SNAPSHOT_BRANCH" \
-              --title "chore(provider-runtime): snapshot soaked runtimes into the bundle" \
-              --body-file "$body"
-            number="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$SNAPSHOT_BRANCH" --state open --json number --jq '.[0].number')"
-          else
-            gh pr edit "$number" --repo "$GITHUB_REPOSITORY" --body-file "$body"
-          fi
-          gh pr merge "$number" --repo "$GITHUB_REPOSITORY" --merge --auto \
+          url="$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$SNAPSHOT_BRANCH" \
+            --title "chore(provider-runtime): snapshot soaked runtimes into the bundle" \
+            --body-file "$body")"
+          gh pr merge "$url" --repo "$GITHUB_REPOSITORY" --merge --auto \
             --match-head-commit "$(git rev-parse HEAD)"

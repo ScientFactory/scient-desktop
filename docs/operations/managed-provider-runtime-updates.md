@@ -239,12 +239,12 @@ release the generated branch offered seven days earlier (`--soak-days`), or to a
 one the branch fell back to since, because a step down is a withdrawal; either must itself
 have been published before that point. The bundle is the rollback floor, so it never moves
 back, and a provider it does not carry (Scient Agent) stays unbundled. A feed withdrawal
-cannot reach below a release once an app bundles it; installed runtimes are never
-downgraded anyway, so this affects only that app's fresh installs and repairs until a newer
-release is published. The soak keeps that exposure to releases the feed has served for a
+cannot reach below a release once an app bundles it: that app keeps offering the bundled
+release for fresh installs, repairs and **Update** from an older install until a newer
+release is published. Installed runtimes are never downgraded either way. The soak keeps that exposure to releases the feed has served for a
 week. Any change goes to the `automation/bundled-runtime-snapshot` pull request, opened with
-the release app and set to merge once the required checks pass; a run with nothing to
-change closes a stale one. Live update
+the release app and set to merge once the required checks pass. Every run first closes the
+previous snapshot pull request, which also takes it out of the merge queue. Live update
 availability does not wait for this snapshot, but it keeps a newly installed app close to
 the current qualified floor before its first network refresh. The same command updates a
 local checkout; it needs `origin/automation/managed-runtime-catalog-v1` fetched.
@@ -319,9 +319,10 @@ runs again, previously published releases may remain unavailable to fresh apps.
 - If an incorrect entry was somehow published, disable provider update checks
   only as temporary client-side containment. The break-glass withdrawal is a
   reviewed, normal (non-force) commit that restores only the affected provider's
-  last qualified entry on the generated branch. Then fix discovery or policy on
-  `main` before re-enabling automation. Never replace bytes under an existing
-  version.
+  last qualified entry on the generated branch. Then run **Snapshot bundled
+  provider runtimes**, which closes any open snapshot pull request that could
+  still bundle the withdrawn release. Fix discovery or policy on `main` before
+  re-enabling automation. Never replace bytes under an existing version.
 - After this replacement workflow lands and its first generated-branch
   publication succeeds, close the superseded
   `automation/managed-runtime-catalog` PR/branch. It is not an input to the app.
