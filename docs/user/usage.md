@@ -216,6 +216,10 @@ Grok reports the remaining subscription allowance and reset time for its current
 after signing in with `grok login`. Explicit `XAI_API_KEY` connections and custom authentication
 or endpoint configurations do not report subscription limits.
 
+Antigravity reports the Gemini and shared Claude/GPT five-hour and weekly windows for Google
+sign-ins through `agy usage`, which needs Antigravity 1.5.22 or newer. An Antigravity account is not
+matched across environments or with a hub, so it can appear once for each.
+
 Muse Code reports its session and weekly windows and its tier once the Muse CLI has run in a thread.
 Until then it shows no limits. Readings are not kept across a server restart.
 

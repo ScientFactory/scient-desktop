@@ -117,6 +117,10 @@ describe("Antigravity local credential store", () => {
             return ChildProcessSpawner.makeHandle({
               pid: ChildProcessSpawner.ProcessId(1),
               exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(44)),
+              exitStatus: Effect.map(Effect.succeed(ChildProcessSpawner.ExitCode(44)), (code) => ({
+                _tag: "Exited" as const,
+                code,
+              })),
               isRunning: Effect.succeed(false),
               kill: () => Effect.void,
               unref: Effect.succeed(Effect.void),
@@ -266,6 +270,10 @@ describe("Antigravity connection actions", () => {
     return ChildProcessSpawner.makeHandle({
       pid: ChildProcessSpawner.ProcessId(1),
       exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(code)),
+      exitStatus: Effect.map(Effect.succeed(ChildProcessSpawner.ExitCode(code)), (code) => ({
+        _tag: "Exited" as const,
+        code,
+      })),
       isRunning: Effect.succeed(false),
       kill: () => Effect.void,
       unref: Effect.succeed(Effect.void),

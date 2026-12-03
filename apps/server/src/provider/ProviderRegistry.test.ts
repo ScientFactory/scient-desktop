@@ -368,6 +368,7 @@ function mockHandle(result: { stdout: string; stderr: string; code: number }) {
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(1),
     exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(result.code)),
+    exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(result.code) }),
     isRunning: Effect.succeed(false),
     kill: () => Effect.void,
     unref: Effect.succeed(Effect.void),
@@ -1036,6 +1037,7 @@ it.layer(
             return ChildProcessSpawner.makeHandle({
               ...mockHandle({ stdout: "", stderr: "", code: 0 }),
               exitCode: Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
+              exitStatus: Effect.never,
             });
           }),
         );
@@ -1111,6 +1113,7 @@ it.layer(
             return ChildProcessSpawner.makeHandle({
               ...mockHandle({ stdout: "", stderr: "", code: 0 }),
               exitCode: Effect.never,
+              exitStatus: Effect.never,
               isRunning: Effect.succeed(true),
               stdin: Sink.forEach((chunk: Uint8Array) => {
                 buffered += decoder.decode(chunk, { stream: true });
@@ -5124,7 +5127,7 @@ it.layer(
               "Update command completed, but T3 Code still detects an outdated provider version.",
           } as const;
           yield* registry.setProviderMaintenanceActionState({
-            instanceId: claudeInstanceId,
+            instanceIds: [claudeInstanceId],
             action: "update",
             state: running,
           });
@@ -5146,7 +5149,7 @@ it.layer(
           yield* PubSub.publish(changes, verifyingProvider);
           yield* Deferred.await(writeStarted);
           yield* registry.setProviderMaintenanceActionState({
-            instanceId: claudeInstanceId,
+            instanceIds: [claudeInstanceId],
             action: "update",
             state: unchanged,
           });
@@ -5657,7 +5660,7 @@ it.layer(
               const registry = yield* ProviderRegistry.ProviderRegistry;
               const state = makeUpdateState(status);
               yield* registry.setProviderMaintenanceActionState({
-                instanceId,
+                instanceIds: [instanceId],
                 action: "update",
                 state,
               });
@@ -5680,7 +5683,7 @@ it.layer(
               const registry = yield* ProviderRegistry.ProviderRegistry;
               const state = makeUpdateState(status);
               const input = {
-                instanceId,
+                instanceIds: [instanceId],
                 action: "update" as const,
                 state,
                 targetVersion: "0.9.0",

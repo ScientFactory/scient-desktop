@@ -15933,7 +15933,6 @@
   "739c6af9b23c2762": "Impossible de désactiver la fusion automatique",
   "4567f447ab644255": "L’hôte a refusé. Vérifiez que vous avez l’accès en écriture et que la branche de base n’a pas divergé d’une manière que l’hôte ne peut pas fusionner.",
   "5aeab156de5a401f": "L’hôte a refusé. Vérifiez que la fusion automatique est activée pour ce dépôt et que vous avez l’accès en écriture.",
-  "359ab84295216d99": [["closed"], " pull requests fermées sur ", ["total"]],
   "57ea90f3b2eb4784": [
     [
       "closed",
@@ -19434,7 +19433,6 @@
   "baae238d32303934": "Non défini",
   "7b421fa00833aeca": "Saisissez un nom.",
   "ee817488b5716bc0": "Saisissez le compte 1Password.",
-  "10c3f518f0ce2d86": "Le nom doit contenir au moins une lettre ou un chiffre.",
   "75302d75e5939d6a": "Un fournisseur de secrets porte déjà ce nom.",
   "96f46fc6fb6f61f4": ["Modifier ", ["label"]],
   "a6163bffd6001d73": "Ajouter un fournisseur 1Password",
@@ -31266,7 +31264,7 @@
   "5257232e8183e03e": "Could not open the recording thread",
   "026511cd2e9d1cef": "Could not update the transcription job",
   "93c6f1d9bd0e6546": "Could not copy the recording into the project",
-  "16a8dea865f34121": "Destination project",
+  "16a8dea865f34121": "Projet de destination",
   "68087540c720f423": "Impossible de mettre à jour les sessions sélectionnées. Vérifiez leurs fichiers et réessayez.",
   "79568ae2dacba42e": "Sessions archivées",
   "7b0aa21dde485b57": "Open",
@@ -36296,5 +36294,35 @@
   "d2bf9b78267c75b2": "Peut utiliser l’agent",
   "a4d4493a55cabc22": "Expiré",
   "52b719b657758475": [["days"], " j restants"],
-  "3e1bcc9fd9c2e5e5": "Impossible de joindre le serveur. Réessayez."
+  "3e1bcc9fd9c2e5e5": "Impossible de joindre le serveur. Réessayez.",
+  "0fd73b26bb7d56d5": "Restaurez ce prompt une fois ses images enregistrées.",
+  "1739c231b22644c5": "Ce fichier n’est pas du texte UTF-8. Ouvrez-le dans une autre application pour afficher son contenu.",
+  "7d63b633f9abbc41": [
+    [
+      "total",
+      "plural",
+      {
+        "one": [["closed"], " pull request fermée sur ", ["total"]],
+        "other": [["closed"], " pull requests fermées sur ", ["total"]]
+      }
+    ]
+  ],
+  "4cf9f622f256004d": "Dossier de travail introuvable",
+  "fcd156036dc2d6e9": "Impossible de changer l’espace de travail.",
+  "a4c53bf5d0a7ed47": "Dossier du projet mis à jour",
+  "89b07083f1587c13": "Espace de travail de la conversation mis à jour",
+  "e7bd97e7e42f893c": "Choisir un dossier de travail",
+  "39db243430e8a76e": "Utiliser ce dossier",
+  "58dcadb35e8e5fce": "Choisissez un dossier sur la machine de la conversation.",
+  "37217296b2d03faf": "Déplacer vers un projet…",
+  "0ee67c40e79362f8": "Dossier de travail introuvable",
+  "32cfc1bf9dd250a7": "Changer le dossier du projet",
+  "23e7449cfd05fb45": "Choisir un dossier",
+  "9f7c800f44d9f94c": "Continuer sans projet",
+  "8c9cb890056dbc1b": "Déplacer la conversation vers un projet",
+  "2df76011417604dd": "Cette conversation continuera dans un dossier vide. Son historique reste ici.",
+  "9ed416604a3e6a5f": "L’historique de la conversation est conservé. Les fichiers restent dans leur dossier actuel.",
+  "6837963e9a802a65": "Dossier actuel",
+  "cf13d3cec58613fb": "Aucun projet",
+  "dbdefddd97dbdbac": "Déplacer le fil"
 }

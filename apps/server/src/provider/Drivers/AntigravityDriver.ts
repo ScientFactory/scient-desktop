@@ -30,7 +30,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-// SCIENT-FORK: Marketplace plugin actions and the usage-limit probe read over HTTP.
+// SCIENT-FORK: Marketplace plugin actions read over HTTP.
 import { HttpClient } from "effect/http";
 import * as AcpErrors from "effect-acp/errors";
 
@@ -142,7 +142,7 @@ export type AntigravityDriverEnv =
   | Digest.Digest
   | SecureRandom.SecureRandom
   | FileSystem.FileSystem
-  // SCIENT-FORK: Marketplace plugin actions and the usage-limit probe read over HTTP.
+  // SCIENT-FORK: Marketplace plugin actions read over HTTP.
   | HttpClient.HttpClient
   | IdAllocator.IdAllocatorV2
   | McpProviderSessions.McpProviderSessions
@@ -180,7 +180,7 @@ export const AntigravityDriver: ScientProviderDriver<
     const digest = yield* Digest.Digest;
     const random = yield* SecureRandom.SecureRandom;
     const fileSystem = yield* FileSystem.FileSystem;
-    // SCIENT-FORK: Marketplace plugin actions and the usage-limit probe read over HTTP.
+    // SCIENT-FORK: Marketplace plugin actions read over HTTP.
     const httpClient = yield* HttpClient.HttpClient;
     const path = yield* Path.Path;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -708,11 +708,12 @@ export const AntigravityDriver: ScientProviderDriver<
     const usage = yield* makeAntigravityUsageProbe({
       profileDirectory,
       authMethod: auth.authMethod,
+      environment: processEnvironment,
+      executable: installation.acquire(settings.binaryPath, processEnvironment),
     }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
-      Effect.provideService(Digest.Digest, digest),
-      Effect.provideService(HttpClient.HttpClient, httpClient),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
     const provider = yield* makeAntigravityProvider(settings, {
       environment: processEnvironment,

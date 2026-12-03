@@ -27,7 +27,7 @@ import {
   antigravityAccountFingerprint,
   antigravitySummaryWindows,
   antigravityUserAgent,
-} from "../provider/antigravityUsageLimits.ts";
+} from "./antigravityHubQuota.ts";
 import {
   makeUnavailableUsageLimits,
   makeUsageLimits,

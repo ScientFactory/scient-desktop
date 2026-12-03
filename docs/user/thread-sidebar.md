@@ -65,6 +65,22 @@ choose a project every time.
 - **Resize or hide** (web/desktop): Drag the sidebar's right edge past its minimum width to hide it; hover the left window edge and click or drag the handle to bring it back.
 - **Drop files onto a thread** (web/desktop): Drag files from your computer onto any thread row to open it and attach them to its composer.
 
+## Move a thread on the same machine
+
+Choose **Move to project…** from an idle thread's menu or the command palette. The thread keeps
+its conversation and link. The next message runs in the destination project folder. Files stay in
+the folder where you left them.
+
+If a turn fails because its workspace folder is missing, Scient pauses sending and shows recovery
+options at the end of the conversation. If you restore the folder yourself, use **Check again** to
+re-enable sending.
+
+- **Change project folder** opens the folder picker on the thread's machine. Threads that use the
+  project folder pick up the new path. For a thread in a missing worktree, **Choose folder** changes
+  that thread's workspace.
+- **Continue without project** moves only this thread to an empty folder managed by Scient. Use
+  **Move to project…** when you want to attach it to a project again.
+
 ## Keep the computer awake
 
 In the desktop app, **Settings > Maintenance > Keep computer awake** stops this computer

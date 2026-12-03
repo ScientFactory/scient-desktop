@@ -199,6 +199,16 @@ export function resolveShortcutCommand(
   options?: ShortcutMatchOptions,
 ): KeybindingCommand | null {
   if (event.defaultPrevented || event.isComposing || surfaceOwnsShortcut(event)) return null;
+  const match = (fallback: boolean) => matchShortcutCommand(event, keybindings, options, fallback);
+  return match(false) ?? (event.key.toLowerCase() === "i\u0307" ? match(true) : null);
+}
+
+function matchShortcutCommand(
+  event: ShortcutEventLike,
+  keybindings: ResolvedKeybindingsConfig,
+  options: ShortcutMatchOptions | undefined,
+  allowDottedIFallback: boolean,
+): KeybindingCommand | null {
   const platform = resolvePlatform(options);
   const focus = keyboardFocusContext(event);
   const context = resolveContext({ ...options, context: { ...focus, ...options?.context } });
@@ -221,6 +231,7 @@ export function resolveShortcutCommand(
         shortcutForContext(binding, context),
         platform,
         options?.keyboardLayoutMap ?? getKeyboardLayoutMap(),
+        allowDottedIFallback,
       )
     )
       continue;
