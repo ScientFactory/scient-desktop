@@ -161,7 +161,7 @@ it.effect(
           failureOwner: "input",
         });
         expect(yield* outcome("probe_cancelled")).toEqual({
-          errorCode: "interrupted",
+          errorCode: "cancelled",
           failureOwner: "cancelled",
         });
         // A real defect stays Scient's: Effect returns it as a scrubbed internal-error result.

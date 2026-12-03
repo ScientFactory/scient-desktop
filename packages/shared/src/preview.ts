@@ -113,6 +113,7 @@ function paperIdAddress(input: string): string | undefined {
 }
 // SCIENT-FORK:END
 const URL_SCHEME_WITH_AUTHORITY_PATTERN = /^(?:[a-z][a-z\d+.-]*:\/\/|https?:\/)/i;
+const PROTOCOL_RELATIVE_AUTHORITY_PATTERN = /^\/\/[^/?#\\\s]/;
 const KNOWN_NON_WEB_SCHEMES: ReadonlySet<string> = new Set([
   "about:",
   "blob:",
@@ -195,10 +196,12 @@ export function resolveAddressBarInput(
   const paper = paperIdAddress(trimmed);
   if (paper) return paper;
   // SCIENT-FORK:END
-  if (/\s/.test(trimmed)) {
+  const protocolRelative = PROTOCOL_RELATIVE_AUTHORITY_PATTERN.test(trimmed);
+  const address = protocolRelative ? trimmed.slice(2) : trimmed;
+  if (/\s/.test(address)) {
     // Text with spaces is a search unless it starts with localhost or an IP address, a port and a
     // path. A bare IP is not enough ("10.0.0.0/8 vs 172.16.0.0/12"), nor a port ("16:9/4:3 ratio").
-    const [, host] = /^([^/?#:@]+|\[[^/?#@]+\]):\d+\//.exec(trimmed) ?? [];
+    const [, host] = /^([^/?#:@]+|\[[^/?#@]+\]):\d+\//.exec(address) ?? [];
     if (host !== undefined && ADDRESS_HOST_PATTERN.test(host)) {
       try {
         return normalizePreviewUrl(trimmed);
@@ -220,7 +223,7 @@ export function resolveAddressBarInput(
       }
       return normalizePreviewUrl(trimmed);
     }
-    const authority = trimmed.split(/[/?#]/, 1)[0] ?? "";
+    const authority = address.split(/[/?#]/, 1)[0] ?? "";
     const host = authority.replace(/^[^@]*@/, "").replace(/:\d+$/, "");
     const hasPort = host.length < authority.replace(/^[^@]*@/, "").length;
     // SCIENT-FORK:START — a dotted number is no website; a domain ends in letters.
@@ -250,7 +253,10 @@ export function normalizePreviewUrl(rawUrl: string): string {
     });
   }
   const useHttp = LOOPBACK_PREFIX_PATTERN.test(trimmed);
-  const hasExplicitScheme = URL_SCHEME_WITH_AUTHORITY_PATTERN.test(trimmed);
+  const hasExplicitScheme =
+    URL_SCHEME_WITH_AUTHORITY_PATTERN.test(trimmed) ||
+    ((explicitProtocol === "http:" || explicitProtocol === "https:") &&
+      !BARE_HOST_PORT_PATTERN.test(trimmed));
   const candidate = hasExplicitScheme ? trimmed : `${useHttp ? "http" : "https"}://${trimmed}`;
   let parsed: URL;
   try {

@@ -242,7 +242,8 @@ instances can use different accounts on one environment.
 
 Open **Usage > Limits** to see the remaining Gemini and shared Claude/GPT allowances
 for Google sign-ins. Each group has separate five-hour and weekly limits and reset
-times. Limits refresh with provider status and include usage outside Scient.
+times. Limits refresh with provider status, at most every five minutes, and include usage
+outside Scient.
 
 A server restart keeps your Google sign-in. The provider shows the saved account
 until a session, a refresh, or a sign-out reports something new.

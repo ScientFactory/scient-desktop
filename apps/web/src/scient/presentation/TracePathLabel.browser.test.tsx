@@ -185,7 +185,6 @@ it.each([false, true])(
     await expect.element(page.getByRole("tooltip")).toHaveTextContent(fullPath);
     await trigger.click();
     await expect.poll(() => _fixture.host!.querySelector('[aria-expanded="true"]')).not.toBeNull();
-    if (live) await page.getByRole("button", { name: "Read deep/view.tsx", exact: true }).click();
     expect(_fixture.host!.textContent).toContain(fullPath);
     expect(_fixture.host!.querySelector("button button")).toBeNull();
   },

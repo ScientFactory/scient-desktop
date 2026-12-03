@@ -434,16 +434,21 @@ describe("orchestrator MCP delegation", () => {
 
           // The follow-ups' own results still owe the parent one wake.
           yield* fx.worker.drain();
-          const pendingDelivery = (yield* fx.projection(parentThreadId)).runs.find(
-            (run) => run.id === parentRun.id,
-          )?.delegatedCompletion?.delivery;
+          // A separate reactor publishes the interrupted follow-up's result after the drain.
+          const settledParent = yield* fx.waitFor(parentThreadId, (projection) =>
+            projection.subagents.some(
+              (task) => task.id === activeFollowup.taskId && task.status === "interrupted",
+            ),
+          );
+          const pendingDelivery = settledParent.runs.find((run) => run.id === parentRun.id)
+            ?.delegatedCompletion?.delivery;
           if (pendingDelivery == null) {
             return yield* Effect.die(
               "Follow-up completion delivery missing before acknowledgement.",
             );
           }
           expect(pendingDelivery.taskIds).toEqual(
-            expect.arrayContaining([followup.taskId, activeFollowup.taskId]),
+            expect.arrayContaining([followup.taskId, activeFollowup.taskId, heldFollowup.taskId]),
           );
           yield* fx.awaitOffer((offers) =>
             offers.some(
@@ -452,10 +457,10 @@ describe("orchestrator MCP delegation", () => {
                 offer.delegatedCompletion?.messageId === pendingDelivery.messageId,
             ),
           );
-          yield* fx.taskStatus(followup.taskId!);
-          yield* fx.taskStatus(activeFollowup.taskId!);
+          const followupTaskIds = [followup.taskId!, activeFollowup.taskId!, heldFollowup.taskId!];
+          for (const taskId of followupTaskIds) yield* fx.taskStatus(taskId);
           const acknowledgedParent = yield* fx.projection(parentThreadId);
-          for (const taskId of [followup.taskId, activeFollowup.taskId]) {
+          for (const taskId of followupTaskIds) {
             expect(
               acknowledgedParent.subagents.find((task) => task.id === taskId)?.completionDelivery
                 ?.state,

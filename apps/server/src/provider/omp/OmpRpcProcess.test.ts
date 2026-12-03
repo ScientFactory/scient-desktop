@@ -181,6 +181,10 @@ describe("Oh My Pi launch arguments", () => {
           ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(1),
             exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+            exitStatus: Effect.map(Effect.succeed(ChildProcessSpawner.ExitCode(0)), (code) => ({
+              _tag: "Exited" as const,
+              code,
+            })),
             isRunning: Effect.succeed(!isVersionProbe),
             kill: () => Effect.void,
             unref: Effect.succeed(Effect.void),
@@ -242,6 +246,10 @@ describe("Oh My Pi launch arguments", () => {
           ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(1),
             exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(isVersionProbe ? 0 : 1)),
+            exitStatus: Effect.map(
+              Effect.succeed(ChildProcessSpawner.ExitCode(isVersionProbe ? 0 : 1)),
+              (code) => ({ _tag: "Exited" as const, code }),
+            ),
             isRunning: Effect.succeed(false),
             kill: () => Effect.void,
             unref: Effect.succeed(Effect.void),
@@ -321,6 +329,10 @@ describe("Oh My Pi launch arguments", () => {
             pid: ChildProcessSpawner.ProcessId(1),
             // The RPC child has nothing to say and exits once Scient closes it.
             exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+            exitStatus: Effect.map(Effect.succeed(ChildProcessSpawner.ExitCode(0)), (code) => ({
+              _tag: "Exited" as const,
+              code,
+            })),
             isRunning: Effect.succeed(!isVersionProbe),
             kill: () => Effect.void,
             unref: Effect.succeed(Effect.void),
@@ -374,6 +386,10 @@ describe("Oh My Pi launch arguments", () => {
             exitCode: isVersionProbe
               ? Effect.succeed(ChildProcessSpawner.ExitCode(0))
               : Effect.never,
+            exitStatus: Effect.map(
+              isVersionProbe ? Effect.succeed(ChildProcessSpawner.ExitCode(0)) : Effect.never,
+              (code) => ({ _tag: "Exited" as const, code }),
+            ),
             isRunning: Effect.succeed(!isVersionProbe),
             kill: () => Effect.void,
             unref: Effect.succeed(Effect.void),
@@ -425,6 +441,12 @@ describe("Oh My Pi launch arguments", () => {
           exitCode: isVersionProbe
             ? Effect.succeed(ChildProcessSpawner.ExitCode(0))
             : Deferred.await(exited).pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
+          exitStatus: Effect.map(
+            isVersionProbe
+              ? Effect.succeed(ChildProcessSpawner.ExitCode(0))
+              : Deferred.await(exited).pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
+            (code) => ({ _tag: "Exited" as const, code }),
+          ),
           isRunning: isVersionProbe
             ? Effect.succeed(false)
             : Deferred.isDone(exited).pipe(Effect.map((done) => !done)),
@@ -567,6 +589,12 @@ const makeLifecycleSpawner = (input: {
         exitCode: isVersionProbe
           ? Effect.succeed(ChildProcessSpawner.ExitCode(0))
           : Deferred.await(input.exited).pipe(Effect.map(ChildProcessSpawner.ExitCode)),
+        exitStatus: Effect.map(
+          isVersionProbe
+            ? Effect.succeed(ChildProcessSpawner.ExitCode(0))
+            : Deferred.await(input.exited).pipe(Effect.map(ChildProcessSpawner.ExitCode)),
+          (code) => ({ _tag: "Exited" as const, code }),
+        ),
         isRunning: isVersionProbe
           ? Effect.succeed(false)
           : Deferred.isDone(input.exited).pipe(Effect.map((done) => !done)),

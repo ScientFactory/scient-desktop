@@ -344,6 +344,8 @@ const isUndefinedNotification = Effect.fnUntraced(function* (
   );
 });
 
+const isInputRequired = Schema.is(McpSchema.InputRequired);
+
 // Session tokens are `<payload>.<signature>`; registry tokens are a bare base64url secret.
 const looksLikeProviderToken = (token: string) => token.length > 0 && !token.includes(".");
 
@@ -1439,6 +1441,10 @@ const handoffTargetIds = (
   return typeof threadId === "string" ? [threadId] : [];
 };
 
+const isMcpInvalidParams = Schema.is(McpSchema.InvalidParams);
+
+// SCIENT-FORK: unresultedToolFailure (ScientMcpAnalytics) names refused and cancelled calls.
+
 /** Tool analytics must never include IDs, prompts or free text. */
 const withToolAnalytics =
   /* Request instrumentation already owns the span; keep this helper in that context. */
@@ -1511,7 +1517,11 @@ const withToolAnalytics =
           const invocation = Option.getOrUndefined(
             yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
           )?.thread;
-          if (invocation !== undefined && "errorCode" in outcome) {
+          if (
+            invocation !== undefined &&
+            "errorCode" in outcome &&
+            outcome.errorCode !== "cancelled"
+          ) {
             failures.note(
               invocation.threadId,
               tool,
@@ -1590,7 +1600,7 @@ const withToolAnalytics =
                 Effect.onExit((exit) => {
                   const result = exit._tag === "Success" ? exit.value : undefined;
                   // A call that asks for input is retried with it, and that call is the one counted.
-                  if (result instanceof McpSchema.InputRequired) return Effect.void;
+                  if (isInputRequired(result)) return Effect.void;
                   // SCIENT-FORK: refused arguments and cancellations are not Scient failures.
                   if (exit._tag === "Failure")
                     failure.unresulted = unresultedToolFailure(exit.cause);
@@ -1702,7 +1712,7 @@ const withToolResultCapture = Effect.fn("McpHttpServer.withToolResultCapture")(f
             Effect.onExit(
               Effect.fnUntraced(function* (exit) {
                 if (thread === undefined) return;
-                if (exit._tag === "Success" && exit.value instanceof McpSchema.InputRequired) {
+                if (exit._tag === "Success" && isInputRequired(exit.value)) {
                   return;
                 }
                 if (exit._tag === "Failure" && Cause.hasInterruptsOnly(exit.cause)) {
@@ -2281,7 +2291,6 @@ const layerToolExposure = Layer.effect(
   }),
 );
 
-const isMcpInvalidParams = Schema.is(McpSchema.InvalidParams);
 const isMcpInternalError = Schema.is(McpSchema.InternalError);
 
 /**

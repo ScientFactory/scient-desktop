@@ -162,6 +162,10 @@ function mockHandle(result: { stdout: string; stderr: string; code: number }) {
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(1),
     exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(result.code)),
+    exitStatus: Effect.map(Effect.succeed(ChildProcessSpawner.ExitCode(result.code)), (code) => ({
+      _tag: "Exited" as const,
+      code,
+    })),
     isRunning: Effect.succeed(false),
     kill: () => Effect.void,
     unref: Effect.succeed(Effect.void),
@@ -1112,6 +1116,7 @@ describe("Restored ProviderRegistry.test.ts", () => {
           const handle = ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(1),
             exitCode: Effect.never,
+            exitStatus: Effect.map(Effect.never, (code) => ({ _tag: "Exited" as const, code })),
             isRunning: Effect.succeed(true),
             kill: () => Ref.update(killCalls, (current) => current + 1),
             unref: Effect.succeed(Effect.void),

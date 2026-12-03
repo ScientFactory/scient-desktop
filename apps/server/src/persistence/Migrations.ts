@@ -180,6 +180,9 @@ import Migration0127 from "./Migrations/127_WorkflowOpenedRunReceipts.ts";
 // T3 migrations 123-124 follow the immutable Scient ledger.
 import Migration0128 from "./Migrations/128_WorkflowRunTagIndex.ts";
 import Migration0129 from "./Migrations/129_PullRequestThreadIndex.ts";
+// T3 migrations 125-126 follow the immutable Scient ledger.
+import Migration0130 from "./Migrations/130_WorkflowRunReferenceLookup.ts";
+import Migration0131 from "./Migrations/131_ScheduledTaskPendingOutcome.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — immutable owned migration identities.
 import { validateScientMigrationLedger } from "./scientMigrationLedger.ts";
@@ -353,6 +356,9 @@ export const migrationEntries = [
   // T3's migrations 123-124 follow Scient's immutable migration sequence.
   [128, "WorkflowRunTagIndex", Migration0128],
   [129, "PullRequestThreadIndex", Migration0129],
+  // T3's migrations 125-126 follow Scient's immutable migration sequence.
+  [130, "WorkflowRunReferenceLookup", Migration0130],
+  [131, "ScheduledTaskPendingOutcome", Migration0131],
   // SCIENT-FORK:END
 ] as const;
 

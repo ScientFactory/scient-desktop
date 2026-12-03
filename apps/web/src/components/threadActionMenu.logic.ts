@@ -48,6 +48,7 @@ export type ThreadActionMenuId =
   | "regenerate-title"
   | "mark-unread"
   | "share-guest"
+  | "move-workspace"
   | "continue-elsewhere"
   | "copy"
   | "copy-path"
@@ -171,6 +172,7 @@ export interface ThreadActionMenuState {
   readonly canShareWithGuest?: boolean;
   /** The thread's machine offers links, this client may move threads, and no move is under way. */
   readonly canContinueElsewhere?: boolean;
+  readonly canMoveWorkspace?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
 }
@@ -309,6 +311,16 @@ export function buildThreadActionMenuItems(
     // SCIENT-FORK:START — one Share item: a lasting link, a live guest, or both in a submenu.
     ...shareMenuItems(state.canShareWithGuest === true, resolve),
     // SCIENT-FORK:END
+    ...(state.canMoveWorkspace
+      ? [
+          {
+            id: "move-workspace" as const,
+            label: resolve(msg("Move to project…")),
+            icon: "folder",
+            disabled: state.isRunning,
+          },
+        ]
+      : []),
     ...(state.canContinueElsewhere
       ? [
           {

@@ -45,6 +45,8 @@ it.effect("refreshes installed search triggers on a profile already at migration
       [127, "WorkflowOpenedRunReceipts"],
       [128, "WorkflowRunTagIndex"],
       [129, "PullRequestThreadIndex"],
+      [130, "WorkflowRunReferenceLookup"],
+      [131, "ScheduledTaskPendingOutcome"],
     ]);
     yield* insertMessage("new", "unreadable");
     assert.deepEqual(

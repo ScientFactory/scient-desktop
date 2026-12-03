@@ -2159,8 +2159,10 @@ function FilePreviewPanelContent({
     // SCIENT-FORK: some sources keep their bounded view.
     !keepsBoundedSourceView(previewPath, citationRevealActive);
   const copyLargeText = useRef<(() => Promise<string>) | null>(null);
-  const { copyToClipboard, isCopied } = useCopyToClipboard({
+  const [copiedPath, setCopiedPath] = useState<string | null>(null);
+  const { copyToClipboard, isCopied: hasCopied } = useCopyToClipboard<string>({
     target: namedClipboardTarget(previewPath ?? ""),
+    onCopy: setCopiedPath,
     onError: (error) =>
       toastManager.add({
         type: "error",
@@ -2168,6 +2170,7 @@ function FilePreviewPanelContent({
         description: error.message,
       }),
   });
+  const isCopied = hasCopied && copiedPath === previewPath;
   const awaitingMarkdownLease =
     usesDocumentSession &&
     markdownLease === null &&
@@ -2819,10 +2822,10 @@ function FilePreviewPanelContent({
               )}
             </FileSurfaceAction>
           ) : null}
-          {copyableContents !== null ? (
+          {copyableContents !== null && previewPath !== null ? (
             <FileSurfaceAction
               label={isCopied ? gt`Copied` : gt`Copy contents`}
-              onPress={() => copyToClipboard(copyableContents, undefined)}
+              onPress={() => copyToClipboard(copyableContents, previewPath)}
             >
               {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
             </FileSurfaceAction>
@@ -3585,9 +3588,12 @@ function LargeFileActions(props: {
   copyContents: RefObject<(() => Promise<string>) | null>;
 }) {
   const gt = useGT();
-  const { copyToClipboard, isCopied } = useCopyToClipboard({
+  const [copiedPath, setCopiedPath] = useState<string | null>(null);
+  const { copyToClipboard, isCopied: hasCopied } = useCopyToClipboard<string>({
     target: namedClipboardTarget(props.name),
+    onCopy: setCopiedPath,
   });
+  const isCopied = hasCopied && copiedPath === props.name;
   const showError = (cause: unknown) => {
     toastManager.add({
       type: "error",
@@ -3601,8 +3607,9 @@ function LargeFileActions(props: {
       onPress={() => {
         const copy = props.copyContents.current;
         if (!copy) return;
+        const name = props.name;
         void copy()
-          .then((text) => copyToClipboard(text, undefined))
+          .then((text) => copyToClipboard(text, name))
           .catch(showError);
       }}
     >

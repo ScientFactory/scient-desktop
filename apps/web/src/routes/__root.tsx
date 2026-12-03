@@ -43,6 +43,7 @@ import { RoomDialogHost } from "../scient/room/RoomDialog";
 // SCIENT-FORK:START — the Share link dialog.
 import { ShareLinkDialogHost } from "../scient/cloud/ShareLinkDialog";
 // SCIENT-FORK:END
+import { ThreadWorkspaceDialogHost } from "../components/chat/ThreadWorkspaceDialog";
 import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog";
 import { UseInAnotherAppDialogHost } from "../components/mcp/UseInAnotherAppDialog";
 import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
@@ -284,6 +285,7 @@ function RootRouteBranch() {
       <ShareLinkDialogHost />
       {/* SCIENT-FORK:END */}
       <ThreadHandoffDialogHost />
+      <ThreadWorkspaceDialogHost />
       <ProjectCloneToastCoordinator />
       <ConnectDeviceApprovalCoordinator />
       <AddProjectToMachineDialogHost />

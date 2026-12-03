@@ -34,6 +34,10 @@ function makeHandle(input: {
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(1),
     exitCode: input.exitCode ?? Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+    exitStatus: Effect.map(
+      input.exitCode ?? Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+      (code) => ({ _tag: "Exited" as const, code }),
+    ),
     isRunning: Effect.succeed(true),
     kill: () => Effect.sync(() => input.onKill?.()),
     unref: Effect.succeed(Effect.void),
