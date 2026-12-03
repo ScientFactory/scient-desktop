@@ -2613,3 +2613,22 @@ it.each([
   expect(screen.getByRole("button", { name: "Copy contents" }).query()).not.toBeNull();
   if (truncated) await expect.element(screen.getByText("beta body")).toBeVisible();
 });
+
+// SCIENT-FORK:START — a saved thread's project video is signed as a media file. The rooted
+// workspace-file locator only covers pages and images, so the server refused every video.
+describe("workspace video preview", () => {
+  it("asks for a saved thread's project video as a media file", async () => {
+    using _settings = setup();
+    await using _screen = await render(filePreview("artifacts/clip.mp4"));
+    await vi.waitFor(() => expect(state.assetResources).not.toHaveLength(0));
+    expect(state.assetResources).toContainEqual({
+      _tag: "media-file",
+      threadId: threadRef.threadId,
+      path: "/workspace/artifacts/clip.mp4",
+    });
+    expect(state.assetResources).not.toContainEqual(
+      expect.objectContaining({ _tag: "workspace-file" }),
+    );
+  });
+});
+// SCIENT-FORK:END
