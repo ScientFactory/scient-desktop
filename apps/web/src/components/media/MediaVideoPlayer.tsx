@@ -211,10 +211,12 @@ export function MediaVideoPlayer({
             setPlaying(false);
             setPlaybackSource(null);
             if (latestSrc === null || src === latestSrc) setFailedSrc(src);
-            // SCIENT-FORK:START
-            void videoElementFailureReason(event.currentTarget.error, src).then((reason) => {
-              if (reason !== null) setElementFailure({ src, reason });
-            });
+            // SCIENT-FORK:START — thumbnails show no reason, so they skip the check.
+            if (!onOpen) {
+              void videoElementFailureReason(event.currentTarget.error, src).then((reason) => {
+                if (reason !== null) setElementFailure({ src, reason });
+              });
+            }
             // SCIENT-FORK:END
           }}
         />

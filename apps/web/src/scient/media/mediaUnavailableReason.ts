@@ -114,11 +114,10 @@ export async function videoElementFailureReason(
   if (error?.code === MEDIA_ERR_NETWORK) return "unreadable";
   try {
     const response = await fetchImpl(src, { headers: { Range: "bytes=0-0" }, cache: "no-store" });
-    if (response.status === 404) return "not-found";
-    if (!response.ok) return "unreadable";
-    // A response that breaks off after its headers is a read failure, not a format.
-    await response.arrayBuffer();
-    return "unsupported-format";
+    // A host that ignores Range would send the whole file; the status is all that is needed.
+    void response.body?.cancel().catch(() => {});
+    // The asset route also answers 404 for an expired link or a file it cannot open.
+    return response.ok ? "unsupported-format" : "unreadable";
   } catch {
     return null;
   }

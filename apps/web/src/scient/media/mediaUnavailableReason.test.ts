@@ -135,8 +135,9 @@ describe("videoElementFailureReason", () => {
     await expect(videoElementFailureReason({ code: 4 }, src, respond(206))).resolves.toBe(
       "unsupported-format",
     );
+    // The asset route answers 404 for expired links and unopenable files too.
     await expect(videoElementFailureReason({ code: 4 }, src, respond(404))).resolves.toBe(
-      "not-found",
+      "unreadable",
     );
     await expect(videoElementFailureReason({ code: 4 }, src, respond(500))).resolves.toBe(
       "unreadable",
