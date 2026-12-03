@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  compareManagedRuntimeVersions,
   MANAGED_RUNTIME_POLICY,
   managedRuntimeArtifactReceipt,
   resolveReviewedAntigravityArtifact,
@@ -540,8 +541,8 @@ describe("managed runtime catalog resolution", () => {
   it("keeps contract 1 Muse clients on what they can download and offers contract 2 more", () => {
     const bundled = BUNDLED_MANAGED_RUNTIME_CATALOG;
     const muse = bundled.providers.muse!;
+    const version = nextPatch(muse.version);
     const sized = (bytes: number): ManagedRuntimeCatalogData => {
-      const version = "1.4.24-R9131.1";
       return {
         schemaVersion: 1,
         providers: {
@@ -606,7 +607,7 @@ describe("managed runtime catalog resolution", () => {
         candidateArtifact: bundledArtifact,
         activeArtifact: { ...managedRuntimeArtifactReceipt(installed), size },
       });
-    assert.strictEqual(repair(578 * 1024 * 1024)?.version, "1.4.24-R9131.1");
+    assert.strictEqual(repair(578 * 1024 * 1024)?.version, version);
     // Too large to fetch again, and nothing as new on offer: no repair, rather than a downgrade.
     assert.isUndefined(repair(1024 * 1024 * 1024 + 1));
   });
@@ -833,7 +834,24 @@ describe("managed runtime catalog resolution", () => {
           BUNDLED_MANAGED_RUNTIME_CATALOG.providers[provider]?.version,
         );
         assert.strictEqual(resolved.executablePath, policy.executablePath);
-        assert.deepStrictEqual(resolved.auxiliaryExecutablePaths, policy.auxiliaryExecutablePaths);
+        // Companions the vendor retired before the bundled release are not required.
+        const retired = new Set(
+          policy.auxiliaryExecutableRules
+            ?.filter(
+              ({ maximumVersionExclusive }) =>
+                maximumVersionExclusive !== undefined &&
+                compareManagedRuntimeVersions({
+                  provider,
+                  current: maximumVersionExclusive,
+                  candidate: resolved.version,
+                }) !== "older",
+            )
+            .map(({ path }) => path),
+        );
+        assert.deepStrictEqual(
+          resolved.auxiliaryExecutablePaths,
+          policy.auxiliaryExecutablePaths?.filter((path) => !retired.has(path)),
+        );
         assert.deepStrictEqual(resolved.smokeArgs, policy.smokeArgs);
         assert.deepStrictEqual(resolved.allowedHosts, policy.allowedHosts);
       }

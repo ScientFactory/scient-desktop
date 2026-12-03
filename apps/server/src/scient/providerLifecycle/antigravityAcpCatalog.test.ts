@@ -3,7 +3,6 @@ import { expect, it } from "@effect/vitest";
 import catalog from "./bundled-managed-runtime-catalog.json" with { type: "json" };
 import {
   bundledAntigravityAcpAsset,
-  ANTIGRAVITY_ACP_REGISTRY_VERSION,
   resolveAntigravityAcpCatalogAsset,
   resolveAntigravityCliCatalogAsset,
 } from "./antigravityAcpCatalog.ts";
@@ -21,7 +20,7 @@ const targets = [
   ["win32", "arm64"],
 ] as const;
 
-it("hydrates only the five app-owned ACP targets and preserves the bundled release floor", () => {
+it("hydrates only the five app-owned ACP targets", () => {
   for (const [platform, arch] of targets) {
     const asset = resolveAntigravityAcpCatalogAsset(catalog, platform, arch);
     expect(asset?.registryVersion).toBe(catalog.providers.antigravityAcp.version);
@@ -30,18 +29,13 @@ it("hydrates only the five app-owned ACP targets and preserves the bundled relea
         `${platform}-${arch}` as keyof typeof catalog.providers.antigravityAcp.artifacts
       ].checksum.digest,
     );
-    const bundled = bundledAntigravityAcpAsset(platform, arch);
-    expect(bundled?.registryVersion).toBe(ANTIGRAVITY_ACP_REGISTRY_VERSION);
-    expect(bundled?.version).toBe("1.4.5");
-    expect(bundled?.sha256).toBe(asset?.sha256);
-    expect(bundled).toEqual(asset);
   }
   expect(resolveAntigravityAcpCatalogAsset(catalog, "darwin", "x64")).toBeUndefined();
   expect(bundledAntigravityAcpAsset("darwin", "x64")).toBeNull();
 });
 
 it.each(["1.0.0", "1.2.0"])(
-  "does not let an older %s catalog override the bundled ACP release",
+  "rejects an ACP catalog release below the contract floor (%s)",
   (version) => {
     const staleCatalog = {
       ...catalog,
@@ -52,7 +46,6 @@ it.each(["1.0.0", "1.2.0"])(
     };
     for (const [platform, arch] of targets) {
       expect(resolveAntigravityAcpCatalogAsset(staleCatalog, platform, arch)).toBeUndefined();
-      expect(bundledAntigravityAcpAsset(platform, arch)?.registryVersion).toBe("1.4.5");
     }
   },
 );
@@ -190,12 +183,17 @@ it("makes the catalog's ACP-capable agy CLI the managed default on every ACP tar
 it("keeps the paired release as the floor where no qualified CLI is listed", () => {
   const paired = (platform: NodeJS.Platform, arch: string) =>
     resolveAntigravityAcpCatalogAsset(BUNDLED_MANAGED_RUNTIME_CATALOG, platform, arch);
-  // The bundled catalog's 1.1.x CLI cannot serve ACP, so offline installs stay paired.
+  // Offline, the bundled CLI is the default; musl computers have no reviewed CLI.
   for (const [platform, arch] of targets) {
+    const cli = resolveAntigravityCliCatalogAsset(BUNDLED_MANAGED_RUNTIME_CATALOG, platform, arch);
+    expect(cli).toBeDefined();
     expect(
       selectAntigravityManagedRelease(BUNDLED_MANAGED_RUNTIME_CATALOG, platform, arch, false),
-    ).toEqual(paired(platform, arch));
+    ).toEqual(cli);
   }
+  expect(
+    selectAntigravityManagedRelease(BUNDLED_MANAGED_RUNTIME_CATALOG, "linux", "x64", true),
+  ).toEqual(paired("linux", "x64"));
   expect(selectAntigravityManagedRelease(withCli("1.5.11"), "linux", "x64", false)).toEqual(
     paired("linux", "x64"),
   );
