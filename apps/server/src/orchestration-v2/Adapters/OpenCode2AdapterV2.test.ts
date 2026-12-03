@@ -820,7 +820,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           // SCIENT-FORK:END
         });
         yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
-        const server = "t3-code-thread_opencode2-adapter";
+        const server = "t3-code-c26f2f1fb6fbbcc2";
         const instructions = [
           buildOpenCodeRuntimeGuidance(external ? undefined : capabilities),
           buildScientRuntimeInstructions({ harness: "OpenCode", model: bigPickle.model }),
@@ -6452,7 +6452,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           // SCIENT-FORK:END
         });
         yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
-        const server = "t3-code-thread_opencode2-adapter";
+        const server = "t3-code-c26f2f1fb6fbbcc2";
         const { runtime, thread } = yield* resumed([
           out("mcp.add", {
             server,
@@ -6610,7 +6610,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
 
   // SCIENT-FORK:START — Scient Extensions connectors.
   describe("Scient connectors", () => {
-    const server = "t3-code-thread_opencode2-adapter";
+    const server = "t3-code-c26f2f1fb6fbbcc2";
     // The thread's connector key: the first 16 hex digits of its id's SHA-256.
     const connectorServer = (serverName: string) =>
       `t3-code-${NodeCrypto.createHash("sha256").update(threadId).digest("hex").slice(0, 16)}-${serverName}`;
@@ -7803,7 +7803,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       const secondRules = [
         t3Rules[0],
         mcpRules[0],
-        { action: "t3-code-opencode2-second-project-thread_*", resource: "*", effect: "allow" },
+        { action: "t3-code-5647c758f75b4d13_*", resource: "*", effect: "allow" },
         mcpRules[2],
       ];
       const runtime = yield* openCode2ReplayRuntime([

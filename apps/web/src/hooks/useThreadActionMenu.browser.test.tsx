@@ -29,6 +29,7 @@ const boundary = vi.hoisted(() => ({
     projectId: "project",
     branch: null,
     worktreePath: null,
+    lineage: { rootThreadId: "thread", parentThreadId: null, relationshipToParent: null },
     pinnedAt: null,
     settledOverride: null,
     autoSettleDisabledAt: null,
@@ -89,6 +90,10 @@ vi.mock("../state/server", async () => {
   };
 });
 vi.mock("../state/vcs", () => ({ vcsEnvironment: {} }));
+vi.mock("../state/threadWorkspace", () => ({
+  openThreadWorkspaceDialog: vi.fn(),
+  readCanMoveThreadWorkspace: () => false,
+}));
 vi.mock("../state/orchestration", () => ({ orchestrationEnvironment: {} }));
 vi.mock("../state/projects", () => ({ projectEnvironment: { createFromThread: {} } }));
 vi.mock("../lib/archivedThreadsState", () => ({ refreshArchivedThreadsForEnvironment: vi.fn() }));

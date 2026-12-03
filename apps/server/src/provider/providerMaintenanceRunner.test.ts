@@ -1113,8 +1113,9 @@ describe("providerMaintenanceRunner", () => {
     );
   });
 
-  // SCIENT-FORK:START — verification refreshes shared installs, but update state belongs to one instance.
-  it.effect("updates a single provider instance without changing sibling update state", () => {
+  // SCIENT-FORK:START — verification refreshes only the updated instance; as in T3, enabled siblings
+  // on the same installation show its update state.
+  it.effect("refreshes only the updated instance and mirrors its state on siblings", () => {
     const calls: Array<{ command: string; args: ReadonlyArray<string> }> = [];
     return Effect.gen(function* () {
       const personalInstanceId = ProviderInstanceId.make("codex_personal");
@@ -1155,7 +1156,9 @@ describe("providerMaintenanceRunner", () => {
       assert.deepStrictEqual(refreshes, [[CODEX_DRIVER, personalInstanceId]]);
       assert.strictEqual(result.providers[0]?.instanceId, personalInstanceId);
       assert.strictEqual(result.providers[0]?.updateState?.status, "succeeded");
-      assert.deepStrictEqual(result.providers[1], sibling);
+      const updateState = result.providers[0]?.updateState;
+      assert.isDefined(updateState);
+      assert.deepStrictEqual(result.providers[1], { ...sibling, updateState });
     }).pipe(
       Effect.provide(
         Layer.mergeAll(

@@ -197,7 +197,7 @@ describe("deriveMessagesTimelineRows", () => {
       startedAt: "2026-01-01T00:00:11Z",
       completedAt: null,
     } as const;
-    // A script that outlives the reply remains visible after the assistant.
+    // A script that outlives the reply stays visible, where T3 keeps an answered turn's setup card.
     const outlivedRows = deriveMessagesTimelineRows({
       timelineEntries: [
         userEntry,
@@ -220,7 +220,7 @@ describe("deriveMessagesTimelineRows", () => {
       supportsConversationRollback: false,
       worktreeSetup: asyncSnapshot,
     });
-    expect(outlivedRows.map((row) => row.kind)).toEqual(["message", "message", "worktree-setup"]);
+    expect(outlivedRows.map((row) => row.kind)).toEqual(["message", "worktree-setup", "message"]);
 
     // A failed script after the handoff keeps its row under the send.
     const failedRows = deriveMessagesTimelineRows({

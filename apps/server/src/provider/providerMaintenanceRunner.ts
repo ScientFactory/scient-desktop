@@ -474,19 +474,6 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
       );
     const stateRecipientsRef = yield* Ref.make(yield* siblingsOnInstallation(targetKey));
 
-    const operationId = `provider-update:${instanceId}`;
-    const reserved = yield* lifecycleCoordinator.reserve({
-      instanceId,
-      provider,
-      reservation: { operationId, kind: "maintenance" },
-    });
-    if (!reserved) {
-      return yield* new ServerProviderUpdateError({
-        provider,
-        reason: "Another provider setup, connection, or update is already running.",
-      });
-    }
-
     const startedAtRef = yield* Ref.make<string | null>(null);
     const settled = yield* Ref.make(false);
     const setUpdateState = (state: ServerProviderUpdateState | null) =>
@@ -766,7 +753,28 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         targetKey,
         lockKey,
         onQueued: setQueuedState,
-        run: runProviderUpdate(),
+        // SCIENT-FORK:START — the lifecycle claim is taken under the command lock, so an update
+        // queued behind another installation's waits for it instead of being refused, and ends
+        // with the update itself, not with its caller.
+        run: Effect.gen(function* () {
+          const operationId = `provider-update:${instanceId}`;
+          const reserved = yield* lifecycleCoordinator.reserve({
+            instanceId,
+            provider,
+            reservation: { operationId, kind: "maintenance" },
+          });
+          if (!reserved) {
+            yield* setUpdateState(null);
+            return yield* new ServerProviderUpdateError({
+              provider,
+              reason: "Another provider setup, connection, or update is already running.",
+            });
+          }
+          return yield* runProviderUpdate().pipe(
+            Effect.ensuring(lifecycleCoordinator.release({ operationId }).pipe(Effect.asVoid)),
+          );
+        }),
+        // SCIENT-FORK:END
       })
       .pipe(
         // Server shutdown interrupts the update; a "running" state would spin until restart.
@@ -784,8 +792,6 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
             );
           }).pipe(Effect.ignore),
         ),
-        // SCIENT-FORK: the lifecycle claim ends with the update itself, not with its caller.
-        Effect.ensuring(lifecycleCoordinator.release({ operationId }).pipe(Effect.asVoid)),
         Effect.forkIn(serviceScope),
       );
     return yield* Fiber.join(updateFiber).pipe(

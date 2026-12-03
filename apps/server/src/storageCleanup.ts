@@ -1199,11 +1199,11 @@ const make = Effect.gen(function* () {
     });
     const isolatedPath = path.join(container, "checkout");
     // `safe.bareRepository=explicit` refuses to discover a bare repository from its own folder,
-    // so the moves name the repository's Git directory, read from the worktree.
-    const gitDir = path.resolve(
+    // so the moves name the common directory, read from the worktree, as T3's removal does.
+    const commonDir = path.resolve(
       worktreePath,
       (yield* git.execute({
-        operation: "StorageCleanup.removeIsolatedWorktree",
+        operation: "StorageCleanup.worktreeRepository",
         cwd: worktreePath,
         args: ["rev-parse", "--git-common-dir"],
       })).stdout.trim(),
@@ -1235,8 +1235,8 @@ const make = Effect.gen(function* () {
         });
       }
       yield* cleanupGit(
-        repositoryRoot,
-        ["--git-dir", gitDir, "worktree", "move", isolatedPath, worktreePath],
+        commonDir,
+        [`--git-dir=${commonDir}`, "worktree", "move", isolatedPath, worktreePath],
         "git worktree move (rollback)",
       );
     }).pipe(
@@ -1260,8 +1260,8 @@ const make = Effect.gen(function* () {
           .remove(gitFile)
           .pipe(Effect.andThen(fs.writeFileString(gitFile, `gitdir: ${annexed.value}\n`)));
       yield* cleanupGit(
-        repositoryRoot,
-        ["--git-dir", gitDir, "worktree", "move", worktreePath, isolatedPath],
+        commonDir,
+        [`--git-dir=${commonDir}`, "worktree", "move", worktreePath, isolatedPath],
         "git worktree move (isolate)",
       );
       const changes = yield* localChangesReason(isolatedPath);
