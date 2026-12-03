@@ -28,6 +28,10 @@ export const LATEX_INLINE_MARKS: Readonly<Record<string, string>> = {
   texttt: "code",
   textsc: "latexSmallCaps",
   underline: "underline",
+  uline: "latexUline",
+  sout: "latexStrike",
+  textsubscript: "latexSubscript",
+  textsuperscript: "latexSuperscript",
   textrm: "latexRoman",
   textsf: "latexSans",
   textsl: "latexSlanted",
@@ -183,6 +187,10 @@ export function latexFontGroupSource(
 }
 
 export const LATEX_CANVAS_TEXT_MARKS = [
+  { name: "latexUline", style: "uline" },
+  { name: "latexStrike", style: "strike" },
+  { name: "latexSubscript", style: "subscript" },
+  { name: "latexSuperscript", style: "superscript" },
   { name: "latexSmallCaps", style: "small-caps" },
   { name: "latexRoman", style: "roman" },
   { name: "latexSans", style: "sans" },
@@ -199,7 +207,31 @@ function markGroup(mark: string): string {
   if (["code", "latexRoman", "latexSans"].includes(mark)) return "family";
   if (["italic", "latexSlanted", "latexUpright", "latexSmallCaps"].includes(mark)) return "shape";
   if (["bold", "latexMedium"].includes(mark)) return "weight";
+  // `\underline` and `\uline` are one style written two ways.
+  if (["underline", "latexUline"].includes(mark)) return "underline";
   return mark;
+}
+
+/**
+ * Subscript and superscript exclude each other when applied, but are no reading group: inside a
+ * group the writer nests the new command in the old one, which TeX would print nested.
+ */
+const EXCLUSIVE_TEXT_MARKS: Readonly<Record<string, string>> = {
+  latexSubscript: "latexSuperscript",
+  latexSuperscript: "latexSubscript",
+};
+
+/** The other inline marks applying a mark removes: its group (weight, shape, family, underline), or its exclusive partner. */
+export function latexConflictingTextMarks(mark: string): readonly string[] {
+  const known = new Set([
+    ...Object.values(LATEX_INLINE_MARKS),
+    ...LATEX_CANVAS_TEXT_MARKS.map(({ name }) => name),
+  ]);
+  const group = [...known].filter(
+    (other) => other !== mark && markGroup(other) === markGroup(mark),
+  );
+  const partner = EXCLUSIVE_TEXT_MARKS[mark];
+  return partner === undefined ? group : [...group, partner];
 }
 
 export function withLatexTextMark(marks: readonly string[], mark: string): readonly string[] {

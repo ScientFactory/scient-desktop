@@ -194,6 +194,15 @@ describe("Scient Markdown commands", () => {
     expect(session.session.draftSource).toBe("Bold words and struck text.\n");
   });
 
+  it("keeps links when it clears formatting, as LaTeX Visual does", () => {
+    const source = "See **[the guide](https://example.com)** and *more*.\n";
+    const session = new ScientProseMirrorSession({ source, revision: "sha256:b" });
+    select(session, 1, session.state.doc.content.size - 1);
+    runUserCommand(session, "clear-formatting");
+
+    expect(session.session.draftSource).toBe("See [the guide](https://example.com) and more.\n");
+  });
+
   it("inserts one paired footnote after selected text as a single undo step", () => {
     const session = new ScientProseMirrorSession({
       source: "Keep these words.\n",

@@ -212,6 +212,16 @@ describe("writing editor source transactions", () => {
     await act(() => action!.click());
     await advance();
   }
+  async function closeMenus() {
+    for (let step = 0; step < 2; step++) {
+      await act(() => {
+        document.activeElement?.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+        );
+      });
+      await advance();
+    }
+  }
   async function openCellFormatting(_fixture: _Fixture) {
     await act(() =>
       _fixture.container.querySelector<HTMLButtonElement>('button[aria-label="Text"]')!.click(),
@@ -222,7 +232,7 @@ describe("writing editor source transactions", () => {
     await act(() => trigger.click());
     return vi.waitFor(() => {
       const items = [...document.body.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')];
-      expect(items).toHaveLength(3);
+      expect(items).toHaveLength(5);
       return items;
     });
   }
@@ -1007,6 +1017,52 @@ Control & 1 \\\\
     expect(editor(_fixture).isActive("bold")).toBe(true);
   });
 
+  it("writes underline, keeps an existing superscript, and clears them", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    await mount(_fixture, "Hello \\underline{world} x\\textsuperscript{2}");
+    const style = async (label: string) => {
+      // The Formatting submenu stays open after a style: open it only the first time.
+      if (!document.body.querySelector('[role="menuitemcheckbox"]')) {
+        await act(() =>
+          _fixture.container.querySelector<HTMLButtonElement>('button[aria-label="Text"]')!.click(),
+        );
+        await act(() =>
+          [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+            .find((item) => item.textContent === "Formatting")!
+            .click(),
+        );
+      }
+      const row = await vi.waitFor(() => {
+        const item = [...document.body.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find(
+          (element) => element.textContent?.trim().startsWith(label),
+        );
+        expect(item).toBeDefined();
+        return item!;
+      });
+      await act(() => row.click());
+      await advance();
+    };
+    // An existing \\underline counts as underlined: Underline removes it instead of adding \\uline.
+    await act(() => editor(_fixture).commands.setTextSelection({ from: 7, to: 12 }));
+    await style("Underline");
+    expect(current).toContain("Hello world x\\textsuperscript{2}");
+    expect(current).not.toContain("ulem");
+    await act(() => editor(_fixture).commands.setTextSelection({ from: 1, to: 6 }));
+    await style("Underline");
+    expect(current).toContain("\\uline{Hello}");
+    expect(current).toContain("\\usepackage[normalem]{ulem}");
+    // Superscript is no longer in the menu, but an existing one is read and kept.
+    expect(current).toContain("x\\textsuperscript{2}");
+    await act(() => editor(_fixture).commands.setTextSelection({ from: 1, to: 15 }));
+    await style("Clear formatting");
+    expect(current).toContain("Hello world x2");
+    expect(current).not.toContain("\\uline");
+    expect(current).not.toContain("textsuperscript");
+  });
+
   async function mountToolbar(draftKey: string, container = document.createElement("div")) {
     await using resources = new AsyncDisposableStack();
     // The toolbar lives in LatexVisualEditor and reads its real selection and command state.
@@ -1053,26 +1109,35 @@ Control & 1 \\\\
     });
     return await vi.waitFor(() => {
       const items = [...document.body.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')];
-      expect(items).toHaveLength(3);
+      expect(
+        items.map((item) =>
+          item.textContent
+            ?.trim()
+            .split(/Ctrl|Shift|⌘|⌥|⇧/)[0]
+            ?.trim(),
+        ),
+      ).toEqual(["Bold", "Italic", "Underline", "Strikethrough", "Inline code"]);
       return items;
     });
   }
-  it("applies inline code and links to a selection and restores editor focus", async (testContext) => {
+  it("applies inline code from the Formatting menu, which stays open, and links from Insert", async (testContext) => {
     await using _fixture = _createFixture(testContext);
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
     await _setupFixture0(_fixture);
 
     await mount(_fixture);
     const toolbar = writingToolbar(_fixture.root0);
+    expect(toolbar.querySelector('button[aria-label="Bold"]')).toBeNull();
     await act(() => editor(_fixture).commands.setTextSelection({ from: 1, to: 6 }));
-    let items = await openFormatting(toolbar);
-    await act(() => items[2]!.click());
+    const code = 4;
+    const items = await openFormatting(toolbar);
+    await act(() => items[code]!.click());
     await advance();
     expect(current).toContain("\\texttt{Hello}");
-    expect(editor(_fixture).isFocused).toBe(true);
-    items = await openFormatting(toolbar);
-    expect(items[2]!.getAttribute("aria-checked")).toBe("true");
-    await act(() => items[2]!.click());
+    // The submenu stays open and shows the new state.
+    expect(editor(_fixture).isFocused).toBe(false);
+    await vi.waitFor(() => expect(items[code]!.getAttribute("aria-checked")).toBe("true"));
+    await act(() => items[code]!.click());
     await advance();
     expect(current).not.toContain("\\texttt");
     // Link lives in Insert, not in the bar.
@@ -1303,15 +1368,8 @@ Control & 1 \\\\
     await using mounted = await mountToolbar("toolbar-formatting");
     const { toolbar } = mounted;
     expect(toolbar.querySelector('button[aria-label="Bold"]')).toBeNull();
-    const items = await openFormatting(toolbar);
-    expect(
-      items.map((item) =>
-        item.textContent
-          ?.trim()
-          .split(/Ctrl|⌘|⌥/)[0]
-          ?.trim(),
-      ),
-    ).toEqual(["Bold", "Italic", "Inline code"]);
+    // openFormatting checks the five rows, in the Markdown order.
+    await openFormatting(toolbar);
     await userEvent.keyboard("{Escape}{Escape}");
     await act(() =>
       toolbar.querySelector<HTMLButtonElement>('button[aria-label="List: None"]')!.click(),
@@ -2208,6 +2266,8 @@ Control & 1 \\\\
       expect(items[index]!.getAttribute("aria-checked")).toBe("true");
       await act(() => items[index]!.click());
       expect(inner.isActive(mark)).toBe(false);
+      // The Formatting submenu stays open after a style: Escape closes it and the Text menu.
+      await closeMenus();
       await advance();
       expect(current).not.toContain(`\\${command}{Marked}`);
       await focusCellEditor(_fixture, inner);
@@ -2216,6 +2276,7 @@ Control & 1 \\\\
       expect(items[index]!.getAttribute("aria-checked")).toBe("false");
       await act(() => items[index]!.click());
       expect(inner.isActive(mark)).toBe(true);
+      await closeMenus();
       await advance();
       expect(current).toContain(`Marked \\${mark === "italic" ? "emph" : command}{Plain}`);
       // A different cell has its own marks, even though the outer selection stays a table.

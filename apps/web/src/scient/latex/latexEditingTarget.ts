@@ -138,6 +138,8 @@ interface EditingPresentation {
   formattingAvailable: boolean;
   bold: boolean;
   italic: boolean;
+  underline: boolean;
+  strike: boolean;
   code: boolean;
   fontFamily: string | null;
   fontFamilyMixed: boolean;
@@ -158,6 +160,8 @@ function editingPresentation(editor: Editor | null, baseFontPt: 10 | 11 | 12): E
     ),
     bold: editor?.isActive("bold") ?? false,
     italic: editor?.isActive("italic") ?? false,
+    underline: Boolean(editor?.isActive("underline") || editor?.isActive("latexUline")),
+    strike: editor?.isActive("latexStrike") ?? false,
     code: editor?.isActive("code") ?? false,
     fontFamily: font.family,
     fontFamilyMixed: font.familyMixed,
@@ -171,6 +175,8 @@ const sameEditingPresentation = (before: EditingPresentation, after: EditingPres
   before.formattingAvailable === after.formattingAvailable &&
   before.bold === after.bold &&
   before.italic === after.italic &&
+  before.underline === after.underline &&
+  before.strike === after.strike &&
   before.code === after.code &&
   before.fontFamily === after.fontFamily &&
   before.fontFamilyMixed === after.fontFamilyMixed &&

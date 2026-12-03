@@ -170,9 +170,9 @@ function parseBlock(
   if (block.nestedBlockKinds.some((kind) => SOURCE_ONLY_NESTED_KINDS.has(kind))) {
     return rawBlock(block);
   }
-  const context = { references: { ...environment.references }, unsupportedFontSpan: false };
+  const context = { references: { ...environment.references }, unsupportedStyleTag: false };
   const parsed = parseFaithfully(block.source, context);
-  if (context.unsupportedFontSpan) return rawBlock(block);
+  if (context.unsupportedStyleTag) return rawBlock(block);
   if (!parsed || parsed.childCount !== 1) return rawBlock(block);
   const node = parsed.child(0);
   if (!matchesBlockKind(block, node) || !headingsAreOneLine(node)) return rawBlock(block);

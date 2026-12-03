@@ -1,6 +1,13 @@
 import { useGT, useMessages } from "gt-react";
 import type { ReactNode } from "react";
-import { MenuSub, MenuSubPopup, MenuSubTrigger } from "~/components/ui/menu";
+import {
+  MenuGroup,
+  MenuGroupLabel,
+  MenuSeparator,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
+} from "~/components/ui/menu";
 import { WRITING_COMMAND_LABELS } from "./commandNames";
 import { DockMenu } from "./dockChrome";
 
@@ -14,7 +21,10 @@ export type TextMenuContents = {
   commandScope?: string;
 };
 
-/** Shared categories; each editor supplies only commands its source can store. */
+/**
+ * Shared categories; each editor supplies only commands its source can store. They are sorted
+ * by what a command acts on: the selected characters first, then the paragraph.
+ */
 export function TextMenuItems(props: TextMenuContents) {
   const gt = useGT();
   const category = (label: string, children: ReactNode, compact = false) => (
@@ -31,19 +41,26 @@ export function TextMenuItems(props: TextMenuContents) {
   );
   return (
     <>
-      {category(gt`Paragraph style`, props.paragraphStyle)}
-      {category(gt({ context: "text formatting commands" })`Formatting`, props.formatting)}
-      {props.font ? category(gt`Font / Size`, props.font) : null}
-      {props.alignment
-        ? category(gt({ context: "text alignment" })`Alignment`, props.alignment)
-        : null}
-      {props.direction
-        ? category(
-            props.directionLabel ?? gt({ context: "text direction" })`Direction`,
-            props.direction,
-            true,
-          )
-        : null}
+      <MenuGroup>
+        <MenuGroupLabel>{gt`Characters`}</MenuGroupLabel>
+        {props.font ? category(gt`Font / Size`, props.font) : null}
+        {category(gt({ context: "text formatting commands" })`Formatting`, props.formatting)}
+      </MenuGroup>
+      <MenuSeparator />
+      <MenuGroup>
+        <MenuGroupLabel>{gt`Paragraph`}</MenuGroupLabel>
+        {category(gt`Paragraph style`, props.paragraphStyle)}
+        {props.alignment
+          ? category(gt({ context: "text alignment" })`Alignment`, props.alignment)
+          : null}
+        {props.direction
+          ? category(
+              props.directionLabel ?? gt({ context: "text direction" })`Direction`,
+              props.direction,
+              true,
+            )
+          : null}
+      </MenuGroup>
     </>
   );
 }

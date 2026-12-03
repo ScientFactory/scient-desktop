@@ -25,10 +25,14 @@ import { tableNodes } from "prosemirror-tables";
 
 import {
   MARKDOWN_FONT_SPAN_CLOSE,
+  MARKDOWN_SMALL_CAPS_STYLE,
+  MARKDOWN_STYLE_MARK_EXCLUDES,
+  MARKDOWN_STYLE_TAGS,
   catalogueFont,
   markdownFontSpanOpen,
   normalizeFontSize,
   parseMarkdownFontSpanOpen,
+  readMarkdownStyleTagPair,
 } from "@scientfactory/scient-markdown";
 import {
   findScientBackslashMathSpans,
@@ -74,8 +78,18 @@ type InternalMarkdownSerializerStateConstructor = new (
 const InternalMarkdownSerializerState =
   MarkdownSerializerState as unknown as InternalMarkdownSerializerStateConstructor;
 
-/** Marks that `**`, `*`, `~~` and `<span>` cannot open or close on a space. */
-const WHITESPACE_NEUTRAL_MARKS = new Set(["em", "strong", "strike", "font_size", "font_family"]);
+/** Marks that `**`, `*`, `~~` and the style tags cannot open or close on a space. */
+const WHITESPACE_NEUTRAL_MARKS = new Set([
+  "em",
+  "strong",
+  "strike",
+  "underline",
+  "subscript",
+  "superscript",
+  "small_caps",
+  "font_size",
+  "font_family",
+]);
 
 function withoutNeutralMarks(marks: readonly Mark[]): readonly Mark[] {
   return marks.filter((mark) => !WHITESPACE_NEUTRAL_MARKS.has(mark.type.name));
@@ -335,6 +349,61 @@ const footnoteDefinitionSpec: NodeSpec = {
 const strikeSpec: MarkSpec = {
   parseDOM: [{ tag: "s" }, { tag: "del" }, { tag: "strike" }],
   toDOM: () => ["s", 0],
+};
+
+/** A pasted style rule that becomes a mark only for the one CSS value it stands for. */
+function styleRule(style: string, value: RegExp) {
+  return { style, getAttrs: (css: string) => (value.test(css) ? null : false) } as const;
+}
+
+const underlineSpec: MarkSpec = {
+  parseDOM: [
+    { tag: "u" },
+    {
+      // CSS underline, except inside a link: Google Docs, Word and web pages underline links
+      // for display. Not consuming, so the element still becomes its own node or mark.
+      tag: "*",
+      consuming: false,
+      getAttrs: (element) =>
+        /\bunderline\b/u.test(element.style.getPropertyValue("text-decoration")) &&
+        element.closest("a") === null
+          ? null
+          : false,
+    },
+  ],
+  toDOM: () => ["u", 0],
+};
+
+// Subscript and superscript exclude each other, as in Word: applying one removes the other.
+const subscriptSpec: MarkSpec = {
+  excludes: MARKDOWN_STYLE_MARK_EXCLUDES.subscript.join(" "),
+  parseDOM: [{ tag: "sub" }, styleRule("vertical-align", /^sub$/u)],
+  toDOM: () => ["sub", 0],
+};
+
+const superscriptSpec: MarkSpec = {
+  excludes: MARKDOWN_STYLE_MARK_EXCLUDES.superscript.join(" "),
+  parseDOM: [{ tag: "sup" }, styleRule("vertical-align", /^super$/u)],
+  toDOM: () => ["sup", 0],
+};
+
+/**
+ * Marks written as HTML tags, which the file cannot hold around inline code (a tag around a
+ * code span reads back as literal text). Code excludes them, so commands and pastes alike
+ * drop them where text is code.
+ */
+export const CODE_FREE_MARKS = [
+  "underline",
+  "subscript",
+  "superscript",
+  "small_caps",
+  "font_size",
+  "font_family",
+] as const;
+
+const smallCapsSpec: MarkSpec = {
+  parseDOM: [styleRule("font-variant", /^small-caps$/u)],
+  toDOM: () => ["span", { style: MARKDOWN_SMALL_CAPS_STYLE }, 0],
 };
 
 const fontSizeSpec: MarkSpec = {
@@ -599,9 +668,18 @@ export const scientMarkdownSchema: Schema = new Schema({
   nodes,
   marks: defaultMarkdownParser.schema.spec.marks
     .remove("link")
+    .update("code", {
+      ...defaultMarkdownParser.schema.spec.marks.get("code"),
+      excludes: ["code", ...CODE_FREE_MARKS].join(" "),
+    })
     .addBefore("code", "strike", strikeSpec)
-    // Rank sets nesting: a link stays whole, and size and font tags go outside bold, italic and
-    // strike, so their delimiters never touch a span tag inside a word (CommonMark misreads it).
+    // Rank sets nesting: a link stays whole, size and font tags go outside every other style, and
+    // the other HTML tags outside bold, italic and strike, so a `**`, `*` or `~~` never touches a
+    // tag inside a word (CommonMark misreads it there).
+    .addToStart("small_caps", smallCapsSpec)
+    .addToStart("superscript", superscriptSpec)
+    .addToStart("subscript", subscriptSpec)
+    .addToStart("underline", underlineSpec)
     .addToStart("font_family", fontFamilySpec)
     .addToStart("font_size", fontSizeSpec)
     .addToStart("link", { ...linkSpec, attrs: { ...linkSpec.attrs, ...referenceAttributes } }),
@@ -671,64 +749,27 @@ gfmTokenizer.inline.ruler.before("html_inline", "scient_hard_break", (state, sil
   return true;
 });
 
-// HTML is disabled, so only the exact font spans the package lists are read here.
-// Tokenizing the content between the tags guarantees every open token its close.
-const FONT_SPAN_OPEN_TAG = /^<span\b[^>]*>/u;
-const FONT_SPAN_TAG = /<span\b[^>]*>|<\/span>/gu;
-
-function fontSpanEnd(src: string, from: number, max: number): number {
-  FONT_SPAN_TAG.lastIndex = from;
-  let depth = 1;
-  for (let tag = FONT_SPAN_TAG.exec(src); tag && tag.index < max; tag = FONT_SPAN_TAG.exec(src)) {
-    depth += tag[0] === "</span>" ? -1 : 1;
-    if (depth === 0) return tag.index;
-  }
-  return -1;
-}
-
-/**
- * Whether a span of the same kind (size or family) sits inside `src[from, to)`. A mark of one
- * kind cannot nest in itself, so the outer span would lose its font after the inner one closes;
- * such text is left as source instead.
- */
-function hasNestedSpanOfKind(src: string, from: number, to: number, kind: "size" | "family") {
-  FONT_SPAN_TAG.lastIndex = from;
-  for (let tag = FONT_SPAN_TAG.exec(src); tag && tag.index < to; tag = FONT_SPAN_TAG.exec(src)) {
-    const inner = parseMarkdownFontSpanOpen(tag[0]);
-    if (inner !== null && kind in inner) return true;
-  }
-  return false;
-}
-
-gfmTokenizer.inline.ruler.before("html_inline", "scient_font_span", (state, silent) => {
-  const tag = FONT_SPAN_OPEN_TAG.exec(state.src.slice(state.pos, state.posMax))?.[0];
-  const span = tag === undefined ? null : parseMarkdownFontSpanOpen(tag);
-  if (tag === undefined || span === null) return false;
-  const contentStart = state.pos + tag.length;
-  const contentEnd = fontSpanEnd(state.src, contentStart, state.posMax);
-  if (contentEnd < 0) return false;
-  // Code spans, comments and escapes hide tags from a raw scan: such text stays source.
-  if (
-    /\x60|<!--|\\</u.test(state.src.slice(contentStart, contentEnd + 1)) ||
-    hasNestedSpanOfKind(state.src, contentStart, contentEnd, "size" in span ? "size" : "family")
-  ) {
-    if (!silent && state.env) state.env.unsupportedFontSpan = true;
-    return false;
-  }
+// HTML is disabled, so only the exact style tags the package lists are read here: font spans,
+// `<u>`, `<sub>`, `<sup>` and the small caps span. The package decides which pairs count, for
+// this reader and the source ledger alike. Tokenizing the content between the tags guarantees
+// every open token its close.
+gfmTokenizer.inline.ruler.before("html_inline", "scient_style_tag", (state, silent) => {
+  const pair = readMarkdownStyleTagPair(state.src, state.pos, state.posMax);
+  if (pair === "unsupported" && !silent && state.env) state.env.unsupportedStyleTag = true;
+  if (pair === null || pair === "unsupported") return false;
   if (!silent) {
-    const kind = "size" in span ? "font_size" : "font_family";
-    const open = state.push(`${kind}_open`, "span", 1);
-    open.meta = span;
+    const open = state.push(`${pair.mark}_open`, "", 1);
+    open.meta = parseMarkdownFontSpanOpen(pair.open);
     const oldPos = state.pos;
     const oldMax = state.posMax;
-    state.pos = contentStart;
-    state.posMax = contentEnd;
+    state.pos = pair.contentStart;
+    state.posMax = pair.contentEnd;
     state.md.inline.tokenize(state);
     state.pos = oldPos;
     state.posMax = oldMax;
-    state.push(`${kind}_close`, "span", -1);
+    state.push(`${pair.mark}_close`, "", -1);
   }
-  state.pos = contentEnd + MARKDOWN_FONT_SPAN_CLOSE.length;
+  state.pos = pair.end;
   return true;
 });
 
@@ -980,6 +1021,10 @@ export const scientMarkdownParser = new MarkdownParser(scientMarkdownSchema, gfm
     }),
   },
   s: { mark: "strike" },
+  underline: { mark: "underline" },
+  subscript: { mark: "subscript" },
+  superscript: { mark: "superscript" },
+  small_caps: { mark: "small_caps" },
   font_size: { mark: "font_size", getAttrs: (token) => ({ size: token.meta.size }) },
   font_family: { mark: "font_family", getAttrs: (token) => ({ family: token.meta.family }) },
   scient_inline_math: {
@@ -1215,6 +1260,13 @@ export const scientMarkdownSerializer = new ScientMarkdownSerializer(
       mixable: true,
       open: "~~",
     },
+    ...Object.fromEntries(
+      Object.entries(MARKDOWN_STYLE_TAGS).map(([name, tag]) => [
+        name,
+        // Not mixable: the writer would reorder them inside the delimiters already open.
+        { open: tag.open, close: tag.close, expelEnclosingWhitespace: true },
+      ]),
+    ),
   },
   { escapeExtraCharacters: /[<&$]/gu },
 );

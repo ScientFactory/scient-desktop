@@ -22,7 +22,14 @@ import {
 } from "@scientfactory/scient-markdown";
 import * as Predicate from "effect/Predicate";
 
-import { attr, customStyleSpan, inlineText, isPandocNode, type PandocNode } from "./pandocAst.ts";
+import {
+  attr,
+  customStyleSpan,
+  inlineText,
+  isPandocNode,
+  rawHtmlInline,
+  type PandocNode,
+} from "./pandocAst.ts";
 import {
   DEFAULT_WORD_BASE_FONT,
   type WordBaseFont,
@@ -52,18 +59,11 @@ function layered(outer: WordLocalFont, span: MarkdownFontSpan): WordLocalFont {
   return "family" in span ? { ...outer, family: span.family } : { ...outer, size: span.size };
 }
 
-/** The raw HTML text of an inline, or null when it is not a raw HTML inline. */
-function rawHtml(node: unknown): string | null {
-  if (!isPandocNode(node) || node.t !== "RawInline" || !Array.isArray(node.c)) return null;
-  const [format, text] = node.c;
-  return format === "html" && Predicate.isString(text) ? text.trim() : null;
-}
-
 /** Index of the `</span>` that closes the span opened at `open`, counting nested spans. */
 function closingIndex(inlines: Array<unknown>, open: number): number {
   let depth = 0;
   for (let index = open; index < inlines.length; index += 1) {
-    const html = rawHtml(inlines[index]);
+    const html = rawHtmlInline(inlines[index]);
     if (html === null) continue;
     if (SPAN_OPEN.test(html)) depth += 1;
     else if (html.toLowerCase() === MARKDOWN_FONT_SPAN_CLOSE) depth -= 1;
@@ -74,7 +74,7 @@ function closingIndex(inlines: Array<unknown>, open: number): number {
 
 function wrapFontSpans(inlines: Array<unknown>, outer: WordLocalFont, pass: FontPass): void {
   for (let index = 0; index < inlines.length; index += 1) {
-    const html = rawHtml(inlines[index]);
+    const html = rawHtmlInline(inlines[index]);
     const span = html === null ? null : parseMarkdownFontSpanOpen(html);
     if (span === null) continue;
     const close = closingIndex(inlines, index);

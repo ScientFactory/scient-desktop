@@ -38,13 +38,11 @@ import {
   Minus,
   NotebookText,
   PanelTop,
-  RemoveFormatting,
   Rows3,
   Search,
   Sigma,
   Split,
   SquareCode,
-  Strikethrough,
   Table as TableIcon,
   Trash2,
 } from "lucide-react";
@@ -95,7 +93,7 @@ import { FontControls } from "../../writing/FontControls";
 import { TextMenu, TextMenuItems } from "../../writing/TextMenu";
 import { MarkdownDocumentSettings } from "./MarkdownDocumentSettings";
 import { DockCommandCheckboxItem } from "../../writing/dockChrome";
-import { WRITING_COMMAND_LABELS } from "../../writing/commandNames";
+import { WRITING_COMMAND_LABELS, type WritingCommandId } from "../../writing/commandNames";
 
 import {
   filterScientMarkdownSlashCommands,
@@ -123,7 +121,6 @@ import {
   DockOverflowRow,
   MenuRow,
   dockButtonClass,
-  DockPanelCloseContext,
   type DockGroup,
 } from "../../writing/dockChrome";
 import { ScientFindBar } from "../../writing/ScientFindBar";
@@ -135,9 +132,11 @@ const ignoreWikiLinkSelection = () => undefined;
 const createLinkEditorHandle = () => PopoverCreateHandle();
 type LinkEditorHandle = ReturnType<typeof createLinkEditorHandle>;
 
+const MENU_ICON_CLASS = "size-4 text-muted-foreground";
+
 /** One icon per command, shared by the dock menus and the slash menu. */
 function commandIcon(command: ScientMarkdownCommand): ReactNode {
-  const className = "size-4 text-muted-foreground";
+  const className = MENU_ICON_CLASS;
   switch (command) {
     case "bold":
       return <WritingCommandIcon command="bold" className={className} />;
@@ -146,7 +145,7 @@ function commandIcon(command: ScientMarkdownCommand): ReactNode {
     case "inline-code":
       return <WritingCommandIcon command="inlineCode" className={className} />;
     case "strike":
-      return <Strikethrough className={className} />;
+      return <WritingCommandIcon command="strikethrough" className={className} />;
     case "paragraph":
       return <WritingCommandIcon command="text" className={className} />;
     case "heading-1":
@@ -324,59 +323,53 @@ function FormattingMenuItems({
   controller: ScientMarkdownEditorView;
   snapshot: ScientMarkdownEditorSnapshot;
 }) {
-  const gt = useGT();
   const messages = useMessages();
   const active = new Set(snapshot.activeMarks);
+  // Same order as LaTeX Visual. Subscript, superscript and small caps are read and kept, but
+  // stay out of the menu (only styles everyone uses daily); their commands are remappable keys.
   const items: ReadonlyArray<{
     command: ScientMarkdownCommand;
-    label: string;
+    name: WritingCommandId;
     mark: string;
     shortcut: ScientMarkdownShortcutId;
   }> = [
-    {
-      command: "bold",
-      label: messages(WRITING_COMMAND_LABELS.bold),
-      mark: "strong",
-      shortcut: "bold",
-    },
-    {
-      command: "italic",
-      label: messages(WRITING_COMMAND_LABELS.italic),
-      mark: "em",
-      shortcut: "italic",
-    },
-    {
-      command: "inline-code",
-      label: messages(WRITING_COMMAND_LABELS.inlineCode),
-      mark: "code",
-      shortcut: "inlineCode",
-    },
-    { command: "strike", label: gt`Strikethrough`, mark: "strike", shortcut: "strike" },
+    { command: "bold", name: "bold", mark: "strong", shortcut: "bold" },
+    { command: "italic", name: "italic", mark: "em", shortcut: "italic" },
+    { command: "underline", name: "underline", mark: "underline", shortcut: "underline" },
+    { command: "strike", name: "strikethrough", mark: "strike", shortcut: "strike" },
+    { command: "inline-code", name: "inlineCode", mark: "code", shortcut: "inlineCode" },
   ];
   return (
     <>
-      {items.map((item) => (
-        <DockCommandCheckboxItem
-          key={item.command}
-          checked={active.has(item.mark)}
-          aria-keyshortcuts={scientMarkdownShortcut(item.shortcut).ariaKeyShortcuts}
-          onClick={() => controller.execute(item.command)}
-        >
-          <MenuRow
-            icon={commandIcon(item.command)}
-            label={item.label}
-            shortcut={scientMarkdownShortcut(item.shortcut)}
-          />
-        </DockCommandCheckboxItem>
-      ))}
+      {items.map((item) => {
+        const shortcut = scientMarkdownShortcut(item.shortcut);
+        return (
+          <DockCommandCheckboxItem
+            key={item.command}
+            keepOpen
+            restoreFocus={() => controller.focus()}
+            checked={active.has(item.mark)}
+            aria-keyshortcuts={shortcut.ariaKeyShortcuts}
+            onClick={() => controller.applyMenuCommand(item.command)}
+          >
+            <MenuRow
+              icon={<WritingCommandIcon command={item.name} className={MENU_ICON_CLASS} />}
+              label={messages(WRITING_COMMAND_LABELS[item.name])}
+              shortcut={shortcut}
+            />
+          </DockCommandCheckboxItem>
+        );
+      })}
       <MenuSeparator />
       <MenuItem
-        onClick={() => controller.execute("clear-formatting")}
+        keepOpen
+        restoreFocus={() => controller.focus()}
+        onClick={() => controller.applyMenuCommand("clear-formatting")}
         aria-keyshortcuts={scientMarkdownShortcut("clearFormatting").ariaKeyShortcuts}
       >
         <MenuRow
-          icon={<RemoveFormatting />}
-          label={gt`Clear formatting`}
+          icon={<WritingCommandIcon command="clearFormatting" className={MENU_ICON_CLASS} />}
+          label={messages(WRITING_COMMAND_LABELS.clearFormatting)}
           shortcut={scientMarkdownShortcut("clearFormatting")}
         />
       </MenuItem>
@@ -399,9 +392,9 @@ function MarkdownFontControls({
       familyMixed={snapshot.fontFamilyMixed}
       sizeMixed={snapshot.fontSizeMixed}
       disabled={!snapshot.editable}
-      onFamily={(family) => controller.execute(`font-family-${family ?? "default"}`)}
+      onFamily={(family) => controller.applyMenuCommand(`font-family-${family ?? "default"}`)}
       onSize={(size) =>
-        controller.execute(size === null ? "font-size-default" : `font-size-${size}`)
+        controller.applyMenuCommand(size === null ? "font-size-default" : `font-size-${size}`)
       }
       onStep={(steps) => controller.stepFontSize(steps)}
     />
@@ -426,10 +419,6 @@ function FontSizeButton({
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the toolbar freeze if the button unmounts while its panel is open
   useEffect(() => () => onOpenChange(false), [onOpenChange]);
-  const close = () => {
-    setOpen(false);
-    controller.focus();
-  };
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
@@ -444,9 +433,7 @@ function FontSizeButton({
         }
       />
       <PopoverPopup side="bottom" padding="none" data-keybinding-capture="">
-        <DockPanelCloseContext value={close}>
-          <MarkdownFontControls controller={controller} snapshot={snapshot} />
-        </DockPanelCloseContext>
+        <MarkdownFontControls controller={controller} snapshot={snapshot} />
       </PopoverPopup>
     </Popover>
   );
@@ -1350,6 +1337,14 @@ function SelectionToolbar({
         icon={<WritingCommandIcon command="italic" />}
         active={active.has("em")}
         shortcut="italic"
+      />
+      <CommandButton
+        controller={controller}
+        command="underline"
+        label={messages(WRITING_COMMAND_LABELS.underline)}
+        icon={<WritingCommandIcon command="underline" />}
+        active={active.has("underline")}
+        shortcut="underline"
       />
       <CommandButton
         controller={controller}

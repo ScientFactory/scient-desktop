@@ -1103,6 +1103,24 @@ tr[data-latex-longtable-band] {
   background: transparent;
   padding: 0;
 }
+.scient-latex-visual-document [data-latex-text-style="uline"] {
+  text-decoration-line: underline;
+}
+
+.scient-latex-visual-document [data-latex-text-style="strike"] {
+  text-decoration-line: line-through;
+}
+
+.scient-latex-visual-document [data-latex-text-style="subscript"] {
+  vertical-align: sub;
+  font-size: 0.75em;
+}
+
+.scient-latex-visual-document [data-latex-text-style="superscript"] {
+  vertical-align: super;
+  font-size: 0.75em;
+}
+
 .scient-latex-visual-document [data-latex-text-style="small-caps"] {
   font-variant-caps: small-caps;
   font-style: normal;

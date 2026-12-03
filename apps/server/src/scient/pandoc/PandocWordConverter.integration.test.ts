@@ -734,6 +734,31 @@ describe.skipIf(binary === null)("Word export with the real Pandoc (local integr
       }),
     );
 
+    it.live("writes underline, subscript, superscript and small caps as Word's own formats", () =>
+      Effect.gen(function* () {
+        const { document, warnings } = yield* exportMarkdown(
+          "style-tags",
+          [
+            'A <span style="font-size:14pt"><u>**big**</u></span> word, H<sub>2</sub>O, 10<sup>3</sup>,',
+            '<span style="font-variant:small-caps">Smith</span>, and <u>שלום</u>.',
+          ].join("\n"),
+        );
+        const runOf = (text: string) =>
+          new RegExp(`<w:r>(?:(?!</w:r>)[\\s\\S])*?<w:t[^>]*>${text}</w:t>`, "u").exec(
+            document,
+          )?.[0] ?? "";
+        expect(runOf("big")).toContain("Scient14pt");
+        expect(runOf("big")).toMatch(/<w:b\s*\/>/u);
+        expect(runOf("big")).toMatch(/<w:u w:val="single"\s*\/>/u);
+        expect(runOf("2")).toMatch(/<w:vertAlign w:val="subscript"\s*\/>/u);
+        expect(runOf("3")).toMatch(/<w:vertAlign w:val="superscript"\s*\/>/u);
+        expect(runOf("Smith")).toMatch(/<w:smallCaps\s*\/>/u);
+        expect(runOf("שלום")).toMatch(/<w:u w:val="single"\s*\/>/u);
+        expect(document).not.toMatch(/&lt;(?:u|sub|sup|span)/u);
+        expect(warnings).not.toContain("Raw HTML");
+      }),
+    );
+
     it.live("keeps an absolute size inside a heading and a footnote", () =>
       Effect.gen(function* () {
         const { document, styles } = yield* exportMarkdown(

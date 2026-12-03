@@ -160,8 +160,19 @@ space is tight. **Math** keeps its word label. Type `/` on an empty paragraph or
 press Ctrl/Cmd+/ to open Insert, then use the arrow keys and Enter to choose an
 item.
 
-Use **Text > Formatting** for bold, italic and inline code. The default
-inline-code shortcut is Ctrl/Cmd+E. **Text > Paragraph style** contains Paragraph,
+Use **Text > Formatting** for bold, italic, underline, strikethrough, subscript,
+superscript, small caps and inline code, then Clear formatting, in the same order
+as the Markdown editor. Shortcuts: Ctrl/Cmd+B, I, U, Shift+X (strikethrough), E
+(inline code) and `\` (clear formatting). A new underline is written `\uline{…}`
+and a strikethrough `\sout{…}`; the first one adds `\usepackage[normalem]{ulem}`
+(normalem keeps `\emph` italic), unless the document already loads ulem. An
+existing `\underline{…}` is kept as written, and the Underline command removes it.
+Subscript, superscript and small caps are written `\textsubscript{…}`,
+`\textsuperscript{…}` and `\textsc{…}`. Inside math only Bold, Italic and
+Monospace apply. Clear formatting removes character styles, sizes, fonts and
+colours, and keeps links, language and direction.
+
+**Text > Paragraph style** contains Paragraph,
 the heading levels, Quote and Long quotation, plus Part and Chapter where
 supported. **Text > Alignment** contains Left-aligned text and Right-aligned text.
 Quote is unavailable inside a list item.
@@ -226,8 +237,8 @@ creating another.
 
 In Visual, **Text > Font / Size** works as in the Markdown editor: a size in
 points from 1 to 100 (field, minus and plus buttons) and a font from a
-searchable list. At a caret the change applies to the word under it. Enter in the
-size field closes the panel; a selection that mixes sizes or fonts leaves the
+searchable list. At a caret the change applies to the word under it. The panel
+stays open after a choice, so another can be tried; a selection that mixes sizes or fonts leaves the
 field empty, and the buttons move each word by 1 pt. A click in the size field
 lists common sizes; **Cmd+Shift+.** and **Cmd+Shift+,** (Ctrl on Windows and Linux,
 keys named by their position on a US keyboard) step the size as the buttons do. Unlike Markdown,

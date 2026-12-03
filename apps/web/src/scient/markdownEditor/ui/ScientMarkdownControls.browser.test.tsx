@@ -1,4 +1,4 @@
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import "../../../index.css";
 import { nativeShortcut } from "../../../../test/nativeShortcut";
 
@@ -447,7 +447,7 @@ describe("formatting menu focus", () => {
     expect(editor.hidden).toBe(false);
   });
 
-  it("formats selected text from the shared hover card and restores editor focus", async () => {
+  it("keeps Text > Formatting open across several styles, then Escape gives the editor back its selection", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
 
@@ -455,37 +455,86 @@ describe("formatting menu focus", () => {
     await act(() =>
       view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1, 6))),
     );
-    const openFormatting = async () => {
-      await act(() =>
-        controlsHost.querySelector<HTMLButtonElement>('button[aria-label="Text"]')!.click(),
-      );
-      const trigger = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-        (item) => item.textContent === "Formatting",
-      )!;
-      await act(() => {
-        trigger.dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
-        trigger.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
-      });
-      return await vi.waitFor(() => {
-        const bold = [
-          ...document.body.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]'),
-        ].find((item) => item.textContent?.startsWith("Bold"));
-        expect(bold).toBeDefined();
-        return bold!;
-      });
-    };
-    let bold = await openFormatting();
-    await act(() => bold.click());
-    await vi.waitFor(() => expect(controller.session.session.draftSource).toContain("**Hello**"));
-    expect(view.hasFocus()).toBe(true);
-    bold = await openFormatting();
-    expect(bold.getAttribute("aria-checked")).toBe("true");
-    const clear = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-      (item) => item.textContent?.startsWith("Clear formatting"),
+    await act(() =>
+      controlsHost.querySelector<HTMLButtonElement>('button[aria-label="Text"]')!.click(),
+    );
+    const trigger = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (item) => item.textContent === "Formatting",
     )!;
+    await act(() => {
+      trigger.dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
+      trigger.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+    });
+    const style = (label: string) =>
+      vi.waitFor(() => {
+        const item = [
+          ...document.body.querySelectorAll<HTMLElement>(
+            '[role="menuitemcheckbox"], [role="menuitem"]',
+          ),
+        ].find((candidate) => candidate.textContent?.startsWith(label));
+        expect(item).toBeDefined();
+        return item!;
+      });
+    const stillOpen = async (item: HTMLElement) => {
+      expect(view.hasFocus()).toBe(false);
+      expect(document.body.contains(item)).toBe(true);
+      expect(item.closest("[data-closed]")).toBeNull();
+    };
+    const draft = () => controller.session.session.draftSource;
+
+    const bold = await style("Bold");
+    await act(() => bold.click());
+    await vi.waitFor(() => expect(draft()).toBe("**Hello** world.\n"));
+    await stillOpen(bold);
+    await vi.waitFor(() => expect(bold.getAttribute("aria-checked")).toBe("true"));
+
+    const underline = await style("Underline");
+    await act(() => underline.click());
+    await vi.waitFor(() => expect(draft()).toBe("<u>**Hello**</u> world.\n"));
+    await stillOpen(underline);
+    expect(underline.getAttribute("aria-checked")).toBe("true");
+
+    // Keyboard: from Underline, the arrow moves to Strikethrough and Enter applies it.
+    await act(() => underline.focus());
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    await vi.waitFor(() => expect(draft()).toBe("<u>**~~Hello~~**</u> world.\n"));
+    await stillOpen(underline);
+
+    const clear = await style("Clear formatting");
     await act(() => clear.click());
-    await vi.waitFor(() => expect(controller.session.session.draftSource).toBe("Hello world.\n"));
-    expect(view.hasFocus()).toBe(true);
+    await vi.waitFor(() => expect(draft()).toBe("Hello world.\n"));
+    await stillOpen(clear);
+
+    // Escape closes the submenu, then the Text menu; the editor gets focus and its selection.
+    await userEvent.keyboard("{Escape}");
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(view.hasFocus()).toBe(true));
+    expect(document.body.contains(clear) && clear.closest("[data-closed]") === null).toBe(false);
+    expect([view.state.selection.from, view.state.selection.to]).toEqual([1, 6]);
+  });
+
+  it("underlines from the selection toolbar, whose Underline button then shows pressed", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+    const { view, controller } = await fixture(_fixture, "Hello world.\n");
+    await act(() =>
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1, 6))),
+    );
+    const underline = () =>
+      document.body.querySelector<HTMLButtonElement>(
+        '[role="toolbar"][aria-label="Text formatting"] button[aria-label="Underline"]',
+      );
+    const button = await vi.waitFor(() => {
+      expect(underline()).not.toBeNull();
+      return underline()!;
+    });
+    expect(button.getAttribute("aria-pressed")).toBe("false");
+    await act(() => button.click());
+    await vi.waitFor(() =>
+      expect(controller.session.session.draftSource).toBe("<u>Hello</u> world.\n"),
+    );
+    await vi.waitFor(() => expect(underline()?.getAttribute("aria-pressed")).toBe("true"));
   });
 
   it("keeps the selection toolbar's size panel open while plus is clicked, with Alt and Shift steps", async () => {
@@ -542,6 +591,68 @@ describe("formatting menu focus", () => {
     await stillOpen();
   });
 
+  it("keeps the selection toolbar's size panel open after a font choice and after Enter in the size field", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+    const { view, controller } = await fixture(_fixture, "Say hello now.\n");
+    await act(() =>
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 5, 10))),
+    );
+    const sizeButton = await vi.waitFor(() => {
+      const button = document.body.querySelector<HTMLButtonElement>(
+        '[role="toolbar"][aria-label="Text formatting"] button[aria-label="Font and size"]',
+      );
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    await act(() => sizeButton.click());
+    const panelButton = await vi.waitFor(() => {
+      const button = [
+        ...document.body.querySelectorAll<HTMLButtonElement>("button[aria-expanded]"),
+      ].find((candidate) => candidate.textContent?.includes("Default font"));
+      expect(button).toBeDefined();
+      return button!;
+    });
+    await act(() => panelButton.click());
+    const georgia = await vi.waitFor(() => {
+      const option = [...document.body.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(
+        (candidate) => candidate.textContent?.startsWith("Georgia"),
+      );
+      expect(option).toBeDefined();
+      return option!;
+    });
+    await act(() => georgia.click());
+    await vi.waitFor(() =>
+      expect(controller.session.session.draftSource).toBe(
+        `Say <span style="font-family:'Georgia'">hello</span> now.\n`,
+      ),
+    );
+    // The editor never takes focus back, so the panel and its font list stay open.
+    expect(view.hasFocus()).toBe(false);
+    expect(document.body.contains(georgia)).toBe(true);
+    expect(georgia.closest("[data-closed]")).toBeNull();
+
+    const input = document.body.querySelector<HTMLInputElement>("[data-font-size-input]")!;
+    // The popup sits outside the test viewport: the value goes through React's input setter,
+    // then Enter is sent to the field as the browser would.
+    await act(() => {
+      input.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "20");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(() =>
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      ),
+    );
+    await vi.waitFor(() =>
+      expect(controller.session.session.draftSource).toContain("font-size:20pt"),
+    );
+    expect(document.body.contains(input)).toBe(true);
+    expect(input.closest("[data-closed]")).toBeNull();
+  });
+
   it("shows understated LTR shortcut hints without changing action names", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
@@ -579,6 +690,44 @@ describe("formatting menu focus", () => {
     expect(hint.textContent).toBe(shortcut.display);
     expect(hint.dir).toBe("ltr");
     expect(hint.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("sorts the Text menu by what a command acts on, and lists the character styles in order", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+    const { controlsHost } = await fixture(_fixture);
+    await act(() =>
+      controlsHost.querySelector<HTMLButtonElement>('button[aria-label="Text"]')!.click(),
+    );
+    const rows = [
+      ...document.body.querySelectorAll<HTMLElement>("[data-slot='menu-label'], [role='menuitem']"),
+    ].map((item) => item.textContent);
+    expect(rows).toEqual([
+      "Characters",
+      "Font / Size",
+      "Formatting",
+      "Paragraph",
+      "Paragraph style",
+      "Direction",
+    ]);
+    await act(() =>
+      [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+        .find((item) => item.textContent === "Formatting")!
+        .click(),
+    );
+    const styles = [
+      ...document.body.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]'),
+    ].map((item) => item.textContent ?? "");
+    for (const [index, label] of [
+      "Bold",
+      "Italic",
+      "Underline",
+      "Strikethrough",
+      "Inline code",
+    ].entries())
+      expect(styles[index]).toMatch(new RegExp(`^${label}`, "u"));
+    expect(styles).toHaveLength(5);
   });
 
   it("closes nested outline actions and focuses the chosen heading", async () => {

@@ -1,6 +1,8 @@
 import {
+  MARKDOWN_SMALL_CAPS_STYLE,
   catalogueFont,
   markdownFontSpanStyle,
+  markdownStyleTagOfStyle,
   normalizeFontSize,
   parseMarkdownFontSpanStyle,
 } from "@scientfactory/scient-markdown";
@@ -8,7 +10,7 @@ import { LEADING_FRONT_MATTER, readMarkdownDocumentFont } from "../markdownEdito
 
 /**
  * Font styles of an exported Markdown document: the local `<span style>` forms
- * Scient writes, and the whole-document front matter keys. Only the exact
+ * Scient writes (size, family, small caps), and the whole-document front matter keys. Only the exact
  * listed values get through the sanitizer; any other CSS is still removed.
  */
 
@@ -19,8 +21,11 @@ interface HastNode {
   children?: HastNode[];
 }
 
+/** Elements added to GitHub's safe list: `<u>` is the underline Scient writes (`sub`, `sup` are there already). */
+export const DOCUMENT_FONT_SANITIZE_TAGS = ["u"] as const;
+
 export const DOCUMENT_FONT_SANITIZE_ATTRIBUTES = {
-  span: ["dataScientFontSize", "dataScientFontFamily"],
+  span: ["dataScientFontSize", "dataScientFontFamily", "dataScientSmallCaps"],
 } as const;
 
 function visitSpans(node: HastNode, visit: (properties: Record<string, unknown>) => void) {
@@ -35,7 +40,12 @@ export function rehypeMarkFontSpans() {
       // Only the style may ask for a font; the document's own attributes are not trusted.
       delete properties.dataScientFontSize;
       delete properties.dataScientFontFamily;
+      delete properties.dataScientSmallCaps;
       const style = typeof properties.style === "string" ? properties.style.trim() : "";
+      if (markdownStyleTagOfStyle(style) === "small_caps") {
+        properties.dataScientSmallCaps = "true";
+        return;
+      }
       const span = parseMarkdownFontSpanStyle(style);
       if (span === null) return;
       if ("size" in span) properties.dataScientFontSize = span.size;
@@ -49,8 +59,14 @@ export function rehypeApplyFontSpans() {
     visitSpans(tree, (properties) => {
       const sizeValue = properties.dataScientFontSize;
       const family = properties.dataScientFontFamily;
+      const smallCaps = properties.dataScientSmallCaps !== undefined;
       delete properties.dataScientFontSize;
       delete properties.dataScientFontFamily;
+      delete properties.dataScientSmallCaps;
+      if (smallCaps) {
+        properties.style = MARKDOWN_SMALL_CAPS_STYLE;
+        return;
+      }
       const size = sizeValue === undefined ? null : normalizeFontSize(Number(sizeValue));
       const font = typeof family === "string" ? catalogueFont(family) : null;
       if (size !== null) {

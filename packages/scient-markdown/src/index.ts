@@ -52,6 +52,17 @@ export {
   type MarkdownFontSpan,
 } from "./fontSpans.ts";
 export {
+  MARKDOWN_SMALL_CAPS_STYLE,
+  MARKDOWN_STYLE_MARK_EXCLUDES,
+  MARKDOWN_STYLE_TAGS,
+  markdownStyleTagOfOpen,
+  markdownStyleTagOfStyle,
+  readMarkdownStyleTagPair,
+  type MarkdownStyleMark,
+  type MarkdownStyleTag,
+  type MarkdownStyleTagPair,
+} from "./styleTags.ts";
+export {
   FONT_CATALOGUE,
   catalogueFont,
   fontForLatexCode,

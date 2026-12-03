@@ -35,6 +35,7 @@ import { SCIENT_DOCUMENT_REMARK_PLUGINS } from "../markdown/scientMarkdownProfil
 import type { DocumentPageTracker } from "./documentPageReadiness";
 import {
   DOCUMENT_FONT_SANITIZE_ATTRIBUTES,
+  DOCUMENT_FONT_SANITIZE_TAGS,
   documentFontFamilyCss,
   documentFontOfMarkdown,
   rehypeApplyFontSpans,
@@ -81,6 +82,7 @@ interface HastNode {
 /** GitHub-style safe HTML, plus the attributes Scient's own Markdown emits. */
 const DOCUMENT_SANITIZE_SCHEMA = {
   ...defaultSchema,
+  tagNames: [...(defaultSchema.tagNames ?? []), ...DOCUMENT_FONT_SANITIZE_TAGS],
   attributes: {
     ...defaultSchema.attributes,
     blockquote: [...(defaultSchema.attributes?.blockquote ?? []), "dataAlert"],

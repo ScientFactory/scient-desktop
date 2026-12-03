@@ -53,13 +53,13 @@ The formatting row adapts to the panel width. Some controls move into
 **Document** when space is limited. The selection toolbar also offers common
 inline formatting and link actions.
 
-| Control      | What you can do                                                                                                             |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------- |
-| **Text**     | Choose Paragraph, Heading 1–6, or Quote; apply bold, italic, inline code, or strikethrough; clear formatting; set direction |
-| List menu    | Choose Bullet list, Numbered list, Task list, or No list                                                                    |
-| **Insert**   | Add an image, table, code block, reference, divider line, or line break                                                     |
-| **Math**     | Insert inline/display math or open Symbols & structures                                                                     |
-| **Document** | Open the outline or Find & Replace; move, duplicate, or delete blocks; export; open Keyboard shortcuts                      |
+| Control      | What you can do                                                                                                                                                                              |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Text**     | Characters: font and size; bold, italic, underline, strikethrough, subscript, superscript, small caps, inline code; clear formatting. Paragraph: Paragraph, Heading 1–6, or Quote; direction |
+| List menu    | Choose Bullet list, Numbered list, Task list, or No list                                                                                                                                     |
+| **Insert**   | Add an image, table, code block, reference, divider line, or line break                                                                                                                      |
+| **Math**     | Insert inline/display math or open Symbols & structures                                                                                                                                      |
+| **Document** | Open the outline or Find & Replace; move, duplicate, or delete blocks; export; open Keyboard shortcuts                                                                                       |
 
 Type `/` at the start of a paragraph to open the block menu. Continue typing to
 filter it, use the arrow keys to choose an item, and press **Enter** to insert.
@@ -376,6 +376,34 @@ continuous undo stack. Untouched source ranges are reused, but editing a rich
 block can normalize that block's Markdown. Use Source when exact syntax is the
 purpose of the edit.
 
+## Character styles
+
+**Text > Formatting** lists, in this order: Bold, Italic, Underline,
+Strikethrough, Subscript, Superscript, Small caps and Inline code, then Clear
+formatting. The same card, in the same order, is in LaTeX Visual. Subscript and
+superscript exclude each other: applying one removes the other. Shortcuts:
+Command/Ctrl+B, I, U, Shift+X (strikethrough), E (inline code) and `\` (clear
+formatting). Subscript, superscript and small caps have no default shortcut.
+Clear formatting removes every character style, size and font, and keeps links.
+
+Markdown has its own syntax only for bold, italic, strikethrough and code. The
+other styles are saved as these exact HTML forms: `<u>…</u>`, `<sub>…</sub>`,
+`<sup>…</sup>` and `<span style="font-variant:small-caps">…</span>`. Only these
+forms are read; any other HTML, such as `<ins>` or `<u class="…">`, stays literal
+source. A tag inside another tag of the same kind is not read either, so no text
+silently loses its style. Nor is a pair that crosses Markdown syntax, such as
+`<u>a *b</u> c*`: the italic is kept and the tags stay source; the same holds for
+size and font spans. Inline code cannot sit inside these tags: a style applied
+across code skips it, and turning text into code removes them. When Scient writes a
+style, a space at its edge stays outside the tag, as for bold; a tag written by
+hand keeps the spaces it holds. Scient writes these tags outside bold, italic and
+strikethrough (`<u>**word**</u>`), because CommonMark does not read a `**` placed
+between a tag and a letter inside a word.
+
+PDF export keeps the four styles. Word export writes them as Word's own underline,
+subscript, superscript and small caps. Other Markdown readers may show the tags
+differently; GitHub, for example, may not underline `<u>`.
+
 ## Font and size
 
 **Text > Font / Size** sets the font and the size of the selected text. With only a
@@ -389,8 +417,9 @@ their differences, as in Word. A click in the field lists common sizes (8 to 72)
 plus and minus buttons. They name the key's position on a US keyboard, unless a saved shortcut already matches the event. On a French keyboard, use the `:` and `;` keys. Sizes are absolute, as in Word: 12 means 12 pt whatever the
 surrounding text.
 
-Press Enter in the size field, or choose a font, and the panel closes with the
-selection kept, so the result shows at once. The font list opens when you click
+The panel stays open after Enter in the size field, a size from the list or a
+font, so you can see the result and try another; Escape or a click outside
+closes it. The font list opens when you click
 the font button; it is searchable and scrolls inside its panel; each name is
 shown in its own face. A selection that mixes fonts shows "Mixed fonts".
 **Default** removes the local setting. The selection toolbar has the same panel
@@ -401,7 +430,9 @@ The choice is saved in the file as `<span style="font-size:12pt">…</span>` and
 are read; any other span stays literal source. A size inside another size, or a
 font inside another font, is not read either: the outer span stays source so no
 text silently loses its font. Fonts come from a fixed list; a name outside it is
-never applied. A size or font span is written inside links and outside bold, italic and strikethrough (`<span style="font-size:14pt">**word**</span>`).
+never applied. A size or font span is written outside every other style
+(`<span style="font-size:14pt"><u>**word**</u></span>`), but inside a link, so a
+link stays whole (`[a<span style="font-size:14pt">b</span>c](https://example.com)`).
 
 A space or line break at the edge of a style carries no style. Applying a size or
 font to a selection that ends with a space leaves that space unsized, and a space
