@@ -362,7 +362,10 @@ function antigravityEnvironment(
   };
 }
 
-/** Bundled Python may look for certificates at paths absent on this Linux distribution. */
+/**
+ * Bundled Python may look for certificates at paths absent on this Linux distribution.
+ * @public SCIENT-FORK: upstream's `agy usage` reader imports it; Scient's limits reader does not.
+ */
 export const resolveAntigravityCaBundle = Effect.fn("resolveAntigravityCaBundle")(function* (
   platform: NodeJS.Platform,
   baseEnv: NodeJS.ProcessEnv,
@@ -389,7 +392,10 @@ export const resolveAntigravityCaBundle = Effect.fn("resolveAntigravityCaBundle"
   return undefined;
 });
 
-/** `agy usage` ignores GEMINI_HOME and reads its sign-in under `$HOME/.gemini`, so it runs with a private home. */
+/**
+ * `agy usage` ignores GEMINI_HOME and reads its sign-in under `$HOME/.gemini`, so it runs with a private home.
+ * @public SCIENT-FORK: upstream's `agy usage` reader imports it; Scient's limits reader does not.
+ */
 export function antigravityUsageEnvironment(
   baseEnv: NodeJS.ProcessEnv,
   home: string,
