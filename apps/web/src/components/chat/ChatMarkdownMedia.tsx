@@ -15,6 +15,10 @@ import {
 } from "react";
 // SCIENT-FORK:START
 import { useRetryCachedAssetFailure } from "~/scient/images/useRetryCachedAssetFailure";
+import {
+  assetUrlFailureReason,
+  useMediaUnavailableReasonText,
+} from "~/scient/media/mediaUnavailableReason";
 // SCIENT-FORK:END
 
 import { useAssetUrlRefresh, useAssetUrlState } from "../../assets/assetUrls";
@@ -469,6 +473,8 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   // SCIENT-FORK:START — reopening retries a cached failure; a cached URL is kept.
   useRetryCachedAssetFailure(assetUrl);
+  // A refused video names its reason.
+  const reasonText = useMediaUnavailableReasonText();
   // SCIENT-FORK:END
   // SCIENT-FORK:START — an unsignable web asset becomes a link card, not a direct fetch
   if (assetUrl._tag === "Failure" && props.failureFallback !== undefined) {
@@ -483,6 +489,12 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
   const unavailableDetail = missingFileAccess
     ? gt`This connection cannot read host files. Pair again with a new link to view it.`
     : undefined;
+  // SCIENT-FORK:START — a video the server refused names the reason.
+  const videoUnavailableDetail =
+    assetUrl._tag === "Failure" && fallbackSrc === undefined
+      ? reasonText(assetUrlFailureReason(assetUrl))
+      : undefined;
+  // SCIENT-FORK:END
   const src =
     assetUrl._tag === "Success"
       ? assetUrl.url + (props.srcFragment ?? "")
@@ -518,7 +530,7 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
       <ChatMarkdownVideo
         src={src}
         sourceFailed={unavailable}
-        unavailableDetail={unavailableDetail}
+        unavailableDetail={videoUnavailableDetail} // SCIENT-FORK
         alt={props.alt}
         copyMarkdown={props.copyMarkdown}
         originalUrl={props.originalUrl}

@@ -128,6 +128,10 @@ import { useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";
 import { OpenInPicker } from "~/components/chat/OpenInPicker";
 import { fileManagerActionForPath } from "~/components/chat/OpenInPicker.logic";
 import { MediaVideoPlayer } from "~/components/media/MediaVideoPlayer";
+import {
+  assetUrlFailureReason,
+  useMediaUnavailableReasonText,
+} from "~/scient/media/mediaUnavailableReason"; // SCIENT-FORK
 import { MediaActions, type MediaActionSource } from "~/components/media/MediaActions";
 import { useRemoteOpenState } from "~/remoteOpen";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -582,15 +586,18 @@ function WorkspaceVideoPreview(props: {
   readonly draft: boolean;
   readonly absolutePath: string;
   readonly workspaceRoot: string;
-  readonly relativePath: string;
   readonly name: string;
   readonly workspaceMutationId: string | null;
   readonly refreshKey: number;
 }) {
   const reference = mediaFileReference(props.absolutePath, props.workspaceRoot);
-  // SCIENT-FORK:START — persisted threads use rooted locators; drafts use the upstream draft resource.
-  const resource = workspaceViewerAssetResource(props, "media-file");
-  // SCIENT-FORK:END
+  const resource = workspaceAssetResource({
+    kind: "media-file",
+    threadRef: props.threadRef,
+    draft: props.draft,
+    workspaceRoot: props.workspaceRoot,
+    absolutePath: props.absolutePath,
+  });
   // Each workspace mutation re-mints the URL, so an edited file loads its new bytes.
   const assetUrl = useAssetUrlState(
     props.environmentId,
@@ -614,12 +621,19 @@ function WorkspaceVideoPreview(props: {
       ? ""
       : `${assetUrl._tag === "Success" && assetUrl.url.includes("?") ? "&" : "?"}${fileRevision !== undefined ? "file" : "workspace"}-revision=${encodeURIComponent(revision)}`;
   const latestUrl = assetUrl._tag === "Success" ? `${assetUrl.url}${revisionSuffix}` : null;
+  // SCIENT-FORK:START — say why the server could not sign the file.
+  const reasonText = useMediaUnavailableReasonText();
+  // SCIENT-FORK:END
 
   return (
     <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4">
       <MediaVideoPlayer
         src={latestUrl}
         sourceFailed={assetUrl._tag === "Failure"}
+        // SCIENT-FORK: the reason the file could not be opened.
+        unavailableDetail={
+          assetUrl._tag === "Failure" ? reasonText(assetUrlFailureReason(assetUrl)) : undefined
+        }
         label={props.name}
         revision={revision}
         preload="metadata"
@@ -682,11 +696,20 @@ function WorkspaceAudioPreview(props: {
       ? ""
       : `${assetUrl._tag === "Success" && assetUrl.url.includes("?") ? "&" : "?"}${fileRevision !== undefined ? "file" : "workspace"}-revision=${encodeURIComponent(revision)}`;
   const url = assetUrl._tag === "Success" ? `${assetUrl.url}${revisionSuffix}` : null;
+  // SCIENT-FORK:START — a refused file names its reason instead of the likely causes.
+  const reasonText = useMediaUnavailableReasonText();
+  const refusedReason = assetUrl._tag === "Failure" ? assetUrlFailureReason(assetUrl) : null;
+  // SCIENT-FORK:END
   if (assetUrl._tag === "Failure" || (url !== null && failedUrl === url)) {
     return (
       <FileSurfaceFailure
         // SCIENT-FORK: failure copy in the active language.
         {...mediaFailureCopy("audio", messages)}
+        // SCIENT-FORK:START
+        {...(refusedReason !== null && refusedReason !== "unreadable"
+          ? { description: reasonText(refusedReason) }
+          : {})}
+        // SCIENT-FORK:END
         retrying={retrying}
         onRetry={() => {
           setFailedUrl(null);
@@ -3047,7 +3070,6 @@ function FilePreviewPanelContent({
               draft={draft}
               absolutePath={absolutePath}
               workspaceRoot={cwd}
-              relativePath={relativePath}
               name={relativePath}
               workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
               refreshKey={viewerRefreshKey}
