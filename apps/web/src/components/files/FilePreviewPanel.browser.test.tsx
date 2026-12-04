@@ -2590,14 +2590,25 @@ it("reports a denied clipboard write for a CSV past the 1 MB preview", async () 
   };
   // The fragment keeps the panel's appended revision query out of the blob URL.
   state.assetUrl = { _tag: "Success", url: `${url}#`, expiresAt: Number.MAX_SAFE_INTEGER };
+  // SCIENT-FORK:START — Scient's table view of a CSV is the paged data grid, read on the server,
+  // which has no Copy contents of its own. The source view loads the whole file and copies it.
+  const renderTable = localStorage.getItem("t3code.renderTable");
+  localStorage.setItem("t3code.renderTable", "false");
+  using _renderTable = {
+    [Symbol.dispose]: () =>
+      renderTable === null
+        ? localStorage.removeItem("t3code.renderTable")
+        : localStorage.setItem("t3code.renderTable", renderTable),
+  };
+  // SCIENT-FORK:END
   await using screen = await render(
     <ToastProvider timeout={0}>{sized(filePreview("events.csv"))}</ToastProvider>,
   );
   using write = vi
     .spyOn(navigator.clipboard, "writeText")
     .mockRejectedValue(new DOMException("Write permission denied.", "NotAllowedError"));
-  // A cold large-text worker can take longer than the default wait to index on CI.
-  await expect.element(screen.getByText(/2 rows · 2 columns ·/), { timeout: 10_000 }).toBeVisible();
+  // SCIENT-FORK: the source view shows the full file's rows rather than the table's row count.
+  await expect.element(screen.getByText(/Event 2,done/), { timeout: 10_000 }).toBeVisible();
 
   await screen.getByRole("button", { name: "Copy contents" }).click();
   await expect.element(page.getByText("Could not copy file")).toBeVisible();

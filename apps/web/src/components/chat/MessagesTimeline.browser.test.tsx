@@ -610,7 +610,21 @@ describe("MessagesTimeline work rows", () => {
   });
 
   it("keeps following a streaming turn after a heading is expanded at the bottom", async () => {
-    const props = { ...baseProps(), isWorking: true };
+    // SCIENT-FORK:START — Scient has no list end pinning (T3's liveFollowEnabled): ChatView's
+    // reading follow moves the view (useBoundedAnswerFollow), so the turn's prompt is followed.
+    const props = {
+      ...baseProps(),
+      isWorking: true,
+      readingFollowPromptId: "context-11",
+      responseFollow: {
+        settled: false,
+        joined: 0,
+        onFinished: () => {},
+        onResume: () => {},
+        onReachedEnd: () => {},
+      },
+    };
+    // SCIENT-FORK:END
     const runId = RunId.make("live-run");
     const container = document.createElement("div");
     container.style.cssText =
@@ -641,7 +655,9 @@ describe("MessagesTimeline work rows", () => {
         {...props}
         timelineEntries={[
           ...entries,
-          message("Streamed reply\n\n".repeat(40), { role: "assistant", runId }, "streamed"),
+          // SCIENT-FORK: a reply that fits on screen. Scient never follows an answer down: a
+          // longer one stops with its start at the top, the same with or without the expansion.
+          message("Streamed reply\n\n".repeat(4), { role: "assistant", runId }, "streamed"),
         ]}
       />,
     );
