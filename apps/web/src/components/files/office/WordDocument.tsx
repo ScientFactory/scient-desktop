@@ -37,6 +37,7 @@ type Opened = {
   // SCIENT-FORK: the reader's sidebar and find, and whether layout has placed every page.
   reader: Pick<OfficeReaderDocument, "thumbnail" | "find">;
   complete: boolean; // SCIENT-FORK
+  laidOut: Promise<void>; // SCIENT-FORK: settles once layout has placed every page.
 };
 
 // SCIENT-FORK:START — the opened document lives in a session, kept with its file for a reader who
@@ -114,7 +115,14 @@ function openWordSession(bytes: ArrayBuffer): OfficeSession<WordState> {
     .call("open", { bytes: buffer }, { transfer: [buffer], signal: controller.signal })
     .then(async (first) => {
       if (controller.signal.aborted) return;
-      const opened = { pages: first.pages, paint, engine, reader, complete: !first.loading };
+      const opened = {
+        pages: first.pages,
+        paint,
+        engine,
+        reader,
+        complete: !first.loading,
+        laidOut: laidOut.promise,
+      };
       store.set({ ...store.get(), opened });
       if (!first.loading) {
         laidOut.resolve();
@@ -127,7 +135,7 @@ function openWordSession(bytes: ArrayBuffer): OfficeSession<WordState> {
         // Keep the first 1,000 pages rather than replace them with an error.
         const pages = step.pages.slice(0, 1000);
         store.set({
-          opened: { pages, paint, engine, reader, complete: true },
+          opened: { pages, paint, engine, reader, complete: true, laidOut: laidOut.promise },
           limited: pages.length < step.pages.length,
         });
         laidOut.resolve();
@@ -160,6 +168,10 @@ export default function WordDocument(props: {
   const { onError, bytes, onDetails, onLimited, session: slot } = props;
   const [opened, setOpened] = useState<Opened>();
   const scroll = useRef<((index: number, y?: number) => void) | null>(null);
+  const view = useRef<HTMLDivElement>(null);
+  // The latest followed bookmark; one followed before layout reaches its page is retried once
+  // layout finishes, unless the reader has followed another or scrolled away since.
+  const following = useRef(0);
   // SCIENT-FORK:START
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Shows the document session's state as it lays out, and leaves the session to its slot's owner, or closes it, on unmount.
   useEffect(() => {
@@ -193,16 +205,21 @@ export default function WordDocument(props: {
       window.open(link.url, "_blank", "noopener,noreferrer");
       return;
     }
-    void opened.engine
-      .call("bookmark", { name: link.bookmark })
+    const request = ++following.current;
+    const top = scrollTop(view.current);
+    const find = () => opened.engine.call("bookmark", { name: link.bookmark });
+    void find()
+      // SCIENT-FORK: the session's layout promise stands in for T3's laid-out flag.
+      .then(async (found) => found ?? (await opened.laidOut, await find()))
       .then((target) => {
-        if (target) scroll.current?.(target.index, target.y);
+        if (target && request === following.current && top === scrollTop(view.current))
+          scroll.current?.(target.index, target.y);
       })
       .catch(onError);
   };
   return (
     // SCIENT-FORK:START — Scient's reader draws the pages with its controls, sidebar and find.
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div ref={view} className="flex min-h-0 flex-1 flex-col">
       <ScientOfficeReader
         document={{
           kind: "document",
@@ -226,6 +243,9 @@ export default function WordDocument(props: {
     </div>
   );
 }
+
+const scrollTop = (view: HTMLElement | null) =>
+  view?.querySelector("[data-office-pages]")?.scrollTop;
 
 function WordTextLayer(props: {
   engine: Opened["engine"];
