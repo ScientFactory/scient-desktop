@@ -12,6 +12,7 @@ apps/mobile/modules/t3-highlights/Vendor/wasm2c/wasm-rt.h whitespace=-blank-at-e
 apps/mobile/modules/t3-highlights/nitrogen/generated/** whitespace=-blank-at-eol
 # T3 vendors libghostty-vt's C headers as released, trailing spaces included.
 native/libghostty-vt/include/** whitespace=-blank-at-eol
+apps/mobile/modules/t3-terminal/Vendor/libghostty-vt/ghostty-vt.xcframework/*/Headers/** whitespace=-blank-at-eol
 # RIS ends each record with "ER  - " including its trailing space, as real exports do.
 packages/scient-sources/src/bibliography/fixtures/*.ris whitespace=-blank-at-eol
 # Batch files need CRLF for cmd.exe to parse them reliably.
