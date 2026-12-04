@@ -305,7 +305,9 @@ it("stashes the side chat's prompt, not the main one, from a popup its composer 
   // A menu that is not a composer popup keeps the key: the browser's save dialog stays shut
   // and neither draft moves.
   await screen.getByRole("button", { name: "Side chat actions" }).click();
-  const menu = page.getByRole("menu").element();
+  const menuLocator = page.getByRole("menu");
+  await expect.element(menuLocator).toBeVisible();
+  const menu = menuLocator.element();
   const menuEvent = new KeyboardEvent("keydown", {
     key: "s",
     ...mod,
@@ -319,9 +321,12 @@ it("stashes the side chat's prompt, not the main one, from a popup its composer 
   expect(usePromptStashStore.getState().entries).toEqual([]);
   expect(sidePrompt.current).toBe("Side chat snippet");
   await userEvent.keyboard("{Escape}");
+  await expect.element(menuLocator).not.toBeInTheDocument();
 
   await screen.getByRole("combobox", { name: /^Code language:/ }).click();
-  const search = page.getByPlaceholder("Search languages").element() as HTMLElement;
+  const searchLocator = page.getByPlaceholder("Search languages");
+  await expect.element(searchLocator).toBeVisible();
+  const search = searchLocator.element() as HTMLElement;
   search.focus();
   await expect.element(search).toHaveFocus();
   const event = new KeyboardEvent("keydown", { key: "s", ...mod, bubbles: true, cancelable: true });
