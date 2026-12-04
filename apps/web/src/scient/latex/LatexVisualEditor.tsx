@@ -10989,6 +10989,7 @@ function LatexVisualEditorReady(
                             <div
                               className="scient-latex-visual-scroll"
                               ref={visualScroll}
+                              tabIndex={-1}
                               style={
                                 {
                                   "--scient-reader-page-inset": `${PDF_FIT_WIDTH_PADDING / 2}px`,
@@ -11161,6 +11162,9 @@ function LatexVisualEditorReady(
                                     sidebarOpen={navigationOpen}
                                     searchOpen={find.open}
                                     onPage={goToPage}
+                                    focusDocument={() =>
+                                      visualScroll.current?.focus({ preventScroll: true })
+                                    }
                                     onZoom={changeZoom}
                                     onActualSize={() => changeZoom(1)}
                                     onFitWidth={fitWidth}
@@ -11236,6 +11240,9 @@ function LatexVisualEditorReady(
                                 sidebarOpen={navigationOpen}
                                 searchOpen={find.open}
                                 onPage={goToPage}
+                                focusDocument={() =>
+                                  visualScroll.current?.focus({ preventScroll: true })
+                                }
                                 onZoom={changeZoom}
                                 onActualSize={() => changeZoom(1)}
                                 onFitWidth={fitWidth}
