@@ -2064,7 +2064,11 @@ const make = Effect.gen(function* () {
         : antigravitySuffixedModel(provider, input.target.model);
     // SCIENT-FORK:START — delegate target recovery: the same model without its account prefix.
     const requestedModel =
-      input.target?.model === undefined || antigravityTarget !== undefined
+      input.target?.model === undefined ||
+      antigravityTarget !== undefined ||
+      // A model in the catalog another picked option switches to is checked below, as in T3.
+      modelCatalogSwitchedByOptions(provider, input.target.model, input.target.options) !==
+        undefined
         ? input.target?.model
         : yield* resolveRequestedModel(provider, input.target.model);
     // SCIENT-FORK:END
