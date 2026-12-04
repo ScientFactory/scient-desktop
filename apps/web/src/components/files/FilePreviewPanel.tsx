@@ -2853,7 +2853,8 @@ function FilePreviewPanelContent({
               {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
             </FileSurfaceAction>
           ) : null}
-          {showsLargeText && absolutePath && relativePath ? (
+          {/* SCIENT-FORK: the data grid shows this file, so no large-text viewer holds its copy. */}
+          {showsLargeText && !showDataGrid && absolutePath && relativePath ? (
             <LargeFileActions name={relativePath} copyContents={copyLargeText} />
           ) : null}
           {canOpenInBrowser ? (

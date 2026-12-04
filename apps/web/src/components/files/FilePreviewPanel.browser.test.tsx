@@ -2631,4 +2631,58 @@ describe("workspace video preview", () => {
     );
   });
 });
+
+// The grid reads through the workspace RPC; a stub marks where it is.
+vi.mock(import("~/scient/fileSurfaces/scientLazyFileSurfaces"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    ScientDataFileTable: () => <div>Data grid</div>,
+  } as unknown as Partial<typeof actual>;
+});
+
+describe("large data file copy", () => {
+  const largeCsv = () => {
+    state.file = {
+      relativePath: "events.csv",
+      contents: "Event,Status\nlogin,ok\n",
+      byteLength: 1_200_000,
+      truncated: true,
+    };
+    state.assetUrl = {
+      _tag: "Success",
+      url: "/assets/events.csv",
+      expiresAt: Number.MAX_SAFE_INTEGER,
+    };
+    return filePreview("events.csv");
+  };
+  const withRenderTable = (value: string | null) => {
+    const previous = localStorage.getItem("t3code.renderTable");
+    if (value === null) localStorage.removeItem("t3code.renderTable");
+    else localStorage.setItem("t3code.renderTable", value);
+    return {
+      [Symbol.dispose]() {
+        if (previous === null) localStorage.removeItem("t3code.renderTable");
+        else localStorage.setItem("t3code.renderTable", previous);
+      },
+    };
+  };
+
+  it("does not offer Copy contents on a large data file the grid shows", async () => {
+    using _settings = setup();
+    using _style = withAppCss();
+    using _renderTable = withRenderTable(null);
+    await using screen = await render(sized(largeCsv()));
+    await expect.element(screen.getByText("Data grid")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Copy contents" }).query()).toBeNull();
+  });
+
+  it("offers Copy contents on a large data file shown as source", async () => {
+    using _settings = setup();
+    using _style = withAppCss();
+    using _renderTable = withRenderTable("false");
+    await using screen = await render(sized(largeCsv()));
+    await expect.element(screen.getByRole("button", { name: "Copy contents" })).toBeVisible();
+  });
+});
 // SCIENT-FORK:END
