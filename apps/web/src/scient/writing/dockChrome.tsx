@@ -176,6 +176,17 @@ export function DockCommandCheckboxItem({
   );
 }
 
+/** Triggers of open menus outside the menu that `ownerId` names and its popups. */
+function otherOpenMenus(ownerId: string): Element[] {
+  return Array.from(
+    document.querySelectorAll('[aria-haspopup="menu"][aria-expanded="true"]'),
+  ).filter(
+    (trigger) =>
+      trigger.id !== ownerId &&
+      !trigger.closest(`[data-writing-menu-owner="${CSS.escape(ownerId)}"]`),
+  );
+}
+
 /** A dock dropdown trigger with a tooltip and consistent popup framing. */
 export function DockMenu(props: {
   readonly label: string;
@@ -195,6 +206,7 @@ export function DockMenu(props: {
   const Chevron = (props.side === "top") !== open ? ChevronUp : ChevronDown;
   const closedByCommand = useRef(false);
   const closedByEscape = useRef(false);
+  const openBeforeThisMenu = useRef<ReadonlySet<Element>>(new Set());
   const cancelled = useRef(false);
   const pendingCommand = useRef<(() => void) | null>(null);
   const queueCommand = useStableCallback((action: () => void) => {
@@ -237,8 +249,10 @@ export function DockMenu(props: {
             );
           }}
           onOpenChange={(open, details) => {
-            if (open) closedByCommand.current = false;
-            else if (details.reason === "item-press") closedByCommand.current = true;
+            if (open) {
+              closedByCommand.current = false;
+              openBeforeThisMenu.current = new Set(otherOpenMenus(ownerId));
+            } else if (details.reason === "item-press") closedByCommand.current = true;
             cancelled.current = !open && details.reason === "escape-key";
             closedByEscape.current =
               cancelled.current &&
@@ -277,9 +291,14 @@ export function DockMenu(props: {
             data-keybinding-capture=""
             data-dock-command-scope={props.commandScope}
             data-writing-menu-owner={ownerId}
-            // Commands own focus. LaTeX Escape restores the editing surface after
-            // the popup has released focus; other dismissals use the trigger.
-            finalFocus={() => !closedByCommand.current && !closedByEscape.current}
+            // Commands own focus; LaTeX Escape restores the editing surface. A menu
+            // opened by the closing press keeps focus (Base UI skips that check for a
+            // function, and taking focus back closed it). Other dismissals use the trigger.
+            finalFocus={() =>
+              !closedByCommand.current &&
+              !closedByEscape.current &&
+              !otherOpenMenus(ownerId).some((trigger) => !openBeforeThisMenu.current.has(trigger))
+            }
           >
             {props.groupLabel ? (
               <MenuGroup>
