@@ -234,9 +234,13 @@ function TimelineListFooter({
   return (
     <div>
       <div ref={contentRef}>{children}</div>
-      {status}
-      <div aria-hidden style={{ height: composerInset }} />
-      <div aria-hidden className="h-3 sm:h-4" />
+      <div className="relative min-h-4 overflow-clip">
+        {status === null ? null : (
+          <div className="pointer-events-none absolute inset-x-0 top-0">{status}</div>
+        )}
+        <div aria-hidden style={{ height: composerInset }} />
+        <div aria-hidden className="h-3 sm:h-4" />
+      </div>
     </div>
   );
 }
@@ -295,7 +299,7 @@ interface MessagesTimelineProps {
   /** Which request is waiting, so a second one of the same kind is announced too. */
   awaitingRequestId?: string | null;
   footer?: ReactNode;
-  /** A transient line drawn in the gap after everything else, taking no height. */
+  /** A transient line in the timeline's existing end padding. */
   footerStatus?: ReactNode;
 
   listRef: React.RefObject<LegendListRef | null>;
@@ -983,8 +987,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     !isWorking &&
     parentThreadLink === null &&
     historyControls === undefined &&
-    footer === null &&
-    footerStatus === null;
+    footer === null;
   const viewportRef = useRef<TimelineViewport | null>(null);
   const navigateTimeline = () => viewportRef.current?.navigate({ releasesFollow: true });
   // SCIENT-FORK:START — the restore waits while older history pages in for its saved message.
@@ -1939,24 +1942,25 @@ const ConversationTimeline = memo(function ConversationTimeline({
     if (openingShownKey !== null) setOpeningShownKey(null);
     // SCIENT-FORK:END
     // SCIENT-FORK:START — empty views keep the shared provider and announcer mounted.
-    if (hideEmptyPlaceholder) {
-      return (
-        <TooltipProvider>
-          {activityAnnouncer}
-          <div className="h-full min-h-0" data-timeline-loading="true" />
-        </TooltipProvider>
-      );
-    }
     return (
       <TooltipProvider>
         {activityAnnouncer}
         <div
-          className="scient-reading-ui flex h-full items-center justify-center ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end)"
-          style={{ paddingBottom: emptyPlaceholderInset }}
+          className="scient-reading-ui relative flex h-full min-h-0 items-center justify-center ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end)"
+          data-timeline-loading={hideEmptyPlaceholder ? "true" : undefined}
+          style={{ paddingBottom: hideEmptyPlaceholder ? undefined : emptyPlaceholderInset }}
         >
-          <p className="text-placeholder text-sm">
-            <T>Send a message to start the conversation.</T>
-          </p>
+          {footerStatus === null ? null : (
+            <div className="chat-composer-lane pointer-events-none absolute inset-x-0 top-0">
+              {listHeaderLeadingContent}
+              {footerStatus}
+            </div>
+          )}
+          {hideEmptyPlaceholder ? null : (
+            <p className="text-placeholder text-sm">
+              <T>Send a message to start the conversation.</T>
+            </p>
+          )}
         </div>
       </TooltipProvider>
     );

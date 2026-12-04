@@ -609,6 +609,61 @@ describe("MessagesTimeline work rows", () => {
     });
   });
 
+  it("keeps following a streaming turn after a heading is expanded at the bottom", async () => {
+    // SCIENT-FORK:START — Scient has no list end pinning (T3's liveFollowEnabled): ChatView's
+    // reading follow moves the view (useBoundedAnswerFollow), so the turn's prompt is followed.
+    const props = {
+      ...baseProps(),
+      isWorking: true,
+      readingFollowPromptId: "context-11",
+      responseFollow: {
+        settled: false,
+        joined: 0,
+        onFinished: () => {},
+        onResume: () => {},
+        onReachedEnd: () => {},
+      },
+    };
+    // SCIENT-FORK:END
+    const runId = RunId.make("live-run");
+    const container = document.createElement("div");
+    container.style.cssText =
+      "height: min(600px, 100vh); width: 900px; display: flex; flex-direction: column;";
+    const entries = [
+      ...Array.from({ length: 12 }, (_, index) =>
+        message(`Earlier context ${index}`, {}, `context-${index}`),
+      ),
+      // SCIENT-FORK:START — a long answer stays visible in Scient; short progress notes fold.
+      ...Array.from({ length: 40 }, (_, index) =>
+        message(`Progress ${index}`, { role: "assistant", runId }, `progress-${index}`),
+      ),
+      // SCIENT-FORK:END
+      message("Done", { role: "assistant", runId }, "final"),
+    ];
+    await using screen = await render(<MessagesTimeline {...props} timelineEntries={entries} />, {
+      container,
+    });
+    const heading = screen.getByRole("button", { name: /^Worked for/ });
+    await expect.element(heading).toHaveStyle({ pointerEvents: "auto" });
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    const distanceFromEnd = () =>
+      viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
+    await heading.click();
+    await screen.rerender(
+      <MessagesTimeline
+        {...props}
+        timelineEntries={[
+          ...entries,
+          // SCIENT-FORK: a reply that fits on screen. Scient never follows an answer down: a
+          // longer one stops with its start at the top, the same with or without the expansion.
+          message("Streamed reply\n\n".repeat(4), { role: "assistant", runId }, "streamed"),
+        ]}
+      />,
+    );
+    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
+  });
+
   it.each(["delegated", "legacy", "missing"] as const)(
     "uses the reported task for %s completion notifications",
     async (source) => {

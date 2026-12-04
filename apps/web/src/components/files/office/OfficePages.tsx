@@ -130,7 +130,8 @@ export function OfficePages(props: {
           setMounted((count) => Math.max(count, index + 1));
           return;
         }
-        pending.current = null;
+        // A page layout has not added yet is jumped to once it has.
+        pending.current = page ? null : { index, y };
         // SCIENT-FORK:END
         if (row && page) {
           const root = scroller.current;
@@ -151,6 +152,13 @@ export function OfficePages(props: {
     [props.pages, width, zoom], // SCIENT-FORK
   );
   // SCIENT-FORK:START — finish pending jumps after measurement and mounting.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Drop a jump to a page the new page list does not have, so a later document never takes it, and mount the page it has.
+  useEffect(() => {
+    const target = pending.current;
+    if (!target) return;
+    if (target.index >= props.pages.length) pending.current = null;
+    else setMounted((count) => Math.max(count, target.index + 1));
+  }, [props.pages]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the container DOM node to a page once the page it was asked for has mounted
   useLayoutEffect(() => {
     const target = pending.current;

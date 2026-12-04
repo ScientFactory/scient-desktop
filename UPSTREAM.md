@@ -732,11 +732,11 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
-`f1da8a034876a04ffcd39290f175914871eeceb6` is recorded in
-[the 2026-12-03 f1da8a03487 receipt](docs/internals/t3-upstream-sync-20261203-f1da8a03487.md), Scient PR #1228.
-Literal merge `ac02529a64d32975e11c0cbfbb1347ad775b6db9` retains the 315 official commits after
-`b4b58d231cb`, starting from owned base `b9165f0cc97cd427e021788a4945e37dd97251b8`.
-It moves Scient to Effect 4.2 and adds thread moves and missing-folder recovery.
+`74eaca7d5a77292d71b3e8ebc7ca1e58cb7962d0` is recorded in
+[the 2026-12-04 74eaca7d5a7 receipt](docs/internals/t3-upstream-sync-20261204-74eaca7d5a7.md), Scient PR #1233.
+Literal merge `8b2cf146abdc278863ccdfa8850190170dd83f45` retains the 191 official commits after
+`f1da8a03487`, starting from owned base `7448275798e2ffddcc20a9020f5d4a66b685673a`.
+It adds update checks after wake, Antigravity MCP servers, claude.ai org skills and `.dmg` previews.
 
 The previous committed alignment through
 `0f7ae4e8aea9be49497376b6b3494519b5eb8b74` is recorded in

@@ -197,6 +197,12 @@ Project skills should use `.agents/skills`. Scient also discovers `.gemini/skill
 and the legacy `.agent/skills` directory. For duplicate skill names, precedence is
 `.gemini/skills`, then `.agents/skills`, then `.agent/skills`.
 
+MCP servers in `~/.gemini/config/mcp_config.json` are available in Antigravity
+threads. A new session waits up to 5 seconds for them to start before its first
+turn, so a broken server delays it. While that file lists servers, Antigravity
+does not write titles or commit messages; Scient uses another ready provider for
+them.
+
 Subagent launches appear as **Antigravity subagent batch** in **Agents** on web and
 desktop, and in the mobile work log. A launch can start several agents. The batch
 stays active while its parent turn runs, then becomes idle; launch errors remain

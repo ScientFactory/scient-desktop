@@ -16,7 +16,7 @@ layer("059_OrchestrationV2", (it) => {
     Effect.sync(() => {
       assert.deepStrictEqual(
         migrationEntries.map(([id]) => id),
-        Array.from({ length: 131 }, (_, index) => index + 1).filter((id) => id !== 50),
+        Array.from({ length: 132 }, (_, index) => index + 1).filter((id) => id !== 50),
       );
     }),
   );
@@ -103,6 +103,7 @@ layer("059_OrchestrationV2", (it) => {
         [129, "PullRequestThreadIndex"],
         [130, "WorkflowRunReferenceLookup"],
         [131, "ScheduledTaskPendingOutcome"],
+        [132, "ScheduledRunPromptIndex"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
 
@@ -199,6 +200,7 @@ layer("059_OrchestrationV2", (it) => {
         { migration_id: 129, name: "PullRequestThreadIndex" },
         { migration_id: 130, name: "WorkflowRunReferenceLookup" },
         { migration_id: 131, name: "ScheduledTaskPendingOutcome" },
+        { migration_id: 132, name: "ScheduledRunPromptIndex" },
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`

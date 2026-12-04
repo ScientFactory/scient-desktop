@@ -21,6 +21,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -36,6 +37,7 @@ import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopRestartTiming from "../app/DesktopRestartTiming.ts";
 import * as DesktopUpdateSave from "../app/DesktopUpdateSave.ts";
+import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as IpcChannels from "../ipc/channels.ts";
@@ -75,8 +77,8 @@ import {
 const CHANNEL_CHANGE_RETRY_DELAY = Duration.seconds(1);
 const CHANNEL_CHANGE_RETRIES = 30;
 const AUTO_UPDATE_STARTUP_DELAY = "15 seconds";
-// SCIENT-FORK: a check is one small file from the update mirror; hourly finds releases sooner.
 const AUTO_UPDATE_POLL_INTERVAL = "1 hour";
+const AUTO_UPDATE_RETRY_DELAY = "2 minutes";
 const UPDATE_CHECK_WAIT = Duration.seconds(90);
 // SCIENT-FORK:START — offered updates download in the background; failures of one release retry
 // on this schedule, and the last delay repeats.
@@ -174,7 +176,7 @@ export class DesktopUpdateChannelPersistenceError extends Schema.TaggedError<Des
 export class DesktopUpdatePollerError extends Schema.TaggedError<DesktopUpdatePollerError>()(
   "DesktopUpdatePollerError",
   {
-    poller: Schema.Literals(["startup", "poll"]),
+    poller: Schema.Literals(["startup", "poll", "resume"]),
     cause: Schema.Defect(),
   },
 ) {
@@ -431,6 +433,7 @@ export const make = Effect.gen(function* () {
   const electronUpdater = yield* ElectronUpdater.ElectronUpdater;
   const restartTiming = yield* DesktopRestartTiming.DesktopRestartTiming;
   const updateSave = yield* DesktopUpdateSave.DesktopUpdateSave;
+  const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
   const electronWindow = yield* ElectronWindow.ElectronWindow;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -446,6 +449,7 @@ export const make = Effect.gen(function* () {
   >([]);
   const finishedUpdateActions = yield* PubSub.unbounded<UpdateAction>();
   const updaterConfiguredRef = yield* Ref.make(false);
+  const lastCheckFailedRef = yield* Ref.make(false);
   const nativePreparingRef = yield* Ref.make(false);
   // The installer handoff reports its own synchronous failure; the event must not race it.
   const handingOffRef = yield* Ref.make(false);
@@ -768,7 +772,10 @@ export const make = Effect.gen(function* () {
       return false;
     }
 
-    if (actionReservation === "acquire" && !(yield* tryStartUpdateAction("check"))) return false;
+    if (actionReservation === "acquire" && !(yield* tryStartUpdateAction("check"))) {
+      yield* logUpdaterInfo("skipping update check while another update action runs", { reason });
+      return false;
+    }
 
     const check = Effect.gen(function* () {
       // An offer stays on screen while re-checking, so finding it again changes nothing.
@@ -780,6 +787,7 @@ export const make = Effect.gen(function* () {
       yield* outcomes.checkStarted(reason);
 
       return yield* runUpdaterCheck(allowDowngrade).pipe(
+        Effect.andThen(Ref.set(lastCheckFailedRef, false)),
         Effect.as(true),
         // SCIENT-FORK: the updater's events applied the check's result before it resolved.
         Effect.tap(() => Ref.get(updateStateRef).pipe(Effect.flatMap(outcomes.checkFinished))),
@@ -794,12 +802,17 @@ export const make = Effect.gen(function* () {
               );
               yield* logUpdaterInfo("no beta releases published yet");
               // SCIENT-FORK: an empty Beta feed is a completed check.
+              yield* Ref.set(lastCheckFailedRef, false);
               yield* outcomes.checkFinished(yield* Ref.get(updateStateRef));
               return true;
             }
+            yield* Ref.set(lastCheckFailedRef, true);
             const failedAt = yield* currentIsoTimestamp;
             yield* updateState((current) =>
-              reduceDesktopUpdateStateOnCheckFailure(current, error.message, failedAt),
+              // A failed check does not withdraw the offer an earlier check found.
+              current.status === "available"
+                ? { ...current, checkedAt: failedAt }
+                : reduceDesktopUpdateStateOnCheckFailure(current, error.message, failedAt),
             );
             // SCIENT-FORK: the rejected check, not the updater's matching error event, is its outcome.
             yield* outcomes.checkFailed(error.cause);
@@ -1527,14 +1540,49 @@ export const make = Effect.gen(function* () {
     };
   });
 
-  const startUpdatePollers: Effect.Effect<void, never, Scope.Scope> = Effect.gen(function* () {
-    yield* Effect.sleep(AUTO_UPDATE_STARTUP_DELAY).pipe(
-      Effect.andThen(checkForUpdates("startup")),
+  // A check can fire before the network is back, as right after a wake. It gets one retry.
+  const pollForUpdates = Effect.fn("desktop.updates.pollForUpdates")(function* (
+    poller: DesktopUpdatePollerError["poller"],
+  ) {
+    if (!(yield* checkForUpdates(poller))) return;
+    if (!(yield* Ref.get(lastCheckFailedRef))) return;
+    yield* Effect.sleep(AUTO_UPDATE_RETRY_DELAY);
+    if (yield* Ref.get(lastCheckFailedRef)) yield* checkForUpdates(`${poller}-retry`);
+  });
+
+  // SCIENT-FORK:START — logs one poll's failure; the poller keeps its schedule.
+  const logPollerFailure = (
+    poller: DesktopUpdatePollerError["poller"],
+    cause: Cause.Cause<unknown>,
+  ) => {
+    const error = new DesktopUpdatePollerError({ poller, cause });
+    return logUpdaterError(error.message, {
+      errorTag: error._tag,
+      cause: describeUpdateErrorCause(error.cause),
+      poller: error.poller,
+    });
+  };
+  // SCIENT-FORK:END
+
+  const forkPoller = (
+    poller: DesktopUpdatePollerError["poller"],
+    schedule: (poll: Effect.Effect<void>) => Effect.Effect<unknown>,
+  ) =>
+    schedule(
+      pollForUpdates(poller).pipe(
+        // SCIENT-FORK:START — an unexpected failure ends one poll, not polling.
+        Effect.catchCauseIf(
+          (cause) => !Cause.hasInterruptsOnly(cause),
+          (cause) => logPollerFailure(poller, cause),
+        ),
+        // SCIENT-FORK:END
+      ),
+    ).pipe(
       Effect.catchCause((cause) => {
         if (Cause.hasInterruptsOnly(cause)) {
           return Effect.void;
         }
-        const error = new DesktopUpdatePollerError({ poller: "startup", cause });
+        const error = new DesktopUpdatePollerError({ poller, cause });
         return logUpdaterError(error.message, {
           errorTag: error._tag,
           cause: describeUpdateErrorCause(error.cause),
@@ -1543,23 +1591,25 @@ export const make = Effect.gen(function* () {
       }),
       Effect.forkScoped,
     );
-    yield* Effect.sleep(AUTO_UPDATE_POLL_INTERVAL).pipe(
-      Effect.andThen(checkForUpdates("poll")),
-      // SCIENT-FORK:START — an unexpected failure ends one poll, not polling.
-      Effect.catchCause((cause) => {
-        if (Cause.hasInterruptsOnly(cause)) {
-          return Effect.failCause(cause);
-        }
-        const error = new DesktopUpdatePollerError({ poller: "poll", cause });
-        return logUpdaterError(error.message, {
-          errorTag: error._tag,
-          cause: describeUpdateErrorCause(error.cause),
-          poller: error.poller,
-        });
-      }),
-      Effect.forever,
-      // SCIENT-FORK:END
-      Effect.forkScoped,
+
+  const startUpdatePollers: Effect.Effect<void, never, Scope.Scope> = Effect.gen(function* () {
+    yield* forkPoller("startup", (poll) =>
+      Effect.sleep(AUTO_UPDATE_STARTUP_DELAY).pipe(Effect.andThen(poll)),
+    );
+    yield* forkPoller("poll", (poll) =>
+      Effect.sleep(AUTO_UPDATE_POLL_INTERVAL).pipe(Effect.andThen(poll), Effect.forever),
+    );
+    // A machine that slept through releases checks when it wakes, not at the next interval.
+    const resumes = yield* Queue.sliding<void>(1);
+    yield* powerMonitor.onSimpleEvent("resume", () => {
+      Queue.offerUnsafe(resumes, undefined);
+    });
+    yield* forkPoller("resume", (poll) =>
+      Queue.take(resumes).pipe(
+        Effect.andThen(Effect.sleep(AUTO_UPDATE_STARTUP_DELAY)),
+        Effect.andThen(poll),
+        Effect.forever,
+      ),
     );
   }).pipe(Effect.withSpan("desktop.updates.startPollers"));
 

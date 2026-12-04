@@ -1,10 +1,5 @@
 import * as Schema from "effect/Schema";
-import {
-  FilePathString,
-  NonBlankString,
-  NonNegativeInt,
-  TrimmedNonEmptyString,
-} from "./baseSchemas.ts";
+import { NonBlankString, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 const FILESYSTEM_BROWSE_PATH_MAX_LENGTH = 4096;
 export const FILESYSTEM_METADATA_PATH_MAX_LENGTH = 4096;
@@ -14,9 +9,7 @@ export const FILESYSTEM_METADATA_BATCH_LIMIT = 64;
 export const FilesystemGetMetadataInput = Schema.Struct({
   // Absolute host paths, including ~/; clients must anchor relative paths.
   paths: Schema.Array(
-    // SCIENT-FORK:START — metadata identifies existing files, never trimmed project names.
-    FilePathString.check(Schema.isMaxLength(FILESYSTEM_METADATA_PATH_MAX_LENGTH)),
-    // SCIENT-FORK:END
+    NonBlankString.check(Schema.isMaxLength(FILESYSTEM_METADATA_PATH_MAX_LENGTH)),
   ).check(Schema.isMinLength(1), Schema.isMaxLength(FILESYSTEM_METADATA_BATCH_LIMIT)),
 });
 export type FilesystemGetMetadataInput = typeof FilesystemGetMetadataInput.Type;
@@ -36,9 +29,7 @@ export type FilesystemGetMetadataResult = typeof FilesystemGetMetadataResult.Typ
 
 export const FilesystemBrowseInput = Schema.Struct({
   partialPath: TrimmedNonEmptyString.check(Schema.isMaxLength(FILESYSTEM_BROWSE_PATH_MAX_LENGTH)),
-  cwd: Schema.optional(
-    TrimmedNonEmptyString.check(Schema.isMaxLength(FILESYSTEM_BROWSE_PATH_MAX_LENGTH)),
-  ),
+  cwd: Schema.optional(NonBlankString.check(Schema.isMaxLength(FILESYSTEM_BROWSE_PATH_MAX_LENGTH))),
 });
 export type FilesystemBrowseInput = typeof FilesystemBrowseInput.Type;
 
@@ -70,7 +61,7 @@ export class FilesystemBrowseError extends Schema.TaggedError<FilesystemBrowseEr
   "FilesystemBrowseError",
   {
     partialPath: Schema.optional(TrimmedNonEmptyString),
-    cwd: Schema.optional(TrimmedNonEmptyString),
+    cwd: Schema.optional(NonBlankString),
     failure: Schema.optional(FilesystemBrowseFailure),
     parentPath: Schema.optional(NonBlankString),
     platform: Schema.optional(TrimmedNonEmptyString),

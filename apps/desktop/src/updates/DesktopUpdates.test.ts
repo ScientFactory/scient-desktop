@@ -230,7 +230,7 @@ describe("DesktopUpdates", () => {
         assert.deepEqual(harness.feedUrls(), [
           { provider: "generic", url: "http://localhost:4141" },
         ]);
-        assert.equal(harness.listenerCount(), 6);
+        assert.equal(harness.listenerCount(), 7);
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
@@ -574,8 +574,7 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
-  // SCIENT-FORK: Scient polls hourly instead of every four hours.
-  it.effect("checks shortly after startup and then every hour", () => {
+  it.effect("checks shortly after startup, every hour, and after a wake", () => {
     const harness = makeHarness();
 
     return Effect.scoped(
@@ -586,11 +585,62 @@ describe("DesktopUpdates", () => {
         yield* TestClock.adjust("15 seconds");
         assert.equal(harness.checkCount(), 1);
 
-        yield* TestClock.adjust("45 minutes");
+        yield* TestClock.adjust("59 minutes");
         assert.equal(harness.checkCount(), 1);
 
-        yield* TestClock.adjust("15 minutes");
+        yield* TestClock.adjust("1 minute");
         assert.equal(harness.checkCount(), 2);
+
+        harness.emit("resume");
+        yield* TestClock.adjust("15 seconds");
+        assert.equal(harness.checkCount(), 3);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("keeps an offered update and retries once when a poll fails", () => {
+    let online = true;
+    const harness = makeHarness({
+      // SCIENT-FORK: the background download failed, so the update is offered again.
+      downloadUpdate: Effect.fail(downloadFailure),
+      checkForUpdates: Effect.suspend(() =>
+        online
+          ? Effect.void
+          : Effect.fail(
+              new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
+                channel: null,
+                cause: new Error("net::ERR_INTERNET_DISCONNECTED"),
+              }),
+            ),
+      ),
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        harness.emit("update-available", {
+          version: "1.2.4",
+          releaseNotes: "## What's changed\n- fix: queued update",
+        });
+        yield* flushCallbacks;
+
+        online = false;
+        yield* TestClock.adjust("15 seconds");
+        assert.equal(harness.checkCount(), 1);
+        const state = yield* updates.getState;
+        assert.equal(state.status, "available");
+        assert.equal(state.availableVersion, "1.2.4");
+        // SCIENT-FORK: the download's failure stays; the failed check adds none of its own.
+        assert.include(state.message, "failed to download");
+        assert.lengthOf(state.releaseNotes, 1);
+
+        online = true;
+        yield* TestClock.adjust("2 minutes");
+        // SCIENT-FORK: the background download's retry a minute later checks the feed first too.
+        assert.equal(harness.checkCount(), 3);
+        yield* TestClock.adjust("2 minutes");
+        assert.equal(harness.checkCount(), 3);
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
@@ -1871,7 +1921,7 @@ describe("DesktopUpdates", () => {
           assert.deepEqual(harness.feedUrls(), [
             { provider: "generic", url: "http://localhost:4141" },
           ]);
-          assert.equal(harness.listenerCount(), 6);
+          assert.equal(harness.listenerCount(), 7);
           assert.equal(harness.checkCount(), 0);
 
           yield* TestClock.adjust(Duration.millis(15_000));

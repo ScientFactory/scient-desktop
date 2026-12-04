@@ -7,11 +7,7 @@ import {
   type ThreadId,
   WS_METHODS,
 } from "@t3tools/contracts";
-import {
-  isWindowsAbsolutePath,
-  normalizeProjectPathForComparison,
-  resolveWorkspaceFilePath,
-} from "@t3tools/shared/path";
+import { normalizeFileMetadataPath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -33,12 +29,6 @@ import { createEnvironmentQueryAtomFamily } from "./runtime.ts";
 
 const METADATA_STALE_TIME_MS = 60_000;
 const METADATA_CACHE_LIMIT = 1024;
-
-// SCIENT-FORK:START — POSIX file identities are not trimmed project names.
-function metadataPath(path: string): string {
-  return isWindowsAbsolutePath(path) ? normalizeProjectPathForComparison(path) : path;
-}
-// SCIENT-FORK:END
 
 interface CachedMetadata {
   value: FilesystemEntryMetadata | null;
@@ -91,9 +81,9 @@ export function createFileMetadataAtoms<R, E>(
     Atom.make(0).pipe(Atom.withLabel(`file-metadata-revision:${key}`)),
   );
   const revision = (environmentId: EnvironmentId, path: string) =>
-    revisions(JSON.stringify([environmentId, metadataPath(path)]));
+    revisions(JSON.stringify([environmentId, normalizeFileMetadataPath(path)]));
   const knownEntry = (session: RpcSession, path: string, now: number) => {
-    const key = metadataPath(path);
+    const key = normalizeFileMetadataPath(path);
     const cached = cache.get(session)?.get(key);
     return cached && cached.expires > now ? cached : undefined;
   };
@@ -109,7 +99,7 @@ export function createFileMetadataAtoms<R, E>(
       entries = new Map();
       cache.set(session, entries);
     }
-    const key = metadataPath(path);
+    const key = normalizeFileMetadataPath(path);
     entries.delete(key);
     const entry = { value, expires: now + METADATA_STALE_TIME_MS };
     entries.set(key, entry);
@@ -258,7 +248,7 @@ export function createFileMetadataAtoms<R, E>(
     refreshMissing(
       metadataFamily({
         ...target,
-        input: { ...target.input, path: metadataPath(target.input.path) },
+        input: { ...target.input, path: normalizeFileMetadataPath(target.input.path) },
       }),
     );
 
@@ -281,7 +271,7 @@ export function createFileMetadataAtoms<R, E>(
       }
 
       // A file listing can invalidate the cached kind but only a stat supplies full metadata.
-      const key = normalizeProjectPathForComparison(path);
+      const key = normalizeFileMetadataPath(path);
       const cached = cache.get(session.value);
       if (cached?.get(key)?.value?.kind === "file") continue;
       cached?.delete(key);
@@ -298,11 +288,11 @@ export function createFileMetadataAtoms<R, E>(
     const session = yield* SubscriptionRef.get(supervisor.session);
     if (session._tag === "Some") {
       invalidationVersions.set(session.value, (invalidationVersions.get(session.value) ?? 0) + 1);
-      const key = metadataPath(path);
+      const key = normalizeFileMetadataPath(path);
       for (const token of inFlight.get(session.value)?.get(key) ?? []) token.valid = false;
       cache.get(session.value)?.delete(key);
       for (const thread of retainedThreads.values())
-        thread.sessions.get(session.value)?.delete(key);
+        thread.sessions.get(session.value)?.delete(normalizeFileMetadataPath(path));
     }
   });
 
