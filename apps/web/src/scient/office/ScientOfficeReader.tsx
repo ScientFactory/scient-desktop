@@ -295,6 +295,9 @@ export function ScientOfficeReader(props: {
         sidebarOpen={sidebarOpen}
         searchOpen={query !== ""}
         onPage={(next) => goTo(next - 1)}
+        focusDocument={() =>
+          content?.querySelector<HTMLElement>("[data-office-pages]")?.focus({ preventScroll: true })
+        }
         onZoom={zoomTo}
         onActualSize={() => zoomTo(1)}
         onFitWidth={fitWidth}

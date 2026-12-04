@@ -727,6 +727,13 @@ function LoadedScientPdfReader(props: {
         sidebarOpen={sidebar !== "closed"}
         searchOpen={searchOpen}
         onPage={reader.goToPage}
+        focusDocument={() => {
+          // The pages' own scroller, so Page Up and Page Down keep moving through the document.
+          const scroller = reader.presentation?.container;
+          if (scroller && !scroller.hasAttribute("tabindex"))
+            scroller.setAttribute("tabindex", "-1");
+          (scroller ?? container)?.focus({ preventScroll: true });
+        }}
         onZoom={reader.setZoom}
         onActualSize={() => reader.setZoomMode("page-actual")}
         onFitWidth={() => reader.setZoomMode("page-width")}
