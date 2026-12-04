@@ -43,7 +43,9 @@ reviewed before it was kept.
   composed with Scient's collision report and connector names in `AcpSessionRuntime`, Scient's
   plugin sign-ins and held-text release in the adapter, and Scient's guide wording.
 - **ACP model selection (#48076).** T3's catalog-model restructure is taken; Scient records the
-  model it actually applied for its runtime policy.
+  model it actually applied for its runtime policy. A delegate whose picked option switches the
+  agent's model catalog skips Scient's recovery of near-miss model names, so T3's check after
+  the switch decides, as in T3.
 - **ACP registry sessions (#48338).** Scient's driver keeps its own layout; T3's session pages
   (list paging and forgetting a deleted session) are ported into it.
 - **Checkpoints (#48231).** T3 copies a repository's previous checkpoint ref when the turn left it
@@ -76,8 +78,9 @@ reviewed before it was kept.
   takes #47132's update card title and downloaded-version line.
 - **Menus.** T3 raises a menu's modal backdrop above sticky headers. Scient's writing bar works
   like a menu bar, where another of its buttons opens its own menu in one click while one is
-  open; the bar's own menus keep their backdrop under it.
+  open; the bar's own menus keep their backdrop under it, in a rule beside T3's.
 - **Migrations.** T3's 127 is Scient's 132 (`ScheduledRunPromptIndex`).
+- **Release.** Linux builds ship only the glibc `fff` binary, as T3 does (#46395).
 - **Mobile.** Android saves to `Pictures/Scient` and `Movies/Scient`, and the toast says so.
 - **Tests.** T3's new tests are adapted where Scient differs: background update downloads (the
   retry test's download fails, and its refresh check is counted), the extra listener of T3's wake
@@ -126,7 +129,8 @@ Codex (gpt-6.2-sol) reviewed the committed merge from the code alone, read-only.
   files around the hand-merged components pass after the fixes above.
 - The first CI round found T3 tests still expecting T3's Android folder, the timeline's end
   pinning and its CSV table view, the iOS libghostty headers' trailing spaces, and the writing
-  bar's menu switching; all are fixed above.
+  bar's menu switching. The second found Scient's migration lists, its `fff` staging test, the
+  delegate model recovery and the menu rule's place; all are fixed above.
 - Fail on this Mac on main too: `diffCacheIdentity.parity` in `shared` (cannot resolve the web
   `~` alias), the Linux D-Bus snapshot tests, and `DevLaunchControl` (socket path too long under
   the lane's temporary folder).
