@@ -182,6 +182,29 @@ describe("thread links", () => {
     }
   });
 
+  it.each([
+    String.raw`[Example](https://app.scientfactory.com/threads/there/t1 "say \"hi\"")`,
+    String.raw`[https://app.scientfactory.com/threads/there/t1](https://example.com 'a \'b')`,
+    "[https://app.scientfactory.com/threads/there/t1](t3-thread://v2/there/t2 (My Title))",
+    "[https://app.scientfactory.com/threads/there/t1](t3-thread://v2/there/t2 (first\nsecond))",
+    '[Example](https://app.scientfactory.com/threads/there/t1 "first\r\nsecond")',
+  ])("keeps titled Markdown intact: %s", (markdown) => {
+    expect(replaceThreadLinks(markdown, () => "[There](t3-thread://v2/there/t1)")).toBe(markdown);
+  });
+
+  it.each([
+    ["(", ")"],
+    ['"', '"'],
+    ["'", "'"],
+  ])("replaces bare thread URLs after a blank line in a %s...%s title", (open, close) => {
+    for (const blankLine of ["\r\r", "\n\n", "\n \t\n", "\r\n\r\n"]) {
+      const markdown = `[x](https://example.com ${open}a${blankLine}https://app.scientfactory.com/threads/there/t1${close})`;
+      expect(replaceThreadLinks(markdown, () => "[There](t3-thread://v2/there/t1)")).toBe(
+        `[x](https://example.com ${open}a${blankLine}[There](t3-thread://v2/there/t1)${close})`,
+      );
+    }
+  });
+
   it.each(["", "!"])("rewrites a plain multiline label (%j)", (prefix) => {
     const markdown = `${prefix}[Release\nnotes](https://app.scientfactory.com/threads/there/t1)`;
     expect(replaceThreadLinks(markdown, (_link, label) => `{${label}}`)).toBe(
@@ -355,7 +378,7 @@ describe("thread links", () => {
     ["quote after indented code", "    ```md\n>     ```\n>     <t3-thread://v1/abc>", "> "],
     ["4 spaces after closer", "    ```md\n    a\n    ```\n    <t3-thread://v1/abc>", ""],
     ["4 spaces with U+2028", "    ```\u2028<t3-thread://v1/t1>```", ""],
-    ["hosted link", "    ```\n    https://app.t3.codes/threads/env/thr\n    ```", ""],
+    ["hosted link", "    ```\n    https://app.scientfactory.com/threads/env/thr\n    ```", ""],
   ])(
     "keeps links inside fence-looking indented code blocks literal (%s)",
     (_name, block, prose) => {
@@ -463,10 +486,15 @@ describe("thread links", () => {
       ["- ```bash", "  echo hi", "  ```", "", after],
       ["- ```text", `  ${hidden}`, "", after],
       ["- item", "", "  ```text", `  ${hidden}`, "", after],
-      ["[^note]: - ```text", "      https://app.t3.codes/threads/local/in-code", "", after],
+      [
+        "[^note]: - ```text",
+        "      https://app.scientfactory.com/threads/local/in-code",
+        "",
+        after,
+      ],
       [
         "[^outer]: [^inner]: - ```text",
-        "          https://app.t3.codes/threads/local/in-code",
+        "          https://app.scientfactory.com/threads/local/in-code",
         "",
         after,
       ],

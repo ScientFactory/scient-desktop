@@ -41,6 +41,7 @@ import { useEnvironment } from "../../state/environments";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { isImageAttachment, type ChatImageAttachment, type ChatMessage } from "../../types";
 import { cn } from "~/lib/utils";
+import { markdownProseDirection } from "~/textDirection";
 import { Button, InlineButton } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
@@ -526,7 +527,12 @@ function QueuedMessageText({ text }: { readonly text: string }) {
     cursor = end;
   }
   parts.push(text.slice(cursor));
-  return <p className="whitespace-pre-wrap wrap-anywhere">{parts}</p>;
+  const prose = parts.filter((part) => typeof part === "string").join(" ");
+  return (
+    <p className="whitespace-pre-wrap wrap-anywhere" dir={markdownProseDirection(prose)}>
+      {parts}
+    </p>
+  );
 }
 
 /** A queued turn wears its sent form's attribution; only the dashed edge and controls differ. */

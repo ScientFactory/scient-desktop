@@ -14,7 +14,7 @@ import {
   isAbsolutePath,
   isNetworkPath,
   isWindowsAbsolutePath,
-  normalizeProjectPathForComparison,
+  normalizeFileMetadataPath,
 } from "@t3tools/shared/path";
 import { safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";
 import { useContext } from "react";
@@ -31,23 +31,25 @@ export function getFileMetadataQueryAtom(
   threadRef?: ScopedThreadRef | null,
   literal = false,
 ) {
-  const uri = !literal && /^file:\/\//iu.test(path) ? parseFileUrlHref(path) : null;
+  const uri = /^file:\/\//iu.test(path) ? parseFileUrlHref(path) : null;
   const hostPath = literal ? path : splitFilePathPosition(path).path;
-  const resolvedPath = uri
-    ? safeDecodeURIComponent(uri.path)
-    : hostPath.startsWith("~/") || !cwd
-      ? hostPath
-      : // A POSIX name may end in `:<digits>`; Windows names cannot contain `:`.
-        literal && !isWindowsAbsolutePath(cwd)
-        ? isAbsolutePath(hostPath)
-          ? hostPath
-          : joinPath(cwd, hostPath.replace(/^(?:\.\/)+/, ""), "/")
-        : resolvePathLinkTarget(hostPath, cwd);
-  // SCIENT-FORK:START — keep meaningful whitespace and case when the chip names a literal file.
-  const targetPath = literal ? resolvedPath : normalizeProjectPathForComparison(resolvedPath);
+  const targetPath = normalizeFileMetadataPath(
+    uri
+      ? safeDecodeURIComponent(uri.path)
+      : hostPath.startsWith("~/") || !cwd
+        ? hostPath
+        : // A POSIX name may end in `:<digits>`; Windows names cannot contain `:`.
+          literal && !isWindowsAbsolutePath(cwd)
+          ? isAbsolutePath(hostPath)
+            ? hostPath
+            : joinPath(cwd, hostPath.replace(/^(?:\.\/)+/, ""), "/")
+          : resolvePathLinkTarget(hostPath, cwd),
+  );
   const absolute =
-    isAbsolutePath(targetPath) || targetPath.startsWith("~/") || targetPath.startsWith("~\\");
-  // SCIENT-FORK:END
+    isAbsolutePath(targetPath) ||
+    targetPath.startsWith("~/") ||
+    // SCIENT-FORK: a Windows home path is absolute too.
+    targetPath.startsWith("~\\");
   return (
     // Servers stat what they are asked about, and a network path leaks the
     // Windows user's NTLM credentials to its host before any chip is clicked.

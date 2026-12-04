@@ -62,6 +62,7 @@ import {
   probeAcpRegistryConfiguration,
   setAcpRegistryProvider,
 } from "./probe.ts";
+import { makeAcpRegistrySessionPages } from "./sessionPages.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpRegistryAuth from "./auth.ts";
@@ -1215,6 +1216,9 @@ export function makeAcpRegistryDriver(
         ),
       );
 
+      const sessionPages = yield* makeAcpRegistrySessionPages.pipe(
+        Effect.provideService(SecureRandom.SecureRandom, random),
+      );
       // The management probes read the coordinator via serviceOption, so it is
       // provided only when this driver instance actually has one.
       const provideAcpManagementServices = <A, E>(
@@ -1304,15 +1308,17 @@ export function makeAcpRegistryDriver(
           environment: processEnvironment,
         }),
         acpSessionManagement: {
-          listSessions: ({ cwd, cursor }) =>
+          listSessions: (input) =>
             provideAcpManagementServices(
-              listAcpRegistrySessions({
-                instanceId,
-                settings: effectiveConfig,
-                cwd,
-                environment: processEnvironment,
-                ...(cursor === undefined ? {} : { cursor }),
-              }),
+              sessionPages.list(input, (cursor) =>
+                listAcpRegistrySessions({
+                  instanceId,
+                  settings: effectiveConfig,
+                  cwd: input.cwd,
+                  environment: processEnvironment,
+                  ...(cursor === undefined ? {} : { cursor }),
+                }),
+              ),
             ),
           deleteSession: ({ cwd, sessionId }) =>
             provideAcpManagementServices(
@@ -1323,7 +1329,7 @@ export function makeAcpRegistryDriver(
                 environment: processEnvironment,
                 sessionId,
               }),
-            ),
+            ).pipe(Effect.tap(() => sessionPages.forgetSession(sessionId))),
           listProviders: (cwd) =>
             provideAcpManagementServices(
               listAcpRegistryProviders({

@@ -66,8 +66,12 @@ describe("Scient attachment recovery assertions", () => {
     );
     await click(container, "Show HTML source");
     expect(refresh).toHaveBeenCalledTimes(2);
-    expect(fetch).toHaveBeenCalledTimes(2);
-    expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual([
+    // The app's own environment probe may fetch too; only the attachment's requests count.
+    const attachmentFetches = vi
+      .mocked(fetch)
+      .mock.calls.map(([url]) => String(url))
+      .filter((url) => url.startsWith("https://environment.test/"));
+    expect(attachmentFetches).toEqual([
       "https://environment.test/renewed.html",
       "https://environment.test/renewed.html",
     ]);

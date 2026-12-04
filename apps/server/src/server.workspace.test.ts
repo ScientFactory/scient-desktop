@@ -2562,6 +2562,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
                     ),
                   hasCheckpointRef: () =>
                     Effect.die("A running fork must capture its own baseline"),
+                  // Nothing to copy from, so the capture runs and fails.
+                  copyCheckpointRefIfUnchanged: () => Effect.succeed(false),
                   restoreCheckpoint: () =>
                     Effect.die("Rejected capture must not restore a checkout"),
                   diffCheckpoints: () => Effect.die("Rejected capture must not read a diff"),
