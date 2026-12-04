@@ -1,6 +1,12 @@
 /* The writing bar shared by the document editors: the row, its buttons and
    its dividers. Class names keep their original prefix. */
 
+/* The writing bar works like a menu bar: while one of its menus is open, another of its buttons
+   still opens its own menu in one click. Keep that menu's modal backdrop under the bar. */
+[data-base-ui-inert]:has(+ [data-slot$="-positioner"] [data-writing-menu-owner]) {
+  z-index: auto;
+}
+
 /* Fixed height in both collapsed and expanded states so toggling the chrome
    never shifts the document; overflow scrolls sideways instead of wrapping. */
 .scient-markdown-editor-dock {
