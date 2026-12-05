@@ -23,7 +23,10 @@ import type {
 } from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderTurnStartError } from "../ProviderTurnStartService.ts";
 import type { ContextHandoffItem } from "./ContextHistoryCandidates.ts";
-import { frozenForkPortableReason, frozenForkSourceTurns } from "./ConversationForkNativeSource.ts";
+import {
+  frozenForkDecisionSource,
+  frozenForkPortableReason,
+} from "./ConversationForkNativeSource.ts";
 
 /** Read turn-start history without rolled-back runs. A failed read on the last start
  * attempt settles the run and yields undefined; an earlier attempt fails for retry. */
@@ -113,6 +116,22 @@ export const startFrozenConversationFork = Effect.fn(
   } = input;
   const frozen = nativeForkTransfer.frozenSource;
   let nativeForkFailure: string | undefined;
+  // The source may have moved on since dispatch: decide again from its conversation now, with
+  // the fork support this session negotiated.
+  const decisionSource =
+    frozen === undefined
+      ? undefined
+      : yield* input.projectionStore
+          .getThreadRecords(nativeForkTransfer.sourceThreadId, [
+            "runs",
+            "attempts",
+            "providerThreads",
+            "providerTurns",
+          ])
+          .pipe(
+            Effect.map((live) => frozenForkDecisionSource(frozen, live)),
+            Effect.orElseSucceed(() => undefined),
+          );
   let portableReason = frozenForkPortableReason({
     frozenSource: frozen,
     sourceRunId: nativeForkTransfer.sourcePoint.runId,
@@ -120,16 +139,13 @@ export const startFrozenConversationFork = Effect.fn(
     targetInstanceId: run.providerInstanceId,
     targetDriver: session.driver,
     capabilities: session.providerSession.capabilities,
+    decisionSource,
   });
-  if (portableReason === undefined && frozen !== undefined) {
-    // Without the live source (deleted or unreadable) the frozen turns are all there is.
-    const liveSource = yield* input.projectionStore
-      .getThreadRecords(frozen.sourceThreadId, ["runs", "attempts", "providerTurns"])
-      .pipe(Effect.orElseSucceed(() => ({ runs: [], attempts: [], providerTurns: [] })));
+  if (portableReason === undefined && frozen !== undefined && decisionSource !== undefined) {
     const forked = yield* Effect.result(
       session.forkThread({
         sourceProviderThread: frozen.sourceProviderThread,
-        sourceProviderTurns: frozenForkSourceTurns(frozen, liveSource),
+        sourceProviderTurns: decisionSource.providerTurns,
         providerTurnId: frozen.providerTurnId,
         targetThreadId: input.threadId,
         modelSelection: run.modelSelection,

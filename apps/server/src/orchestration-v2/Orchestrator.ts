@@ -137,6 +137,7 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import {
+  frozenForkDecisionSource,
   frozenForkPortableReason,
   inheritedForkPrefixIsNative,
 } from "./scient-fork/ConversationForkNativeSource.ts";
@@ -10587,16 +10588,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }),
       ),
     );
-    // SCIENT-FORK:START
+    // SCIENT-FORK:START — a frozen fork decides from its own source conversation; source records
+    // that are gone or unreadable leave its later turns unknown.
+    const frozenForkSource =
+      frozenFork && pendingForkTransfer !== undefined && frozenSource !== undefined
+        ? yield* projectionStore
+            .getThreadRecords(pendingForkTransfer.sourceThreadId, [
+              "runs",
+              "attempts",
+              "providerThreads",
+              "providerTurns",
+              "providerSessions",
+            ])
+            .pipe(
+              Effect.map((live) => frozenForkDecisionSource(frozenSource, live)),
+              Effect.orElseSucceed(() => undefined),
+            )
+        : undefined;
     // T3's fork rules live in CommandPolicy, shared by every fork decision.
+    const forkSource = sourceProjection ?? frozenForkSource ?? null;
     const forkCapabilities = negotiatedForkCapabilities({
-      source: sourceProjection,
+      source: forkSource,
       sourceProviderThread,
       targetInstanceId: modelSelection.instanceId,
       capabilities,
     });
     const forkFacts = forkSourceFacts({
-      source: sourceProjection,
+      source: forkSource,
       sourceRun,
       sourceProviderThread,
       sourceProviderTurnId,
@@ -10610,7 +10628,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             sourceRunId: pendingForkTransfer.sourcePoint.runId,
             targetInstanceId: modelSelection.instanceId,
             targetDriver: adapter.driver,
-            capabilities,
+            capabilities: forkCapabilities,
+            decisionSource: frozenForkSource,
           })
         : undefined;
     // SCIENT-FORK:END
