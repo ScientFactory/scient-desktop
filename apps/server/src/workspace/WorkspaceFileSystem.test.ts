@@ -200,6 +200,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
   // SCIENT-FORK:START — retry a podcast save after losing its success response.
   const podcastJobFixture = Effect.fn("podcastJobFixture")(function* (
     instances: ReadonlyArray<ScientProviderInstance> = [],
+    audio = new TextEncoder().encode("synthetic test MP3"),
   ) {
     const cwd = yield* makeTempDir;
     const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
@@ -218,7 +219,6 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       transcript: "---\npodcast: 1\n---\n\n# Script\n\nScript for this recording.",
       narrator: { provider: "openai", engineId: "test", language: "en", dual: false },
     } satisfies ProjectPodcastJobInput;
-    const audio = new TextEncoder().encode("synthetic test MP3");
     const passages: Array<Parameters<NonNullable<CloudEngines["Service"]["narrate"]>>[0]> = [];
     const agents: Array<Parameters<NonNullable<CloudEngines["Service"]["narrate"]>>[1]> = [];
     const jobLayer = podcastJobsLayer.pipe(
@@ -346,6 +346,25 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         phase: "interrupted",
         jobId: retry?.jobId,
       });
+    }),
+  );
+
+  it.effect("removes the staged copy of a full-length recording once it is saved", () =>
+    Effect.gen(function* () {
+      // Larger than the 1 MiB the workspace delete accepts.
+      const path = yield* Path.Path;
+      const test = yield* podcastJobFixture([], new Uint8Array(2 * 1024 * 1024).fill(7));
+      const jobs = yield* test.open();
+      yield* jobs.jobs.execute(test.command);
+      yield* Deferred.succeed(test.release, undefined);
+      yield* Deferred.await(test.ready);
+      // Saving finishes before the job's scope closes.
+      yield* jobs.close;
+      expect(Uint8Array.from(yield* test.fs.readFile(test.audioPath))).toEqual(test.audio);
+      const records = path.join(path.dirname(path.dirname(test.audioPath)), ".scient", "podcasts");
+      expect(
+        (yield* test.fs.readDirectory(records)).filter((name) => name.endsWith(".mp3")),
+      ).toEqual([]);
     }),
   );
 
