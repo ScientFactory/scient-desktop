@@ -426,6 +426,7 @@ describe("DesktopLinuxUrlHandler", () => {
           execTarget: HANDLER_PATH,
           scheme: "scient",
           iconPath: "/home/alice/.local/share/icons/scient.desktop.png",
+          listed: true,
         }),
       });
 
@@ -474,6 +475,7 @@ describe("DesktopLinuxUrlHandler", () => {
           execTarget: HANDLER_PATH,
           scheme: "scient",
           iconPath,
+          listed: true,
         }),
       });
       assert.equal(recorded.files.length, 1);
