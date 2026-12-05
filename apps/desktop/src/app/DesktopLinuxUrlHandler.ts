@@ -199,11 +199,39 @@ function linuxThemeIconNames(desktopEntryName: string): readonly string[] {
 }
 
 // SCIENT-FORK:START linux-app-menu-entry
+/** The program an `Exec=` value launches: its first argument, unquoted per the Desktop Entry spec. */
+function desktopEntryExecProgram(exec: string): string {
+  const value = exec.trimStart();
+  if (!value.startsWith('"')) return value.split(/\s/u, 1)[0] ?? "";
+  let program = "";
+  for (let index = 1; index < value.length; index++) {
+    const char = value[index];
+    if (char === '"') return program;
+    if (char === "\\" && index + 1 < value.length) {
+      index += 1;
+      program += value[index];
+    } else {
+      program += char;
+    }
+  }
+  return program;
+}
+
 /** Whether another desktop entry (AppImageLauncher, appimaged) already launches this AppImage. */
 export function isIntegratedAppImageEntry(entry: string, appImagePath: string): boolean {
   return entry
     .split(/\r?\n/u)
-    .some((line) => line.startsWith("Exec=") && line.includes(appImagePath));
+    .some(
+      (line) =>
+        line.startsWith("Exec=") &&
+        desktopEntryExecProgram(line.slice("Exec=".length)) === appImagePath,
+    );
+}
+
+/** Whether Scient's own entry was written listed, so a later rewrite keeps it in the menu. */
+export function isListedDesktopEntry(entry: string): boolean {
+  const lines = entry.split(/\r?\n/u);
+  return lines.some((line) => line.startsWith("Categories=")) && !lines.includes("NoDisplay=true");
 }
 // SCIENT-FORK:END
 

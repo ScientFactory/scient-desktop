@@ -33,5 +33,35 @@ describe("DesktopLinuxUrlHandler application menu entry", () => {
         APP_IMAGE,
       ),
     );
+    // Unquoted, with arguments.
+    assert.isTrue(
+      DesktopLinuxUrlHandler.isIntegratedAppImageEntry(
+        `[Desktop Entry]\nExec=${APP_IMAGE} --no-sandbox %U`,
+        APP_IMAGE,
+      ),
+    );
+    // Another AppImage whose path merely starts with this one's.
+    assert.isFalse(
+      DesktopLinuxUrlHandler.isIntegratedAppImageEntry(
+        `[Desktop Entry]\nExec="${APP_IMAGE}.old" %U`,
+        APP_IMAGE,
+      ),
+    );
+  });
+
+  it("keeps a listed entry listed when a later launch rewrites it", () => {
+    const listed = DesktopLinuxUrlHandler.renderUrlHandlerDesktopEntry({
+      displayName: "Scient",
+      execTarget: APP_IMAGE,
+      scheme: "scient",
+      listed: true,
+    });
+    const hidden = DesktopLinuxUrlHandler.renderUrlHandlerDesktopEntry({
+      displayName: "Scient",
+      execTarget: APP_IMAGE,
+      scheme: "scient",
+    });
+    assert.isTrue(DesktopLinuxUrlHandler.isListedDesktopEntry(listed));
+    assert.isFalse(DesktopLinuxUrlHandler.isListedDesktopEntry(hidden));
   });
 });
