@@ -102,6 +102,13 @@ interface DesktopPreparedUpdateInstallResult extends DesktopUpdateActionResult {
   readonly failed: boolean;
 }
 
+// SCIENT-FORK:START — startup recovery installs while no app window has loaded.
+interface DesktopPreparedUpdateInstallOptions {
+  /** No window has loaded the app, so none can hold unsaved work or answer a save request. */
+  readonly withoutSave?: boolean;
+}
+// SCIENT-FORK:END
+
 const AppUpdateYmlConfig = Schema.Record(Schema.String, Schema.String);
 type AppUpdateYmlConfig = typeof AppUpdateYmlConfig.Type;
 
@@ -283,6 +290,9 @@ export class DesktopUpdates extends Context.Service<
     readonly install: Effect.Effect<DesktopUpdateActionResult>;
     readonly installPrepared: (
       expectedVersion: string,
+      // SCIENT-FORK:START — startup recovery has no loaded app whose work could need saving.
+      options?: DesktopPreparedUpdateInstallOptions,
+      // SCIENT-FORK:END
     ) => Effect.Effect<DesktopPreparedUpdateInstallResult>;
   }
 >()("@t3tools/desktop/updates/DesktopUpdates") {}
@@ -1289,7 +1299,12 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const installDownloadedUpdate = (expectedVersion?: string) =>
+  // SCIENT-FORK:START — options: startup recovery installs without the save barrier.
+  const installDownloadedUpdate = (
+    expectedVersion?: string,
+    options?: DesktopPreparedUpdateInstallOptions,
+  ) =>
+    // SCIENT-FORK:END
     Effect.scoped(
       Effect.gen(function* () {
         const admission = yield* admitAfterCheck(
@@ -1343,7 +1358,8 @@ export const make = Effect.gen(function* () {
             canRetry: false,
           }));
           yield* Ref.set(nativePreparingRef, true);
-          if (!(yield* updateSave.prepare)) {
+          // SCIENT-FORK: a window that never loaded the app cannot answer, and has nothing to save.
+          if (options?.withoutSave !== true && !(yield* updateSave.prepare)) {
             yield* Ref.set(nativePreparingRef, false);
             yield* recoverFailedInstall(
               "Scient could not save every open workspace. Save your changes and retry the update.",
@@ -1373,7 +1389,8 @@ export const make = Effect.gen(function* () {
             message: "Saving your work before restarting…",
           }));
           yield* Ref.set(desktopState.quitting, true);
-          if (!(yield* updateSave.prepareForRestart)) {
+          // SCIENT-FORK: see the save barrier above.
+          if (options?.withoutSave !== true && !(yield* updateSave.prepareForRestart)) {
             yield* Ref.set(nativePreparingRef, false);
             yield* recoverFailedInstall(
               "The update is prepared, but a workspace could not be saved. Save your changes and retry the update." +
@@ -1490,6 +1507,8 @@ export const make = Effect.gen(function* () {
 
   const installWithExpectedVersion = Effect.fn("desktop.updates.install")(function* (
     expectedVersion?: string,
+    // SCIENT-FORK: passed through to installDownloadedUpdate.
+    options?: DesktopPreparedUpdateInstallOptions,
   ) {
     if (yield* Ref.get(desktopState.quitting)) {
       return {
@@ -1552,7 +1571,8 @@ export const make = Effect.gen(function* () {
         }
       }
     }
-    const result = yield* installDownloadedUpdate(expectedVersion);
+    // SCIENT-FORK: options pass through.
+    const result = yield* installDownloadedUpdate(expectedVersion, options);
     return {
       accepted: result.accepted,
       completed: result.completed,
@@ -2099,9 +2119,13 @@ export const make = Effect.gen(function* () {
     install: installWithExpectedVersion().pipe(
       Effect.map(({ accepted, completed, state }) => ({ accepted, completed, state })),
     ),
-    installPrepared: Effect.fn("DesktopUpdates.installPrepared")(function (expectedVersion) {
-      return installWithExpectedVersion(expectedVersion);
-    }),
+    // SCIENT-FORK:START — options pass through.
+    installPrepared: Effect.fn("DesktopUpdates.installPrepared")(
+      function (expectedVersion, options) {
+        return installWithExpectedVersion(expectedVersion, options);
+      },
+    ),
+    // SCIENT-FORK:END
   });
 });
 

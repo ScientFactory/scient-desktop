@@ -706,6 +706,34 @@ it.effect(
     }),
 );
 
+it.effect(
+  "startup recovery installs without asking windows that never loaded the app to save",
+  () => {
+    let saves = 0;
+    const harness = makeHarness({
+      // A boot shell never answers the save request.
+      saveBeforeInstall: Effect.sync(() => {
+        saves += 1;
+        return false;
+      }),
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        const { changes } = yield* updates.subscribe;
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* Stream.runHead(changes);
+        const result = yield* updates.installPrepared("1.2.4", { withoutSave: true });
+        assert.isTrue(result.accepted);
+        assert.isFalse(result.failed);
+        assert.equal(saves, 0);
+        assert.equal(harness.quitAndInstalls(), 1);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  },
+);
+
 it.effect.each([1, 2])(
   "a failed workspace save at barrier %s prevents native handoff and backend shutdown",
   (failedSave) => {

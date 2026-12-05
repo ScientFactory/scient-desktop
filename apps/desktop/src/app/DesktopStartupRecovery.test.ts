@@ -216,6 +216,8 @@ it.effect("installs the build the update action downloaded, not the one it offer
   Effect.scoped(
     Effect.gen(function* () {
       const installed = yield* Deferred.make<string>();
+      // SCIENT-FORK: what the install was asked to skip.
+      let installOptions: { readonly withoutSave?: boolean } | undefined;
       const shown = yield* Deferred.make<void>();
       let navigate: ((event: { preventDefault: () => void }, url: string) => void) | undefined;
       const recovery = {
@@ -266,7 +268,12 @@ it.effect("installs the build the update action downloaded, not the one it offer
                 completed: true,
                 state: updateState({ status: "downloaded", downloadedVersion: "0.1.5" }),
               }),
-              installPrepared: (version: string) => Deferred.succeed(installed, version),
+              // SCIENT-FORK:START — the backend never started, so the install does not wait for saves.
+              installPrepared: (version: string, options?: { readonly withoutSave?: boolean }) =>
+                Effect.sync(() => {
+                  installOptions = options;
+                }).pipe(Effect.andThen(Deferred.succeed(installed, version))),
+              // SCIENT-FORK:END
             } as unknown as DesktopUpdates.DesktopUpdates["Service"]),
           ),
         ),
@@ -280,6 +287,8 @@ it.effect("installs the build the update action downloaded, not the one it offer
       yield* Deferred.await(shown);
       navigate!({ preventDefault: () => {} }, "https://startup-recovery.invalid/update");
       expect(yield* Deferred.await(installed)).toBe("0.1.5");
+      // SCIENT-FORK: the backend never started, so the install does not wait for saves.
+      expect(installOptions).toEqual({ withoutSave: true });
     }),
   ).pipe(Effect.provide(DesktopState.layer)),
 );
