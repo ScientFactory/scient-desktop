@@ -40,6 +40,7 @@ import {
   ProjectionStoreReadError,
   ProjectionStoreThreadNotFoundError,
   ProjectionStoreV2,
+  type ProjectionRecords,
   type ProjectionStoreV2Shape,
 } from "./ProjectionStore.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -2887,6 +2888,61 @@ it.effect(
       assert.equal(forkCalls, 0);
       assert.equal(projection.contextTransfers[0]?.resolution?.strategy, "portable_context");
     }),
+);
+
+// The clone copies the whole source session here: no turn follows the fork point. The start
+// reads the source before and after it; `laterRunFrom` adds a source run from that read on.
+const runForkWhileSourceStarts = (laterRunFrom: number) => {
+  let decisionReads = 0;
+  return runForkWithFailingNativeSource(0, {
+    wrapProjectionStore: (store) => ({
+      ...store,
+      getThreadRecords: (threadId, fields, filter) => {
+        const read = store.getThreadRecords(threadId, fields, filter);
+        if (threadId !== ThreadId.make("fork-missing-source") || fields.length !== 4) return read;
+        decisionReads += 1;
+        if (decisionReads < laterRunFrom) return read;
+        return read.pipe(
+          Effect.map((records) => {
+            const { runs } = records as unknown as ProjectionRecords<"runs">;
+            const source = runs[0]!;
+            const later: (typeof runs)[number] = {
+              ...source,
+              id: RunId.make("fork-race-later-run"),
+              ordinal: 2,
+              activeAttemptId: null,
+              status: "running",
+              completedAt: null,
+            };
+            return { ...records, runs: [...runs, later] } as typeof records;
+          }),
+        );
+      },
+    }),
+    afterAdmission: () => Effect.void,
+  }).pipe(Effect.map((result) => ({ ...result, decisionReads })));
+};
+
+it.effect("a fork keeps its whole-session clone while the source stays still", () =>
+  Effect.gen(function* () {
+    const { projection, forkCalls, decisionReads } = yield* runForkWhileSourceStarts(
+      Number.POSITIVE_INFINITY,
+    );
+    assert.equal(forkCalls, 1);
+    assert.equal(decisionReads, 2);
+    assert.equal(projection.contextTransfers[0]?.resolution?.strategy, "native_fork");
+  }),
+);
+
+it.effect("a fork drops its whole-session clone when the source starts a run meanwhile", () =>
+  Effect.gen(function* () {
+    const { projection, forkCalls } = yield* runForkWhileSourceStarts(2);
+    assert.equal(forkCalls, 1);
+    assert.equal(projection.contextTransfers[0]?.resolution?.strategy, "portable_context");
+    assert.include(projection.contextTransfers[0]?.portableReason ?? "", "moved on");
+    assert.isNull(projection.providerThreads[0]?.forkedFrom);
+    assert.isEmpty(projection.turnItems.filter((item) => item.type === "system_notice"));
+  }),
 );
 // SCIENT-FORK:END
 

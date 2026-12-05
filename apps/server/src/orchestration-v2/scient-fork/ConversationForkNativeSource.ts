@@ -412,6 +412,36 @@ export function frozenForkDecisionSource<Live extends FrozenForkDecisionSource>(
   };
 }
 
+/** No turn follows the boundary in the list, so adapters that cut at the next turn (Pi, Kiro)
+ * copy all the frozen session holds when they clone it. */
+export function frozenForkClonesHead(
+  frozen: FrozenConversationForkNativeSource,
+  source: FrozenForkDecisionSource,
+): boolean {
+  const boundary = frozen.sourceProviderTurns.find((turn) => turn.id === frozen.providerTurnId);
+  return (
+    boundary === undefined ||
+    !source.providerTurns.some(
+      (turn) =>
+        turn.providerThreadId === frozen.sourceProviderThread.id && turn.ordinal > boundary.ordinal,
+    )
+  );
+}
+
+/** Whether the frozen session's runs changed between two reads. A run is recorded before its
+ * agent writes the prompt, so a head clone taken while none changed holds no later turn. */
+export function frozenForkSourceChanged(
+  before: FrozenForkDecisionSource,
+  after: FrozenForkDecisionSource,
+): boolean {
+  const runs = (source: FrozenForkDecisionSource) =>
+    source.runs
+      .map((run) => `${run.id}:${run.status}`)
+      .toSorted()
+      .join("\n");
+  return runs(before) !== runs(after);
+}
+
 /** A completed clone owns the inherited prefix even if its first local
  * turn failed. Reusing that exact native owner must recover only the
  * rejected local turn, without injecting the cloned source a second time. */

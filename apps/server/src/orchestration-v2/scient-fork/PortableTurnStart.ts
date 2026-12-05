@@ -24,8 +24,10 @@ import type {
 import type { ProviderTurnStartError } from "../ProviderTurnStartService.ts";
 import type { ContextHandoffItem } from "./ContextHistoryCandidates.ts";
 import {
+  frozenForkClonesHead,
   frozenForkDecisionSource,
   frozenForkPortableReason,
+  frozenForkSourceChanged,
 } from "./ConversationForkNativeSource.ts";
 
 /** Read turn-start history without rolled-back runs. A failed read on the last start
@@ -118,20 +120,21 @@ export const startFrozenConversationFork = Effect.fn(
   let nativeForkFailure: string | undefined;
   // The source may have moved on since dispatch: decide again from its conversation now, with
   // the fork support this session negotiated.
-  const decisionSource =
+  const readDecisionSource =
     frozen === undefined
-      ? undefined
-      : yield* input.projectionStore
-          .getThreadRecords(nativeForkTransfer.sourceThreadId, [
+      ? Effect.undefined
+      : Effect.suspend(() =>
+          input.projectionStore.getThreadRecords(nativeForkTransfer.sourceThreadId, [
             "runs",
             "attempts",
             "providerThreads",
             "providerTurns",
-          ])
-          .pipe(
-            Effect.map((live) => frozenForkDecisionSource(frozen, live)),
-            Effect.orElseSucceed(() => undefined),
-          );
+          ]),
+        ).pipe(
+          Effect.map((live) => frozenForkDecisionSource(frozen, live)),
+          Effect.orElseSucceed(() => undefined),
+        );
+  const decisionSource = yield* readDecisionSource;
   let portableReason = frozenForkPortableReason({
     frozenSource: frozen,
     sourceRunId: nativeForkTransfer.sourcePoint.runId,
@@ -152,12 +155,29 @@ export const startFrozenConversationFork = Effect.fn(
         runtimePolicy: resolvedRuntimePolicy,
       }),
     );
-    if (forked._tag === "Success")
+    // A head clone copies all the session holds by the time it runs, so it is kept only when
+    // the source's runs stood still while it ran.
+    const settled =
+      forked._tag === "Success" && frozenForkClonesHead(frozen, decisionSource)
+        ? yield* readDecisionSource
+        : decisionSource;
+    if (
+      forked._tag === "Success" &&
+      settled !== undefined &&
+      !frozenForkSourceChanged(decisionSource, settled)
+    )
       return { providerThread: forked.success, portableHandoff: undefined };
     if (!(yield* input.stillStarting))
       return { providerThread: undefined, portableHandoff: undefined };
-    portableReason = `The native fork failed: ${forked.failure.message}`;
-    nativeForkFailure = input.nativeForkFailureMessage(forked.failure);
+    if (forked._tag === "Success") {
+      portableReason =
+        settled === undefined
+          ? "The source conversation could not be read to confirm the native fork boundary."
+          : "The source moved on while its conversation was being cloned.";
+    } else {
+      portableReason = `The native fork failed: ${forked.failure.message}`;
+      nativeForkFailure = input.nativeForkFailureMessage(forked.failure);
+    }
   }
   if (!session.providerSession.capabilities.context.canConsumeHandoffSummaries) {
     return yield* input.startError(
