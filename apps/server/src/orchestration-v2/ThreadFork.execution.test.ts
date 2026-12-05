@@ -36,7 +36,12 @@ import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
-import { ProjectionStoreV2 } from "./ProjectionStore.ts";
+import {
+  ProjectionStoreReadError,
+  ProjectionStoreThreadNotFoundError,
+  ProjectionStoreV2,
+  type ProjectionStoreV2Shape,
+} from "./ProjectionStore.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { conversationForkOf } from "./testkit/ConversationForkCommand.ts";
 
@@ -2412,7 +2417,19 @@ it.effect("prefers the provider-switch handoff item when a dispatch also consume
   ),
 );
 
-const runForkWithFailingNativeSource = (forkFailures: number) => {
+const runForkWithFailingNativeSource = (
+  forkFailures: number,
+  // SCIENT-FORK: changes the source after the fork is admitted, before its first turn starts.
+  scient?: {
+    readonly afterAdmission: (source: {
+      readonly threadId: ThreadId;
+      readonly providerThreadId: ProviderThreadId;
+      readonly instanceId: ProviderInstanceId;
+      readonly driver: ProviderDriverKind;
+    }) => Effect.Effect<void, EventSink.EventSinkV2Error, EventSink.EventSinkV2>;
+    readonly wrapProjectionStore: (store: ProjectionStoreV2Shape) => ProjectionStoreV2Shape;
+  },
+) => {
   const driver = ProviderDriverKind.make("claudeAgent");
   const instanceId = ProviderInstanceId.make("claudeAgent");
   const modelSelection = { instanceId, model: "test-model" };
@@ -2656,6 +2673,16 @@ const runForkWithFailingNativeSource = (forkFailures: number) => {
       createdBy: "user",
       creationSource: "web",
     });
+    // SCIENT-FORK:START
+    if (scient !== undefined) {
+      yield* scient.afterAdmission({
+        threadId: sourceThreadId,
+        providerThreadId,
+        instanceId,
+        driver,
+      });
+    }
+    // SCIENT-FORK:END
     // Run every start attempt so the last one runs with willRetry false.
     for (let attempt = 0; attempt < 5; attempt++) {
       yield* worker.drain();
@@ -2674,7 +2701,11 @@ const runForkWithFailingNativeSource = (forkFailures: number) => {
       ProviderReplayHarness.layerWithRegistry(
         { name: "fork-missing-native-source" },
         ProviderAdapterRegistry.layerFromAdapters([adapter]),
-        { runEffectWorker: false },
+        // SCIENT-FORK: a test may make the source unreadable.
+        {
+          runEffectWorker: false,
+          ...(scient === undefined ? {} : { wrapProjectionStore: scient.wrapProjectionStore }),
+        },
       ),
     ),
   );
@@ -2709,6 +2740,153 @@ it.effect("a native fork that fails before its last attempt still forks natively
     // SCIENT-FORK:END
   }),
 );
+
+// SCIENT-FORK:START
+it.effect(
+  "a fork whose source moved on and then cannot be read starts from its frozen history",
+  () =>
+    Effect.gen(function* () {
+      let unreadableThreadId: ThreadId | undefined;
+      const { projection, forkCalls } = yield* runForkWithFailingNativeSource(0, {
+        wrapProjectionStore: (store) => ({
+          ...store,
+          getThreadRecords: (threadId, fields, filter) =>
+            threadId === unreadableThreadId
+              ? Effect.fail(new ProjectionStoreReadError({ threadId }))
+              : store.getThreadRecords(threadId, fields, filter),
+        }),
+        afterAdmission: ({ threadId, providerThreadId, instanceId, driver }) =>
+          Effect.gen(function* () {
+            const eventSink = yield* EventSink.EventSinkV2;
+            const now = yield* DateTime.now;
+            const runId = RunId.make("fork-unreadable-later-run");
+            const attemptId = RunAttemptId.make("fork-unreadable-later-attempt");
+            const providerTurnId = ProviderTurnId.make("fork-unreadable-later-turn");
+            const rootNodeId = NodeId.make("fork-unreadable-later-root");
+            yield* eventSink.write({
+              events: [
+                {
+                  id: EventId.make("fork-unreadable-later-run"),
+                  type: "run.created",
+                  threadId,
+                  runId,
+                  occurredAt: now,
+                  payload: {
+                    id: runId,
+                    threadId,
+                    ordinal: 2,
+                    providerInstanceId: instanceId,
+                    modelSelection: { instanceId, model: "test-model" },
+                    providerThreadId,
+                    userMessageId: MessageId.make("fork-unreadable-later-message"),
+                    rootNodeId,
+                    activeAttemptId: attemptId,
+                    status: "completed",
+                    queuePosition: null,
+                    requestedAt: now,
+                    startedAt: now,
+                    completedAt: now,
+                    checkpointId: null,
+                    contextHandoffId: null,
+                  },
+                },
+                {
+                  id: EventId.make("fork-unreadable-later-attempt"),
+                  type: "run-attempt.created",
+                  threadId,
+                  runId,
+                  nodeId: rootNodeId,
+                  providerInstanceId: instanceId,
+                  occurredAt: now,
+                  payload: {
+                    id: attemptId,
+                    nativeThreadId: "native-deleted-source",
+                    runId,
+                    attemptOrdinal: 1,
+                    rootNodeId,
+                    providerInstanceId: instanceId,
+                    providerThreadId,
+                    providerTurnId,
+                    reason: "initial",
+                    status: "completed",
+                    startedAt: now,
+                    completedAt: now,
+                  },
+                },
+                {
+                  id: EventId.make("fork-unreadable-later-turn"),
+                  type: "provider-turn.updated",
+                  threadId,
+                  runId,
+                  occurredAt: now,
+                  payload: {
+                    id: providerTurnId,
+                    providerThreadId,
+                    nodeId: rootNodeId,
+                    runAttemptId: attemptId,
+                    nativeTurnRef: { driver, nativeId: "native-later-turn", strength: "strong" },
+                    ordinal: 2,
+                    status: "completed",
+                    startedAt: now,
+                    completedAt: now,
+                  },
+                },
+              ],
+            });
+            // The clone must stop before this turn, but the source can no longer be read.
+            unreadableThreadId = threadId;
+          }),
+      });
+      assert.equal(forkCalls, 0);
+      assert.equal(projection.contextTransfers[0]?.resolution?.strategy, "portable_context");
+      assert.include(projection.contextTransfers[0]?.portableReason ?? "", "could not be read");
+    }),
+);
+// SCIENT-FORK:END
+
+// SCIENT-FORK:START
+it.effect("a fork whose source thread is gone still forks natively from its frozen turns", () =>
+  Effect.gen(function* () {
+    let goneThreadId: ThreadId | undefined;
+    const { projection, forkCalls } = yield* runForkWithFailingNativeSource(0, {
+      wrapProjectionStore: (store) => ({
+        ...store,
+        getThreadRecords: (threadId, fields, filter) =>
+          threadId === goneThreadId
+            ? Effect.fail(new ProjectionStoreThreadNotFoundError({ threadId }))
+            : store.getThreadRecords(threadId, fields, filter),
+      }),
+      afterAdmission: ({ threadId }) =>
+        Effect.sync(() => {
+          goneThreadId = threadId;
+        }),
+    });
+    assert.equal(forkCalls, 1);
+    assert.equal(projection.contextTransfers[0]?.resolution?.strategy, "native_fork");
+  }),
+);
+
+it.effect(
+  "a fork whose source cannot be read when its first message is sent hands off context",
+  () =>
+    Effect.gen(function* () {
+      const { projection, forkCalls } = yield* runForkWithFailingNativeSource(0, {
+        wrapProjectionStore: (store) => ({
+          ...store,
+          // Only the fork's first-message admission reads the source's provider sessions.
+          getThreadRecords: (threadId, fields, filter) =>
+            threadId === ThreadId.make("fork-missing-source") &&
+            fields.some((field) => field === "providerSessions")
+              ? Effect.fail(new ProjectionStoreReadError({ threadId }))
+              : store.getThreadRecords(threadId, fields, filter),
+        }),
+        afterAdmission: () => Effect.void,
+      });
+      assert.equal(forkCalls, 0);
+      assert.equal(projection.contextTransfers[0]?.resolution?.strategy, "portable_context");
+    }),
+);
+// SCIENT-FORK:END
 
 // SCIENT-FORK:START — a Scient fork carries the source's visible history, so these
 // fixtures give the source run a user message to carry.
@@ -2765,6 +2943,11 @@ it.effect(
       const targetThreadId = ThreadId.make("fork-head-target");
       const providerThreadId = ProviderThreadId.make("fork-head-native-thread");
       const sourceRunId = RunId.make("fork-head-source-run");
+      // SCIENT-FORK:START — native boundary identities for the source run.
+      const sourceRootNodeId = NodeId.make("fork-head-source-root");
+      const sourceAttemptId = RunAttemptId.make("fork-head-source-attempt");
+      const sourceProviderTurnId = ProviderTurnId.make("fork-head-source-turn");
+      // SCIENT-FORK:END
 
       yield* orchestrator.dispatch({
         type: "thread.create",
@@ -2819,8 +3002,11 @@ it.effect(
               modelSelection,
               providerThreadId,
               userMessageId: MessageId.make("fork-head-source-message"),
-              rootNodeId: null,
-              activeAttemptId: null,
+              // SCIENT-FORK:START — Scient forks natively only from a completed native turn
+              // whose attempt and provider turn identify the exact boundary.
+              rootNodeId: sourceRootNodeId,
+              activeAttemptId: sourceAttemptId,
+              // SCIENT-FORK:END
               status: "completed",
               queuePosition: null,
               requestedAt: now,
@@ -2830,7 +3016,7 @@ it.effect(
               contextHandoffId: null,
             },
           },
-          // SCIENT-FORK:START
+          // SCIENT-FORK:START — the source run's message, native attempt and provider turn.
           scientForkSourceMessage({
             threadId: sourceThreadId,
             runId: sourceRunId,
@@ -2838,6 +3024,49 @@ it.effect(
             messageId: MessageId.make("fork-head-source-message"),
             occurredAt: now,
           }),
+          {
+            id: EventId.make("fork-head-source-attempt"),
+            type: "run-attempt.created",
+            threadId: sourceThreadId,
+            runId: sourceRunId,
+            nodeId: sourceRootNodeId,
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: {
+              id: sourceAttemptId,
+              nativeThreadId: "native-head-source",
+              runId: sourceRunId,
+              attemptOrdinal: 1,
+              rootNodeId: sourceRootNodeId,
+              providerInstanceId: instanceId,
+              providerThreadId,
+              providerTurnId: sourceProviderTurnId,
+              reason: "initial",
+              status: "completed",
+              startedAt: now,
+              completedAt: now,
+            },
+          },
+          {
+            id: EventId.make("fork-head-source-turn"),
+            type: "provider-turn.updated",
+            threadId: sourceThreadId,
+            runId: sourceRunId,
+            occurredAt: now,
+            payload: {
+              id: sourceProviderTurnId,
+              providerThreadId,
+              nodeId: sourceRootNodeId,
+              runAttemptId: sourceAttemptId,
+              // SCIENT-FORK: a synthetic strong ref. Real Antigravity sessions record weak turn
+              // refs (generic ACP keeps no native turn id), so their forks stay portable.
+              nativeTurnRef: { driver, nativeId: "native-head-source-turn", strength: "strong" },
+              ordinal: 1,
+              status: "completed",
+              startedAt: now,
+              completedAt: now,
+            },
+          },
           // SCIENT-FORK:END
         ],
       });
@@ -2864,12 +3093,8 @@ it.effect(
       });
 
       const target = yield* orchestrator.getThreadProjection(targetThreadId);
-      // SCIENT-FORK:START — a Scient fork forks natively only at an exact native turn, which
-      // this agent cannot fork, so it carries its frozen history instead.
-      assert.equal(target.contextTransfers[0]?.resolution?.strategy, "portable_context");
-      assert.lengthOf(target.contextHandoffs, 1);
-      assert.isNull(target.providerThreads[0]?.forkedFrom);
-      // SCIENT-FORK:END
+      assert.lengthOf(target.contextHandoffs, 0);
+      assert.equal(target.providerThreads[0]?.forkedFrom?.providerThreadId, providerThreadId);
     }).pipe(
       Effect.provide(
         ProviderReplayHarness.layerWithRegistry(
@@ -2913,6 +3138,11 @@ it.effect(
       const providerThreadId = ProviderThreadId.make("fork-negotiated-native-thread");
       const sourceRunId = RunId.make("fork-negotiated-source-run");
       const sessionId = ProviderSessionId.make("fork-negotiated-session");
+      // SCIENT-FORK:START — native boundary identities for the source run.
+      const sourceRootNodeId = NodeId.make("fork-negotiated-source-root");
+      const sourceAttemptId = RunAttemptId.make("fork-negotiated-source-attempt");
+      const sourceProviderTurnId = ProviderTurnId.make("fork-negotiated-source-turn");
+      // SCIENT-FORK:END
 
       yield* orchestrator.dispatch({
         type: "thread.create",
@@ -2995,8 +3225,11 @@ it.effect(
               modelSelection,
               providerThreadId,
               userMessageId: MessageId.make("fork-negotiated-source-message"),
-              rootNodeId: null,
-              activeAttemptId: null,
+              // SCIENT-FORK:START — Scient forks natively only from a completed native turn
+              // whose attempt and provider turn identify the exact boundary.
+              rootNodeId: sourceRootNodeId,
+              activeAttemptId: sourceAttemptId,
+              // SCIENT-FORK:END
               status: "completed",
               queuePosition: null,
               requestedAt: now,
@@ -3006,7 +3239,7 @@ it.effect(
               contextHandoffId: null,
             },
           },
-          // SCIENT-FORK:START
+          // SCIENT-FORK:START — the source run's message, native attempt and provider turn.
           scientForkSourceMessage({
             threadId: sourceThreadId,
             runId: sourceRunId,
@@ -3014,6 +3247,53 @@ it.effect(
             messageId: MessageId.make("fork-negotiated-source-message"),
             occurredAt: now,
           }),
+          {
+            id: EventId.make("fork-negotiated-source-attempt"),
+            type: "run-attempt.created",
+            threadId: sourceThreadId,
+            runId: sourceRunId,
+            nodeId: sourceRootNodeId,
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: {
+              id: sourceAttemptId,
+              nativeThreadId: "native-negotiated-source",
+              runId: sourceRunId,
+              attemptOrdinal: 1,
+              rootNodeId: sourceRootNodeId,
+              providerInstanceId: instanceId,
+              providerThreadId,
+              providerTurnId: sourceProviderTurnId,
+              reason: "initial",
+              status: "completed",
+              startedAt: now,
+              completedAt: now,
+            },
+          },
+          {
+            id: EventId.make("fork-negotiated-source-turn"),
+            type: "provider-turn.updated",
+            threadId: sourceThreadId,
+            runId: sourceRunId,
+            occurredAt: now,
+            payload: {
+              id: sourceProviderTurnId,
+              providerThreadId,
+              nodeId: sourceRootNodeId,
+              runAttemptId: sourceAttemptId,
+              // SCIENT-FORK: a synthetic strong ref. Real Antigravity sessions record weak turn
+              // refs (generic ACP keeps no native turn id), so their forks stay portable.
+              nativeTurnRef: {
+                driver,
+                nativeId: "native-negotiated-source-turn",
+                strength: "strong",
+              },
+              ordinal: 1,
+              status: "completed",
+              startedAt: now,
+              completedAt: now,
+            },
+          },
           // SCIENT-FORK:END
         ],
       });
@@ -3040,12 +3320,8 @@ it.effect(
       });
 
       const target = yield* orchestrator.getThreadProjection(targetThreadId);
-      // SCIENT-FORK:START — a Scient fork forks natively only at an exact native turn, which
-      // this agent cannot fork, so it carries its frozen history instead.
-      assert.equal(target.contextTransfers[0]?.resolution?.strategy, "portable_context");
-      assert.lengthOf(target.contextHandoffs, 1);
-      assert.isNull(target.providerThreads[0]?.forkedFrom);
-      // SCIENT-FORK:END
+      assert.lengthOf(target.contextHandoffs, 0);
+      assert.equal(target.providerThreads[0]?.forkedFrom?.providerThreadId, providerThreadId);
     }).pipe(
       Effect.provide(
         ProviderReplayHarness.layerWithRegistry(
@@ -3103,6 +3379,8 @@ it.effect(
             occurredAt: now,
             payload: {
               id: attemptId,
+              // SCIENT-FORK: Scient freezes a native fork only from attempts on the native thread.
+              nativeThreadId: "native-rolled-back-source",
               runId,
               attemptOrdinal: 1,
               rootNodeId,
@@ -3125,7 +3403,14 @@ it.effect(
               providerThreadId,
               nodeId: rootNodeId,
               runAttemptId: attemptId,
-              nativeTurnRef: null,
+              // SCIENT-FORK: Scient freezes a native fork only from an exact native turn. This
+              // strong ref is synthetic: real Antigravity sessions record weak turn refs (generic
+              // ACP keeps no native turn id), so their forks stay portable.
+              nativeTurnRef: {
+                driver,
+                nativeId: `native-rolled-back-turn-${ordinal}`,
+                strength: "strong" as const,
+              },
               ordinal,
               status: "completed" as const,
               startedAt: now,
@@ -3224,7 +3509,8 @@ it.effect(
               modelSelection,
               providerThreadId,
               userMessageId: MessageId.make("fork-rolled-back-source-message"),
-              rootNodeId: null,
+              // SCIENT-FORK: the root node of the source run's native turn.
+              rootNodeId: NodeId.make("fork-rolled-back-root-1"),
               activeAttemptId: RunAttemptId.make("fork-rolled-back-attempt-1"),
               status: "completed",
               queuePosition: null,

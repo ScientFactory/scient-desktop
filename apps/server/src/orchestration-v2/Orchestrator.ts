@@ -10585,17 +10585,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }),
       ),
     );
-    const frozenPortableReason =
+    // SCIENT-FORK:START — a frozen fork reads its live source for negotiated fork support and later
+    // turns. A deleted source leaves only the frozen turns; an unreadable one leaves them unknown.
+    const frozenLiveSource =
       frozenFork && pendingForkTransfer !== undefined
-        ? frozenForkPortableReason({
-            frozenSource,
-            sourceThreadId: pendingForkTransfer.sourceThreadId,
-            sourceRunId: pendingForkTransfer.sourcePoint.runId,
-            targetInstanceId: modelSelection.instanceId,
-            targetDriver: adapter.driver,
-            capabilities,
-          })
+        ? yield* projectionStore
+            .getThreadRecords(pendingForkTransfer.sourceThreadId, [
+              "runs",
+              "attempts",
+              "providerTurns",
+              "providerSessions",
+            ])
+            .pipe(
+              Effect.catchTags({
+                ProjectionStoreThreadNotFoundError: () =>
+                  Effect.succeed({
+                    runs: [],
+                    attempts: [],
+                    providerTurns: [],
+                    providerSessions: [],
+                  }),
+              }),
+              Effect.orElseSucceed(() => undefined),
+            )
         : undefined;
+    // SCIENT-FORK:END
     const sourceRunsAfterFork =
       sourceProjection === null
         ? []
@@ -10623,7 +10637,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ) ?? false);
     // Agents can advertise native forks only when a session negotiates them.
     const forkCapabilities =
-      sourceProjection?.providerSessions.find(
+      // SCIENT-FORK: a frozen fork has no source projection; its live source holds the session.
+      (sourceProjection ?? frozenLiveSource)?.providerSessions.find(
         (session) =>
           session.id === sourceProviderThread?.providerSessionId &&
           session.providerInstanceId === modelSelection.instanceId,
@@ -10632,6 +10647,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const sourceSessionLostForkHistory =
       !forkCapabilities.checkpointing.providerCanRollbackConversation &&
       sourceRunsAfterFork.some((run) => run.status === "rolled_back");
+    // SCIENT-FORK:START
+    const frozenPortableReason =
+      frozenFork && pendingForkTransfer !== undefined
+        ? frozenForkPortableReason({
+            frozenSource,
+            sourceThreadId: pendingForkTransfer.sourceThreadId,
+            sourceRunId: pendingForkTransfer.sourcePoint.runId,
+            targetInstanceId: modelSelection.instanceId,
+            targetDriver: adapter.driver,
+            capabilities: forkCapabilities,
+            liveSource: frozenLiveSource,
+          })
+        : undefined;
+    // SCIENT-FORK:END
     const forkExecution =
       frozenFork && frozenPortableReason !== undefined
         ? yield* mapDispatchError(command)(
