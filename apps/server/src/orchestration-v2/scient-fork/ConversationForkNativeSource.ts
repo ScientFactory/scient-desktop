@@ -16,7 +16,12 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { canForkNatively, forkSourceFacts, isActiveRun } from "../CommandPolicy.ts";
+import {
+  canForkBusySourceNatively,
+  canForkNatively,
+  forkSourceFacts,
+  isActiveRun,
+} from "../CommandPolicy.ts";
 import type { ConversationForkSource } from "./ConversationForkPlan.ts";
 
 export type FrozenConversationForkNativeSource = OrchestrationV2FrozenForkSource;
@@ -410,6 +415,16 @@ export function frozenForkDecisionSource<Live extends FrozenForkDecisionSource>(
           )),
     ],
   };
+}
+
+/** T3 forks a running source natively only where the agent cuts at the boundary's own id (Codex,
+ * Claude), so their clones hold no later turn whatever the source does meanwhile. */
+export function frozenForkCutsExactly(
+  frozen: FrozenConversationForkNativeSource,
+  capabilities: OrchestrationV2ProviderCapabilities,
+): boolean {
+  const boundary = frozen.sourceProviderTurns.find((turn) => turn.id === frozen.providerTurnId);
+  return canForkBusySourceNatively(capabilities, boundary?.nativeTurnRef != null);
 }
 
 /** Whether a run started in the frozen session between two reads: a new run, or one that was

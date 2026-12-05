@@ -24,6 +24,7 @@ import type {
 import type { ProviderTurnStartError } from "../ProviderTurnStartService.ts";
 import type { ContextHandoffItem } from "./ContextHistoryCandidates.ts";
 import {
+  frozenForkCutsExactly,
   frozenForkDecisionSource,
   frozenForkPortableReason,
   frozenForkRunStarted,
@@ -157,9 +158,13 @@ export const startFrozenConversationFork = Effect.fn(
         runtimePolicy: resolvedRuntimePolicy,
       }),
     );
-    // An adapter may copy all the session holds when it clones (Pi, Kiro), so the clone is kept
-    // only when no source run started while it ran.
-    const settled = forked._tag === "Success" ? yield* readDecisionSource : decisionSource;
+    // Other agents may copy all the session holds when they clone (Pi, Kiro), so their clone is
+    // kept only when no source run started while it ran.
+    const settled =
+      forked._tag === "Success" &&
+      !frozenForkCutsExactly(frozen, session.providerSession.capabilities)
+        ? yield* readDecisionSource
+        : decisionSource;
     if (
       forked._tag === "Success" &&
       settled !== undefined &&

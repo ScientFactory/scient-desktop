@@ -7,6 +7,7 @@ import {
   EventId,
   MessageId,
   NodeId,
+  type OrchestrationV2ProviderCapabilities,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -2429,6 +2430,7 @@ const runForkWithFailingNativeSource = (
       readonly driver: ProviderDriverKind;
     }) => Effect.Effect<void, EventSink.EventSinkV2Error, EventSink.EventSinkV2>;
     readonly wrapProjectionStore: (store: ProjectionStoreV2Shape) => ProjectionStoreV2Shape;
+    readonly capabilities?: OrchestrationV2ProviderCapabilities;
   },
 ) => {
   const driver = ProviderDriverKind.make("claudeAgent");
@@ -2441,7 +2443,8 @@ const runForkWithFailingNativeSource = (
   const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
     instanceId,
     driver,
-    getCapabilities: () => Effect.succeed(ClaudeProviderCapabilitiesV2),
+    // SCIENT-FORK: a test may give the agent other fork support.
+    getCapabilities: () => Effect.succeed(scient?.capabilities ?? ClaudeProviderCapabilitiesV2),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (input) =>
       Effect.gen(function* () {
@@ -2457,7 +2460,8 @@ const runForkWithFailingNativeSource = (
             status: "ready",
             cwd: "/tmp/fork-missing-native-source",
             model: modelSelection.model,
-            capabilities: ClaudeProviderCapabilitiesV2,
+            // SCIENT-FORK: a test may give the agent other fork support.
+            capabilities: scient?.capabilities ?? ClaudeProviderCapabilitiesV2,
             createdAt: now,
             updatedAt: now,
             lastError: null,
@@ -2901,17 +2905,45 @@ it.effect(
 
 // The start reads the source before and after the clone; `laterRunFrom` adds a source run from
 // that read on. No turn follows the fork point, so Pi and Kiro would copy that run's prompt.
-const runForkWhileSourceStarts = (laterRunFrom: number) => {
+const headCopyingAgent = {
+  ...ClaudeProviderCapabilitiesV2,
+  threads: { ...ClaudeProviderCapabilitiesV2.threads, canForkWhileSourceRunning: false },
+};
+const runForkWhileSourceStarts = (
+  laterRunFrom: number,
+  options: {
+    readonly capabilities?: OrchestrationV2ProviderCapabilities;
+    // A later turn without a native cursor, as a refused Pi /compact leaves; Pi cuts past it.
+    readonly uncutLaterTurn?: boolean;
+  } = {},
+) => {
   let decisionReads = 0;
   return runForkWithFailingNativeSource(0, {
+    capabilities: options.capabilities ?? headCopyingAgent,
     wrapProjectionStore: (store) => ({
       ...store,
       getThreadRecords: (threadId, fields, filter) => {
         const read = store.getThreadRecords(threadId, fields, filter);
         if (threadId !== ThreadId.make("fork-missing-source") || fields.length !== 4) return read;
         decisionReads += 1;
-        if (decisionReads < laterRunFrom) return read;
-        return read.pipe(
+        const withTurn =
+          options.uncutLaterTurn === true
+            ? read.pipe(
+                Effect.map((records) => {
+                  const { providerTurns } =
+                    records as unknown as ProjectionRecords<"providerTurns">;
+                  const later = {
+                    ...providerTurns[0]!,
+                    id: ProviderTurnId.make("fork-race-uncut-turn"),
+                    ordinal: 2,
+                    nativeTurnRef: null,
+                  };
+                  return { ...records, providerTurns: [...providerTurns, later] } as typeof records;
+                }),
+              )
+            : read;
+        if (decisionReads < laterRunFrom) return withTurn;
+        return withTurn.pipe(
           Effect.map((records) => {
             const { runs } = records as unknown as ProjectionRecords<"runs">;
             const source = runs[0]!;
@@ -2939,6 +2971,27 @@ it.effect("a fork keeps its native clone while no source run starts", () =>
     );
     assert.equal(forkCalls, 1);
     assert.equal(decisionReads, 2);
+    assert.equal(projection.contextTransfers[0]?.resolution?.strategy, "native_fork");
+  }),
+);
+
+it.effect("a fork drops its native clone when a run starts past an uncut later turn", () =>
+  Effect.gen(function* () {
+    const { projection, decisionReads } = yield* runForkWhileSourceStarts(2, {
+      uncutLaterTurn: true,
+    });
+    assert.equal(decisionReads, 2);
+    assert.equal(projection.contextTransfers[0]?.resolution?.strategy, "portable_context");
+  }),
+);
+
+it.effect("an agent that cuts at the fork point keeps its clone when a source run starts", () =>
+  Effect.gen(function* () {
+    const { projection, forkCalls, decisionReads } = yield* runForkWhileSourceStarts(2, {
+      capabilities: ClaudeProviderCapabilitiesV2,
+    });
+    assert.equal(forkCalls, 1);
+    assert.equal(decisionReads, 1);
     assert.equal(projection.contextTransfers[0]?.resolution?.strategy, "native_fork");
   }),
 );
