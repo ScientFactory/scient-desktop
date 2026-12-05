@@ -520,6 +520,11 @@
       "purpose": "Offer agents to build a connector when none reaches a service, or to fix one that fails."
     },
     {
+      "path": "apps/server/src/provider/ScientAgentCopy.ts",
+      "anchor": "Services: connectors; app MCP settings only if asked",
+      "purpose": "Route service connections through Scient connectors and restrict scient_mcp_server_update to explicit app MCP settings edits."
+    },
+    {
       "path": "apps/server/src/scient/accounts/agent/connectorAuthoring.ts",
       "anchor": "export const copyConnector",
       "purpose": "Serve scient_connector_copy, check and save from the Accounts toolkit, in the chat's own folder."
