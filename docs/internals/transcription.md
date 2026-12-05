@@ -12,6 +12,27 @@ connected environment's designated Accounts key or external credential
 reference. Mobile Set Key updates that slot and the server resolves its key
 when handling an upload.
 
+## Podcast narration
+
+A saved podcast uses a project Markdown document with episode and script-version
+IDs in its front matter. The script body is the narration input. The collection
+discovers Markdown and MP3 files in `Podcasts/`. Legacy thread and Markdown
+readers provide playback for older episodes. The panel’s **Write script**
+action keeps the editable script in the draft until generation starts.
+
+Phonon and API-key narration for current script versions use `PodcastJobs` on the
+project host. Both the panel and the podcast agent tools use that service.
+The server uses FFmpeg to encode speech and publishes audio against the matching
+saved script. Jobs persist state and staged audio in the project. After a
+restart, status can identify an interrupted job or a completed pair. Retrying
+an interruption or a staged save is explicit. An agent job’s account scope
+remains attached to its originating authorization.
+
+Kokoro renders in the web worker. An unfinished local render depends on that
+client, while its saved input and completed files remain project files.
+Cloud adapters receive the script in bounded pieces and resolve credentials
+on the project host. ChatGPT subscription narration has no adapter here.
+
 ## Recording jobs
 
 The server accepts authenticated commands at `POST /api/transcription/jobs`.

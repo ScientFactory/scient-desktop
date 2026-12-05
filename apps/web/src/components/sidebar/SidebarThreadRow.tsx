@@ -58,10 +58,10 @@ import {
   ClockIcon,
   FolderGit2Icon,
   GitBranchIcon,
-  LoaderCircleIcon,
   MessageCircleQuestionIcon,
   PinIcon,
   PinOffIcon,
+  PodcastIcon,
   ShieldQuestionIcon,
   SquarePenIcon,
   TerminalIcon,
@@ -650,7 +650,6 @@ const dropVerbBadge: Record<SidebarDropVerb, ReactNode> = {
 };
 
 const TOP_STATUS_ICONS = {
-  rendering: LoaderCircleIcon,
   connection: UnplugIcon,
   working: CircleDashedIcon,
   waiting: CircleDotDashedIcon,
@@ -664,16 +663,7 @@ const TOP_STATUS_ICONS = {
 
 function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: string }) {
   const Icon = TOP_STATUS_ICONS[props.icon];
-  return (
-    <Icon
-      aria-hidden
-      className={cn(
-        "shrink-0",
-        props.icon === "rendering" && "motion-safe:animate-spin",
-        props.className,
-      )}
-    />
-  );
+  return <Icon aria-hidden className={cn("shrink-0", props.className)} />;
 }
 
 type SidebarThreadRowProps = {
@@ -992,12 +982,6 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
         : render.status === "failed"
           ? gt("Audio failed · v{number}", { number: render.number })
           : gt("Rendering v{number}", { number: render.number }),
-    icon:
-      render.status === "ready"
-        ? ("done" as const)
-        : render.status === "failed"
-          ? ("failed" as const)
-          : ("rendering" as const),
     className:
       render.status === "failed"
         ? "text-error-foreground"
@@ -1017,7 +1001,7 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
           icon: "connection" as const,
           className: "text-muted-foreground",
         }
-      : (podcastStatus ?? runStatus);
+      : runStatus;
   const isWokeStatus = topStatus?.icon === "woke";
 
   const branchMismatch = resolveLocalCheckoutBranchMismatch({
@@ -1061,15 +1045,14 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
   const threadPrefetch = useThreadIntentPrefetch(threadRef);
   // A preview's sample thread does not exist on the server, so hovering it fetches nothing.
   const intentPrefetch = props.preview ? NO_INTENT_PREFETCH : threadPrefetch;
-  const revealPodcast = () => {
+  const revealPodcast = (event: ReactMouseEvent) => {
+    event.stopPropagation();
     if (!render) return;
     openPodcastRender(threadRef, render);
     useRightPanelStore.getState().openScient(threadRef, scientPodcastSurface);
+    onThreadActivate(threadRef);
   };
-  const handleClick = (event: ReactMouseEvent) => {
-    if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) revealPodcast();
-    onThreadClick(event, threadRef);
-  };
+  const handleClick = (event: ReactMouseEvent) => onThreadClick(event, threadRef);
   const handleAcknowledgeWokeClick = (event: ReactMouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
@@ -1093,7 +1076,6 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
     }
     if (event.key !== "Enter" && event.key !== " ") return;
     event.preventDefault();
-    revealPodcast();
     onThreadActivate(threadRef);
   };
   const handleDoubleClick = (event: ReactMouseEvent) => {
@@ -1582,14 +1564,14 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
             BackgroundThreadAnnouncer and the open thread's
             timeline speak status changes instead. */}
         {topStatus.label}
-        {!render && (status === "preparing" || status === "working") ? (
+        {status === "preparing" || status === "working" ? (
           <span aria-hidden>
             <WorkingDuration
               environmentId={thread.environmentId}
               startedAt={resolveWorkingStartedAt(thread)}
             />
           </span>
-        ) : !render && status === "waiting" ? (
+        ) : status === "waiting" ? (
           <span aria-hidden>
             <WorkingDuration
               environmentId={thread.environmentId}
@@ -1600,6 +1582,26 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
       </span>
     )
   ) : null;
+  const podcastAction = podcastStatus && (
+    <SharedTooltipTrigger
+      side="right"
+      label={podcastStatus.label}
+      render={
+        <button
+          type="button"
+          aria-label={podcastStatus.label}
+          onClick={revealPodcast}
+          onPointerDown={(event) => event.stopPropagation()}
+          className={cn(
+            "inline-flex size-5 shrink-0 items-center justify-center rounded-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+            podcastStatus.className,
+          )}
+        />
+      }
+    >
+      <PodcastIcon aria-hidden className="size-3.5" />
+    </SharedTooltipTrigger>
+  );
   const itemNode = (token: SidebarRowToken): ReactNode => {
     switch (token.id) {
       case "projectIcon":
@@ -1857,6 +1859,7 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
                 <T>Regenerating title</T>
               </span>
             ) : null}
+            {podcastAction}
             {sortable?.isDragging ? (
               dragDestination
             ) : (
@@ -2075,6 +2078,7 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
               {hostPressureIcon}
               {renderLine("top", topTokens.slice(leadingTopTokens))}
             </div>
+            {podcastAction}
             {sortable?.isDragging ? (
               dragDestination
             ) : (

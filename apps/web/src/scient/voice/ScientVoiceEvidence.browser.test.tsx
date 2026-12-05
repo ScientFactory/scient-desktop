@@ -677,7 +677,10 @@ it("offers ready local, cloud and ChatGPT recording routes and keeps downloadabl
     .getByRole("heading", { name: "Recordings", exact: true, level: 2 })
     .element()
     .closest("section")!;
-  await page.elementLocator(section).getByRole("combobox", { name: "Recording engine" }).click();
+  await page
+    .elementLocator(section)
+    .getByRole("combobox", { name: "Transcribe recordings with" })
+    .click();
   // Downloads live in Speech models, not beside the default picker.
   expect([...section.querySelectorAll("button")].map((button) => button.textContent)).not.toContain(
     "Download",

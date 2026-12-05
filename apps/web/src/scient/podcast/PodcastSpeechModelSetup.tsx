@@ -40,7 +40,15 @@ export async function downloadPodcastModel(model: SpeechModel, signal?: AbortSig
   }
 }
 
-export function PodcastSpeechModelSetup({ model }: { model: SpeechModel }) {
+export function PodcastSpeechModelSetup({
+  model,
+  usage,
+  label,
+}: {
+  model: SpeechModel;
+  usage?: "primary" | "fallback";
+  label?: string;
+}) {
   const gt = useGT();
   const [status, setStatus] = useState<ModelStatus | null>(null);
   const [downloading, setDownloading] = useState(false);
@@ -74,17 +82,18 @@ export function PodcastSpeechModelSetup({ model }: { model: SpeechModel }) {
       await downloadPodcastModel(model);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : gt("Couldn’t download the speech model."));
-    } finally {
-      setDownloading(false);
     }
+    setDownloading(false);
   };
 
-  if (status?.ready && !downloading)
+  if (status?.ready && !downloading) {
+    if (usage) return null;
     return (
       <span className="text-sm text-muted-foreground">
-        <T>Ready</T>
+        <T>Installed</T>
       </span>
     );
+  }
   if (downloading || status?.downloading) {
     return (
       <span role="status" className="text-sm text-muted-foreground">
@@ -97,9 +106,21 @@ export function PodcastSpeechModelSetup({ model }: { model: SpeechModel }) {
       </span>
     );
   }
+  if (usage && !status && !error) return null;
+  const downloadLabel = label
+    ? error
+      ? gt("Retry downloading {name}", { name: label })
+      : gt("Download {name}", { name: label })
+    : undefined;
   return (
     <div className="grid justify-items-start gap-1">
-      <Button type="button" size="sm" variant="outline" onClick={() => void download()}>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        aria-label={downloadLabel}
+        onClick={() => void download()}
+      >
         {error ? gt("Retry download") : gt("Download model")}
       </Button>
       {error && (

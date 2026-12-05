@@ -109,7 +109,9 @@ export const generatedThreadTitle = (raw: string) => {
     : Effect.succeed(title);
 };
 
-export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
+export function fromRunner(name: string, run: Runner): ProviderTextGeneration & {
+  generatePodcastText: NonNullable<ProviderTextGeneration["generatePodcastText"]>;
+} {
   const generateCommitMessage: ProviderTextGeneration["generateCommitMessage"] = Effect.fn(
     `${name}.generateCommitMessage`,
   )(function* (input) {
@@ -241,6 +243,13 @@ export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
   });
 
   return {
+    generatePodcastText: Effect.fn(`${name}.generatePodcastText`)(function (input) {
+      return run({
+        ...input,
+        operation: "generatePodcastText",
+        outputSchema: Schema.Struct({ reply: Schema.String }),
+      });
+    }),
     generateCommitMessage,
     generatePrContent,
     generateBranchName,

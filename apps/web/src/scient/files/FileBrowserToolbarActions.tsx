@@ -1,5 +1,5 @@
 import { T, useGT } from "gt-react";
-import { FilePlus2Icon, FolderPlusIcon, FolderSyncIcon } from "lucide-react";
+import { FilePlus2Icon, FolderPlusIcon, FolderSyncIcon, PodcastIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -71,6 +71,7 @@ function MenuButton(props: {
 /** Starts a Markdown or LaTeX document in the selected folder. */
 export function NewDocumentButton(props: {
   readonly onChoose: (choice: NewDocumentChoice) => void;
+  readonly onPodcast?: (() => void) | undefined;
 }) {
   const gt = useGT();
   return (
@@ -80,6 +81,12 @@ export function NewDocumentButton(props: {
     >
       <MenuPopup align="start" sideOffset={6} className="min-w-48">
         <NewDocumentMenuItems onChoose={props.onChoose} />
+        {props.onPodcast && (
+          <MenuItem onClick={props.onPodcast}>
+            <PodcastIcon aria-hidden />
+            <T>Podcast</T>
+          </MenuItem>
+        )}
       </MenuPopup>
     </MenuButton>
   );

@@ -1,6 +1,7 @@
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as HandoffTestkit from "../../../peer/handoff/ThreadHandoff.testkit.ts";
 import { TranscriptionJobs } from "../../../transcription/TranscriptionJobs.ts";
+import { PodcastJobs } from "../../../scient/podcast/PodcastJobs.ts";
 // SCIENT-FORK:START — Scient Accounts: keep MCP fixtures away from native credential stores.
 import * as AccountsTestkit from "../../../scient/accounts/Accounts.testkit.ts";
 // SCIENT-FORK:END
@@ -87,6 +88,7 @@ const layerRepositories = Layer.mock(SourceControlRepositoryService.SourceContro
 
 const StubServicesLive = Layer.mergeAll(
   Layer.mock(TranscriptionJobs)({}),
+  Layer.mock(PodcastJobs)({}),
   // SCIENT-FORK:START — Scient Accounts: use an in-memory account owner.
   AccountsTestkit.layer,
   // SCIENT-FORK:END

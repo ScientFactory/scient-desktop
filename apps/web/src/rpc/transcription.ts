@@ -163,6 +163,7 @@ type Commands = {
     model: string;
     language: string;
     cloudEngineId?: string;
+    providerInstanceId?: ProviderInstanceId;
     resume?: string;
     revisionMode?: "resume" | "rerun";
     rule?: "meetily" | "fixed" | "short";
@@ -183,6 +184,7 @@ type Commands = {
     model: string;
     language: string;
     cloudEngineId?: string;
+    providerInstanceId?: ProviderInstanceId;
     mode?: "off";
     correctionModel?: ModelSelection;
     useWords?: boolean;

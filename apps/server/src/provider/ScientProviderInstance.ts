@@ -44,6 +44,11 @@ export interface ScientProviderInstance extends ProviderInstance {
     Effect.Error<ReturnType<typeof openCodexAppServerConnection>>,
     Scope.Scope
   >;
+  readonly narratePodcast?: (
+    text: string,
+    speaker: "first" | "second",
+    voice?: import("@t3tools/contracts").PhononPodcastVoice,
+  ) => Effect.Effect<Uint8Array, import("@t3tools/contracts").PodcastNarrationError>;
   readonly voiceDictation?: ProviderVoiceDictation | undefined;
   readonly liveVoiceHost?: ProviderLiveVoiceHost | undefined;
 }

@@ -1,6 +1,30 @@
 {
   "packageOverrides": [
     {
+      "name": "@breezystack/lamejs",
+      "version": "1.2.7",
+      "sourceUrl": "https://github.com/gideonstele/lamejs/tree/1fb0ef5fa177413107e2e107d054a9b994e3f79c",
+      "generatedNotices": [
+        {
+          "licenseId": "LGPL-3.0-only",
+          "preamble": [
+            "Scient's podcast renderer uses @breezystack/lamejs, derived from Alex Zhukov's JavaScript port of the LAME MP3 encoder. LAME project: https://lame.sourceforge.io/.",
+            "The dependency is shipped as the unmodified JavaScript module from the npm release. Release source revision: 1fb0ef5fa177413107e2e107d054a9b994e3f79c."
+          ]
+        }
+      ]
+    },
+    {
+      "name": "kokoro-js",
+      "version": "1.2.1",
+      "sourceUrl": "https://github.com/hexgrad/kokoro/tree/664c76a704021239ba59c84dcbaa4d3dece01fe9"
+    },
+    {
+      "name": "phonemizer",
+      "version": "1.2.1",
+      "sourceUrl": "https://github.com/xenova/phonemizer.js/tree/6835144b7ee9043129222549c1ed2f6a27216278"
+    },
+    {
       "name": "onnxruntime-web",
       "version": "1.22.0-dev.20250409-89f8206ba4",
       "sourceUrl": "https://github.com/Microsoft/onnxruntime/blob/main/LICENSE",
@@ -903,6 +927,35 @@
     }
   ],
   "customNotices": [
+    {
+      "bundles": ["desktop", "web"],
+      "name": "Kokoro-82M v1.0 ONNX weights, tokenizer and voices",
+      "version": "1939ad2a8e416c0acfeecc08a694d14ef25f2231",
+      "license": "Apache-2.0",
+      "sourceUrl": "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/tree/1939ad2a8e416c0acfeecc08a694d14ef25f2231",
+      "generatedNotices": [
+        {
+          "licenseId": "Apache-2.0",
+          "preamble": [
+            "Optional Kokoro model assets are downloaded from ONNX Community. Original model: https://huggingface.co/hexgrad/Kokoro-82M."
+          ]
+        }
+      ]
+    },
+    {
+      "bundles": ["desktop", "web"],
+      "name": "eSpeak NG (embedded in phonemizer 1.2.1)",
+      "license": "GPL-3.0-or-later",
+      "sourceUrl": "https://github.com/espeak-ng/espeak-ng",
+      "generatedNotices": [
+        {
+          "licenseId": "GPL-3.0-only",
+          "preamble": [
+            "phonemizer 1.2.1 includes a WebAssembly build of eSpeak NG Text-to-Speech. The eSpeak NG project licenses its speech engine under the GNU GPL version 3 or later. Phonemizer wrapper source and bundled runtime: https://github.com/xenova/phonemizer.js/tree/6835144b7ee9043129222549c1ed2f6a27216278."
+          ]
+        }
+      ]
+    },
     {
       "bundles": ["desktop", "mobile"],
       "license": "MIT",

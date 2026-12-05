@@ -1,4 +1,3 @@
-import { scientRecordingsSurface } from "~/scient/rightPanel/surfaces";
 import { useComposerCitations } from "./chat/useComposerCitations";
 // SCIENT-FORK:START — consented update restarts: save barriers and restart receipts.
 import { DesktopWorkspaceReadiness } from "./desktop/DesktopWorkspaceReadiness";
@@ -228,6 +227,8 @@ import {
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type SetStateAction,
+  lazy,
+  Suspense,
   use,
   useEffect,
   useLayoutEffect,
@@ -290,7 +291,12 @@ import { previewRuntimeTabId } from "../browser/previewRuntimeTabId";
 import { useBrowserHistoryProjectLink } from "~/scient/browser/useBrowserHistoryProjectLink";
 import { renameInTabHistory, useRightPanelTabHistory } from "~/scient/rightPanel/tabHistory";
 import { PanelFilesLayout } from "~/scient/rightPanel/PanelFilesColumn";
-import { PodcastDialogHost, PodcastPanelContent } from "~/scient/podcast/PodcastDialog";
+import {
+  openPodcastCollection,
+  openThreadPodcast,
+  type PodcastStart,
+} from "~/scient/podcast/threadPodcastDraft";
+import { OpenPodcastContext } from "~/scient/podcast/podcastEntryPoint";
 import { usePanelTabShortcuts } from "~/scient/rightPanel/usePanelTabShortcuts";
 import { PanelTabNewWindowProvider } from "~/scient/multiWindow/PanelTabNewWindowItem";
 import { ThreadTasksBar } from "~/scient/threadTasks/ThreadTasksBar";
@@ -580,6 +586,12 @@ type ChatViewProps =
     };
 
 const DismissedFallbackWindowSchema = Schema.NullOr(Schema.String);
+
+const ThreadPodcastPanel = lazy(() =>
+  import("~/scient/podcast/ThreadPodcastPanel").then((module) => ({
+    default: module.ThreadPodcastPanel,
+  })),
+);
 
 // SCIENT-FORK: a cached banner callback must not capture ChatView's render scope.
 function incrementDismissTick(setTick: (update: (tick: number) => number) => void) {
@@ -2619,6 +2631,23 @@ function ChatViewContent(props: ChatViewProps) {
     scheduleComposerFocusStable();
   };
   const insertArtifactTemplateStable = useStableCallback(insertArtifactTemplate);
+  const draftPodcastPromptInChat = useStableCallback((request: string) => {
+    if (!composerRef.current?.insertTextAtEnd(request, { ensureLeadingBoundary: true })) {
+      toastManager.add({
+        type: "error",
+        title: gt("Unable to add to chat"),
+        description: gt("The composer is busy; try again once it is ready."),
+      });
+      return;
+    }
+    if (activeThreadRef) useRightPanelStore.getState().setMaximized(activeThreadRef, false);
+    scheduleComposerFocusStable();
+  });
+  const openPodcastForThread = useStableCallback((sources?: PodcastStart) => {
+    if (activeThreadRef && activeProject && activeWorkspaceRoot) {
+      openThreadPodcast(activeThreadRef, sources);
+    }
+  });
   const sendAppMessage = async (text: string) => {
     if (!isServerThread || activeThreadId === null) {
       throw new Error(gt("Messages from apps need a started thread."));
@@ -3877,12 +3906,13 @@ function ChatViewContent(props: ChatViewProps) {
     activeThread?.lineage.sideChat !== true &&
     !isSubagentThread &&
     serverConfig?.environment.capabilities.sideChats === true;
+  const readAuxiliaryChatSettings = useStableCallback(() => ({
+    runtimeMode,
+    modelSelection: composerRef.current?.getSendContext().selectedModelSelection,
+  }));
   const sideChat = useSideChat({
     threadRef: sideChatsOffered && isServerThread ? activeThreadRef : null,
-    readSettings: () => ({
-      runtimeMode,
-      modelSelection: composerRef.current?.getSendContext().selectedModelSelection,
-    }),
+    readSettings: readAuxiliaryChatSettings,
     onError: (message) => {
       if (activeThread) setThreadError(activeThread.id, message);
     },
@@ -4339,7 +4369,26 @@ function ChatViewContent(props: ChatViewProps) {
         threadId={activeThreadRef.threadId}
       />
     ) : renderedRightPanelSurface?.id === "scient:podcast" ? (
-      <PodcastPanelContent />
+      rightPanelOpen && activeRightPanelSurface?.id === "scient:podcast" ? (
+        <Suspense fallback={null}>
+          <ThreadPodcastPanel
+            key={activeThreadKey}
+            cwd={activeWorkspaceRoot}
+            project={activeProject}
+            threadRef={activeThreadRef}
+            detailThreadRef={routeThreadDetailRef}
+            collection={
+              renderedRightPanelSurface.kind === "scient" &&
+              renderedRightPanelSurface.module === "podcast"
+                ? renderedRightPanelSurface.collection
+                : undefined
+            }
+            onOpenFile={openFileSurfaceStable}
+            chatModel={composerSelectedModelSelection ?? activeThread?.modelSelection}
+            onDraftPrompt={draftPodcastPromptInChat}
+          />
+        </Suspense>
+      ) : null
     ) : renderedRightPanelSurface?.kind === "scient" ? (
       <ScientRightPanelContent
         surface={renderedRightPanelSurface}
@@ -5331,18 +5380,8 @@ function ChatViewContent(props: ChatViewProps) {
       </div>
 
       {activeThreadRef && !embedded ? (
-        <PodcastDialogHost
-          key={activeThreadKey}
-          environmentId={activeThreadRef.environmentId}
-          cwd={activeWorkspaceRoot}
-          projectId={activeProject?.id}
-          threadRef={activeThreadRef}
-          keybindings={keybindings}
-          terminalOpen={Boolean(terminalUiState.terminalOpen)}
-          panelVisible={rightPanelOpen && activeRightPanelSurface?.id === "scient:podcast"}
-          branch={activeThread?.branch ?? null}
-          worktreePath={activeThreadWorktreePath}
-          onOpenFile={openFileSurfaceStable}
+        <OpenPodcastContext
+          value={activeProject && activeWorkspaceRoot ? openPodcastForThread : null}
         >
           {rightPanelPresent ? (
             <ChatRightPanel
@@ -5400,14 +5439,9 @@ function ChatViewContent(props: ChatViewProps) {
               onAddPullRequests={addPullRequestsSurfaceStable}
               onAddAgents={addAgentsSurface}
               onAddSources={addSourcesSurface}
-              onAddRecordings={
-                activeProject &&
-                activeThreadRef &&
-                activeProject.environmentId === primaryEnvironment?.environmentId
-                  ? () =>
-                      useRightPanelStore
-                        .getState()
-                        .openScient(activeThreadRef, scientRecordingsSurface(activeProject.id))
+              onAddPodcast={
+                activeProject && activeWorkspaceRoot
+                  ? () => openPodcastCollection(activeThreadRef, "project")
                   : undefined
               }
               // SCIENT-FORK:START — "+" and its shortcut open the launcher as a tab
@@ -5456,7 +5490,7 @@ function ChatViewContent(props: ChatViewProps) {
               {/* SCIENT-FORK:END */}
             </ChatRightPanel>
           ) : null}
-        </PodcastDialogHost>
+        </OpenPodcastContext>
       ) : null}
 
       <RevertConfirmHost

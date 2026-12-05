@@ -2637,6 +2637,12 @@ code {
   filter: saturate(1.2);
 }
 
+@keyframes podcast-progress {
+  to {
+    transform: translateX(300%);
+  }
+}
+
 @keyframes preview-loading-progress {
   from {
     transform: scaleX(0.04);

@@ -38,6 +38,9 @@ const ALL_MCP_CAPABILITIES = [
   "compute",
   /** Start, check and cancel project transcriptions. */
   "transcription",
+  "podcasts:read",
+  "podcasts:write",
+  "podcasts:narrate",
   "skills:read",
   "skills:write",
   "sources:read",

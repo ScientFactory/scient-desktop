@@ -1,4 +1,5 @@
 import { TranscriptionJobs } from "../transcription/TranscriptionJobs.ts";
+import { PodcastJobs } from "../scient/podcast/PodcastJobs.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -99,6 +100,7 @@ import { WhatsAppService } from "../scient/whatsapp/WhatsAppService.ts";
 const toolHandlerServices = Layer.mergeAll(
   Layer.mock(AnalyticsService)({}),
   Layer.mock(TranscriptionJobs)({}),
+  Layer.mock(PodcastJobs)({}),
   Layer.mock(AssetSigner)({}),
   Layer.mock(WorkspacePreviewRevisions)({}),
   Layer.mock(DeviceService)({}),

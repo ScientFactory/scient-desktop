@@ -24,6 +24,7 @@ import { Route as ChatUsageRouteImport } from './routes/_chat.usage'
 import { Route as ChatSettingsRouteImport } from './routes/_chat.settings'
 import { Route as ChatRecordingsRouteImport } from './routes/_chat.recordings'
 import { Route as ChatPullRequestsRouteImport } from './routes/_chat.pull-requests'
+import { Route as ChatPodcastsRouteImport } from './routes/_chat.podcasts'
 import { Route as ChatNewRouteImport } from './routes/_chat.new'
 import { Route as ChatIssuesRouteImport } from './routes/_chat.issues'
 import { Route as ChatGettingStartedRouteImport } from './routes/_chat.getting-started'
@@ -155,6 +156,11 @@ const ChatRecordingsRoute = ChatRecordingsRouteImport.update({
 const ChatPullRequestsRoute = ChatPullRequestsRouteImport.update({
   id: '/pull-requests',
   path: '/pull-requests',
+  getParentRoute: () => ChatRoute,
+} as any)
+const ChatPodcastsRoute = ChatPodcastsRouteImport.update({
+  id: '/podcasts',
+  path: '/podcasts',
   getParentRoute: () => ChatRoute,
 } as any)
 const ChatNewRoute = ChatNewRouteImport.update({
@@ -489,6 +495,7 @@ export interface FileRoutesByFullPath {
   '/getting-started': typeof ChatGettingStartedRoute
   '/issues': typeof ChatIssuesRoute
   '/new': typeof ChatNewRoute
+  '/podcasts': typeof ChatPodcastsRoute
   '/pull-requests': typeof ChatPullRequestsRoute
   '/recordings': typeof ChatRecordingsRoute
   '/settings': typeof ChatSettingsRouteWithChildren
@@ -562,6 +569,7 @@ export interface FileRoutesByTo {
   '/getting-started': typeof ChatGettingStartedRoute
   '/issues': typeof ChatIssuesRoute
   '/new': typeof ChatNewRoute
+  '/podcasts': typeof ChatPodcastsRoute
   '/pull-requests': typeof ChatPullRequestsRoute
   '/recordings': typeof ChatRecordingsRoute
   '/settings': typeof ChatSettingsRouteWithChildren
@@ -638,6 +646,7 @@ export interface FileRoutesById {
   '/_chat/getting-started': typeof ChatGettingStartedRoute
   '/_chat/issues': typeof ChatIssuesRoute
   '/_chat/new': typeof ChatNewRoute
+  '/_chat/podcasts': typeof ChatPodcastsRoute
   '/_chat/pull-requests': typeof ChatPullRequestsRoute
   '/_chat/recordings': typeof ChatRecordingsRoute
   '/_chat/settings': typeof ChatSettingsRouteWithChildren
@@ -715,6 +724,7 @@ export interface FileRouteTypes {
     | '/getting-started'
     | '/issues'
     | '/new'
+    | '/podcasts'
     | '/pull-requests'
     | '/recordings'
     | '/settings'
@@ -788,6 +798,7 @@ export interface FileRouteTypes {
     | '/getting-started'
     | '/issues'
     | '/new'
+    | '/podcasts'
     | '/pull-requests'
     | '/recordings'
     | '/settings'
@@ -863,6 +874,7 @@ export interface FileRouteTypes {
     | '/_chat/getting-started'
     | '/_chat/issues'
     | '/_chat/new'
+    | '/_chat/podcasts'
     | '/_chat/pull-requests'
     | '/_chat/recordings'
     | '/_chat/settings'
@@ -1046,6 +1058,13 @@ declare module '@tanstack/react-router' {
       path: '/pull-requests'
       fullPath: '/pull-requests'
       preLoaderRoute: typeof ChatPullRequestsRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/podcasts': {
+      id: '/_chat/podcasts'
+      path: '/podcasts'
+      fullPath: '/podcasts'
+      preLoaderRoute: typeof ChatPodcastsRouteImport
       parentRoute: typeof ChatRoute
     }
     '/_chat/new': {
@@ -1579,6 +1598,7 @@ interface ChatRouteChildren {
   ChatGettingStartedRoute: typeof ChatGettingStartedRoute
   ChatIssuesRoute: typeof ChatIssuesRoute
   ChatNewRoute: typeof ChatNewRoute
+  ChatPodcastsRoute: typeof ChatPodcastsRoute
   ChatPullRequestsRoute: typeof ChatPullRequestsRoute
   ChatRecordingsRoute: typeof ChatRecordingsRoute
   ChatSettingsRoute: typeof ChatSettingsRouteWithChildren
@@ -1596,6 +1616,7 @@ const ChatRouteChildren: ChatRouteChildren = {
   ChatGettingStartedRoute: ChatGettingStartedRoute,
   ChatIssuesRoute: ChatIssuesRoute,
   ChatNewRoute: ChatNewRoute,
+  ChatPodcastsRoute: ChatPodcastsRoute,
   ChatPullRequestsRoute: ChatPullRequestsRoute,
   ChatRecordingsRoute: ChatRecordingsRoute,
   ChatSettingsRoute: ChatSettingsRouteWithChildren,

@@ -118,12 +118,14 @@ on the computer running the Scient server, including for cloud transcription.
 Put `ffmpeg` and `ffprobe` on that computer's PATH and restart Scient. For a
 remote environment, install them on the remote host and restart its server.
 
-Under **Settings → Voice & Transcription → Recordings**, **Default engine** sets
-the engine an agent uses when it starts a transcription without choosing one.
+Under **Settings → Voice & Transcription → Recordings**, **Transcribe recordings with** sets
+the recording engine for each language. The Recordings dialog preselects that
+engine, and agents use it when starting a transcription without an explicit engine.
 Pick the recording language on the left, or choose **Automatic detection** for
 jobs that let the engine detect the language. Choose an engine on the right or
 leave **Recommended engine** selected. When you start a job from the Recordings
-page, choose the engine in the transcription dialog.
+page, you can override the default for that job. If Scient detects the language,
+the dialog prefers its saved engine and otherwise uses the automatic-detection default.
 Thorough correction still requires an estimate before each job.
 
 For a selected project, enter a notes recipe to generate `notes.md` beside the
@@ -133,21 +135,17 @@ model. The original audio stays at its source.
 
 ## Podcast narration
 
-Choose **New → Podcast** in Files, or **Create podcast…** from a folder menu.
-In the side panel, **Sources** lets you select project files and Library records. On local Desktop,
-the paperclip also copies files from your computer into the project. The selected
-chat model reads the sources and writes the script. Choose **Generate audio**
-to narrate it locally. The episode player and the project's `Podcasts/` folder
-give you access to the saved MP3. The Markdown transcript is saved alongside it.
-The default target is 20 minutes. Creating a revision preserves the previous version.
-While audio renders, you can work in another thread. Click the episode’s sidebar
-row to return to the version it names. The row clears the result once you view it.
-If the transcript is missing, you can play the MP3 and choose **Restore transcript**.
+See [Make and review a podcast](./podcasts.md) for episode setup, script review,
+playback and recovery.
 
-Under **Text to speech**, **Narrate podcasts with** selects the local model for
-**Generate audio**. Choose Kokoro-82M (about 96 MB) or its full-precision version
-(about 329 MB). Desktop settings also offer a download button for each.
-The selected model applies when you generate audio from a finished script.
+Under **Voice & Transcription → Narration**, choose the engine for **Generate audio**.
+
+- **Automatic** uses Phonon through the local Scient Agent. The agent downloads its English voices on first use. If Phonon is unavailable, Scient uses Kokoro on this device. You can also select either Kokoro model explicitly and download it in Desktop settings.
+- **Phonon** uses Scient Agent directly and reports a rendering failure if it cannot finish.
+- **OpenAI Realtime**, **xAI Voice**, and **OpenRouter (Voxtral Mini TTS)** use the corresponding API key configured under **Cloud engines** in this environment. The selected provider receives the script and supports two distinct host voices.
+- **Off** disables audio generation. Saved podcasts remain playable.
+
+Choose **Language** when creating an episode. Phonon, Kokoro, and the configured Voxtral voices narrate in English. For Hebrew, select OpenAI Realtime with an API key. ChatGPT sign-in is available for dictation. Podcast narration uses a local engine or a separately configured API key.
 
 ## Cloud speech engines
 

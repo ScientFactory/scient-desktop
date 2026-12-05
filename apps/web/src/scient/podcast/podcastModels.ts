@@ -1,25 +1,24 @@
-import type { ClientSettings } from "@t3tools/contracts";
+import type { ClientSettings, PodcastLanguage } from "@t3tools/contracts";
 
-export const PODCAST_VOICES = {
-  af_heart: "Heart",
-  am_adam: "Adam",
-  af_bella: "Bella",
-  am_michael: "Michael",
-  bf_emma: "Emma",
-  bm_george: "George",
-} as const;
-
-export type PodcastVoice = keyof typeof PODCAST_VOICES;
+import type { PodcastVoice } from "@t3tools/shared/podcastDocument";
+export {
+  PODCAST_MP3_KBPS,
+  PODCAST_VOICES,
+  type PodcastVoice,
+} from "@t3tools/shared/podcastDocument";
 
 export type PodcastRequest = {
   speech: ClientSettings["podcastSpeechModel"];
+  language: PodcastLanguage;
   voice: PodcastVoice;
   secondVoice?: PodcastVoice;
-  input: { script: string };
+  input: { script: string; continued?: true };
 };
+
+export type PodcastWorkerRequest = PodcastRequest | { append: string };
 
 export type PodcastWorkerMessage =
   | { stage: "voice-download" }
-  | { stage: "narrating"; current: number; total: number }
+  | { stage: "narrating"; current: number; total?: number }
   | { stage: "failed"; error: string; invalidScript?: boolean }
   | { stage: "complete"; script: string; mp3: Uint8Array<ArrayBuffer> };

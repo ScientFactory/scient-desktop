@@ -1059,6 +1059,9 @@ export const layerWithOptions = (
               "documents:build",
               "compute",
               "transcription",
+              "podcasts:read",
+              "podcasts:write",
+              "podcasts:narrate",
               "sources:read",
               "sources:write",
               // SCIENT-FORK:START — every agent can save the user's own skills.

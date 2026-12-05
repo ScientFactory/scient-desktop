@@ -120,6 +120,13 @@ export interface TranscriptionPostProcessingResult {
 }
 
 export interface ProviderTextGeneration {
+  readonly generatePodcastText?: (input: {
+    cwd: string;
+    prompt: string;
+    modelSelection: ModelSelection;
+    projectId?: ProjectId | undefined;
+  }) => Effect.Effect<{ reply: string }, TextGenerationError>;
+
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
   ) => Effect.Effect<TranscriptionPostProcessingResult, TextGenerationError>;

@@ -458,7 +458,20 @@ export type ModelPreferences = {
   readonly providerModelPreferences: typeof ProviderModelPreferences.Type;
 };
 
-const PodcastSpeechModel = Schema.Literals(["q8", "fp32"]);
+const PodcastSpeechModel = Schema.Literals(["q8", "q4", "fp32"]);
+const PodcastNarrationEngine = Schema.Literals([
+  "auto",
+  "chatgpt",
+  "phonon",
+  "local",
+  "cloud",
+  "off",
+]);
+const PodcastCloudSelection = Schema.Struct({
+  environmentId: EnvironmentId,
+  engineId: Schema.String,
+  provider: Schema.Literals(["openai", "xai", "openrouter"]),
+});
 
 export const VoiceShortcutMode = Schema.Literals(["auto", "hold", "toggle"]);
 export type VoiceShortcutMode = typeof VoiceShortcutMode.Type;
@@ -706,6 +719,8 @@ export const ClientSettingsSchema = Schema.Struct({
   podcastSpeechModel: PodcastSpeechModel.pipe(
     Schema.withDecodingDefault(Effect.succeed("q8" as const)),
   ),
+  podcastNarrationEngine: Schema.optionalKey(PodcastNarrationEngine),
+  podcastCloudSelection: Schema.optionalKey(PodcastCloudSelection),
   voiceDictationEngine: VoiceDictationEngine.pipe(
     Schema.withDecodingDefault(Effect.succeed("auto" as const)),
   ),
@@ -2612,6 +2627,8 @@ export const ClientSettingsPatch = Schema.Struct({
   voiceChatGptInstanceId: Schema.optionalKey(Schema.NullOr(ProviderInstanceId)),
   voiceCatalogModelId: Schema.optionalKey(Schema.NullOr(Schema.String)),
   podcastSpeechModel: Schema.optionalKey(PodcastSpeechModel),
+  podcastNarrationEngine: Schema.optionalKey(PodcastNarrationEngine),
+  podcastCloudSelection: Schema.optionalKey(PodcastCloudSelection),
   voiceDictationEngine: Schema.optionalKey(VoiceDictationEngine),
   // SCIENT-FORK:END
   voiceMicrophone: Schema.optionalKey(Schema.String),

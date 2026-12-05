@@ -71,10 +71,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { cachedOpenWithApps, openWithChoice, openWithKind, withOpenWithApps } from "./fileOpenWith";
 import type { LazyWorkspaceTreeController } from "./LazyWorkspaceTreeController";
 
-const changeEntriesCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
-  label: "environment-data:scient-files:change-entries",
-  tag: WS_METHODS.projectsChangeEntries,
-});
+import { changeEntriesCommand } from "./changeEntriesCommand";
 const openWithAppsCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:scient-files:open-with-apps",
   tag: WS_METHODS.projectsOpenWithApps,

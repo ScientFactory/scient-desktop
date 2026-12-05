@@ -14,7 +14,9 @@ import {
 } from "../../components/settings/VoiceSettingsPanel";
 import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { WordsSettingsSection } from "../transcription/WordsPanel";
-import { PodcastNarrationSettings } from "./PodcastNarrationSettings";
+import { PodcastNarrationSettings, PodcastSpeechModelCatalog } from "./PodcastNarrationSettings";
+import { supportsPodcastModelManagement } from "../podcast/PodcastSpeechModelSetup";
+import { PhononVoiceCatalog, PodcastVoiceCatalog } from "../podcast/PodcastVoiceCatalog";
 // SCIENT-OWNED: Transcription settings for Scient dictation.
 import { T, useGT } from "gt-react";
 
@@ -117,6 +119,10 @@ export function ScientVoiceSettingsPanel(): ReactNode {
   const prepared = Option.getOrNull(usePreparedConnection(localEnvironmentId));
   const catalog = useVoiceModels(prepared);
   const environmentId = usePrimaryEnvironmentId();
+  const recordingsConnection = Option.getOrNull(usePreparedConnection(environmentId));
+  const remoteCatalog = useVoiceModels(
+    environmentId !== localEnvironmentId ? recordingsConnection : null,
+  );
   const chatGpt = useChatGptDictation(environmentId ?? undefined);
   const chatGptSignedIn = chatGpt.transcriber !== null;
   const catalogDictated = useClientSettings((settings) => settings.voiceCatalogDictated);
@@ -158,11 +164,29 @@ export function ScientVoiceSettingsPanel(): ReactNode {
     );
   };
 
+  const speechModels = (prepared || supportsPodcastModelManagement()) && (
+    <SettingsSection id="voice-models" title={gt("Speech models")} variant="plain">
+      {prepared && (
+        <DictationEngineCatalog
+          catalog={catalog}
+          prepared={prepared}
+          language={languagePreference}
+          selectionPending={engineSelectionPending}
+        />
+      )}
+      <PodcastSpeechModelCatalog />
+      <SettingsRow title={gt("Narration voices")}>
+        <PhononVoiceCatalog />
+        {supportsPodcastModelManagement() && <PodcastVoiceCatalog />}
+      </SettingsRow>
+    </SettingsSection>
+  );
   if (!client && !prepared && !environmentId) {
     return (
       <SettingsPageContainer>
         <WordsSettingsSection />
         <PodcastNarrationSettings />
+        {speechModels}
       </SettingsPageContainer>
     );
   }
@@ -258,20 +282,19 @@ export function ScientVoiceSettingsPanel(): ReactNode {
           </>
         ) : null}
       </SettingsSection>
-      <PodcastNarrationSettings />
-      {prepared ? (
-        <RecordingDefaultsSettings prepared={prepared} catalog={catalog} key={cloudRevision} />
+      <PodcastNarrationSettings
+        environmentId={environmentId ?? undefined}
+        revision={cloudRevision}
+        onEngineAdded={() => setCloudRevision((value) => value + 1)}
+      />
+      {recordingsConnection ? (
+        <RecordingDefaultsSettings
+          prepared={recordingsConnection}
+          catalog={environmentId === localEnvironmentId ? catalog : remoteCatalog}
+          key={cloudRevision}
+        />
       ) : null}
-      {prepared ? (
-        <SettingsSection id="voice-models" title={gt("Speech models")} variant="plain">
-          <DictationEngineCatalog
-            catalog={catalog}
-            prepared={prepared}
-            language={languagePreference}
-            selectionPending={engineSelectionPending}
-          />
-        </SettingsSection>
-      ) : null}
+      {speechModels}
       {prepared || environmentId ? (
         <SettingsSection id="voice-cloud" title={gt("Cloud engines")}>
           <SettingsRow
@@ -329,7 +352,7 @@ export function ScientVoiceSettingsPanel(): ReactNode {
           />
           {environmentId ? (
             <CloudDictationSettings
-              key={environmentId}
+              key={JSON.stringify([environmentId, cloudRevision])}
               manage
               environmentId={environmentId}
               onEngineAdded={() => setCloudRevision((value) => value + 1)}

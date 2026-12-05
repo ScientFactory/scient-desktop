@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema";
 import * as Rpc from "effect/rpc/Rpc";
 
 import { EnvironmentAuthorizationError } from "../auth.ts";
-import { TrimmedNonEmptyString } from "../baseSchemas.ts";
+import { ProjectId, TrimmedNonEmptyString } from "../baseSchemas.ts";
 import { ProviderInstanceId } from "../providerInstance.ts";
 import { VOICE_AUDIO_BASE64_MAX_CHARS, voiceLanguageRequestSchemaFields } from "../voice.ts";
 
@@ -58,6 +58,7 @@ export class ChatGptDictationError extends Schema.TaggedError<ChatGptDictationEr
 /** Spread into rpc.ts WS_METHODS. */
 export const SCIENT_CHATGPT_DICTATION_WS_METHODS = {
   voiceDictate: "voice.dictate",
+  voiceNarrate: "voice.narrate",
   voiceCloudChoices: "voice.cloudChoices",
   voiceSavedKeys: "voice.savedKeys",
   voiceConfigureCloud: "voice.configureCloud",
@@ -167,6 +168,36 @@ export const WsVoiceCloudChoicesRpc = Rpc.make(
     error: Schema.Union([DictationError, EnvironmentAuthorizationError]),
   },
 );
+
+export class PodcastNarrationError extends Schema.TaggedError<PodcastNarrationError>()(
+  "PodcastNarrationError",
+  { detail: Schema.String },
+) {
+  override get message() {
+    return this.detail;
+  }
+}
+export const PODCAST_LANGUAGES = ["en", "he", "fr", "de", "it", "es-ES", "pt-BR"] as const;
+export type PodcastLanguage = (typeof PODCAST_LANGUAGES)[number];
+export const PhononPodcastVoice = Schema.Literals(["maeve", "trevor", "harper", "hugh"]);
+export type PhononPodcastVoice = typeof PhononPodcastVoice.Type;
+export function supportsPodcastLanguage(provider: string | undefined, language: PodcastLanguage) {
+  return language === "en" || provider === "openai" || (provider === "xai" && language !== "he");
+}
+
+export const WsVoiceNarrateRpc = Rpc.make(SCIENT_CHATGPT_DICTATION_WS_METHODS.voiceNarrate, {
+  payload: Schema.Struct({
+    projectId: ProjectId,
+    engineId: TrimmedNonEmptyString,
+    provider: Schema.Literals(["phonon", "openai", "xai", "openrouter"]),
+    language: Schema.optionalKey(Schema.Literals(PODCAST_LANGUAGES)),
+    text: TrimmedNonEmptyString.check(Schema.isMaxLength(1600)),
+    speaker: Schema.Literals(["first", "second"]),
+    phononVoice: Schema.optionalKey(PhononPodcastVoice),
+  }),
+  success: Schema.Struct({ audio: Schema.Uint8ArrayFromBase64 }),
+  error: Schema.Union([PodcastNarrationError, EnvironmentAuthorizationError]),
+});
 
 export const WsVoiceChooseCloudRpc = Rpc.make(
   SCIENT_CHATGPT_DICTATION_WS_METHODS.voiceChooseCloud,

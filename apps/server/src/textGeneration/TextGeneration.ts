@@ -56,6 +56,7 @@ type TextGenerationOp =
   | "generateBranchName"
   | "generateThreadTitle"
   | "generateReviewGuide"
+  | "generatePodcastText"
   | "generateTranscriptionPostProcessing";
 
 const resolveGeneration = Effect.fn("TextGeneration.resolveGeneration")(function* (
@@ -224,6 +225,18 @@ export const make = Effect.gen(function* () {
     );
   });
   return TextGeneration.of({
+    generatePodcastText: Effect.fn("TextGeneration.generatePodcastText")(function (input) {
+      return generate(
+        "generatePodcastText",
+        input.modelSelection,
+        input.projectId,
+        (service, modelSelection) => service.generatePodcastText?.({ ...input, modelSelection }) ??
+          Effect.fail(new TextGenerationError({
+            operation: "generatePodcastText",
+            detail: "The selected model does not support standalone podcast conversations.",
+          })),
+      );
+    }),
     generateCommitMessage: Effect.fn("TextGeneration.generateCommitMessage")(function (input) {
       return generate(
         "generateCommitMessage",

@@ -49,7 +49,7 @@ import { useSavedDataViewPreview } from "~/scient/dataTable/useSavedDataViewPrev
 import { editorCompositions } from "~/scient/editorFlush/editorComposition";
 // SCIENT-FORK:END
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { CopyIcon, CheckIcon, Code2Icon, EyeIcon, Table2Icon } from "lucide-react";
+import { CopyIcon, CheckIcon, Code2Icon, EyeIcon, PodcastIcon, Table2Icon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -334,6 +334,9 @@ interface FilePreviewPanelProps {
 
 const MermaidFilePreview = lazy(() =>
   import("./MermaidFilePreview").then((module) => ({ default: module.MermaidFilePreview })),
+);
+const PodcastFileView = lazy(() =>
+  import("~/scient/podcast/PodcastFileView").then((module) => ({ default: module.PodcastFileView })),
 );
 
 // SCIENT-FORK:START — the file list's storage key lives with usePanelFilesOpen
@@ -638,26 +641,30 @@ function WorkspaceVideoPreview(props: {
   );
 }
 
-export function WorkspaceAudioPreview(props: {
-  readonly environmentId: EnvironmentId;
-  readonly threadRef: ScopedThreadRef;
-  readonly draft: boolean;
-  readonly absolutePath: string;
-  readonly workspaceRoot: string;
-  readonly name: string;
-  readonly workspaceMutationId: string | null;
-  /** Advances when the file's native watcher reports a change. */
-  readonly refreshKey: number;
-}) {
-  // SCIENT-FORK: failure copy in the active language.
+export function WorkspaceAudioPreview(
+  props: {
+    readonly environmentId: EnvironmentId;
+    readonly absolutePath: string;
+    readonly workspaceRoot: string;
+    readonly name: string;
+    readonly workspaceMutationId: string | null;
+    /** Advances when the file's native watcher reports a change. */
+    readonly refreshKey: number;
+  } & (
+    | { readonly threadRef: ScopedThreadRef; readonly draft: boolean }
+    | { readonly threadRef?: undefined; readonly draft: true }
+  ),
+) {
   const messages = useMessages();
-  const resource = workspaceAssetResource({
-    kind: "media-file",
-    threadRef: props.threadRef,
-    draft: props.draft,
-    workspaceRoot: props.workspaceRoot,
-    absolutePath: props.absolutePath,
-  });
+  const resource = props.threadRef
+    ? workspaceAssetResource({
+        kind: "media-file",
+        threadRef: props.threadRef,
+        draft: props.draft,
+        workspaceRoot: props.workspaceRoot,
+        absolutePath: props.absolutePath,
+      })
+    : { _tag: "draft-workspace-file" as const, cwd: props.workspaceRoot, path: props.absolutePath };
   const assetUrl = useAssetUrlState(
     props.environmentId,
     resource,
@@ -1876,6 +1883,14 @@ function FilePreviewPanelContent({
   const isMarkdownPreview = relativePath ? isMarkdownPreviewFile(relativePath) : false;
   const isRichMarkdown = relativePath ? isScientMarkdownDocumentPath(relativePath) : false;
   const isMarkdownDocument = isMarkdownPreview || isRichMarkdown;
+  const isPodcastDocument = attachment === undefined && !isHostFile &&
+    relativePath?.toLowerCase().endsWith(".podcast.md") === true;
+  const [podcastView, setPodcastView] = useState<{ path: string; podcast: boolean }>();
+  const showPodcast = isPodcastDocument && (
+    podcastView && podcastView.path === relativePath
+      ? podcastView.podcast
+      : fileCitation === undefined && revealLine === null
+  );
   // SCIENT-FORK:START — attachments and files outside the project keep the read-only preview.
   const isProjectNotebook = !isHostFile && isScientNotebookFile(relativePath);
   // SCIENT-FORK:END
@@ -2802,7 +2817,25 @@ function FilePreviewPanelContent({
             // the buttons after it do not move when the view changes.
             <span aria-hidden="true" className="h-8 w-8 shrink-0 sm:h-7 sm:w-7" />
           ) : null}
-          {canToggleRenderedForSurface ? (
+          {isPodcastDocument && relativePath ? (
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => runAfterPendingSave([relativePath], () => {
+                setPodcastView({ path: relativePath, podcast: !showPodcast });
+              })}
+            >
+              {showPodcast ? (
+                <T>Markdown</T>
+              ) : (
+                <>
+                  <PodcastIcon />
+                  <T>Podcast</T>
+                </>
+              )}
+            </Button>
+          ) : null}
+          {canToggleRenderedForSurface && !showPodcast ? (
             <FileSurfaceAction
               label={renderedToggleLabel(renderedMode!, surfaceRendered, m)}
               pressed={surfaceRendered}
@@ -3229,7 +3262,16 @@ function FilePreviewPanelContent({
               )
             )
           ) : relativePath && file.data ? (
-            renderMermaid ? (
+            showPodcast ? (
+              <Suspense fallback={<FileSurfaceLoading />}>
+                <PodcastFileView
+                  key={relativePath}
+                  path={relativePath}
+                  contents={file.data.contents}
+                  {...{ cwd, environmentId, projectId, threadRef, onOpenFile }}
+                />
+              </Suspense>
+            ) : renderMermaid ? (
               <Suspense fallback={<FileSurfaceLoading />}>
                 <MermaidFilePreview text={file.data.contents} />
               </Suspense>

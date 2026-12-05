@@ -20,12 +20,11 @@ import {
   ShapesIcon,
   TagIcon,
   Trash2,
-  X,
 } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "../../components/ui/button";
-import { Checkbox } from "../../components/ui/checkbox";
+import { CollectionSelectionBar } from "./CollectionSelectionBar";
 import {
   Menu,
   MenuCheckboxItem,
@@ -311,230 +310,203 @@ export function SourcesBulkBar(props: {
   return (
     // Narrower than one row of actions, they take the line above (wrapping again if they must),
     // so the select-all box and count sit just over the rows' boxes. Progress has its own line.
-    <div className="@container/bulk mt-2 mb-1 ml-3 mr-4 shrink-0 text-sm">
-      <div className="flex min-h-8 flex-wrap items-center gap-1">
-        <Checkbox
-          aria-label={allVisibleSelected ? gt("Clear selection") : gt("Select all shown sources")}
-          checked={allVisibleSelected}
-          indeterminate={!allVisibleSelected && count > 0}
-          onCheckedChange={() =>
-            allVisibleSelected
-              ? organize.clearSelection()
-              : organize.setSelection([...organize.selection, ...props.visibleSourceIds])
-          }
-        />
-        <span className="ms-2 me-auto whitespace-nowrap text-muted-foreground tabular-nums">
-          {count > 0 || !progress
-            ? gt("{count} selected", { count: count.toLocaleString() })
-            : null}
-        </span>
-        <div className="flex flex-wrap items-center gap-1 @max-[30rem]/bulk:-order-1 @max-[30rem]/bulk:basis-full">
-          {addToProject && notInProject.length > 0 ? (
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              disabled={busy}
-              onClick={() => runOnSelection(() => addToProject(notInProject))}
-            >
-              <FolderPlus />
-              {m(LIBRARY_LABELS.addToProject)}
-            </Button>
-          ) : null}
-          {count >= 2 ? <CompareSourcesButton records={selected} /> : null}
-          <Menu>
-            <MenuTrigger
-              render={
-                <Button type="button" size="xs" variant="ghost" disabled={busy || count === 0} />
-              }
-            >
-              <TagIcon />
-              <T context="noun">Tag</T>
-            </MenuTrigger>
-            <MenuPopup align="end" side="bottom" className="min-w-48">
-              {tags.map((entry) => {
-                const covered = tagCoverage.get(scientSourceTagKey(entry.tag)) ?? 0;
-                return (
-                  <MenuCheckboxItem
-                    key={scientSourceTagKey(entry.tag)}
-                    checked={covered === count}
-                    onCheckedChange={() =>
-                      void organize.bulk(
-                        covered === count
-                          ? { sourceIds, removeTags: [entry.tag] }
-                          : { sourceIds, addTags: [entry.tag] },
-                        "Tags were not changed",
-                      )
-                    }
-                  >
-                    <span className="min-w-0 truncate">{entry.tag}</span>
-                  </MenuCheckboxItem>
-                );
-              })}
-              {tags.length > 0 ? <MenuSeparator /> : null}
-              <MenuItem onClick={addTag}>
-                <T>New tag…</T>
-              </MenuItem>
-            </MenuPopup>
-          </Menu>
-          <Menu>
-            <MenuTrigger
-              render={
-                <Button type="button" size="xs" variant="ghost" disabled={busy || count === 0} />
-              }
-            >
-              <FolderIcon />
-              <T context="noun, a collection of sources">Collection</T>
-            </MenuTrigger>
-            <MenuPopup align="end" side="bottom" className="min-w-48">
-              {orderedCollections(organize.organization.collections).map(
-                ({ collection, aboveIds }) => {
-                  const members = new Set(collection.sourceIds);
-                  const inAll = sourceIds.every((sourceId) => members.has(sourceId));
-                  return (
-                    <MenuCheckboxItem
-                      key={collection.collectionId}
-                      checked={inAll}
-                      onCheckedChange={() =>
-                        void organize.bulk(
-                          inAll
-                            ? { sourceIds, removeFromCollectionIds: [collection.collectionId] }
-                            : { sourceIds, addToCollectionIds: [collection.collectionId] },
-                          "Collection was not changed",
-                        )
-                      }
-                    >
-                      <span
-                        className="block min-w-0 truncate"
-                        style={collectionIndent(aboveIds.length)}
-                      >
-                        {collection.name}
-                      </span>
-                    </MenuCheckboxItem>
-                  );
-                },
-              )}
-              {organize.organization.collections.length > 0 ? <MenuSeparator /> : null}
-              <MenuItem onClick={newCollection}>
-                <T>New collection…</T>
-              </MenuItem>
-            </MenuPopup>
-          </Menu>
-          <Menu>
-            <MenuTrigger
-              render={
-                <Button type="button" size="xs" variant="ghost" disabled={busy || count === 0} />
-              }
-            >
-              <ShapesIcon />
-              <T context="a source's type">Type</T>
-            </MenuTrigger>
-            <MenuPopup align="end" side="bottom">
-              {BULK_TYPES.map((type) => (
-                <MenuItem
-                  key={type}
-                  onClick={() => void organize.bulk({ sourceIds, type }, "Type was not changed")}
-                >
-                  {m(SCIENT_SOURCE_TYPE_LABELS[type])}
-                </MenuItem>
-              ))}
-            </MenuPopup>
-          </Menu>
-          {library?.onSetReadingState ? (
-            <Menu>
-              <MenuTrigger
-                render={
-                  <Button type="button" size="xs" variant="ghost" disabled={busy || count === 0} />
-                }
-              >
-                <BookmarkCheckIcon />
-                {m(LIBRARY_LABELS.readingMenu)}
-              </MenuTrigger>
-              <MenuPopup align="end" side="bottom">
-                {READING_ACTIONS.map((action) => (
-                  <MenuItem
-                    key={action.label}
-                    onClick={() => {
-                      const onSet = library.onSetReadingState;
-                      if (onSet) runOnSelection(() => onSet(sourceIds, action.change), true);
-                    }}
-                  >
-                    {m(action.label)}
-                  </MenuItem>
-                ))}
-              </MenuPopup>
-            </Menu>
-          ) : null}
-          {removeFromProject ? (
-            <ScientTooltip content={m(LIBRARY_LABELS.removeFromProject)}>
+    <CollectionSelectionBar
+      count={count}
+      allVisibleSelected={allVisibleSelected}
+      selectAllLabel={gt("Select all shown sources")}
+      onClear={organize.clearSelection}
+      onToggleAll={() =>
+        allVisibleSelected
+          ? organize.clearSelection()
+          : organize.setSelection([...organize.selection, ...props.visibleSourceIds])
+      }
+      footer={
+        progress ? (
+          <div className="flex min-h-8 items-center gap-2 ps-6">
+            <span className="min-w-0 flex-1 text-muted-foreground tabular-nums">
+              {progress.kind === "changing"
+                ? gt("Changing {done} of {total} sources", {
+                    done: progress.done.toLocaleString(),
+                    total: progress.total.toLocaleString(),
+                  })
+                : gt("Undoing {done} of {total} sources", {
+                    done: progress.done.toLocaleString(),
+                    total: progress.total.toLocaleString(),
+                  })}
+            </span>
+            {progress.kind === "changing" ? (
               <Button
                 type="button"
-                size="icon-xs"
+                size="xs"
                 variant="ghost"
-                aria-label={gt("Remove from this project: {count} selected", { count })}
-                disabled={busy || count === 0}
+                disabled={progress.stopping}
+                onClick={organize.stopProgress}
+              >
+                {progress.stopping
+                  ? gt("Stopping…")
+                  : gt("Stop", { $context: "verb, stops a bulk edit" })}
+              </Button>
+            ) : null}
+          </div>
+        ) : null
+      }
+    >
+      {addToProject && notInProject.length > 0 ? (
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost"
+          disabled={busy}
+          onClick={() => runOnSelection(() => addToProject(notInProject))}
+        >
+          <FolderPlus />
+          {m(LIBRARY_LABELS.addToProject)}
+        </Button>
+      ) : null}
+      {count >= 2 ? <CompareSourcesButton records={selected} /> : null}
+      <Menu>
+        <MenuTrigger
+          render={<Button type="button" size="xs" variant="ghost" disabled={busy || count === 0} />}
+        >
+          <TagIcon />
+          <T context="noun">Tag</T>
+        </MenuTrigger>
+        <MenuPopup align="end" side="bottom" className="min-w-48">
+          {tags.map((entry) => {
+            const covered = tagCoverage.get(scientSourceTagKey(entry.tag)) ?? 0;
+            return (
+              <MenuCheckboxItem
+                key={scientSourceTagKey(entry.tag)}
+                checked={covered === count}
+                onCheckedChange={() =>
+                  void organize.bulk(
+                    covered === count
+                      ? { sourceIds, removeTags: [entry.tag] }
+                      : { sourceIds, addTags: [entry.tag] },
+                    "Tags were not changed",
+                  )
+                }
+              >
+                <span className="min-w-0 truncate">{entry.tag}</span>
+              </MenuCheckboxItem>
+            );
+          })}
+          {tags.length > 0 ? <MenuSeparator /> : null}
+          <MenuItem onClick={addTag}>
+            <T>New tag…</T>
+          </MenuItem>
+        </MenuPopup>
+      </Menu>
+      <Menu>
+        <MenuTrigger
+          render={<Button type="button" size="xs" variant="ghost" disabled={busy || count === 0} />}
+        >
+          <FolderIcon />
+          <T context="noun, a collection of sources">Collection</T>
+        </MenuTrigger>
+        <MenuPopup align="end" side="bottom" className="min-w-48">
+          {orderedCollections(organize.organization.collections).map(({ collection, aboveIds }) => {
+            const members = new Set(collection.sourceIds);
+            const inAll = sourceIds.every((sourceId) => members.has(sourceId));
+            return (
+              <MenuCheckboxItem
+                key={collection.collectionId}
+                checked={inAll}
+                onCheckedChange={() =>
+                  void organize.bulk(
+                    inAll
+                      ? { sourceIds, removeFromCollectionIds: [collection.collectionId] }
+                      : { sourceIds, addToCollectionIds: [collection.collectionId] },
+                    "Collection was not changed",
+                  )
+                }
+              >
+                <span className="block min-w-0 truncate" style={collectionIndent(aboveIds.length)}>
+                  {collection.name}
+                </span>
+              </MenuCheckboxItem>
+            );
+          })}
+          {organize.organization.collections.length > 0 ? <MenuSeparator /> : null}
+          <MenuItem onClick={newCollection}>
+            <T>New collection…</T>
+          </MenuItem>
+        </MenuPopup>
+      </Menu>
+      <Menu>
+        <MenuTrigger
+          render={<Button type="button" size="xs" variant="ghost" disabled={busy || count === 0} />}
+        >
+          <ShapesIcon />
+          <T context="a source's type">Type</T>
+        </MenuTrigger>
+        <MenuPopup align="end" side="bottom">
+          {BULK_TYPES.map((type) => (
+            <MenuItem
+              key={type}
+              onClick={() => void organize.bulk({ sourceIds, type }, "Type was not changed")}
+            >
+              {m(SCIENT_SOURCE_TYPE_LABELS[type])}
+            </MenuItem>
+          ))}
+        </MenuPopup>
+      </Menu>
+      {library?.onSetReadingState ? (
+        <Menu>
+          <MenuTrigger
+            render={
+              <Button type="button" size="xs" variant="ghost" disabled={busy || count === 0} />
+            }
+          >
+            <BookmarkCheckIcon />
+            {m(LIBRARY_LABELS.readingMenu)}
+          </MenuTrigger>
+          <MenuPopup align="end" side="bottom">
+            {READING_ACTIONS.map((action) => (
+              <MenuItem
+                key={action.label}
                 onClick={() => {
-                  setRemoving(true);
-                  void removeFromProject(selected).then((ran) => {
-                    setRemoving(false);
-                    if (ran) organize.clearSelection();
-                  });
+                  const onSet = library.onSetReadingState;
+                  if (onSet) runOnSelection(() => onSet(sourceIds, action.change), true);
                 }}
               >
-                <FolderMinus />
-              </Button>
-            </ScientTooltip>
-          ) : (
-            <Button
-              type="button"
-              size="icon-xs"
-              variant="ghost-destructive"
-              aria-label={gt("Move {count} selected sources to Trash", { count })}
-              disabled={busy || count === 0}
-              onClick={() => runOnSelection(props.onRemove)}
-            >
-              <Trash2 />
-            </Button>
-          )}
-        </div>
+                {m(action.label)}
+              </MenuItem>
+            ))}
+          </MenuPopup>
+        </Menu>
+      ) : null}
+      {removeFromProject ? (
+        <ScientTooltip content={m(LIBRARY_LABELS.removeFromProject)}>
+          <Button
+            type="button"
+            size="icon-xs"
+            variant="ghost"
+            aria-label={gt("Remove from this project: {count} selected", { count })}
+            disabled={busy || count === 0}
+            onClick={() => {
+              setRemoving(true);
+              void removeFromProject(selected).then((ran) => {
+                setRemoving(false);
+                if (ran) organize.clearSelection();
+              });
+            }}
+          >
+            <FolderMinus />
+          </Button>
+        </ScientTooltip>
+      ) : (
         <Button
           type="button"
           size="icon-xs"
-          variant="ghost"
-          aria-label={gt("Done selecting")}
-          onClick={organize.clearSelection}
+          variant="ghost-destructive"
+          aria-label={gt("Move {count} selected sources to Trash", { count })}
+          disabled={busy || count === 0}
+          onClick={() => runOnSelection(props.onRemove)}
         >
-          <X />
+          <Trash2 />
         </Button>
-      </div>
-      {progress ? (
-        <div className="flex min-h-8 items-center gap-2 ps-6">
-          <span className="min-w-0 flex-1 text-muted-foreground tabular-nums">
-            {progress.kind === "changing"
-              ? gt("Changing {done} of {total} sources", {
-                  done: progress.done.toLocaleString(),
-                  total: progress.total.toLocaleString(),
-                })
-              : gt("Undoing {done} of {total} sources", {
-                  done: progress.done.toLocaleString(),
-                  total: progress.total.toLocaleString(),
-                })}
-          </span>
-          {progress.kind === "changing" ? (
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              disabled={progress.stopping}
-              onClick={organize.stopProgress}
-            >
-              {progress.stopping
-                ? gt("Stopping…")
-                : gt("Stop", { $context: "verb, stops a bulk edit" })}
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
-    </div>
+      )}
+    </CollectionSelectionBar>
   );
 }

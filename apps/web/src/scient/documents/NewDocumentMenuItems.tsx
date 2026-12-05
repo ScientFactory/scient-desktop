@@ -1,7 +1,6 @@
 import { msg, T, useMessages } from "gt-react";
 
 import { MenuItem } from "~/components/ui/menu";
-import { PodcastMenuItem } from "~/scient/podcast/PodcastDialog";
 
 import type { NewDocumentFormat } from "./documentTemplates";
 
@@ -35,7 +34,6 @@ export function NewDocumentMenuItems(props: {
           <T>Code · Results</T>
         </span>
       </MenuItem>
-      <PodcastMenuItem hintClassName="ps-4 text-2xs text-muted-foreground/45" />
     </>
   );
 }

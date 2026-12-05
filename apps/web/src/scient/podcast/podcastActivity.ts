@@ -14,8 +14,8 @@ type Activity = {
 };
 const empty: Activity = { renders: [] };
 const activity = createStore<Record<string, Activity>>(() => ({}));
-export function usePodcastActivity(ref: ScopedThreadRef) {
-  const key = scopedThreadKey(ref);
+export function usePodcastActivity(ref: ScopedThreadRef | null) {
+  const key = ref ? scopedThreadKey(ref) : "";
   return useStore(activity, (rows) => rows[key] ?? empty);
 }
 function update(ref: ScopedThreadRef, change: (row: Activity) => Activity) {
@@ -44,10 +44,15 @@ export function reportPodcastRender(ref: ScopedThreadRef, render: Render) {
 export function openPodcastRender(ref: ScopedThreadRef, render: Render) {
   update(ref, (row) => ({ ...row, target: render }));
 }
+export function clearPodcastRenderTarget(ref: ScopedThreadRef) {
+  if (activity.getState()[scopedThreadKey(ref)]?.target) {
+    update(ref, ({ renders }) => ({ renders }));
+  }
+}
 export function viewedPodcastRender(ref: ScopedThreadRef, stem: string) {
   update(ref, (row) => ({
+    ...row,
     renders: row.renders.filter((item) => item.stem !== stem || item.status === "rendering"),
-    ...(row.target && row.target.stem !== stem ? { target: row.target } : {}),
   }));
 }
 export function forgetPodcastRender(ref: ScopedThreadRef, stem: string) {

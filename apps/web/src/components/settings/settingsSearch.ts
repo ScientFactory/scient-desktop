@@ -821,13 +821,22 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "podcast-narration-model",
-    title: msg("Narrate podcasts with"),
+    title: msg("Narrate with"),
     to: "/settings/transcription",
     searchTerms: [msg("podcast narration text to speech TTS voice model Kokoro audio")],
   },
   {
+    id: "recording-transcription-engine",
+    title: msg("Transcribe recordings with"),
+    to: "/settings/transcription",
+    environmentOnly: true,
+    searchTerms: [
+      msg("recordings default engine language lecture meeting audio transcript speech to text"),
+    ],
+  },
+  {
     id: "voice-transcription-destination",
-    title: msg("Transcribe with"),
+    title: msg("Dictate with"),
     to: "/settings/transcription",
     searchTerms: [
       msg(
@@ -1387,8 +1396,9 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "voice-models",
-    title: msg("Voice models"),
+    title: msg("Speech models"),
     to: "/settings/transcription",
+    searchTerms: [msg("voice models download install dictation Kokoro podcast narration")],
     desktopOnly: true,
   },
   {
@@ -2101,6 +2111,7 @@ export function settingsForThisPlatform(
     "voice-models",
     "voice-transcription-destination",
     "podcast-narration-model",
+    "recording-transcription-engine",
     "voice-microphone",
     "dictation-shortcut-mode",
     "speech-models",

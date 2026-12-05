@@ -88,14 +88,16 @@ const providers = {
   compatible: { name: "OpenAI-compatible", origin: "", model: "" },
 };
 
-function AddCloudEngine({
+export function AddCloudEngine({
   environmentId,
   onSaved,
   editing,
+  narration = false,
 }: {
   environmentId: EnvironmentId;
   onSaved(): void;
   editing?: CloudDictationChoice;
+  narration?: boolean;
 }) {
   const gt = useGT();
   const list = useStableCallback(useAtomCommand(listSavedKeys, { reportFailure: false }));
@@ -150,7 +152,9 @@ function AddCloudEngine({
             : editing.reconnect
               ? gt("Choose a saved key…")
               : gt("Change saved key…")
-          : gt("Add a provider…")}
+          : narration
+            ? gt("Connect API key")
+            : gt("Add a provider…")}
       </Button>
       <DialogPopup>
         <DialogHeader>
@@ -203,10 +207,12 @@ function AddCloudEngine({
               <TranscriptionSelect
                 label={gt("Provider")}
                 value={provider}
-                options={Object.entries(providers).map(([value, item]) => ({
-                  value: value as keyof typeof providers,
-                  label: item.name,
-                }))}
+                options={Object.entries(providers)
+                  .filter(([id]) => !narration || id === "openai" || id === "xai")
+                  .map(([value, item]) => ({
+                    value: value as keyof typeof providers,
+                    label: item.name,
+                  }))}
                 onChange={(value) => {
                   setProvider(value);
                   setAccount("");
@@ -227,16 +233,18 @@ function AddCloudEngine({
                 />
               </label>
             ) : null}
-            <label className="grid gap-1 text-sm">
-              {gt("Model")}
-              <input
-                required
-                readOnly={Boolean(spec.model)}
-                className="rounded border bg-background p-2"
-                value={spec.model || model}
-                onChange={(event) => setModel(event.target.value)}
-              />
-            </label>
+            {!narration && (
+              <label className="grid gap-1 text-sm">
+                {gt("Model")}
+                <input
+                  required
+                  readOnly={Boolean(spec.model)}
+                  className="rounded border bg-background p-2"
+                  value={spec.model || model}
+                  onChange={(event) => setModel(event.target.value)}
+                />
+              </label>
+            )}
             <label className="grid gap-1 text-sm">
               {gt("Key")}
               <TranscriptionSelect
@@ -298,25 +306,41 @@ export function useCloudDictation() {
     : null;
 }
 
-export function useCloudRecordingChoices(environmentId: EnvironmentId) {
+export function useCloudRecordingChoices(environmentId: EnvironmentId | null) {
   const list = useStableCallback(useAtomCommand(listChoices, { reportFailure: false }));
   const choose = useAtomCommand(chooseCloud, { reportFailure: false });
+  const [check, setCheck] = useState(0);
   const [inventory, setInventory] = useState<{
     environmentId: EnvironmentId;
+    check: number;
     choices: readonly CloudDictationChoice[];
+    failed: boolean;
   } | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes the server inventory after engine changes
   useEffect(() => {
+    if (environmentId === null) return;
     const controller = new AbortController();
     void list({ environmentId, input: undefined }, { signal: controller.signal }).then((result) => {
       if (!controller.signal.aborted) {
-        setInventory({ environmentId, choices: result._tag === "Success" ? result.value : [] });
+        setInventory({
+          environmentId,
+          check,
+          choices: result._tag === "Success" ? result.value : [],
+          failed: result._tag !== "Success",
+        });
       }
     });
     return () => controller.abort();
-  }, [environmentId, list]);
-  const current = inventory?.environmentId === environmentId ? inventory : null;
-  return { choices: current?.choices ?? [], loading: current === null, choose };
+  }, [environmentId, list, check]);
+  const current =
+    inventory?.environmentId === environmentId && inventory.check === check ? inventory : null;
+  return {
+    choices: current?.choices ?? [],
+    loading: environmentId !== null && current === null,
+    failed: current?.failed ?? false,
+    refresh: () => setCheck((current) => current + 1),
+    choose,
+  };
 }
 
 export function CloudDictationSettings({

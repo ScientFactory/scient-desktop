@@ -15,6 +15,7 @@ import {
   type AuthEnvironmentScope,
   DEFAULT_SERVER_SETTINGS,
   SecretProviderId,
+  ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -28,6 +29,9 @@ import { Etag, HttpPlatform, HttpRouter } from "effect/http";
 import * as Auth from "../auth/EnvironmentAuth.ts";
 import * as Jobs from "./TranscriptionJobs.ts";
 import * as Http from "./http.ts";
+import { renderCloudSpeech } from "./podcastSpeech.ts";
+
+vi.mock("./podcastSpeech.ts", () => ({ renderCloudSpeech: vi.fn() }));
 
 const grants = [AuthFilesystemReadScope, AuthFilesystemWriteScope, AuthOrchestrationOperateScope];
 const body = JSON.stringify({ action: "list", project: "/project" });
@@ -311,6 +315,54 @@ it.live(
       expect(updated.status).toBe(200);
       expect(updated.body).not.toHaveProperty("projectId");
       expect((yield* command({ action: "test", id, projectId })).body).toEqual({ ok: true });
+      const narrate = yield* Effect.flatMap(Cloud.CloudEngines, (service) =>
+        service.narrate ? Effect.succeed(service.narrate) : Effect.die("Expected cloud narration"),
+      ).pipe(Effect.provide(engines));
+      const passage = {
+        projectId,
+        engineId: id,
+        provider: "openai",
+        language: "he",
+        speaker: "second",
+        text: "נבדקו 12 דגימות.",
+      } as const;
+      const synthesize = vi.mocked(renderCloudSpeech);
+      synthesize.mockClear();
+      expect(
+        yield* narrate({ ...passage, projectId: ProjectId.make("other-project") }).pipe(
+          Effect.flip,
+        ),
+      ).toMatchObject({ code: "key-not-available-in-project" });
+      expect(yield* narrate({ ...passage, provider: "xai" }).pipe(Effect.flip)).toMatchObject({
+        code: "unavailable",
+      });
+      expect(synthesize).not.toHaveBeenCalled();
+      const audio = Uint8Array.of(1, 0);
+      synthesize.mockResolvedValueOnce(audio);
+      expect(yield* narrate(passage)).toEqual({ audio });
+      expect(synthesize).toHaveBeenCalledExactlyOnceWith(passage, key, expect.any(AbortSignal));
+      const actor = { threadId: ThreadId.make("narration-agent"), projectId, unattended: true };
+      const target = { type: "account" as const, accountId };
+      yield* accounts.setControls({ target, access: "off" });
+      synthesize.mockClear();
+      synthesize.mockResolvedValue(audio);
+      expect(
+        yield* narrate(passage, { ...actor, projectId: ProjectId.make("other-project") }).pipe(
+          Effect.result,
+        ),
+      ).toMatchObject({ _tag: "Failure" });
+      expect(yield* narrate(passage, actor).pipe(Effect.result)).toMatchObject({ _tag: "Failure" });
+      yield* accounts.setControls({ target, access: "ask" });
+      expect(yield* narrate(passage, actor).pipe(Effect.result)).toMatchObject({ _tag: "Failure" });
+      expect(synthesize).not.toHaveBeenCalled();
+      expect(yield* narrate(passage)).toEqual({ audio });
+      yield* accounts.setControls({ target, access: "allowed" });
+      expect(yield* narrate(passage, actor)).toEqual({ audio });
+      yield* accounts.setAgentAccess(false);
+      expect(yield* narrate(passage, actor).pipe(Effect.result)).toMatchObject({ _tag: "Failure" });
+      expect(synthesize).toHaveBeenCalledTimes(2);
+      yield* accounts.setAgentAccess(true);
+      synthesize.mockReset();
       expect((yield* command({ action: "remove", id })).body).toEqual({ ok: true });
       expect((yield* command({ action: "test", id })).status).toBe(404);
     }).pipe(Effect.provide(NodeServices.layer)),
@@ -532,6 +584,28 @@ it.live("uses the saved Custom models binding by reference and reconnects after 
       expect((yield* accounts.snapshot).accounts).toHaveLength(0);
       yield* service.chooseForDictation(choice!);
       expect((yield* service.resolve(choice!.id)).origin).toBe(choice!.origin);
+      const narrate = service.narrate!;
+      const projectId = ProjectId.make("test-project");
+      const input = {
+        projectId,
+        provider: "openai",
+        engineId: choice!.id,
+        text: "Synthetic narration.",
+        speaker: "first",
+      } as const;
+      const synthesize = vi.mocked(renderCloudSpeech);
+      synthesize.mockClear();
+      const audio = Uint8Array.of(1, 0);
+      synthesize.mockResolvedValueOnce(audio);
+      expect(
+        yield* narrate(input, {
+          threadId: ThreadId.make("agent"),
+          projectId,
+          unattended: true,
+        }).pipe(Effect.result),
+      ).toMatchObject({ _tag: "Failure" });
+      expect(synthesize).not.toHaveBeenCalled();
+      expect(yield* narrate(input)).toEqual({ audio });
       connected = false;
       expect((yield* Effect.flip(service.resolve(choice!.id))).code).toBe("unavailable");
       expect((yield* service.listDictationChoices)[0]?.reconnect).toBe(true);

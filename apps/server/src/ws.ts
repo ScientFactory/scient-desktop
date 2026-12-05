@@ -260,6 +260,9 @@ import * as TaskFolders from "./workspace/TaskFolders.ts";
 import * as KnownWorkspaces from "./workspace/KnownWorkspaces.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
 import { saveWorkspacePodcast } from "./scient/podcast/saveWorkspacePodcast.ts";
+import { PodcastJobs } from "./scient/podcast/PodcastJobs.ts";
+import { generatePodcastText } from "./scient/podcast/generatePodcastText.ts";
+import { TextGeneration } from "./textGeneration/TextGeneration.ts";
 import { readWorkflowScript } from "./orchestration-v2/workflowScriptQuery.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
@@ -1841,6 +1844,7 @@ export const layerWsRpc = (
       const layoutCommandApprovalWrites =
         yield* LayoutCommandApprovalWrites.LayoutCommandApprovalWrites;
       const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+      const textGeneration = yield* Effect.serviceOption(TextGeneration);
       const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
       const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
       const rpcClientIds = yield* Ref.make(new Set<RpcClientId>());
@@ -2148,6 +2152,7 @@ export const layerWsRpc = (
       const scientAgentBackground = yield* ScientAgentBackgroundRuntime;
       const scientSettings = yield* ScientServerSettings;
       const transcriptionJobs = yield* TranscriptionJobs;
+      const podcastJobs = yield* PodcastJobs;
       const voiceTranscriptCorrection = makeVoiceTranscriptCorrection({
         registry: providerRegistry,
         serverSettings,
@@ -4038,6 +4043,18 @@ export const layerWsRpc = (
           observeRpcEffect(
             WS_METHODS.projectsSavePodcast,
             saveWorkspacePodcast(workspaceFileSystem, input),
+            { "rpc.aggregate": "workspace" },
+          ),
+        [WS_METHODS.projectsPodcastText]: (input) =>
+          observeRpcEffect(
+            WS_METHODS.projectsPodcastText,
+            generatePodcastText(Option.getOrUndefined(textGeneration), input),
+            { "rpc.aggregate": "workspace" },
+          ),
+        [WS_METHODS.projectsPodcastJob]: (input) =>
+          observeRpcEffect(
+            WS_METHODS.projectsPodcastJob,
+            podcastJobs.execute(input),
             { "rpc.aggregate": "workspace" },
           ),
         [WS_METHODS.projectsListDirectory]: (input) =>

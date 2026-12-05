@@ -166,7 +166,7 @@ it.live(
         );
       expect(size(500)).toBeGreaterThan(size(100) * 4);
       expect(size(100)).toBeGreaterThan(size(31) * 2);
-      expect(scientTools).toHaveLength(104);
+      expect(scientTools).toHaveLength(111);
       expect(schemas.map((tool) => tool.name).sort()).toEqual([
         "preview_network",
         "scient_account_add",
@@ -225,6 +225,13 @@ it.live(
         "scient_papers_queue",
         "scient_papers_status",
         "scient_pdf_build",
+        "scient_podcast_cancel",
+        "scient_podcast_create",
+        "scient_podcast_edit",
+        "scient_podcast_list",
+        "scient_podcast_read",
+        "scient_podcast_start",
+        "scient_podcast_status",
         "scient_references_check",
         "scient_references_resolve",
         "scient_results_check",

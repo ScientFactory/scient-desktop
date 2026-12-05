@@ -1,4 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { useOpenPodcast } from "~/scient/podcast/podcastEntryPoint";
 import { T, useGT, useMessages } from "gt-react";
 import {
   scientSourcesMayBeVersions,
@@ -28,6 +29,7 @@ import {
   LoaderCircle,
   RefreshCw,
   Search,
+  PodcastIcon,
   Users,
   X,
 } from "lucide-react";
@@ -74,7 +76,7 @@ import { AddByIdentifier, identifierAddResult } from "./AddByIdentifier";
 import { AskLibraryButton } from "./AskLibraryButton";
 import { ImportReview } from "./ImportReview";
 import { importResultContent, RunningImportBody } from "./ImportSummary";
-import { CenteredState, PanelHeader, SOURCES_COLUMN } from "./PanelChrome";
+import { CenteredState, CollectionSearchBar, PanelHeader, SOURCES_COLUMN } from "./PanelChrome";
 import { SourceDetails } from "./SourceDetails";
 import { SourceEditor } from "./SourceEditor";
 import { SourceFullTextResults } from "./SourceFullTextResults";
@@ -275,6 +277,7 @@ export function ScientSourcesPanel(props: {
 }) {
   const m = useMessages();
   const gt = useGT();
+  const openPodcast = useOpenPodcast();
   const sources = useScientSources({
     environmentId: props.environmentId,
     root: props.root,
@@ -1941,6 +1944,20 @@ export function ScientSourcesPanel(props: {
           // Labels give way first; a row still too narrow wraps, so ⋯ is never pushed off.
           <div className="flex max-w-full flex-wrap items-center justify-end gap-1">
             {scopes && sources.overview.records.length > 0 ? <AskLibraryButton /> : null}
+            {openPodcast && organize.selection.size > 0 && (
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => openPodcast({
+                  library: (sources.overview?.records ?? [])
+                    .filter((record) => organize.selection.has(record.sourceId))
+                    .map((record) => ({ id: record.sourceId, title: record.title || record.sourceId })),
+                })}
+              >
+                <PodcastIcon />
+                <T>Make a podcast</T>
+              </Button>
+            )}
             <UniversityCrest environmentId={props.environmentId} threadId={props.threadId} />
             <Menu>
               <MenuTrigger
@@ -2182,38 +2199,13 @@ export function ScientSourcesPanel(props: {
               : {})}
           />
         ) : sources.overview.records.length > 0 ? (
-          <div className="@container mx-3 mt-2 mb-1 flex min-h-8 items-center gap-1 rounded-md text-sm text-muted-foreground">
-            <div className="flex min-w-0 flex-1 cursor-text items-center gap-2 rounded-md px-2 transition-colors hover:bg-accent hover:text-accent-foreground focus-within:bg-accent focus-within:text-accent-foreground">
-              <Search
-                className="size-4 shrink-0 text-muted-foreground/80 @max-[20rem]:hidden"
-                aria-hidden="true"
-              />
-              <Input
-                nativeInput
-                unstyled
-                type="search"
-                aria-label={
-                  scopes?.listed === "library" ? gt("Search Library") : gt("Search project sources")
-                }
-                placeholder={gt("Search sources")}
-                value={sourceQuery}
-                onChange={(event) => setSourceQuery(event.currentTarget.value)}
-                size="inline"
-                className="min-w-0 flex-1"
-              />
-              {sourceQuery ? (
-                <Button
-                  type="button"
-                  size="icon-micro"
-                  variant="ghost-muted"
-                  className="shrink-0"
-                  aria-label={gt("Clear source search")}
-                  onClick={() => setSourceQuery("")}
-                >
-                  <X />
-                </Button>
-              ) : null}
-            </div>
+          <CollectionSearchBar
+            label={scopes?.listed === "library" ? gt("Search Library") : gt("Search project sources")}
+            placeholder={gt("Search sources")}
+            clearLabel={gt("Clear source search")}
+            value={sourceQuery}
+            onChange={setSourceQuery}
+          >
             <SourcesFilterMenu
               organize={organize}
               records={sources.overview.records}
@@ -2266,7 +2258,7 @@ export function ScientSourcesPanel(props: {
                 {nextView === "cards" ? <LayoutGrid /> : <ListIcon />}
               </Button>
             </ScientTooltip>
-          </div>
+          </CollectionSearchBar>
         ) : null}
         {sources.overview.records.length > 0 &&
         organize.selection.size === 0 &&

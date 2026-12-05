@@ -1,6 +1,7 @@
 import * as Speech from "./speech/SpeechService.ts";
 import * as SpeechCloud from "./transcription/CloudEngines.ts";
 import { TranscriptionJobs } from "./transcription/TranscriptionJobs.ts";
+import { PodcastJobs } from "./scient/podcast/PodcastJobs.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { WebSocket } from "@effect/platform-node/NodeWS";
@@ -934,6 +935,7 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
 const layerUnusedConfigRpcDependencies = Layer.mergeAll(
   // SCIENT-FORK:END
   Layer.mock(TranscriptionJobs)({}),
+  Layer.mock(PodcastJobs)({}),
   // SCIENT-FORK:START — unexpected access fails through Layer.mock.
   Layer.mock(AnalysisService.AnalysisService)({}),
   Layer.mock(ComputeSessionService.ComputeSessionService)({ runtimeDescriptors: [] }),

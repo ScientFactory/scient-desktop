@@ -81,6 +81,7 @@ import { makeSharedPluginStore } from "../../scient/extensions/SharedPluginStore
 import { readScientClaudePlugins } from "../../scient/extensions/ClaudeInstalledPlugins.ts";
 import { discoverScientAgentSkills } from "../scient/ScientAgentSkills.ts";
 import { readScientAgentUsageLimits, scientAgentUsageReader } from "../scient/ScientAgentUsage.ts";
+import { makePhononNarrator } from "../scient/ScientAgentNarration.ts";
 import { makeScientAgentDictation } from "../scient/ScientAgentDictation.ts";
 import { openScientAgentLiveVoiceCall } from "../scient/ScientAgentLiveVoiceHost.ts";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
@@ -527,6 +528,16 @@ export const ScientAgentDriver: ScientProviderDriver<
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
     );
+    const narratePodcast = yield* makePhononNarrator(
+      launchConfig.binaryPath,
+      processEnv,
+      root,
+    ).pipe(
+      Effect.provideService(OmpExecutableGate, executableGate),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+    );
     // A voice call runs in an agent of its own, so it needs no running conversation.
     const liveVoiceHost = {
       openCall: openScientAgentLiveVoiceCall(
@@ -558,6 +569,7 @@ export const ScientAgentDriver: ScientProviderDriver<
       connectionActions,
       managedRuntimeActions: managedRuntime.actions,
       voiceDictation,
+      narratePodcast,
       liveVoiceHost,
     } satisfies ScientProviderInstance;
   }),

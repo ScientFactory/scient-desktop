@@ -4,13 +4,18 @@ import { messageCopyHtml } from "~/scient/clipboard/messageCopyHtml";
 import { ScientForkMessageButton } from "./scient-fork/ScientForkMessageButton";
 import { ScientChatImageGallery } from "~/scient/images/ScientChatImageGallery";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
-import { MessageId, type TurnItemId } from "@t3tools/contracts";
+import { MessageId, type ScopedThreadRef, type TurnItemId } from "@t3tools/contracts";
 import { agentWorkingDirectories } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { T, useGT, useMessages } from "gt-react";
 import { use } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
-import { ReplyIcon } from "lucide-react";
+import { PodcastIcon, ReplyIcon } from "lucide-react";
+import {
+  applyPodcastPrompt,
+  readPodcastPromptReply,
+  usePodcastPromptAvailable,
+} from "~/scient/podcast/threadPodcastDraft";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
 import { Button } from "../ui/button";
@@ -219,6 +224,8 @@ function AssistantMessageMeta({
 }) {
   const ctx = use(TimelineRowCtx);
   const m = useMessages();
+  const { threadRef, workspaceRoot } = ctx;
+  const podcastPrompt = readPodcastPromptReply(message.text);
 
   return (
     <div
@@ -246,6 +253,9 @@ function AssistantMessageMeta({
       {!message.streaming && projectedItem ? (
         <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
       ) : null}
+      {!message.streaming && podcastPrompt && threadRef && workspaceRoot && (
+        <UsePodcastPromptButton threadRef={threadRef} prompt={podcastPrompt} />
+      )}
       {!message.streaming && (
         <SharedTooltipTrigger
           render={<p className="text-muted-foreground text-xs tabular-nums" />}
@@ -255,6 +265,29 @@ function AssistantMessageMeta({
         </SharedTooltipTrigger>
       )}
     </div>
+  );
+}
+
+function UsePodcastPromptButton({ threadRef, prompt }: { threadRef: ScopedThreadRef; prompt: string }) {
+  const gt = useGT();
+  const available = usePodcastPromptAvailable(threadRef);
+  if (!available) return null;
+  const label = gt("Use as podcast prompt");
+  return (
+    <SharedTooltipTrigger
+      label={label}
+      render={
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost-muted"
+          aria-label={label}
+          onClick={() => applyPodcastPrompt(threadRef, prompt)}
+        />
+      }
+    >
+      <PodcastIcon className="size-3" />
+    </SharedTooltipTrigger>
   );
 }
 

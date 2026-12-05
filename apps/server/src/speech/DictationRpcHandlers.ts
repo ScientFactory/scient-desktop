@@ -1,7 +1,12 @@
 import { dispatchDictation, type DictationDependencies } from "./dictation.ts";
 import type { CloudEngines } from "../transcription/CloudEngines.ts";
-import { DictationError, WS_METHODS, WsWorkspaceRpcGroup } from "@t3tools/contracts";
+import {
+  DictationError,
+  WS_METHODS,
+  WsWorkspaceRpcGroup,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import { narratePodcastPassage } from "../scient/podcast/narratePodcastPassage.ts";
 import type { ScientRpcHandlerSubset, ScientRpcObservers } from "../scient/ScientRpcObservers.ts";
 
 export const makeDictationRpcHandlers = ({
@@ -15,7 +20,7 @@ export const makeDictationRpcHandlers = ({
     cloudChoices?:
       | Pick<
           CloudEngines["Service"],
-          "listDictationChoices" | "chooseForDictation" | "execute" | "savedKeys"
+          "narrate" | "listDictationChoices" | "chooseForDictation" | "execute" | "savedKeys"
         >
       | undefined;
   }) =>
@@ -34,6 +39,12 @@ export const makeDictationRpcHandlers = ({
         (cloudChoices?.listDictationChoices ?? Effect.succeed([])).pipe(
           Effect.mapError(() => new DictationError({ reason: "cloud-unavailable" })),
         ),
+        { "rpc.aggregate": "voice" },
+      ),
+    [WS_METHODS.voiceNarrate]: (input) =>
+      observeRpcEffect(
+        WS_METHODS.voiceNarrate,
+        narratePodcastPassage(providerInstances, cloudChoices, input),
         { "rpc.aggregate": "voice" },
       ),
     [WS_METHODS.voiceChooseCloud]: (input) =>
@@ -86,5 +97,6 @@ export const makeDictationRpcHandlers = ({
     | typeof WS_METHODS.voiceCloudChoices
     | typeof WS_METHODS.voiceSavedKeys
     | typeof WS_METHODS.voiceConfigureCloud
+    | typeof WS_METHODS.voiceNarrate
     | typeof WS_METHODS.voiceChooseCloud
   >;
