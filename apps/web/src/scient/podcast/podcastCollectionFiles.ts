@@ -56,6 +56,7 @@ async function movePodcastFiles({
     invalidName: string;
     incompleteListing: string;
     scriptExists: string;
+    audioExists: string;
     filesMissing: string;
     partiallyMoved: string;
     updateFailed: (count: number) => string;
@@ -109,8 +110,15 @@ async function movePodcastFiles({
         const previousScript = scriptPathFor(path);
         const nextScript = scriptPathFor(to);
         const items = paths.has(path) ? [{ from: path, to }] : [];
+        // Episodes pair by name in any letter case, so a target differing only in case is taken.
+        const taken = (target: string) =>
+          [...paths].some(
+            (entry) => entry !== path && entry.toLowerCase() === target.toLowerCase(),
+          );
+        // The renamed episode would otherwise pair with another episode's recording.
+        if (taken(to)) throw new Error(messages.audioExists);
         if (paths.has(previousScript)) items.push({ from: previousScript, to: nextScript });
-        else if (paths.has(nextScript)) throw new Error(messages.scriptExists);
+        else if (taken(nextScript)) throw new Error(messages.scriptExists);
         if (items.length === 0) throw new Error(messages.filesMissing);
         affected.add(project);
         const move = (moves: typeof items) =>
@@ -187,6 +195,7 @@ export function usePodcastFileActions(onMoved: (episode: SavedEpisode, path: str
         invalidName: gt`Choose a valid file name.`,
         incompleteListing: gt`Could not list all podcasts.`,
         scriptExists: gt`A script with this name already exists.`,
+        audioExists: gt`A recording with this name already exists.`,
         filesMissing: gt`The episode files are no longer in the project.`,
         partiallyMoved: gt`Only part of the episode moved. Check both files in the project folder.`,
         updateFailed: (count) =>
