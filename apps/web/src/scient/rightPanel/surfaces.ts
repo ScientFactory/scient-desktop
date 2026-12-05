@@ -34,7 +34,8 @@ export type ScientRightPanelSurface =
       readonly id: "scient:recordings";
       readonly kind: "scient";
       readonly module: "recordings";
-      readonly projectId: string;
+      /** Absent for every project's sessions. */
+      readonly projectId?: string;
     }
   | {
       readonly id: `scient:recording:${string}`;
@@ -101,9 +102,14 @@ export type ScientRightPanelSurface =
     };
 
 export function scientRecordingsSurface(
-  projectId: string,
+  projectId?: string,
 ): Extract<ScientRightPanelSurface, { module: "recordings" }> {
-  return { id: "scient:recordings", kind: "scient", module: "recordings", projectId };
+  return {
+    id: "scient:recordings",
+    kind: "scient",
+    module: "recordings",
+    ...(projectId ? { projectId } : {}),
+  };
 }
 
 export function scientRecordingSurface(
@@ -258,13 +264,10 @@ export function normalizeScientRightPanelSurface(value: unknown): ScientRightPan
       ? { ...scientPodcastSurface, collection: surface.collection }
       : scientPodcastSurface;
   }
-  if (
-    surface.id === "scient:recordings" &&
-    surface.module === "recordings" &&
-    typeof surface.projectId === "string" &&
-    surface.projectId.length > 0
-  ) {
-    return scientRecordingsSurface(surface.projectId);
+  if (surface.id === "scient:recordings" && surface.module === "recordings") {
+    if (surface.projectId === undefined) return scientRecordingsSurface();
+    if (typeof surface.projectId === "string" && surface.projectId.length > 0)
+      return scientRecordingsSurface(surface.projectId);
   }
   if (
     surface.module === "recording" &&
