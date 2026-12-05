@@ -362,12 +362,9 @@ export function useSettingsServerActions(
       const confirmed = await confirmDestructive(
         settingsServerHasStoredKey(server)
           ? m(
-              msg(
-                "Remove {name}? Its stored sign-in or key is deleted and agents stop receiving it.",
-                { name },
-              ),
+              msg`Remove ${{ name }}? Its stored sign-in or key is deleted and agents stop receiving it.`,
             )
-          : m(msg("Remove {name}? Agents stop receiving it.", { name })),
+          : m(msg`Remove ${{ name }}? Agents stop receiving it.`),
       );
       if (confirmed) await write("remove", null);
     },

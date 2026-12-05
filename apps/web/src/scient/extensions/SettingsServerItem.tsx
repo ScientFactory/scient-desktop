@@ -44,15 +44,15 @@ export function SettingsServerItem({
       target={null}
       // Not every agent takes these, so this is not "All agents".
       audience={null}
-      type={gt("MCP server")}
+      type={gt`MCP server`}
       name={name}
       tagline={mcpServerTransportSummary(server.transport)}
       status={
         [
-          server.enabled ? null : gt("Off", { $context: "connector status, turned off" }),
+          server.enabled ? null : gt({ context: "connector status, turned off" })`Off`,
           actions.managedBy === undefined
             ? null
-            : gt("Managed by {organization}.", { organization: actions.managedBy }),
+            : gt`Managed by ${{ organization: actions.managedBy }}.`,
         ]
           .filter((text) => text !== null)
           .join(" · ") || null
@@ -64,7 +64,7 @@ export function SettingsServerItem({
               disabled={actions.locked}
               onClick={() => void actions.setEnabled(!server.enabled)}
             >
-              {server.enabled ? gt("Turn off") : gt("Turn on")}
+              {server.enabled ? gt`Turn off` : gt`Turn on`}
             </MenuItem>
             {canEditSettingsServer(server) ? (
               <MenuItem disabled={actions.locked} onClick={onEdit}>
@@ -127,7 +127,7 @@ export function EditSettingsServerDialog({
     >
       <DialogPopup className="max-w-md">
         <DialogHeader>
-          <DialogTitle>{gt("Edit {name}", { name })}</DialogTitle>
+          <DialogTitle>{gt`Edit ${{ name }}`}</DialogTitle>
         </DialogHeader>
         <DialogPanel>
           <form
@@ -140,7 +140,7 @@ export function EditSettingsServerDialog({
             }}
           >
             <Label htmlFor="settings-server-target">
-              {server.transport.type === "http" ? gt("Server URL") : gt("Command")}
+              {server.transport.type === "http" ? gt`Server URL` : gt`Command`}
             </Label>
             <Input
               id="settings-server-target"
