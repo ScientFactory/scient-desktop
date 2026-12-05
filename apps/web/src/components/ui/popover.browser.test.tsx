@@ -7,7 +7,8 @@ import { Popover, PopoverPopup, PopoverTrigger } from "./popover";
 
 it("hides an open popover while its trigger is scrolled out of its container, keeping its focus", async () => {
   await using screen = await render(
-    <div data-testid="pane" className="mt-40 h-32 overflow-y-auto">
+    // SCIENT-FORK: Tailwind skips test files in Scient, so the test's own geometry is inline.
+    <div data-testid="pane" style={{ marginTop: 160, height: 128, overflowY: "auto" }}>
       <Popover>
         <PopoverTrigger>Update available</PopoverTrigger>
         <PopoverPopup>
@@ -15,7 +16,7 @@ it("hides an open popover while its trigger is scrolled out of its container, ke
           <input aria-label="Search" />
         </PopoverPopup>
       </Popover>
-      <div className="h-96" />
+      <div style={{ height: 384 }} />
     </div>,
   );
   await userEvent.click(screen.getByRole("button", { name: "Update available" }));

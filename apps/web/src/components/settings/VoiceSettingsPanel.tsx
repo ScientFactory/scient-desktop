@@ -1525,7 +1525,9 @@ export function VoiceSettingsPanel() {
   const cleanupEnabled = useCleanupGrant() !== null;
   const settings = useClientSettings();
   const settingsScope = useOptionalSettingsScope();
-  const destination = useVoiceTranscriptionDestination();
+  // SCIENT-FORK: first-run setup is opt-in in Scient; this page tells an unchosen destination
+  // apart from a saved Off.
+  const destination = useVoiceTranscriptionDestination(true);
   const appleSpeechLocales = useAppleSpeechLocales();
   const appleSpeechLanguages =
     !appleSpeechLocales.includes(settings.speechLanguage) &&

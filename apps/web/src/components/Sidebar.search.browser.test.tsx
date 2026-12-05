@@ -155,7 +155,11 @@ it("does not scroll the results when the pointer lands on a partly hidden row", 
   await expect.element(resultsLocator.getByRole("option")).toHaveLength(24);
   const results = resultsLocator.element();
   const viewport = results.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
-  const rows = Array.from(results.querySelectorAll<HTMLElement>('[role="option"]'));
+  // SCIENT-FORK:START — windowed rows swap a placeholder for the full row as they come into
+  // view or under the pointer, so each step reads the rows the list holds then.
+  const currentRows = () => Array.from(results.querySelectorAll<HTMLElement>('[role="option"]'));
+  const rows = currentRows();
+  // SCIENT-FORK:END
   const middleRow = rows[5]!.getBoundingClientRect();
   const viewportBottom = viewport.getBoundingClientRect().bottom;
   await page.viewport(
@@ -164,14 +168,15 @@ it("does not scroll the results when the pointer lands on a partly hidden row", 
   );
   expect(viewport.scrollTop).toBe(0);
   const viewportRect = viewport.getBoundingClientRect();
-  const clippedIndex = rows.findIndex((row) => {
+  // SCIENT-FORK: read after the resize.
+  const clippedIndex = currentRows().findIndex((row) => {
     const rect = row.getBoundingClientRect();
     return rect.top < viewportRect.bottom - 4 && rect.bottom > viewportRect.bottom;
   });
   expect(clippedIndex).toBeGreaterThan(0);
   expect(clippedIndex).toBeLessThan(rows.length - 1);
 
-  const clippedRow = rows[clippedIndex]!;
+  const clippedRow = currentRows()[clippedIndex]!;
   const clippedRect = clippedRow.getBoundingClientRect();
   await userEvent.hover(page.elementLocator(viewport), {
     position: {
@@ -179,11 +184,12 @@ it("does not scroll the results when the pointer lands on a partly hidden row", 
       y: Math.floor((clippedRect.top + viewportRect.bottom) / 2 - viewportRect.top),
     },
   });
-  expect(clippedRow.getAttribute("aria-selected")).toBe("true");
+  // SCIENT-FORK: the pointer mounts the row's full body.
+  expect(currentRows()[clippedIndex]!.getAttribute("aria-selected")).toBe("true");
   expect(viewport.scrollTop).toBe(0);
 
   await userEvent.hover(search);
   await userEvent.keyboard("{ArrowDown}");
-  expect(rows[clippedIndex + 1]!.getAttribute("aria-selected")).toBe("true");
+  expect(currentRows()[clippedIndex + 1]!.getAttribute("aria-selected")).toBe("true");
   expect(viewport.scrollTop).toBeGreaterThan(0);
 });

@@ -303,7 +303,8 @@ function QueueWithPane({
   const [runOpen, setRunOpen] = useState(false);
   const [scope, setScope] = useState(initialScope);
   return (
-    <div className="flex h-[700px] flex-col">
+    // SCIENT-FORK: Tailwind skips test files in Scient, so the test's own height is inline.
+    <div className="flex flex-col" style={{ height: 700 }}>
       {/* The page's scope switch drops the run from the address, as this does. */}
       <button
         type="button"

@@ -141,7 +141,8 @@ describe("handoff budget", () => {
           },
         },
       }),
-      (200_000 - 140_000 - 2 - 50_000) * 3,
+      // A measured session keeps only one turn's 16k reserve, not a quarter of its threshold.
+      (200_000 - 140_000 - 2 - 16_000) * 3,
     );
     assert.equal(
       handoffBudget(base) -
@@ -770,7 +771,7 @@ describe("Scient native handoff token policy", () => {
   it("bounds the preset by compaction, native occupancy and full current attachment allowances", () => {
     const usage = { usedTokens: 140_000, maxTokens: 1_000_000, autoCompactThreshold: 200_000 };
     const nearFull = { ...input, providerThread: { ...providerThread, contextUsage: usage } };
-    assert.equal(handoffBudget(nearFull), 29_997);
+    assert.equal(handoffBudget(nearFull), (200_000 - 140_000 - 1 - 16_000) * 3);
     const image = {
       type: "image" as const,
       id: "image",
@@ -782,7 +783,10 @@ describe("Scient native handoff token policy", () => {
       handoffBudget(nearFull) - handoffBudget({ ...nearFull, attachments: [image] }),
       24_576,
     );
-    assert.equal(handoffBudget({ ...nearFull, attachments: [image, image] }), 0);
+    assert.equal(
+      handoffBudget({ ...nearFull, attachments: Array.from({ length: 6 }, () => image) }),
+      0,
+    );
     assert.equal(
       handoffBudget({
         ...input,

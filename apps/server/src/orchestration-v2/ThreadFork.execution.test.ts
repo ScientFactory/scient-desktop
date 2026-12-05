@@ -2710,6 +2710,47 @@ it.effect("a native fork that fails before its last attempt still forks natively
   }),
 );
 
+// SCIENT-FORK:START — a Scient fork carries the source's visible history, so these
+// fixtures give the source run a user message to carry.
+const scientForkSourceMessage = (input: {
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+  readonly providerThreadId: ProviderThreadId;
+  readonly messageId: MessageId;
+  readonly occurredAt: DateTime.Utc;
+}) =>
+  ({
+    id: EventId.make(`${input.runId}-user-item`),
+    type: "turn-item.updated",
+    threadId: input.threadId,
+    runId: input.runId,
+    occurredAt: input.occurredAt,
+    payload: {
+      id: TurnItemId.make(`${input.runId}-user-item`),
+      threadId: input.threadId,
+      runId: input.runId,
+      nodeId: null,
+      providerThreadId: input.providerThreadId,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed",
+      title: null,
+      startedAt: input.occurredAt,
+      completedAt: input.occurredAt,
+      updatedAt: input.occurredAt,
+      type: "user_message",
+      createdBy: "user",
+      creationSource: "web",
+      inputIntent: "turn_start",
+      messageId: input.messageId,
+      text: "FORKED_SOURCE_MARKER",
+      attachments: [],
+    },
+  }) as const;
+// SCIENT-FORK:END
+
 it.effect(
   "a fork from the source's latest completed run forks natively without turn-level forks",
   () =>
@@ -2789,6 +2830,15 @@ it.effect(
               contextHandoffId: null,
             },
           },
+          // SCIENT-FORK:START
+          scientForkSourceMessage({
+            threadId: sourceThreadId,
+            runId: sourceRunId,
+            providerThreadId,
+            messageId: MessageId.make("fork-head-source-message"),
+            occurredAt: now,
+          }),
+          // SCIENT-FORK:END
         ],
       });
       yield* orchestrator.dispatch({
@@ -2814,8 +2864,12 @@ it.effect(
       });
 
       const target = yield* orchestrator.getThreadProjection(targetThreadId);
-      assert.lengthOf(target.contextHandoffs, 0);
-      assert.equal(target.providerThreads[0]?.forkedFrom?.providerThreadId, providerThreadId);
+      // SCIENT-FORK:START — a Scient fork forks natively only at an exact native turn, which
+      // this agent cannot fork, so it carries its frozen history instead.
+      assert.equal(target.contextTransfers[0]?.resolution?.strategy, "portable_context");
+      assert.lengthOf(target.contextHandoffs, 1);
+      assert.isNull(target.providerThreads[0]?.forkedFrom);
+      // SCIENT-FORK:END
     }).pipe(
       Effect.provide(
         ProviderReplayHarness.layerWithRegistry(
@@ -2952,6 +3006,15 @@ it.effect(
               contextHandoffId: null,
             },
           },
+          // SCIENT-FORK:START
+          scientForkSourceMessage({
+            threadId: sourceThreadId,
+            runId: sourceRunId,
+            providerThreadId,
+            messageId: MessageId.make("fork-negotiated-source-message"),
+            occurredAt: now,
+          }),
+          // SCIENT-FORK:END
         ],
       });
       yield* orchestrator.dispatch({
@@ -2977,8 +3040,12 @@ it.effect(
       });
 
       const target = yield* orchestrator.getThreadProjection(targetThreadId);
-      assert.lengthOf(target.contextHandoffs, 0);
-      assert.equal(target.providerThreads[0]?.forkedFrom?.providerThreadId, providerThreadId);
+      // SCIENT-FORK:START — a Scient fork forks natively only at an exact native turn, which
+      // this agent cannot fork, so it carries its frozen history instead.
+      assert.equal(target.contextTransfers[0]?.resolution?.strategy, "portable_context");
+      assert.lengthOf(target.contextHandoffs, 1);
+      assert.isNull(target.providerThreads[0]?.forkedFrom);
+      // SCIENT-FORK:END
     }).pipe(
       Effect.provide(
         ProviderReplayHarness.layerWithRegistry(
@@ -3168,6 +3235,15 @@ it.effect(
               contextHandoffId: null,
             },
           },
+          // SCIENT-FORK:START
+          scientForkSourceMessage({
+            threadId: sourceThreadId,
+            runId: sourceRunId,
+            providerThreadId,
+            messageId: MessageId.make("fork-rolled-back-source-message"),
+            occurredAt: now,
+          }),
+          // SCIENT-FORK:END
           ...turn(1, sourceRunId),
           {
             id: EventId.make("fork-rolled-back-later-run"),

@@ -1232,6 +1232,9 @@ describe("DesktopShellEnvironment", () => {
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = { PATH: "C:\\Windows" };
       let pwshProbes = 0;
+      // SCIENT-FORK: Scient's install waits for the first discovery, so the clock may only
+      // advance once the slow probe is running.
+      const slowProbeStarted = yield* Deferred.make<void>();
       yield* runShellEnvironment({
         env,
         platform: "win32",
@@ -1243,15 +1246,21 @@ describe("DesktopShellEnvironment", () => {
           }
           pwshProbes += 1;
           // Right after sign-in, both startup pwsh probes outlast the 5 s timeout.
-          if (pwshProbes <= 2) return Effect.succeed(makeSlowProcess("", "1 hour"));
+          if (pwshProbes <= 2) {
+            return Deferred.succeed(slowProbeStarted, undefined).pipe(
+              Effect.as(makeSlowProcess("", "1 hour")),
+            );
+          }
           return Effect.succeed(
             makeProcess(envOutput({ PATH: "C:\\mise\\installs\\node\\bin;C:\\Windows" })),
           );
         }),
         use: (service) =>
           Effect.gen(function* () {
-            yield* service.installIntoProcess;
+            const install = yield* Effect.forkChild(service.installIntoProcess);
+            yield* Deferred.await(slowProbeStarted);
             yield* TestClock.adjust("10 minutes");
+            yield* Fiber.join(install);
             return true;
           }),
       }).pipe(Effect.provide(Logger.layer([])));
@@ -1268,6 +1277,8 @@ describe("DesktopShellEnvironment", () => {
         const env: NodeJS.ProcessEnv = { PATH: "C:\\Windows" };
         let pwshProbes = 0;
         let failedProfile = false;
+        // SCIENT-FORK: see the test above; the install waits for the first discovery.
+        const slowProbeStarted = yield* Deferred.make<void>();
         yield* runShellEnvironment({
           env,
           platform: "win32",
@@ -1290,19 +1301,24 @@ describe("DesktopShellEnvironment", () => {
             }
             pwshProbes += 1;
             // Both startup probes and their slow retries outlast their timeouts.
-            if (failure === "timeout" && pwshProbes <= 4)
-              return Effect.succeed(makeSlowProcess("", "1 hour"));
+            if (failure === "timeout" && pwshProbes <= 4) {
+              return Deferred.succeed(slowProbeStarted, undefined).pipe(
+                Effect.as(makeSlowProcess("", "1 hour")),
+              );
+            }
             return Effect.succeed(
               makeProcess(envOutput({ PATH: "C:\\mise\\installs\\node\\bin;C:\\Windows" })),
             );
           }),
           use: (service) =>
             Effect.gen(function* () {
-              yield* service.installIntoProcess;
+              const install = yield* Effect.forkChild(service.installIntoProcess);
               if (failure === "timeout") {
+                yield* Deferred.await(slowProbeStarted);
                 yield* TestClock.adjust("25 seconds");
                 assert.isFalse(yield* service.awaitUserShellDiscovery);
               }
+              yield* Fiber.join(install);
               // Windows PowerShell's PATH serves until PowerShell 7 answers.
               assert.isTrue(yield* service.awaitDiscovery);
               assert.include(env.PATH, "C:\\mise\\shims");

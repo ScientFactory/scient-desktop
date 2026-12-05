@@ -1056,7 +1056,7 @@ describe("V2 history materialization", () => {
         const projection = yield* setup;
         const sql = yield* SqlClient.SqlClient;
         const forkId = ThreadId.make("thread:inherited-pages");
-        const originals = Array.from({ length: 45 }, (_, turn) => [
+        const originals = Array.from({ length: 65 }, (_, turn) => [
           item(`inherited-user:${turn}`, turn * 3, `turn ${turn}`, "user_message"),
           {
             ...item(`inherited-answer:${turn}`, turn * 3 + 1, `needle answer ${turn}`),
@@ -1087,21 +1087,21 @@ describe("V2 history materialization", () => {
         });
         const ordinary = yield* projection.getThreadHistoryPage(forkId, cursor);
         assert.equal(ordinary.items[0]?.sourceItemId, "inherited-user:25");
-        assert.equal(ordinary.items.length, 60);
+        assert.equal(ordinary.items.length, 120);
         const targeted = yield* projection.getThreadHistoryPage(
           forkId,
           cursor,
           "inherited-message:10",
         );
         assert.equal(targeted.items[0]?.sourceItemId, "inherited-user:10");
-        assert.equal(targeted.items.length, 105);
+        assert.equal(targeted.items.length, 165);
         const conversation = yield* projection.getThreadHistoryPage(
           forkId,
           cursor,
           "inherited-message:10",
           true,
         );
-        assert.equal(conversation.items.length, 70);
+        assert.equal(conversation.items.length, 110);
         assert.equal(conversation.nextCursor, targeted.nextCursor);
         assert.deepEqual(
           conversation.items.map((row) => row.sourceItemId),

@@ -522,6 +522,11 @@ effectIt.effect("polls outside the trace that built the scanner", () =>
 
     yield* Effect.gen(function* () {
       const scanner = yield* ownedScanner();
+      // SCIENT-FORK: discovery reads listeners only for a configured URL.
+      yield* scanner.subscribe(
+        { configuredUrls: [`http://localhost:${LSOF_TEST_PORT}/`], initialSnapshot: [] },
+        () => Effect.void,
+      );
       yield* scanner.retain;
       pollTraceIds.length = 0;
       yield* TestClock.adjust(Duration.seconds(6));

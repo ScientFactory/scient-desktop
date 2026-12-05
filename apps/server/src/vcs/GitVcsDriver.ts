@@ -849,7 +849,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
   // Shares detectRepository's answer, so a work tree Git redirects elsewhere fails here too.
   const isInsideWorkTree: VcsDriver.VcsDriver["Service"]["isInsideWorkTree"] = (cwd) =>
-    detectRepository(cwd).pipe(Effect.map((repository) => repository !== null));
+    detectRepository(cwd).pipe(
+      Effect.map((repository) => repository !== null),
+      // SCIENT-FORK: only discovery reports missing Git; without it nothing is a work tree.
+      Effect.catchTags({ VcsExecutableUnavailableError: () => Effect.succeed(false) }),
+    );
 
   const execute: VcsDriver.VcsDriver["Service"]["execute"] = (input) =>
     gitCommand(vcsProcess, input.operation, input.cwd, input.args, {

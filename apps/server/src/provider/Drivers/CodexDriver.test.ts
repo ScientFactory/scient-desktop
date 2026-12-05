@@ -1148,6 +1148,8 @@ it.layer(layerTest)("CodexDriver", (it) => {
           ),
         ),
       );
+      // SCIENT-FORK: Scient's managed-runtime check starts the app-server once while the driver is created.
+      expect(yield* Queue.take(probes)).toBe(false);
       expect(yield* Queue.take(probes)).toBe(false);
       expect(yield* Queue.take(homeChecks)).toBe(false);
 
