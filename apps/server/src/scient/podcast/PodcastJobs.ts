@@ -438,13 +438,14 @@ const make = Effect.gen(function* () {
           );
         const saved = yield* saveWorkspacePodcast(files, { cwd, stem, transcript, audio });
         yield* setState({ phase: "ready", audioPath: saved.audioPath, audioStaged: false });
-        yield* files
-          .deleteFile({
-            cwd,
-            relativePath: stageFile(state.jobId),
-            expectedRevision: revisionForBytes(audio),
-          })
-          .pipe(Effect.ignore);
+        // The workspace delete stops at 1 MiB, so remove Scient's own staged copy here, and only
+        // while it still holds the audio just saved.
+        yield* Effect.gen(function* () {
+          const stage = stageFile(state.jobId);
+          if ((yield* inspect(cwd, stage, audio)) !== "matching") return;
+          const { absolutePath } = yield* files.resolveEntryPath({ cwd, relativePath: stage });
+          yield* fs.remove(absolutePath);
+        }).pipe(Effect.ignore);
       }, Effect.uninterruptible);
 
       const background = Effect.gen(function* () {
