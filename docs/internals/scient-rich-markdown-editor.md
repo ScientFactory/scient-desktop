@@ -336,7 +336,7 @@ completions; document removal never deletes an asset or shared definition.
 ### File lifecycle
 
 - **Documents → Markdown** creates at the project root. The Files bar's
-  **New document** menu and a folder's **New document here → Markdown** use the
+  **New** menu and a folder's **New document here → Markdown** use the
   selected folder. All call `useCreateNewDocument`, then the existing placement
   and new-document owners; no separate Markdown creation form is mounted.
 - An available `untitled.md` starts with `# ` and a one-time title-based naming

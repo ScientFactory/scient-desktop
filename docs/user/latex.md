@@ -22,7 +22,7 @@ a compatible toolchain and the packages your document uses. See
 
 Open a new side-panel tab with **+**, then choose **LaTeX** from the format
 button on the **Document** card, or use the side panel's **Documents** menu.
-You can also choose the Files bar's **New document** button (file-plus icon)
+You can also choose the Files bar's **New** button (file-plus icon)
 then **LaTeX**, or **New document here → LaTeX** from a folder's context menu.
 A single-file template starts as `untitled.tex`; a folder template such as Thesis
 starts at `main.tex` inside its own folder. The document opens in Visual, using

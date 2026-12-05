@@ -118,7 +118,7 @@ on the computer running the Scient server, including for cloud transcription.
 Put `ffmpeg` and `ffprobe` on that computer's PATH and restart Scient. For a
 remote environment, install them on the remote host and restart its server.
 
-Under **Settings → Voice & Transcription → Recordings**, **Transcribe recordings with** sets
+Under **Settings → Voice & Transcription → Recordings**, **Recording engine** sets
 the recording engine for each language. The Recordings dialog preselects that
 engine, and agents use it when starting a transcription without an explicit engine.
 Pick the recording language on the left, or choose **Automatic detection** for
