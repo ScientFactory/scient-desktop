@@ -2,7 +2,8 @@ import type { MobileThemeId, MobileThemeIds } from "../../lib/mobileTheme";
 import type { ShowcaseScene } from "./nativeShowcaseScene";
 import { isShowcaseNativeContentReady, type ShowcaseRenderSignal } from "./showcaseRenderSignal";
 
-export const SHOWCASE_THREAD_ID = "remote-command-center";
+// SCIENT-FORK: must match SHOWCASE_THREAD_ID in scripts/mobile-showcase-environment.ts.
+export const SHOWCASE_THREAD_ID = "sleep-staging";
 
 function sceneFromPathname(pathname: string): ShowcaseScene | null {
   const routePath = pathname.split(/[?#]/u, 1)[0] ?? pathname;

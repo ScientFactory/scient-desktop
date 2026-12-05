@@ -40,6 +40,12 @@ permissions:
 
 env:
   NODE_OPTIONS: --max-old-space-size=8192
+  # SCIENT-FORK:START mobile-release-gate
+  # Scient's Expo project, as in the EAS workflows; the production capture build reads it in app.config.ts.
+  T3CODE_EAS_OWNER: ${{ vars.T3CODE_EAS_OWNER }}
+  T3CODE_EAS_PROJECT_ID: ${{ vars.T3CODE_EAS_PROJECT_ID }}
+  T3CODE_EAS_SLUG: ${{ vars.T3CODE_EAS_SLUG || 'scient' }}
+  # SCIENT-FORK:END mobile-release-gate
 
 jobs:
   ios:
@@ -94,6 +100,16 @@ jobs:
 
       - name: Capture iOS showcase
         run: pnpm screenshots:mobile --platform ios --appearance "${{ inputs.appearance }}" --theme "${{ inputs.theme }}"
+
+      # SCIENT-FORK: the capture script saves the simulator screen and app log on a scene timeout.
+      - name: Upload iOS failure evidence
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-showcase-failure
+          path: artifacts/showcase-failure/
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: Validate App Store Connect assets
         run: pnpm screenshots:mobile --platform ios --appearance "${{ inputs.appearance }}" --theme "${{ inputs.theme }}" --validate-only

@@ -12,19 +12,19 @@ import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 
 export const SHOWCASE_PENDING_TASK_DEFINITIONS = [
   {
-    projectId: "t3code",
-    id: "offline-launch-checklist",
+    projectId: "sleep-eeg",
+    id: "night-43-import",
     // oxlint-disable-next-line t3code/no-untranslated-copy -- showcase fixture data
-    text: "Ship the offline launch checklist before touchdown ✈️",
-    branch: "feat/offline-launchpad",
+    text: "Import night 43 as soon as the lab is back online 📡",
+    branch: "data/night-43",
     minutesAgo: 8,
   },
   {
-    projectId: "react",
-    id: "train-tunnel-suspense",
+    projectId: "dose-response",
+    id: "interim-analysis",
     // oxlint-disable-next-line t3code/no-untranslated-copy -- showcase fixture data
-    text: "Polish the Suspense handoff for the train tunnel 🚇",
-    branch: "perf/tunnel-handoff",
+    text: "Re-check the interim analysis before the safety board call 🗓️",
+    branch: "analysis/interim",
     minutesAgo: 27,
   },
 ] as const;

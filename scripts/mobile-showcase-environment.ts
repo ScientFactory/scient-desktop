@@ -7,8 +7,10 @@ import * as NodeUtil from "node:util";
 
 const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
 
-const SHOWCASE_PROJECT_ID = "t3code";
-const SHOWCASE_THREAD_ID = "remote-command-center";
+// SCIENT-FORK: research projects replace T3's coding demo in Scient's store screenshots.
+// SHOWCASE_THREAD_ID must match the one in apps/mobile/src/features/showcase/showcaseCaptureModel.ts.
+const SHOWCASE_PROJECT_ID = "sleep-eeg";
+const SHOWCASE_THREAD_ID = "sleep-staging";
 
 export const SHOWCASE_SCENES = [
   "threads",
@@ -23,228 +25,224 @@ export type ShowcaseScene = (typeof SHOWCASE_SCENES)[number];
 const MODEL_SELECTION = JSON.stringify({ instanceId: "codex", model: "gpt-5.4" });
 const PROJECT_SCRIPTS = JSON.stringify([
   {
-    id: "dev",
-    name: "Dev",
-    command: "pnpm dev",
+    id: "pipeline",
+    name: "Run pipeline",
+    command: "python -m pipeline.stage --nights all",
     icon: "play",
     runOnWorktreeCreate: false,
   },
   {
     id: "test",
     name: "Tests",
-    command: "pnpm test",
+    command: "pytest",
     icon: "test",
     runOnWorktreeCreate: false,
   },
 ]);
 
 const SHOWCASE_TERMINAL_PROMPT =
-  "\u001b[1;32m→\u001b[0m \u001b[1;36mt3code\u001b[0m \u001b[1;34mgit:(\u001b[1;31mfeat/remote-command-center\u001b[1;34m)\u001b[0m \u001b[1;33m✗\u001b[0m ";
+  "\u001b[1;32m→\u001b[0m \u001b[1;36msleep-eeg\u001b[0m \u001b[1;34mgit:(\u001b[1;31manalysis/sleep-staging\u001b[1;34m)\u001b[0m \u001b[1;33m✗\u001b[0m ";
 
 const SHOWCASE_TERMINAL_BUFFER = [
-  `${SHOWCASE_TERMINAL_PROMPT}vpr dev`,
+  `${SHOWCASE_TERMINAL_PROMPT}python -m pipeline.stage --nights all`,
   "",
-  "  \u001b[1;32mVITE\u001b[0m \u001b[32mv7.1.1\u001b[0m  \u001b[2mready in\u001b[0m \u001b[1m1.24s\u001b[0m",
+  "  \u001b[2mLoading\u001b[0m \u001b[1m42 nights\u001b[0m \u001b[2mfrom data/raw (EDF, 6 channels)\u001b[0m",
+  "  \u001b[32m✓\u001b[0m Band-pass filter 0.3–35 Hz",
+  "  \u001b[32m✓\u001b[0m Sleep staging (YASA)",
+  "  \u001b[32m✓\u001b[0m Spindle detection on C3, C4",
   "",
-  "  \u001b[32m→\u001b[0m  \u001b[2mLocal:\u001b[0m    \u001b[4;36mhttp://127.0.0.1:5173/\u001b[0m",
-  "  \u001b[32m→\u001b[0m  \u001b[2mNetwork:\u001b[0m  \u001b[4;36mhttp://192.168.1.24:5173/\u001b[0m",
-  "  \u001b[32m→\u001b[0m  \u001b[2mProject:\u001b[0m  \u001b[1mt3code\u001b[0m \u001b[2m(~/Code/t3code)\u001b[0m",
+  "  \u001b[32m✓ 42 staged\u001b[0m   \u001b[33m△ 3 noisy channels\u001b[0m   \u001b[31m✗ 0 failed\u001b[0m",
   "",
-  "  \u001b[32m✓ 612 passed\u001b[0m   \u001b[33m△ 2 warnings\u001b[0m   \u001b[31m✗ 0 failed\u001b[0m",
+  "  \u001b[2mSpindle density (per min of N2):\u001b[0m  baseline \u001b[1m1.9\u001b[0m   post-task \u001b[1m2.4\u001b[0m",
   "",
-  "  \u001b[42;30m READY \u001b[0m \u001b[2mwatching for changes, press\u001b[0m \u001b[1mq\u001b[0m \u001b[2mto quit\u001b[0m",
+  "  \u001b[42;30m DONE \u001b[0m \u001b[2mresults written to\u001b[0m \u001b[1mresults/staging.parquet\u001b[0m",
   "",
   SHOWCASE_TERMINAL_PROMPT,
 ].join("\r\n");
 
-const BASE_ENVIRONMENT_PRESENCE = `export function environmentLabel(count: number): string {
-  return \`${"${count}"} environments\`;
-}
+const BASE_SPINDLE_DENSITY = `def spindle_density(spindles, minutes):
+    return len(spindles) / minutes
 `;
 
-const UPDATED_ENVIRONMENT_PRESENCE = `const PULSE = ["✦", "✧", "·", "✧"] as const;
+const UPDATED_SPINDLE_DENSITY = `import numpy as np
 
-export function environmentLabel(connected: number, total: number, frame: number): string {
-  const pulse = PULSE[frame % PULSE.length];
-  return \`${"${pulse} ${connected}/${total}"} ready\`;
-}
+
+def spindle_density(spindles, minutes, stages=("N2", "N3")):
+    """Spindles per minute of NREM sleep, ignoring wake and REM."""
+    kept = [spindle for spindle in spindles if spindle.stage in stages]
+    return len(kept) / minutes if minutes > 0 else np.nan
 `;
 
-const REMOTE_HANDOFF_CARD = `import { View, Text } from "react-native";
+const QUALITY_CONTROL_REPORT = `# Quality control
 
-export function RemoteHandoffCard(props: { machine: string; latencyMs: number }) {
-  return (
-    <View className="rounded-2xl bg-surface-2 p-4">
-      <Text className="font-semibold">Ready on {props.machine}</Text>
-      <Text className="text-success">Handoff in {props.latencyMs}ms</Text>
-    </View>
-  );
-}
+| Night | Channel | Action |
+| ----- | ------- | ------ |
+| 07 | C4 | Re-referenced to M1 |
+| 19 | C4 | Re-referenced to M1 |
+| 33 | C4 | Re-referenced to M1 |
 `;
 
 const PROJECT_FAVICONS = {
-  t3code: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <rect width="128" height="128" rx="10" fill="#000"/>
-  <path d="M33.4509 93V47.56H15.5309V37H64.3309V47.56H46.4109V93H33.4509ZM86.7253 93.96C82.832 93.96 78.9653 93.4533 75.1253 92.44C71.2853 91.3733 68.032 89.88 65.3653 87.96L70.4053 78.04C72.5386 79.5867 75.0186 80.8133 77.8453 81.72C80.672 82.6267 83.5253 83.08 86.4053 83.08C89.6586 83.08 92.2186 82.44 94.0853 81.16C95.952 79.88 96.8853 78.12 96.8853 75.88C96.8853 73.7467 96.0586 72.0667 94.4053 70.84C92.752 69.6133 90.0853 69 86.4053 69H80.4853V60.44L96.0853 42.76L97.5253 47.4H68.1653V37H107.365V45.4L91.8453 63.08L85.2853 59.32H89.0453C95.9253 59.32 101.125 60.8667 104.645 63.96C108.165 67.0533 109.925 71.0267 109.925 75.88C109.925 79.0267 109.099 81.9867 107.445 84.76C105.792 87.48 103.259 89.6933 99.8453 91.4C96.432 93.1067 92.0586 93.96 86.7253 93.96Z" fill="#fff"/>
+  sleepEeg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="15" fill="#3b2f7a"/>
+  <path d="M8 34h8l4-12 6 24 6-20 5 14 4-6h15" fill="none" stroke="#b9a8ff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>`,
-  react: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="15" fill="#20232a"/>
-  <g fill="none" stroke="#61dafb" stroke-width="2.8"><ellipse cx="32" cy="32" rx="25" ry="9"/><ellipse cx="32" cy="32" rx="25" ry="9" transform="rotate(60 32 32)"/><ellipse cx="32" cy="32" rx="25" ry="9" transform="rotate(120 32 32)"/></g>
-  <circle cx="32" cy="32" r="4.8" fill="#61dafb"/>
+  doseResponse: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="15" fill="#0f5c5a"/>
+  <path d="M10 50c14 0 16-2 22-18s8-18 22-18" fill="none" stroke="#7ee3d8" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="32" cy="32" r="4.5" fill="#fff"/>
 </svg>`,
-  linux: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="15" fill="#f7c948"/>
-  <ellipse cx="32" cy="35" rx="17" ry="22" fill="#202124"/>
-  <ellipse cx="32" cy="40" rx="12" ry="14" fill="#f5f5f2"/>
-  <circle cx="27" cy="24" r="5" fill="white"/><circle cx="37" cy="24" r="5" fill="white"/>
-  <circle cx="28" cy="25" r="2"/><circle cx="36" cy="25" r="2"/>
-  <path d="M27 31l5-4 5 4-5 4z" fill="#f28c28"/><path d="M16 55h14l-7-5zM34 55h14l-7-5z" fill="#f28c28"/>
+  thesis: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="15" fill="#b4531a"/>
+  <path d="M18 14h20l8 8v28H18z" fill="#fff4e8"/>
+  <path d="M38 14v8h8" fill="#f1c9a5"/>
+  <path d="M24 30h16M24 37h16M24 44h10" stroke="#b4531a" stroke-width="3" stroke-linecap="round"/>
 </svg>`,
 } as const;
 
 export const SHOWCASE_PROJECTS = [
   {
-    id: "t3code",
-    title: "T3 Code",
-    directory: "t3code",
-    repositoryUrl: "https://github.com/pingdotgg/t3code.git",
-    favicon: PROJECT_FAVICONS.t3code,
+    id: "sleep-eeg",
+    title: "Sleep EEG Study",
+    directory: "sleep-eeg",
+    repositoryUrl: "https://github.com/lumen-lab/sleep-eeg.git",
+    favicon: PROJECT_FAVICONS.sleepEeg,
   },
   {
-    id: "react",
-    title: "React",
-    directory: "react",
-    repositoryUrl: "https://github.com/facebook/react.git",
-    favicon: PROJECT_FAVICONS.react,
+    id: "dose-response",
+    title: "Dose–Response Trial",
+    directory: "dose-response",
+    repositoryUrl: "https://github.com/lumen-lab/dose-response.git",
+    favicon: PROJECT_FAVICONS.doseResponse,
   },
   {
-    id: "linux",
-    title: "Linux",
-    directory: "linux",
-    repositoryUrl: "https://github.com/torvalds/linux.git",
-    favicon: PROJECT_FAVICONS.linux,
+    id: "thesis",
+    title: "PhD Thesis",
+    directory: "thesis",
+    repositoryUrl: "https://github.com/lumen-lab/thesis.git",
+    favicon: PROJECT_FAVICONS.thesis,
   },
 ] as const;
 
 export const SHOWCASE_ENVIRONMENTS = [
   {
-    id: "moonbase-terminal",
-    label: "Moonbase Terminal",
-    projectIds: ["t3code"],
+    id: "lab-workstation",
+    label: "Lab Workstation",
+    projectIds: ["sleep-eeg"],
   },
   {
-    id: "suspense-station",
-    label: "Suspense Station",
-    projectIds: ["react"],
+    id: "university-hpc",
+    label: "University HPC",
+    projectIds: ["dose-response"],
   },
   {
-    id: "kernel-cabin",
-    label: "Kernel Cabin",
-    projectIds: ["linux"],
+    id: "macbook",
+    label: "MacBook Pro",
+    projectIds: ["thesis"],
   },
 ] as const;
 
 export const SHOWCASE_THREADS = [
   {
     id: SHOWCASE_THREAD_ID,
-    projectId: "t3code",
-    title: "Make remote coding feel local ✦",
-    branch: "feat/remote-command-center",
+    projectId: "sleep-eeg",
+    title: "Score sleep stages for all 42 nights ✦",
+    branch: "analysis/sleep-staging",
     minutesAgo: 3,
     request:
-      "Give T3 Code a remote-first command center. Make three machines feel one tap away, keep agent work in sync, and make every handoff feel instant.",
+      "Run the sleep-staging pipeline on all 42 nights, flag recordings with bad channels, and compare spindle density between conditions.",
     response:
-      "T3 Code now treats every machine like it is right here in the room. ✦\n\n- Moonbase, Suspense Station, and Kernel Cabin stay live together\n- Terminal state follows you without losing a single line\n- Agent work remains perfectly in sync across devices\n- Handoffs land before your train of thought can wander\n\nI also ran the changed workspace: **612 tests passed**.",
+      "All 42 nights are staged. ✦\n\n- 3 nights had a noisy C4 channel; I re-referenced them and logged it in `qc/report.md`\n- Spindle density rises after the learning task: **2.4 vs 1.9 per minute** (paired t = 3.2, p = 0.003)\n- Figures are in `figures/spindles_by_condition.pdf`\n\nThe analysis tests still pass: **48 passed**.",
   },
   {
-    id: "pocket-command-center",
-    projectId: "t3code",
-    title: "Put the command center in your pocket",
-    branch: "feat/pocket-command-center",
+    id: "ica-rerun",
+    projectId: "sleep-eeg",
+    title: "Re-run ICA on the noisy nights",
+    branch: "qc/ica-rerun",
     minutesAgo: 21,
     state: "approval" as const,
-    request: "Make switching between desktop, phone, and tablet feel like one continuous session.",
+    request:
+      "Re-run ICA on the three noisy nights and replace the cleaned files if the artifacts drop.",
     response:
-      "The handoff flow preserves the selected thread, terminal buffer, and working diff. The final motion treatment is ready for approval.",
+      "ICA removed the eye-movement components on all three nights. Replacing the cleaned files in data/clean needs your approval.",
   },
   {
-    id: "buttery-suspense",
-    projectId: "react",
-    title: "Make Suspense transitions buttery",
-    branch: "perf/buttery-suspense",
+    id: "dose-response-fit",
+    projectId: "dose-response",
+    title: "Fit the dose–response curves",
+    branch: "analysis/ec50",
     minutesAgo: 12,
     state: "working" as const,
     request:
-      "Trace the last few dropped frames in nested Suspense transitions and make them disappear.",
+      "Fit a four-parameter logistic model for each cohort and report EC50 with 95% confidence intervals.",
     response: null,
   },
   {
-    id: "hydration-haikus",
-    projectId: "react",
-    title: "Turn hydration warnings into haikus",
-    branch: "dev/hydration-haikus",
+    id: "randomization-check",
+    projectId: "dose-response",
+    title: "Check the randomization log",
+    branch: "qc/randomization",
     minutesAgo: 44,
-    request:
-      "Keep hydration errors precise, but make the development copy unexpectedly delightful.",
+    request: "Confirm the randomization log matches the allocation table before unblinding.",
     response:
-      "The diagnostics still lead with the exact mismatch and component stack. A tiny optional haiku now closes the expanded explanation.",
+      "All 120 allocations match. Two site codes were typed in lowercase; I normalized them in the working copy and left the original file untouched.",
     snoozeMinutes: 90,
   },
   {
-    id: "beautiful-boot",
-    projectId: "linux",
-    title: "Make boot logs oddly beautiful",
-    branch: "feat/beautiful-boot",
+    id: "methods-chapter",
+    projectId: "thesis",
+    title: "Restructure the methods chapter",
+    branch: "chapter/methods",
     minutesAgo: 34,
     state: "plan" as const,
     request:
-      "Design a clearer boot timeline that remains useful over serial and never hides kernel detail.",
+      "Plan how to reorder the methods chapter so the sections follow the order the experiment ran.",
     response:
-      "The plan groups milestones without changing the underlying log stream, preserves plain-text output, and adds zero work to the hot path.",
+      "The plan moves the behavioral task before the recording setup, merges the two preprocessing sections, and keeps every figure and table reference intact.",
   },
   {
-    id: "patient-penguins",
-    projectId: "linux",
-    title: "Teach penguins to wait patiently",
-    branch: "feat/patient-penguins",
+    id: "thesis-citations",
+    projectId: "thesis",
+    title: "Fix the undefined citations",
+    branch: "fix/citations",
     minutesAgo: 52,
-    request: "Make delayed work easier to follow without adding noise to the scheduler trace.",
+    request: "Find every undefined citation in the thesis and match it to a paper in the Library.",
     response:
-      "Delayed work now carries a concise reason through the trace, so the wait is legible without changing scheduling behavior.",
+      "14 of the 15 undefined keys now point to Library entries. One, `smith2019`, matches two papers, so I left a note beside it for you.",
     snoozeMinutes: 8 * 60,
   },
   {
-    id: "handoff-haptics",
-    projectId: "t3code",
-    title: "Tune the handoff haptics",
-    branch: "feat/handoff-haptics",
+    id: "poster-figures",
+    projectId: "sleep-eeg",
+    title: "Export figures for the poster",
+    branch: "figures/poster",
     minutesAgo: 5 * 60,
     settled: true,
-    request: "Give the desktop-to-phone handoff a haptic that lands with the animation.",
+    request: "Export the spindle figures at poster size in the lab's color palette.",
     response:
-      "The handoff now taps once as the thread lands and stays silent on failure, so the phone never celebrates a handoff that did not happen.",
+      "Both figures are exported at 300 dpi in the lab palette, with axis labels large enough to read from two meters away.",
   },
   {
-    id: "streaming-shell",
-    projectId: "react",
-    title: "Stream the shell before the data",
-    branch: "feat/streaming-shell",
+    id: "analysis-plan",
+    projectId: "dose-response",
+    title: "Draft the statistical analysis plan",
+    branch: "docs/sap",
     minutesAgo: 28 * 60,
     settled: true,
-    request: "Get the app shell painted before any data request resolves.",
+    request: "Draft the statistical analysis plan from the trial protocol.",
     response:
-      "The shell now flushes on first byte and the data boundaries hydrate underneath it, so the first paint no longer waits on the slowest query.",
+      "The plan covers the primary endpoint, both secondary endpoints and the missing-data rules, and cites the protocol section behind each choice.",
   },
   {
-    id: "quieter-oom",
-    projectId: "linux",
-    title: "Make the OOM killer explain itself",
-    branch: "feat/quieter-oom",
+    id: "thesis-build",
+    projectId: "thesis",
+    title: "Compile the thesis to PDF",
+    branch: "main",
     minutesAgo: 2 * 24 * 60,
     settled: true,
-    request: "Make out-of-memory kills legible without adding a single allocation to the hot path.",
+    request: "Compile the full thesis and list every LaTeX warning.",
     response:
-      "Kills now report the winning heuristic and the runner-up alongside the usual dump, assembled entirely from data the path already had.",
+      "The thesis compiles to 186 pages. The only warnings were two overfull lines in Chapter 3, and both are fixed.",
   },
 ] as const;
 
@@ -276,33 +274,29 @@ async function initializeRepository(input: {
   await runGit(input.workspaceRoot, ["commit", "-m", input.commitMessage]);
 }
 
-async function seedT3CodeWorkspace(workspaceRoot: string): Promise<void> {
-  await NodeFSP.mkdir(NodePath.join(workspaceRoot, "apps/mobile/src/features/home"), {
-    recursive: true,
-  });
+async function seedPrimaryWorkspace(workspaceRoot: string): Promise<void> {
+  await NodeFSP.mkdir(NodePath.join(workspaceRoot, "analysis"), { recursive: true });
   await NodeFSP.writeFile(
-    NodePath.join(workspaceRoot, "package.json"),
-    `${JSON.stringify({ name: "t3code", private: true, scripts: { test: "vp test" } }, null, 2)}\n`,
+    NodePath.join(workspaceRoot, "pyproject.toml"),
+    '[project]\nname = "sleep-eeg"\nversion = "0.1.0"\nrequires-python = ">=3.11"\n',
   );
-  await NodeFSP.writeFile(NodePath.join(workspaceRoot, "favicon.svg"), PROJECT_FAVICONS.t3code);
+  await NodeFSP.writeFile(NodePath.join(workspaceRoot, "favicon.svg"), PROJECT_FAVICONS.sleepEeg);
   await NodeFSP.writeFile(
-    NodePath.join(workspaceRoot, "apps/mobile/src/features/home/environmentPresence.ts"),
-    BASE_ENVIRONMENT_PRESENCE,
+    NodePath.join(workspaceRoot, "analysis/spindles.py"),
+    BASE_SPINDLE_DENSITY,
   );
   await initializeRepository({
     workspaceRoot,
-    repositoryUrl: "https://github.com/pingdotgg/t3code.git",
-    commitMessage: "Show connected environments",
+    repositoryUrl: "https://github.com/lumen-lab/sleep-eeg.git",
+    commitMessage: "Count spindles per night",
   });
-  await runGit(workspaceRoot, ["checkout", "-b", "feat/remote-command-center"]);
+  await runGit(workspaceRoot, ["checkout", "-b", "analysis/sleep-staging"]);
   await NodeFSP.writeFile(
-    NodePath.join(workspaceRoot, "apps/mobile/src/features/home/environmentPresence.ts"),
-    UPDATED_ENVIRONMENT_PRESENCE,
+    NodePath.join(workspaceRoot, "analysis/spindles.py"),
+    UPDATED_SPINDLE_DENSITY,
   );
-  await NodeFSP.writeFile(
-    NodePath.join(workspaceRoot, "apps/mobile/src/features/home/RemoteHandoffCard.tsx"),
-    REMOTE_HANDOFF_CARD,
-  );
+  await NodeFSP.mkdir(NodePath.join(workspaceRoot, "qc"), { recursive: true });
+  await NodeFSP.writeFile(NodePath.join(workspaceRoot, "qc/report.md"), QUALITY_CONTROL_REPORT);
 }
 
 async function seedCompanionWorkspace(input: {
@@ -315,7 +309,7 @@ async function seedCompanionWorkspace(input: {
   await NodeFSP.writeFile(NodePath.join(input.workspaceRoot, "favicon.svg"), input.favicon);
   await NodeFSP.writeFile(
     NodePath.join(input.workspaceRoot, "README.md"),
-    `# ${input.title}\n\nSeeded by the T3 Code mobile screenshot harness.\n`,
+    `# ${input.title}\n\nSeeded by the Scient mobile screenshot harness.\n`,
   );
   await initializeRepository({
     workspaceRoot: input.workspaceRoot,
@@ -554,7 +548,7 @@ export async function seedShowcaseEnvironment(input: {
   if (!workspaceRoot) throw new Error("The primary showcase workspace is not configured.");
   const dbPath = NodePath.join(input.baseDir, "userdata", "statev2.sqlite");
   if (primaryProject.id === SHOWCASE_PROJECT_ID) {
-    await seedT3CodeWorkspace(workspaceRoot);
+    await seedPrimaryWorkspace(workspaceRoot);
   }
   await Promise.all(
     projects

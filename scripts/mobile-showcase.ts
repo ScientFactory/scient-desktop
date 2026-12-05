@@ -930,6 +930,9 @@ async function normalizeIosSimulator(appearance: ShowcaseAppearance, udid: strin
     "3",
     "--cellularBars",
     "4",
+    // SCIENT-FORK: the lock screen otherwise shows the simulator's "Carrier" name.
+    "--operatorName",
+    "",
   ]);
 }
 
@@ -986,6 +989,33 @@ async function iosAppContainer(udid: string): Promise<string> {
     await commandOutput("xcrun", ["simctl", "get_app_container", udid, ANDROID_PACKAGE, "data"])
   ).trim();
 }
+
+// SCIENT-FORK:START ios-failure-evidence
+// A scene timeout used to leave nothing to inspect: cleanup shuts the simulator down. Keep its
+// screen and the app log for the workflow's failure artifact.
+async function saveIosFailureEvidence(udid: string, label: string): Promise<void> {
+  const directory = NodePath.join(REPO_ROOT, "artifacts/showcase-failure");
+  await NodeFSP.mkdir(directory, { recursive: true });
+  const prefix = NodePath.join(directory, `${udid}-${label}`);
+  await runCommand("xcrun", ["simctl", "io", udid, "screenshot", `${prefix}.png`]).catch(
+    () => undefined,
+  );
+  const log = await commandOutput("xcrun", [
+    "simctl",
+    "spawn",
+    udid,
+    "log",
+    "show",
+    "--last",
+    "10m",
+    "--style",
+    "compact",
+    "--predicate",
+    'process == "Scient"',
+  ]).catch((error: unknown) => `log show failed: ${String(error)}`);
+  await NodeFSP.writeFile(`${prefix}-app.log`, log);
+}
+// SCIENT-FORK:END ios-failure-evidence
 
 async function waitForIosShowcaseScene(
   udid: string,
@@ -1113,7 +1143,7 @@ async function unlockIosSimulator(udid: string): Promise<void> {
 }
 
 function showcaseAgentAlert(): { readonly title: string; readonly body: string } {
-  const thread = SHOWCASE_THREADS.find((candidate) => candidate.id === "pocket-command-center");
+  const thread = SHOWCASE_THREADS.find((candidate) => candidate.id === "ica-rerun");
   const project = SHOWCASE_PROJECTS.find((candidate) => candidate.id === thread?.projectId);
   if (!thread || !project) throw new Error("The showcase fixture lost its agent-activity thread.");
   return { title: thread.title, body: `Approval: ${project.title}` };
@@ -1216,6 +1246,7 @@ async function captureIos(
           await waitForScene(120_000);
           break;
         } catch (error) {
+          await saveIosFailureEvidence(simulator.udid, `${scene}-attempt${attempt + 1}`);
           if (isLastAttempt) throw error;
           await launchShowcaseApp(true);
         }
