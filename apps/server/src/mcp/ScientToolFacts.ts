@@ -126,6 +126,10 @@ export const SCIENT_TOOL_FACT_DECLARATIONS: Readonly<Record<string, ToolFactsDec
   // Thread-post tools: change no workspace files, stay non-read-only, no Auto prompt, allowed in Claude read-only.
   send_to_user: { effect: "thread-post", approval: "none", load: "core", openWorld: false },
   html_render: { effect: "thread-post", approval: "none", load: "core", openWorld: false },
+  // Renders the agent's own page off-screen. Its scripts may load or post to public sites (the
+  // renderer blocks local addresses); upstream T3 allows it in read-only chats, and it stays a
+  // read so showing a chart never prompts.
+  html_preview: { effect: "read", openWorld: true },
   scient_submit_output: { effect: "thread-post", approval: "none", openWorld: false },
 
   // Preview, device, worktree, feedback & proxy tools
