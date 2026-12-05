@@ -101,17 +101,7 @@ jobs:
       - name: Capture iOS showcase
         run: pnpm screenshots:mobile --platform ios --appearance "${{ inputs.appearance }}" --theme "${{ inputs.theme }}"
 
-      # SCIENT-FORK: a capture that times out leaves no trace; keep the simulator's screen and app log.
-      - name: Collect iOS failure evidence
-        if: failure()
-        run: |
-          mkdir -p artifacts/showcase-failure
-          for udid in $(xcrun simctl list devices booted -j | jq -r '.devices[][] | .udid'); do
-            xcrun simctl io "$udid" screenshot "artifacts/showcase-failure/$udid.png" || true
-            xcrun simctl spawn "$udid" log show --last 15m --style compact \
-              --predicate 'process == "Scient"' > "artifacts/showcase-failure/$udid-app.log" 2>&1 || true
-          done
-
+      # SCIENT-FORK: the capture script saves the simulator screen and app log on a scene timeout.
       - name: Upload iOS failure evidence
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
