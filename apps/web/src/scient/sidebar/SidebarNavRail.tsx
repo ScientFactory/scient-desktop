@@ -92,11 +92,6 @@ function railPageFor(pathname: string): RailPage | null {
   return null;
 }
 
-/**
- * Opens the whole personal Library beside a thread without a project. The Library lists through a
- * Scient project folder and opens PDFs beside a thread; the scratch project gives it both without
- * borrowing one of the person's projects, so its folder is set up as a Scient project first.
- */
 /** Every project's sessions in a full-width tab, as the Library and Podcasts open. */
 function openAllSessions(ref: ReturnType<typeof scopeThreadRef>) {
   const panel = useRightPanelStore.getState();
@@ -104,9 +99,16 @@ function openAllSessions(ref: ReturnType<typeof scopeThreadRef>) {
   panel.setMaximized(ref, true);
 }
 
+/**
+ * Opens the Library, Sessions or Podcasts in a tab beside a new thread without a project. The
+ * Library lists through a Scient project folder and opens PDFs beside a thread; the scratch project
+ * gives it both without borrowing one of the person's projects, so its folder is set up as a Scient
+ * project first.
+ */
 function useOpenCollection() {
   const gt = useGT();
   const router = useRouter();
+  const navigate = useNavigate();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { scratchEnvironmentId, openScratchProject } = useScratchProject();
   const handleNewThread = useNewThreadHandler();
@@ -121,15 +123,18 @@ function useOpenCollection() {
     const environmentId = scratchEnvironmentId(primaryEnvironmentId);
     const prepared = environmentId === null ? null : readPreparedConnection(environmentId);
     if (environmentId === null || prepared === null) {
+      // The Sessions page needs no scratch folder.
+      if (collection === "sessions") {
+        void navigate({ to: "/recordings" });
+        return;
+      }
       toastManager.add(
         stackedThreadToast({
           type: "info",
           title:
             collection === "library"
               ? gt`The Library is not available yet`
-              : collection === "sessions"
-                ? gt`Sessions are not available yet`
-                : gt`Podcasts are not available yet`,
+              : gt`Podcasts are not available yet`,
           description: gt`It opens once this computer's server is connected.`,
         }),
       );
