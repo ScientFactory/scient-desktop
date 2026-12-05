@@ -831,7 +831,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "recording-transcription-engine",
-    title: msg("Transcribe recordings with"),
+    title: msg("Recording engine"),
     to: "/settings/transcription",
     environmentOnly: true,
     searchTerms: [
