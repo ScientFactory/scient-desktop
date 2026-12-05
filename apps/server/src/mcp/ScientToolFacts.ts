@@ -3,6 +3,10 @@ import { McpSchema, Tool } from "effect/ai";
 
 import { ScientOperation } from "./ScientOperationTool.ts";
 
+// `read`: changes nothing of the user's and sends nothing new (Scient bookkeeping, caches, thread
+// scratch files, and resuming already-requested work allowed when declared with its reason).
+// `thread-post`: posts to chat only. `workspace-write`: changes user/Scient state.
+// `external-write`: acts on a third party or another agent on the user's behalf.
 export type ToolEffect = "read" | "thread-post" | "workspace-write" | "external-write";
 export type ToolApproval = "none" | "ask";
 export type ToolLoad = "core" | "deferred";
@@ -240,7 +244,19 @@ export const SCIENT_TOOL_FACT_DECLARATIONS: Readonly<Record<string, ToolFactsDec
     destructive: false,
   },
   scient_accounts_list: { effect: "read", openWorld: false },
-  scient_papers_status: { effect: "read", openWorld: false },
+  // Reads that keep Scient's own bookkeeping (reviewed 2026-12-05; see ToolEffect "read").
+  // Resumes papers already queued when a restart interrupted the queue, so publishers are reached.
+  scient_papers_status: { effect: "read", openWorld: true },
+  // Opens the account's site in a hidden tab and records who is signed in; changes no account.
+  scient_account_check: { effect: "read", openWorld: true },
+  // Saves a response body too large to return inline as a scratch file under the thread.
+  preview_network: { effect: "read", openWorld: false },
+  // Re-links a connection record to a restored folder; the project and Overleaf are untouched.
+  scient_overleaf_status: { effect: "read", openWorld: false },
+  // The project Library backend caches extracted PDF text on first read.
+  scient_sources_search: { effect: "read", openWorld: false },
+  scient_sources_read_text: { effect: "read", openWorld: false },
+  scient_sources_quote_check: { effect: "read", openWorld: false },
   scient_account_credentials: { effect: "workspace-write", approval: "ask", openWorld: false },
   scient_account_browser_session: { effect: "workspace-write", approval: "ask", openWorld: false },
   scient_account_manage: { effect: "workspace-write", approval: "ask", openWorld: false },

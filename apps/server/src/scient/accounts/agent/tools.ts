@@ -694,7 +694,7 @@ const paperStatus = metadata(
   }),
   "paper-status",
   "Read queued papers",
-  { readOnly: true, openWorld: false },
+  { readOnly: true, openWorld: true },
 );
 const Page = {
   cursor: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),

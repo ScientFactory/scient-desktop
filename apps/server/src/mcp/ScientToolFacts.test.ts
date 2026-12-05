@@ -499,6 +499,29 @@ describe("ScientToolFacts", () => {
           `mcp__scient__${nonReadOnly}`,
         );
       }
+
+      // Reviewed reads with Scient bookkeeping / resume / site-check side effects stay read-only,
+      // with openWorldHint: true where publishers or external sites are reached.
+      for (const openWorldRead of ["scient_papers_status", "scient_account_check"]) {
+        expect(byName.get(openWorldRead)?.annotations, openWorldRead).toMatchObject({
+          readOnlyHint: true,
+          destructiveHint: false,
+          openWorldHint: true,
+        });
+      }
+      for (const localBookkeepingRead of [
+        "preview_network",
+        "scient_overleaf_status",
+        "scient_sources_search",
+        "scient_sources_read_text",
+        "scient_sources_quote_check",
+      ]) {
+        expect(byName.get(localBookkeepingRead)?.annotations, localBookkeepingRead).toMatchObject({
+          readOnlyHint: true,
+          destructiveHint: false,
+          openWorldHint: false,
+        });
+      }
     }).pipe(Effect.provide(layerAllRegisteredTools)),
   );
 
