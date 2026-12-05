@@ -87,7 +87,7 @@ function BibliographyFile(props: {
   const needsAttention =
     snapshot !== null && (snapshot.conflict !== null || snapshot.error !== null);
   const saveError = needsAttention
-    ? gt("Could not save {path}. Resolve the save in References.", { path })
+    ? gt`Could not save ${{ path }}. Resolve the save in References.`
     : null;
   const saved = useEffectEvent(() => {
     props.callbacks?.onSaved();
@@ -118,9 +118,9 @@ function BibliographyFile(props: {
       ? (documentFailureReason(admissionError) ??
         (admissionError instanceof Error
           ? admissionError.message
-          : gt("Could not open {path}.", { path })))
+          : gt`Could not open ${{ path }}.`))
       : query.error) ??
-    (disk?.truncated ? gt("This file is too large to edit here.") : null);
+    (disk?.truncated ? gt`This file is too large to edit here.` : null);
   const source = snapshot?.draftSource ?? disk?.contents ?? "";
   const readOnly = lease === null || snapshot?.editingBlocked === true;
   const update = props.update;
@@ -323,10 +323,7 @@ export function LatexReferencesPanel(props: {
     : (documents.find((document) => document.id === documentId) ?? documents[0]);
   const missingDestination =
     draft && !target
-      ? gt(
-          "{path} is no longer part of this document. Your entry draft is retained; restore that destination or cancel the draft.",
-          { path: draft.documentPath },
-        )
+      ? gt`${{ path: draft.documentPath }} is no longer part of this document. Your entry draft is retained; restore that destination or cancel the draft.`
       : null;
   const raw = draft ? draftSource(draft) : null;
   const dirty = !!draft && (draft.isNew || raw !== draft.entry.raw);
@@ -350,7 +347,7 @@ export function LatexReferencesPanel(props: {
     if (dirty) {
       setHandledRequest(props.request.sequence);
       if (props.request.key && props.request.key !== draft?.key)
-        setNotice(gt("Save or cancel the current entry before opening another reference."));
+        setNotice(gt`Save or cancel the current entry before opening another reference.`);
     } else {
       const selected = props.request.key
         ? candidates.find(({ entry }) => entry.key === props.request.key)
@@ -375,7 +372,7 @@ export function LatexReferencesPanel(props: {
           setDraft(null);
           if (props.request.key) {
             setQuery(props.request.key);
-            setNotice(gt("No bibliography entry was found for {key}.", { key: props.request.key }));
+            setNotice(gt`No bibliography entry was found for ${{ key: props.request.key }}.`);
           }
         }
         setFocusRequest((request) => request + 1);
@@ -410,7 +407,7 @@ export function LatexReferencesPanel(props: {
       : null;
   const choose = (document: BibliographyDocument, entry: BibliographyEntry) => {
     if (dirty) {
-      setNotice(gt("Save or cancel this entry before selecting another."));
+      setNotice(gt`Save or cancel this entry before selecting another.`);
       return;
     }
     setDocumentId(document.id);
@@ -423,7 +420,7 @@ export function LatexReferencesPanel(props: {
   const add = () => {
     if (!target || target.readOnly || props.disabled) return;
     if (dirty) {
-      setNotice(gt("Save or cancel this entry before adding another."));
+      setNotice(gt`Save or cancel this entry before adding another.`);
       return;
     }
     const keys = new Set(candidates.map(({ entry }) => entry.key));
@@ -460,10 +457,7 @@ export function LatexReferencesPanel(props: {
       )
     ) {
       setNotice(
-        gt(
-          "Citation key {key} appears more than once in {path}. Repair it in Source before saving. Your entry draft is retained.",
-          { key, path: target.path },
-        ),
+        gt`Citation key ${{ key }} appears more than once in ${{ path: target.path }}. Repair it in Source before saving. Your entry draft is retained.`,
       );
       return;
     }
@@ -483,7 +477,7 @@ export function LatexReferencesPanel(props: {
       setNotice(
         parsed.error
           ? messages(parsed.error)
-          : gt("Use a unique citation key without spaces or LaTeX commands."),
+          : gt`Use a unique citation key without spaces or LaTeX commands.`,
       );
       return;
     }
@@ -504,7 +498,7 @@ export function LatexReferencesPanel(props: {
           : replaceBibliographyEntry(draft.original, draft.entry, source);
     if (next === null) {
       setNotice(
-        gt("Check the entry’s LaTeX/BibTeX syntax and keep the existing citation key unchanged."),
+        gt`Check the entry’s LaTeX/BibTeX syntax and keep the existing citation key unchanged.`,
       );
       return;
     }
@@ -518,17 +512,15 @@ export function LatexReferencesPanel(props: {
           props.onSaved();
           setNotice(
             remove
-              ? gt("Reference removed. Existing citations keep their keys.")
-              : gt("Reference saved."),
+              ? gt`Reference removed. Existing citations keep their keys.`
+              : gt`Reference saved.`,
           );
         } else
           setNotice(
-            gt(
-              "The file changed before the reference was saved, or the save failed. Your entry draft is retained.",
-            ),
+            gt`The file changed before the reference was saved, or the save failed. Your entry draft is retained.`,
           );
       } catch {
-        setNotice(gt("Could not save this reference. Your draft is retained."));
+        setNotice(gt`Could not save this reference. Your draft is retained.`);
       }
     }, setSaving);
   };
@@ -550,7 +542,7 @@ export function LatexReferencesPanel(props: {
   const panel = props.open ? (
     <aside
       className="scient-latex-references-panel"
-      aria-label={gt("References")}
+      aria-label={gt`References`}
       data-dock-command-scope="latex"
     >
       <div className="scient-latex-references-header">
@@ -564,8 +556,8 @@ export function LatexReferencesPanel(props: {
       <div className="scient-latex-references-content">
         <Input
           ref={input}
-          aria-label={gt("Search bibliography entries")}
-          placeholder={gt("Search title, author, year or key…")}
+          aria-label={gt`Search bibliography entries`}
+          placeholder={gt`Search title, author, year or key…`}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
@@ -573,7 +565,7 @@ export function LatexReferencesPanel(props: {
           <label>
             <T>Add to</T>
             <LatexSelect
-              aria-label={gt("Bibliography destination")}
+              aria-label={gt`Bibliography destination`}
               value={target?.id ?? ""}
               disabled={dirty || saving}
               onValueChange={(value) => {
@@ -587,7 +579,7 @@ export function LatexReferencesPanel(props: {
                   document.kind === "bibtex"
                     ? // oxlint-disable-next-line t3code/no-untranslated-copy -- a file path and its extension
                       `${document.path} · .bib`
-                    : gt("{path} · manual entries", { path: document.path }),
+                    : gt`${{ path: document.path }} · manual entries`,
               }))}
             />
           </label>
@@ -596,7 +588,7 @@ export function LatexReferencesPanel(props: {
           <label>
             <T>Bibliography block</T>
             <LatexSelect
-              aria-label={gt("Manual bibliography block")}
+              aria-label={gt`Manual bibliography block`}
               value={Math.min(containerIndex, containers.length - 1)}
               disabled={dirty || saving}
               onValueChange={(value) => {
@@ -605,7 +597,7 @@ export function LatexReferencesPanel(props: {
               }}
               options={containers.map((_container, index) => ({
                 value: String(index),
-                label: gt("Bibliography {number}", { number: index + 1 }),
+                label: gt`Bibliography ${{ number: index + 1 }}`,
               }))}
             />
           </label>
@@ -639,10 +631,7 @@ export function LatexReferencesPanel(props: {
         {indexed.map(({ document, parsed }) =>
           document.error || parsed.error ? (
             <div role="alert" key={document.id}>
-              {gt("{path}: {error}", {
-                path: document.path,
-                error: document.error ?? messages(parsed.error!),
-              })}
+              {gt`${{ path: document.path }}: ${{ error: document.error ?? messages(parsed.error!) }}`}
               {document.persistence ? (
                 <ScientMarkdownPersistenceNotice persistence={document.persistence} />
               ) : null}
@@ -660,7 +649,7 @@ export function LatexReferencesPanel(props: {
         <div
           className="scient-latex-references-list"
           role="group"
-          aria-label={gt("Bibliography entries")}
+          aria-label={gt`Bibliography entries`}
         >
           {filtered.slice(0, 200).map(({ document, entry }) => (
             <button
@@ -681,10 +670,10 @@ export function LatexReferencesPanel(props: {
           {!filtered.length ? (
             <p>
               {paths.length && !documents.some((document) => document.kind === "bibtex")
-                ? gt("Reading linked bibliography…")
+                ? gt`Reading linked bibliography…`
                 : candidates.length
-                  ? gt("No matching bibliography entries.")
-                  : gt("No bibliography entries yet.")}
+                  ? gt`No matching bibliography entries.`
+                  : gt`No bibliography entries yet.`}
             </p>
           ) : null}
           {filtered.length > 200 ? (
@@ -701,7 +690,7 @@ export function LatexReferencesPanel(props: {
               void apply();
             }}
           >
-            <h3>{draft.isNew ? gt("New reference") : gt("Edit reference")}</h3>
+            <h3>{draft.isNew ? gt`New reference` : gt`Edit reference`}</h3>
             <label>
               <T>Citation key</T>
               <Input
@@ -709,7 +698,7 @@ export function LatexReferencesPanel(props: {
                 readOnly={!draft.isNew}
                 disabled={!writable || saving}
                 onChange={(event) => change({ key: event.target.value })}
-                aria-label={gt("Reference citation key")}
+                aria-label={gt`Reference citation key`}
               />
             </label>
             {!draft.isNew ? (
@@ -721,7 +710,7 @@ export function LatexReferencesPanel(props: {
               <label>
                 <T>Entry source</T>
                 <textarea
-                  aria-label={gt("Bibliography entry source")}
+                  aria-label={gt`Bibliography entry source`}
                   value={draft.raw}
                   disabled={!writable || saving}
                   rows={10}
@@ -741,7 +730,7 @@ export function LatexReferencesPanel(props: {
                 <label>
                   <T>Entry text (LaTeX)</T>
                   <textarea
-                    aria-label={gt("Reference entry text")}
+                    aria-label={gt`Reference entry text`}
                     value={draft.body}
                     rows={6}
                     disabled={!writable || saving}
@@ -759,7 +748,7 @@ export function LatexReferencesPanel(props: {
                 <label>
                   <T>Entry type</T>
                   <LatexSelect
-                    aria-label={gt("Bibliography entry type")}
+                    aria-label={gt`Bibliography entry type`}
                     value={draft.type}
                     disabled={!writable || saving}
                     onValueChange={(type) => change({ type })}
@@ -773,7 +762,7 @@ export function LatexReferencesPanel(props: {
                   <label key={name}>
                     {name[0]!.toUpperCase() + name.slice(1)}
                     <Input
-                      aria-label={gt("Reference {field}", { field: name })}
+                      aria-label={gt`Reference ${{ field: name }}`}
                       value={draft.fields[name] ?? ""}
                       disabled={
                         !writable ||
@@ -831,7 +820,7 @@ export function LatexReferencesPanel(props: {
             ) : null}
             <div className="scient-latex-references-actions">
               <Button size="sm" type="submit" disabled={!writable || saving || !dirty}>
-                {saving ? gt("Saving…") : gt("Save reference")}
+                {saving ? gt`Saving…` : gt`Save reference`}
               </Button>
               <Button
                 size="sm"

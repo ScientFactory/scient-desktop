@@ -88,8 +88,7 @@ export function useTranscribeFile(input: {
       linkRecordingThread(project.workspaceRoot, recording.job.id, threadRef.threadId),
     );
   };
-  const failed = () =>
-    toastManager.add({ type: "error", title: gt("Could not open the recording") });
+  const failed = () => toastManager.add({ type: "error", title: gt`Could not open the recording` });
   const transcribe = async (source: string) => {
     try {
       const latest = await latestTranscript(source);
@@ -154,7 +153,7 @@ export function TranscribeFileAction(props: {
   return (
     <>
       <FileSurfaceAction
-        label={latest ? gt("Open transcript") : gt("Transcribe")}
+        label={latest ? gt`Open transcript` : gt`Transcribe`}
         onPress={() =>
           latest ? void action.openTranscript(latest) : action.transcribe(props.absolutePath)
         }

@@ -31,7 +31,7 @@ export function VoiceLanguagePicker<Language extends string>({
   const search = useRef<HTMLInputElement>(null);
   const term = query.trim().toLocaleLowerCase();
   const labelForLanguage = (code: string) =>
-    code === "tl" ? gt("Tagalog") : languageLabel(code, locale);
+    code === "tl" ? gt`Tagalog` : languageLabel(code, locale);
   const options = [...new Set(languages)]
     .map((code) => ({ code, name: labelForLanguage(code) }))
     .sort((a, b) => a.name.localeCompare(b.name, locale));
@@ -106,8 +106,8 @@ export function VoiceLanguagePicker<Language extends string>({
               ref={search}
               size="sm"
               type="search"
-              aria-label={gt("Search languages")}
-              placeholder={gt("Search languages")}
+              aria-label={gt`Search languages`}
+              placeholder={gt`Search languages`}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {

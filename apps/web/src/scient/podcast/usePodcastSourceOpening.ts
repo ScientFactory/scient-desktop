@@ -34,7 +34,7 @@ export function usePodcastSourceOpening({
     if (path && (/^(?:[\\/]|[a-z]:)/iu.test(path) || path.split(/[\\/]/u).includes(".."))) {
       toastManager.add({
         type: "error",
-        title: gt("This source is outside the podcast workspace."),
+        title: gt`This source is outside the podcast workspace.`,
       });
       return;
     }
@@ -49,7 +49,7 @@ export function usePodcastSourceOpening({
     }
     const project = projectId && readProject(scopeProjectRef(environmentId, projectId));
     if (!project) {
-      toastManager.add({ type: "error", title: gt("The podcast project is unavailable.") });
+      toastManager.add({ type: "error", title: gt`The podcast project is unavailable.` });
       return;
     }
     const existing = readThreadShells().find(
@@ -75,11 +75,11 @@ export function usePodcastSourceOpening({
       } else {
         toastManager.add({
           type: "error",
-          title: gt("The worktree used for this source is unavailable."),
+          title: gt`The worktree used for this source is unavailable.`,
         });
       }
     } catch {
-      toastManager.add({ type: "error", title: gt("Couldn’t open the podcast source.") });
+      toastManager.add({ type: "error", title: gt`Couldn’t open the podcast source.` });
     }
   };
 }

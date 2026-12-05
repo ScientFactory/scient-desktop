@@ -12,7 +12,7 @@ const WEBSITE_URL = "https://scientfactory.com";
 export function ScientFactoryBrand() {
   const gt = useGT();
   return (
-    <a href={WEBSITE_URL} className="scient-hosted-brand" aria-label={gt("ScientFactory home")}>
+    <a href={WEBSITE_URL} className="scient-hosted-brand" aria-label={gt`ScientFactory home`}>
       <ScientSymbol className="scient-hosted-brand-icon" />
       <svg
         aria-hidden

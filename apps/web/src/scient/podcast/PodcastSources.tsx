@@ -101,7 +101,7 @@ export function PodcastSources({
       excluded: checked ? excluded.filter((item) => item !== id) : [...excluded, id],
     });
   return (
-    <section aria-label={gt("Sources")} className="min-w-0 space-y-3 rounded-lg border bg-card p-3">
+    <section aria-label={gt`Sources`} className="min-w-0 space-y-3 rounded-lg border bg-card p-3">
       <input
         type="file"
         multiple
@@ -126,11 +126,11 @@ export function PodcastSources({
         }}
       />
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-medium">{gt("Sources")}</h3>
+        <h3 className="text-sm font-medium">{gt`Sources`}</h3>
         <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger render={<Button size="xs" variant="outline" />}>
             <PlusIcon />
-            {gt("Add sources")}
+            {gt`Add sources`}
           </PopoverTrigger>
           <PopoverPopup align="start" className="w-88 max-w-[calc(100vw-2rem)]">
             <div className="space-y-2">
@@ -156,7 +156,7 @@ export function PodcastSources({
                   variant={tab === "project" ? "secondary" : "ghost"}
                   onClick={() => setTab("project")}
                 >
-                  {gt("Project files")}
+                  {gt`Project files`}
                 </Button>
                 <Button
                   size="xs"
@@ -164,7 +164,7 @@ export function PodcastSources({
                   variant={library ? "secondary" : "ghost"}
                   onClick={() => setTab("library")}
                 >
-                  {gt("Library")}
+                  {gt`Library`}
                 </Button>
                 <Button
                   size="xs"
@@ -172,18 +172,18 @@ export function PodcastSources({
                   variant={tab === "text" ? "secondary" : "ghost"}
                   onClick={() => setTab("text")}
                 >
-                  {gt("Paste text")}
+                  {gt`Paste text`}
                 </Button>
                 <Button size="xs" variant="ghost" onClick={() => input.current?.click()}>
-                  {gt("Upload files")}
+                  {gt`Upload files`}
                 </Button>
               </div>
               {tab === "text" ? (
                 <Textarea
-                  aria-label={gt("Pasted source text")}
+                  aria-label={gt`Pasted source text`}
                   dir="auto"
                   rows={4}
-                  placeholder={gt("Paste text to use as a source")}
+                  placeholder={gt`Paste text to use as a source`}
                   value={text}
                   onChange={(event) => changeText(event.currentTarget.value)}
                 />
@@ -197,7 +197,7 @@ export function PodcastSources({
                           size="xs"
                           onClick={() => setFolder(folder.split("/").slice(0, -1).join("/"))}
                         >
-                          {gt("Up one folder")}
+                          {gt`Up one folder`}
                         </Button>
                       )}
                       {directory.data?.entries
@@ -234,7 +234,7 @@ export function PodcastSources({
                           ),
                         )}
                       {directory.data && !directory.data.complete && (
-                        <p>{gt("Only part of this folder could be listed.")}</p>
+                        <p>{gt`Only part of this folder could be listed.`}</p>
                       )}
                     </>
                   )}
@@ -260,9 +260,9 @@ export function PodcastSources({
                       </label>
                     ))}
                   {(library ? papers : directory).isError ? (
-                    <p role="alert">{gt("Could not load sources.")}</p>
+                    <p role="alert">{gt`Could not load sources.`}</p>
                   ) : (
-                    !(library ? papers : directory).data && <p role="status">{gt("Loading…")}</p>
+                    !(library ? papers : directory).data && <p role="status">{gt`Loading…`}</p>
                   )}
                 </div>
               )}
@@ -272,11 +272,11 @@ export function PodcastSources({
       </div>
       {!added.length && !text.trim() ? (
         <p className="text-xs text-muted-foreground">
-          {gt("Add project files, Library papers, or pasted text.")}
+          {gt`Add project files, Library papers, or pasted text.`}
         </p>
       ) : (
         <>
-          <p className="text-xs text-muted-foreground">{gt("{count} selected", { count })}</p>
+          <p className="text-xs text-muted-foreground">{gt`${{ count }} selected`}</p>
           <div className="grid max-h-56 gap-1 overflow-auto">
             {added.map(({ id, name }) => (
               <Tooltip key={id}>
@@ -303,7 +303,7 @@ export function PodcastSources({
                     onCheckedChange={(checked) => toggle("pasted", checked)}
                   />
                   <FileTextIcon className="size-3.5 text-muted-foreground" />
-                  {gt("Pasted text")}
+                  {gt`Pasted text`}
                 </label>
                 <Button
                   size="xs"
@@ -313,7 +313,7 @@ export function PodcastSources({
                     setOpen(true);
                   }}
                 >
-                  {gt("Edit")}
+                  {gt`Edit`}
                 </Button>
               </div>
             )}
@@ -338,13 +338,11 @@ export function useReadEpisodeSources(environmentId: EnvironmentId, cwd: string)
     const report: PodcastSourceResult[] = [];
     let remaining = 195_000;
     const add = (name: string, text: string) => {
-      if (!text.trim()) throw sourceReadError(gt("No readable text in {name}.", { name }));
+      if (!text.trim()) throw sourceReadError(gt`No readable text in ${{ name }}.`);
       const part = name + "\n" + text;
       if (part.length + 2 > remaining)
         throw sourceReadError(
-          gt(
-            "These sources exceed the writing limit. Select fewer files or paste a shorter passage.",
-          ),
+          gt`These sources exceed the writing limit. Select fewer files or paste a shorter passage.`,
         );
       remaining -= part.length + 2;
       parts.push(part);
@@ -354,9 +352,7 @@ export function useReadEpisodeSources(environmentId: EnvironmentId, cwd: string)
       const budget = remaining - name.length - 3;
       if (budget <= 0)
         throw sourceReadError(
-          gt(
-            "These sources exceed the writing limit. Select fewer files or paste a shorter passage.",
-          ),
+          gt`These sources exceed the writing limit. Select fewer files or paste a shorter passage.`,
         );
       const { readPodcastPdfExcerpt } = await loadPodcastPdfReader();
       let extracted;
@@ -365,7 +361,7 @@ export function useReadEpisodeSources(environmentId: EnvironmentId, cwd: string)
       } catch {
         signal.throwIfAborted();
         throw sourceReadError(
-          gt("Could not extract text from the PDF. Try a readable, unlocked copy."),
+          gt`Could not extract text from the PDF. Try a readable, unlocked copy.`,
         );
       }
       add(name, extracted.text);
@@ -392,7 +388,7 @@ export function useReadEpisodeSources(environmentId: EnvironmentId, cwd: string)
           reason:
             error instanceof Error && error.name === "PodcastSourceReadError"
               ? error.message.slice(0, 300)
-              : gt("Could not read this source."),
+              : gt`Could not read this source.`,
         });
       }
     };
@@ -402,7 +398,7 @@ export function useReadEpisodeSources(environmentId: EnvironmentId, cwd: string)
         async () => {
           signal.throwIfAborted();
           if (!supported(path))
-            throw sourceReadError(gt("Unsupported source file: {name}", { name: path }));
+            throw sourceReadError(gt`Unsupported source file: ${{ name: path }}`);
           if (path.toLowerCase().endsWith(".pdf")) {
             const result = await createUrl({
               environmentId,
@@ -413,7 +409,7 @@ export function useReadEpisodeSources(environmentId: EnvironmentId, cwd: string)
             const base = readPreparedConnection(environmentId)?.httpBaseUrl;
             const url =
               result._tag === "Success" && base && resolveAssetUrl(base, result.value.relativeUrl);
-            if (!url) throw sourceReadError(gt("Could not open {name}.", { name: path }));
+            if (!url) throw sourceReadError(gt`Could not open ${{ name: path }}.`);
             return await addPdf(path, url);
           } else {
             const result = await read(
@@ -421,9 +417,9 @@ export function useReadEpisodeSources(environmentId: EnvironmentId, cwd: string)
               { signal },
             );
             if (result._tag !== "Success")
-              throw sourceReadError(gt("Could not open {name}.", { name: path }));
+              throw sourceReadError(gt`Could not open ${{ name: path }}.`);
             if (result.value.truncated)
-              throw sourceReadError(gt("Select a shorter passage from {name}.", { name: path }));
+              throw sourceReadError(gt`Select a shorter passage from ${{ name: path }}.`);
             add(path, result.value.contents);
           }
         },
@@ -434,13 +430,13 @@ export function useReadEpisodeSources(environmentId: EnvironmentId, cwd: string)
       await readOne(file.name, async () => {
         signal.throwIfAborted();
         if (!supported(file.name))
-          throw sourceReadError(gt("Unsupported source file: {name}", { name: file.name }));
+          throw sourceReadError(gt`Unsupported source file: ${{ name: file.name }}`);
         if (file.name.toLowerCase().endsWith(".pdf")) {
           const url = URL.createObjectURL(file);
           return addPdf(file.name, url).finally(() => URL.revokeObjectURL(url));
         } else {
           if (file.size > remaining * 4)
-            throw sourceReadError(gt("Select a shorter passage from {name}.", { name: file.name }));
+            throw sourceReadError(gt`Select a shorter passage from ${{ name: file.name }}.`);
           add(file.name, await file.text());
         }
       });
@@ -469,7 +465,7 @@ export function useReadEpisodeSources(environmentId: EnvironmentId, cwd: string)
             }
           }
           if (!record.abstract?.trim())
-            throw sourceReadError(gt("This Library entry has no readable PDF or abstract."));
+            throw sourceReadError(gt`This Library entry has no readable PDF or abstract.`);
           add(source.title + " (Abstract only)", record.abstract);
           return { status: "abstract" };
         },

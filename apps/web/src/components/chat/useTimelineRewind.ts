@@ -129,9 +129,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
         turnCount,
         messageId,
         error: m(
-          msg("Reconnect {environment} before rewinding.", {
-            environment: activeEnvironmentUnavailableLabel,
-          }),
+          msg`Reconnect ${{ environment: activeEnvironmentUnavailableLabel }} before rewinding.`,
         ),
       });
       return;

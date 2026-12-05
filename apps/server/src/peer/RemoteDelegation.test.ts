@@ -44,7 +44,7 @@ import { McpSchema, McpServer } from "effect/ai";
 import * as ServerConfig from "../config.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
-// SCIENT-FORK:START — Scient MCP tools also require native-owner policy and clone guard.
+// SCIENT-FORK:START — Scient MCP tools also require the clone guard.
 import {
   idleThreadProjection,
   liveThreadShell,
@@ -653,7 +653,7 @@ const boxToolkitLayer = (thread: BoxThread) => {
   ).pipe(
     Layer.provide(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
     Layer.provide(NodeCrypto.layer),
-    // SCIENT-FORK:START — Scient MCP tools also require native-owner policy and clone guard.
+    // SCIENT-FORK:START — Scient MCP tools also require the clone guard.
     Layer.provide(scientToolServicesLayer),
     // SCIENT-FORK:END
     Layer.provide(layerBoxThreads),
@@ -790,9 +790,6 @@ const makeLaptop = (
     );
     const layerHere = McpHttpServer.layerOrchestratorToolkit.pipe(
       Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-      // SCIENT-FORK:START — the replay harness opens no session; the policy fixture stands in for a live native owner.
-      Layer.provide(scientToolServicesLayer),
-      // SCIENT-FORK:END
       Layer.provideMerge(
         RemoteDelegation.layer.pipe(
           Layer.provide(
@@ -1259,9 +1256,8 @@ it.effect("a task delegated to the box wakes the laptop's parent when it ends th
         summary: "All 412 tests pass on the box.",
       });
       // Delivery validation still reads messages; choosing the observer does not need another read.
-      // SCIENT-FORK: the invocation policy reads the caller's shell too, which joins messages.
-      expect(messageReads).toHaveLength(3);
-      expect(messageReads.filter((query) => /\bmessage_id\s+IN\b/i.test(query))).toHaveLength(1);
+      expect(messageReads).toHaveLength(2);
+      expect(messageReads.filter((query) => !/\bmessage_id\s+IN\b/i.test(query))).toHaveLength(1);
       const acknowledged = yield* a.projections.getThreadRecords(parentThreadId, ["subagents"], {
         subagentIds: [delegated.taskId],
       });

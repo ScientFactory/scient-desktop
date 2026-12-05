@@ -121,6 +121,7 @@ it.effect("gives up on a stalled teardown after one forced kill attempt", () => 
     const child = ChildProcessSpawner.makeHandle({
       pid: ChildProcessSpawner.ProcessId(4242),
       exitCode: Effect.never,
+      exitStatus: Effect.map(Effect.never, (code) => ({ _tag: "Exited" as const, code })),
       isRunning: Effect.succeed(true),
       kill: () =>
         Effect.suspend(() => {

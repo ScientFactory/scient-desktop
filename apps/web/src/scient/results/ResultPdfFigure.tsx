@@ -80,7 +80,7 @@ export default function ResultPdfFigure(props: { readonly url: string; readonly 
           variant="ghost"
           size="xs"
           onClick={() => setOpen(true)}
-          aria-label={gt("Enlarge {name}", { name: props.name })}
+          aria-label={gt`Enlarge ${{ name: props.name }}`}
         >
           <T>Enlarge</T>
         </Button>

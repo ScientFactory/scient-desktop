@@ -136,7 +136,7 @@ function ComputeDiagnosticFrames(props: {
         if (frame.relativePath === props.notebookPath) {
           return frame.line === null ? null : (
             <span key={key} className="text-[11px] text-muted-foreground">
-              {gt("Line {line} in a notebook cell", { line: frame.line })}
+              {gt`Line ${{ line: frame.line }} in a notebook cell`}
               {frame.functionName === null ? "" : ` · ${frame.functionName}`}
             </span>
           );
@@ -177,10 +177,7 @@ export function NotebookSetupRecovery(props: {
     return (
       <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
         <p>
-          {gt("Cell {cell} defines {name} and failed.", {
-            cell: defining.cellNumber,
-            name: missingName,
-          })}
+          {gt`Cell ${{ cell: defining.cellNumber }} defines ${{ name: missingName }} and failed.`}
         </p>
         <Button
           size="xs"
@@ -188,7 +185,7 @@ export function NotebookSetupRecovery(props: {
           focus="edge"
           onClick={() => props.onJumpToCell?.(defining.cellId)}
         >
-          {gt("Jump to cell {cell}", { cell: defining.cellNumber })}
+          {gt`Jump to cell ${{ cell: defining.cellNumber }}`}
         </Button>
       </div>
     );
@@ -198,10 +195,7 @@ export function NotebookSetupRecovery(props: {
   return (
     <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
       <p>
-        {gt("Cell {cell} defines {name} and has not run in this session.", {
-          cell: defining.cellNumber,
-          name: missingName,
-        })}
+        {gt`Cell ${{ cell: defining.cellNumber }} defines ${{ name: missingName }} and has not run in this session.`}
       </p>
       <Button size="xs" variant="outline" focus="edge" onClick={props.onReplay}>
         <T>Run from top through this cell</T>
@@ -423,10 +417,7 @@ export function ComputeOutputView(props: {
                 <Info className="mt-0.5 size-3 shrink-0" />
                 <span>
                   {block.output.detail
-                    ? gt("{event} · {detail}", {
-                        event: computeSystemEventLabel(block.output.event, messages),
-                        detail: block.output.detail,
-                      })
+                    ? gt`${{ event: computeSystemEventLabel(block.output.event, messages) }} · ${{ detail: block.output.detail }}`
                     : computeSystemEventLabel(block.output.event, messages)}
                 </span>
               </div>

@@ -12,7 +12,7 @@ import {
   type ProviderSettingsFormSchemaAnnotation,
   type SecretReference,
 } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { PlusIcon, XIcon } from "lucide-react";
 
 import { InfoIcon } from "lucide-react";
@@ -105,7 +105,7 @@ function fieldAcceptsString(
 
 // Field text authored in contracts and the provider and source-control packages, which the server
 // also imports. Keyed by that English; text not listed here shows as authored.
-const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string> = new Map([
+const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["Binary path", msg("Binary path")],
   ["CODEX_HOME path", msg("CODEX_HOME path")],
   ["Shadow home path", msg("Shadow home path")],
@@ -126,7 +126,7 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string> = new Map([
   ["Access token", msg("Access token")],
   ["Atlassian account email", msg("Atlassian account email")],
   ["API token", msg("API token")],
-  ["Token", msg("Token", { $context: "settings field, an access token" })],
+  ["Token", msg({ context: "settings field, an access token" })`Token`],
   [
     "Path to the Codex binary used by this instance.",
     msg("Path to the Codex binary used by this instance."),
@@ -248,12 +248,12 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string> = new Map([
   ],
   ["e.g. --chrome", msg("e.g. --chrome")],
   ["e.g. 300000", msg("e.g. 300000")],
-  ["Optional", msg("Optional", { $context: "placeholder of an optional settings field" })],
-  ["Automatic", msg("Automatic", { $context: "placeholder, chosen automatically when empty" })],
+  ["Optional", msg({ context: "placeholder of an optional settings field" })`Optional`],
+  ["Automatic", msg({ context: "placeholder, chosen automatically when empty" })`Automatic`],
   ["Registry default", msg("Registry default")],
   ["When you return", msg("When you return")],
   ["Before the cache expires (beta)", msg("Before the cache expires (beta)")],
-  ["Never", msg("Never", { $context: "option, never compact idle threads" })],
+  ["Never", msg({ context: "option, never compact idle threads" })`Never`],
   ["Use default", msg("Use default")],
   ["Google account", msg("Google account")],
   ["Gemini API key", msg("Gemini API key")],
@@ -448,8 +448,8 @@ function ProviderCommandArguments({
 
   return (
     <SettingsRow
-      title={gt("Arguments")}
-      description={gt("One literal argument per row, in launch order.")}
+      title={gt`Arguments`}
+      description={gt`One literal argument per row, in launch order.`}
       managed={managedReason}
       control={
         <Button
@@ -483,7 +483,7 @@ function ProviderCommandArguments({
                       ),
                     )
                   }
-                  aria-label={gt("Argument {number}", { number: index + 1 })}
+                  aria-label={gt`Argument ${{ number: index + 1 }}`}
                   spellCheck={false}
                 />
                 <Button
@@ -493,7 +493,7 @@ function ProviderCommandArguments({
                   onClick={() =>
                     updateArguments(rows.filter((current) => current.id !== argument.id))
                   }
-                  aria-label={gt("Remove argument {number}", { number: index + 1 })}
+                  aria-label={gt`Remove argument ${{ number: index + 1 }}`}
                 >
                   <XIcon />
                 </Button>
@@ -608,7 +608,7 @@ function SecretSettingsControl({
           size="icon-sm"
           variant="ghost-destructive"
           onClick={() => onChange(nextProviderConfigWithFieldValue(value, field, ""))}
-          aria-label={gt("Clear {field}", { field: field.label })}
+          aria-label={gt`Clear ${{ field: field.label }}`}
         >
           <XIcon className="size-3.5" />
         </Button>
@@ -671,7 +671,16 @@ function ProviderSettingsTextInput({
   readonly descriptionId: string | undefined;
   readonly onChange: ProviderSettingsFormProps["onChange"];
 }) {
-  const [rejected, setRejected] = useState<string | null>(null);
+  const persisted = readProviderConfigString(value, field.key);
+  const [rejectedState, setRejectedState] = useState<{
+    readonly persisted: string;
+    readonly value: string;
+  } | null>(null);
+  const rejected =
+    rejectedState !== null && rejectedState.persisted === persisted ? rejectedState.value : null;
+  if (rejectedState !== null && rejected === null) {
+    setRejectedState(null);
+  }
   return (
     <div className="flex w-full min-w-0 flex-col gap-1 @min-[32rem]/settings-row:w-56">
       <DraftInput
@@ -681,15 +690,15 @@ function ProviderSettingsTextInput({
         className="w-full max-w-full"
         type={field.control === "password" ? "password" : undefined}
         autoComplete={field.control === "password" ? "off" : undefined}
-        value={rejected ?? readProviderConfigString(value, field.key)}
+        value={rejected ?? persisted}
         placeholder={field.placeholder}
         onCommit={(next) => {
           const clears = field.clearWhenEmpty === "omit" && next.trim().length === 0;
           if (!clears && field.accepts?.(next) === false) {
-            setRejected(next);
+            setRejectedState({ persisted, value: next });
             return;
           }
-          setRejected(null);
+          setRejectedState(null);
           onChange(nextProviderConfigWithFieldValue(value, field, next));
         }}
         aria-invalid={rejected !== null || undefined}
@@ -807,7 +816,7 @@ function ProviderSettingsFieldRow({
               size="icon-sm"
               variant="ghost-destructive"
               onClick={() => onChange(nextProviderConfigWithFieldValue(value, field, ""))}
-              aria-label={gt("Clear {field}", { field: field.label })}
+              aria-label={gt`Clear ${{ field: field.label }}`}
             >
               <XIcon className="size-3.5" />
             </Button>
@@ -836,7 +845,7 @@ function ProviderSettingsFieldRow({
                 type="button"
                 size="icon-micro"
                 variant="ghost-muted"
-                aria-label={gt("About {field}", { field: field.label })}
+                aria-label={gt`About ${{ field: field.label }}`}
                 aria-expanded={helpOpen}
                 aria-controls={descriptionId}
                 onClick={() => setHelpOpen((open) => !open)}

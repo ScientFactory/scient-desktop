@@ -30,7 +30,6 @@ describe("previewMiniPlayerStore", () => {
       content: { kind: "browser", id: "browser:tab-b", tabId: "tab-b" },
       position: null,
       size: null,
-      lastInteraction: "drag",
     });
     // SCIENT-FORK:END
   });

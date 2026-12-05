@@ -1,5 +1,10 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ModelSelection, PhononPodcastVoice, ScopedThreadRef, PodcastLanguage } from "@t3tools/contracts";
+import type {
+  ModelSelection,
+  PhononPodcastVoice,
+  ScopedThreadRef,
+  PodcastLanguage,
+} from "@t3tools/contracts";
 import { createStore, useStore } from "zustand";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { scientPodcastSurface } from "../rightPanel/surfaces";
@@ -74,7 +79,10 @@ export function usePodcastPromptAvailable(ref: ScopedThreadRef) {
 
 export function applyPodcastPrompt(ref: ScopedThreadRef, prompt: string) {
   const key = scopedThreadKey(ref);
-  if (!isPodcastSetupTabOpen(useRightPanelStore.getState(), ref) || drafts.getState()[key]?.showEpisode) {
+  if (
+    !isPodcastSetupTabOpen(useRightPanelStore.getState(), ref) ||
+    drafts.getState()[key]?.showEpisode
+  ) {
     return;
   }
   updatePodcastDraft(key, { title: prompt });

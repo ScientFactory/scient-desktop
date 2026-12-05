@@ -147,9 +147,7 @@ export class PortForwardSameMachineError extends Schema.TaggedError<PortForwardS
 ) {
   override get message(): string {
     return m(
-      msg("This environment runs on this computer, so localhost:{port} already reaches it.", {
-        port: this.port,
-      }),
+      msg`This environment runs on this computer, so localhost:${{ port: this.port }} already reaches it.`,
     );
   }
 }

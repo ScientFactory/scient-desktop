@@ -62,7 +62,7 @@ export function LatexCompilerMenuItems(props: LatexCompilerControlProps) {
           const availability =
             choice.id === "automatic"
               ? props.offline
-                ? gt("Offline")
+                ? gt`Offline`
                 : null
               : latexCompilerAvailabilityLabel(props.report, choice.id, props.offline, messages);
           const unavailable =
@@ -78,10 +78,7 @@ export function LatexCompilerMenuItems(props: LatexCompilerControlProps) {
             >
               <span>
                 {availability
-                  ? gt("{compiler} ({availability})", {
-                      compiler: messages(choice.name),
-                      availability,
-                    })
+                  ? gt`${{ compiler: messages(choice.name) }} (${{ availability }})`
                   : messages(choice.name)}
               </span>
             </DockCommandRadioItem>

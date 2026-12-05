@@ -71,6 +71,7 @@ function Card({
           layout={DEFAULT_SIDEBAR_ROW_LAYOUT}
           variantAction="settle"
           settlementSupported
+          multiplePullRequestsSupported={false}
           snoozeSupported
           pinningSupported
           isPinned={false}
@@ -90,7 +91,6 @@ function Card({
           projectDisplayName={null}
           providerEntryByInstanceId={new Map()}
           timestampFormat="locale"
-          snoozeNow="2026-11-25T12:00:00.000Z"
           onThreadClick={onThreadClick}
           onThreadActivate={onThreadActivate}
           onStartRename={noop}

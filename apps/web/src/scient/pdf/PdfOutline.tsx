@@ -11,7 +11,7 @@ function OutlineItem(props: {
   readonly onExternalUrl: (url: string) => void;
 }) {
   const gt = useGT();
-  const label = props.item.title.trim() || gt("Untitled section");
+  const label = props.item.title.trim() || gt`Untitled section`;
   const content = (
     <span className="scient-pdf-outline-label" style={{ paddingInlineStart: props.depth * 12 }}>
       <span className="truncate">{label}</span>

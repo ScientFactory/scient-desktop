@@ -56,14 +56,14 @@ export function WritingShortcutsDialog({
                 if (value) setScope(value as KeyboardScope | "writing");
               }}
             >
-              <SelectTrigger aria-label={gt("Shortcut section")}>
+              <SelectTrigger aria-label={gt`Shortcut section`}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 {(
                   [
                     ["writing", msg("All writing shortcuts")],
-                    ["latex", msg("Write", { $context: "shortcut section for writing documents" })],
+                    ["latex", msg({ context: "shortcut section for writing documents" })`Write`],
                     ["math", msg("Math")],
                     ["table", msg("Tables")],
                     ["markdown", "Markdown"],
@@ -77,8 +77,8 @@ export function WritingShortcutsDialog({
               </SelectContent>
             </Select>
             <Input
-              aria-label={gt("Search shortcuts")}
-              placeholder={gt("Search actions, LaTeX commands or keys")}
+              aria-label={gt`Search shortcuts`}
+              placeholder={gt`Search actions, LaTeX commands or keys`}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />

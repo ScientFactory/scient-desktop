@@ -206,3 +206,13 @@ describe("Managed runtime client authorization", () => {
     }
   });
 });
+
+it("requires source filesystem read and both destination grants for project copies", () => {
+  expect(clientRpcRequiredScopes(WS_METHODS.projectsFolderCopyRead, {})).toEqual([
+    AuthFilesystemReadScope,
+  ]);
+  expect(clientRpcRequiredScopes(WS_METHODS.projectsFolderCopyWrite, {})).toEqual([
+    AuthFilesystemWriteScope,
+    AuthOrchestrationOperateScope,
+  ]);
+});

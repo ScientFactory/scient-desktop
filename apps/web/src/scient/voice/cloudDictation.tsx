@@ -148,21 +148,19 @@ export function AddCloudEngine({
       <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
         {editing
           ? editing.needsModel
-            ? gt("Choose model…")
+            ? gt`Choose model…`
             : editing.reconnect
-              ? gt("Choose a saved key…")
-              : gt("Change saved key…")
+              ? gt`Choose a saved key…`
+              : gt`Change saved key…`
           : narration
-            ? gt("Connect API key")
-            : gt("Add a provider…")}
+            ? gt`Connect API key`
+            : gt`Add a provider…`}
       </Button>
       <DialogPopup>
         <DialogHeader>
-          <DialogTitle>{editing ? gt("Change saved key") : gt("Add a cloud engine")}</DialogTitle>
+          <DialogTitle>{editing ? gt`Change saved key` : gt`Add a cloud engine`}</DialogTitle>
           <DialogDescription>
-            {gt(
-              "Choose a key from Accounts & secrets or reuse one from a Custom models connection for this provider.",
-            )}
+            {gt`Choose a key from Accounts & secrets or reuse one from a Custom models connection for this provider.`}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -203,9 +201,9 @@ export function AddCloudEngine({
             }}
           >
             <label className="grid gap-1 text-sm">
-              {gt("Provider")}
+              {gt`Provider`}
               <TranscriptionSelect
-                label={gt("Provider")}
+                label={gt`Provider`}
                 value={provider}
                 options={Object.entries(providers)
                   .filter(([id]) => !narration || id === "openai" || id === "xai")
@@ -222,7 +220,7 @@ export function AddCloudEngine({
             </label>
             {provider === "compatible" ? (
               <label className="grid gap-1 text-sm">
-                {gt("Base URL")}
+                {gt`Base URL`}
                 <input
                   type="url"
                   required
@@ -235,7 +233,7 @@ export function AddCloudEngine({
             ) : null}
             {!narration && (
               <label className="grid gap-1 text-sm">
-                {gt("Model")}
+                {gt`Model`}
                 <input
                   required
                   readOnly={Boolean(spec.model)}
@@ -246,18 +244,17 @@ export function AddCloudEngine({
               </label>
             )}
             <label className="grid gap-1 text-sm">
-              {gt("Key")}
+              {gt`Key`}
               <TranscriptionSelect
-                label={gt("Key")}
+                label={gt`Key`}
                 value={chosen ? chosen.kind + ":" + chosen.id : ""}
                 options={[
-                  { value: "", label: gt("Choose a key") },
+                  { value: "", label: gt`Choose a key` },
                   ...available.map(({ id, kind, label, hint }) => ({
                     value: kind + ":" + id,
                     label:
-                      (kind === "custom-model"
-                        ? gt("Use the key from {name}", { name: label })
-                        : label) + (hint ? ` (…${hint})` : ""),
+                      (kind === "custom-model" ? gt`Use the key from ${{ name: label }}` : label) +
+                      (hint ? ` (…${hint})` : ""),
                   })),
                 ]}
                 onChange={setAccount}
@@ -269,15 +266,15 @@ export function AddCloudEngine({
               disabled={!origin}
               onClick={() => setAddingKey(true)}
             >
-              {gt("Add a key in Accounts…")}
+              {gt`Add a key in Accounts…`}
             </Button>
             {failed ? (
               <p role="status">
-                {gt("Could not add this engine. Check the account and provider details.")}
+                {gt`Could not add this engine. Check the account and provider details.`}
               </p>
             ) : null}
             <Button type="submit" disabled={!chosen || busy}>
-              {editing && !editing.needsModel ? gt("Save binding") : gt("Add engine")}
+              {editing && !editing.needsModel ? gt`Save binding` : gt`Add engine`}
             </Button>
           </form>
         </DialogPanel>
@@ -377,10 +374,8 @@ export function CloudDictationSettings({
     <>
       {manage ? (
         <SettingsRow
-          title={gt("Cloud speech engines")}
-          description={gt(
-            "OpenAI, xAI, OpenRouter or a compatible endpoint, with a key from Accounts.",
-          )}
+          title={gt`Cloud speech engines`}
+          description={gt`OpenAI, xAI, OpenRouter or a compatible endpoint, with a key from Accounts.`}
           control={
             <AddCloudEngine
               environmentId={environmentId}
@@ -418,7 +413,7 @@ export function CloudDictationSettings({
               }
               description={
                 choice.reconnect
-                  ? gt("This key is unavailable. Choose a key to use this engine again.")
+                  ? gt`This key is unavailable. Choose a key to use this engine again.`
                   : choice.origin.replace(/^https?:\/\//u, "")
               }
               control={
@@ -428,7 +423,7 @@ export function CloudDictationSettings({
                       size="sm"
                       variant="ghost-muted"
                       disabled={choice.reconnect || choice.needsModel || pending !== null}
-                      aria-label={gt("Test {model} with silent audio", { model: choice.model })}
+                      aria-label={gt`Test ${{ model: choice.model }} with silent audio`}
                       onClick={async () => {
                         setPending(choice.id);
                         await andFinally(
@@ -445,7 +440,7 @@ export function CloudDictationSettings({
                         );
                       }}
                     >
-                      {gt("Test connection")}
+                      {gt`Test connection`}
                     </Button>
                   ) : null}
                   {manage ? (
@@ -466,7 +461,7 @@ export function CloudDictationSettings({
                             <Button
                               size="icon-sm"
                               variant="ghost-muted"
-                              aria-label={gt("More actions for {model}", { model: choice.model })}
+                              aria-label={gt`More actions for ${{ model: choice.model }}`}
                             />
                           }
                         >
@@ -493,7 +488,7 @@ export function CloudDictationSettings({
                               )
                             }
                           >
-                            {gt("Manage key…")}
+                            {gt`Manage key…`}
                           </MenuItem>
                           <MenuItem
                             variant="destructive"
@@ -521,7 +516,7 @@ export function CloudDictationSettings({
                               );
                             }}
                           >
-                            {gt("Remove engine")}
+                            {gt`Remove engine`}
                           </MenuItem>
                         </MenuPopup>
                       </Menu>
@@ -562,10 +557,10 @@ export function CloudDictationSettings({
                       }}
                     >
                       {choice.reconnect
-                        ? gt("Reconnect key")
+                        ? gt`Reconnect key`
                         : selected
-                          ? gt("In use")
-                          : gt("Use for dictation")}
+                          ? gt`In use`
+                          : gt`Use for dictation`}
                     </Button>
                   ) : null}
                 </div>
@@ -573,7 +568,7 @@ export function CloudDictationSettings({
             >
               {tested?.id === choice.id ? (
                 <p role="status" className="text-xs text-muted-foreground">
-                  {tested.ok ? gt("Connection works.") : gt("Connection test failed.")}
+                  {tested.ok ? gt`Connection works.` : gt`Connection test failed.`}
                 </p>
               ) : null}
             </SettingsRow>
@@ -581,12 +576,12 @@ export function CloudDictationSettings({
         })}
       {manage && choices.some((choice) => choice.migrated) ? (
         <p className="px-3 text-xs text-muted-foreground">
-          {gt("Your saved speech keys are available in Accounts.")}
+          {gt`Your saved speech keys are available in Accounts.`}
         </p>
       ) : null}
       {failed ? (
         <p className="px-3 text-xs text-muted-foreground" role="status">
-          {gt("Could not select this cloud engine. Check its speech account in Accounts.")}
+          {gt`Could not select this cloud engine. Check its speech account in Accounts.`}
         </p>
       ) : null}
     </>

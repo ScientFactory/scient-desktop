@@ -46,7 +46,7 @@ export function PanelTabNewWindowItem(props: {
       {props.separated ? <MenuSeparator /> : null}
       <MenuItem onClick={open}>
         {props.plain ? null : <AppWindowIcon className={props.iconClassName} />}
-        {props.label ?? gt("Open in new window")}
+        {props.label ?? gt`Open in new window`}
       </MenuItem>
     </>
   );

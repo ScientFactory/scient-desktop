@@ -5,7 +5,7 @@ import { EnvironmentId, MessageId, ProjectId, ThreadId, TurnId } from "@t3tools/
 import * as DateTime from "effect/DateTime";
 import { expect, it } from "vite-plus/test";
 
-import { hasUnseenCompletion } from "../../components/Sidebar.logic";
+import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import { makeThreadFixture } from "../../test-fixtures";
 import { countUnreadConversations, environmentCatalogComplete } from "./unreadConversations";
 

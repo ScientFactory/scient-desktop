@@ -140,7 +140,7 @@ function HostedLandingPreview({ initial }: { readonly initial: string }) {
           <Button
             size="icon-sm"
             variant="ghost"
-            aria-label={playing ? gt("Pause") : gt("Play the flow")}
+            aria-label={playing ? gt`Pause` : gt`Play the flow`}
             onClick={() => {
               if (playing) return setPlaying(false);
               if (PREVIEW_PLAY_MS[name] === undefined) show("loading");
@@ -152,7 +152,7 @@ function HostedLandingPreview({ initial }: { readonly initial: string }) {
           <Button
             size="icon-sm"
             variant="ghost"
-            aria-label={gt("Previous screen")}
+            aria-label={gt`Previous screen`}
             disabled={index === 0}
             onClick={() => show(PREVIEW_STEPS[index - 1]!.name)}
           >
@@ -164,7 +164,7 @@ function HostedLandingPreview({ initial }: { readonly initial: string }) {
           <Button
             size="icon-sm"
             variant="ghost"
-            aria-label={gt("Next screen")}
+            aria-label={gt`Next screen`}
             disabled={index === PREVIEW_STEPS.length - 1}
             onClick={() => show(PREVIEW_STEPS[index + 1]!.name)}
           >
@@ -362,10 +362,8 @@ function HostedLandingView({
     case "signed-out":
       return (
         <HostedFrame
-          title={gt("Your Scient, from any browser")}
-          description={gt(
-            "Open the projects and agents on your computer from here. Your files stay on your computer.",
-          )}
+          title={gt`Your Scient, from any browser`}
+          description={gt`Open the projects and agents on your computer from here. Your files stay on your computer.`}
         >
           <div className="flex justify-center">
             <button type="button" className="scient-hosted-pill min-w-28" onClick={actions.signIn}>
@@ -383,8 +381,8 @@ function HostedLandingView({
     case "waiting":
       return (
         <HostedFrame
-          title={gt("Turn on Scient Connect")}
-          description={gt("On the computer you work on:")}
+          title={gt`Turn on Scient Connect`}
+          description={gt`On the computer you work on:`}
           footer={<AccountFooter account={model.account} onSignOut={actions.signOut} />}
         >
           <ol className="space-y-3 text-sm text-foreground">
@@ -428,11 +426,11 @@ function HostedLandingView({
     case "cant-list":
       return (
         <HostedFrame
-          title={gt("Can't load your computers")}
+          title={gt`Can't load your computers`}
           description={
             model.offline
-              ? gt("This browser looks offline. Check your connection.")
-              : gt("Scient Connect didn't answer. Try again in a moment.")
+              ? gt`This browser looks offline. Check your connection.`
+              : gt`Scient Connect didn't answer. Try again in a moment.`
           }
           footer={<AccountFooter account={model.account} onSignOut={actions.signOut} />}
         >
@@ -444,10 +442,8 @@ function HostedLandingView({
     case "local-off":
       return (
         <HostedFrame
-          title={gt("This computer is off")}
-          description={gt(
-            "Scient on this computer is turned off for this window. Turn it back on, or open another computer.",
-          )}
+          title={gt`This computer is off`}
+          description={gt`Scient on this computer is turned off for this window. Turn it back on, or open another computer.`}
         >
           <Button variant="outline" render={<Link to="/settings/connections" />}>
             <T>Open settings</T>

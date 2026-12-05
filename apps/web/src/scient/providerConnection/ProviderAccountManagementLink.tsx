@@ -19,7 +19,7 @@ export function ProviderAccountManagementLink(props: {
   const name = Children.toArray(props.children).join("");
   return (
     <a
-      aria-label={gt("{name} settings (opens in browser)", { name })}
+      aria-label={gt`${{ name }} settings (opens in browser)`}
       className="inline-flex items-center gap-0.5 text-foreground/80 underline decoration-border underline-offset-2 transition-colors hover:text-foreground"
       href={PROVIDER_ACCOUNT_URLS[props.provider]}
       rel="noreferrer noopener"

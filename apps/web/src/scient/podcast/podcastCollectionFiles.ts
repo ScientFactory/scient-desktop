@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 import { useRef, useState } from "react";
-import { useGT } from "gt-react";
+import { part, plural, useGT } from "gt-react";
 import { WorkspaceEntryChangeError } from "@t3tools/contracts";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -110,10 +110,8 @@ async function movePodcastFiles({
         const nextScript = scriptPathFor(to);
         const items = paths.has(path) ? [{ from: path, to }] : [];
         if (paths.has(previousScript)) items.push({ from: previousScript, to: nextScript });
-        else if (paths.has(nextScript))
-          throw new Error(messages.scriptExists);
-        if (items.length === 0)
-          throw new Error(messages.filesMissing);
+        else if (paths.has(nextScript)) throw new Error(messages.scriptExists);
+        if (items.length === 0) throw new Error(messages.filesMissing);
         affected.add(project);
         const move = (moves: typeof items) =>
           change({
@@ -128,9 +126,7 @@ async function movePodcastFiles({
               .flatMap((item) => (item.to && item.from ? [{ from: item.to, to: item.from }] : []))
               .reverse();
             if (reverse.length && (await move(reverse))._tag !== "Success")
-              throw new Error(
-                messages.partiallyMoved,
-              );
+              throw new Error(messages.partiallyMoved);
           }
           throw error;
         }
@@ -188,22 +184,16 @@ export function usePodcastFileActions(onMoved: (episode: SavedEpisode, path: str
       episodes,
       action,
       messages: {
-        invalidName: gt("Choose a valid file name."),
-        incompleteListing: gt("Could not list all podcasts."),
-        scriptExists: gt("A script with this name already exists."),
-        filesMissing: gt("The episode files are no longer in the project."),
-        partiallyMoved: gt("Only part of the episode moved. Check both files in the project folder."),
+        invalidName: gt`Choose a valid file name.`,
+        incompleteListing: gt`Could not list all podcasts.`,
+        scriptExists: gt`A script with this name already exists.`,
+        filesMissing: gt`The episode files are no longer in the project.`,
+        partiallyMoved: gt`Only part of the episode moved. Check both files in the project folder.`,
         updateFailed: (count) =>
-          gt(
-            "{count, plural, one {Could not update one podcast} other {Could not update # podcasts}}",
-            { count },
-          ),
+          gt`${plural({ count }, { one: part`Could not update one podcast`, other: part`Could not update ${{ count }} podcasts` })}`,
         movedToTrash: (count) =>
-          gt(
-            "{count, plural, one {Moved one podcast to Trash} other {Moved # podcasts to Trash}}",
-            { count },
-          ),
-        undo: gt("Undo"),
+          gt`${plural({ count }, { one: part`Moved one podcast to Trash`, other: part`Moved ${{ count }} podcasts to Trash` })}`,
+        undo: gt`Undo`,
       },
       onMoved,
       restore: (trashed) => {

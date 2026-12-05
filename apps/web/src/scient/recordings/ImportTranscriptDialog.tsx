@@ -113,16 +113,16 @@ export function ImportTranscriptDialog({
     >
       <DialogPopup>
         <DialogHeader>
-          <DialogTitle>{gt("Import transcript")}</DialogTitle>
+          <DialogTitle>{gt`Import transcript`}</DialogTitle>
           <DialogDescription>{file.name}</DialogDescription>
         </DialogHeader>
         <DialogPanel>
           <div className="space-y-3">
             {!matched && (
               <div className="flex items-center justify-between gap-2 text-sm">
-                {gt("Project")}
+                {gt`Project`}
                 <RecordingSelect
-                  label={gt("Project")}
+                  label={gt`Project`}
                   variant="outline"
                   value={projectId}
                   options={projects.map(({ id, title }) => ({ value: id, label: title }))}
@@ -134,16 +134,16 @@ export function ImportTranscriptDialog({
               </div>
             )}
             <div className="flex items-center justify-between gap-2 text-sm">
-              {gt("Matching recording")}
+              {gt`Matching recording`}
               {matched ? (
                 <bdi>{fileName(matched.source)}</bdi>
               ) : (
                 <RecordingSelect
-                  label={gt("Matching recording")}
+                  label={gt`Matching recording`}
                   variant="outline"
                   value={source}
                   options={[
-                    { value: "", label: gt("No media") },
+                    { value: "", label: gt`No media` },
                     ...media
                       .filter((item) => item.project.id === projectId)
                       .map((item) => ({
@@ -157,14 +157,14 @@ export function ImportTranscriptDialog({
             </div>
             {/\.vtt$/i.test(file.name) && (
               <div className="flex items-center justify-between gap-2 text-sm">
-                {gt("Transcript format")}
+                {gt`Transcript format`}
                 <RecordingSelect
-                  label={gt("Transcript format")}
+                  label={gt`Transcript format`}
                   variant="outline"
                   value={zoomVtt ? "zoom" : "standard"}
                   options={[
-                    { value: "standard", label: gt("WebVTT") },
-                    { value: "zoom", label: gt("Zoom VTT") },
+                    { value: "standard", label: gt`WebVTT` },
+                    { value: "zoom", label: gt`Zoom VTT` },
                   ]}
                   onChange={(value) => setZoomVtt(value === "zoom")}
                 />
@@ -172,12 +172,12 @@ export function ImportTranscriptDialog({
             )}
             {!selection && (
               <p className="text-xs text-muted-foreground">
-                {gt("The transcript will open as a recording without playback.")}
+                {gt`The transcript will open as a recording without playback.`}
               </p>
             )}
             {checking && (
               <p role="status" className="text-xs text-muted-foreground">
-                {gt("Checking the transcript against the audio…")}
+                {gt`Checking the transcript against the audio…`}
               </p>
             )}
             {selection && path && !checking && (
@@ -186,35 +186,31 @@ export function ImportTranscriptDialog({
                   ? [
                       quality.subtitleLanguage && languageLabel(quality.subtitleLanguage, locale),
                       quality.coverage != null &&
-                        gt("{percent}% speech coverage", {
-                          percent: Math.round(100 * quality.coverage),
-                        }),
+                        gt`${{ percent: Math.round(100 * quality.coverage) }}% speech coverage`,
                       quality.wordErrorRate != null &&
-                        gt("{percent}% sample word error", {
-                          percent: Math.round(100 * quality.wordErrorRate),
-                        }),
+                        gt`${{ percent: Math.round(100 * quality.wordErrorRate) }}% sample word error`,
                       quality.recommendation === "use-subtitles"
-                        ? gt("The sampled text closely matches the audio.")
-                        : gt("The sampled text differs from the audio."),
+                        ? gt`The sampled text closely matches the audio.`
+                        : gt`The sampled text differs from the audio.`,
                     ]
                       .filter(Boolean)
                       .join(" · ")
-                  : gt("Transcript quality could not be checked.")}
+                  : gt`Transcript quality could not be checked.`}
               </p>
             )}
             {error && (
               <p role="status" className="text-sm text-muted-foreground">
-                {gt("Could not import the transcript.")}
+                {gt`Could not import the transcript.`}
               </p>
             )}
           </div>
         </DialogPanel>
         <DialogFooter>
           <Button variant="outline" disabled={pending} onClick={onClose}>
-            {gt("Cancel")}
+            {gt`Cancel`}
           </Button>
           <Button disabled={!project || pending || checking} onClick={() => void submit()}>
-            {selection && !path ? gt("Check quality") : gt("Import transcript")}
+            {selection && !path ? gt`Check quality` : gt`Import transcript`}
           </Button>
         </DialogFooter>
       </DialogPopup>

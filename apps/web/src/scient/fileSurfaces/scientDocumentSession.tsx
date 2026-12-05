@@ -111,7 +111,7 @@ export function ScientDocumentSessionAdmissionFailure(props: {
         <p>
           {props.admissionError instanceof Error
             ? props.admissionError.message
-            : gt("The current disk version could not be verified.")}
+            : gt`The current disk version could not be verified.`}
         </p>
         <Button size="xs" variant="outline" onClick={props.onRetry}>
           <T>Try again</T>

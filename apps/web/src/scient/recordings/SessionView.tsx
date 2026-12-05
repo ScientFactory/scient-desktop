@@ -145,7 +145,7 @@ export function SessionView({
           if (edit.kind === "split" || edit.kind === "trash") onBack();
           return true;
         } catch {
-          setError(gt("Could not update this session. Refresh and try again."));
+          setError(gt`Could not update this session. Refresh and try again.`);
           onChange();
           return false;
         }
@@ -206,7 +206,7 @@ export function SessionView({
             ),
           );
         } catch {
-          setError(gt("Could not prepare session context. Check that each part has a transcript."));
+          setError(gt`Could not prepare session context. Check that each part has a transcript.`);
         }
       },
       () => {
@@ -220,12 +220,7 @@ export function SessionView({
     <div className="flex h-full min-h-0 flex-col overflow-auto scrollbar-gutter-both">
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-4 px-4 py-5 md:px-6">
         <header className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={gt("Back to sessions")}
-            onClick={onBack}
-          >
+          <Button variant="ghost" size="icon-sm" aria-label={gt`Back to sessions`} onClick={onBack}>
             <ChevronLeftIcon />
           </Button>
           <div className="min-w-36 flex-1">
@@ -238,7 +233,7 @@ export function SessionView({
               >
                 <Input
                   autoFocus
-                  aria-label={gt("Session name")}
+                  aria-label={gt`Session name`}
                   maxLength={200}
                   value={rename}
                   onChange={(event) => setRename(event.target.value)}
@@ -251,7 +246,7 @@ export function SessionView({
               <>
                 <h1 className="break-words text-base font-medium">{current.title}</h1>
                 <p className="text-xs text-muted-foreground">
-                  {project.title} · {gt("{count} parts", { count: current.parts.length })}
+                  {project.title} · {gt`${{ count: current.parts.length }} parts`}
                 </p>
               </>
             )}
@@ -259,7 +254,7 @@ export function SessionView({
           {!readOnly && (
             <>
               <RecordingSelect
-                label={gt("Session type")}
+                label={gt`Session type`}
                 options={types}
                 value={current.type}
                 onChange={(type) => {
@@ -274,7 +269,7 @@ export function SessionView({
                   disabled={pending || parts.some((part) => !part.revision)}
                   onClick={() => void ask()}
                 >
-                  {gt("Ask in chat")}
+                  {gt`Ask in chat`}
                 </Button>
               )}
               <Menu>
@@ -283,7 +278,7 @@ export function SessionView({
                     <Button
                       variant="ghost"
                       size="icon-sm"
-                      aria-label={gt("Session actions")}
+                      aria-label={gt`Session actions`}
                       disabled={pending}
                     />
                   }
@@ -291,14 +286,14 @@ export function SessionView({
                   <EllipsisIcon />
                 </MenuTrigger>
                 <MenuPopup>
-                  <MenuItem onClick={() => setRename(current.title)}>{gt("Rename")}</MenuItem>
+                  <MenuItem onClick={() => setRename(current.title)}>{gt`Rename`}</MenuItem>
                   {current.parts.length > 1 && (
                     <MenuItem onClick={() => void apply({ kind: "split" })}>
-                      {gt("Split into sessions")}
+                      {gt`Split into sessions`}
                     </MenuItem>
                   )}
                   <MenuItem onClick={() => void apply({ kind: "trash" })}>
-                    {gt("Move to Trash")}
+                    {gt`Move to Trash`}
                   </MenuItem>
                 </MenuPopup>
               </Menu>
@@ -325,7 +320,7 @@ export function SessionView({
             variant={tab === "transcript" ? "selected" : "ghost"}
             onClick={() => setTab("transcript")}
           >
-            {gt("Transcript")}
+            {gt`Transcript`}
           </Button>
           {!citation && (
             <>
@@ -334,7 +329,7 @@ export function SessionView({
                 variant={tab === "notes" ? "selected" : "ghost"}
                 onClick={() => setTab("notes")}
               >
-                {gt("Notes")}
+                {gt`Notes`}
               </Button>
               {!readOnly && (
                 <Button
@@ -342,7 +337,7 @@ export function SessionView({
                   variant={tab === "material" ? "selected" : "ghost"}
                   onClick={() => setTab("material")}
                 >
-                  {gt("Material")}
+                  {gt`Material`}
                 </Button>
               )}
               {!readOnly && active && (
@@ -358,7 +353,7 @@ export function SessionView({
                     })
                   }
                 >
-                  {gt("Mark")}
+                  {gt`Mark`}
                 </Button>
               )}
             </>
@@ -403,16 +398,16 @@ export function SessionView({
                       variant={active?.id === part.id ? "selected" : "ghost"}
                       onClick={() => seek(part.id, 0)}
                     >
-                      {gt("Part {number}", { number: index + 1 })}
+                      {gt`Part ${{ number: index + 1 }}`}
                     </Button>
                     <span className="min-w-0 flex-1 truncate">{fileName(part.source)}</span>
                     {!readOnly && versions.length > 1 && part.revision && (
                       <RecordingSelect
-                        label={gt("Transcript version")}
+                        label={gt`Transcript version`}
                         value={part.revision}
                         options={versions.map(({ job }, index) => ({
                           value: job.id,
-                          label: gt("Version {number}", { number: versions.length - index }),
+                          label: gt`Version ${{ number: versions.length - index }}`,
                         }))}
                         onChange={(revision) =>
                           void apply({ kind: "select-revision", partId: part.id, revision })
@@ -426,7 +421,7 @@ export function SessionView({
                             <Button
                               size="icon-sm"
                               variant="ghost"
-                              aria-label={gt("Part actions")}
+                              aria-label={gt`Part actions`}
                               disabled={pending}
                             />
                           }
@@ -436,12 +431,12 @@ export function SessionView({
                         <MenuPopup>
                           {part.contentHash && (
                             <MenuItem onClick={() => setLocate({ partId: part.id, path: "" })}>
-                              {gt("Locate recording")}
+                              {gt`Locate recording`}
                             </MenuItem>
                           )}
                           {onOpenPart && (
                             <MenuItem onClick={() => onOpenPart(part.source)}>
-                              {gt("Open recording")}
+                              {gt`Open recording`}
                             </MenuItem>
                           )}
                           {parts.length > 1 && (
@@ -456,7 +451,7 @@ export function SessionView({
                                   })
                                 }
                               >
-                                {gt("Move earlier")}
+                                {gt`Move earlier`}
                               </MenuItem>
                               <MenuItem
                                 disabled={index === parts.length - 1}
@@ -468,12 +463,12 @@ export function SessionView({
                                   })
                                 }
                               >
-                                {gt("Move later")}
+                                {gt`Move later`}
                               </MenuItem>
                               <MenuItem
                                 onClick={() => void apply({ kind: "remove-part", partId: part.id })}
                               >
-                                {gt("Remove from session")}
+                                {gt`Remove from session`}
                               </MenuItem>
                             </>
                           )}
@@ -501,14 +496,14 @@ export function SessionView({
               >
                 <div className="min-w-40 flex-1">
                   <Input
-                    aria-label={gt("Project-relative file path")}
-                    placeholder={gt("Project-relative file path")}
+                    aria-label={gt`Project-relative file path`}
+                    placeholder={gt`Project-relative file path`}
                     value={locate.path}
                     onChange={(event) => setLocate({ ...locate, path: event.target.value })}
                   />
                 </div>
                 <Button type="submit" size="sm" disabled={pending || !locate.path.trim()}>
-                  {gt("Locate recording")}
+                  {gt`Locate recording`}
                 </Button>
                 <Button
                   type="button"
@@ -516,7 +511,7 @@ export function SessionView({
                   variant="ghost"
                   onClick={() => setLocate(undefined)}
                 >
-                  {gt("Cancel")}
+                  {gt`Cancel`}
                 </Button>
               </form>
             )}
@@ -534,7 +529,7 @@ export function SessionView({
                       if (part) seek(part.id, marker.time);
                     }}
                   >
-                    {gt("Marker at {time}", { time: recordingTime(marker.time) })}
+                    {gt`Marker at ${{ time: recordingTime(marker.time) }}`}
                   </Button>
                 ))}
               </div>
@@ -560,10 +555,10 @@ export function SessionView({
             ) : (
               <p role="status" className="text-sm text-muted-foreground">
                 {transcript.isError
-                  ? gt("Could not load the transcript.")
+                  ? gt`Could not load the transcript.`
                   : transcript.data
-                    ? gt("No transcript yet.")
-                    : gt("Loading transcript…")}
+                    ? gt`No transcript yet.`
+                    : gt`Loading transcript…`}
               </p>
             )}
           </>

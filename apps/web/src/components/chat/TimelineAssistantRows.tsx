@@ -60,7 +60,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
     !row.suppressEmptyResponse &&
     assistantImages.length === 0 &&
     text.trim().length === 0
-      ? gt("(empty response)")
+      ? gt`(empty response)`
       : text;
   // SCIENT-FORK:END
 
@@ -268,11 +268,17 @@ function AssistantMessageMeta({
   );
 }
 
-function UsePodcastPromptButton({ threadRef, prompt }: { threadRef: ScopedThreadRef; prompt: string }) {
+function UsePodcastPromptButton({
+  threadRef,
+  prompt,
+}: {
+  threadRef: ScopedThreadRef;
+  prompt: string;
+}) {
   const gt = useGT();
   const available = usePodcastPromptAvailable(threadRef);
   if (!available) return null;
-  const label = gt("Use as podcast prompt");
+  const label = gt`Use as podcast prompt`;
   return (
     <SharedTooltipTrigger
       label={label}
@@ -326,7 +332,7 @@ function AssistantReplyButton({ message, itemId }: { message: ChatMessage; itemI
           size="xs"
           variant="ghost-muted"
           onClick={reply}
-          aria-label={gt("Reply to this response")}
+          aria-label={gt`Reply to this response`}
         />
       }
       label={
@@ -402,6 +408,13 @@ export function ProposedPlanTimelineRow({
         cwd={ctx.markdownCwd}
         workspaceRoot={ctx.workspaceRoot}
         findActive={ctx.findActive}
+        citationSource={{
+          messageId: MessageId.make(row.id),
+          ...(ctx.threadRef ? { threadRef: ctx.threadRef } : {}),
+          itemKey: row.id,
+          request: ctx.citationRequest,
+          listRef: ctx.listRef,
+        }}
       />
     </div>
   );

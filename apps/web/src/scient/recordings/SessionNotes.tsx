@@ -62,13 +62,13 @@ export function SessionNotes({
       async () => {
         try {
           const result = await makeSessionNotes(project, session.id, session.version);
-          if ("needsModel" in result) setError(gt("Set up a model in Settings to make notes."));
+          if ("needsModel" in result) setError(gt`Set up a model in Settings to make notes.`);
           else {
             setCurrentPath("");
             setRefresh((value) => value + 1);
           }
         } catch {
-          setError(gt("Could not make session notes. Check that each part has a transcript."));
+          setError(gt`Could not make session notes. Check that each part has a transcript.`);
         }
       },
       () => setPending(false),
@@ -79,7 +79,7 @@ export function SessionNotes({
       <div className="flex flex-wrap items-center gap-2">
         {!session.archived && (
           <Button size="sm" onClick={() => void make()} disabled={pending}>
-            {gt("Make notes")}
+            {gt`Make notes`}
           </Button>
         )}
         {current?.text && threadRef && (
@@ -88,16 +88,16 @@ export function SessionNotes({
             variant="outline"
             onClick={() => useRightPanelStore.getState().openFile(threadRef, current.path)}
           >
-            {gt("Open notes file")}
+            {gt`Open notes file`}
           </Button>
         )}
         {current && (notes.data?.length ?? 0) > 1 && (
           <RecordingSelect
-            label={gt("Notes version")}
+            label={gt`Notes version`}
             value={current.path}
             options={notes.data!.map((note, index) => ({
               value: note.path,
-              label: gt("Notes {number}", { number: notes.data!.length - index }),
+              label: gt`Notes ${{ number: notes.data!.length - index }}`,
             }))}
             onChange={setCurrentPath}
           />
@@ -105,7 +105,7 @@ export function SessionNotes({
       </div>
       {error || notes.isError ? (
         <p role="status" className="text-sm text-muted-foreground">
-          {error || gt("Could not load session notes.")}
+          {error || gt`Could not load session notes.`}
         </p>
       ) : current?.text ? (
         <Suspense fallback={null}>
@@ -113,7 +113,7 @@ export function SessionNotes({
         </Suspense>
       ) : (
         <p role="status" className="text-sm text-muted-foreground">
-          {current ? gt("Waiting for notes…") : gt("No session notes yet.")}
+          {current ? gt`Waiting for notes…` : gt`No session notes yet.`}
         </p>
       )}
     </section>

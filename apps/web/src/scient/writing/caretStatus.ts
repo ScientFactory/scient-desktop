@@ -14,10 +14,7 @@ export function tableCaretPosition(
   for (let depth = $from.depth; depth > 0; depth -= 1) {
     if ($from.node(depth).type.spec.tableRole === "row")
       return resolve(
-        msg("Table · row {row}, column {column}", {
-          row: $from.index(depth - 1) + 1,
-          column: $from.index(depth) + 1,
-        }),
+        msg`Table · row ${{ row: $from.index(depth - 1) + 1 }}, column ${{ column: $from.index(depth) + 1 }}`,
       );
   }
   return null;

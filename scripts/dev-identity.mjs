@@ -77,6 +77,7 @@ const LOCAL_SETTINGS_KEYS = new Set([
   "projectSettingsFolded",
   "threadSections",
   "threadSectionsGeneralIndex",
+  "threadSectionsDeleted",
   "usageAccountingSources",
 ]);
 /** Accounts state that belongs to the install holding it, not to the owner. */

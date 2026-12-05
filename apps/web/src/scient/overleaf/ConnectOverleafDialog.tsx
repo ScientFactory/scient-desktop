@@ -149,9 +149,7 @@ export function ConnectOverleafDialog(props: {
 
   /** A failure after the project was made says the project stays. */
   const madeNotLinked = (projectMade: boolean, reason: string) =>
-    projectMade
-      ? gt("The project is made, but Overleaf isn't linked yet. {reason}", { reason })
-      : reason;
+    projectMade ? gt`The project is made, but Overleaf isn't linked yet. ${{ reason }}` : reason;
 
   const connect = async () => {
     if (!tokenKnown) return;
@@ -159,12 +157,12 @@ export function ConnectOverleafDialog(props: {
     setLinkedAlready(null);
     const projectId = parseOverleafProjectInput(project);
     if (projectId === null) {
-      setError(gt("Paste the project's link from Overleaf, or its ID."));
+      setError(gt`Paste the project's link from Overleaf, or its ID.`);
       return;
     }
     if (newProject && madeRoot === null) {
       if (projectName.trim().length === 0) {
-        setError(gt("Name the project."));
+        setError(gt`Name the project.`);
         return;
       }
       const problem = folderNameProblem(projectName, messages);
@@ -173,7 +171,7 @@ export function ConnectOverleafDialog(props: {
         return;
       }
       if (location.trim().length === 0) {
-        setError(gt("Choose where the project goes."));
+        setError(gt`Choose where the project goes.`);
         setWhereOpen(true);
         return;
       }
@@ -194,7 +192,7 @@ export function ConnectOverleafDialog(props: {
       }
     }
     if (needsToken && tokenDraft.trim().length === 0) {
-      setError(gt("Add your Overleaf Git token."));
+      setError(gt`Add your Overleaf Git token.`);
       return;
     }
     // A failure after the project is made leaves it in place and says so.
@@ -206,7 +204,7 @@ export function ConnectOverleafDialog(props: {
         setOverleafTokenSaved(environmentId, saved.saved);
         if (!saved.saved) {
           // Nothing is made without a token Overleaf can be asked with.
-          setError(madeNotLinked(projectMade, gt("The token wasn't saved. Try again.")));
+          setError(madeNotLinked(projectMade, gt`The token wasn't saved. Try again.`));
           setPhase({ _tag: "form" });
           return;
         }
@@ -222,8 +220,8 @@ export function ConnectOverleafDialog(props: {
         } catch (failure) {
           setError(
             failure instanceof Error
-              ? gt("The project wasn't made: {reason}", { reason: failure.message })
-              : gt("The project wasn't made: an error occurred."),
+              ? gt`The project wasn't made: ${{ reason: failure.message }}`
+              : gt`The project wasn't made: an error occurred.`,
           );
           // Often the location: show it.
           setWhereOpen(true);
@@ -258,10 +256,8 @@ export function ConnectOverleafDialog(props: {
         setError(
           existing
             ? existing.folder === ""
-              ? gt("This Overleaf project is already linked to the project's top folder.")
-              : gt("This Overleaf project is already linked to {folder}.", {
-                  folder: existing.folder,
-                })
+              ? gt`This Overleaf project is already linked to the project's top folder.`
+              : gt`This Overleaf project is already linked to ${{ folder: existing.folder }}.`
             : madeNotLinked(
                 projectMade,
                 refusalText({ reason: connected.reason }, "connect", false, messages),
@@ -339,7 +335,7 @@ export function ConnectOverleafDialog(props: {
           <DialogTitle>
             <span className="flex items-center gap-2">
               <OverleafMark aria-hidden className="size-4" />
-              {newProject ? gt("Add Overleaf project") : gt("Connect to Overleaf")}
+              {newProject ? gt`Add Overleaf project` : gt`Connect to Overleaf`}
             </span>
           </DialogTitle>
         </DialogHeader>
@@ -394,7 +390,7 @@ export function ConnectOverleafDialog(props: {
                     autoComplete="off"
                     spellCheck={false}
                     autoFocus
-                    placeholder={gt("Project link or ID")}
+                    placeholder={gt`Project link or ID`}
                     value={project}
                     onChange={(event) => setProject(event.target.value)}
                   />
@@ -461,7 +457,7 @@ export function ConnectOverleafDialog(props: {
                                       variant="ghost-muted"
                                       size="icon-xs"
                                       className="shrink-0"
-                                      aria-label={gt("Choose a folder")}
+                                      aria-label={gt`Choose a folder`}
                                       disabled={madeRoot !== null}
                                       onClick={() => {
                                         void newProject.chooseFolder?.(location).then((picked) => {
@@ -501,7 +497,7 @@ export function ConnectOverleafDialog(props: {
                   </>
                 ) : (
                   <RadioGroup
-                    aria-label={gt("Where it goes")}
+                    aria-label={gt`Where it goes`}
                     value={mode}
                     onValueChange={(value) => setMode(value as ConnectOverleafMode)}
                   >
@@ -559,8 +555,8 @@ export function ConnectOverleafDialog(props: {
                       <Radio value="link" />
                       <span className="min-w-0 truncate">
                         {chosenPath === ""
-                          ? gt("Link the project's top folder")
-                          : gt("Link {folder}", { folder: chosenPath })}
+                          ? gt`Link the project's top folder`
+                          : gt`Link ${{ folder: chosenPath }}`}
                       </span>
                     </Label>
                     {mode === "link" ? (
@@ -672,13 +668,13 @@ export function ConnectOverleafDialog(props: {
               >
                 {phase._tag === "working"
                   ? phase.step === "sync"
-                    ? gt("Syncing…")
+                    ? gt`Syncing…`
                     : phase.step === "project"
-                      ? gt("Creating…")
-                      : gt("Connecting…")
+                      ? gt`Creating…`
+                      : gt`Connecting…`
                   : newProject
-                    ? gt("Add", { $context: "button, adds the Overleaf project" })
-                    : gt("Connect", { $context: "button, links the folder to Overleaf" })}
+                    ? gt({ context: "button, adds the Overleaf project" })`Add`
+                    : gt({ context: "button, links the folder to Overleaf" })`Connect`}
               </Button>
             </>
           )}
@@ -710,7 +706,7 @@ function WorkspaceFolderField(props: {
     .map((entry) => workspaceFolderPath(entry.path))
     .filter((path, index, all) => path !== "" && all.indexOf(path) === index);
   const items = [
-    ...(props.value.trim() === "" ? [{ path: "", label: gt("Project's top folder") }] : []),
+    ...(props.value.trim() === "" ? [{ path: "", label: gt`Project's top folder` }] : []),
     ...folders.map((path) => ({ path, label: path })),
   ];
   return (
@@ -727,7 +723,7 @@ function WorkspaceFolderField(props: {
         size="sm"
         autoComplete="off"
         spellCheck={false}
-        placeholder={gt("Project's top folder")}
+        placeholder={gt`Project's top folder`}
       />
       {items.length > 0 ? (
         <AutocompletePopup>

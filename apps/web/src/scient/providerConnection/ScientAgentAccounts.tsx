@@ -114,7 +114,7 @@ export function ScientAgentAccounts(props: {
 
   const instanceId = props.provider.instanceId;
   const nameOf = (id: string | undefined) =>
-    accounts.find((account) => account.id === id)?.name ?? gt("the account");
+    accounts.find((account) => account.id === id)?.name ?? gt`the account`;
   const busy = pending !== null || props.disabled === true;
   // A sign-in the agent refused fails twice: the click's own reply, and the
   // failed sign-in the server records. Say it once, naming the account.
@@ -165,7 +165,7 @@ export function ScientAgentAccounts(props: {
     if (failure !== null && !isSignInInterrupted(failure)) {
       fail(
         failure,
-        m(msg("Scient could not start the {account} sign-in.", { account: account.name })),
+        m(msg`Scient could not start the ${{ account: account.name }} sign-in.`),
         account.id,
       );
     }
@@ -182,7 +182,7 @@ export function ScientAgentAccounts(props: {
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       fail(
         squashAtomCommandFailure(result),
-        m(msg("Scient could not sign out of {account}.", { account: account.name })),
+        m(msg`Scient could not sign out of ${{ account: account.name }}.`),
       );
     }
   };
@@ -227,7 +227,7 @@ export function ScientAgentAccounts(props: {
     sections.yours.length + sections.accounts.length + sections.keys.length === 0;
 
   return (
-    <section aria-label={gt("Model accounts")} className="space-y-3">
+    <section aria-label={gt`Model accounts`} className="space-y-3">
       {props.only ? null : (
         <p className="text-sm font-medium text-foreground">
           <T>Model accounts</T>
@@ -240,8 +240,8 @@ export function ScientAgentAccounts(props: {
             <div className="min-w-0">
               <p className="text-sm font-medium text-foreground">
                 {active.status === "verifying"
-                  ? gt("Verifying {account}", { account: nameOf(active.account) })
-                  : gt("Signing in to {account}", { account: nameOf(active.account) })}
+                  ? gt`Verifying ${{ account: nameOf(active.account) }}`
+                  : gt`Signing in to ${{ account: nameOf(active.account) }}`}
               </p>
               <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
                 {active.instructions ?? active.message}
@@ -262,7 +262,7 @@ export function ScientAgentAccounts(props: {
                 type="button"
                 size="icon-sm"
                 variant="outline"
-                aria-label={gt("Copy device code")}
+                aria-label={gt`Copy device code`}
                 onClick={() => copyToClipboard(active.userCode!, undefined)}
               >
                 <CopyIcon />
@@ -274,14 +274,11 @@ export function ScientAgentAccounts(props: {
               authorizationCode={answer}
               disabled={busy}
               inputLabel={
-                active.instructions ??
-                gt("Answer for {account}", { account: nameOf(active.account) })
+                active.instructions ?? gt`Answer for ${{ account: nameOf(active.account) }}`
               }
               onAuthorizationCodeChange={setAnswer}
               onSubmit={() => void sendAnswer(active)}
-              placeholder={
-                activeKind === "key" ? gt("Paste the API key") : gt("Paste the code or URL")
-              }
+              placeholder={activeKind === "key" ? gt`Paste the API key` : gt`Paste the code or URL`}
               providerName={nameOf(active.account)}
               // Always hidden: a key, a code and a redirect URL are all
               // credentials, and the list that says which this is can be missing.
@@ -319,12 +316,12 @@ export function ScientAgentAccounts(props: {
         <>
           {props.only ? null : (
             <input
-              aria-label={gt("Search model accounts")}
+              aria-label={gt`Search model accounts`}
               autoCapitalize="none"
               autoComplete="off"
               className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none transition-colors placeholder:text-placeholder focus-visible:border-ring"
               onChange={(event) => setQuery(event.currentTarget.value)}
-              placeholder={gt("Search accounts and keys")}
+              placeholder={gt`Search accounts and keys`}
               spellCheck={false}
               type="search"
               value={query}
@@ -334,7 +331,7 @@ export function ScientAgentAccounts(props: {
             <AccountGroup
               accounts={sections.yours}
               busy={busy}
-              label={gt("Your accounts")}
+              label={gt`Your accounts`}
               pending={pending}
               onSignIn={signIn}
               onSignOut={signOut}
@@ -342,7 +339,7 @@ export function ScientAgentAccounts(props: {
             <AccountGroup
               accounts={sections.accounts}
               busy={busy}
-              label={gt("Sign in with an account")}
+              label={gt`Sign in with an account`}
               pending={pending}
               onSignIn={signIn}
               onSignOut={signOut}
@@ -350,7 +347,7 @@ export function ScientAgentAccounts(props: {
             <AccountGroup
               accounts={sections.keys}
               busy={busy}
-              label={gt("Add an API key")}
+              label={gt`Add an API key`}
               pending={pending}
               onSignIn={signIn}
               onSignOut={signOut}
@@ -418,7 +415,7 @@ function AccountGroup(props: {
                   onClick={() => void props.onSignIn(account)}
                 >
                   {working(account, "sign-in") ? <LoaderIcon className="animate-spin" /> : null}
-                  {account.kind === "key" ? gt("Add key") : gt("Sign in")}
+                  {account.kind === "key" ? gt`Add key` : gt`Sign in`}
                 </Button>
               )}
               {/* A stored sign-in can be removed whether or not it still works. */}

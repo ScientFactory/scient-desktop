@@ -76,7 +76,7 @@ export function ResultPackageMenu(props: {
     computeEnvironment.resultsVerify.permissionAtom(props.environmentId),
   );
   const verify = canVerify && openVerification !== null ? () => openVerification(props) : undefined;
-  const label = gt("Result packages");
+  const label = gt`Result packages`;
   return (
     <ExportResultPackageButton
       {...props}
@@ -120,7 +120,7 @@ export function useResultPackagePaletteItem(
   return {
     kind: "action",
     value: "action:verify-result-package",
-    title: gt("Verify a result package…"),
+    title: gt`Verify a result package…`,
     searchTerms: ["compute", "rerun", "reproduce", "verification"],
     icon: <FolderIcon className={ITEM_ICON_CLASS} />,
     run: async () => openVerification({ environmentId, cwd }),

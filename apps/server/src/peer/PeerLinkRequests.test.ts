@@ -67,9 +67,6 @@ import {
   servePeer,
   type ServedPeer,
 } from "./PeerLinks.testkit.ts";
-// SCIENT-FORK:START — no provider process runs here; the policy fixture stands in for a live native owner.
-import { scientToolServicesLayer } from "../mcp/McpToolAccess.testkit.ts";
-// SCIENT-FORK:END
 import * as RemoteDelegation from "./RemoteDelegation.ts";
 
 // The laptop's agent asks the user to link the box. The laptop is its real
@@ -173,9 +170,6 @@ const makeLaptopWith = (
     );
     const layerHere = McpHttpServer.layerOrchestratorToolkit.pipe(
       Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-      // SCIENT-FORK:START — no provider process runs here; the policy fixture stands in for a live native owner.
-      Layer.provide(scientToolServicesLayer),
-      // SCIENT-FORK:END
       Layer.provideMerge(PeerLinkRequests.layer),
       Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
       Layer.provide(

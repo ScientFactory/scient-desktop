@@ -67,9 +67,9 @@ import { msg, T, useGT, useMessages } from "gt-react";
 const STORAGE_KEY = "scient.latex.math-palette.v1";
 const byId = new Map(MATH_SYMBOLS.map((symbol) => [symbol.id, symbol]));
 const paletteCategories = [
-  { id: "recent", label: msg("Recent", { $context: "math symbol category" }), Icon: Clock },
-  { id: "favorites", label: msg("Favorites", { $context: "math symbol category" }), Icon: Star },
-  { id: "document", label: msg("Macros", { $context: "math symbol category" }), Icon: FileBraces },
+  { id: "recent", label: msg({ context: "math symbol category" })`Recent`, Icon: Clock },
+  { id: "favorites", label: msg({ context: "math symbol category" })`Favorites`, Icon: Star },
+  { id: "document", label: msg({ context: "math symbol category" })`Macros`, Icon: FileBraces },
   ...MATH_PALETTE_GROUPS.map((group) => ({
     ...group,
     Icon: {
@@ -172,7 +172,7 @@ function SymbolCommand({
     <div className="scient-latex-symbol-command-detail">
       <code dir="ltr">{mathSymbolCommand(symbol)}</code>
       {shortcuts.length > 0 && (
-        <div className="scient-latex-symbol-palette-shortcuts" aria-label={gt("Shortcuts")}>
+        <div className="scient-latex-symbol-palette-shortcuts" aria-label={gt`Shortcuts`}>
           {shortcuts.map((shortcut) => (
             <Kbd key={shortcut}>{shortcut}</Kbd>
           ))}
@@ -458,7 +458,7 @@ export function LatexMathPalette({
   const hasQuery = Boolean(query.trim());
   const categoryGroup = paletteCategories.find(({ id }) => id === category);
   const categoryLabel = hasQuery
-    ? gt("Search results")
+    ? gt`Search results`
     : categoryGroup
       ? messages(categoryGroup.label)
       : undefined;
@@ -530,7 +530,7 @@ export function LatexMathPalette({
       data-dock-command-scope="latex"
       id={panelId}
       className="scient-latex-symbol-palette-panel"
-      aria-label={gt("Symbols")}
+      aria-label={gt`Symbols`}
       onKeyDown={(event) => {
         event.stopPropagation();
         if (event.key === "Escape") {
@@ -544,11 +544,11 @@ export function LatexMathPalette({
           ref={dragHandle}
           type="button"
           className="scient-latex-symbol-palette-move"
-          aria-label={gt("Move Symbols")}
+          aria-label={gt`Move Symbols`}
         >
           <T>Symbols</T>
         </button>
-        <Button variant="ghost" size="icon-xs" aria-label={gt("Close Symbols")} onClick={close}>
+        <Button variant="ghost" size="icon-xs" aria-label={gt`Close Symbols`} onClick={close}>
           <X />
         </Button>
       </div>
@@ -562,8 +562,8 @@ export function LatexMathPalette({
             nativeInput
             size="compact"
             type="search"
-            placeholder={gt("Search symbols")}
-            aria-label={gt("Search symbols")}
+            placeholder={gt`Search symbols`}
+            aria-label={gt`Search symbols`}
             value={query}
             onChange={(event) => {
               setQuery(event.target.value);
@@ -585,7 +585,7 @@ export function LatexMathPalette({
       <div className="scient-latex-symbol-palette-body">
         <nav
           className="scient-latex-symbol-palette-categories"
-          aria-label={gt("Math symbol categories")}
+          aria-label={gt`Math symbol categories`}
         >
           {paletteCategories
             .filter(
@@ -643,12 +643,12 @@ export function LatexMathPalette({
           {!symbols.length && (
             <p className="scient-latex-symbol-palette-empty">
               {hasQuery
-                ? gt("No matching symbols.")
+                ? gt`No matching symbols.`
                 : category === "favorites"
-                  ? gt("No favorite symbols.")
+                  ? gt`No favorite symbols.`
                   : category === "recent"
-                    ? gt("No recent symbols.")
-                    : gt("No symbols.")}
+                    ? gt`No recent symbols.`
+                    : gt`No symbols.`}
             </p>
           )}
         </div>
@@ -662,7 +662,7 @@ export function LatexMathPalette({
             variant={preferences.favorites.includes(active.id) ? "selected" : "ghost"}
             size="icon-xs"
             aria-label={
-              preferences.favorites.includes(active.id) ? gt("Remove favorite") : gt("Add favorite")
+              preferences.favorites.includes(active.id) ? gt`Remove favorite` : gt`Add favorite`
             }
             aria-pressed={preferences.favorites.includes(active.id)}
             onClick={() => {

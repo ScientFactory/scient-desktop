@@ -211,41 +211,31 @@ export function usePodcastAudio(
   ) => {
     switch (issue) {
       case "checking-settings":
-        return gt("Loading narration settings…");
+        return gt`Loading narration settings…`;
       case "settings-failed":
-        return gt("Couldn’t load narration settings.");
+        return gt`Couldn’t load narration settings.`;
       case "off":
-        return gt("Narration is off. Choose a narrator to generate audio.");
+        return gt`Narration is off. Choose a narrator to generate audio.`;
       case "chatgpt-unsupported":
-        return gt(
-          "ChatGPT sign-in supports dictation. Choose a local narrator or an API key for podcasts.",
-        );
+        return gt`ChatGPT sign-in supports dictation. Choose a local narrator or an API key for podcasts.`;
       case "phonon-unavailable":
-        return gt(
-          "Phonon requires Scient Agent 0.2.0 or later enabled on this device and permission to use it.",
-        );
+        return gt`Phonon requires Scient Agent 0.2.0 or later enabled on this device and permission to use it.`;
       case "cloud-unselected":
-        return gt("Choose a cloud narrator connected to this environment.");
+        return gt`Choose a cloud narrator connected to this environment.`;
       case "language":
-        return gt("{narrator} can’t narrate in {language}. Choose another narrator or language.", {
-          narrator: narratorName,
-          language: languageLabel(language, navigator.language),
-        });
+        return gt`${{ narrator: narratorName }} can’t narrate in ${{ language: languageLabel(language, navigator.language) }}. Choose another narrator or language.`;
       case "project":
-        return gt("Select a project to use cloud narration.");
+        return gt`Select a project to use cloud narration.`;
       case "permission":
-        return gt("You don’t have permission to use cloud narration in this environment.");
+        return gt`You don’t have permission to use cloud narration in this environment.`;
       case "checking-key":
-        return gt("Checking the {provider} API key…", { provider: narratorName });
+        return gt`Checking the ${{ provider: narratorName }} API key…`;
       case "key-check-failed":
-        return gt("Couldn’t check the {provider} API key.", { provider: narratorName });
+        return gt`Couldn’t check the ${{ provider: narratorName }} API key.`;
       case "key-disconnected":
-        return gt(
-          "The {provider} API key is disconnected. Reconnect it or choose another narrator.",
-          { provider: narratorName },
-        );
+        return gt`The ${{ provider: narratorName }} API key is disconnected. Reconnect it or choose another narrator.`;
       case "cloud-unsupported":
-        return gt("This cloud engine only supports transcription. Choose another narrator.");
+        return gt`This cloud engine only supports transcription. Choose another narrator.`;
       case null:
         return null;
     }
@@ -281,11 +271,11 @@ export function usePodcastAudio(
       saving: server.phase === "saving",
       stage:
         server.phase === "queued"
-          ? gt("Waiting for the project narrator…")
+          ? gt`Waiting for the project narrator…`
           : server.phase === "saving"
-            ? gt("Finishing save…")
+            ? gt`Finishing save…`
             : working
-              ? gt("Generating podcast audio…")
+              ? gt`Generating podcast audio…`
               : "",
       progress:
         working && server.phase !== "saving"
@@ -338,7 +328,7 @@ export function usePodcastAudio(
       if (!documentOptions || !savedVersion) return script;
       const document = formatPodcastDocument({ ...savedVersion, script });
       if (document.length > MAX_PODCAST_TRANSCRIPT_CHARACTERS)
-        throw new Error(gt("The script and its settings exceed the podcast file limit."));
+        throw new Error(gt`The script and its settings exceed the podcast file limit.`);
       return document;
     };
     let text = writing ? "" : (savedVersion?.script ?? "");
@@ -356,15 +346,15 @@ export function usePodcastAudio(
       job.store.setState({
         stage:
           total !== undefined || completed > 0
-            ? gt("Generating podcast audio…")
-            : gt("Preparing podcast audio…"),
+            ? gt`Generating podcast audio…`
+            : gt`Preparing podcast audio…`,
         progress: { completed, ...(total !== undefined ? { total } : {}) },
       });
     job.store.setState({ error: null });
     const output = "Podcasts/" + stem + ".mp3";
     if (writing)
       reportPodcastRender(writing.ref, { key, stem, number: episode.number, status: "rendering" });
-    if (action === "generate" && !job.pending) setStage(gt("Checking for saved audio…"));
+    if (action === "generate" && !job.pending) setStage(gt`Checking for saved audio…`);
     let checkingFiles = !job.pending;
     let remoteHandled = false;
     const submitRemote = async (input: Extract<ProjectPodcastJobInput, { transcript: string }>) => {
@@ -372,7 +362,7 @@ export function usePodcastAudio(
       // Once sent, a Stop waits for admission to acknowledge the request, then cancels the server job.
       const result = await podcastJob({ environmentId, input });
       if (result._tag !== "Success") throw squashAtomCommandFailure(result);
-      if (!result.value) throw new Error(gt("The project did not start the narration job."));
+      if (!result.value) throw new Error(gt`The project did not start the narration job.`);
       let server = result.value;
       if (signal.aborted && activeServerJob(server)) {
         const { projectId, cwd, stem, versionId } = input;
@@ -426,10 +416,10 @@ export function usePodcastAudio(
           !root.value.complete ||
           root.value.entries.some((entry) => entry.relativePath === "Podcasts")
         ) {
-          throw new Error(gt("Couldn’t check the project for saved audio."));
+          throw new Error(gt`Couldn’t check the project for saved audio.`);
         }
       } else if (!existing.value.complete) {
-        throw new Error(gt("Couldn’t check all files in the Podcasts folder."));
+        throw new Error(gt`Couldn’t check all files in the Podcasts folder.`);
       }
       checkingFiles = false;
       const savedFiles =
@@ -443,7 +433,7 @@ export function usePodcastAudio(
         const missingTranscript = !savedFiles.includes(transcriptPath);
         job.store.setState({ path: output, missingTranscript });
         if (missingTranscript && action === "restore") {
-          job.store.setState({ stage: gt("Restoring transcript…"), saving: true });
+          job.store.setState({ stage: gt`Restoring transcript…`, saving: true });
           const restored = await writeTranscript({
             environmentId,
             input: {
@@ -455,7 +445,7 @@ export function usePodcastAudio(
             },
           });
           if (restored._tag !== "Success")
-            throw new Error(gt("The MP3 is saved, but the transcript could not be restored."));
+            throw new Error(gt`The MP3 is saved, but the transcript could not be restored.`);
           job.store.setState({ missingTranscript: false });
           refreshProjectFiles(environmentId, cwd);
         }
@@ -541,14 +531,14 @@ export function usePodcastAudio(
             if (saved._tag !== "Success") throw squashAtomCommandFailure(saved);
             refreshProjectFiles(environmentId, cwd);
           } else if (current.value.truncated || current.value.contents !== contents) {
-            throw new Error(gt("A different script already exists at this episode’s path."));
+            throw new Error(gt`A different script already exists at this episode’s path.`);
           }
         }
         if (engine) {
           const { createNarrationTrack, renderNarration } = await loadNarration();
           let phononFailed = false;
           const synthesize = async (passage: string, speaker: "first" | "second") => {
-            if (!projectId) throw new Error(gt("Select a narration engine for this environment."));
+            if (!projectId) throw new Error(gt`Select a narration engine for this environment.`);
             const voice =
               engine.provider === "phonon"
                 ? speaker === "first"
@@ -583,7 +573,7 @@ export function usePodcastAudio(
           const dual = Boolean(savedEpisode.secondVoice);
           if (writing) {
             if (engine.provider !== "phonon")
-              throw new Error(gt("Select Phonon to narrate while writing."));
+              throw new Error(gt`Select Phonon to narrate while writing.`);
             const track = await createNarrationTrack();
             reportProgress(0);
             await followWritingPassages(writing.ref, writing.messageId, signal, async (draft) => {
@@ -601,7 +591,7 @@ export function usePodcastAudio(
               } catch (error) {
                 signal.throwIfAborted();
                 if (!localModel || !phononFailed) throw error;
-                setStage(gt("Waiting for the script to finish before using Kokoro…"));
+                setStage(gt`Waiting for the script to finish before using Kokoro…`);
               }
             });
             if (!phononFailed) job.pending = await track.finish(text);
@@ -624,18 +614,16 @@ export function usePodcastAudio(
             }
           }
         } else if (writing) {
-          throw new Error(
-            gt("Phonon is unavailable. Review the finished script to generate audio."),
-          );
+          throw new Error(gt`Phonon is unavailable. Review the finished script to generate audio.`);
         }
         if (!job.pending) {
           const speech = localModel;
-          if (!speech) throw new Error(gt("No local fallback narrator is selected."));
+          if (!speech) throw new Error(gt`No local fallback narrator is selected.`);
           if (supportsPodcastModelManagement()) {
-            setStage(gt("Checking Kokoro…"));
+            setStage(gt`Checking Kokoro…`);
             const readiness = await readPodcastModelStatus(speech, signal);
             if (!readiness.ready) {
-              setStage(gt("Downloading Kokoro…"));
+              setStage(gt`Downloading Kokoro…`);
               await downloadPodcastModel(speech, signal);
             }
           }
@@ -647,7 +635,7 @@ export function usePodcastAudio(
           job.pending = await new Promise<RenderedAudio>((resolve, reject) => {
             signal.addEventListener("abort", () => reject(signal.reason), { once: true });
             worker.onerror = (event) =>
-              reject(new Error(event.message || gt("The local podcast worker stopped.")));
+              reject(new Error(event.message || gt`The local podcast worker stopped.`));
             worker.onmessage = ({ data }: MessageEvent<PodcastWorkerMessage>) => {
               if (signal.aborted) return;
               if (data.stage === "complete") resolve(data);
@@ -681,7 +669,7 @@ export function usePodcastAudio(
       const rendered = job.pending;
       const transcript = job.pendingTranscript ?? transcriptContents(rendered.script);
       job.pendingTranscript = transcript;
-      job.store.setState({ stage: gt("Finishing save…"), progress: undefined, saving: true });
+      job.store.setState({ stage: gt`Finishing save…`, progress: undefined, saving: true });
       const result = await savePodcast({
         environmentId,
         input: { cwd, stem, audio: rendered.mp3, transcript },
@@ -699,17 +687,14 @@ export function usePodcastAudio(
               ? cause.relativePath
               : output;
           throw new Error(
-            gt(
-              "{path} already exists with different contents. Move it aside in Files, then retry saving.",
-              { path },
-            ),
+            gt`${{ path }} already exists with different contents. Move it aside in Files, then retry saving.`,
           );
         }
         const detail = cause instanceof Error ? cause.message : undefined;
         throw new Error(
           detail
-            ? gt("Couldn’t save the podcast to the project. {detail}", { detail })
-            : gt("Couldn’t save the podcast to the project."),
+            ? gt`Couldn’t save the podcast to the project. ${{ detail }}`
+            : gt`Couldn’t save the podcast to the project.`,
         );
       }
       job.pending = null;
@@ -802,7 +787,7 @@ export function usePodcastAudio(
   }, [key, renderStatus]);
   return {
     ...state,
-    stage: state.stage || (backgroundRender ? gt("Rendering audio for this version…") : ""),
+    stage: state.stage || (backgroundRender ? gt`Rendering audio for this version…` : ""),
     canStop: Boolean(
       state.stage && (job?.controller || activeServerJob(state.server)) && !state.saving,
     ),

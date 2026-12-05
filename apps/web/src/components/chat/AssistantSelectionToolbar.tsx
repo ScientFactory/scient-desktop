@@ -234,8 +234,8 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
       ownerId={selectionOwnerId}
       {...(tooLong
         ? {
-            label: gt("Shorten selection"),
-            accessibleLabel: gt("Selection is too long to cite"),
+            label: gt`Shorten selection`,
+            accessibleLabel: gt`Selection is too long to cite`,
             disabled: true,
           }
         : {})}

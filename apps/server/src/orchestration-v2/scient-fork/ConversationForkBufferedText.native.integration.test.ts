@@ -731,6 +731,7 @@ it.live.each(
       const nativeEnded = yield* Deferred.make<void>();
       const laterReceived = yield* Deferred.make<void>();
       const planQueued = yield* Deferred.make<void>();
+      const replacementOpened = yield* Deferred.make<void>();
       const releasePlan = yield* Deferred.make<void>();
       const cutoffRace = [
         "healthy",
@@ -870,6 +871,10 @@ it.live.each(
               ...adapter,
               openSession: (input) =>
                 adapter.openSession(input).pipe(
+                  // SCIENT-FORK: the manager publishes a replacement right after this returns.
+                  Effect.tap(() =>
+                    clientOpens > 1 ? Deferred.succeed(replacementOpened, undefined) : Effect.void,
+                  ),
                   Effect.map((runtime) => ({
                     ...runtime,
                     ...(runtime.textSnapshots === undefined
@@ -1641,6 +1646,15 @@ it.live.each(
             const captured = yield* orchestrator.getThreadProjection(threadId);
             assert.isTrue(captured.messages.some((message) => message.text === prefix));
             const cutoff = yield* sink.latestSequence({ threadId });
+            let reopened:
+              | {
+                  readonly old: ProviderAdapter.ProviderAdapterV2SessionRuntime;
+                  readonly fiber: Fiber.Fiber<
+                    ProviderAdapter.ProviderAdapterV2SessionRuntime,
+                    Effect.Error<ReturnType<ProviderSessionManagerV2["Service"]["open"]>>
+                  >;
+                }
+              | undefined;
             if (scenario.control === "metadata") {
               const timestamp = yield* DateTime.now;
               yield* sink.write({
@@ -1681,24 +1695,29 @@ it.live.each(
                 "changed-captured-workspace",
               );
             } else if (scenario.control === "close") {
-              const old = yield* manager.get(source.providerThreads[0]!.providerSessionId!);
+              const providerSessionId = source.providerThreads[0]!.providerSessionId!;
+              const old = yield* manager.get(providerSessionId);
               assert.ok(Option.isSome(old));
               yield* manager.closeInstance(modelSelection.instanceId);
-              const replacement = yield* manager.open({
-                threadId,
-                providerSessionId: source.providerThreads[0]!.providerSessionId!,
-                modelSelection,
-                runtimePolicy: {
-                  cwd,
-                  runtimeMode: "full-access",
-                  interactionMode: "default",
-                  approvalPolicy: "never",
-                  sandboxPolicy: { type: "dangerFullAccess" },
-                },
-              });
-              assert.equal(replacement.providerSessionId, old.value.providerSessionId);
-              assert.notStrictEqual(replacement, old.value);
-              assert.equal(clientOpens, 2);
+              // SCIENT-FORK: the replacement publishes its generation at once, but records
+              // its attachment under the source's command lock, which the held plan owns.
+              const reopening = yield* manager
+                .open({
+                  threadId,
+                  providerSessionId,
+                  modelSelection,
+                  runtimePolicy: {
+                    cwd,
+                    runtimeMode: "full-access",
+                    interactionMode: "default",
+                    approvalPolicy: "never",
+                    sandboxPolicy: { type: "dangerFullAccess" },
+                  },
+                })
+                .pipe(Effect.forkScoped);
+              // Publishing it takes only in-memory steps; the fork's next step reads the disk.
+              yield* Deferred.await(replacementOpened).pipe(Effect.timeout("15 seconds"));
+              reopened = { old: old.value, fiber: reopening };
             } else if (scenario.control === "eof-final") {
               gate.release("after-running-fork");
               yield* Deferred.await(nativeEnded).pipe(Effect.timeout("15 seconds"));
@@ -1734,6 +1753,16 @@ it.live.each(
               }
             }
             yield* Deferred.succeed(releasePlan, undefined);
+            // SCIENT-FORK:START — the replacement attaches once the plan lets go of the lock.
+            if (reopened !== undefined) {
+              const replacement = yield* Fiber.join(reopened.fiber).pipe(
+                Effect.timeout("15 seconds"),
+              );
+              assert.equal(replacement.providerSessionId, reopened.old.providerSessionId);
+              assert.notStrictEqual(replacement, reopened.old);
+              assert.equal(clientOpens, 2);
+            }
+            // SCIENT-FORK:END
             if (mode === "workspace-new-worktree") {
               // The discarded attempt releases its reservation and ref when it fails,
               // not when the fork finishes: only the accepted snapshot remains.

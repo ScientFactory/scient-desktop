@@ -22,7 +22,7 @@
     "i18n:check": "node scripts/i18n-check.ts",
     "licenses:sync": "node scripts/sync-third-party-license-notices.ts",
     "icons:export:android": "node scripts/export-android-icons.ts",
-    "build": "vp run --fail-if-no-match --filter \"./apps/*\" --filter \"./packages/*\" --filter \"./oxlint-plugin-t3code\" --filter \"./scripts\" build",
+    "build": "vp run --fail-if-no-match --filter \"./apps/*\" --filter \"!@t3tools/docs\" --filter \"./packages/*\" --filter \"./oxlint-plugin-t3code\" --filter \"./scripts\" build",
     "build:marketing": "vp run --filter @t3tools/marketing build",
     "build:desktop": "vp run --filter @t3tools/desktop --filter t3 build",
     "build:desktop:bundle": "vp run --filter @t3tools/desktop build:bundle",
@@ -101,7 +101,7 @@
   "devDependencies": {
     "@coderabbitai/config": "1.2.0",
     "@effect/tsgo": "0.67.1",
-    "@generaltranslation/icu": "0.1.2",
+    "@generaltranslation/icu": "1.0.0-samsara.11",
     "@shadcn/lint": "0.1.5",
     "@types/node": "catalog:",
     "knip": "6.34.0",

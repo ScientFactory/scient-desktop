@@ -23,7 +23,7 @@ export function PodcastNarratorStatus({ audio }: { audio: ReturnType<typeof useP
   return (
     <div className="grid justify-items-start gap-1 text-xs text-muted-foreground">
       {cloudName && !unavailable && (
-        <p>{gt("Narration sends the script to {provider}.", { provider: cloudName })}</p>
+        <p>{gt`Narration sends the script to ${{ provider: cloudName }}.`}</p>
       )}
       {unavailable && <p role="status">{unavailable}</p>}
       {!unavailable && model && supportsPodcastModelManagement() && (
@@ -35,22 +35,22 @@ export function PodcastNarratorStatus({ audio }: { audio: ReturnType<typeof useP
       )}
       {cloudSettings && (
         <Link className="underline" to="/settings/transcription" hash="podcast-cloud-key">
-          {gt("Manage cloud narration")}
+          {gt`Manage cloud narration`}
         </Link>
       )}
       {(narratorIssue === "off" || narratorIssue === "chatgpt-unsupported") && (
         <Link className="underline" to="/settings/transcription" hash="podcast-narration-model">
-          {gt("Open narration settings")}
+          {gt`Open narration settings`}
         </Link>
       )}
       {narratorIssue === "phonon-unavailable" && (
         <Link className="underline" to="/settings/providers">
-          {gt("Manage Scient Agent")}
+          {gt`Manage Scient Agent`}
         </Link>
       )}
       {narratorIssue === "key-check-failed" && (
         <Button type="button" size="xs" variant="outline" onClick={cloudChoices.refresh}>
-          {gt("Check again")}
+          {gt`Check again`}
         </Button>
       )}
       {narratorIssue === "settings-failed" && (
@@ -60,7 +60,7 @@ export function PodcastNarratorStatus({ audio }: { audio: ReturnType<typeof useP
           variant="outline"
           onClick={() => void ensureClientSettingsHydrated().catch(() => undefined)}
         >
-          {gt("Retry loading settings")}
+          {gt`Retry loading settings`}
         </Button>
       )}
     </div>

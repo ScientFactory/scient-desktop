@@ -14,6 +14,7 @@ import {
   ModelSelection,
   ProjectId,
   ProjectScript,
+  PROVIDER_DISPLAY_NAMES,
   keepUnknownOverrideKeys,
   ProjectSettingsOverrides,
   type ProviderInstanceConfig,
@@ -80,7 +81,15 @@ import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
 // SCIENT-FORK:START
-import { applyThreadSectionsPrecondition } from "./scient/threadSections/settingsPrecondition.ts";
+import {
+  applyThreadSectionsPrecondition,
+  withDeletedSections,
+} from "./scient/threadSections/settingsPrecondition.ts";
+import {
+  makeThreadSectionSettingsGate,
+  type WithThreadSectionCatalog,
+  type WriteCatalog,
+} from "./scient/threadSections/settingsGate.ts";
 // SCIENT-FORK:END
 import {
   CODEX_SUBSCRIPTION_SHARING_UNAVAILABLE,
@@ -177,6 +186,25 @@ const foldProviderInstanceEnabledFlags = (settings: ServerSettings): ServerSetti
   };
 };
 
+// Older builds named these providers "Cursor" and "Grok". The flag is saved with the next write,
+// so the rename happens once and users can pick those names again.
+function migrateProviderDisplayNames(settings: ServerSettings): ServerSettings {
+  if (settings.providerDisplayNamesMigrated) return settings;
+  const providerInstances = Object.fromEntries(
+    Object.entries(settings.providerInstances).map(([instanceId, instance]) => [
+      instanceId,
+      (instance.driver === "cursor" && instance.displayName === "Cursor") ||
+      (instance.driver === "grok" && instance.displayName === "Grok")
+        ? {
+            ...instance,
+            displayName: PROVIDER_DISPLAY_NAMES[instance.driver] ?? instance.displayName,
+          }
+        : instance,
+    ]),
+  );
+  return { ...settings, providerInstances, providerDisplayNamesMigrated: true };
+}
+
 const normalizeServerSettings = (
   settings: ServerSettings,
 ): Effect.Effect<ServerSettings, ServerSettingsError> =>
@@ -218,6 +246,8 @@ export function redactServerSettingsForClient(
   return redactMcpServerSecrets({
     ...shaped,
     legacyProjectSpeechWordWrites: {},
+    // SCIENT-FORK: section Undo history stays on the server.
+    threadSectionsDeleted: [],
     ...(LEGACY_WORDS_TRANSITION_ENABLED
       ? {}
       : {
@@ -274,10 +304,22 @@ export function applyProviderInstanceMutation(
   const providerInstances = { ...settings.providerInstances };
   if (mutation.operation === "upsert" || mutation.operation === "create") {
     providerInstances[mutation.instanceId] = mutation.instance;
-  } else {
-    delete providerInstances[mutation.instanceId];
+    return { ...settings, providerInstances };
   }
-  return { ...settings, providerInstances };
+  const driver = providerInstances[mutation.instanceId]?.driver;
+  delete providerInstances[mutation.instanceId];
+  // Resetting a built-in default keeps its per-project switches; a custom id may be reused.
+  if (driver === undefined || mutation.instanceId === defaultInstanceIdForDriver(driver)) {
+    return { ...settings, providerInstances };
+  }
+  // A new instance given the same id must not inherit the removed one's per-project switch.
+  const projectSettingsOverrides = { ...settings.projectSettingsOverrides };
+  for (const [projectId, entry] of Object.entries(settings.projectSettingsOverrides)) {
+    if (entry?.providerInstances?.[mutation.instanceId] === undefined) continue;
+    const { [mutation.instanceId]: _removed, ...others } = entry.providerInstances;
+    projectSettingsOverrides[ProjectId.make(projectId)] = { ...entry, providerInstances: others };
+  }
+  return { ...settings, providerInstances, projectSettingsOverrides };
 }
 
 /** `settings` with one server in a project's overrides set, or removed with `null`; the rest is kept. */
@@ -399,6 +441,9 @@ export class ServerSettingsService extends Context.Service<
       patch: ServerSettingsPatch,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
+    // SCIENT-FORK: serialize thread filing with catalog edits from clients and agents.
+    readonly withThreadSectionCatalog: WithThreadSectionCatalog;
+
     readonly updateProviderInstance: (
       mutation: ProviderInstanceMutation,
       patch?: ServerSettingsPatch,
@@ -506,6 +551,8 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   });
   const currentSettingsRef = yield* Ref.make<ServerSettings>(initialSettings);
   const writeSemaphore = yield* Semaphore.make(1);
+  // SCIENT-FORK: serialize thread filing with catalog edits.
+  const sectionSettings = yield* makeThreadSectionSettingsGate();
   // SCIENT-FORK:START — agent feedback reads as off, as in the live service.
   const toTestEffective = (settings: ServerSettings) =>
     withScientAgentFeedbackOff(resolveTextGenerationProvider(settings));
@@ -538,6 +585,23 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   });
   // SCIENT-FORK:END
 
+  const updateSettings: WriteCatalog<ServerSettingsPatch> = (patch, deletedSections) =>
+    updateTestSettings((currentSettings) =>
+      translateLegacyProviderSettingsPatch(
+        currentSettings,
+        applyThreadSectionsPrecondition(currentSettings, patch),
+        "test settings",
+      ).pipe(
+        Effect.map((translatedPatch) =>
+          withDeletedSections(
+            applyServerSettingsPatch(currentSettings, translatedPatch),
+            translatedPatch,
+            deletedSections,
+          ),
+        ),
+      ),
+    );
+
   const service = {
     managedPolicy,
     start: Effect.void,
@@ -558,26 +622,29 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
         ),
       ),
     getSettings,
-    updateSettings: (patch) =>
-      updateTestSettings((currentSettings) =>
-        translateLegacyProviderSettingsPatch(currentSettings, patch, "test settings").pipe(
-          Effect.map((translatedPatch) =>
-            applyServerSettingsPatch(currentSettings, translatedPatch),
-          ),
-        ),
-      ),
+    // SCIENT-FORK:START — catalog settings and membership use the same gate.
+    withThreadSectionCatalog: sectionSettings.withCatalog(getSettings, updateSettings),
+    updateSettings: (patch) => sectionSettings.write(patch, updateSettings(patch)),
+    // SCIENT-FORK:END
     updateProviderInstance: (mutation, patch = {}) =>
-      updateTestSettings((currentSettings) =>
-        Effect.gen(function* () {
-          yield* ensureProviderInstanceMutationAllowed(currentSettings, mutation, "test settings");
-          const translatedPatch = yield* translateLegacyProviderSettingsPatch(
-            currentSettings,
-            patch,
-            "test settings",
-          );
-          const patched = applyServerSettingsPatch(currentSettings, translatedPatch);
-          return applyProviderInstanceMutation(patched, mutation);
-        }),
+      sectionSettings.write(
+        patch,
+        updateTestSettings((currentSettings) =>
+          Effect.gen(function* () {
+            yield* ensureProviderInstanceMutationAllowed(
+              currentSettings,
+              mutation,
+              "test settings",
+            );
+            const translatedPatch = yield* translateLegacyProviderSettingsPatch(
+              currentSettings,
+              applyThreadSectionsPrecondition(currentSettings, patch),
+              "test settings",
+            );
+            const patched = applyServerSettingsPatch(currentSettings, translatedPatch);
+            return applyProviderInstanceMutation(patched, mutation);
+          }),
+        ),
       ),
     updateProjectMcpServer: (projectId, name, server) =>
       updateTestSettings((currentSettings) =>
@@ -904,9 +971,20 @@ function migrateLegacyProviderSettings(
     if (!isProviderDriverKind(kind) || !isLegacyProviderConfig(blob)) continue;
     const driver = kind;
     const instanceId = defaultInstanceIdForDriver(driver);
-    if (Object.hasOwn(providerInstances, instanceId)) continue;
-
     const { enabled: rawEnabled, ...remainingConfig } = blob as Record<string, unknown>;
+    const existing = providerInstances[instanceId];
+    if (existing !== undefined) {
+      // Older builds saved enabled-only default instances and still read config from the legacy blob.
+      if (
+        existing.config === undefined &&
+        existing.driver === driver &&
+        Object.keys(remainingConfig).length > 0
+      ) {
+        providerInstances[instanceId] = { ...existing, config: remainingConfig };
+      }
+      continue;
+    }
+
     const explicitEnabled = typeof rawEnabled === "boolean" ? rawEnabled : undefined;
     // Preserve malformed legacy values so the provider's own settings schema
     // can reject them. Only a valid boolean is lifted into the instance
@@ -1233,6 +1311,8 @@ const make = Effect.gen(function* () {
       ),
     );
   const writeSemaphore = yield* Semaphore.make(1);
+  // SCIENT-FORK: serialize thread filing with catalog edits.
+  const sectionSettings = yield* makeThreadSectionSettingsGate();
   const cacheKey = "settings" as const;
   const changesPubSub = yield* PubSub.unbounded<ServerSettings>();
   const startedRef = yield* Ref.make(false);
@@ -1455,11 +1535,13 @@ const make = Effect.gen(function* () {
             ),
           );
 
-    // Preserve the prior runtime behavior where historical use opts a
-    // default-off provider instance back in after settings have moved to the
-    // provider-instance schema. Explicit disables still take precedence.
-    const providerFolded = foldProviderInstanceEnabledFlags(
-      migrateLegacyProviderSettings(settings, legacyProviders ?? {}, providerHistory),
+    // Preserve the prior runtime behavior where historical use opts a default-off provider instance
+    // back in after settings have moved to the provider-instance schema. Explicit disables still
+    // take precedence.
+    const providerFolded = migrateProviderDisplayNames(
+      foldProviderInstanceEnabledFlags(
+        migrateLegacyProviderSettings(settings, legacyProviders ?? {}, providerHistory),
+      ),
     );
     // SCIENT-FORK:START — the one-time switch-on runs only on a readable settings file, and
     // rewrites it only when it removed a stored "off".
@@ -2222,6 +2304,29 @@ const make = Effect.gen(function* () {
   });
   // SCIENT-FORK:END
 
+  const updateSettings: WriteCatalog<ServerSettingsPatch> = (patch, deletedSections) =>
+    updateAndPersistSettings(patch, (current) =>
+      ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
+        // SCIENT-FORK:START — thread-section edits apply only to the catalog they were based on.
+        Effect.andThen(
+          translateLegacyProviderSettingsPatch(
+            current,
+            // Callers read the catalog with the administrator's locks applied.
+            applyThreadSectionsPrecondition(managed.applyLocks(current), patch),
+            settingsPath,
+          ),
+        ),
+        Effect.map((translatedPatch) =>
+          withDeletedSections(
+            applyServerSettingsPatch(current, translatedPatch),
+            translatedPatch,
+            deletedSections,
+          ),
+        ),
+        // SCIENT-FORK:END
+      ),
+    );
+
   const service = {
     managedPolicy,
     start,
@@ -2272,34 +2377,29 @@ const make = Effect.gen(function* () {
     ),
     // SCIENT-FORK:END
     getSettings: getMaterializedSettings,
-    updateSettings: (patch) =>
-      updateAndPersistSettings(patch, (current) =>
-        ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
-          // SCIENT-FORK:START — thread-section edits apply only to the catalog they were based on.
-          Effect.andThen(
-            translateLegacyProviderSettingsPatch(
-              current,
-              applyThreadSectionsPrecondition(current, patch),
-              settingsPath,
-            ),
-          ),
-          Effect.map((translatedPatch) => applyServerSettingsPatch(current, translatedPatch)),
-          // SCIENT-FORK:END
-        ),
-      ),
+    // SCIENT-FORK:START — catalog settings and membership use the same gate.
+    withThreadSectionCatalog: sectionSettings.withCatalog(
+      getSettingsFromCache.pipe(Effect.map(managed.applyLocks)),
+      updateSettings,
+    ),
+    updateSettings: (patch) => sectionSettings.write(patch, updateSettings(patch)),
+    // SCIENT-FORK:END
     updateProviderInstance: (mutation, patch = {}) =>
-      updateAndPersistSettings(patch, (current) =>
-        Effect.gen(function* () {
-          yield* ensureSecretProviderWritesAllowed(patch, settingsPath);
-          yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
-          const translatedPatch = yield* translateLegacyProviderSettingsPatch(
-            current,
-            patch,
-            settingsPath,
-          );
-          const patched = applyServerSettingsPatch(current, translatedPatch);
-          return applyProviderInstanceMutation(patched, mutation);
-        }),
+      sectionSettings.write(
+        patch,
+        updateAndPersistSettings(patch, (current) =>
+          Effect.gen(function* () {
+            yield* ensureSecretProviderWritesAllowed(patch, settingsPath);
+            yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
+            const translatedPatch = yield* translateLegacyProviderSettingsPatch(
+              current,
+              applyThreadSectionsPrecondition(managed.applyLocks(current), patch),
+              settingsPath,
+            );
+            const patched = applyServerSettingsPatch(current, translatedPatch);
+            return applyProviderInstanceMutation(patched, mutation);
+          }),
+        ),
       ),
     updateProjectMcpServer: (projectId, name, server) =>
       updateAndPersistSettings({}, (current) =>

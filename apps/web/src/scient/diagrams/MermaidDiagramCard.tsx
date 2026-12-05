@@ -149,7 +149,7 @@ export function MermaidDiagramCard({
   const [copiedKind, setCopiedKind] = useState<string | null>(null);
   const renderGenerationRef = useRef(0);
   const copyResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const displayTitle = title || gt("Mermaid diagram");
+  const displayTitle = title || gt`Mermaid diagram`;
   const markdownCopy = mermaidMarkdownCopySource(source, language, fenceMeta);
   const resultIsCurrent =
     "source" in diagramState &&
@@ -240,7 +240,7 @@ export function MermaidDiagramCard({
   const copySource = (text: string, recovered = false) => {
     if (activeAction != null) return;
     if (navigator.clipboard?.writeText == null) {
-      showActionError(gt("Clipboard access is unavailable."));
+      showActionError(gt`Clipboard access is unavailable.`);
       return;
     }
     setActiveAction(recovered ? "copy-recovered-source" : "copy-source");
@@ -248,14 +248,14 @@ export function MermaidDiagramCard({
       () => {
         setActiveAction(null);
         showTransientMessage(
-          recovered ? gt("Recovered source copied") : gt("Source copied"),
+          recovered ? gt`Recovered source copied` : gt`Source copied`,
           recovered ? "recovered-source" : "source",
         );
       },
       (cause) => {
         console.error("[scient-diagrams] Failed to copy Mermaid source", cause);
         setActiveAction(null);
-        showActionError(gt("Unable to copy the diagram source."));
+        showActionError(gt`Unable to copy the diagram source.`);
       },
     );
   };
@@ -287,29 +287,29 @@ export function MermaidDiagramCard({
       diagramState.diagnostic,
     );
     if (!citation) {
-      showActionError(gt("Unable to cite this diagram. Use Copy error and source."));
+      showActionError(gt`Unable to cite this diagram. Use Copy error and source.`);
       return;
     }
     if (!addMermaidRepairToComposer(composerRef?.current, citation)) {
-      showActionError(gt("The composer is unavailable right now."));
+      showActionError(gt`The composer is unavailable right now.`);
     }
   };
 
   const handleCopyRepair = () => {
     if (repairRequest === null || activeAction !== null) return;
     if (!navigator.clipboard?.writeText) {
-      showActionError(gt("Clipboard access is unavailable."));
+      showActionError(gt`Clipboard access is unavailable.`);
       return;
     }
     setActiveAction("copy-repair");
     void navigator.clipboard.writeText(repairRequest).then(
       () => {
         setActiveAction(null);
-        showTransientMessage(gt("Error and source copied"), "error-source");
+        showTransientMessage(gt`Error and source copied`, "error-source");
       },
       () => {
         setActiveAction(null);
-        showActionError(gt("Unable to copy the error and source."));
+        showActionError(gt`Unable to copy the error and source.`);
       },
     );
   };
@@ -320,12 +320,12 @@ export function MermaidDiagramCard({
     void copyMermaidPng(readyResult.svg, theme).then(
       () => {
         setActiveAction(null);
-        showTransientMessage(gt("Image copied"), "image");
+        showTransientMessage(gt`Image copied`, "image");
       },
       (cause) => {
         console.error("[scient-diagrams] Failed to copy Mermaid PNG", cause);
         setActiveAction(null);
-        showActionError(gt("Unable to copy the diagram image."));
+        showActionError(gt`Unable to copy the diagram image.`);
       },
     );
   };
@@ -338,7 +338,7 @@ export function MermaidDiagramCard({
       (cause) => {
         console.error("[scient-diagrams] Failed to download Mermaid PNG", cause);
         setActiveAction(null);
-        showActionError(gt("Unable to create the PNG image."));
+        showActionError(gt`Unable to create the PNG image.`);
       },
     );
   };
@@ -349,7 +349,7 @@ export function MermaidDiagramCard({
       downloadMermaidSvg(readyResult.svg, title, theme);
     } catch (cause) {
       console.error("[scient-diagrams] Failed to download Mermaid SVG", cause);
-      showActionError(gt("Unable to download the SVG image."));
+      showActionError(gt`Unable to download the SVG image.`);
     }
   };
 
@@ -372,11 +372,11 @@ export function MermaidDiagramCard({
               {title}
             </span>
           ) : null}
-          <VisualCardToolbar label={gt("Diagram actions")}>
+          <VisualCardToolbar label={gt`Diagram actions`}>
             {readyResult != null ? (
               <DiagramActionButton
                 disabled={activeAction != null}
-                label={gt("Expand diagram")}
+                label={gt`Expand diagram`}
                 onClick={() => setExpanded(true)}
               >
                 <Maximize2Icon className="size-3" strokeWidth={1.5} />
@@ -390,7 +390,7 @@ export function MermaidDiagramCard({
                     <MenuTrigger
                       render={
                         <Button
-                          aria-label={gt("More diagram actions")}
+                          aria-label={gt`More diagram actions`}
                           size="icon-xs"
                           type="button"
                           variant="ghost"
@@ -410,9 +410,7 @@ export function MermaidDiagramCard({
                   title={displayTitle}
                   detail={
                     recovery
-                      ? gt("{diagramType} · Recovered", {
-                          diagramType: readyResult?.diagramType ?? "",
-                        })
+                      ? gt`${{ diagramType: readyResult?.diagramType ?? "" }} · Recovered`
                       : readyResult?.diagramType
                   }
                 />
@@ -424,7 +422,7 @@ export function MermaidDiagramCard({
                 ) : null}
                 <MenuItem disabled={activeAction != null} onClick={handleCopySource}>
                   {copiedKind === "source" ? <CheckIcon /> : <CopyIcon />}
-                  {recovery ? gt("Copy original source") : gt("Copy source")}
+                  {recovery ? gt`Copy original source` : gt`Copy source`}
                 </MenuItem>
                 <RichFenceSourceMenuItem
                   authoringActions={authoringActions}
@@ -443,14 +441,14 @@ export function MermaidDiagramCard({
                   onClick={handleCopyPng}
                 >
                   {copiedKind === "image" ? <CheckIcon /> : <ImageIcon />}
-                  {activeAction === "copy-png" ? gt("Copying image…") : gt("Copy image")}
+                  {activeAction === "copy-png" ? gt`Copying image…` : gt`Copy image`}
                 </MenuItem>
                 <MenuItem
                   disabled={readyResult == null || activeAction != null}
                   onClick={handleDownloadPng}
                 >
                   <FileImageIcon />
-                  {activeAction === "download-png" ? gt("Creating PNG…") : gt("Download PNG")}
+                  {activeAction === "download-png" ? gt`Creating PNG…` : gt`Download PNG`}
                 </MenuItem>
                 <VisualCardToolbarMenuItems />
               </VisualCardMenuPopup>
@@ -468,13 +466,13 @@ export function MermaidDiagramCard({
       (diagramState.status === "ready" && !resultIsCurrent) ? (
         <div className="flex min-h-44 items-center justify-center px-4 py-8 text-muted-foreground text-sm">
           {diagramState.status === "idle"
-            ? gt("Diagram will render when visible")
-            : gt("Rendering diagram…")}
+            ? gt`Diagram will render when visible`
+            : gt`Rendering diagram…`}
         </div>
       ) : diagramState.status === "error" ? (
         <div
           aria-busy={!resultIsCurrent}
-          aria-label={gt("Diagram error")}
+          aria-label={gt`Diagram error`}
           className="flex min-w-0 items-center gap-1.5 px-3 pb-1"
           role="group"
         >
@@ -488,7 +486,7 @@ export function MermaidDiagramCard({
                 />
               }
             >
-              {resultIsCurrent ? diagramState.message : gt("Rendering diagram…")}
+              {resultIsCurrent ? diagramState.message : gt`Rendering diagram…`}
             </TooltipTrigger>
             <TooltipPopup className="max-h-48 max-w-sm overflow-y-auto whitespace-pre-wrap wrap-anywhere">
               {resultIsCurrent ? diagramState.diagnostic : null}
@@ -497,13 +495,13 @@ export function MermaidDiagramCard({
           <div
             className="flex shrink-0 items-center gap-0.5"
             role="group"
-            aria-label={gt("Diagram recovery")}
+            aria-label={gt`Diagram recovery`}
           >
             {composerRef !== null && citationSource !== null ? (
               <DiagramActionButton
                 onClick={handleAskToFix}
                 disabled={repairRequest === null}
-                label={gt("Ask agent to fix")}
+                label={gt`Ask agent to fix`}
               >
                 <MessageSquareIcon className="size-3" strokeWidth={1.5} />
               </DiagramActionButton>
@@ -511,7 +509,7 @@ export function MermaidDiagramCard({
             <DiagramActionButton
               onClick={handleCopyRepair}
               disabled={repairRequest === null || activeAction !== null}
-              label={gt("Copy error and source")}
+              label={gt`Copy error and source`}
             >
               {copiedKind === "error-source" ? (
                 <CheckIcon className="size-3" strokeWidth={1.5} />
@@ -522,7 +520,7 @@ export function MermaidDiagramCard({
             <DiagramActionButton
               onClick={() => setRetryVersion((version) => version + 1)}
               disabled={!resultIsCurrent}
-              label={gt("Retry diagram")}
+              label={gt`Retry diagram`}
             >
               <RefreshCwIcon className="size-3" strokeWidth={1.5} />
             </DiagramActionButton>
@@ -550,7 +548,7 @@ export function MermaidDiagramCard({
             fenceTitle={title}
             theme={theme}
             isStreaming={false}
-            onCopyFailure={() => showActionError(gt("Unable to copy the diagram source."))}
+            onCopyFailure={() => showActionError(gt`Unable to copy the diagram source.`)}
           >
             <MermaidSourceCode source={source} language={language} theme={theme} />
           </MarkdownCodeBlock>

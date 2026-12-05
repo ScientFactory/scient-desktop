@@ -368,6 +368,8 @@
 
 .scient-latex-visual-scroll {
   position: relative;
+  /* Focused only to keep keyboard focus in the document after a page step. */
+  outline: none;
   flex: 1;
   min-height: 0;
   overflow: auto;

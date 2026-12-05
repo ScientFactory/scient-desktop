@@ -37,7 +37,7 @@ export function PodcastFileView({
       </p>
     );
   }
-  const sources = podcastDocumentSources(document, gt("Pasted text"));
+  const sources = podcastDocumentSources(document, gt`Pasted text`);
   const planningOccurrences = new Map<string, number>();
   return (
     <section className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto p-4">

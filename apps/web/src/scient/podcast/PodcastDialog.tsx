@@ -154,17 +154,17 @@ function PodcastAudioProgress({ completed, total }: { completed: number; total?:
   const gt = useGT();
   const label =
     total !== undefined
-      ? gt("{completed} of {total} audio parts ready", { completed, total })
+      ? gt`${{ completed }} of ${{ total }} audio parts ready`
       : completed === 1
-        ? gt("1 audio part ready")
+        ? gt`1 audio part ready`
         : completed > 0
-          ? gt("{completed} audio parts ready", { completed })
+          ? gt`${{ completed }} audio parts ready`
           : undefined;
   return (
     <div className="grid gap-1">
       <div
         role="progressbar"
-        aria-label={gt("Podcast audio generation")}
+        aria-label={gt`Podcast audio generation`}
         aria-valuemin={total === undefined ? undefined : 0}
         aria-valuemax={total}
         aria-valuenow={total === undefined ? undefined : completed}
@@ -221,7 +221,7 @@ function VersionHeader({
   }, [terminal, target]);
   return (
     <header ref={header} id={version.stem} className="space-y-1.5">
-      <h2 className="text-sm font-semibold">{gt("Podcast")}</h2>
+      <h2 className="text-sm font-semibold">{gt`Podcast`}</h2>
       {version.focus && (
         <p className="ms-auto w-fit max-w-[80%] rounded-2xl bg-message px-3 py-2 text-sm whitespace-pre-wrap break-words text-message-foreground">
           {version.focus}
@@ -361,14 +361,14 @@ function AudioResult({
             }}
           >
             {audio.error.lookup
-              ? gt("Retry lookup")
+              ? gt`Retry lookup`
               : audio.missingTranscript
-                ? gt("Retry restoring transcript")
+                ? gt`Retry restoring transcript`
                 : audio.error.invalidScript
-                  ? gt("Rewrite script")
+                  ? gt`Rewrite script`
                   : audio.error.rendered
-                    ? gt("Retry saving")
-                    : gt("Retry audio")}
+                    ? gt`Retry saving`
+                    : gt`Retry audio`}
           </Button>
           {audio.error.rendered && audio.pending && (
             <Button
@@ -399,9 +399,7 @@ function ShortenScript({ onClick }: { onClick: () => void }) {
   return (
     <div className="space-y-2">
       <p className="text-sm">
-        {gt("This transcript exceeds the {limit}-character narration limit.", {
-          limit: MAX_PODCAST_SCRIPT_CHARACTERS.toLocaleString(),
-        })}
+        {gt`This transcript exceeds the ${{ limit: MAX_PODCAST_SCRIPT_CHARACTERS.toLocaleString() }}-character narration limit.`}
       </p>
       <Button size="sm" onClick={onClick}>
         <T>Shorten script</T>

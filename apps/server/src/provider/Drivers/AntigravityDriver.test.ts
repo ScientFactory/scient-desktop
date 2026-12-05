@@ -304,6 +304,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       start: Effect.die("Installation must not start in driver tests"),
       startRelease: () => Effect.die("Installation must not start in driver tests"),
       checkForUpdate: Effect.void,
+      invalidateUpdateCheck: Effect.void,
       cancel: () => Effect.die("Installation must not cancel in driver tests"),
       remove: () => Effect.die("Installation must not remove in driver tests"),
     }),

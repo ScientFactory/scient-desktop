@@ -90,21 +90,19 @@ function outcomeNotice(outcome: PdfRevealOutcome): { title: string; description:
     case "Ambiguous":
       return {
         title: m(msg("The quoted text appears more than once")),
-        description: m(msg("Showing page {page}, where it was quoted.", { page: outcome.page })),
+        description: m(msg`Showing page ${{ page: outcome.page }}, where it was quoted.`),
       };
     case "NotFound":
       return {
         title: m(msg("Couldn't find the quoted text")),
         description: m(
-          msg("This PDF may have changed. Showing page {page}, where it was quoted.", {
-            page: outcome.page,
-          }),
+          msg`This PDF may have changed. Showing page ${{ page: outcome.page }}, where it was quoted.`,
         ),
       };
     case "Incomplete":
       return {
         title: m(msg("Couldn't search the whole PDF in time")),
-        description: m(msg("Showing page {page}, where it was quoted.", { page: outcome.page })),
+        description: m(msg`Showing page ${{ page: outcome.page }}, where it was quoted.`),
       };
   }
 }
@@ -118,11 +116,11 @@ function pageNotice(
       return null;
     case "Repeated":
       return {
-        title: m(msg("More than one page is numbered {label}", { label })),
-        description: m(msg("Showing the first, page {page} of the PDF.", { page: match.page })),
+        title: m(msg`More than one page is numbered ${{ label }}`),
+        description: m(msg`Showing the first, page ${{ page: match.page }} of the PDF.`),
       };
     case "Missing":
-      return { title: m(msg("This PDF has no page {label}", { label })) };
+      return { title: m(msg`This PDF has no page ${{ label }}`) };
   }
 }
 
@@ -159,7 +157,7 @@ function PdfQuoteReveal(props: {
           if (controller.signal.aborted || !takePdfReveal(revealKey, request.id)) return;
           toastManager.add({
             type: "error",
-            title: m(msg("Couldn't go to page {pageLabel}", { pageLabel })),
+            title: m(msg`Couldn't go to page ${{ pageLabel }}`),
           });
         },
       );

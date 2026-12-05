@@ -210,7 +210,7 @@ export function AssistantCitationEmbed({
       citation={citation}
       copyMarkdown={serializeAssistantCitation(citation)}
       cardCopyMarkdown={serializeAssistantCitation(quoted)}
-      label={gt("Go to quoted response: {label}", { label: assistantCitationLabel(quoted) })}
+      label={gt`Go to quoted response: ${{ label: assistantCitationLabel(quoted) }}`}
       comment={comment}
       leading={leading}
       trailing={trailing}
@@ -248,7 +248,7 @@ export function ResponseReplyCard({
     <ResponseCard
       citation={record.citation}
       copyMarkdown={copyMarkdown}
-      label={gt("Go to the response this replies to: {label}", { label: record.label })}
+      label={gt`Go to the response this replies to: ${{ label: record.label }}`}
       title={record.subagents?.map((subagent) => subagent.title).join(", ")}
       preview={flat(record.citation.text)}
       leading={leading}
@@ -371,8 +371,8 @@ export function AssistantCitationChip({
           : null;
   const viewCitedLabel =
     sourceName === null
-      ? gt("View cited assistant text: {label}", { label })
-      : gt("View cited {source}: {label}", { source: sourceName, label });
+      ? gt`View cited assistant text: ${{ label }}`
+      : gt`View cited ${{ source: sourceName }}: ${{ label }}`;
   // SCIENT-FORK:END
   const composerSourceLink = (
     <Link
@@ -436,9 +436,7 @@ export function AssistantCitationChip({
           }}
         >
           <PopoverTrigger
-            aria-label={
-              citation.comment ? gt("Edit citation comment") : gt("Add comment to citation")
-            }
+            aria-label={citation.comment ? gt`Edit citation comment` : gt`Add comment to citation`}
             data-citation-comment-trigger="true"
             render={<ContextChipAction />}
           >
@@ -483,8 +481,8 @@ export function AssistantCitationChip({
               // SCIENT-FORK:START — the Markdown editor creates a citation from the same popover.
               aria-label={
                 commentEditor.mode === "create"
-                  ? gt("Add citation to chat")
-                  : gt("Edit citation comment")
+                  ? gt`Add citation to chat`
+                  : gt`Edit citation comment`
               }
               // SCIENT-FORK:END
               width="md"
@@ -534,14 +532,14 @@ export function AssistantCitationChip({
           onClick={onRemove}
           aria-label={
             isPdfCitation(citation)
-              ? gt("Remove PDF citation")
+              ? gt`Remove PDF citation`
               : isComputeCitation(citation)
-                ? gt("Remove Compute citation")
+                ? gt`Remove Compute citation`
                 : isOfficeCitation(citation)
-                  ? gt("Remove Office citation")
+                  ? gt`Remove Office citation`
                   : isFileCitation(citation)
-                    ? gt("Remove file citation")
-                    : gt("Remove assistant citation")
+                    ? gt`Remove file citation`
+                    : gt`Remove assistant citation`
           }
         >
           <XIcon aria-hidden="true" className="size-[0.85em]" />

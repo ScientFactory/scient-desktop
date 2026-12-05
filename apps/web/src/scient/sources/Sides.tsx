@@ -10,7 +10,7 @@ export function Sides(props: {
   readonly children?: React.ReactNode;
 }) {
   const gt = useGT();
-  const none = gt("(none)", { $context: "no value on this side" });
+  const none = gt({ context: "no value on this side" })`(none)`;
   return (
     <div className="mt-2">
       <div className="flex items-center justify-between gap-2">

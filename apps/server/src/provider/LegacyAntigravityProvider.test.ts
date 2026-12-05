@@ -160,6 +160,10 @@ describe("checkAntigravityProviderStatus wiring", () => {
     return ChildProcessSpawner.makeHandle({
       pid: ChildProcessSpawner.ProcessId(1),
       exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(input.code)),
+      exitStatus: Effect.map(Effect.succeed(ChildProcessSpawner.ExitCode(input.code)), (code) => ({
+        _tag: "Exited" as const,
+        code,
+      })),
       isRunning: Effect.succeed(false),
       kill: () => Effect.void,
       unref: Effect.succeed(Effect.void),

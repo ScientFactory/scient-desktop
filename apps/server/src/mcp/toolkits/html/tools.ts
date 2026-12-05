@@ -1,4 +1,3 @@
-import { ProviderSessionManagerV2 } from "../../../orchestration-v2/ProviderSessionManager.ts";
 import { OrchestratorMcpFailure } from "@t3tools/contracts";
 import {
   HTML_RENDER_COLUMN_WIDTH,
@@ -66,7 +65,6 @@ export const HtmlPreviewTool = Tool.make("html_preview", {
   }),
   failure: OrchestratorMcpFailure,
   dependencies: [
-    ProviderSessionManagerV2,
     McpInvocationContext.McpInvocationContext,
     ThreadManagementService.ThreadManagementService,
     HtmlRender.HtmlRender,
@@ -105,7 +103,6 @@ const HtmlRenderTool = Tool.make(HTML_RENDER_TOOL_NAME, {
   failure: OrchestratorMcpFailure,
   failureMode: "return",
   dependencies: [
-    ProviderSessionManagerV2,
     McpInvocationContext.McpInvocationContext,
     ThreadManagementService.ThreadManagementService,
     HtmlRender.HtmlRender,

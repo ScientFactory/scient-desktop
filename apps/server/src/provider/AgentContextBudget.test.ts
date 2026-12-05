@@ -82,7 +82,6 @@ const budget = { claudeSystemAppendBytes, codexAdditionalContextBytes, mcpToolLi
 import { ComputeMcpGateway } from "../mcp/toolkits/compute/ComputeMcpGateway.ts";
 import { LegacyV1ThreadImporter } from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
-import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionManager.ts";
 import { ProjectFaviconResolver } from "../project/ProjectFaviconResolver.ts";
 import { GeneratedDocumentStore } from "../scient/documentArtifacts/GeneratedDocumentStore.ts";
 import { DocumentHostBroker } from "../scient/documents/DocumentHostBroker.ts";
@@ -157,7 +156,6 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(ProjectCloneTracker)({}),
   Layer.mock(ProjectFaviconResolver)({}),
   Layer.mock(ProjectionStoreV2)({}),
-  Layer.mock(ProviderSessionManagerV2)({}),
   Layer.mock(WorkspaceBindingResolver)({}),
   Layer.mock(WorkspaceFileSystem)({}),
   Layer.mock(WorkspacePaths)({}),
@@ -213,6 +211,7 @@ it.effect("keeps the eager Claude list small and exposes Compute before discover
       .toSorted();
     expect(alwaysLoad).toEqual([
       "request_secret",
+      "scient_background_wait",
       ...SCIENT_EAGER_COMPUTE_TOOLS,
       "scient_skill_load",
       "scient_skills_list",

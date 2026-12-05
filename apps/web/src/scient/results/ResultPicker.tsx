@@ -111,13 +111,13 @@ export function ResultPicker(props: {
     }).catch(() => null);
     setBusy(false);
     if (result === null || result._tag !== "Success") {
-      const fallback = gt("The selected revision could not be read.");
+      const fallback = gt`The selected revision could not be read.`;
       setMessage(result === null ? fallback : resultErrorMessage(result, fallback));
       return;
     }
     const selected = result.value.scripts[0];
     if (selected === undefined) {
-      setMessage(gt("The selected revision has no available results."));
+      setMessage(gt`The selected revision has no available results.`);
       return;
     }
     setScripts(
@@ -191,8 +191,8 @@ export function ResultPicker(props: {
               type="search"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder={gt("Find a value, figure, or script…")}
-              aria-label={gt("Search results")}
+              placeholder={gt`Find a value, figure, or script…`}
+              aria-label={gt`Search results`}
             />
             {message === null ? null : (
               <p className="text-xs text-destructive-foreground">{message}</p>
@@ -232,7 +232,7 @@ export function ResultPicker(props: {
                       row(
                         `${script.latest.revision}:${table}`,
                         table,
-                        gt("Table · {path}", { path: script.latest.scriptPath }),
+                        gt`Table · ${{ path: script.latest.scriptPath }}`,
                         { kind: "table", script, output: table },
                       ),
                     ),
@@ -245,7 +245,7 @@ export function ResultPicker(props: {
                       row(
                         `${script.latest.revision}:${figure}`,
                         figure,
-                        gt("Figure · {path}", { path: script.latest.scriptPath }),
+                        gt`Figure · ${{ path: script.latest.scriptPath }}`,
                         { kind: "figure", script, output: figure },
                       ),
                     ),
@@ -303,7 +303,7 @@ export function ResultPicker(props: {
                               }),
                             )}
                           >
-                            <SelectTrigger size="sm" aria-label={gt("Saved revision")}>
+                            <SelectTrigger size="sm" aria-label={gt`Saved revision`}>
                               <SelectValue />
                             </SelectTrigger>
                             <SelectPopup>
@@ -319,15 +319,15 @@ export function ResultPicker(props: {
                             </SelectPopup>
                           </Select>
                         ) : (
-                          <span role="status">{history.error ?? gt("Loading revisions…")}</span>
+                          <span role="status">{history.error ?? gt`Loading revisions…`}</span>
                         )
                       ) : null}
                       <p className="text-xs text-muted-foreground">
                         {stale
-                          ? gt("From an out-of-date run · {time}", { time: runTime })
+                          ? gt`From an out-of-date run · ${{ time: runTime }}`
                           : resultFreshnessIncomplete(script.latest)
-                            ? gt("Freshness partly unknown · {time}", { time: runTime })
-                            : gt("Run {time}", { time: runTime })}
+                            ? gt`Freshness partly unknown · ${{ time: runTime }}`
+                            : gt`Run ${{ time: runTime }}`}
                       </p>
                       <ResultRunEvidence summary={script.latest} />
                       {resultEnvironmentMayDiffer(script.latest) ? (

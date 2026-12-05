@@ -12,10 +12,8 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
-import { ProviderSessionManagerV2 } from "../../../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
@@ -26,8 +24,8 @@ import * as ThreadHandlers from "./handlers.ts";
 import { ThreadToolkit } from "./tools.ts";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 
-const callerId = ThreadId.make("thread:tool-policy");
-const environmentId = EnvironmentId.make("environment:tool-policy");
+const callerId = ThreadId.make("thread:thread-tools");
+const environmentId = EnvironmentId.make("environment:thread-tools");
 const projectId = ProjectId.make("project:mcp-test");
 const otherProjectId = ProjectId.make("project:other");
 const providerInstanceId = ProviderInstanceId.make("codex");
@@ -59,7 +57,7 @@ const matches = [projectId, otherProjectId].map((id) => ({
   threadId: ThreadId.make(`result:${id}`),
   title: `Thread in ${id}`,
   source: "assistant" as const,
-  snippet: id === projectId ? "Caller project result" : "Other project's private result",
+  snippet: id === projectId ? "Caller project result" : "Other project result",
   messageCreatedAt: null,
 }));
 // T3's search result also names the calling thread, or null for an external client.
@@ -74,33 +72,30 @@ const listed = (
   })),
 });
 
-const makeHarness = Effect.fn("threadToolPolicy.makeHarness")(function* (
+const makeHarness = Effect.fn("threadTools.makeHarness")(function* (
   input: {
-    readonly policy?: { runtimeMode: RuntimeMode; interactionMode: ProviderInteractionMode };
     readonly clientAccess?: McpInvocationContext.McpClientCaller["access"];
-    readonly loseOwnerDuringList?: boolean;
-    readonly threadDefaults?: {
+    readonly threadModes?: {
       runtimeMode: RuntimeMode;
       interactionMode: ProviderInteractionMode;
     };
   } = {},
 ) {
-  const calls = { list: 0, run: [] as ScheduledTaskId[], search: 0, policy: 0 };
-  let ownerIsLive = true;
+  const calls = { list: 0, run: [] as ScheduledTaskId[] };
   const dependencies = Layer.mergeAll(
     NodeCrypto.layer,
     Layer.succeed(McpInvocationContext.McpInvocationContext, {
-      environmentId: EnvironmentId.make("environment:tool-policy"),
-      requestNamespace: "provider:tool-policy",
+      environmentId: EnvironmentId.make("environment:thread-tools"),
+      requestNamespace: "provider:thread-tools",
       thread:
         input.clientAccess === undefined
-          ? { threadId: callerId, providerSessionId: "provider:tool-policy", providerInstanceId }
+          ? { threadId: callerId, providerSessionId: "provider:thread-tools", providerInstanceId }
           : undefined,
       client:
         input.clientAccess === undefined
           ? undefined
           : {
-              sessionId: "client:tool-policy",
+              sessionId: "client:thread-tools",
               label: "Synthetic external client",
               access: input.clientAccess,
             },
@@ -108,27 +103,12 @@ const makeHarness = Effect.fn("threadToolPolicy.makeHarness")(function* (
       issuedAt: 0,
     }),
     Layer.mock(ThreadManagement.ThreadManagementService)({
-      getThreadShell: () => Effect.succeed(liveThreadShell(callerId, input.threadDefaults)),
-    }),
-    Layer.mock(ProviderSessionManagerV2)({
-      resolveMcpInvocationPolicy: () =>
-        Effect.sync(() => {
-          calls.policy++;
-          return ownerIsLive
-            ? Option.some(
-                input.policy ?? {
-                  runtimeMode: "full-access" as const,
-                  interactionMode: "default" as const,
-                },
-              )
-            : Option.none();
-        }),
+      getThreadShell: () => Effect.succeed(liveThreadShell(callerId, input.threadModes)),
     }),
     Layer.mock(ScheduledTasks.ScheduledTaskService)({
       list: () =>
         Effect.sync(() => {
           calls.list++;
-          if (input.loseOwnerDuringList) ownerIsLive = false;
           return { tasks };
         }),
       runNow: ({ id }) =>
@@ -145,7 +125,6 @@ const makeHarness = Effect.fn("threadToolPolicy.makeHarness")(function* (
       // The service applies the project filter in its query, as searchThreads does.
       searchThreads: (query) =>
         Effect.sync(() => {
-          calls.search++;
           return {
             matches:
               query.projectId === undefined
@@ -186,60 +165,30 @@ it.effect.each([
   { runtimeMode: "approval-required" as const, interactionMode: "default" as const },
   { runtimeMode: "full-access" as const, interactionMode: "plan" as const },
 ])(
-  "refuses scheduled execution under captured $runtimeMode/$interactionMode despite Full defaults",
-  (policy) =>
+  "refuses scheduled execution while the thread is in $runtimeMode/$interactionMode",
+  (threadModes) =>
     Effect.gen(function* () {
-      const { calls, run } = yield* makeHarness({ policy });
+      const { calls, run } = yield* makeHarness({ threadModes });
       expect(yield* run(tasks[0]!.id)).toMatchObject({ code: "capability_denied" });
       expect(calls.list).toBe(0);
       expect(calls.run).toEqual([]);
     }),
 );
 
-it.effect(
-  "runs a same-project task with captured Full/default despite stricter future defaults",
-  () =>
-    Effect.gen(function* () {
-      const { calls, run } = yield* makeHarness({
-        threadDefaults: { runtimeMode: "approval-required", interactionMode: "plan" },
-      });
-      expect(yield* run(tasks[0]!.id)).toMatchObject({ taskId: tasks[0]!.id, runCount: 1 });
-      expect(calls.run).toEqual([tasks[0]!.id]);
-    }),
-);
-
-it.effect("refuses a known other-project task without invoking the scheduler", () =>
+it.effect("runs tasks in the calling thread's project and in other projects", () =>
   Effect.gen(function* () {
     const { calls, run } = yield* makeHarness();
-    expect(yield* run(tasks[1]!.id)).toMatchObject({ code: "invalid_request" });
-    expect(calls.list).toBe(1);
-    expect(calls.run).toEqual([]);
+    for (const { id } of tasks) expect(yield* run(id)).toMatchObject({ taskId: id, runCount: 1 });
+    expect(calls.run).toEqual(tasks.map(({ id }) => id));
   }),
 );
 
-it.effect("rechecks live captured ownership after reading scheduled tasks", () =>
+it.effect("searches the calling thread's project first and any project it names", () =>
   Effect.gen(function* () {
-    const { calls, run } = yield* makeHarness({ loseOwnerDuringList: true });
-    expect(yield* run(tasks[0]!.id)).toMatchObject({ code: "parent_not_active" });
-    expect(calls.list).toBe(1);
-    expect(calls.run).toEqual([]);
-  }),
-);
-
-it.effect("refuses an explicit other-project search without retrieving its snippets", () =>
-  Effect.gen(function* () {
-    const { calls, search } = yield* makeHarness();
-    expect(yield* search(otherProjectId)).toMatchObject({ code: "invalid_request" });
-    expect(calls.search).toBe(0);
-  }),
-);
-
-it.effect("filters omitted and explicit same-project searches to the calling project", () =>
-  Effect.gen(function* () {
-    const { calls, search } = yield* makeHarness();
+    const { search } = yield* makeHarness();
     expect(yield* search()).toEqual(listed([matches[0]!]));
     expect(yield* search(projectId)).toEqual(listed([matches[0]!]));
-    expect(calls.search).toBe(2);
+    expect(yield* search(otherProjectId)).toEqual(listed([matches[1]!]));
   }),
 );
 
@@ -247,10 +196,9 @@ it.effect(
   "keeps global and explicitly targeted searches available to external read-only clients",
   () =>
     Effect.gen(function* () {
-      const { calls, search } = yield* makeHarness({ clientAccess: "read-only" });
+      const { search } = yield* makeHarness({ clientAccess: "read-only" });
       expect(yield* search()).toEqual(listed(matches, null));
       expect(yield* search(otherProjectId)).toEqual(listed([matches[1]!], null));
-      expect(calls.policy).toBe(0);
     }),
 );
 
@@ -259,7 +207,6 @@ it.effect("lets an external Full-access client run a task without a calling proj
     const { calls, run } = yield* makeHarness({ clientAccess: "full-access" });
     expect(yield* run(tasks[1]!.id)).toMatchObject({ taskId: tasks[1]!.id, runCount: 1 });
     expect(calls.run).toEqual([tasks[1]!.id]);
-    expect(calls.policy).toBe(0);
   }),
 );
 

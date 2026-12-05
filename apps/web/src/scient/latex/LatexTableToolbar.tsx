@@ -74,17 +74,17 @@ export function LatexTableToolbar(props: Props) {
         ?.querySelector(".scient-latex-context-tools-slot")
     : null;
   if (!active || !host) return null;
-  const readOnly = !props.editor.isEditable ? gt("This document is read-only.") : null;
+  const readOnly = !props.editor.isEditable ? gt`This document is read-only.` : null;
   const contentReason =
-    readOnly ?? (!props.editable ? gt("Edit this table's content in Source.") : null);
+    readOnly ?? (!props.editable ? gt`Edit this table's content in Source.` : null);
   const structureReason =
     contentReason ??
     (!props.structureEditable && !latexTableStructureEditable(props.source)
-      ? gt("Edit this table's imported row and column structure in Source.")
+      ? gt`Edit this table's imported row and column structure in Source.`
       : null);
   const presentationReason =
     contentReason ??
-    (!props.structureEditable ? gt("Use the column and border controls for this table.") : null);
+    (!props.structureEditable ? gt`Use the column and border controls for this table.` : null);
   const rowAction = (
     operation: "insert-before" | "insert-after" | "previous" | "next" | "delete",
     legacy: () => void,
@@ -117,13 +117,13 @@ export function LatexTableToolbar(props: Props) {
       className="scient-latex-context-toolbar scient-latex-table-context"
       data-context-presentation="inline"
       role="toolbar"
-      aria-label={gt("Table tools")}
-      data-context-name={gt("Table", { $context: "LaTeX object" })}
+      aria-label={gt`Table tools`}
+      data-context-name={gt({ context: "LaTeX object" })`Table`}
       onClick={(event) => event.stopPropagation()}
     >
       <DockMenu
-        label={gt("Rows & columns")}
-        icon={gt("Rows & columns")}
+        label={gt`Rows & columns`}
+        icon={gt`Rows & columns`}
         commandScope="latex"
         side="top"
       >
@@ -137,31 +137,31 @@ export function LatexTableToolbar(props: Props) {
             data-keybinding-capture=""
           >
             {action(
-              gt("Insert above"),
+              gt`Insert above`,
               () => rowAction("insert-before", () => props.onAddRow(props.row - 1)),
               structureReason,
             )}
             {action(
-              gt("Insert below"),
+              gt`Insert below`,
               () => rowAction("insert-after", () => props.onAddRow(props.row)),
               structureReason,
             )}
             {action(
-              gt("Move up"),
+              gt`Move up`,
               () => rowAction("previous", () => props.onMoveRow(-1)),
-              structureReason ?? (props.row === 0 ? gt("Already the first row.") : null),
+              structureReason ?? (props.row === 0 ? gt`Already the first row.` : null),
             )}
             {action(
-              gt("Move down"),
+              gt`Move down`,
               () => rowAction("next", () => props.onMoveRow(1)),
               structureReason ??
-                (props.row >= props.rowCount - 1 ? gt("Already the last row.") : null),
+                (props.row >= props.rowCount - 1 ? gt`Already the last row.` : null),
             )}
             <MenuSeparator />
             {action(
-              gt("Delete row"),
+              gt`Delete row`,
               () => rowAction("delete", props.onRemoveRow),
-              structureReason ?? (props.rowCount <= 1 ? gt("Keep at least one row.") : null),
+              structureReason ?? (props.rowCount <= 1 ? gt`Keep at least one row.` : null),
               true,
             )}
           </MenuSubPopup>
@@ -176,56 +176,56 @@ export function LatexTableToolbar(props: Props) {
             data-keybinding-capture=""
           >
             {action(
-              gt("Insert left"),
+              gt`Insert left`,
               () => columnAction("insert-before", () => props.onAddColumn(props.column - 1)),
               structureReason,
             )}
             {action(
-              gt("Insert right"),
+              gt`Insert right`,
               () => columnAction("insert-after", () => props.onAddColumn(props.column)),
               structureReason,
             )}
             {action(
-              gt("Move left"),
+              gt`Move left`,
               () => columnAction("previous", () => props.onMoveColumn(-1)),
-              structureReason ?? (props.column === 0 ? gt("Already the first column.") : null),
+              structureReason ?? (props.column === 0 ? gt`Already the first column.` : null),
             )}
             {action(
-              gt("Move right"),
+              gt`Move right`,
               () => columnAction("next", () => props.onMoveColumn(1)),
               structureReason ??
-                (props.column >= props.columnCount - 1 ? gt("Already the last column.") : null),
+                (props.column >= props.columnCount - 1 ? gt`Already the last column.` : null),
             )}
             <MenuSeparator />
             {action(
-              gt("Delete column"),
+              gt`Delete column`,
               () => columnAction("delete", props.onRemoveColumn),
-              structureReason ?? (props.columnCount <= 1 ? gt("Keep at least one column.") : null),
+              structureReason ?? (props.columnCount <= 1 ? gt`Keep at least one column.` : null),
               true,
             )}
           </MenuSubPopup>
         </MenuSub>
         <MenuSeparator />
-        {action(gt("Delete table"), props.onDelete, readOnly, true)}
+        {action(gt`Delete table`, props.onDelete, readOnly, true)}
       </DockMenu>
       <DockMenu
-        label={gt("Cells", { $context: "table cells menu" })}
-        icon={gt("Cells", { $context: "table cells menu" })}
+        label={gt({ context: "table cells menu" })`Cells`}
+        icon={gt({ context: "table cells menu" })`Cells`}
         commandScope="latex"
         side="top"
       >
         {action(
-          gt("Merge cells"),
+          gt`Merge cells`,
           () => props.onProperties({ kind: "merge" }),
-          contentReason ?? (!props.canMergeCells ? gt("Select adjacent cells to merge.") : null),
+          contentReason ?? (!props.canMergeCells ? gt`Select adjacent cells to merge.` : null),
         )}
         {action(
-          gt("Split cell"),
+          gt`Split cell`,
           () => props.onProperties({ kind: "split" }),
-          contentReason ?? (!props.canSplitCell ? gt("Choose a merged cell to split.") : null),
+          contentReason ?? (!props.canSplitCell ? gt`Choose a merged cell to split.` : null),
         )}
       </DockMenu>
-      <DockMenu label={gt("Appearance")} icon={gt("Appearance")} commandScope="latex" side="top">
+      <DockMenu label={gt`Appearance`} icon={gt`Appearance`} commandScope="latex" side="top">
         <LatexTableProperties
           key={props.column}
           source={props.source}
@@ -245,10 +245,10 @@ export function LatexTableToolbar(props: Props) {
             >
               <MenuRadioGroup value={props.style}>
                 {[
-                  { value: "plain", label: gt("Simple", { $context: "table rule style" }) },
+                  { value: "plain", label: gt({ context: "table rule style" })`Simple` },
                   // oxlint-disable-next-line t3code/no-untranslated-copy -- the booktabs LaTeX package
                   { value: "booktabs", label: "Booktabs" },
-                  { value: "grid", label: gt("Full grid") },
+                  { value: "grid", label: gt`Full grid` },
                 ].map((option) => (
                   <DockCommandRadioItem
                     key={option.value}
@@ -277,9 +277,9 @@ export function LatexTableToolbar(props: Props) {
             >
               <MenuRadioGroup value={props.width}>
                 {[
-                  { value: "fixed", label: gt("Fit content") },
-                  { value: "stretch", label: gt("Fit page") },
-                  ...(props.width === "long" ? [{ value: "long", label: gt("Multipage") }] : []),
+                  { value: "fixed", label: gt`Fit content` },
+                  { value: "stretch", label: gt`Fit page` },
+                  ...(props.width === "long" ? [{ value: "long", label: gt`Multipage` }] : []),
                 ].map((option) => (
                   <DockCommandRadioItem
                     key={option.value}
@@ -308,10 +308,10 @@ export function LatexTableToolbar(props: Props) {
         type="button"
         className={dockButtonClass()}
         disabled={Boolean(contentReason) || !props.captionEditable}
-        aria-label={props.hasCaption ? gt("Edit table caption") : gt("Add table caption")}
+        aria-label={props.hasCaption ? gt`Edit table caption` : gt`Add table caption`}
         aria-description={
           contentReason ??
-          (!props.captionEditable ? gt("This table's caption setup requires Source.") : undefined)
+          (!props.captionEditable ? gt`This table's caption setup requires Source.` : undefined)
         }
         onClick={props.onEditCaption}
       >
@@ -319,7 +319,7 @@ export function LatexTableToolbar(props: Props) {
       </button>
       {props.hasCaption && (
         <LatexReferenceLabelControl
-          label={gt("Table reference label")}
+          label={gt`Table reference label`}
           value={props.label}
           allowEmpty
           draftKey={props.draftKey}

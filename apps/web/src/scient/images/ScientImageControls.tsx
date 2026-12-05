@@ -1,4 +1,4 @@
-import { msg, T, useGT } from "gt-react";
+import { msg, T, useGT, select } from "gt-react";
 import { Maximize2Icon } from "lucide-react";
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 
@@ -145,17 +145,14 @@ function ScientImageControlsForSource({ ref, ...props }: ScientImageControlsProp
   const actions: readonly ScientImageAction[] = [
     {
       id: "expand-image",
-      label: gt("Expand image"),
+      label: gt`Expand image`,
       disabled: !props.loaded || !props.imageURL,
       run: expand,
     },
     ...props.actions,
     {
       id: "image-background",
-      label: gt(
-        "{background, select, light {Background: light} dark {Background: dark} other {Background: automatic}}",
-        { background },
-      ),
+      label: gt`${select({ background }, { light: "Background: light", dark: "Background: dark", other: "Background: automatic" })}`,
       run: () =>
         setBackground((value) =>
           value === "automatic" ? "light" : value === "light" ? "dark" : "automatic",
@@ -165,7 +162,7 @@ function ScientImageControlsForSource({ ref, ...props }: ScientImageControlsProp
       ? [
           {
             id: "retry-image",
-            label: gt("Refresh image"),
+            label: gt`Refresh image`,
             run: expanded ? loadViewer : props.onRetry,
           },
         ]
@@ -277,12 +274,12 @@ function ScientImageControlsForSource({ ref, ...props }: ScientImageControlsProp
             "opacity-0 group-hover/scient-image:opacity-100 focus-within:opacity-100",
         )}
       >
-        <VisualCardToolbar label={gt("Image actions")}>
+        <VisualCardToolbar label={gt`Image actions`}>
           <Tooltip>
             <TooltipTrigger
               render={
                 <Button
-                  aria-label={gt("Expand image")}
+                  aria-label={gt`Expand image`}
                   disabled={!props.loaded || !props.imageURL}
                   onClick={expand}
                   size="icon-xs"
@@ -366,7 +363,7 @@ function ScientImageControlsForSource({ ref, ...props }: ScientImageControlsProp
               role="status"
               className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 text-sm text-muted-foreground"
             >
-              {viewer?.error ? viewer.error : gt("Loading image…")}
+              {viewer?.error ? viewer.error : gt`Loading image…`}
               {viewer?.error ? (
                 <Button type="button" size="xs" variant="outline" onClick={loadViewer}>
                   <T>Try again</T>

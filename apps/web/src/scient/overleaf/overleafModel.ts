@@ -1,7 +1,7 @@
 // SCIENT-OWNED: what the Overleaf screens say, decided from the server's fixed
 // categories. Pure functions, so every line a person sees is tested here.
 import { overleafFilesystemRefusalText, overleafNameProblem } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, plural, part, select, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
@@ -199,10 +199,7 @@ export function overleafChipView(
       detail:
         marked > 0
           ? resolve(
-              msg(
-                "{count, plural, one {{count} file still has Overleaf conflicts to settle.} other {{count} files still have Overleaf conflicts to settle.}}",
-                { count: marked },
-              ),
+              msg`${plural({ count: marked }, { one: part`${{ count: marked }} file still has Overleaf conflicts to settle.`, other: part`${{ count: marked }} files still have Overleaf conflicts to settle.` })}`,
             )
           : resolve(msg("A file an earlier sync left half done needs a decision.")),
     };
@@ -221,9 +218,7 @@ export function overleafChipView(
       state: "problem",
       label: resolve(msg("Overleaf problem")),
       detail: resolve(
-        msg("Scient couldn't read the folder ({reason})", {
-          reason: refusalText({ reason: status.local.reason }, "sync", false, resolve),
-        }),
+        msg`Scient couldn't read the folder (${{ reason: refusalText({ reason: status.local.reason }, "sync", false, resolve) }})`,
       ),
     };
   }
@@ -237,16 +232,10 @@ export function overleafChipView(
         edits > 0
           ? remote === "changed"
             ? resolve(
-                msg(
-                  "{count, plural, one {{count} change to send. Overleaf changed too.} other {{count} changes to send. Overleaf changed too.}}",
-                  { count: edits },
-                ),
+                msg`${plural({ count: edits }, { one: part`${{ count: edits }} change to send. Overleaf changed too.`, other: part`${{ count: edits }} changes to send. Overleaf changed too.` })}`,
               )
             : resolve(
-                msg(
-                  "{count, plural, one {{count} change to send.} other {{count} changes to send.}}",
-                  { count: edits },
-                ),
+                msg`${plural({ count: edits }, { one: part`${{ count: edits }} change to send.`, other: part`${{ count: edits }} changes to send.` })}`,
               )
           : resolve(msg("An earlier sync didn't finish. The next sync finishes it.")),
     };
@@ -294,7 +283,7 @@ export function refusalText(
   return (
     knownRefusalText(refusal, action, afterProgress, resolve) ??
     refusal.message ??
-    resolve(msg("Sync stopped ({reason}).", { reason: refusal.reason }))
+    resolve(msg`Sync stopped (${{ reason: refusal.reason }}).`)
   );
 }
 
@@ -492,55 +481,34 @@ function knownRefusalText(
     case "candidate-file-too-large":
     case "remote-file-too-large":
       return resolve(
-        msg(
-          "{hasPaths, select, yes {A file is over Overleaf's 50 MB limit ({paths}).} other {A file is over Overleaf's 50 MB limit.}}",
-          at,
-        ),
+        msg`${select({ hasPaths: at.hasPaths }, { yes: part`A file is over Overleaf's 50 MB limit (${{ paths: at.paths }}).`, other: "A file is over Overleaf's 50 MB limit." })}`,
       );
     case "local-only-limit":
       return resolve(msg("Too many files are kept only here. Choose a narrower folder."));
     case "unstable":
       return resolve(
-        msg(
-          "{hasPaths, select, yes {A file changed while Scient read it ({paths}). Sync again.} other {A file changed while Scient read it. Sync again.}}",
-          at,
-        ),
+        msg`${select({ hasPaths: at.hasPaths }, { yes: part`A file changed while Scient read it (${{ paths: at.paths }}). Sync again.`, other: "A file changed while Scient read it. Sync again." })}`,
       );
     case "unreadable":
       return resolve(
-        msg(
-          "{hasPaths, select, yes {Scient couldn't read a file ({paths}).} other {Scient couldn't read a file.}}",
-          at,
-        ),
+        msg`${select({ hasPaths: at.hasPaths }, { yes: part`Scient couldn't read a file (${{ paths: at.paths }}).`, other: "Scient couldn't read a file." })}`,
       );
     case "not-a-file":
       return resolve(
-        msg(
-          "{hasPaths, select, yes {A synced file is now a link or a folder ({paths}).} other {A synced file is now a link or a folder.}}",
-          at,
-        ),
+        msg`${select({ hasPaths: at.hasPaths }, { yes: part`A synced file is now a link or a folder (${{ paths: at.paths }}).`, other: "A synced file is now a link or a folder." })}`,
       );
     case "lfs-pointer":
       return resolve(
-        msg(
-          "{hasPaths, select, yes {A Git LFS pointer can't be synced ({paths}).} other {A Git LFS pointer can't be synced.}}",
-          at,
-        ),
+        msg`${select({ hasPaths: at.hasPaths }, { yes: part`A Git LFS pointer can't be synced (${{ paths: at.paths }}).`, other: "A Git LFS pointer can't be synced." })}`,
       );
     case "managed-excluded":
       return resolve(
-        msg(
-          "{hasPaths, select, yes {A synced file is now inside a nested repository ({paths}).} other {A synced file is now inside a nested repository.}}",
-          at,
-        ),
+        msg`${select({ hasPaths: at.hasPaths }, { yes: part`A synced file is now inside a nested repository (${{ paths: at.paths }}).`, other: "A synced file is now inside a nested repository." })}`,
       );
     case "release-held":
       return refusal.path
         ? resolve(
-            msg(
-              "{path} can't be sent anyway: another file waiting for its conflicts keeps its place on Overleaf. Settle that file first.",
-              { path: refusal.path },
-            ),
+            msg`${{ path: refusal.path }} can't be sent anyway: another file waiting for its conflicts keeps its place on Overleaf. Settle that file first.`,
           )
         : resolve(
             msg(
@@ -551,40 +519,25 @@ function knownRefusalText(
     case "path-alias":
     case "alias-rename":
       return resolve(
-        msg(
-          "{hasPaths, select, yes {Two names differ only by letter case or accents ({paths}). Rename one and sync again.} other {Two names differ only by letter case or accents. Rename one and sync again.}}",
-          at,
-        ),
+        msg`${select({ hasPaths: at.hasPaths }, { yes: part`Two names differ only by letter case or accents (${{ paths: at.paths }}). Rename one and sync again.`, other: "Two names differ only by letter case or accents. Rename one and sync again." })}`,
       );
     case "held-file-clash":
       return resolve(
-        msg(
-          "{hasPaths, select, yes {A file waiting for its conflict marks keeps its place on Overleaf, where this sync puts another file or folder ({paths}). Settle its marks, or move the other one.} other {A file waiting for its conflict marks keeps its place on Overleaf, where this sync puts another file or folder. Settle its marks, or move the other one.}}",
-          at,
-        ),
+        msg`${select({ hasPaths: at.hasPaths }, { yes: part`A file waiting for its conflict marks keeps its place on Overleaf, where this sync puts another file or folder (${{ paths: at.paths }}). Settle its marks, or move the other one.`, other: "A file waiting for its conflict marks keeps its place on Overleaf, where this sync puts another file or folder. Settle its marks, or move the other one." })}`,
       );
     case "not-selectable":
     case "not-local-only":
       return resolve(
-        msg(
-          "{hasPaths, select, yes {A file chosen for this sync changed or is gone ({paths}). Check the changes again, then sync.} other {A file chosen for this sync changed or is gone. Check the changes again, then sync.}}",
-          at,
-        ),
+        msg`${select({ hasPaths: at.hasPaths }, { yes: part`A file chosen for this sync changed or is gone (${{ paths: at.paths }}). Check the changes again, then sync.`, other: "A file chosen for this sync changed or is gone. Check the changes again, then sync." })}`,
       );
     case "remote-forbidden":
       return resolve(
-        msg(
-          "{hasPaths, select, yes {Overleaf sent something Scient won't write: a link, a repository or a Git LFS pointer ({paths}).} other {Overleaf sent something Scient won't write: a link, a repository or a Git LFS pointer.}}",
-          at,
-        ),
+        msg`${select({ hasPaths: at.hasPaths }, { yes: part`Overleaf sent something Scient won't write: a link, a repository or a Git LFS pointer (${{ paths: at.paths }}).`, other: "Overleaf sent something Scient won't write: a link, a repository or a Git LFS pointer." })}`,
       );
     case "unreviewed-path":
     case "remote-collides-with-excluded":
       return resolve(
-        msg(
-          "{hasPaths, select, yes {Overleaf has a file where this folder keeps something unsynced ({paths}). Move or rename it.} other {Overleaf has a file where this folder keeps something unsynced. Move or rename it.}}",
-          at,
-        ),
+        msg`${select({ hasPaths: at.hasPaths }, { yes: part`Overleaf has a file where this folder keeps something unsynced (${{ paths: at.paths }}). Move or rename it.`, other: "Overleaf has a file where this folder keeps something unsynced. Move or rename it." })}`,
       );
     case "git-folder":
       return resolve(msg("The folder is inside Git's own folders."));
@@ -620,16 +573,10 @@ function knownRefusalText(
       if (refusal.path) {
         return afterProgress
           ? resolve(
-              msg(
-                "{path} has unsaved edits or a save that needs review. If the file was deleted, keep or discard its edits in the editor, then try again.",
-                { path: refusal.path },
-              ),
+              msg`${{ path: refusal.path }} has unsaved edits or a save that needs review. If the file was deleted, keep or discard its edits in the editor, then try again.`,
             )
           : resolve(
-              msg(
-                "{path} has unsaved edits or a save that needs review. If the file was deleted, keep or discard its edits in the editor, then try again. Nothing was changed.",
-                { path: refusal.path },
-              ),
+              msg`${{ path: refusal.path }} has unsaved edits or a save that needs review. If the file was deleted, keep or discard its edits in the editor, then try again. Nothing was changed.`,
             );
       }
       return afterProgress
@@ -729,9 +676,7 @@ function heldPaths(
 
 /** Held files wait while everything else syncs; they are always named (design section 4.2). */
 function heldLine(held: ReadonlyArray<string>, resolve: MessageResolver): string {
-  return resolve(
-    msg("Waiting for conflict marks to be settled: {paths}.", { paths: held.join(", ") }),
-  );
+  return resolve(msg`Waiting for conflict marks to be settled: ${{ paths: held.join(", ") }}.`);
 }
 
 /** Every held folder file is named, including clean files waiting on ambiguous identities. */
@@ -746,16 +691,10 @@ export function reviewHeldLines(
     ...review.heldWithMarked.map(({ path, markedPaths }) =>
       markedPaths.length > 0
         ? resolve(
-            msg(
-              "{count, plural, one {{path} waits with {marked}, which still has conflict marks: Scient can't tell whether the file moved. Settle {marked}, then sync again.} other {{path} waits with {marked}, which still have conflict marks: Scient can't tell whether the file moved. Settle {marked}, then sync again.}}",
-              { count: markedPaths.length, path, marked: markedPaths.join(", ") },
-            ),
+            msg`${plural({ count: markedPaths.length }, { one: part`${{ path }} waits with ${{ marked: markedPaths.join(", ") }}, which still has conflict marks: Scient can't tell whether the file moved. Settle ${{ marked: markedPaths.join(", ") }}, then sync again.`, other: part`${{ path }} waits with ${{ marked: markedPaths.join(", ") }}, which still have conflict marks: Scient can't tell whether the file moved. Settle ${{ marked: markedPaths.join(", ") }}, then sync again.` })}`,
           )
         : resolve(
-            msg(
-              "{path} is held because Scient can't tell whether marked work moved to it. Settle the conflict marks, then sync again.",
-              { path },
-            ),
+            msg`${{ path }} is held because Scient can't tell whether marked work moved to it. Settle the conflict marks, then sync again.`,
           ),
     ),
   ];
@@ -797,29 +736,19 @@ function countsTitle(
   if (incoming === 0 && outgoing === 0)
     return held > 0
       ? resolve(
-          msg(
-            "{count, plural, one {{count} file waits for conflicts} other {{count} files wait for conflicts}}",
-            { count: held },
-          ),
+          msg`${plural({ count: held }, { one: part`${{ count: held }} file waits for conflicts`, other: part`${{ count: held }} files wait for conflicts` })}`,
         )
       : resolve(msg("Up to date with Overleaf"));
   if (incoming > 0 && outgoing > 0)
     return resolve(
-      msg(
-        "{incoming, plural, one {{incoming} file came in} other {{incoming} files came in}}, {outgoing, plural, one {{outgoing} was sent} other {{outgoing} were sent}}",
-        { incoming, outgoing },
-      ),
+      msg`${plural({ incoming }, { one: part`${{ incoming }} file came in`, other: part`${{ incoming }} files came in` })}, ${plural({ outgoing }, { one: part`${{ outgoing }} was sent`, other: part`${{ outgoing }} were sent` })}`,
     );
   if (incoming > 0)
     return resolve(
-      msg("{count, plural, one {{count} file came in} other {{count} files came in}}", {
-        count: incoming,
-      }),
+      msg`${plural({ count: incoming }, { one: part`${{ count: incoming }} file came in`, other: part`${{ count: incoming }} files came in` })}`,
     );
   return resolve(
-    msg("{count, plural, one {{count} file was sent} other {{count} files were sent}}", {
-      count: outgoing,
-    }),
+    msg`${plural({ count: outgoing }, { one: part`${{ count: outgoing }} file was sent`, other: part`${{ count: outgoing }} files were sent` })}`,
   );
 }
 
@@ -835,16 +764,10 @@ function warningLines(
     lines.push(
       renames.length === 1 && renames[0]?.from && renames[0].to
         ? resolve(
-            msg(
-              "Renamed {from} to {to}. Overleaf drops comments and tracked changes on renamed files.",
-              { from: renames[0].from, to: renames[0].to },
-            ),
+            msg`Renamed ${{ from: renames[0].from }} to ${{ to: renames[0].to }}. Overleaf drops comments and tracked changes on renamed files.`,
           )
         : resolve(
-            msg(
-              "{count, plural, one {Renamed {count} file. Overleaf drops comments and tracked changes on renamed files.} other {Renamed {count} files. Overleaf drops comments and tracked changes on renamed files.}}",
-              { count: renames.length },
-            ),
+            msg`${plural({ count: renames.length }, { one: part`Renamed ${{ count: renames.length }} file. Overleaf drops comments and tracked changes on renamed files.`, other: part`Renamed ${{ count: renames.length }} files. Overleaf drops comments and tracked changes on renamed files.` })}`,
           ),
     );
   }
@@ -854,15 +777,12 @@ function warningLines(
   // Said with the files: an older version replaces collaborators' newer text on Overleaf.
   if (older.length === 1 && older[0]?.path)
     lines.push(
-      resolve(msg("Sent a version of {path} that Overleaf had before.", { path: older[0].path })),
+      resolve(msg`Sent a version of ${{ path: older[0].path }} that Overleaf had before.`),
     );
   else if (older.length > 0)
     lines.push(
       resolve(
-        msg(
-          "{count, plural, one {Sent versions of {count} file that Overleaf had before.} other {Sent versions of {count} files that Overleaf had before.}}",
-          { count: older.length },
-        ),
+        msg`${plural({ count: older.length }, { one: part`Sent versions of ${{ count: older.length }} file that Overleaf had before.`, other: part`Sent versions of ${{ count: older.length }} files that Overleaf had before.` })}`,
       ),
     );
   for (const warning of review.warnings) {
@@ -886,7 +806,7 @@ function warningLines(
   }
   for (const warning of review.warnings) {
     if (warning.kind === "too-large-to-edit" && warning.path) {
-      lines.push(resolve(msg("{path} is too big to edit on Overleaf.", { path: warning.path })));
+      lines.push(resolve(msg`${{ path: warning.path }} is too big to edit on Overleaf.`));
     }
   }
   return lines;
@@ -922,10 +842,7 @@ function publicationLine(
         case "markers":
           return {
             line: resolve(
-              msg(
-                "{count, plural, one {Nothing was sent: {count} file still has conflict marks. Settle them and sync again.} other {Nothing was sent: {count} files still have conflict marks. Settle them and sync again.}}",
-                { count: held.length || 1 },
-              ),
+              msg`${plural({ count: held.length || 1 }, { one: part`Nothing was sent: ${{ count: held.length || 1 }} file still has conflict marks. Settle them and sync again.`, other: part`Nothing was sent: ${{ count: held.length || 1 }} files still have conflict marks. Settle them and sync again.` })}`,
             ),
             tone: "warning",
           };
@@ -978,9 +895,7 @@ function publicationLine(
                   ),
                 )
               : resolve(
-                  msg("Nothing was sent. {reason}", {
-                    reason: refusalText({ reason: publication.reason }, "sync", false, resolve),
-                  }),
+                  msg`Nothing was sent. ${{ reason: refusalText({ reason: publication.reason }, "sync", false, resolve) }}`,
                 ),
         tone: "warning",
       };
@@ -1023,17 +938,12 @@ function contextLines(
     );
   } else if (activity.length === 1) {
     lines.push(
-      resolve(
-        msg("Another agent is working in this copy: {title}.", { title: activity[0]!.title }),
-      ),
+      resolve(msg`Another agent is working in this copy: ${{ title: activity[0]!.title }}.`),
     );
   } else if (activity.length > 1) {
     lines.push(
       resolve(
-        msg(
-          "{count, plural, one {{count} other agent is working in this copy.} other {{count} other agents are working in this copy.}}",
-          { count: activity.length },
-        ),
+        msg`${plural({ count: activity.length }, { one: part`${{ count: activity.length }} other agent is working in this copy.`, other: part`${{ count: activity.length }} other agents are working in this copy.` })}`,
       ),
     );
   }
@@ -1103,10 +1013,7 @@ function unfinishedApplyView(
       ...(result.interrupted > 0
         ? [
             resolve(
-              msg(
-                "{count, plural, one {Writing stopped partway in {count} file. The next sync shows them as conflicts to settle.} other {Writing stopped partway in {count} files. The next sync shows them as conflicts to settle.}}",
-                { count: result.interrupted },
-              ),
+              msg`${plural({ count: result.interrupted }, { one: part`Writing stopped partway in ${{ count: result.interrupted }} file. The next sync shows them as conflicts to settle.`, other: part`Writing stopped partway in ${{ count: result.interrupted }} files. The next sync shows them as conflicts to settle.` })}`,
             ),
           ]
         : result.markerPaths.length === 0
@@ -1147,10 +1054,7 @@ export function overleafResultView(
         ...(result.interrupted > 0
           ? [
               resolve(
-                msg(
-                  "{count, plural, one {An interrupted sync left {count} file to settle.} other {An interrupted sync left {count} files to settle.}}",
-                  { count: result.interrupted },
-                ),
+                msg`${plural({ count: result.interrupted }, { one: part`An interrupted sync left ${{ count: result.interrupted }} file to settle.`, other: part`An interrupted sync left ${{ count: result.interrupted }} files to settle.` })}`,
               ),
             ]
           : []),
@@ -1168,10 +1072,7 @@ export function overleafResultView(
       const count = result.review.conflicts.length;
       return {
         title: resolve(
-          msg(
-            "{count, plural, one {{count} conflict with Overleaf} other {{count} conflicts with Overleaf}}",
-            { count },
-          ),
+          msg`${plural({ count }, { one: part`${{ count }} conflict with Overleaf`, other: part`${{ count }} conflicts with Overleaf` })}`,
         ),
         lines: [
           ...progress,
@@ -1272,23 +1173,14 @@ export function unreadableRecordLines(
   const holds =
     record.holds === "linking"
       ? resolve(
-          msg(
-            "{until, select, held {Until then, Scient won't link folders.} other {Until it's set aside, Scient won't link folders.}}",
-            { until },
-          ),
+          msg`${select({ until }, { held: "Until then, Scient won't link folders.", other: "Until it's set aside, Scient won't link folders." })}`,
         )
       : record.holds === "every-checkout"
         ? resolve(
-            msg(
-              "{until, select, held {Until then, Scient won't link folders or change any project's files in bulk, for example when switching branches.} other {Until it's set aside, Scient won't link folders or change any project's files in bulk, for example when switching branches.}}",
-              { until },
-            ),
+            msg`${select({ until }, { held: "Until then, Scient won't link folders or change any project's files in bulk, for example when switching branches.", other: "Until it's set aside, Scient won't link folders or change any project's files in bulk, for example when switching branches." })}`,
           )
         : resolve(
-            msg(
-              "{until, select, held {Until then, Scient won't link folders or change this project's files in bulk, for example when switching branches.} other {Until it's set aside, Scient won't link folders or change this project's files in bulk, for example when switching branches.}}",
-              { until },
-            ),
+            msg`${select({ until }, { held: "Until then, Scient won't link folders or change this project's files in bulk, for example when switching branches.", other: "Until it's set aside, Scient won't link folders or change this project's files in bulk, for example when switching branches." })}`,
           );
   return { state, holds };
 }
@@ -1315,25 +1207,25 @@ export function undoChangeLabel(
 ): string {
   switch (change.kind) {
     case "modified":
-      return resolve(msg("Restore", { $context: "undo action for a file a send modified" }));
+      return resolve(msg({ context: "undo action for a file a send modified" })`Restore`);
     case "added":
-      return resolve(msg("Remove", { $context: "undo action for a file a send added" }));
+      return resolve(msg({ context: "undo action for a file a send added" })`Remove`);
     case "deleted":
-      return resolve(msg("Recreate", { $context: "undo action for a file a send deleted" }));
+      return resolve(msg({ context: "undo action for a file a send deleted" })`Recreate`);
     case "renamed":
-      return resolve(msg("Rename back", { $context: "undo action for a file a send renamed" }));
+      return resolve(msg({ context: "undo action for a file a send renamed" })`Rename back`);
   }
 }
 
 const UNDO_SKIPPED: Record<
   Extract<ScientOverleafUndoResult, { _tag: "undone" }>["skipped"][number]["reason"],
-  string
+  string | Msg
 > = {
-  changed: msg("edited since", { $context: "why undo left a file as it is" }),
-  "already-undone": msg("already back", { $context: "why undo left a file as it is" }),
-  "name-clash": msg("name in use", { $context: "why undo left a file as it is" }),
-  "too-large": msg("too large", { $context: "why undo left a file as it is" }),
-  "kept-only-here": msg("kept only here", { $context: "why undo left a file as it is" }),
+  changed: msg({ context: "why undo left a file as it is" })`edited since`,
+  "already-undone": msg({ context: "why undo left a file as it is" })`already back`,
+  "name-clash": msg({ context: "why undo left a file as it is" })`name in use`,
+  "too-large": msg({ context: "why undo left a file as it is" })`too large`,
+  "kept-only-here": msg({ context: "why undo left a file as it is" })`kept only here`,
 };
 
 const UNDO_NOT_ELIGIBLE: Record<
@@ -1380,28 +1272,26 @@ export function overleafUndoView(
           ? []
           : [
               resolve(
-                msg("Left as it is: {files}.", {
+                msg`Left as it is: ${{
                   files: result.skipped
                     .map((skip) => `${skip.path} (${resolve(UNDO_SKIPPED[skip.reason])})`)
                     .join(", "),
-                }),
+                }}.`,
               ),
             ];
       const effects = [
         ...(result.removed.length > 0
-          ? [resolve(msg("Removed locally: {paths}.", { paths: result.removed.join(", ") }))]
+          ? [resolve(msg`Removed locally: ${{ paths: result.removed.join(", ") }}.`)]
           : []),
         ...(result.restored.length > 0
           ? [
               resolve(
-                msg("Put back an earlier version locally: {paths}.", {
-                  paths: result.restored.join(", "),
-                }),
+                msg`Put back an earlier version locally: ${{ paths: result.restored.join(", ") }}.`,
               ),
             ]
           : []),
         ...(result.recreated.length > 0
-          ? [resolve(msg("Recreated locally: {paths}.", { paths: result.recreated.join(", ") }))]
+          ? [resolve(msg`Recreated locally: ${{ paths: result.recreated.join(", ") }}.`)]
           : []),
       ];
       // The sync after the undo: what it sent and any conflict it stopped at, or that

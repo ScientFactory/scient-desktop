@@ -31,8 +31,8 @@ export function ProviderAuthorizationCodeForm(props: {
         aria-label={
           props.inputLabel ??
           (props.responseKind === "callback_url"
-            ? gt("{provider} sign-in redirect URL", { provider: props.providerName })
-            : gt("{provider} one-time authorization code", { provider: props.providerName }))
+            ? gt`${{ provider: props.providerName }} sign-in redirect URL`
+            : gt`${{ provider: props.providerName }} one-time authorization code`)
         }
         autoCapitalize="none"
         autoComplete="off"
@@ -42,8 +42,8 @@ export function ProviderAuthorizationCodeForm(props: {
         placeholder={
           props.placeholder ??
           (props.responseKind === "callback_url"
-            ? gt("Paste the full redirect URL")
-            : gt("Paste authorization code"))
+            ? gt`Paste the full redirect URL`
+            : gt`Paste authorization code`)
         }
         spellCheck={false}
         type={props.secret ? "password" : "text"}
@@ -90,8 +90,8 @@ export function ProviderAuthorizationCodeDisclosure(props: {
       >
         {props.expanded ? <ChevronUpIcon aria-hidden /> : <ChevronDownIcon aria-hidden />}
         {props.responseKind === "callback_url"
-          ? gt("Signing in on another computer?")
-          : gt("Have a sign-in code?")}
+          ? gt`Signing in on another computer?`
+          : gt`Have a sign-in code?`}
       </Button>
       {props.expanded ? (
         <div className="space-y-2" id={formId}>
@@ -107,8 +107,8 @@ export function ProviderAuthorizationCodeDisclosure(props: {
             onSubmit={props.onSubmit}
             placeholder={
               props.responseKind === "callback_url"
-                ? gt("Paste the full redirect URL")
-                : gt("Paste sign-in code")
+                ? gt`Paste the full redirect URL`
+                : gt`Paste sign-in code`
             }
             providerName={props.providerName}
             responseKind={props.responseKind ?? "code"}

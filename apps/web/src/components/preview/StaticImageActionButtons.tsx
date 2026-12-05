@@ -31,8 +31,8 @@ function StaticImageActionButton(props: StaticImageActionButtonProps) {
   const gt = useGT();
   const [running, setRunning] = useState(false);
   const isCopy = props.action === "copy";
-  const idleLabel = isCopy ? gt("Copy image") : gt("Download original");
-  const runningLabel = isCopy ? gt("Copying image…") : gt("Preparing download…");
+  const idleLabel = isCopy ? gt`Copy image` : gt`Download original`;
+  const runningLabel = isCopy ? gt`Copying image…` : gt`Preparing download…`;
 
   const runAction = async () => {
     if (running || props.assetUrl === null) return;
@@ -45,7 +45,7 @@ function StaticImageActionButton(props: StaticImageActionButtonProps) {
             await copyStaticImage(props.assetUrl);
             addThreadToast(props.threadRef, {
               type: "success",
-              title: gt("Image copied"),
+              title: gt`Image copied`,
               timeout: 1_800,
             });
           } else {
@@ -55,8 +55,8 @@ function StaticImageActionButton(props: StaticImageActionButtonProps) {
           console.error(`[preview] ${isCopy ? "Copy image" : "Download original"} failed`, cause);
           addThreadToast(props.threadRef, {
             type: "error",
-            title: isCopy ? gt("Unable to copy image") : gt("Unable to download image"),
-            description: cause instanceof Error ? cause.message : gt("The image action failed."),
+            title: isCopy ? gt`Unable to copy image` : gt`Unable to download image`,
+            description: cause instanceof Error ? cause.message : gt`The image action failed.`,
           });
         }
       }

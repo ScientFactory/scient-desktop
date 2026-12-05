@@ -394,6 +394,10 @@ describe("Oh My Pi provider executable checks", () => {
         ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(1),
           exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+          exitStatus: Effect.map(Effect.succeed(ChildProcessSpawner.ExitCode(0)), (code) => ({
+            _tag: "Exited" as const,
+            code,
+          })),
           isRunning: Effect.succeed(false),
           kill: () => Effect.void,
           unref: Effect.succeed(Effect.void),
@@ -511,6 +515,7 @@ describe("Oh My Pi provider executable checks", () => {
             ChildProcessSpawner.makeHandle({
               pid: ChildProcessSpawner.ProcessId(1),
               exitCode: Effect.never,
+              exitStatus: Effect.map(Effect.never, (code) => ({ _tag: "Exited" as const, code })),
               isRunning: Effect.succeed(true),
               kill: () => Effect.void,
               unref: Effect.succeed(Effect.void),

@@ -212,7 +212,7 @@ export function RecordingPlayer({
       max={1}
       step={0.05}
       value={volume}
-      aria-label={gt("Volume")}
+      aria-label={gt`Volume`}
       className={`settings-slider ${className}`}
       style={sliderFill(muted ? 0 : volume)}
       onChange={(event) => {
@@ -293,7 +293,7 @@ export function RecordingPlayer({
         <Button
           variant="ghost"
           size="icon-sm"
-          aria-label={playing ? gt("Pause playback") : gt("Play recording")}
+          aria-label={playing ? gt`Pause playback` : gt`Play recording`}
           onClick={() => void toggle()}
         >
           {playing ? <PauseIcon /> : <PlayIcon />}
@@ -302,7 +302,7 @@ export function RecordingPlayer({
           variant="ghost"
           size="xs"
           data-recording-skip
-          aria-label={gt("Back 15 seconds")}
+          aria-label={gt`Back 15 seconds`}
           onClick={() => seek(time - 15)}
         >
           −15
@@ -311,7 +311,7 @@ export function RecordingPlayer({
           variant="ghost"
           size="xs"
           data-recording-skip
-          aria-label={gt("Forward 15 seconds")}
+          aria-label={gt`Forward 15 seconds`}
           onClick={() => seek(time + 15)}
         >
           +15
@@ -326,11 +326,8 @@ export function RecordingPlayer({
           value={Math.min(time, duration)}
           disabled={!duration}
           onChange={(event) => seek(event.currentTarget.valueAsNumber)}
-          aria-label={timeline ? gt("Session timeline") : gt("Playback position")}
-          aria-valuetext={gt("{position} of {duration}", {
-            position: recordingTime(time),
-            duration: recordingTime(duration),
-          })}
+          aria-label={timeline ? gt`Session timeline` : gt`Playback position`}
+          aria-valuetext={gt`${{ position: recordingTime(time) }} of ${{ duration: recordingTime(duration) }}`}
           onKeyDown={(event) => {
             if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
             event.preventDefault();
@@ -345,7 +342,7 @@ export function RecordingPlayer({
           size="icon-sm"
           data-player-key="m"
           data-recording-wide-volume
-          aria-label={gt("Mute (M)")}
+          aria-label={gt`Mute (M)`}
           aria-pressed={muted}
           onClick={toggleMute}
         >
@@ -356,9 +353,7 @@ export function RecordingPlayer({
           <div className="recording-volume-menu">
             <Popover>
               <PopoverTrigger
-                render={
-                  <Button variant="ghost" size="icon-sm" aria-label={gt("Volume controls")} />
-                }
+                render={<Button variant="ghost" size="icon-sm" aria-label={gt`Volume controls`} />}
               >
                 {volumeIcon}
               </PopoverTrigger>
@@ -367,7 +362,7 @@ export function RecordingPlayer({
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    aria-label={gt("Mute (M)")}
+                    aria-label={gt`Mute (M)`}
                     aria-pressed={muted}
                     onClick={toggleMute}
                   >
@@ -380,7 +375,7 @@ export function RecordingPlayer({
           </div>
         )}
         <RecordingSelect
-          label={gt("Playback speed")}
+          label={gt`Playback speed`}
           portalContainer={fullscreen ? stage : undefined}
           value={rate}
           options={["0.75", "1", "1.25", "1.5", "2"].map((value) => ({
@@ -398,7 +393,7 @@ export function RecordingPlayer({
               variant="ghost"
               size="icon-sm"
               data-player-key="t"
-              aria-label={gt("Theater (T)")}
+              aria-label={gt`Theater (T)`}
               aria-pressed={theater}
               onClick={onTheater}
             >
@@ -409,7 +404,7 @@ export function RecordingPlayer({
               variant="ghost"
               size="icon-sm"
               data-player-key="f"
-              aria-label={gt("Full screen (F)")}
+              aria-label={gt`Full screen (F)`}
               aria-pressed={fullscreen}
               onClick={() => void toggleFullscreen()}
             >
@@ -422,7 +417,7 @@ export function RecordingPlayer({
                 aria-pressed={captions}
                 onClick={() => setCaptions(!captions)}
               >
-                {gt("Captions (C)")}
+                {gt`Captions (C)`}
               </Button>
             )}
           </>
@@ -430,17 +425,17 @@ export function RecordingPlayer({
       </div>
       {fullscreenError && (
         <p role="status" className="px-3 text-xs text-muted-foreground">
-          {gt("Could not enter full screen")}
+          {gt`Could not enter full screen`}
         </p>
       )}
       {frontier !== undefined && duration > 0 && frontier < duration && (
         <div className="px-3 pb-2 text-xs text-muted-foreground">
-          {gt("Transcribed through {time}", { time: recordingTime(frontier) })}
+          {gt`Transcribed through ${{ time: recordingTime(frontier) }}`}
         </div>
       )}
       {error && (
         <p role="status" className="px-3 pb-3 text-xs text-muted-foreground">
-          {gt("Could not play the recording")}
+          {gt`Could not play the recording`}
         </p>
       )}
     </div>

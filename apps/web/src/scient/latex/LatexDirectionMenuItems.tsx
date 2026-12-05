@@ -32,7 +32,7 @@ export function LatexDirectionMenuItems({
         <DockCommandRadioItem
           key={direction}
           value={direction}
-          aria-label={direction === "ltr" ? gt("Left to right") : gt("Right to left")}
+          aria-label={direction === "ltr" ? gt`Left to right` : gt`Right to left`}
           disabled={disabled || !editor?.isEditable || !selected}
           onClick={() => {
             if (!editor || disabled || !editor.isEditable) return;

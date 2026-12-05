@@ -219,7 +219,7 @@ export function useComputeSessionStart(input: {
     }).catch((error: unknown) => {
       toastManager.add({
         type: "error",
-        title: m(msg("Unable to stop {name}", { name: session.label })),
+        title: m(msg`Unable to stop ${{ name: session.label }}`),
         description: error instanceof Error ? error.message : m(msg("The stop request failed.")),
       });
       return null;
@@ -245,7 +245,7 @@ export function useComputeSessionStart(input: {
       return;
     }
     if (!isAtomCommandInterrupted(result))
-      reportComputeFailure(m(msg("Unable to stop {name}", { name: session.label })), result);
+      reportComputeFailure(m(msg`Unable to stop ${{ name: session.label }}`), result);
   };
 
   return {
@@ -292,7 +292,7 @@ export function ComputeCapacityMenu(props: {
       </MenuTrigger>
       <MenuPopup align="start" side="bottom" className="min-w-64">
         {props.start.capacitySessions.length === 0 ? (
-          <MenuItem disabled>{gt("No running sessions in this project")}</MenuItem>
+          <MenuItem disabled>{gt`No running sessions in this project`}</MenuItem>
         ) : (
           props.start.capacitySessions.map((session) => (
             <MenuItem

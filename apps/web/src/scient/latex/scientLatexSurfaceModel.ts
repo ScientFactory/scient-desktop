@@ -10,7 +10,7 @@ import type {
 import { clampScientSplitFraction } from "~/scient/layout/scientSplitFraction";
 
 import { isActiveLatexInstall } from "./latexToolchainSetupModel";
-import { msg } from "gt-react";
+import { msg, plural, part, type Msg } from "gt-react";
 import { m, type MessageResolver } from "~/i18n/messages";
 
 /**
@@ -26,10 +26,10 @@ export const LATEX_PREVIEW_MODES = ["source", "split", "visual", "pdf"] as const
 export type ScientLatexPreviewMode = (typeof LATEX_PREVIEW_MODES)[number];
 
 /** `msg()` strings: resolve them with `useMessages()` where they are shown. */
-export const LATEX_PREVIEW_MODE_LABELS: Readonly<Record<ScientLatexPreviewMode, string>> = {
-  source: msg("Source", { $context: "LaTeX view mode" }),
-  split: msg("Split", { $context: "LaTeX view mode" }),
-  visual: msg("Visual", { $context: "LaTeX view mode" }),
+export const LATEX_PREVIEW_MODE_LABELS: Readonly<Record<ScientLatexPreviewMode, string | Msg>> = {
+  source: msg({ context: "LaTeX view mode" })`Source`,
+  split: msg({ context: "LaTeX view mode" })`Split`,
+  visual: msg({ context: "LaTeX view mode" })`Visual`,
   pdf: "PDF",
 };
 
@@ -76,16 +76,11 @@ function latexInstallingPackagesLabel(
   resolve: MessageResolver,
 ): string {
   if (packages.length <= MAX_NAMED_INSTALLING_PACKAGES) {
-    return resolve(
-      msg("Installing LaTeX packages: {packages}…", { packages: packages.join(", ") }),
-    );
+    return resolve(msg`Installing LaTeX packages: ${{ packages: packages.join(", ") }}…`);
   }
   const named = packages.slice(0, MAX_NAMED_INSTALLING_PACKAGES).join(", ");
   return resolve(
-    msg(
-      "{count, plural, one {Installing {count} LaTeX package: {named}…} other {Installing {count} LaTeX packages: {named}…}}",
-      { count: packages.length, named },
-    ),
+    msg`${plural({ count: packages.length }, { one: part`Installing ${{ count: packages.length }} LaTeX package: ${{ named }}…`, other: part`Installing ${{ count: packages.length }} LaTeX packages: ${{ named }}…` })}`,
   );
 }
 
@@ -99,19 +94,11 @@ function latexFirstBuildInstallingLabel(
 ): string {
   if (packages.length <= MAX_NAMED_FIRST_BUILD_PACKAGES) {
     return resolve(
-      msg("First build: installing LaTeX packages (this can take a few minutes): {packages}", {
-        packages: packages.join(", "),
-      }),
+      msg`First build: installing LaTeX packages (this can take a few minutes): ${{ packages: packages.join(", ") }}`,
     );
   }
   return resolve(
-    msg(
-      "{count, plural, one {First build: installing LaTeX packages (this can take a few minutes): {packages} and {count} more} other {First build: installing LaTeX packages (this can take a few minutes): {packages} and {count} more}}",
-      {
-        packages: packages.slice(0, MAX_NAMED_FIRST_BUILD_PACKAGES).join(", "),
-        count: packages.length - MAX_NAMED_FIRST_BUILD_PACKAGES,
-      },
-    ),
+    msg`${plural({ count: packages.length - MAX_NAMED_FIRST_BUILD_PACKAGES }, { one: part`First build: installing LaTeX packages (this can take a few minutes): ${{ packages: packages.slice(0, MAX_NAMED_FIRST_BUILD_PACKAGES).join(", ") }} and ${{ count: packages.length - MAX_NAMED_FIRST_BUILD_PACKAGES }} more`, other: part`First build: installing LaTeX packages (this can take a few minutes): ${{ packages: packages.slice(0, MAX_NAMED_FIRST_BUILD_PACKAGES).join(", ") }} and ${{ count: packages.length - MAX_NAMED_FIRST_BUILD_PACKAGES }} more` })}`,
   );
 }
 
@@ -408,7 +395,7 @@ function buildLabel(state: ScientLatexBuildState, resolve: MessageResolver): str
     case "publishing":
       return resolve(msg("Publishing…"));
     case "succeeded":
-      return resolve(msg("Built", { $context: "LaTeX build status" }));
+      return resolve(msg({ context: "LaTeX build status" })`Built`);
     case "failed":
       return resolve(msg("Build failed"));
     case "cancelled":

@@ -15,7 +15,7 @@ export type OperationCapability =
   | "skills:write"
   | "sources:read"
   | "sources:write"
-  /** Read-only access to threads in the calling thread's project. */
+  /** Read-only access to saved handoff summaries of threads in any project. */
   | "threads:read";
 
 /** Admission for one Scient tool: what the session must hold and what it acts on. */

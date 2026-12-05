@@ -143,7 +143,7 @@ export function AddServicePlugin({
     <Button
       size="icon-sm"
       variant="ghost-muted"
-      aria-label={gt("Connect {name}", { name: service.name })}
+      aria-label={gt`Connect ${{ name: service.name }}`}
       disabled={!allowed || lock.locked}
       onClick={install}
     >
@@ -173,12 +173,12 @@ function StoreRouteAction({
         onClick={install}
       >
         {lock.busy
-          ? gt("Adding…")
+          ? gt`Adding…`
           : target.driver === "codex"
-            ? gt("Add to Codex")
+            ? gt`Add to Codex`
             : target.driver === "claudeAgent"
-              ? gt("Add to Claude Code")
-              : gt("Add to Scient Agent")}
+              ? gt`Add to Claude Code`
+              : gt`Add to Scient Agent`}
       </Button>
       <ActionFeedback feedback={lock.feedback} />
     </span>
@@ -222,7 +222,7 @@ function RouteAction({
   if (route.state === "connect")
     return (
       <Button variant="ghost-primary" size="sm" onClick={() => open(route.page)}>
-        {route.family === "chatgpt" ? gt("Connect in ChatGPT") : gt("Connect on claude.ai")}
+        {route.family === "chatgpt" ? gt`Connect in ChatGPT` : gt`Connect on claude.ai`}
       </Button>
     );
   if (route.state === "add" && provider)
@@ -231,8 +231,8 @@ function RouteAction({
     return (
       <Button variant="ghost-primary" size="sm" onClick={onSignIn}>
         {route.reason === messages(NOT_SIGNED_IN_REASON)
-          ? gt("Sign in with ChatGPT")
-          : gt("Add ChatGPT")}
+          ? gt`Sign in with ChatGPT`
+          : gt`Add ChatGPT`}
       </Button>
     );
   if (route.state === "sign-in")
@@ -244,7 +244,7 @@ function RouteAction({
   return (
     <span className="shrink-0 text-xs text-muted-foreground">
       {route.state === "off" && !isAccountRoute(route)
-        ? gt("Turned off")
+        ? gt`Turned off`
         : messages(ROUTE_STATE_TEXT[route.state])}
     </span>
   );
@@ -272,7 +272,7 @@ function TurnOnInAntigravity({
         disabled={actions.locked}
         onClick={() => void actions.setEnabled(true)}
       >
-        {actions.busy ? gt("Turning on…") : gt("Turn on")}
+        {actions.busy ? gt`Turning on…` : gt`Turn on`}
       </Button>
       <ActionFeedback feedback={actions.feedback} />
     </span>
@@ -342,16 +342,16 @@ function AntigravityRuntimeStep({
         refuse: (plan) =>
           plan.nativePlugins === true
             ? null
-            : gt("This Antigravity release can't add plugins. Open Settings to choose another."),
+            : gt`This Antigravity release can't add plugins. Open Settings to choose another.`,
       });
       const runtime = next.connection?.runtime;
       setStarted(runtime ? { baseProvider: provider, value: runtime } : null);
     } catch (cause) {
-      setError(providerLifecycleFailureMessage(cause, gt("Scient could not update Antigravity.")));
+      setError(providerLifecycleFailureMessage(cause, gt`Scient could not update Antigravity.`));
     }
     setStarting(false);
   };
-  const progress = step === "update" ? gt("Updating…") : gt("Installing…");
+  const progress = step === "update" ? gt`Updating…` : gt`Installing…`;
   return (
     <span className="flex shrink-0 flex-col items-end gap-1">
       <Button
@@ -364,8 +364,8 @@ function AntigravityRuntimeStep({
         {busy
           ? progress
           : step === "update"
-            ? gt("Update Antigravity")
-            : gt("Use Scient-managed {provider}", { provider: "Antigravity" })}
+            ? gt`Update Antigravity`
+            : gt`Use Scient-managed ${{ provider: "Antigravity" }}`}
       </Button>
       <span role="status" className="sr-only">
         {busy ? progress : ""}
@@ -420,9 +420,9 @@ function AntigravityServiceRow({
           <span className="block truncate text-sm font-medium">{route.label}</span>
           <span className="block text-xs text-muted-foreground">
             {step === "update"
-              ? gt("Update Antigravity to add its plugins")
+              ? gt`Update Antigravity to add its plugins`
               : step === "install"
-                ? gt("Use Scient-managed Antigravity to add its plugins")
+                ? gt`Use Scient-managed Antigravity to add its plugins`
                 : entry.data.disabledReason}
           </span>
         </span>
@@ -458,11 +458,11 @@ function AntigravityServiceRow({
         <span className="block truncate text-xs text-muted-foreground">
           {state === "added"
             ? entry.data && needsAntigravityConnectionSignIn(entry.data)
-              ? gt("Added · its connection signs in only in Antigravity’s own plugin manager")
-              : gt("Added · signs in the first time a chat uses it")
+              ? gt`Added · its connection signs in only in Antigravity’s own plugin manager`
+              : gt`Added · signs in the first time a chat uses it`
             : state === "add" && entry.data?.disabledReason
               ? entry.data.disabledReason
-              : gt("Through its Antigravity Marketplace plugin")}
+              : gt`Through its Antigravity Marketplace plugin`}
         </span>
       </span>
       {state === "checking" ? (
@@ -517,17 +517,17 @@ export function ServiceAgents({ service }: { readonly service: AccountService })
   const note = (route: AccountServiceRoute) =>
     route.state === "connected" || route.state === "added"
       ? route.family === "chatgpt"
-        ? gt("Through its ChatGPT account")
+        ? gt`Through its ChatGPT account`
         : route.family === "claude"
-          ? gt("Through its Claude account")
+          ? gt`Through its Claude account`
           : route.family === "claude-store"
-            ? gt("Through a Claude Code plugin")
-            : gt("Through a Codex plugin")
+            ? gt`Through a Claude Code plugin`
+            : gt`Through a Codex plugin`
       : route.state === "add" && route.driver === "scient"
         ? // Scient Agent loads another agent's plugins, so one Add serves both rows.
           route.family === "claude-store"
-          ? gt("Uses Claude Code’s plugins, so one Add serves both")
-          : gt("Uses Codex’s plugins, so one Add serves both")
+          ? gt`Uses Claude Code’s plugins, so one Add serves both`
+          : gt`Uses Codex’s plugins, so one Add serves both`
         : route.state === "add" || (route.state === "connect" && route.family === "chatgpt")
           ? undefined
           : route.reason;
@@ -672,7 +672,7 @@ export function StoreEntryAgents({ entry }: { readonly entry: ProviderStoreEntry
     },
   };
   return (
-    <DetailSection title={gt("Your agents")}>
+    <DetailSection title={gt`Your agents`}>
       <ServiceAgents service={service} />
     </DetailSection>
   );

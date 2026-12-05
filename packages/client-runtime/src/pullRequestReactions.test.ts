@@ -12,6 +12,7 @@ import {
   pullRequestReactionEmoji,
   pullRequestReactionName,
   canReactPullRequestComment,
+  retainPendingPullRequestReactions,
 } from "./pullRequestReactions.ts";
 
 function reaction(overrides: Partial<PullRequestReaction> = {}): PullRequestReaction {
@@ -115,5 +116,18 @@ describe("pending reactions", () => {
       reactions,
     );
     expect(applyPendingPullRequestReactions([], pending([["heart", false]]))).toEqual([]);
+  });
+
+  it("keeps only unsaved toggles the host has not reported yet", () => {
+    const retained = retainPendingPullRequestReactions(
+      [reaction({ viewerHasReacted: true }), reaction({ content: "rocket" })],
+      new Map([
+        ["heart", { reacted: true }],
+        ["rocket", { reacted: true }],
+        ["eyes", { reacted: true, saved: true }],
+        ["laugh", { reacted: false }],
+      ]),
+    );
+    expect([...retained]).toEqual([["rocket", { reacted: true }]]);
   });
 });

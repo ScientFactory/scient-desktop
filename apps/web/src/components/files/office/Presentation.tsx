@@ -1,5 +1,5 @@
 /* oxlint-disable react/no-unstable-nested-components -- These callbacks return overlays, and are invoked as render functions. */
-import { msg, T, useGT } from "gt-react";
+import { msg, T, useGT, plural, part } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 import { FileSurfaceLoading } from "../fileSurfaceChrome";
 import type { PaintPage } from "./OfficePages";
@@ -139,7 +139,11 @@ export default function Presentation(props: {
       setState(next);
       if (next.opened) {
         const count = next.opened.slides.length;
-        onDetails(m(msg("{count, plural, one {{count} slide} other {{count} slides}}", { count })));
+        onDetails(
+          m(
+            msg`${plural({ count }, { one: part`${{ count }} slide`, other: part`${{ count }} slides` })}`,
+          ),
+        );
       }
     };
     show(session.state());
@@ -193,7 +197,7 @@ export default function Presentation(props: {
               {slide.notes ? (
                 <p
                   role="note"
-                  aria-label={gt("Speaker notes")}
+                  aria-label={gt`Speaker notes`}
                   className="select-text whitespace-pre-wrap break-words"
                 >
                   {slide.notes}

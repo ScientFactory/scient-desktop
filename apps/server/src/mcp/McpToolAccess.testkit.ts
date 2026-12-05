@@ -1,4 +1,3 @@
-import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
@@ -12,13 +11,10 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-// SCIENT-FORK:START — native-owner invocation policy and clone guard fixtures.
+// SCIENT-FORK: clone guard fixture.
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
-import { isLiveCallerShell } from "./liveCallerShell.ts";
-// SCIENT-FORK:END
 
 const EPOCH = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
 
@@ -65,58 +61,15 @@ export const liveThreadShell = (
   };
 };
 
-/** Controlled full-access policy input for domain/transport unit fixtures.
- * Issued credential ownership is tested through the real manager integration.
- */
-export const fullAccessCapturedPolicyLayer = Layer.mock(
-  ProviderSessionManager.ProviderSessionManagerV2,
-)({
-  resolveMcpInvocationPolicy: () =>
-    Effect.succeedSome({
-      runtimeMode: "full-access" as const,
-      interactionMode: "default" as const,
-    }),
-});
-export const liveThreadsLayer = Layer.merge(
-  fullAccessCapturedPolicyLayer,
-  Layer.mock(ThreadManagement.ThreadManagementService)({
-    getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
-  }),
-);
-
-// SCIENT-FORK:START — native-owner invocation policy and clone guard fixtures.
-type ResolveMcpInvocationPolicy =
-  ProviderSessionManager.ProviderSessionManagerV2["Service"]["resolveMcpInvocationPolicy"];
-
-// Deferred to call time: the thread service is built by sibling layers, so
-// the lookup runs in the caller's context rather than at layer build.
-const resolvePolicyFromThreadShell = ((caller: Parameters<ResolveMcpInvocationPolicy>[0]) =>
-  ThreadManagement.ThreadManagementService.pipe(
-    Effect.flatMap((threads) => threads.getThreadShell(caller.threadId)),
-    Effect.orDie,
-    Effect.map((shell) =>
-      shell === null || !isLiveCallerShell(shell, caller.providerInstanceId)
-        ? Option.none()
-        : Option.some({
-            runtimeMode: shell.runtimeMode,
-            interactionMode: shell.interactionMode,
-          }),
-    ),
-  )) as unknown as ResolveMcpInvocationPolicy;
-
-/**
- * The native owner's policy as the caller's live thread shell states it, for
- * fixtures whose thread service stands in for real provider sessions.
- */
-const threadShellPolicyLayer = Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
-  resolveMcpInvocationPolicy: resolvePolicyFromThreadShell,
+export const liveThreadsLayer = Layer.mock(ThreadManagement.ThreadManagementService)({
+  getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
 });
 
+// SCIENT-FORK:START — clone guard fixture.
 /** Services Scient's MCP tools require beyond upstream's, with no clone in progress. */
-export const scientToolServicesLayer = Layer.merge(
-  threadShellPolicyLayer,
-  Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({ get: () => Effect.succeed(null) }),
-);
+export const scientToolServicesLayer = Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({
+  get: () => Effect.succeed(null),
+});
 // SCIENT-FORK:END
 
 export const idleThreadProjection = (

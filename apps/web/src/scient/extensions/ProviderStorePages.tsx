@@ -127,11 +127,11 @@ function StoreList({
       pages.flatMap(({ provider, result }) => {
         if (AsyncResult.isInitial(result)) return [];
         const name = provider.displayName ?? provider.driver;
-        if (result._tag === "Failure") return [gt("Could not read {name}’s store.", { name })];
+        if (result._tag === "Failure") return [gt`Could not read ${{ name }}’s store.`];
         const data = Option.getOrNull(AsyncResult.value(result));
         return [
           ...(data?.message ? [data.message] : []),
-          ...(data?.sourceFailures?.length ? [gt("Some plugin stores could not be read.")] : []),
+          ...(data?.sourceFailures?.length ? [gt`Some plugin stores could not be read.`] : []),
         ];
       }),
     ),
@@ -186,11 +186,11 @@ function StoreList({
             })
           }
         >
-          {lock.busy ? gt("Adding store…") : gt("Add Claude Code's store")}
+          {lock.busy ? gt`Adding store…` : gt`Add Claude Code's store`}
         </Button>
       ) : null}
       <ActionFeedback feedback={lock.feedback} />
-      <ExtensionGrid label={title ?? gt("Plugins")}>
+      <ExtensionGrid label={title ?? gt`Plugins`}>
         {(preview ? rows.slice(0, 6) : rows).map(({ provider, entry }) => (
           <ExtensionRow
             key={`${entry.kind}:${entry.id}`}
@@ -199,7 +199,7 @@ function StoreList({
             name={entry.displayName}
             iconUrl={entry.iconUrl}
             tagline={entry.description}
-            status={entry.installed ? gt("Added") : null}
+            status={entry.installed ? gt`Added` : null}
           />
         ))}
       </ExtensionGrid>
@@ -256,7 +256,7 @@ export function ProviderStoreShelves({ query = "" }: { readonly query?: string }
       {shared.length ? (
         <StoreList
           key={`shared:${query}`}
-          title={gt("Plugins for Claude and Scient Agent")}
+          title={gt`Plugins for Claude and Scient Agent`}
           providers={shared}
           query={query}
           preview
@@ -265,7 +265,7 @@ export function ProviderStoreShelves({ query = "" }: { readonly query?: string }
       {codex.length ? (
         <StoreList
           key={`codex:${query}`}
-          title={gt("From the Codex store")}
+          title={gt`From the Codex store`}
           providers={codex}
           query={query}
           preview
@@ -274,7 +274,7 @@ export function ProviderStoreShelves({ query = "" }: { readonly query?: string }
       {antigravity.length ? (
         <StoreList
           key={`antigravity:${query}`}
-          title={gt("From the Antigravity Marketplace")}
+          title={gt`From the Antigravity Marketplace`}
           providers={antigravity}
           query={query}
           preview
@@ -303,18 +303,18 @@ function Store({ instanceId }: { readonly instanceId: string }) {
         : storeProviders(providers, "shared");
   const title =
     provider?.driver === "codex"
-      ? gt("From the Codex store")
+      ? gt`From the Codex store`
       : provider?.driver === "antigravity"
-        ? gt("From the Antigravity Marketplace")
-        : gt("Plugins for Claude and Scient Agent");
+        ? gt`From the Antigravity Marketplace`
+        : gt`Plugins for Claude and Scient Agent`;
   useRememberListPage(title);
   return (
     <>
-      <BackLink to="/settings/extensions">{gt("Discover")}</BackLink>
+      <BackLink to="/settings/extensions">{gt`Discover`}</BackLink>
       <ExtensionsSection title={title}>
         <Input
-          aria-label={gt("Search plugins")}
-          placeholder={gt("Search plugins")}
+          aria-label={gt`Search plugins`}
+          placeholder={gt`Search plugins`}
           value={search}
           onChange={(event) => setSearch(event.currentTarget.value)}
         />
@@ -340,7 +340,7 @@ function Store({ instanceId }: { readonly instanceId: string }) {
               })
             }
           >
-            {lock.busy ? gt("Refreshing…") : gt("Refresh")}
+            {lock.busy ? gt`Refreshing…` : gt`Refresh`}
           </Button>
         ) : null}
         <ActionFeedback feedback={lock.feedback} />
@@ -380,7 +380,7 @@ function StoreDetail({
   useWindowFocusRefresh(() => registry.refresh(atom));
   const provider = providers.find((item) => item.instanceId === instanceId);
   if (!provider || !result.data)
-    return <MutedLine>{result.error ?? gt("Loading plugin…")}</MutedLine>;
+    return <MutedLine>{result.error ?? gt`Loading plugin…`}</MutedLine>;
   const entry = result.data;
   // The Scient connector for the same service, which every agent gets from one Add.
   const connector = catalog?.sections
@@ -423,7 +423,7 @@ function StoreDetail({
       <AboutCard
         rows={[
           [
-            gt("Works with"),
+            gt`Works with`,
             <WorksWithValue
               key="works-with"
               audience={storeEntryAudience(provider, entry, providers)}
@@ -431,7 +431,7 @@ function StoreDetail({
           ],
           connector
             ? [
-                gt("Also available"),
+                gt`Also available`,
                 <Link
                   key="connector"
                   to="/settings/extensions/item/server/$"
@@ -441,23 +441,23 @@ function StoreDetail({
                 </Link>,
               ]
             : null,
-          [gt("Marketplace"), entry.marketplace],
-          entry.version ? [gt("Version"), entry.version] : null,
-          entry.publisher ? [gt("Publisher"), entry.publisher] : null,
+          [gt`Marketplace`, entry.marketplace],
+          entry.version ? [gt`Version`, entry.version] : null,
+          entry.publisher ? [gt`Publisher`, entry.publisher] : null,
           entry.publisherType
             ? [
-                gt("Catalog", { $context: "which list of plugins this one comes from" }),
+                gt({ context: "which list of plugins this one comes from" })`Catalog`,
                 entry.publisherType === "google"
-                  ? gt("Google’s own plugins")
-                  : gt("Partner plugins from other developers"),
+                  ? gt`Google’s own plugins`
+                  : gt`Partner plugins from other developers`,
               ]
             : null,
           entry.review
             ? [
-                gt("Review", { $context: "noun, who reviewed a plugin" }),
+                gt({ context: "noun, who reviewed a plugin" })`Review`,
                 entry.review === "anthropic"
-                  ? gt("Reviewed by Anthropic")
-                  : gt("Reviewed by a partner"),
+                  ? gt`Reviewed by Anthropic`
+                  : gt`Reviewed by a partner`,
               ]
             : null,
         ]}

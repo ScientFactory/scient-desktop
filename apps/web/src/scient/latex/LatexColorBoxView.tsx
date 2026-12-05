@@ -80,7 +80,7 @@ export function LatexColorBoxView({
         >
           <LatexStatementTitle
             editor={editor}
-            label={gt("Box title")}
+            label={gt`Box title`}
             value={title}
             source={node.attrs.titleSource ?? escapeText(title)}
             editing={titleEditing}
@@ -94,14 +94,14 @@ export function LatexColorBoxView({
           />
         </div>
       )}
-      <NodeViewContent className="scient-latex-color-box-body" aria-label={gt("Box content")} />
+      <NodeViewContent className="scient-latex-color-box-body" aria-label={gt`Box content`} />
       <LatexObjectToolbar
         editor={editor}
         root={root}
         selected={selected}
-        label={gt("Box tools")}
-        name={gt("Box", { $context: "LaTeX colored box object" })}
-        position={gt("Box", { $context: "LaTeX colored box object" })}
+        label={gt`Box tools`}
+        name={gt({ context: "LaTeX colored box object" })`Box`}
+        position={gt({ context: "LaTeX colored box object" })`Box`}
         inline
       >
         <LatexBoxControls

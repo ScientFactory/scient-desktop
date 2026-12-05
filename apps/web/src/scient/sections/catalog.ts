@@ -7,25 +7,23 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { type EnvironmentSectionLayout, type SectionRef, mergeListedGroupOrder } from "./logic";
 import {
   type CatalogRenameResult,
-  type EnvironmentSectionLayout,
   type RemovedSection,
   type SectionLayout,
   type SectionOccupancy,
   type SectionOrigin,
-  type SectionRef,
   catalogWithCreatedSection,
   catalogWithOccupiedSection,
   catalogWithRenamedSection,
   catalogWithRestoredSection,
   catalogWithoutSection,
   layoutFromGroupOrder,
-  mergeListedGroupOrder,
   readThreadSections,
   sectionLayoutOrder,
   sweepEmptySections,
-} from "./logic";
+} from "@t3tools/shared/threadSectionCatalog";
 import { type CatalogEdit, type LiveLayout, writeCatalog } from "./catalogWrite";
 
 /** One environment's section catalog, as its server stores it. */

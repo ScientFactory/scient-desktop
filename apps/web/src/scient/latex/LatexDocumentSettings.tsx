@@ -207,7 +207,7 @@ export function LatexDocumentSettings(props: {
         <Button
           size="icon-xs"
           variant="ghost"
-          aria-label={gt("Close document settings")}
+          aria-label={gt`Close document settings`}
           onClick={() => props.onOpenChange(false)}
         >
           <XIcon />
@@ -221,15 +221,13 @@ export function LatexDocumentSettings(props: {
           if (props.onApply(changes, original)) props.onOpenChange(false);
           else
             setError(
-              gt(
-                "These settings could not be applied. Check the document setup or edit the settings in Source.",
-              ),
+              gt`These settings could not be applied. Check the document setup or edit the settings in Source.`,
             );
         }}
       >
         <fieldset className="grid grid-cols-2 gap-x-3 gap-y-2.5" disabled={locked}>
           <div className="col-span-2 grid min-w-0 grid-cols-3 gap-2">
-            <DocumentSettingsField label={gt("Type", { $context: "document class" })}>
+            <DocumentSettingsField label={gt({ context: "document class" })`Type`}>
               <LatexSelect
                 size="sm"
                 width="fluid"
@@ -237,29 +235,27 @@ export function LatexDocumentSettings(props: {
                 disabled={locked || customClass}
                 title={
                   customClass
-                    ? gt("This document uses a custom class, controlled by its LaTeX setup.")
+                    ? gt`This document uses a custom class, controlled by its LaTeX setup.`
                     : undefined
                 }
                 onValueChange={(value) => update("documentClass", value, profile.documentClass)}
-                aria-label={gt("Document type")}
+                aria-label={gt`Document type`}
                 options={[
                   ...(customClass
                     ? [
                         {
                           value: profile.documentClass,
-                          label: gt("{documentClass} (custom)", {
-                            documentClass: profile.documentClass,
-                          }),
+                          label: gt`${{ documentClass: profile.documentClass }} (custom)`,
                         },
                       ]
                     : []),
-                  { value: "article", label: gt("Article", { $context: "document class" }) },
-                  { value: "report", label: gt("Report", { $context: "document class" }) },
-                  { value: "book", label: gt("Book", { $context: "document class" }) },
+                  { value: "article", label: gt({ context: "document class" })`Article` },
+                  { value: "report", label: gt({ context: "document class" })`Report` },
+                  { value: "book", label: gt({ context: "document class" })`Book` },
                 ]}
               />
             </DocumentSettingsField>
-            <DocumentSettingsField label={gt("Text size")}>
+            <DocumentSettingsField label={gt`Text size`}>
               <LatexSelect
                 size="sm"
                 width="fluid"
@@ -272,11 +268,11 @@ export function LatexDocumentSettings(props: {
                     profile.baseFontPt,
                   )
                 }
-                aria-label={gt("Text size")}
+                aria-label={gt`Text size`}
                 options={[10, 11, 12].map((size) => ({ value: String(size), label: `${size} pt` }))}
               />
             </DocumentSettingsField>
-            <DocumentSettingsField label={gt("Paper", { $context: "paper size" })}>
+            <DocumentSettingsField label={gt({ context: "paper size" })`Paper`}>
               <LatexSelect
                 size="sm"
                 width="fluid"
@@ -285,7 +281,7 @@ export function LatexDocumentSettings(props: {
                   update("paper", value as LatexVisualLayoutUpdate["paper"], profile.paper)
                 }
                 disabled={locked}
-                aria-label={gt("Paper size")}
+                aria-label={gt`Paper size`}
                 options={Object.entries(LATEX_PAPER_SIZES).map(([value, paper]) => ({
                   value,
                   label: messages(paper.label),
@@ -293,17 +289,17 @@ export function LatexDocumentSettings(props: {
               />
             </DocumentSettingsField>
           </div>
-          <DocumentSettingsField label={gt("Main font")}>
+          <DocumentSettingsField label={gt`Main font`}>
             <LatexSelect
               size="sm"
               width="fluid"
-              aria-label={gt("Document font")}
+              aria-label={gt`Document font`}
               value={changes.fontFamily ?? extended.fontFamily}
               options={[
-                { value: "default", label: gt("Default", { $context: "document font" }) },
-                { value: "serif", label: gt("Serif", { $context: "font family" }) },
-                { value: "sans-serif", label: gt("Sans serif", { $context: "font family" }) },
-                { value: "monospace", label: gt("Code", { $context: "monospace font family" }) },
+                { value: "default", label: gt({ context: "document font" })`Default` },
+                { value: "serif", label: gt({ context: "font family" })`Serif` },
+                { value: "sans-serif", label: gt({ context: "font family" })`Sans serif` },
+                { value: "monospace", label: gt({ context: "monospace font family" })`Code` },
                 ...FONT_CATALOGUE.map((font) => {
                   const unavailable =
                     (changes.engine
@@ -312,7 +308,7 @@ export function LatexDocumentSettings(props: {
                   return {
                     value: font.name,
                     label: unavailable
-                      ? gt("{font} (needs XeLaTeX or LuaLaTeX)", { font: font.name })
+                      ? gt`${{ font: font.name }} (needs XeLaTeX or LuaLaTeX)`
                       : font.name,
                     disabled: unavailable,
                   };
@@ -321,7 +317,7 @@ export function LatexDocumentSettings(props: {
               onValueChange={(value) => setLayout("fontFamily", value)}
             />
           </DocumentSettingsField>
-          <DocumentSettingsField label={gt("Language")}>
+          <DocumentSettingsField label={gt`Language`}>
             <LatexSelect
               size="sm"
               width="fluid"
@@ -329,21 +325,21 @@ export function LatexDocumentSettings(props: {
               disabled={locked || !current.language.canConfigure}
               title={
                 !current.language.canConfigure
-                  ? gt("This document's language setup is controlled in Source.")
+                  ? gt`This document's language setup is controlled in Source.`
                   : undefined
               }
-              aria-label={gt("Document language")}
+              aria-label={gt`Document language`}
               options={[
                 ...(!["english", "hebrew"].includes(current.language.main)
                   ? [
                       {
                         value: current.language.main,
-                        label: gt("{language} (Source)", { language: current.language.main }),
+                        label: gt`${{ language: current.language.main }} (Source)`,
                       },
                     ]
                   : []),
-                { value: "english", label: gt("English") },
-                { value: "hebrew", label: gt("Hebrew") },
+                { value: "english", label: gt`English` },
+                { value: "hebrew", label: gt`Hebrew` },
               ]}
               onValueChange={(value) => {
                 const language = value as LatexWritingLanguage;
@@ -354,56 +350,56 @@ export function LatexDocumentSettings(props: {
               }}
             />
           </DocumentSettingsField>
-          <DocumentSettingsField label={gt("Orientation")}>
+          <DocumentSettingsField label={gt`Orientation`}>
             <Choice
-              label={gt("Orientation")}
+              label={gt`Orientation`}
               value={changes.orientation ?? current.orientation}
               disabled={locked}
               onChange={(orientation) => update("orientation", orientation, current.orientation)}
               options={[
-                { value: "portrait", label: gt("Portrait") },
-                { value: "landscape", label: gt("Landscape") },
+                { value: "portrait", label: gt`Portrait` },
+                { value: "landscape", label: gt`Landscape` },
               ]}
             />
           </DocumentSettingsField>
-          <DocumentSettingsField label={gt("Margins")}>
+          <DocumentSettingsField label={gt`Margins`}>
             <LatexSelect
               size="sm"
               width="fluid"
               value={marginChoice}
               onValueChange={(value) => chooseMargin(value as MarginChoice)}
               disabled={locked}
-              aria-label={gt("Margins")}
+              aria-label={gt`Margins`}
               options={[
                 ...(current.margin === "default"
-                  ? [{ value: "default", label: gt("LaTeX default") }]
+                  ? [{ value: "default", label: gt`LaTeX default` }]
                   : []),
                 ...(Object.entries(MARGIN_PRESETS) as [MarginPreset, number][]).map(
                   ([value, cm]) => ({
                     value,
                     label:
                       value === "narrow"
-                        ? gt("Narrow · {cm} cm", { cm })
+                        ? gt`Narrow · ${{ cm }} cm`
                         : value === "normal"
-                          ? gt("Normal · {cm} cm", { cm })
-                          : gt("Wide · {cm} cm", { cm }),
+                          ? gt`Normal · ${{ cm }} cm`
+                          : gt`Wide · ${{ cm }} cm`,
                   }),
                 ),
-                { value: "custom", label: gt("Custom", { $context: "custom margins" }) },
+                { value: "custom", label: gt({ context: "custom margins" })`Custom` },
               ]}
             />
           </DocumentSettingsField>
-          <DocumentSettingsField label={gt("Paragraph style")}>
+          <DocumentSettingsField label={gt`Paragraph style`}>
             <Choice
-              label={gt("Paragraphs", { $context: "paragraph style" })}
+              label={gt({ context: "paragraph style" })`Paragraphs`}
               value={changes.paragraphStyle ?? current.paragraphs}
               disabled={locked || customClass}
               onChange={(paragraphStyle) =>
                 update("paragraphStyle", paragraphStyle, current.paragraphs)
               }
               options={[
-                { value: "indented", label: gt("Indented", { $context: "paragraph style" }) },
-                { value: "spaced", label: gt("Spaced", { $context: "paragraph style" }) },
+                { value: "indented", label: gt({ context: "paragraph style" })`Indented` },
+                { value: "spaced", label: gt({ context: "paragraph style" })`Spaced` },
               ]}
             />
           </DocumentSettingsField>
@@ -411,29 +407,29 @@ export function LatexDocumentSettings(props: {
             <div
               className="col-span-2 grid grid-cols-4 gap-2"
               role="group"
-              aria-label={gt("Margin", { $context: "page margin" })}
+              aria-label={gt({ context: "page margin" })`Margin`}
             >
               {SIDES.map((side) => {
                 const name =
                   side === "top"
-                    ? gt("Top", { $context: "page margin" })
+                    ? gt({ context: "page margin" })`Top`
                     : side === "bottom"
-                      ? gt("Bottom", { $context: "page margin" })
+                      ? gt({ context: "page margin" })`Bottom`
                       : side === "left"
-                        ? gt("Left", { $context: "page margin" })
-                        : gt("Right", { $context: "page margin" });
+                        ? gt({ context: "page margin" })`Left`
+                        : gt({ context: "page margin" })`Right`;
                 return (
                   <DocumentSettingsField key={side} label={name}>
                     <Input
                       size="compact"
                       aria-label={
                         side === "top"
-                          ? gt("Top margin")
+                          ? gt`Top margin`
                           : side === "bottom"
-                            ? gt("Bottom margin")
+                            ? gt`Bottom margin`
                             : side === "left"
-                              ? gt("Left margin")
-                              : gt("Right margin")
+                              ? gt`Left margin`
+                              : gt`Right margin`
                       }
                       defaultValue={current.margins[side]}
                       onChange={(event) => setSide(side, event.target.value)}
@@ -449,37 +445,37 @@ export function LatexDocumentSettings(props: {
             <T>Columns and spacing</T>
           </summary>
           <fieldset disabled={locked} className="mt-2 grid grid-cols-2 gap-2">
-            <DocumentSettingsField label={gt("Columns", { $context: "text columns layout" })}>
+            <DocumentSettingsField label={gt({ context: "text columns layout" })`Columns`}>
               <LatexSelect
                 size="sm"
                 width="fluid"
-                aria-label={gt("Document columns")}
+                aria-label={gt`Document columns`}
                 value={String(changes.columns ?? extended.columns)}
                 options={[
-                  { value: "1", label: gt("One", { $context: "column count" }) },
-                  { value: "2", label: gt("Two", { $context: "column count" }) },
+                  { value: "1", label: gt({ context: "column count" })`One` },
+                  { value: "2", label: gt({ context: "column count" })`Two` },
                 ]}
                 onValueChange={(value) => setLayout("columns", Number(value) as 1 | 2)}
               />
             </DocumentSettingsField>
-            <DocumentSettingsField label={gt("Line spacing")}>
+            <DocumentSettingsField label={gt`Line spacing`}>
               <Input
                 size="compact"
                 type="number"
                 min="0.5"
                 max="3"
                 step="any"
-                aria-label={gt("Line spacing")}
+                aria-label={gt`Line spacing`}
                 value={changes.lineSpacing ?? extended.lineSpacing}
                 onChange={(event) => setLayout("lineSpacing", Number(event.target.value))}
               />
             </DocumentSettingsField>
             {(
               [
-                ["columnGap", gt("Column gap")],
-                ["columnRule", gt("Column separator")],
-                ["paragraphIndent", gt("Paragraph indent")],
-                ["paragraphGap", gt("Paragraph spacing")],
+                ["columnGap", gt`Column gap`],
+                ["columnRule", gt`Column separator`],
+                ["paragraphIndent", gt`Paragraph indent`],
+                ["paragraphGap", gt`Paragraph spacing`],
               ] as const
             ).map(([key, label]) => (
               <DocumentSettingsField key={key} label={label}>
@@ -491,15 +487,15 @@ export function LatexDocumentSettings(props: {
                 />
               </DocumentSettingsField>
             ))}
-            <DocumentSettingsField label={gt("Alignment", { $context: "text alignment" })}>
+            <DocumentSettingsField label={gt({ context: "text alignment" })`Alignment`}>
               <LatexSelect
                 size="sm"
                 width="fluid"
-                aria-label={gt("Document alignment")}
+                aria-label={gt`Document alignment`}
                 value={changes.alignment ?? extended.alignment}
                 options={[
-                  { value: "justify", label: gt("Justified", { $context: "text alignment" }) },
-                  { value: "left", label: gt("Left", { $context: "text alignment" }) },
+                  { value: "justify", label: gt({ context: "text alignment" })`Justified` },
+                  { value: "left", label: gt({ context: "text alignment" })`Left` },
                 ]}
                 onValueChange={(value) => setLayout("alignment", value as "justify" | "left")}
               />
@@ -513,9 +509,9 @@ export function LatexDocumentSettings(props: {
           <fieldset disabled={locked} className="mt-2 grid grid-cols-2 gap-2">
             {(
               [
-                ["paperWidth", gt("Paper width")],
-                ["paperHeight", gt("Paper height")],
-                ["gutter", gt("Binding gutter")],
+                ["paperWidth", gt`Paper width`],
+                ["paperHeight", gt`Paper height`],
+                ["gutter", gt`Binding gutter`],
               ] as const
             ).map(([key, label]) => (
               <DocumentSettingsField key={key} label={label}>
@@ -527,14 +523,14 @@ export function LatexDocumentSettings(props: {
                 />
               </DocumentSettingsField>
             ))}
-            <DocumentSettingsField label={gt("Facing pages")}>
+            <DocumentSettingsField label={gt`Facing pages`}>
               <Choice
-                label={gt("Facing pages")}
+                label={gt`Facing pages`}
                 value={(changes.mirroredMargins ?? extended.mirroredMargins) ? "yes" : "no"}
                 disabled={locked}
                 options={[
-                  { value: "no", label: gt("Off", { $context: "facing pages" }) },
-                  { value: "yes", label: gt("On", { $context: "facing pages" }) },
+                  { value: "no", label: gt({ context: "facing pages" })`Off` },
+                  { value: "yes", label: gt({ context: "facing pages" })`On` },
                 ]}
                 onChange={(value) => setLayout("mirroredMargins", value === "yes")}
               />
@@ -546,16 +542,16 @@ export function LatexDocumentSettings(props: {
             <T>Fonts and compiler</T>
           </summary>
           <fieldset disabled={locked} className="mt-2 grid grid-cols-2 gap-2">
-            <DocumentSettingsField label={gt("Compiler")}>
+            <DocumentSettingsField label={gt`Compiler`}>
               <LatexSelect
                 size="sm"
                 width="fluid"
-                aria-label={gt("Document compiler")}
+                aria-label={gt`Document compiler`}
                 value={changes.engine ?? extended.engine}
                 options={[
                   { value: "pdflatex", label: "pdfLaTeX" },
-                  { value: "xelatex", label: gt("XeLaTeX") },
-                  { value: "lualatex", label: gt("LuaLaTeX") },
+                  { value: "xelatex", label: gt`XeLaTeX` },
+                  { value: "lualatex", label: gt`LuaLaTeX` },
                 ]}
                 onValueChange={(value) =>
                   setLayout("engine", value as DocumentLayoutSettings["engine"])
@@ -564,9 +560,9 @@ export function LatexDocumentSettings(props: {
             </DocumentSettingsField>
             {(
               [
-                ["mainFont", gt("Main font")],
-                ["sansFont", gt("Sans font")],
-                ["monoFont", gt("Monospace font")],
+                ["mainFont", gt`Main font`],
+                ["sansFont", gt`Sans font`],
+                ["monoFont", gt`Monospace font`],
               ] as const
             ).map(([key, label]) => (
               <DocumentSettingsField key={key} label={label}>
@@ -580,9 +576,9 @@ export function LatexDocumentSettings(props: {
                   }
                   title={
                     (changes.engine ?? extended.engine) === "pdflatex"
-                      ? gt("System fonts require XeLaTeX or LuaLaTeX.")
+                      ? gt`System fonts require XeLaTeX or LuaLaTeX.`
                       : key === "mainFont" && /\\babelfont\b/u.test(original)
-                        ? gt("Language-specific fonts are configured in Source.")
+                        ? gt`Language-specific fonts are configured in Source.`
                         : undefined
                   }
                   onChange={(event) => setLayout(key, event.target.value)}
@@ -596,11 +592,11 @@ export function LatexDocumentSettings(props: {
             <T>Headings</T>
           </summary>
           <fieldset disabled={locked || customClass} className="mt-2 grid grid-cols-2 gap-2">
-            <DocumentSettingsField label={gt("Title size (pt)")}>
+            <DocumentSettingsField label={gt`Title size (pt)`}>
               <Input
                 size="compact"
                 type="number"
-                aria-label={gt("Title size")}
+                aria-label={gt`Title size`}
                 min="6"
                 max="72"
                 step="any"
@@ -608,11 +604,11 @@ export function LatexDocumentSettings(props: {
                 onChange={(event) => setLayout("titleSize", Number(event.target.value))}
               />
             </DocumentSettingsField>
-            <DocumentSettingsField label={gt("Section size (pt)")}>
+            <DocumentSettingsField label={gt`Section size (pt)`}>
               <Input
                 size="compact"
                 type="number"
-                aria-label={gt("Section size")}
+                aria-label={gt`Section size`}
                 min="6"
                 max="72"
                 step="any"
@@ -620,11 +616,11 @@ export function LatexDocumentSettings(props: {
                 onChange={(event) => setLayout("headingSize", Number(event.target.value))}
               />
             </DocumentSettingsField>
-            <DocumentSettingsField label={gt("Numbering depth")}>
+            <DocumentSettingsField label={gt`Numbering depth`}>
               <Input
                 size="compact"
                 type="number"
-                aria-label={gt("Numbering depth")}
+                aria-label={gt`Numbering depth`}
                 min="-1"
                 max="3"
                 value={changes.numberingDepth ?? extended.numberingDepth}
@@ -633,8 +629,8 @@ export function LatexDocumentSettings(props: {
             </DocumentSettingsField>
             {(
               [
-                ["headingBefore", gt("Space before sections")],
-                ["headingAfter", gt("Space after sections")],
+                ["headingBefore", gt`Space before sections`],
+                ["headingAfter", gt`Space after sections`],
               ] as const
             ).map(([key, label]) => (
               <DocumentSettingsField key={key} label={label}>
@@ -655,19 +651,19 @@ export function LatexDocumentSettings(props: {
           <fieldset disabled={locked} className="mt-2 grid grid-cols-2 gap-2">
             {(
               [
-                ["headerLeft", gt("Left header")],
-                ["headerCenter", gt("Center header")],
-                ["headerRight", gt("Right header")],
-                ["footerLeft", gt("Left footer")],
-                ["footerCenter", gt("Center footer")],
-                ["footerRight", gt("Right footer")],
+                ["headerLeft", gt`Left header`],
+                ["headerCenter", gt`Center header`],
+                ["headerRight", gt`Right header`],
+                ["footerLeft", gt`Left footer`],
+                ["footerCenter", gt`Center footer`],
+                ["footerRight", gt`Right footer`],
               ] as const
             ).map(([key, label]) => {
               const value = changes[key] ?? extended[key];
               // Readable stand-ins for \\thepage, \\leftmark and \\rightmark, mapped back on edit.
-              const pageNumberToken = gt("Page number", { $context: "header or footer field" });
-              const chapterTitleToken = gt("Chapter title", { $context: "header or footer field" });
-              const sectionTitleToken = gt("Section title", { $context: "header or footer field" });
+              const pageNumberToken = gt({ context: "header or footer field" })`Page number`;
+              const chapterTitleToken = gt({ context: "header or footer field" })`Chapter title`;
+              const sectionTitleToken = gt({ context: "header or footer field" })`Section title`;
               const custom = /[\\{}]/u.test(
                 extended[key]
                   .replaceAll("\\thepage", "")
@@ -681,13 +677,11 @@ export function LatexDocumentSettings(props: {
                     aria-label={label}
                     disabled={custom}
                     title={
-                      custom
-                        ? gt("This header or footer uses a custom format in Source.")
-                        : undefined
+                      custom ? gt`This header or footer uses a custom format in Source.` : undefined
                     }
                     value={
                       custom
-                        ? gt("Custom format")
+                        ? gt`Custom format`
                         : value
                             .replaceAll("\\thepage", pageNumberToken)
                             .replaceAll("\\leftmark", chapterTitleToken)
@@ -706,11 +700,11 @@ export function LatexDocumentSettings(props: {
                 </DocumentSettingsField>
               );
             })}
-            <DocumentSettingsField label={gt("Page numbering")}>
+            <DocumentSettingsField label={gt`Page numbering`}>
               <LatexSelect
                 size="sm"
                 width="fluid"
-                aria-label={gt("Page numbering")}
+                aria-label={gt`Page numbering`}
                 value={changes.pageNumbering ?? extended.pageNumbering}
                 options={[
                   { value: "arabic", label: "1, 2, 3" },
@@ -726,17 +720,17 @@ export function LatexDocumentSettings(props: {
                 }
               />
             </DocumentSettingsField>
-            <DocumentSettingsField label={gt("First page")}>
+            <DocumentSettingsField label={gt`First page`}>
               <LatexSelect
                 size="sm"
                 width="fluid"
-                aria-label={gt("First page style")}
+                aria-label={gt`First page style`}
                 value={changes.firstPageStyle ?? extended.firstPageStyle}
                 options={[
-                  { value: "default", label: gt("Document default") },
-                  { value: "same", label: gt("Same as other pages") },
-                  { value: "plain", label: gt("Page number only") },
-                  { value: "empty", label: gt("Empty", { $context: "page style" }) },
+                  { value: "default", label: gt`Document default` },
+                  { value: "same", label: gt`Same as other pages` },
+                  { value: "plain", label: gt`Page number only` },
+                  { value: "empty", label: gt({ context: "page style" })`Empty` },
                 ]}
                 onValueChange={(value) =>
                   setLayout("firstPageStyle", value as DocumentLayoutSettings["firstPageStyle"])
@@ -748,10 +742,10 @@ export function LatexDocumentSettings(props: {
             <fieldset disabled={locked} className="mt-2 grid grid-cols-2 gap-2">
               {(
                 [
-                  ["evenHeaderLeft", gt("Even-page left header")],
-                  ["evenHeaderRight", gt("Even-page right header")],
-                  ["evenFooterLeft", gt("Even-page left footer")],
-                  ["evenFooterRight", gt("Even-page right footer")],
+                  ["evenHeaderLeft", gt`Even-page left header`],
+                  ["evenHeaderRight", gt`Even-page right header`],
+                  ["evenFooterLeft", gt`Even-page left footer`],
+                  ["evenFooterRight", gt`Even-page right footer`],
                 ] as const
               ).map(([key, label]) => (
                 <DocumentSettingsField key={key} label={label}>

@@ -107,10 +107,7 @@ export function filterLibraryCitations(
 }
 
 /** Said where a Library source is offered to a document that does not load the managed file. */
-export const LIBRARY_BIBLIOGRAPHY_HINT = msg(
-  "Add {command} to this document so LaTeX finds Library sources.",
-  { command: "\\bibliography{references}" },
-);
+export const LIBRARY_BIBLIOGRAPHY_HINT = msg`Add ${{ command: "\\bibliography{references}" }} to this document so LaTeX finds Library sources.`;
 
 /** Library sources for the LaTeX citation dialog, after the document's own .bib entries. */
 export function libraryLatexCitationChoices(
@@ -129,7 +126,7 @@ export function libraryLatexCitationChoices(
           {
             key: candidate.citationKey,
             title: candidate.title ?? candidate.label,
-            detail: m(msg("{label} · Library", { label: candidate.label })),
+            detail: m(msg`${{ label: candidate.label }} · Library`),
             command: "cite" as const,
           },
         ],

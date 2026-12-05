@@ -84,12 +84,12 @@ function LogSearchDialog(props: {
     props.selectedSourceIds.length > 0 ? SELECTED : NO_RECORDS,
   );
   const choices = [
-    { value: NO_RECORDS, label: gt("Add records later") },
+    { value: NO_RECORDS, label: gt`Add records later` },
     ...(props.selectedSourceIds.length > 0
       ? [
           {
             value: SELECTED,
-            label: gt("Selected sources ({count})", { count: props.selectedSourceIds.length }),
+            label: gt`Selected sources (${{ count: props.selectedSourceIds.length }})`,
           },
         ]
       : []),
@@ -168,7 +168,7 @@ function LogSearchDialog(props: {
                 <Input
                   inputMode="numeric"
                   value={resultCount}
-                  placeholder={gt("Optional")}
+                  placeholder={gt`Optional`}
                   onChange={(event) => setResultCount(event.target.value.replace(/\D/gu, ""))}
                 />
               </Field>
@@ -280,7 +280,7 @@ function EditReviewDialog(props: {
               <Textarea
                 value={question}
                 rows={3}
-                placeholder={gt("Population, intervention, comparator, outcomes")}
+                placeholder={gt`Population, intervention, comparator, outcomes`}
                 onChange={(event) => setQuestion(event.target.value)}
               />
             </Field>
@@ -325,7 +325,7 @@ function RecordsTab(props: {
   const detail = props.reviews.detail!;
   const reviewId = detail.review.reviewId;
   const [logging, setLogging] = useState(false);
-  const title = (sourceId: string) => props.records.get(sourceId)?.title ?? gt("Untitled source");
+  const title = (sourceId: string) => props.records.get(sourceId)?.title ?? gt`Untitled source`;
   const addInBatches = async (sourceIds: ReadonlyArray<string>) => {
     for (let start = 0; start < sourceIds.length; start += 500) {
       const result = await props.reviews.change(
@@ -339,7 +339,7 @@ function RecordsTab(props: {
     <div className="space-y-5">
       <section className="space-y-2">
         <div className="flex items-center gap-2">
-          <SectionTitle>{gt("Searches")}</SectionTitle>
+          <SectionTitle>{gt`Searches`}</SectionTitle>
           <Button
             type="button"
             size="compact"
@@ -367,10 +367,10 @@ function RecordsTab(props: {
                       {" · "}
                       {search.searchedOn}
                       {search.resultCount !== undefined
-                        ? gt(" · {resultCount} results", { resultCount: search.resultCount })
+                        ? gt` · ${{ resultCount: search.resultCount }} results`
                         : ""}
-                      {gt(" · {count} records", { count: search.sourceIds.length })}
-                      {search.loggedBy === "agent" ? gt(" · by agent") : ""}
+                      {gt` · ${{ count: search.sourceIds.length }} records`}
+                      {search.loggedBy === "agent" ? gt` · by agent` : ""}
                     </span>
                   </p>
                   {search.query ? (
@@ -386,7 +386,7 @@ function RecordsTab(props: {
                         type="button"
                         size="icon-xs"
                         variant="ghost"
-                        aria-label={gt("Search actions")}
+                        aria-label={gt`Search actions`}
                       />
                     }
                   >
@@ -414,7 +414,7 @@ function RecordsTab(props: {
       </section>
       <section className="space-y-2">
         <div className="flex items-center gap-2">
-          <SectionTitle>{gt("Records found another way")}</SectionTitle>
+          <SectionTitle>{gt`Records found another way`}</SectionTitle>
           <Menu>
             <MenuTrigger
               render={
@@ -461,13 +461,13 @@ function RecordsTab(props: {
         </div>
         <p className="text-sm text-muted-foreground tabular-nums">
           {detail.prisma.identified.otherMethods === 0
-            ? gt("None, such as citation searching or a colleague’s suggestion.")
+            ? gt`None, such as citation searching or a colleague’s suggestion.`
             : `${detail.prisma.identified.otherMethods} records`}
         </p>
       </section>
       {detail.possibleDuplicates.length > 0 ? (
         <section className="space-y-2">
-          <SectionTitle>{gt("Possible duplicates")}</SectionTitle>
+          <SectionTitle>{gt`Possible duplicates`}</SectionTitle>
           <ul className="divide-y divide-border">
             {detail.possibleDuplicates.map(([first, second]) => (
               <li key={`${first}:${second}`} className="space-y-1.5 py-2 text-sm">
@@ -547,7 +547,7 @@ function RecordsTab(props: {
       ) : null}
       {detail.review.duplicates.length > 0 ? (
         <section className="space-y-2">
-          <SectionTitle>{gt("Removed duplicates")}</SectionTitle>
+          <SectionTitle>{gt`Removed duplicates`}</SectionTitle>
           <ul className="divide-y divide-border">
             {detail.review.duplicates.map((entry) => (
               <li key={entry.sourceId} className="flex items-center gap-2 py-1.5 text-sm">
@@ -600,7 +600,7 @@ function PrismaTab(props: { readonly reviews: SystematicReviews }) {
         onClick={() => copyToClipboard(`\`\`\`mermaid\n${detail.mermaid}\n\`\`\``)}
       >
         <Copy />
-        {isCopied ? gt("Copied", { $context: "state, after copying" }) : gt("Copy as Mermaid")}
+        {isCopied ? gt({ context: "state, after copying" })`Copied` : gt`Copy as Mermaid`}
       </Button>
     </div>
   );
@@ -661,8 +661,8 @@ export function SystematicReviewsView(props: {
 
   const newReview = () =>
     setNameRequest({
-      title: gt("New systematic review"),
-      label: gt("Review title"),
+      title: gt`New systematic review`,
+      label: gt`Review title`,
       initialName: "",
       action: "Create",
       onSubmit: async (title) => {
@@ -683,10 +683,10 @@ export function SystematicReviewsView(props: {
     reviews.open(null);
     toastManager.add({
       type: "success",
-      title: gt("Deleted review “{title}”", { title }),
-      description: gt("Its sources stay in the Library."),
+      title: gt`Deleted review “${{ title }}”`,
+      description: gt`Its sources stay in the Library.`,
       actionProps: {
-        children: gt("Undo", { $context: "verb, button that undoes a change" }),
+        children: gt({ context: "verb, button that undoes a change" })`Undo`,
         onClick: () => {
           void reviews.change({ action: "restore-review", reviewId }, "Review was not restored");
         },
@@ -701,13 +701,13 @@ export function SystematicReviewsView(props: {
           variant="ghost"
           size="xs"
           onClick={() => (openId ? reviews.open(null) : props.onBack())}
-          aria-label={openId ? gt("Back to reviews") : gt("Back to Library")}
+          aria-label={openId ? gt`Back to reviews` : gt`Back to Library`}
         >
           <ChevronLeft />
-          {openId ? gt("Reviews") : gt("Library", { $context: "the personal Library of sources" })}
+          {openId ? gt`Reviews` : gt({ context: "the personal Library of sources" })`Library`}
         </Button>
         <h2 className="min-w-0 flex-1 truncate text-sm font-medium">
-          {openId ? (openSummary?.title ?? detail?.review.title ?? "") : gt("Systematic reviews")}
+          {openId ? (openSummary?.title ?? detail?.review.title ?? "") : gt`Systematic reviews`}
         </h2>
         {openId && detail ? (
           <Menu>
@@ -717,7 +717,7 @@ export function SystematicReviewsView(props: {
                   type="button"
                   size="icon-xs"
                   variant="ghost"
-                  aria-label={gt("Review actions")}
+                  aria-label={gt`Review actions`}
                 />
               }
             >
@@ -774,17 +774,14 @@ export function SystematicReviewsView(props: {
                     >
                       <span className="block truncate text-sm font-medium">{review.title}</span>
                       <span className="mt-0.5 block text-xs text-muted-foreground tabular-nums">
-                        {review.searchCount === 1
-                          ? gt("1 search")
-                          : `${review.searchCount} searches`}
-                        {gt(" · {screened} of {value} screened", {
-                          screened: review.prisma.screened,
+                        {review.searchCount === 1 ? gt`1 search` : `${review.searchCount} searches`}
+                        {gt` · ${{ screened: review.prisma.screened }} of ${{
                           value:
                             review.prisma.screened +
                             review.prisma.titleAbstract.maybe +
                             review.prisma.titleAbstract.pending,
-                        })}
-                        {gt(" · {included} included", { included: review.prisma.included })}
+                        }} screened`}
+                        {gt` · ${{ included: review.prisma.included }} included`}
                       </span>
                     </button>
                   </li>
@@ -812,7 +809,7 @@ export function SystematicReviewsView(props: {
                 />
               ) : null}
               <ToggleGroup
-                aria-label={gt("Review section")}
+                aria-label={gt`Review section`}
                 className="w-full *:flex-1"
                 value={[tab]}
                 onValueChange={(next) => {
@@ -840,7 +837,7 @@ export function SystematicReviewsView(props: {
               ) : tab === "screening" ? (
                 <>
                   <ToggleGroup
-                    aria-label={gt("Screening stage")}
+                    aria-label={gt`Screening stage`}
                     value={[stage]}
                     onValueChange={(next) => {
                       const value = next[0];

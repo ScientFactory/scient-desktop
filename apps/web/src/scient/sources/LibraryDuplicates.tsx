@@ -199,7 +199,7 @@ export function LibraryDuplicatesView(props: {
         title: m(DUPLICATE_LABELS.mergeFailed),
         description:
           result.outcome === "already-merged"
-            ? gt("They were already merged.")
+            ? gt`They were already merged.`
             : m(DUPLICATE_LABELS.oneGone),
       });
       return;

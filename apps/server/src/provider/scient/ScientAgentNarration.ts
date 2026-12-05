@@ -30,17 +30,7 @@ const renderPhononPassage = Effect.fn("ScientAgent.renderPhononPassage")(
     yield* fs.writeFileString(script, text, { mode: 0o600 });
     const command = yield* resolveSpawnCommand(
       binary,
-      [
-        "say",
-        "--model",
-        "phonon-31m",
-        "--voice",
-        voice,
-        "--file",
-        script,
-        "--out",
-        wav,
-      ],
+      ["say", "--model", "phonon-31m", "--voice", voice, "--file", script, "--out", wav],
       { env, extendEnv: false },
     );
     const child = yield* spawner.spawn(

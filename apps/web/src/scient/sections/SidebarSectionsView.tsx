@@ -55,7 +55,6 @@ import { useUiStateStore } from "../../uiStateStore";
 import { readEnvironmentSupportsThreadReorder, useThreadSectionActions } from "./actions";
 import { FadeTruncate } from "./FadeTruncate";
 import {
-  GENERAL_SECTION_GROUP_ID,
   type SectionGroup,
   type SectionsDropTarget,
   type SectionsDropPlacement,
@@ -72,6 +71,7 @@ import {
   sectionHeaderItemId,
   sectionRefFromGroupId,
 } from "./logic";
+import { GENERAL_SECTION_GROUP_ID } from "@t3tools/shared/threadSectionCatalog";
 import type { SectionCreateAnchor } from "./NewSectionPopover";
 import { readTypedSectionName } from "./sectionNameInput";
 import { type SectionStatusKind, summarizeSectionStatus } from "./sectionStatus";
@@ -430,7 +430,7 @@ export function SidebarSectionsView(props: SidebarSectionsViewProps) {
       stackedThreadToast({
         type: "error",
         title,
-        description: error instanceof Error ? error.message : gt("An error occurred."),
+        description: error instanceof Error ? error.message : gt`An error occurred.`,
       }),
     );
   };
@@ -574,14 +574,14 @@ export function SidebarSectionsView(props: SidebarSectionsViewProps) {
         const result = await unsettleThread(threadRef);
         if (result._tag === "Failure") {
           release();
-          return reportFailure(gt("Failed to un-settle thread"), result);
+          return reportFailure(gt`Failed to un-settle thread`, result);
         }
       }
       if (plan.unsnooze) {
         const result = await unsnoozeThread(threadRef);
         if (result._tag === "Failure") {
           release();
-          return reportFailure(gt("Failed to wake thread"), result);
+          return reportFailure(gt`Failed to wake thread`, result);
         }
       }
       if (
@@ -607,8 +607,8 @@ export function SidebarSectionsView(props: SidebarSectionsViewProps) {
         if (result._tag === "Failure") {
           reportFailure(
             plan.group === "pinned"
-              ? gt("Failed to reorder pinned threads")
-              : gt("Failed to reorder threads"),
+              ? gt`Failed to reorder pinned threads`
+              : gt`Failed to reorder threads`,
             result,
           );
           release();
@@ -689,9 +689,7 @@ export function SidebarSectionsView(props: SidebarSectionsViewProps) {
                   key={item.id}
                   itemId={item.id}
                   group={group}
-                  label={
-                    group.section?.name ?? gt("General", { $context: "default sidebar section" })
-                  }
+                  label={group.section?.name ?? gt({ context: "default sidebar section" })`General`}
                   machine={
                     group.environmentId === null
                       ? null
@@ -755,7 +753,7 @@ export function SidebarSectionsView(props: SidebarSectionsViewProps) {
           <div className="flex h-8 items-center gap-2 rounded-md bg-sidebar-row-active px-2 text-xs font-medium text-sidebar-foreground/80 shadow-sm">
             <FadeTruncate
               text={
-                liftedGroup.section?.name ?? gt("General", { $context: "default sidebar section" })
+                liftedGroup.section?.name ?? gt({ context: "default sidebar section" })`General`
               }
               className="shrink"
             />
@@ -848,7 +846,7 @@ function SectionHeaderRow(props: {
         {props.renaming && group.section ? (
           <SectionNameInput
             initialName={group.section.name}
-            ariaLabel={gt("Section name")}
+            ariaLabel={gt`Section name`}
             onSubmit={props.onRename}
             onCancel={props.onCancelRename}
           />
@@ -930,7 +928,7 @@ function SectionHeaderRow(props: {
             {/* General can't be renamed or deleted, so it has no section menu. */}
             {isUserSection ? (
               <HeaderIconButton
-                label={gt("Section actions")}
+                label={gt`Section actions`}
                 onClick={(event) => {
                   const rect = event.currentTarget.getBoundingClientRect();
                   props.onMenu({ x: rect.left, y: rect.bottom + 4 });
@@ -940,7 +938,7 @@ function SectionHeaderRow(props: {
               </HeaderIconButton>
             ) : null}
             <HeaderIconButton
-              label={isUserSection ? gt("New thread in section") : gt("New thread")}
+              label={isUserSection ? gt`New thread in section` : gt`New thread`}
               onClick={props.onNewThread}
             >
               {/* Same glyph as the sidebar's New thread button. */}

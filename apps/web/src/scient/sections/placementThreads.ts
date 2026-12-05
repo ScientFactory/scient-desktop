@@ -1,10 +1,9 @@
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import { sortActiveThreadsByOrderKey } from "@t3tools/client-runtime/state/thread-sort";
 import type { EnvironmentId } from "@t3tools/contracts";
-
-import { filterSidebarV2VisibleThreads } from "../../components/Sidebar.logic";
 
 export function automaticPlacementThreads(
   threads: readonly EnvironmentThreadShell[],
@@ -13,7 +12,7 @@ export function automaticPlacementThreads(
   delegatedUnderParent: ReadonlySet<string>,
 ) {
   return sortActiveThreadsByOrderKey(
-    filterSidebarV2VisibleThreads(threads, null, delegatedUnderParent).filter((thread) => {
+    filterVisibleThreadListThreads(threads, { delegatedUnderParent }).filter((thread) => {
       const capabilities = serverConfigs.get(thread.environmentId)?.environment.capabilities;
       return (
         thread.pinnedAt == null &&

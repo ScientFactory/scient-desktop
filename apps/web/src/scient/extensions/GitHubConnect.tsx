@@ -146,11 +146,11 @@ export function GitHubConnect({
           <Button
             size="xs"
             variant="outline"
-            aria-label={gt("Copy sign-in code")}
+            aria-label={gt`Copy sign-in code`}
             onClick={() => copyToClipboard(userCode)}
           >
             <CopyIcon aria-hidden />
-            {isCopied ? gt("Copied") : gt("Copy")}
+            {isCopied ? gt`Copied` : gt`Copy`}
           </Button>
         </div>
         <div className="flex items-center gap-3 text-xs">
@@ -194,7 +194,7 @@ export function GitHubConnect({
           ) : null}
           <Button disabled={busy} onClick={() => onConnect(selected.login)}>
             {busy ? <Spinner /> : null}
-            {gt("Connect as {login}", { login: selected.login })}
+            {gt`Connect as ${{ login: selected.login }}`}
           </Button>
           <p className="text-xs text-muted-foreground">
             <T>
@@ -212,7 +212,7 @@ export function GitHubConnect({
           onClick={() => void startSignIn()}
         >
           {signIn.status === "starting" ? <Spinner /> : null}
-          {signIn.status === "failed" ? gt("Try again") : gt("Sign in with GitHub")}
+          {signIn.status === "failed" ? gt`Try again` : gt`Sign in with GitHub`}
         </Button>
       )}
       {signIn.status === "failed" ? (

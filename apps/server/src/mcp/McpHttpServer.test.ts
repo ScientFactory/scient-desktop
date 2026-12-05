@@ -19,6 +19,7 @@ import {
   RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -57,6 +58,8 @@ import * as ServerConfig from "../config.ts";
 import * as ServerHttp from "../http.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
+import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
+import * as ToolFailures from "./ToolFailures.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import { layerNoWorkspaceBindings } from "../scient/projectScope/WorkspaceBindingTestUtils.ts"; // SCIENT-FORK
@@ -64,9 +67,6 @@ import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
 // SCIENT-FORK:START — discovery only lists declared host tools.
 import { makeScientToolListLayer } from "./ScientMcpProtocol.ts";
-// SCIENT-FORK:END
-// SCIENT-FORK:START — startsThreads consults the native owner's invocation policy.
-import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 // SCIENT-FORK:END
 import * as McpClientInput from "./McpClientInput.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
@@ -79,6 +79,7 @@ import * as Feedback from "../feedback/FeedbackService.ts";
 import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
 import { FeedbackToolkit } from "./toolkits/feedback/tools.ts";
 import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
+import { PullRequestsToolkit } from "./toolkits/pullRequests/tools.ts";
 import { PreviewToolkit } from "./toolkits/preview/tools.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
@@ -930,6 +931,96 @@ it.effect("rejects arguments a tool does not declare instead of dropping them", 
   }).pipe(Effect.provide(layerRecordingTools(calls)));
 });
 
+it.effect("records invalid_params for rejected arguments and notes it for feedback", () => {
+  const recorded = Deferred.makeUnsafe<{ event: string; properties: object }>();
+  const WaitToolkit = Toolkit.make(OrchestratorToolkit.tools.scient_thread_wait);
+  const layerWait = McpHttpServer.toolkitRegistration(
+    WaitToolkit,
+    McpToolAccess.toLayer(WaitToolkit, {
+      scient_thread_wait: McpToolAccess.reads(() => Effect.die("handler must not run")),
+    }),
+  ).pipe(
+    Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+    Layer.provideMerge(ToolFailures.layer),
+    Layer.provide(
+      Layer.mergeAll(
+        McpToolAccessTestkit.liveThreadsLayer,
+        Layer.mock(OrchestratorMcpService.OrchestratorMcpService)({}),
+        Layer.succeed(
+          AnalyticsService.AnalyticsService,
+          AnalyticsService.AnalyticsService.of({
+            record: (event, properties) =>
+              Deferred.succeed(recorded, { event, properties: properties ?? {} }),
+            flush: Effect.void,
+            recordOwners: () => Effect.void,
+          }),
+        ),
+      ),
+    ),
+  );
+  return Effect.gen(function* () {
+    const failures = yield* ToolFailures.ToolFailures;
+    const error = yield* Effect.flip(
+      callTool("scient_thread_wait", { threadId: "thread-invalid-params", timeout: 5_000 }),
+    );
+    expect(error).toBeInstanceOf(McpSchema.InvalidParams);
+    expect(yield* Deferred.await(recorded)).toMatchObject({
+      event: "mcp.tool.invoked",
+      properties: { tool: "scient_thread_wait", outcome: "error", errorCode: "invalid_params" },
+    });
+    expect(failures.latest(threadId, "scient_thread_wait", yield* Clock.currentTimeMillis)).toBe(
+      "invalid_params",
+    );
+  }).pipe(Effect.provide(layerWait));
+});
+
+it.effect("records cancelled for interrupted tool calls without noting a tool failure", () => {
+  const entered = Deferred.makeUnsafe<void>();
+  const recorded = Deferred.makeUnsafe<{ event: string; properties: object }>();
+  const WaitToolkit = Toolkit.make(OrchestratorToolkit.tools.scient_thread_wait);
+  const layerWait = McpHttpServer.toolkitRegistration(
+    WaitToolkit,
+    McpToolAccess.toLayer(WaitToolkit, {
+      scient_thread_wait: McpToolAccess.reads(() =>
+        Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
+      ),
+    }),
+  ).pipe(
+    Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+    Layer.provideMerge(ToolFailures.layer),
+    Layer.provide(
+      Layer.mergeAll(
+        McpToolAccessTestkit.liveThreadsLayer,
+        Layer.mock(OrchestratorMcpService.OrchestratorMcpService)({}),
+        Layer.succeed(
+          AnalyticsService.AnalyticsService,
+          AnalyticsService.AnalyticsService.of({
+            record: (event, properties) =>
+              Deferred.succeed(recorded, { event, properties: properties ?? {} }),
+            flush: Effect.void,
+            recordOwners: () => Effect.void,
+          }),
+        ),
+      ),
+    ),
+  );
+  return Effect.gen(function* () {
+    const failures = yield* ToolFailures.ToolFailures;
+    const fiber = yield* Effect.forkChild(
+      callTool("scient_thread_wait", { threadId: "thread-interrupted" }),
+    );
+    yield* Deferred.await(entered);
+    yield* Fiber.interrupt(fiber);
+    expect(yield* Deferred.await(recorded)).toMatchObject({
+      event: "mcp.tool.invoked",
+      properties: { tool: "scient_thread_wait", outcome: "error", errorCode: "cancelled" },
+    });
+    expect(
+      failures.latest(threadId, "scient_thread_wait", yield* Clock.currentTimeMillis),
+    ).toBeUndefined();
+  }).pipe(Effect.provide(layerWait));
+});
+
 it.effect("accepts a nested key the merged advertised schema shows", () => {
   const calls: Array<unknown> = [];
   return Effect.gen(function* () {
@@ -1030,6 +1121,14 @@ it("keeps cross-tool routing out of the delegate_task description", () => {
   expect(description).not.toContain("Prefer native");
 });
 
+it("only promises settle-on-merge in link_pull_request when Auto-settle merged threads is on", () => {
+  const description = PullRequestsToolkit.tools.link_pull_request.description ?? "";
+  // With the setting off a merged PR leaves the thread active, and agents read this text literally.
+  if (/settles? the thread on merge/i.test(description)) {
+    expect(description).toMatch(/auto-settle merged threads/i);
+  }
+});
+
 it.effect(
   "registers the pull request toolkit and surfaces a missing capability as a tool error",
   () =>
@@ -1047,7 +1146,6 @@ it.effect(
       expect(linkTool?.tool.annotations?.idempotentHint).toBe(true);
       expect(linkTool?.tool.annotations?.openWorldHint).toBe(false);
       expect(linkTool?.tool.description).toContain("Link a PR to this thread");
-      expect(linkTool?.tool.description).toContain("settles the thread on merge");
 
       const denied = yield* server
         .callTool({ name: "list_thread_pull_requests", arguments: {} })
@@ -2679,9 +2777,6 @@ it.effect(
             failure: OrchestratorMcpFailure,
             failureMode: "return",
             dependencies: [
-              // SCIENT-FORK:START — startsThreads consults the native owner's invocation policy.
-              ProviderSessionManager.ProviderSessionManagerV2,
-              // SCIENT-FORK:END
               McpInvocationContext.McpInvocationContext,
               ThreadManagementService.ThreadManagementService,
             ],
@@ -2827,13 +2922,14 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
           { ...scopeFor("previewOnly"), capabilities: new Set(["preview"] as const) },
         ],
       ]);
-      const threadCopy =
-        "Read a thread in this project, or one the user attached as context, by id.";
+      const threadCopy = "Read a Scient thread by id.";
       const tool = (name: string, description: string) =>
         Tool.make(name, {
           description,
           parameters: Schema.Struct({
-            url: Schema.optional(Schema.String.annotate({ description: "Read any thread by id." })),
+            url: Schema.optional(
+              Schema.String.annotate({ description: "Read a T3 Code thread by id." }),
+            ),
           }),
           success: Schema.Struct({ ok: Schema.Boolean }),
           failure: OrchestratorMcpFailure,
@@ -2863,7 +2959,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       });
       const OptionalToolkit = Toolkit.make(
         tool("delegate_task", "Delegates a task."),
-        tool("preview_open", "Opens a browser preview. Read any thread by id."),
+        tool("preview_open", "Opens a browser preview. Read a T3 Code thread by id."),
         tool("schedule_task", "Schedules a task."),
         oversizedTool,
         smallBudgetTool,

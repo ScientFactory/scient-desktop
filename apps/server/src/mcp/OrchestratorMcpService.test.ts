@@ -1,4 +1,3 @@
-import { fullAccessCapturedPolicyLayer } from "./McpToolAccess.testkit.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -54,7 +53,6 @@ import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import {
@@ -82,7 +80,6 @@ import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { resolveRuntimeMode } from "./delegatedTaskModes.ts";
-import { threadNotFound } from "./threadAccess.ts";
 import type { ProjectionRecordFilter } from "../orchestration-v2/ProjectionStore.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
@@ -273,14 +270,7 @@ describe("OrchestratorMcpService", () => {
           assert.equal(missing.code, "task_not_found");
           assert.include(missing.message, "No delegated task with id node:mcp-ack-missing");
           assert.include(missing.message, `${taskId} (Merge)`);
-        }).pipe(
-          Effect.provide(
-            layerOrchestratorService.pipe(
-              Layer.provide(fullAccessCapturedPolicyLayer),
-              Layer.provide(layerDependencies),
-            ),
-          ),
-        );
+        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
       }),
   );
 
@@ -416,14 +406,7 @@ describe("OrchestratorMcpService", () => {
           assert.equal(original.status, "completed");
           assert.equal(original.summary, "frozen original result");
           assert.equal(yield* Ref.get(dispatched), 1);
-        }).pipe(
-          Effect.provide(
-            layerOrchestratorService.pipe(
-              Layer.provide(fullAccessCapturedPolicyLayer),
-              Layer.provide(layerDependencies),
-            ),
-          ),
-        );
+        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
       }),
   );
 
@@ -583,15 +566,7 @@ describe("OrchestratorMcpService", () => {
         const chained = yield* service.taskStatus(scope, taskId);
         assert.isNull(chained.latestTerminalRunId);
         assert.isNull(chained.latestTerminalStatus);
-      }).pipe(
-        Effect.provide(
-          layerOrchestratorService.pipe(
-            Layer.provide(layerDependencies),
-            // SCIENT-FORK: Scient's tools read the live owner's policy.
-            Layer.provide(fullAccessCapturedPolicyLayer),
-          ),
-        ),
-      );
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
     }),
   );
 
@@ -680,15 +655,7 @@ describe("OrchestratorMcpService", () => {
         const started = yield* service.taskStatus(scope, taskId);
         assert.equal(started.status, "running");
         assert.equal(started.workState, "working");
-      }).pipe(
-        Effect.provide(
-          layerOrchestratorService.pipe(
-            Layer.provide(layerDependencies),
-            // SCIENT-FORK: Scient's tools read the live owner's policy.
-            Layer.provide(fullAccessCapturedPolicyLayer),
-          ),
-        ),
-      );
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
     }),
   );
 
@@ -794,15 +761,7 @@ describe("OrchestratorMcpService", () => {
         assert.equal(quiet.summary, silent);
         assert.equal(quiet.latestTerminalSummary, "REPORT-B");
         assert.equal((yield* service.taskStatus(scope, taskB)).summary, "REPORT-B");
-      }).pipe(
-        Effect.provide(
-          layerOrchestratorService.pipe(
-            Layer.provide(layerDependencies),
-            // SCIENT-FORK: Scient's tools read the live owner's policy.
-            Layer.provide(fullAccessCapturedPolicyLayer),
-          ),
-        ),
-      );
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
     }),
   );
 
@@ -943,14 +902,7 @@ describe("OrchestratorMcpService", () => {
         const waited = yield* service.waitForThread(scope, { threadId: childThreadId });
         assert.equal(waited.status, "completed");
         assert.notProperty(waited, "next");
-      }).pipe(
-        Effect.provide(
-          layerOrchestratorService.pipe(
-            Layer.provide(fullAccessCapturedPolicyLayer),
-            Layer.provide(layerDependencies),
-          ),
-        ),
-      );
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
     }),
   );
 
@@ -1030,23 +982,7 @@ describe("OrchestratorMcpService", () => {
           .pipe(Effect.flip);
         assert.equal(error.code, "task_not_cancellable");
         assert.deepEqual(yield* Ref.get(dispatched), []);
-      }).pipe(
-        Effect.provide(
-          layerOrchestratorService.pipe(
-            Layer.provide(
-              Layer.mock(ProviderSessionManagerV2)({
-                // Controlled policy input; actual credential/run ownership is qualified by the toolkit integration.
-                resolveMcpInvocationPolicy: () =>
-                  Effect.succeedSome({
-                    runtimeMode: "full-access" as const,
-                    interactionMode: "default" as const,
-                  }),
-              }),
-            ),
-            Layer.provide(layerDependencies),
-          ),
-        ),
-      );
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
     }),
   );
 
@@ -1162,14 +1098,7 @@ describe("OrchestratorMcpService", () => {
             { threadId: stop.threadId, runId: stop.runId, subagentId: stop.subagentId },
             { threadId: parentThreadId, runId: parentRunId, subagentId: taskId },
           );
-        }).pipe(
-          Effect.provide(
-            layerOrchestratorService.pipe(
-              Layer.provide(fullAccessCapturedPolicyLayer),
-              Layer.provide(layerDependencies),
-            ),
-          ),
-        );
+        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
       }),
   );
 
@@ -1271,23 +1200,7 @@ describe("OrchestratorMcpService", () => {
           (yield* Ref.get(dispatched)).map((command) => (command as { type: string }).type),
           ["thread.stop"],
         );
-      }).pipe(
-        Effect.provide(
-          layerOrchestratorService.pipe(
-            Layer.provide(
-              Layer.mock(ProviderSessionManagerV2)({
-                // Controlled policy input; actual credential/run ownership is qualified by the toolkit integration.
-                resolveMcpInvocationPolicy: () =>
-                  Effect.succeedSome({
-                    runtimeMode: "full-access" as const,
-                    interactionMode: "default" as const,
-                  }),
-              }),
-            ),
-            Layer.provide(layerDependencies),
-          ),
-        ),
-      );
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
     }),
   );
 
@@ -1381,23 +1294,7 @@ describe("OrchestratorMcpService", () => {
           (yield* Ref.get(dispatched)).map((command) => (command as { type: string }).type),
           ["thread.stop", "delegated_task.completion-delivery.dispose"],
         );
-      }).pipe(
-        Effect.provide(
-          layerOrchestratorService.pipe(
-            Layer.provide(
-              Layer.mock(ProviderSessionManagerV2)({
-                // Controlled policy input; actual credential/run ownership is qualified by the toolkit integration.
-                resolveMcpInvocationPolicy: () =>
-                  Effect.succeedSome({
-                    runtimeMode: "full-access" as const,
-                    interactionMode: "default" as const,
-                  }),
-              }),
-            ),
-            Layer.provide(layerDependencies),
-          ),
-        ),
-      );
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
     }),
   );
 
@@ -1600,22 +1497,7 @@ describe("OrchestratorMcpService", () => {
           dispatched: yield* Ref.get(dispatched),
           stoppedBelow: yield* Ref.get(stoppedBelow),
         };
-      }).pipe(
-        Effect.provide(
-          layerOrchestratorService.pipe(
-            Layer.provide(
-              Layer.mock(ProviderSessionManagerV2)({
-                resolveMcpInvocationPolicy: () =>
-                  Effect.succeedSome({
-                    runtimeMode: "approval-required" as const,
-                    interactionMode: "default" as const,
-                  }),
-              }),
-            ),
-            Layer.provide(layerDependencies),
-          ),
-        ),
-      );
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
     });
 
   it.effect(
@@ -1701,15 +1583,7 @@ describe("OrchestratorMcpService", () => {
           return yield* service
             .cancelTask(scope, { taskId, clientRequestId: "cancel-dispose-dispatch-cause" })
             .pipe(Effect.flip);
-        }).pipe(
-          Effect.provide(
-            layerOrchestratorService.pipe(
-              Layer.provide(layerDependencies),
-              // SCIENT-FORK: Scient's tools read the live owner's policy.
-              Layer.provide(fullAccessCapturedPolicyLayer),
-            ),
-          ),
-        );
+        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
         assert.equal(error.code, "orchestration_error");
         assert.equal(
           error.message,
@@ -2035,14 +1909,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             });
           }
         }
-      }).pipe(
-        Effect.provide(
-          layerOrchestratorService.pipe(
-            Layer.provide(fullAccessCapturedPolicyLayer),
-            Layer.provide(dependencies),
-          ),
-        ),
-      );
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
     }),
   );
 
@@ -2135,14 +2002,7 @@ describe("OrchestratorMcpService provider resolution", () => {
 
         yield* service.waitForThread(scope, { threadId: parentThreadId, ...budget });
         assert.deepEqual(yield* Ref.get(threadWaitBudgets), [scenario.budgetMs]);
-      }).pipe(
-        Effect.provide(
-          layerOrchestratorService.pipe(
-            Layer.provide(fullAccessCapturedPolicyLayer),
-            Layer.provide(dependencies),
-          ),
-        ),
-      );
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
     }),
   );
 
@@ -2166,8 +2026,6 @@ describe("OrchestratorMcpService provider resolution", () => {
         result: null,
       };
       const dependencies = Layer.mergeAll(
-        // SCIENT-FORK: Scient resolves the caller's invocation policy from its provider session.
-        fullAccessCapturedPolicyLayer,
         NodeServices.layer,
         NodeCrypto.layer,
         Layer.mock(ThreadManagementService.ThreadManagementService)({
@@ -2282,14 +2140,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         yield* TestClock.adjust(Duration.millis(1));
         assert.include(yield* Fiber.join(waiting), { status: "timed_out" });
         assert.deepEqual(yield* Ref.get(statuses), ["pending", "cancelled"]);
-      }).pipe(
-        Effect.provide(
-          layerOrchestratorService.pipe(
-            Layer.provide(fullAccessCapturedPolicyLayer),
-            Layer.provide(dependencies),
-          ),
-        ),
-      );
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
     }),
   );
 
@@ -2359,14 +2210,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         const later = yield* ask;
         assert.notEqual(later.commandId, first.commandId);
         assert.notEqual(later.turnItemId, first.turnItemId);
-      }).pipe(
-        Effect.provide(
-          layerOrchestratorService.pipe(
-            Layer.provide(fullAccessCapturedPolicyLayer),
-            Layer.provide(dependencies),
-          ),
-        ),
-      );
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
     }),
   );
 
@@ -2556,23 +2400,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             "Driver 'forkOnly' is not registered in this build.",
             "Provider instance is disabled.",
           ]);
-        }).pipe(
-          Effect.provide(
-            layerOrchestratorService.pipe(
-              Layer.provide(
-                Layer.mock(ProviderSessionManagerV2)({
-                  // Controlled policy input; actual credential/run ownership is qualified by the toolkit integration.
-                  resolveMcpInvocationPolicy: () =>
-                    Effect.succeedSome({
-                      runtimeMode: "full-access" as const,
-                      interactionMode: "default" as const,
-                    }),
-                }),
-              ),
-              Layer.provide(layerDependencies),
-            ),
-          ),
-        );
+        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
       }),
   );
 
@@ -2618,14 +2446,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           capabilities.providers[0]?.models.map((model) => model.id),
           ["gpt-5.4", "my-model"],
         );
-      }).pipe(
-        Effect.provide(
-          layerOrchestratorService.pipe(
-            Layer.provide(fullAccessCapturedPolicyLayer),
-            Layer.provide(layerDependencies),
-          ),
-        ),
-      );
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
     }),
   );
 
@@ -2694,8 +2515,6 @@ describe("OrchestratorMcpService provider resolution", () => {
         Layer.mock(SecretRequests.SecretRequests)({}),
         Layer.mock(RemoteDelegation.RemoteDelegation)({}),
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-        // SCIENT-FORK: Scient's orchestrator service also depends on the session manager.
-        Layer.mock(ProviderSessionManagerV2)({}),
       );
 
       yield* Effect.gen(function* () {
@@ -2810,23 +2629,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           assert.equal(request.type, "delegated_task.request");
           assert.equal(request.modelSelection.instanceId, antigravityInstanceId);
           assert.equal(request.modelSelection.model, "ant-model");
-        }).pipe(
-          Effect.provide(
-            layerOrchestratorService.pipe(
-              Layer.provide(
-                Layer.mock(ProviderSessionManagerV2)({
-                  // Controlled policy input; actual credential/run ownership is qualified by the toolkit integration.
-                  resolveMcpInvocationPolicy: () =>
-                    Effect.succeedSome({
-                      runtimeMode: "full-access" as const,
-                      interactionMode: "default" as const,
-                    }),
-                }),
-              ),
-              Layer.provide(layerDependencies),
-            ),
-          ),
-        );
+        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
       }),
   );
 
@@ -2924,23 +2727,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         };
         assert.equal(request.modelSelection.instanceId, antigravityInstanceId);
         assert.equal(request.modelSelection.model, "ant-model");
-      }).pipe(
-        Effect.provide(
-          layerOrchestratorService.pipe(
-            Layer.provide(
-              Layer.mock(ProviderSessionManagerV2)({
-                // Controlled policy input; actual credential/run ownership is qualified by the toolkit integration.
-                resolveMcpInvocationPolicy: () =>
-                  Effect.succeedSome({
-                    runtimeMode: "full-access" as const,
-                    interactionMode: "default" as const,
-                  }),
-              }),
-            ),
-            Layer.provide(layerDependencies),
-          ),
-        ),
-      );
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
     }),
   );
 
@@ -3016,7 +2803,6 @@ describe("OrchestratorMcpService provider resolution", () => {
       }).pipe(
         Effect.provide(
           layerOrchestratorService.pipe(
-            Layer.provide(fullAccessCapturedPolicyLayer),
             Layer.provide(
               Layer.mergeAll(
                 NodeServices.layer,
@@ -3228,8 +3014,6 @@ describe("OrchestratorMcpService provider resolution", () => {
           Layer.mock(SecretRequests.SecretRequests)({}),
           Layer.mock(RemoteDelegation.RemoteDelegation)({}),
           Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-          // SCIENT-FORK: Scient's orchestrator service reads the caller's policy from the session manager.
-          fullAccessCapturedPolicyLayer,
         );
         yield* Effect.gen(function* () {
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
@@ -3352,14 +3136,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           instanceId: opencodeInstanceId,
           model,
         });
-      }).pipe(
-        Effect.provide(
-          layerOrchestratorService.pipe(
-            Layer.provide(fullAccessCapturedPolicyLayer),
-            Layer.provide(dependencies),
-          ),
-        ),
-      );
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
     }),
   );
 
@@ -3440,8 +3217,6 @@ describe("OrchestratorMcpService provider resolution", () => {
             resolveCommit: ({ cwd }) => Effect.fail(notARepository(cwd)),
           }),
         ),
-        // SCIENT-FORK: Scient's tools read the live owner's policy.
-        Layer.provide(fullAccessCapturedPolicyLayer),
         Layer.provide(dependencies),
       );
       yield* Effect.gen(function* () {
@@ -3514,7 +3289,6 @@ describe("OrchestratorMcpService provider resolution", () => {
                 } as never;
               }),
           }),
-          fullAccessCapturedPolicyLayer,
           ServerSettings.layerTest(),
           providerRegistryLayer([
             providerSnapshot({
@@ -3667,15 +3441,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             "release",
             "the child's workspace names only the parent's commit, so other repositories fall back to their default branch",
           );
-        }).pipe(
-          Effect.provide(
-            OrchestratorMcpService.layer.pipe(
-              // SCIENT-FORK: Scient's tools read the live owner's policy.
-              Layer.provide(fullAccessCapturedPolicyLayer),
-              Layer.provide(dependencies),
-            ),
-          ),
-        );
+        }).pipe(Effect.provide(OrchestratorMcpService.layer.pipe(Layer.provide(dependencies))));
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
@@ -3750,23 +3516,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         assert.isTrue(
           byDriver.message.includes("No V2 provider adapter is registered for driver forkOnly."),
         );
-      }).pipe(
-        Effect.provide(
-          layerOrchestratorService.pipe(
-            Layer.provide(
-              Layer.mock(ProviderSessionManagerV2)({
-                // Controlled policy input; actual credential/run ownership is qualified by the toolkit integration.
-                resolveMcpInvocationPolicy: () =>
-                  Effect.succeedSome({
-                    runtimeMode: "full-access" as const,
-                    interactionMode: "default" as const,
-                  }),
-              }),
-            ),
-            Layer.provide(layerDependencies),
-          ),
-        ),
-      );
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
     }),
   );
 
@@ -3812,14 +3562,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           })
           .pipe(Effect.flip);
         assert.equal(error.code, "invalid_request");
-      }).pipe(
-        Effect.provide(
-          layerOrchestratorService.pipe(
-            Layer.provide(fullAccessCapturedPolicyLayer),
-            Layer.provide(layerDependencies),
-          ),
-        ),
-      );
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
     }),
   );
 
@@ -3863,15 +3606,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             clientRequestId: "delegate-dispatch-cause",
           })
           .pipe(Effect.flip);
-      }).pipe(
-        Effect.provide(
-          layerOrchestratorService.pipe(
-            Layer.provide(layerDependencies),
-            // SCIENT-FORK: Scient's tools read the live owner's policy.
-            Layer.provide(fullAccessCapturedPolicyLayer),
-          ),
-        ),
-      );
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
       assert.equal(error.code, "orchestration_error");
       assert.equal(error.message, "Unable to create delegated task: refused by the orchestrator");
     }),
@@ -3938,15 +3673,7 @@ describe("OrchestratorMcpService provider resolution", () => {
               clientRequestId: `create-threads-dispatch-cause-${failingType}`,
             })
             .pipe(Effect.flip);
-        }).pipe(
-          Effect.provide(
-            layerOrchestratorService.pipe(
-              Layer.provide(layerDependencies),
-              // SCIENT-FORK: Scient's tools read the live owner's policy.
-              Layer.provide(fullAccessCapturedPolicyLayer),
-            ),
-          ),
-        );
+        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
         assert.equal(error.code, "orchestration_error");
         assert.equal(error.message, `${prefix}refused by the orchestrator`);
       }),
@@ -4019,15 +3746,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         assert.equal(updateRequired.code, "model_unavailable");
         assert.include(updateRequired.message, "v2.1.302");
         assert.include(updateRequired.message, "2.1.321");
-      }).pipe(
-        Effect.provide(
-          layerOrchestratorService.pipe(
-            Layer.provide(layerDependencies),
-            // SCIENT-FORK: Scient's tools read the live owner's policy.
-            Layer.provide(fullAccessCapturedPolicyLayer),
-          ),
-        ),
-      );
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
     }),
   );
 
@@ -4132,14 +3851,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           modelSelection: { instanceId: string; model: string };
         };
         assert.equal(request.modelSelection.instanceId, altInstanceId);
-      }).pipe(
-        Effect.provide(
-          layerOrchestratorService.pipe(
-            Layer.provide(fullAccessCapturedPolicyLayer),
-            Layer.provide(layerDependencies),
-          ),
-        ),
-      );
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
     }),
   );
 
@@ -4173,8 +3885,6 @@ describe("OrchestratorMcpService provider resolution", () => {
           completedAt: null,
         };
         const layerDependencies = Layer.mergeAll(
-          // SCIENT-FORK: Scient resolves the caller's invocation policy from its provider session.
-          fullAccessCapturedPolicyLayer,
           NodeServices.layer,
           NodeCrypto.layer,
           Layer.mock(ThreadManagementService.ThreadManagementService)({
@@ -4373,14 +4083,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             modelSelection: { instanceId: string; model: string };
           };
           assert.equal(retryCommand.modelSelection.instanceId, codexInstanceId);
-        }).pipe(
-          Effect.provide(
-            layerOrchestratorService.pipe(
-              Layer.provide(fullAccessCapturedPolicyLayer),
-              Layer.provide(layerDependencies),
-            ),
-          ),
-        );
+        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
       }),
   );
 
@@ -4435,18 +4138,6 @@ describe("OrchestratorMcpService provider resolution", () => {
           Layer.provideMerge(layerSettings),
         );
         const layerTest = layerOrchestratorService.pipe(
-          // SCIENT-FORK:START — the caller's captured policy is the parent's own mode, as a live
-          // session captures it at turn start; T3's retry limit then reads the same mode.
-          Layer.provide(
-            Layer.mock(ProviderSessionManagerV2)({
-              resolveMcpInvocationPolicy: () =>
-                Effect.succeedSome({
-                  runtimeMode: "approval-required" as const,
-                  interactionMode: "default" as const,
-                }),
-            }),
-          ),
-          // SCIENT-FORK:END
           Layer.provideMerge(layerThreads),
           Layer.provide(
             Layer.mergeAll(
@@ -4723,18 +4414,6 @@ describe("OrchestratorMcpService provider resolution", () => {
           }),
         ).pipe(Layer.provide(layerWatchedThreads));
         const layerTest = layerOrchestratorService.pipe(
-          // SCIENT-FORK:START — Scient admits a delegation only from a live calling session;
-          // the effect worker is off here, so the parent's session policy is given directly.
-          Layer.provide(
-            Layer.mock(ProviderSessionManagerV2)({
-              resolveMcpInvocationPolicy: () =>
-                Effect.succeedSome({
-                  runtimeMode: "full-access" as const,
-                  interactionMode: "default" as const,
-                }),
-            }),
-          ),
-          // SCIENT-FORK:END
           Layer.provideMerge(layerWatchedThreads),
           Layer.provide(
             Layer.mergeAll(
@@ -5062,23 +4741,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             } else {
               assert.equal(request.modelSelection.model, "codex-alt-model", testCase.name);
             }
-          }).pipe(
-            Effect.provide(
-              layerOrchestratorService.pipe(
-                Layer.provide(
-                  Layer.mock(ProviderSessionManagerV2)({
-                    // Controlled policy input; actual credential/run ownership is qualified by the toolkit integration.
-                    resolveMcpInvocationPolicy: () =>
-                      Effect.succeedSome({
-                        runtimeMode: "full-access" as const,
-                        interactionMode: "default" as const,
-                      }),
-                  }),
-                ),
-                Layer.provide(layerDependencies),
-              ),
-            ),
-          );
+          }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
         }
       }),
   );
@@ -5185,14 +4848,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             assert.equal(newMessages, kind === "idle" ? 0 : 1);
           }
           assert.equal(newCreations, 1);
-        }).pipe(
-          Effect.provide(
-            layerOrchestratorService.pipe(
-              Layer.provide(fullAccessCapturedPolicyLayer),
-              Layer.provide(layerDependencies),
-            ),
-          ),
-        );
+        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
       }),
   );
 
@@ -5248,7 +4904,6 @@ describe("OrchestratorMcpService provider resolution", () => {
       created?: Ref.Ref<ReadonlyArray<ScheduledTask>>,
     ) =>
       OrchestratorMcpService.layer.pipe(
-        Layer.provide(fullAccessCapturedPolicyLayer),
         Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
         Layer.provide(
           Layer.mock(GitVcsDriver.GitVcsDriver)({
@@ -5306,29 +4961,28 @@ describe("OrchestratorMcpService provider resolution", () => {
 
     const projectReadHarness = Effect.fn("scheduledTasks.projectReadHarness")(function* () {
       const callerId = ThreadId.make("thread:project-reader");
-      const foreignProjectId = ProjectId.make("project:private");
+      const otherProjectId = ProjectId.make("project:other");
       const callerShell = { ...liveThreadShell(callerId), projectId };
       const caller = idleThreadProjection(callerShell);
       const listedTasks = [
         task({}),
         task({
-          id: ScheduledTaskId.make("scheduled-task:private"),
-          projectId: foreignProjectId,
-          prompt: "Private other-project instruction",
+          id: ScheduledTaskId.make("scheduled-task:other"),
+          projectId: otherProjectId,
+          prompt: "Other project instruction",
           webhook: {
-            path: "/hooks/private/credential",
-            url: "https://synthetic.example/hooks/private/credential",
+            path: "/hooks/other/synthetic",
+            url: "https://synthetic.example/hooks/other/synthetic",
             hasSecret: false,
           },
         }),
       ];
-      const calls = { tasks: 0, threads: [] as Array<ProjectId | undefined> };
+      const calls = { threads: [] as Array<ProjectId | undefined> };
       const layer = layerOrchestratorService.pipe(
         Layer.provide(
           Layer.mergeAll(
             NodeServices.layer,
             NodeCrypto.layer,
-            fullAccessCapturedPolicyLayer,
             Layer.mock(ThreadManagementService.ThreadManagementService)({
               getThreadRecords: () => Effect.succeed(caller),
               listProjectThreads: ({ projectId: target }) =>
@@ -5353,7 +5007,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             // SCIENT-FORK:START — thread lists check that a named project exists.
             Layer.mock(ProjectService.ProjectService)({
               getById: (id) =>
-                id === projectId || id === foreignProjectId
+                id === projectId || id === otherProjectId
                   ? Effect.succeedSome({
                       id,
                       title: id,
@@ -5370,11 +5024,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             Layer.mock(SecretRequests.SecretRequests)({}),
             Layer.mock(RemoteDelegation.RemoteDelegation)({}),
             Layer.mock(ScheduledTaskService.ScheduledTaskService)({
-              list: () =>
-                Effect.sync(() => {
-                  calls.tasks++;
-                  return { tasks: listedTasks };
-                }),
+              list: () => Effect.succeed({ tasks: listedTasks }),
             }),
           ),
         ),
@@ -5389,49 +5039,24 @@ describe("OrchestratorMcpService provider resolution", () => {
         },
         client: undefined,
       };
-      return { mcp, callerScope, foreignProjectId, calls };
+      return { mcp, callerScope, otherProjectId, calls };
     });
 
-    it.effect(
-      "refuses other-project scheduled-task reads before retrieving prompts or webhook grants",
-      () =>
-        Effect.gen(function* () {
-          const { mcp, callerScope, foreignProjectId, calls } = yield* projectReadHarness();
-          const refused = yield* mcp
-            .listScheduledTasks(callerScope, { projectId: foreignProjectId })
-            .pipe(Effect.flip);
-          assert.equal(refused.code, "thread_not_found");
-          assert.equal(calls.tasks, 0);
-          const implicit = yield* mcp.listScheduledTasks(callerScope, {});
-          const explicit = yield* mcp.listScheduledTasks(callerScope, { projectId });
-          assert.deepEqual(
-            implicit.tasks.map((entry) => entry.projectId),
-            [projectId],
-          );
-          assert.deepEqual(explicit.tasks, implicit.tasks);
-          assert.equal(implicit.tasks[0]?.prompt, "Do {{body.instruction}}");
-          assert.equal(calls.tasks, 2);
-        }),
-    );
-
-    it.effect("refuses other-project thread lists before reading their metadata", () =>
+    it.effect("lists a thread caller's own project unless it names another", () =>
       Effect.gen(function* () {
-        const { mcp, callerScope, foreignProjectId, calls } = yield* projectReadHarness();
-        const refused = yield* mcp
-          .listThreads(callerScope, { projectId: foreignProjectId })
-          .pipe(Effect.flip);
-        assert.equal(refused.code, "thread_not_found");
-        const allProjects = yield* mcp
-          .listThreads(callerScope, { allProjects: true })
-          .pipe(Effect.flip);
-        assert.equal(allProjects.code, "thread_not_found");
-        assert.deepEqual(calls.threads, []);
-        const implicit = yield* mcp.listThreads(callerScope, {});
-        const explicit = yield* mcp.listThreads(callerScope, { projectId });
-        assert.equal(implicit.projectId, projectId);
-        assert.equal(implicit.threads[0]?.threadId, callerScope.thread!.threadId);
-        assert.deepEqual(explicit.threads, implicit.threads);
-        assert.deepEqual(calls.threads, [projectId, projectId]);
+        const { mcp, callerScope, otherProjectId, calls } = yield* projectReadHarness();
+        const taskProjects = (input: { readonly projectId?: ProjectId }) =>
+          mcp
+            .listScheduledTasks(callerScope, input)
+            .pipe(Effect.map(({ tasks }) => tasks.map((entry) => entry.projectId)));
+        assert.deepEqual(yield* taskProjects({}), [projectId]);
+        assert.deepEqual(yield* taskProjects({ projectId: otherProjectId }), [otherProjectId]);
+        assert.equal((yield* mcp.listThreads(callerScope, {})).projectId, projectId);
+        const named = yield* mcp.listThreads(callerScope, { projectId: otherProjectId });
+        assert.equal(named.projectId, otherProjectId);
+        assert.deepEqual(calls.threads, [projectId, otherProjectId]);
+        const all = yield* mcp.listThreads(callerScope, { allProjects: true });
+        assert.equal(all.projectId, null);
       }),
     );
 
@@ -5439,7 +5064,7 @@ describe("OrchestratorMcpService provider resolution", () => {
       "preserves external-client global task reads and explicit project task/thread reads",
       () =>
         Effect.gen(function* () {
-          const { mcp, foreignProjectId, calls } = yield* projectReadHarness();
+          const { mcp, otherProjectId, calls } = yield* projectReadHarness();
           const external: McpInvocationScope = {
             ...supervisedClient,
             client: {
@@ -5451,20 +5076,20 @@ describe("OrchestratorMcpService provider resolution", () => {
           const global = yield* mcp.listScheduledTasks(external, {});
           assert.deepEqual(
             global.tasks.map((entry) => entry.projectId),
-            [projectId, foreignProjectId],
+            [projectId, otherProjectId],
           );
-          const targeted = yield* mcp.listScheduledTasks(external, { projectId: foreignProjectId });
+          const targeted = yield* mcp.listScheduledTasks(external, { projectId: otherProjectId });
           assert.deepEqual(
             targeted.tasks.map((entry) => entry.projectId),
-            [foreignProjectId],
+            [otherProjectId],
           );
           // Lists never carry a webhook URL; only creating the task returns it.
           assert.equal(targeted.tasks[0]?.webhookUrl, undefined);
-          const threads = yield* mcp.listThreads(external, { projectId: foreignProjectId });
-          assert.equal(threads.projectId, foreignProjectId);
+          const threads = yield* mcp.listThreads(external, { projectId: otherProjectId });
+          assert.equal(threads.projectId, otherProjectId);
           assert.equal(threads.currentThreadId, null);
           assert.equal(threads.threads.length, 1);
-          assert.deepEqual(calls.threads, [foreignProjectId]);
+          assert.deepEqual(calls.threads, [otherProjectId]);
         }),
     );
 
@@ -5605,9 +5230,6 @@ describe("OrchestratorMcpService provider resolution", () => {
                 Layer.mergeAll(
                   NodeServices.layer,
                   NodeCrypto.layer,
-                  Layer.mock(ProviderSessionManagerV2)({
-                    resolveMcpInvocationPolicy: () => Effect.succeedNone,
-                  }),
                   Layer.mock(ThreadManagementService.ThreadManagementService)({
                     getThreadShell: (threadId) =>
                       Ref.getAndUpdate(lookups, (count) => count + 1).pipe(
@@ -5699,7 +5321,6 @@ describe("OrchestratorMcpService provider resolution", () => {
       } = { project: existing.modelSelection },
     ) =>
       OrchestratorMcpService.layer.pipe(
-        Layer.provide(fullAccessCapturedPolicyLayer),
         Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
         Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)(git)),
         Layer.provide(
@@ -6124,10 +5745,6 @@ describe("OrchestratorMcpService provider resolution", () => {
                     } as unknown as OrchestrationV2ThreadProjection),
               ),
           }),
-          Layer.mock(ProviderSessionManagerV2)({
-            resolveMcpInvocationPolicy: () =>
-              Effect.die("Read-only fixture cannot grant mutation authority."),
-          }),
           ServerSettings.layerTest(),
           providerRegistryLayer([]),
           adapterRegistryLayer([]),
@@ -6349,13 +5966,6 @@ describe("OrchestratorMcpService provider resolution", () => {
               },
             ]),
             adapterRegistryLayer([codexInstanceId, peerId, antigravityId]),
-            Layer.mock(ProviderSessionManagerV2)({
-              resolveMcpInvocationPolicy: () =>
-                Effect.succeedSome({
-                  runtimeMode: "full-access" as const,
-                  interactionMode: "default" as const,
-                }),
-            }),
             Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
             Layer.mock(SecretRequests.SecretRequests)({}),
             Layer.mock(RemoteDelegation.RemoteDelegation)({}),
@@ -6463,11 +6073,6 @@ describe("OrchestratorMcpService provider resolution", () => {
           Layer.mock(SecretRequests.SecretRequests)({}),
           Layer.mock(RemoteDelegation.RemoteDelegation)({}),
           Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-          // SCIENT-FORK: the caller's mode is its native invocation policy.
-          Layer.mock(ProviderSessionManagerV2)({
-            resolveMcpInvocationPolicy: () =>
-              Effect.succeedSome({ runtimeMode, interactionMode: "default" as const }),
-          }),
         );
         return Effect.gen(function* () {
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
@@ -6499,6 +6104,188 @@ describe("OrchestratorMcpService provider resolution", () => {
           mode,
         );
       }
+    }),
+  );
+
+  // regression: #48052 Cline 3.0.76 lists ClinePass models only after provider=cline-pass is applied.
+  it.effect("lets a picked option reveal a model the published catalog lacks", () =>
+    Effect.gen(function* () {
+      const agentId = ProviderInstanceId.make("acp-agent");
+      const claudeId = ProviderInstanceId.make("claude-agent");
+      const freeModel = "cline-free/nemotron-3.5-super-vl";
+      const passModel = "cline-pass/deepseek-v4.1-flash-1017";
+      const withApprovals = (projection: OrchestrationV2ThreadProjection) => ({
+        ...projection,
+        thread: { ...projection.thread, runtimeMode: "approval-required" as const },
+      });
+      const commands: Array<unknown> = [];
+      const task = {
+        id: taskId,
+        threadId: parentThreadId,
+        origin: "app_owned",
+        childThreadId,
+        providerInstanceId: agentId,
+        model: passModel,
+        status: "running",
+        result: null,
+      };
+      const dependencies = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          hasReceipt: () => Effect.succeed(false),
+          assertProviderInstanceEnabled: () => Effect.void,
+          getThreadRecords: (threadId) =>
+            Effect.succeed(
+              threadId === parentThreadId
+                ? withApprovals(
+                    parentProjection(commands.length > 0 ? [task] : [], {
+                      instanceId: agentId,
+                      model: freeModel,
+                    }),
+                  )
+                : childProjection,
+            ),
+          dispatch: (command) =>
+            Effect.sync(() => {
+              commands.push(command);
+              return {
+                sequence: 1,
+                storedEvents: [{ event: { type: "subagent.updated", payload: task } }],
+              } as never;
+            }),
+        }),
+        ServerSettings.layerTest(),
+        // Refreshing still returns session/new's catalog for the default provider.
+        providerRegistryLayer([
+          {
+            ...providerSnapshot({
+              instanceId: agentId,
+              driver: ProviderDriverKind.make("acpRegistry"),
+            }),
+            models: [
+              {
+                slug: freeModel,
+                name: freeModel,
+                isCustom: false,
+                capabilities: {
+                  optionDescriptors: [
+                    {
+                      id: "provider",
+                      label: "Provider",
+                      type: "select",
+                      currentValue: "cline",
+                      options: [
+                        { id: "cline", label: "Cline" },
+                        { id: "cline-pass", label: "ClinePass" },
+                      ],
+                    },
+                    {
+                      id: "_t3/session-mode",
+                      label: "Mode",
+                      type: "select",
+                      role: "mode",
+                      options: [
+                        { id: "ask", label: "Ask" },
+                        { id: "yolo", label: "YOLO" },
+                      ],
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+          {
+            ...providerSnapshot({
+              instanceId: claudeId,
+              driver: ProviderDriverKind.make("claudeAgent"),
+            }),
+            models: [
+              {
+                slug: "claude-opus-5-5",
+                name: "Claude Opus 5.5",
+                isCustom: false,
+                capabilities: {
+                  optionDescriptors: [
+                    {
+                      id: "effort",
+                      label: "Effort",
+                      type: "select",
+                      options: [
+                        { id: "low", label: "Low" },
+                        { id: "high", label: "High" },
+                      ],
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ]),
+        adapterRegistryLayer([agentId, claudeId]),
+        Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        // Only the ACP session re-checks the model; other drivers hand an unknown slug to their CLI.
+        const typo = yield* Effect.gen(function* () {
+          return yield* service.delegateTask(scope, {
+            task: "Plan the change.",
+            target: yield* decodeTarget({
+              providerInstanceId: claudeId,
+              model: "claude-opus-typo",
+              options: [{ id: "effort", value: "high" }],
+            }),
+            mode: "async",
+            clientRequestId: "option-catalog-claude-typo",
+          });
+        }).pipe(Effect.flip);
+        assert.include(JSON.stringify(typo), "model_unavailable");
+        const delegate = (
+          name: string,
+          options: ReadonlyArray<{ readonly id: string; readonly value: unknown }>,
+        ) =>
+          Effect.gen(function* () {
+            return yield* service.delegateTask(scope, {
+              task: "Plan the change.",
+              target: yield* decodeTarget({
+                providerInstanceId: agentId,
+                model: passModel,
+                options,
+              }),
+              interactionMode: "plan",
+              mode: "async",
+              clientRequestId: `option-catalog-${name}`,
+            });
+          }).pipe(Effect.flip);
+
+        // Without a provider switch the model is still refused; mode picks keep their own check.
+        const unswitched = yield* delegate("unswitched", [{ id: "provider", value: "cline" }]);
+        assert.include(JSON.stringify(unswitched), "model_unavailable");
+        const escalated = yield* delegate("escalated", [
+          { id: "provider", value: "cline-pass" },
+          { id: "_t3/session-mode", value: "yolo" },
+        ]);
+        assert.include(JSON.stringify(escalated), "runtime_mode_escalation_denied");
+        assert.lengthOf(commands, 0);
+
+        const options = [{ id: "provider", value: "cline-pass" }];
+        yield* service.delegateTask(scope, {
+          task: "Plan the change.",
+          target: yield* decodeTarget({ providerInstanceId: agentId, model: passModel, options }),
+          interactionMode: "plan",
+          mode: "async",
+          clientRequestId: "option-catalog-switched",
+        });
+        assert.deepEqual((commands[0] as { modelSelection: unknown }).modelSelection, {
+          instanceId: agentId,
+          model: passModel,
+          options,
+        });
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
     }),
   );
 
@@ -6589,14 +6376,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           ...inherited,
           options: [inherited.options[0]],
         });
-      }).pipe(
-        Effect.provide(
-          layerOrchestratorService.pipe(
-            Layer.provide(fullAccessCapturedPolicyLayer),
-            Layer.provide(dependencies),
-          ),
-        ),
-      );
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
     }),
   );
 
@@ -6611,14 +6391,6 @@ describe("OrchestratorMcpService provider resolution", () => {
           getThreadRecords: (threadId) =>
             Effect.succeed(threadId === parentThreadId ? parentProjection([]) : childProjection),
           dispatch: () => Effect.die("an invalid target must not dispatch"),
-        }),
-        // SCIENT-FORK: Scient's delegation checks the calling session's policy first.
-        Layer.mock(ProviderSessionManagerV2)({
-          resolveMcpInvocationPolicy: () =>
-            Effect.succeedSome({
-              runtimeMode: "full-access" as const,
-              interactionMode: "default" as const,
-            }),
         }),
         ServerSettings.layerTest(),
         providerRegistryLayer([
@@ -6697,15 +6469,7 @@ describe("OrchestratorMcpService provider resolution", () => {
               clientRequestId: "interrupt-dispatch-cause",
             })
             .pipe(Effect.flip);
-        }).pipe(
-          Effect.provide(
-            layerOrchestratorService.pipe(
-              Layer.provide(layerDependencies),
-              // SCIENT-FORK: Scient's tools read the live owner's policy.
-              Layer.provide(fullAccessCapturedPolicyLayer),
-            ),
-          ),
-        );
+        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
         assert.equal(error.code, "orchestration_error");
         assert.equal(
           error.message,
@@ -6758,7 +6522,6 @@ describe("OrchestratorMcpService thread lookup", () => {
     overrides: Partial<ThreadManagementService.ThreadManagementService["Service"]> = {},
   ) =>
     layerOrchestratorService.pipe(
-      Layer.provide(fullAccessCapturedPolicyLayer),
       Layer.provide(
         Layer.mergeAll(
           NodeServices.layer,
@@ -6803,6 +6566,69 @@ describe("OrchestratorMcpService thread lookup", () => {
         assert.include(error.message, `mcp:${bareId}`);
       }
       assert.equal(sends, 0);
+    }),
+  );
+
+  it.effect("reads an unencoded delegated id without changing exact or write targets", () =>
+    Effect.gen(function* () {
+      const raw = ThreadId.make(`thread:delegated-task:command:mcp:${bareId}:delegate-task:1`);
+      const encoded = ThreadId.make(
+        `thread:delegated-task:${encodeURIComponent(`command:mcp:${bareId}:delegate-task:1`)}`,
+      );
+      const rawShell = liveThreadShell(raw);
+      const encodedShell = liveThreadShell(encoded);
+      const sent = yield* Ref.make(0);
+      const timelineIds: ThreadId[] = [];
+      const overrides: Partial<ThreadManagementService.ThreadManagementService["Service"]> = {
+        getProjectThreadRecords: ({ threadId }) =>
+          Effect.succeed(idleThreadProjection(threadId === raw ? rawShell : encodedShell)),
+        getRunCount: () => Effect.succeed(0),
+        getTimelinePage: (threadId) => {
+          timelineIds.push(threadId);
+          return Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false });
+        },
+      };
+      yield* Effect.gen(function* () {
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const result = yield* mcp.readThread(client, { threadId: raw });
+        assert.equal(result.thread.threadId, encoded);
+        assert.deepEqual(timelineIds, [encoded]);
+        const send = yield* mcp
+          .sendToThread(client, { threadId: raw, message: "hello" })
+          .pipe(Effect.flip);
+        assert.equal(send.code, "thread_not_found");
+        assert.equal(yield* Ref.get(sent), 0);
+      }).pipe(Effect.provide(service([encodedShell], sent, overrides)));
+      yield* Effect.gen(function* () {
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const result = yield* mcp.readThread(client, { threadId: raw });
+        assert.equal(result.thread.threadId, raw);
+        assert.equal(timelineIds.at(-1), raw);
+      }).pipe(Effect.provide(service([rawShell, encodedShell], sent, overrides)));
+      const deleted = DateTime.makeUnsafe("2026-10-05T00:00:00Z");
+      for (const shells of [
+        [{ ...rawShell, deletedAt: deleted }, encodedShell],
+        [{ ...encodedShell, deletedAt: deleted }],
+      ]) {
+        yield* Effect.gen(function* () {
+          const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const error = yield* mcp.readThread(client, { threadId: raw }).pipe(Effect.flip);
+          assert.equal(error.code, "thread_not_found");
+        }).pipe(Effect.provide(service(shells, sent, overrides)));
+      }
+      const partial = ThreadId.make(
+        `thread:delegated-task:command%3Amcp:${bareId}:delegate-task:1`,
+      );
+      const ambiguous = liveThreadShell(
+        ThreadId.make(
+          `thread:delegated-task:${encodeURIComponent(`command%3Amcp:${bareId}:delegate-task:1`)}`,
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const error = yield* mcp.readThread(client, { threadId: partial }).pipe(Effect.flip);
+        assert.equal(error.code, "thread_not_found");
+      }).pipe(Effect.provide(service([ambiguous], sent, overrides)));
     }),
   );
 
@@ -6983,28 +6809,6 @@ describe("OrchestratorMcpService thread lookup", () => {
       );
     }),
   );
-
-  it.effect("does not suggest a prefixed thread outside the caller's read authority", () =>
-    Effect.gen(function* () {
-      const threads = { getThreadShell: () => Effect.succeed(launched) };
-      const denied = yield* threadNotFound(
-        threads,
-        client,
-        bareId,
-        "The thread was not found.",
-        () => false,
-      ).pipe(Effect.flip);
-      assert.equal(denied.message, "The thread was not found.");
-      const allowed = yield* threadNotFound(
-        threads,
-        client,
-        bareId,
-        "The thread was not found.",
-        (candidate) => candidate.projectId === launched.projectId,
-      ).pipe(Effect.flip);
-      assert.include(allowed.message, `mcp:${bareId}`);
-    }),
-  );
 });
 
 describe("OrchestratorMcpService thread list", () => {
@@ -7045,7 +6849,10 @@ describe("OrchestratorMcpService thread list", () => {
   });
   const shells = [
     shell("thread:a-snoozed", "project:a", true),
-    shell("thread:a-awake", "project:a", false),
+    {
+      ...shell("thread:a-awake", "project:a", false),
+      title: "Re\u0301sume\u0301 parser fix",
+    },
     shell("thread:b-snoozed", "project:b", true, true, true),
     {
       ...shell("thread:a-awaiting-command", "project:a", false),
@@ -7119,9 +6926,6 @@ describe("OrchestratorMcpService thread list", () => {
         Layer.mock(SecretRequests.SecretRequests)({}),
         Layer.mock(RemoteDelegation.RemoteDelegation)({}),
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-        // SCIENT-FORK:START — Scient's service also requires the provider session manager.
-        Layer.mock(ProviderSessionManagerV2)({}),
-        // SCIENT-FORK:END
       ),
     ),
   );
@@ -7164,6 +6968,21 @@ describe("OrchestratorMcpService thread list", () => {
           ],
         ],
       );
+    }).pipe(Effect.provide(service)),
+  );
+
+  it.effect("matches a composed titleContains query against a decomposed thread title", () =>
+    Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const listed = yield* mcp.listThreads(client, {
+        projectId: ProjectId.make("project:a"),
+        titleContains: "R\u00e9sum\u00e9",
+      });
+      assert.deepStrictEqual(
+        listed.threads.map((thread) => thread.title),
+        ["Re\u0301sume\u0301 parser fix"],
+      );
+      assert.equal(listed.total, 1);
     }).pipe(Effect.provide(service)),
   );
 

@@ -38,7 +38,7 @@ export function ComputeOutputBlock(props: {
       aria-expanded={expanded}
       onClick={() => setExpanded((current) => !current)}
     >
-      {expanded ? gt("Show less") : gt("Show all")}
+      {expanded ? gt`Show less` : gt`Show all`}
     </Button>
   ) : null;
   return (
@@ -65,7 +65,7 @@ export function ComputeOutputBlock(props: {
           <Button
             size="icon-xs"
             variant="ghost-muted"
-            aria-label={isCopied ? gt("Copied") : gt("Copy output")}
+            aria-label={isCopied ? gt`Copied` : gt`Copy output`}
             onClick={() => {
               const copy = props.copy?.();
               if (copy === undefined) return;

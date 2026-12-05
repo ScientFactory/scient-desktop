@@ -641,6 +641,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           );
           yield* installation.state;
           expect(requests).toHaveLength(1);
+          yield* installation.checkForUpdate;
+          expect(requests).toHaveLength(1);
+          yield* installation.invalidateUpdateCheck;
+          yield* installation.checkForUpdate;
+          expect(requests).toHaveLength(2);
         } else {
           yield* installation.changes.pipe(Stream.runHead);
           expect(requests).toEqual([]);
@@ -972,6 +977,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
             return ChildProcessSpawner.makeHandle({
               pid: ChildProcessSpawner.ProcessId(2_000_000_001),
               exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+              exitStatus: Effect.map(Effect.succeed(ChildProcessSpawner.ExitCode(0)), (code) => ({
+                _tag: "Exited" as const,
+                code,
+              })),
               isRunning: Effect.succeed(false),
               kill: () => Effect.void,
               unref: Effect.succeed(Effect.void),
@@ -1014,6 +1023,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
             exitCode: helper
               ? Effect.succeed(ChildProcessSpawner.ExitCode(0))
               : Deferred.await(exited),
+            exitStatus: Effect.map(
+              helper ? Effect.succeed(ChildProcessSpawner.ExitCode(0)) : Deferred.await(exited),
+              (code) => ({ _tag: "Exited" as const, code }),
+            ),
             isRunning: Deferred.isDone(exited).pipe(Effect.map((done) => !done)),
             kill: () =>
               Effect.sync(() => {
@@ -1575,6 +1588,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
             return ChildProcessSpawner.makeHandle({
               pid: ChildProcessSpawner.ProcessId(900_000_301),
               exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+              exitStatus: Effect.map(Effect.succeed(ChildProcessSpawner.ExitCode(0)), (code) => ({
+                _tag: "Exited" as const,
+                code,
+              })),
               isRunning: Effect.succeed(false),
               kill: () => Effect.void,
               unref: Effect.succeed(Effect.void),

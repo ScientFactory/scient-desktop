@@ -119,8 +119,8 @@ export function managedRuntimeOperationLabel(
   if (languageId !== undefined && !usesManagedPython(languageId)) {
     const name = status.displayName;
     if (operation.phase === "removing")
-      return resolve(name ? msg("Removing {name}…", { name }) : msg("Removing kernel…"));
-    return resolve(name ? msg("Installing {name}…", { name }) : msg("Installing kernel…"));
+      return resolve(name ? msg`Removing ${{ name }}…` : msg("Removing kernel…"));
+    return resolve(name ? msg`Installing ${{ name }}…` : msg("Installing kernel…"));
   }
   switch (operation.phase) {
     case "downloading": {
@@ -129,10 +129,7 @@ export function managedRuntimeOperationLabel(
       const downloaded = Math.max(0.1, operation.downloadedBytes / (1024 * 1024)).toFixed(1);
       const total = Math.max(0.1, operation.totalBytes / (1024 * 1024)).toFixed(1);
       return resolve(
-        msg("Downloading the verified installer · {downloaded} of {total} MB", {
-          downloaded,
-          total,
-        }),
+        msg`Downloading the verified installer · ${{ downloaded }} of ${{ total }} MB`,
       );
     }
     case "installing-python":
@@ -151,7 +148,7 @@ export function managedRuntimeOperationLabel(
       );
     case "removing":
       return status.displayName
-        ? resolve(msg("Removing {name}…", { name: status.displayName }))
+        ? resolve(msg`Removing ${{ name: status.displayName }}…`)
         : resolve(msg("Removing Scient-managed Python…"));
   }
 }
@@ -391,7 +388,7 @@ export function ManagedRuntimeNotice({
     showProgress &&
     runtime.status &&
     (runtime.cancelling
-      ? gt("Cancelling…")
+      ? gt`Cancelling…`
       : managedRuntimeOperationLabel(runtime.status, runtime.languageId, messages));
   // While something is being done about a failure, it is no longer the news.
   const failure = showFailure && !progress ? runtime.failure : null;
@@ -447,9 +444,9 @@ export function ManagedRuntimeNotice({
                 }
               >
                 {retryAction === "repair"
-                  ? gt("Repair", { $context: "verb" })
+                  ? gt({ context: "verb" })`Repair`
                   : retryAction === "install"
-                    ? gt("Install")
+                    ? gt`Install`
                     : headline}
               </TooltipTrigger>
               <TooltipPopup>{failure.detail}</TooltipPopup>
@@ -462,7 +459,7 @@ export function ManagedRuntimeNotice({
                       size="icon-xs"
                       variant="ghost"
                       className="size-5 shrink-0"
-                      aria-label={gt("Copy error")}
+                      aria-label={gt`Copy error`}
                       onClick={() => copyToClipboard(failure.detail, undefined)}
                     />
                   }
@@ -482,7 +479,7 @@ export function ManagedRuntimeNotice({
               <Popover>
                 <PopoverTrigger
                   render={
-                    <Button size="icon-xs" variant="ghost-muted" aria-label={gt("Error details")} />
+                    <Button size="icon-xs" variant="ghost-muted" aria-label={gt`Error details`} />
                   }
                 >
                   <ChevronDown className="size-3" aria-hidden />
@@ -527,7 +524,7 @@ export function ManagedRuntimeNotice({
                   size="icon-xs"
                   variant="ghost"
                   className="size-5 shrink-0"
-                  aria-label={gt("Copy error")}
+                  aria-label={gt`Copy error`}
                   onClick={() => copyToClipboard(failure.detail, undefined)}
                 />
               }
@@ -586,8 +583,8 @@ export function ManagedRuntimeMaintenanceMenu({
   const status = runtime.status;
   if (!status?.installed) return null;
   const displayName = connection
-    ? gt("MATLAB connection helper")
-    : (kernel ?? gt("Scient-managed Python"));
+    ? gt`MATLAB connection helper`
+    : (kernel ?? gt`Scient-managed Python`);
   const busy = disabled || runtime.busy;
   const connectionAction =
     status.selection === "managed"
@@ -597,10 +594,10 @@ export function ManagedRuntimeMaintenanceMenu({
         : "use-managed";
   const connectionLabel =
     status.selection === "managed"
-      ? gt("Use existing MATLAB Engine setup")
+      ? gt`Use existing MATLAB Engine setup`
       : connectionNeedsRetarget
-        ? gt("Set up Scient connection")
-        : gt("Use Scient connection");
+        ? gt`Set up Scient connection`
+        : gt`Use Scient connection`;
   const showRepair = omitAction !== "repair";
   const hasNonDestructiveAction = connection || showRepair;
 
@@ -617,10 +614,10 @@ export function ManagedRuntimeMaintenanceMenu({
               disabled={busy}
               aria-label={
                 connection
-                  ? gt("More MATLAB connection actions")
+                  ? gt`More MATLAB connection actions`
                   : kernel
-                    ? gt("More {name} actions", { name: kernel })
-                    : gt("More Python runtime actions")
+                    ? gt`More ${{ name: kernel }} actions`
+                    : gt`More Python runtime actions`
               }
             />
           }
@@ -642,10 +639,10 @@ export function ManagedRuntimeMaintenanceMenu({
             <MenuItem
               aria-label={
                 connection
-                  ? gt("Rebuild MATLAB connection")
+                  ? gt`Rebuild MATLAB connection`
                   : kernel
-                    ? gt("Rebuild {name}", { name: kernel })
-                    : gt("Rebuild managed Python")
+                    ? gt`Rebuild ${{ name: kernel }}`
+                    : gt`Rebuild managed Python`
               }
               disabled={busy || !canProvision}
               onClick={() => void runtime.act("repair")}
@@ -657,10 +654,10 @@ export function ManagedRuntimeMaintenanceMenu({
           <MenuItem
             aria-label={
               connection
-                ? gt("Remove MATLAB connection helper")
+                ? gt`Remove MATLAB connection helper`
                 : kernel
-                  ? gt("Remove {name}", { name: kernel })
-                  : gt("Remove managed Python")
+                  ? gt`Remove ${{ name: kernel }}`
+                  : gt`Remove managed Python`
             }
             variant="destructive"
             disabled={busy}
@@ -674,22 +671,15 @@ export function ManagedRuntimeMaintenanceMenu({
         open={confirmRemove}
         onOpenChange={setConfirmRemove}
         anchor={menuAnchor}
-        title={gt("Remove {name}?", { name: displayName })}
+        title={gt`Remove ${{ name: displayName }}?`}
         description={
           connection
-            ? gt(
-                "This removes Scient’s connection helper. Your MATLAB installation and license are untouched.",
-              )
+            ? gt`This removes Scient’s connection helper. Your MATLAB installation and license are untouched.`
             : kernel
-              ? gt(
-                  "This removes Scient’s private {name}. Your installation and its packages are untouched.",
-                  { name: kernel },
-                )
-              : gt(
-                  "This removes Scient’s private Python environment. System installations and project environments are untouched.",
-                )
+              ? gt`This removes Scient’s private ${{ name: kernel }}. Your installation and its packages are untouched.`
+              : gt`This removes Scient’s private Python environment. System installations and project environments are untouched.`
         }
-        confirmLabel={gt("Remove")}
+        confirmLabel={gt`Remove`}
         destructive
         busy={busy}
         onConfirm={() => void runtime.act("remove")}

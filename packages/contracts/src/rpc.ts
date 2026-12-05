@@ -1,4 +1,11 @@
 import {
+  ProjectFolderCopyError,
+  ProjectFolderCopyRead,
+  ProjectFolderCopyReadResult,
+  ProjectFolderCopyWrite,
+  ProjectFolderCopyWriteResult,
+} from "./projectFolderCopy.ts";
+import {
   DictationVocabulary,
   DictationWordsError,
   WordsCommand,
@@ -819,6 +826,8 @@ export const WS_METHODS = {
   projectsListDirectory: "projects.listDirectory",
   projectsListEntries: "projects.listEntries",
   projectsListIgnoredFiles: "projects.listIgnoredFiles",
+  projectsFolderCopyRead: "projects.folderCopyRead",
+  projectsFolderCopyWrite: "projects.folderCopyWrite",
   projectsReadFile: "projects.readFile",
   projectsRenameFile: "projects.renameFile",
   projectsDeleteFile: "projects.deleteFile",
@@ -835,6 +844,7 @@ export const WS_METHODS = {
   projectsEnsureScratch: "projects.ensureScratch",
   projectsCreateNew: "projects.createNew",
   projectsCreateFromThread: "projects.createFromThread",
+  threadsMoveWorkspace: "threads.moveWorkspace",
 
   // SCIENT-FORK:START — Scient analysis and compute methods.
   ...SCIENT_SCIENTIFIC_WS_METHODS,
@@ -2162,6 +2172,18 @@ const WsProjectsListIgnoredFilesRpc = Rpc.make(WS_METHODS.projectsListIgnoredFil
   error: Schema.Union([ProjectListEntriesError, EnvironmentAuthorizationError]),
 });
 
+const WsProjectsFolderCopyReadRpc = Rpc.make(WS_METHODS.projectsFolderCopyRead, {
+  payload: ProjectFolderCopyRead,
+  success: ProjectFolderCopyReadResult,
+  error: Schema.Union([ProjectFolderCopyError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectsFolderCopyWriteRpc = Rpc.make(WS_METHODS.projectsFolderCopyWrite, {
+  payload: ProjectFolderCopyWrite,
+  success: ProjectFolderCopyWriteResult,
+  error: Schema.Union([ProjectFolderCopyError, EnvironmentAuthorizationError]),
+});
+
 const WsProjectsReadFileRpc = Rpc.make(WS_METHODS.projectsReadFile, {
   payload: ProjectReadFileInput,
   success: ProjectReadFileResult,
@@ -2249,6 +2271,23 @@ const WsProjectsCreateNewRpc = Rpc.make(WS_METHODS.projectsCreateNew, {
 const WsProjectsCreateFromThreadRpc = Rpc.make(WS_METHODS.projectsCreateFromThread, {
   payload: ProjectCreateFromThreadInput,
   success: ProjectCreateFromThreadResult,
+  error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
+});
+
+export const ThreadWorkspaceDestination = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("project"), projectId: ProjectId }),
+  Schema.Struct({ type: Schema.Literal("scratch") }),
+  Schema.Struct({ type: Schema.Literal("directory"), path: TrimmedNonEmptyString }),
+  Schema.Struct({ type: Schema.Literal("project-directory"), path: TrimmedNonEmptyString }),
+]);
+export type ThreadWorkspaceDestination = typeof ThreadWorkspaceDestination.Type;
+
+const WsThreadsMoveWorkspaceRpc = Rpc.make(WS_METHODS.threadsMoveWorkspace, {
+  payload: Schema.Struct({
+    threadId: ThreadId,
+    target: ThreadWorkspaceDestination,
+  }),
+  success: Schema.Struct({ projectId: ProjectId, cwd: TrimmedNonEmptyString }),
   error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
 });
 
@@ -3321,6 +3360,8 @@ export const WsRepositoryRpcGroup = RpcGroup.make(
   WsSourceControlPublishRepositoryRpc,
   WsProjectsListEntriesRpc,
   WsProjectsListIgnoredFilesRpc,
+  WsProjectsFolderCopyReadRpc,
+  WsProjectsFolderCopyWriteRpc,
   WsProjectsReadFileRpc,
   WsProjectsSearchContentsRpc,
   WsProjectsSearchEntriesRpc,
@@ -3331,6 +3372,7 @@ export const WsRepositoryRpcGroup = RpcGroup.make(
   WsProjectsSubscribeFileChangesRpc,
   WsSubscribeDocumentBindingChangesRpc,
   WsProjectsCreateFromThreadRpc,
+  WsThreadsMoveWorkspaceRpc,
   WsProjectsWriteFileRpc,
   WsProjectsSavePodcastRpc,
   WsProjectsPodcastTextRpc,

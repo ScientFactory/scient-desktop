@@ -41,12 +41,12 @@ export function ExtensionContentDialog({
   const popupRef = useRef<HTMLDivElement>(null);
   const kindLabel =
     kind === "Skill"
-      ? gt("Skill")
+      ? gt`Skill`
       : kind === "Tool"
-        ? gt("Tool", { $context: "a connector's tool" })
-        : gt("App", { $context: "a ChatGPT app" });
+        ? gt({ context: "a connector's tool" })`Tool`
+        : gt({ context: "a ChatGPT app" })`App`;
   const closeLabel =
-    kind === "Skill" ? gt("Close skill") : kind === "Tool" ? gt("Close tool") : gt("Close app");
+    kind === "Skill" ? gt`Close skill` : kind === "Tool" ? gt`Close tool` : gt`Close app`;
   return (
     <Dialog open onOpenChange={onOpenChange}>
       <DialogPopup

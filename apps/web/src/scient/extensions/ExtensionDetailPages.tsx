@@ -26,7 +26,7 @@ import {
   type LucideIcon,
   RefreshCwIcon,
 } from "lucide-react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part, type Msg } from "gt-react";
 import { type ReactNode, useState } from "react";
 
 import { toastManager } from "../../components/ui/toast";
@@ -115,9 +115,9 @@ type BackTo = "discover" | "installed";
 function DetailBack({ to }: { readonly to: BackTo }) {
   const gt = useGT();
   return to === "discover" ? (
-    <BackToList fallback="/settings/extensions" fallbackLabel={gt("Discover")} />
+    <BackToList fallback="/settings/extensions" fallbackLabel={gt`Discover`} />
   ) : (
-    <BackToList fallback="/settings/extensions/installed" fallbackLabel={gt("Installed")} />
+    <BackToList fallback="/settings/extensions/installed" fallbackLabel={gt`Installed`} />
   );
 }
 
@@ -193,9 +193,7 @@ export function DetailHeader({
         <h1 className="truncate text-2xl font-medium tracking-[-0.02em] text-foreground">{name}</h1>
         {developer || tagline ? (
           <p className="text-sm text-muted-foreground">
-            {[developer ? gt("By {developer}", { developer }) : undefined, tagline]
-              .filter(Boolean)
-              .join(" • ")}
+            {[developer ? gt`By ${{ developer }}` : undefined, tagline].filter(Boolean).join(" • ")}
           </p>
         ) : null}
       </div>
@@ -313,7 +311,7 @@ export function AboutCard({ rows }: { readonly rows: ReadonlyArray<Fact | null> 
   const shown = rows.filter((row) => row !== null);
   if (shown.length === 0) return null;
   return (
-    <DetailSection title={gt("About")}>
+    <DetailSection title={gt`About`}>
       <dl className={cn(CARD_CLASS, "text-sm")}>
         {shown.map(([label, value]) => (
           <div key={label} className="grid grid-cols-[35%_minmax(0,1fr)] gap-4 px-4 py-3">
@@ -477,13 +475,13 @@ function ToolsSection({
   }
   if (!canTest) {
     return (
-      <DetailSection title={gt("Tools")}>
+      <DetailSection title={gt`Tools`}>
         <MutedCard>{messages(TOOLS_AFTER_SIGN_IN)}</MutedCard>
       </DetailSection>
     );
   }
   return (
-    <DetailSection title={gt("Tools")}>
+    <DetailSection title={gt`Tools`}>
       <div className={CARD_CLASS}>
         <button
           type="button"
@@ -492,17 +490,14 @@ function ToolsSection({
           className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-sm transition-colors not-disabled:hover:bg-foreground/[0.035] disabled:cursor-default"
         >
           <span className="font-medium text-foreground">
-            {testing ? gt("Listing tools…") : testResult ? gt("Try again") : gt("See tools")}
+            {testing ? gt`Listing tools…` : testResult ? gt`Try again` : gt`See tools`}
           </span>
           <ChevronRightIcon aria-hidden className="size-4 text-muted-foreground" />
         </button>
         {testResult ? (
           <p className="px-4 py-3 text-sm text-muted-foreground">
             {testResult.message
-              ? gt("{outcome} · {message}", {
-                  outcome: messages(TEST_OUTCOME_LABELS[testResult.outcome]),
-                  message: testResult.message,
-                })
+              ? gt`${{ outcome: messages(TEST_OUTCOME_LABELS[testResult.outcome]) }} · ${{ message: testResult.message }}`
               : messages(TEST_OUTCOME_LABELS[testResult.outcome])}
           </p>
         ) : null}
@@ -531,9 +526,7 @@ function connectionDetail(
   if (connector.status === "needs-credential") {
     if (connector.auth.type === "source-control") {
       return resolve(
-        msg("Source Control no longer has {account}. Sign in to GitHub again.", {
-          account: connector.auth.account,
-        }),
+        msg`Source Control no longer has ${{ account: connector.auth.account }}. Sign in to GitHub again.`,
       );
     }
     return resolve(
@@ -545,14 +538,11 @@ function connectionDetail(
   if (connector.local !== undefined) {
     const { running, missing, problem } = connector.local;
     if (problem !== undefined) return problem;
-    if (missing.length > 0) return resolve(msg("Needs {items}", { items: missing.join(", ") }));
+    if (missing.length > 0) return resolve(msg`Needs ${{ items: missing.join(", ") }}`);
     return running === 0
       ? resolve(msg("Starts when an agent uses it"))
       : resolve(
-          msg(
-            "{count, plural, one {{count} copy running, one per chat} other {{count} copies running, one per chat}}",
-            { count: running },
-          ),
+          msg`${plural({ count: running }, { one: part`${{ count: running }} copy running, one per chat`, other: part`${{ count: running }} copies running, one per chat` })}`,
         );
   }
   return connector.auth.type === "none"
@@ -592,7 +582,7 @@ function AvailabilityRows({
     sendProjects(enabled ? [...others, projectId] : others);
   };
   return (
-    <div role="group" aria-label={gt("Projects")} className="divide-y divide-border">
+    <div role="group" aria-label={gt`Projects`} className="divide-y divide-border">
       <CardRow>
         <span className="min-w-0 flex-1 text-sm text-foreground">
           <T>Projects</T>
@@ -600,7 +590,7 @@ function AvailabilityRows({
         <span className="w-44">
           <NativeSelect
             size="sm"
-            aria-label={gt("Where {name} is available", { name })}
+            aria-label={gt`Where ${{ name }} is available`}
             value={availability.type}
             disabled={locked}
             onChange={(event) =>
@@ -609,8 +599,8 @@ function AvailabilityRows({
                 : sendProjects(liveIds)
             }
           >
-            <option value="all-projects">{gt("All projects")}</option>
-            <option value="projects">{gt("Selected projects")}</option>
+            <option value="all-projects">{gt`All projects`}</option>
+            <option value="projects">{gt`Selected projects`}</option>
           </NativeSelect>
         </span>
       </CardRow>
@@ -648,8 +638,8 @@ function AvailabilityRows({
                       disabled={locked}
                       aria-label={
                         enabled
-                          ? gt("Turn off in {project}", { project: project.title })
-                          : gt("Turn on in {project}", { project: project.title })
+                          ? gt`Turn off in ${{ project: project.title }}`
+                          : gt`Turn on in ${{ project: project.title }}`
                       }
                       onCheckedChange={(checked) => toggle(project.id, Boolean(checked))}
                     />
@@ -666,7 +656,7 @@ function AvailabilityRows({
                 size="xs"
                 variant="ghost-muted"
                 disabled={locked}
-                aria-label={gt("Remove deleted project {id}", { id: projectId })}
+                aria-label={gt`Remove deleted project ${{ id: projectId }}`}
                 onClick={() => sendProjects(liveIds)}
               >
                 <T>Remove</T>
@@ -724,7 +714,7 @@ function ConnectorDetail({
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
-        title: gt("Unable to show the folder"),
+        title: gt`Unable to show the folder`,
         description: folder,
       });
     }
@@ -762,7 +752,7 @@ function ConnectorDetail({
       }
       description={extraDescription(entry?.description ?? connector.description, tagline)}
     >
-      <DetailSection title={gt("Connection")}>
+      <DetailSection title={gt`Connection`}>
         <div className={CARD_CLASS}>
           <CardRow>
             <ExtensionIcon name={name} iconUrl={iconUrl} size="avatar" />
@@ -780,10 +770,10 @@ function ConnectorDetail({
                 disabled={!actions.canSignIn}
                 onClick={() => void actions.signIn()}
               >
-                {actions.busy === "sign-in" ? gt("Opening…") : gt("Sign in")}
+                {actions.busy === "sign-in" ? gt`Opening…` : gt`Sign in`}
               </PrimaryAction>
             ) : null}
-            <MoreMenu label={gt("More for {name} connection", { name })}>
+            <MoreMenu label={gt`More for ${{ name }} connection`}>
               {connector.status === "connected" && connector.auth.type === "oauth" ? (
                 <MenuItem disabled={!actions.canSignIn} onClick={() => void actions.signIn()}>
                   <T>Sign in again</T>
@@ -793,7 +783,7 @@ function ConnectorDetail({
                 disabled={actions.locked || !allowed.canTest}
                 onClick={() => void actions.test()}
               >
-                {gt("Test", { $context: "verb, tests a connector" })}
+                {gt({ context: "verb, tests a connector" })`Test`}
               </MenuItem>
               {connector.local !== undefined ? (
                 <>
@@ -820,14 +810,10 @@ function ConnectorDetail({
             <CardRow>
               <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">
                 {[
-                  local.forkedFrom ? gt("Your copy of {name}", { name: local.forkedFrom }) : null,
+                  local.forkedFrom ? gt`Your copy of ${{ name: local.forkedFrom }}` : null,
                   local.changedBy === "agent"
-                    ? gt("Changed by an agent on {date}", {
-                        date: formatDate(connector.updatedAt) ?? "",
-                      })
-                    : gt("Changed by you on {date}", {
-                        date: formatDate(connector.updatedAt) ?? "",
-                      }),
+                    ? gt`Changed by an agent on ${{ date: formatDate(connector.updatedAt) ?? "" }}`
+                    : gt`Changed by you on ${{ date: formatDate(connector.updatedAt) ?? "" }}`,
                 ]
                   .filter(Boolean)
                   .join(". ")}
@@ -851,9 +837,7 @@ function ConnectorDetail({
             <Switch
               checked={connector.enabled}
               disabled={actions.locked}
-              aria-label={
-                connector.enabled ? gt("Turn off {name}", { name }) : gt("Turn on {name}", { name })
-              }
+              aria-label={connector.enabled ? gt`Turn off ${{ name }}` : gt`Turn on ${{ name }}`}
               onCheckedChange={(checked) => void actions.setEnabled(Boolean(checked))}
             />
           </CardRow>
@@ -902,9 +886,9 @@ function ConnectorDetail({
                 </span>
                 <span className="truncate text-sm text-muted-foreground">
                   {signIn.state === "missing"
-                    ? gt("Missing")
+                    ? gt`Missing`
                     : signIn.state === "needs-user"
-                      ? gt("Needs sign-in")
+                      ? gt`Needs sign-in`
                       : signIn.account}
                 </span>
                 {signIn.state === "needs-user" && signIn.accountId !== undefined ? (
@@ -924,11 +908,11 @@ function ConnectorDetail({
                 <span className="min-w-0 flex-1 text-sm text-foreground">{field.title}</span>
                 <span className="truncate text-sm text-muted-foreground">
                   {field.sensitive
-                    ? (account ?? (field.required ? gt("Missing") : gt("Not set")))
+                    ? (account ?? (field.required ? gt`Missing` : gt`Not set`))
                     : value === undefined
                       ? field.required
-                        ? gt("Missing")
-                        : gt("Not set")
+                        ? gt`Missing`
+                        : gt`Not set`
                       : Array.isArray(value)
                         ? value.join(", ")
                         : String(value)}
@@ -969,16 +953,16 @@ function ConnectorDetail({
       />
       <AboutCard
         rows={[
-          fact(gt("Added on"), formatDate(connector.createdAt)),
+          fact(gt`Added on`, formatDate(connector.createdAt)),
           ...connectorFacts(entry, connector, messages),
-          fact(gt("Category"), categoryLabel(entry, catalog)),
-          fact(gt("Website"), entry?.websiteUrl ? <ExternalLink href={entry.websiteUrl} /> : null),
+          fact(gt`Category`, categoryLabel(entry, catalog)),
+          fact(gt`Website`, entry?.websiteUrl ? <ExternalLink href={entry.websiteUrl} /> : null),
           fact(
-            gt("Repository"),
+            gt`Repository`,
             entry?.repositoryUrl ? <ExternalLink href={entry.repositoryUrl} /> : null,
           ),
           [
-            gt("Works with"),
+            gt`Works with`,
             <WorksWithValue key="works-with" audience={connectorAudience(connector)} />,
           ],
           ...(connector.local === undefined
@@ -986,25 +970,22 @@ function ConnectorDetail({
                 // Connection already says when there is no sign-in.
                 connector.auth.type === "none"
                   ? null
-                  : [gt("Sign-in used"), connectorAuthLabel(connector.auth, messages)],
+                  : [gt`Sign-in used`, connectorAuthLabel(connector.auth, messages)],
                 ["URL", <Mono key="url">{connector.url}</Mono>],
               ] satisfies ReadonlyArray<Fact | null>)
             : [
-                fact(gt("Version"), connector.local.version),
-                fact(gt("Author"), connector.local.author),
+                fact(gt`Version`, connector.local.version),
+                fact(gt`Author`, connector.local.author),
                 fact(
-                  gt("Runs", { $context: "the command a connector runs" }),
+                  gt({ context: "the command a connector runs" })`Runs`,
                   connector.local.commandLine === undefined ? null : (
                     <Mono key="runs">{connector.local.commandLine}</Mono>
                   ),
                 ),
-                [
-                  gt("Folder"),
-                  <Mono key="folder">{connector.local.directory}</Mono>,
-                ] satisfies Fact,
+                [gt`Folder`, <Mono key="folder">{connector.local.directory}</Mono>] satisfies Fact,
               ]),
-          [gt("Server name"), <Mono key="server-name">{connector.serverName}</Mono>],
-          [gt("Source"), connectorSourceLabel(source, curated, pluginName, messages)],
+          [gt`Server name`, <Mono key="server-name">{connector.serverName}</Mono>],
+          [gt`Source`, connectorSourceLabel(source, curated, pluginName, messages)],
         ]}
       />
     </DetailLayout>
@@ -1037,8 +1018,8 @@ function ConnectorDetailContent({ connectorId }: { readonly connectorId: string 
         <DetailBack to="installed" />
         <MutedLine>
           {inventory === null
-            ? (inventoryError ?? gt("Loading…"))
-            : gt("This service is not connected.")}
+            ? (inventoryError ?? gt`Loading…`)
+            : gt`This service is not connected.`}
         </MutedLine>
       </>
     );
@@ -1107,13 +1088,13 @@ function ServerDetail({
                   <Button size="sm" type="button" variant="ghost-primary" data-primary-action="">
                     <PlusIcon aria-hidden />
                     {actions.busy === "add"
-                      ? gt("Adding…")
-                      : gt("Add", { $context: "verb, adds an extension" })}
+                      ? gt`Adding…`
+                      : gt({ context: "verb, adds an extension" })`Add`}
                   </Button>
                 }
               />
               {actions.canAdd && entry.localBundle === undefined ? (
-                <MoreMenu label={gt("More for {name}", { name })}>
+                <MoreMenu label={gt`More for ${{ name }}`}>
                   <MenuItem disabled={actions.locked} onClick={() => onAddWithOptions()}>
                     <T>Add with options…</T>
                   </MenuItem>
@@ -1131,7 +1112,7 @@ function ServerDetail({
               <div className="min-w-0 flex-1">
                 <MutedLine>
                   {entry.unsupportedReason ??
-                    gt("Scient can't add this server: it has no remote endpoint to connect to.")}
+                    gt`Scient can't add this server: it has no remote endpoint to connect to.`}
                 </MutedLine>
               </div>
               {startChat !== undefined && !catalogOnly ? (
@@ -1165,23 +1146,23 @@ function ServerDetail({
       }
     >
       <OwnWhatsAppLink entryName={entry.name} />
-      <DetailSection title={gt("Tools")}>
+      <DetailSection title={gt`Tools`}>
         <MutedCard>
           {entry.accountRequired === false
-            ? gt("Tools appear after you add it.")
+            ? gt`Tools appear after you add it.`
             : messages(TOOLS_AFTER_SIGN_IN)}
         </MutedCard>
       </DetailSection>
       <AboutCard
         rows={[
           ...entryFacts(entry, messages),
-          fact(gt("Category"), categoryLabel(entry, catalog)),
-          fact(gt("Website"), entry.websiteUrl ? <ExternalLink href={entry.websiteUrl} /> : null),
+          fact(gt`Category`, categoryLabel(entry, catalog)),
+          fact(gt`Website`, entry.websiteUrl ? <ExternalLink href={entry.websiteUrl} /> : null),
           fact(
-            gt("Repository"),
+            gt`Repository`,
             entry.repositoryUrl ? <ExternalLink href={entry.repositoryUrl} /> : null,
           ),
-          [gt("Works with"), <WorksWithValue key="works-with" />],
+          [gt`Works with`, <WorksWithValue key="works-with" />],
           fact(
             "URL",
             entry.remotes.length > 0 ? (
@@ -1192,11 +1173,11 @@ function ServerDetail({
               </span>
             ) : null,
           ),
-          catalogOnly ? null : [gt("Registry name"), <Mono key="registry-name">{entry.name}</Mono>],
-          catalogOnly ? null : [gt("Version"), entry.version],
-          [gt("Source"), entrySourceLabel(entry, messages)],
+          catalogOnly ? null : [gt`Registry name`, <Mono key="registry-name">{entry.name}</Mono>],
+          catalogOnly ? null : [gt`Version`, entry.version],
+          [gt`Source`, entrySourceLabel(entry, messages)],
           fact(
-            gt("Also available"),
+            gt`Also available`,
             (entry.agentStores?.claude && claude) ||
               (entry.agentStores?.codex && codex) ||
               (entry.agentStores?.antigravity && antigravity) ? (
@@ -1267,7 +1248,7 @@ function AgentRows({
     void setAgents(on ? [...others, instanceId] : others);
   };
   return (
-    <div role="group" aria-label={gt("Agents")} className="divide-y divide-border">
+    <div role="group" aria-label={gt`Agents`} className="divide-y divide-border">
       <CardRow>
         <span className="min-w-0 flex-1 text-sm text-foreground">
           <T>Agents</T>
@@ -1275,7 +1256,7 @@ function AgentRows({
         <span className="w-44">
           <NativeSelect
             size="sm"
-            aria-label={gt("Which agents get {name}", { name })}
+            aria-label={gt`Which agents get ${{ name }}`}
             value={connector.agents === undefined ? "all" : "chosen"}
             disabled={locked}
             onChange={(event) =>
@@ -1284,8 +1265,8 @@ function AgentRows({
               )
             }
           >
-            <option value="all">{gt("All agents")}</option>
-            <option value="chosen">{gt("Selected agents")}</option>
+            <option value="all">{gt`All agents`}</option>
+            <option value="chosen">{gt`Selected agents`}</option>
           </NativeSelect>
         </span>
       </CardRow>
@@ -1301,8 +1282,8 @@ function AgentRows({
                   disabled={locked || (on && chosen.length === 1)}
                   aria-label={
                     on
-                      ? gt("Turn off for {agent}", { agent: agent.label })
-                      : gt("Turn on for {agent}", { agent: agent.label })
+                      ? gt`Turn off for ${{ agent: agent.label }}`
+                      : gt`Turn on for ${{ agent: agent.label }}`
                   }
                   onCheckedChange={(checked) => toggle(agent.instanceId, Boolean(checked))}
                 />
@@ -1334,7 +1315,7 @@ function ServerDetailContent({ name }: { readonly name: string }) {
       <>
         <DetailBack to="discover" />
         <MutedLine>
-          {notFound ? gt("This server was not found.") : (lookup.error ?? gt("Loading…"))}
+          {notFound ? gt`This server was not found.` : (lookup.error ?? gt`Loading…`)}
         </MutedLine>
       </>
     );
@@ -1398,10 +1379,10 @@ const COMPONENT_KINDS: Readonly<
   panel: { group: "Other", kind: msg("Panel") },
 };
 
-const COMPONENT_GROUP_LABELS: Readonly<Record<ComponentGroupLabel, string>> = {
+const COMPONENT_GROUP_LABELS: Readonly<Record<ComponentGroupLabel, string | Msg>> = {
   "Connected services": msg("Connected services"),
   Tools: msg("Tools"),
-  Other: msg("Other", { $context: "other plugin parts" }),
+  Other: msg({ context: "other plugin parts" })`Other`,
 };
 
 const COMPONENT_GROUP_ORDER: ReadonlyArray<ComponentGroupLabel> = [
@@ -1457,15 +1438,15 @@ function PluginDetail({ plugin }: { readonly plugin: ScientPluginSummary }) {
                     disabled={actions.locked}
                     aria-label={
                       plugin.enabled
-                        ? gt("Turn off {name}", { name: plugin.displayName })
-                        : gt("Turn on {name}", { name: plugin.displayName })
+                        ? gt`Turn off ${{ name: plugin.displayName }}`
+                        : gt`Turn on ${{ name: plugin.displayName }}`
                     }
                     onCheckedChange={(checked) => void actions.setEnabled(Boolean(checked))}
                   />
                   <span className="w-6">
                     {plugin.enabled
-                      ? gt("On", { $context: "switch state" })
-                      : gt("Off", { $context: "switch state" })}
+                      ? gt({ context: "switch state" })`On`
+                      : gt({ context: "switch state" })`Off`}
                   </span>
                 </label>
               ) : null}
@@ -1491,9 +1472,9 @@ function PluginDetail({ plugin }: { readonly plugin: ScientPluginSummary }) {
         input={{ pluginId: plugin.pluginId }}
       />
       {plugin.components.some((component) => component.type !== "skill") ? (
-        <DetailSection title={gt("Includes")}>
+        <DetailSection title={gt`Includes`}>
           <GroupsCard
-            label={gt("Parts")}
+            label={gt`Parts`}
             groups={componentGroups(
               plugin.components.filter(
                 (component): component is PluginPart => component.type !== "skill",
@@ -1506,19 +1487,19 @@ function PluginDetail({ plugin }: { readonly plugin: ScientPluginSummary }) {
       <AboutCard
         rows={[
           // A built-in's header and Source already say whose it is.
-          builtIn ? null : [gt("Developer"), plugin.publisher],
-          builtIn ? null : [gt("Version"), plugin.version],
-          fact(gt("Installed on"), formatDate(plugin.installedAt)),
+          builtIn ? null : [gt`Developer`, plugin.publisher],
+          builtIn ? null : [gt`Version`, plugin.version],
+          fact(gt`Installed on`, formatDate(plugin.installedAt)),
           fact(
-            gt("Settings"),
+            gt`Settings`,
             settingsPath ? (
               <Link to={settingsPath} className={cn(GHOST_LINK_CLASS, "text-foreground")}>
                 <T>Open settings</T>
               </Link>
             ) : null,
           ),
-          [gt("Works with"), <WorksWithValue key="works-with" />],
-          [gt("Source"), builtIn ? gt("Built into Scient") : gt("Plugin bundle")],
+          [gt`Works with`, <WorksWithValue key="works-with" />],
+          [gt`Source`, builtIn ? gt`Built into Scient` : gt`Plugin bundle`],
           fact("SHA-256", plugin.digest ? <Mono>{plugin.digest}</Mono> : null),
         ]}
       />
@@ -1536,8 +1517,8 @@ function PluginDetailContent({ pluginId }: { readonly pluginId: string }) {
         <DetailBack to="installed" />
         <MutedLine>
           {inventory === null
-            ? (inventoryError ?? gt("Loading…"))
-            : gt("This plugin is not installed.")}
+            ? (inventoryError ?? gt`Loading…`)
+            : gt`This plugin is not installed.`}
         </MutedLine>
       </>
     );
@@ -1592,7 +1573,7 @@ function ProviderPluginDetailContent({
         <DetailBack to="installed" />
         <MutedLine>
           {providerInventory.phase === "ready"
-            ? gt("This plugin is no longer reported.")
+            ? gt`This plugin is no longer reported.`
             : providerInventoryMessage(providerInventory, messages)}
         </MutedLine>
       </>
@@ -1633,7 +1614,7 @@ function ProviderPluginDetail({
                   <Switch
                     checked={plugin.enabled}
                     disabled={actions.locked}
-                    aria-label={gt("Use {name}", { name })}
+                    aria-label={gt`Use ${{ name }}`}
                     onCheckedChange={(enabled) => void actions.setEnabled(enabled)}
                   />
                   <T>Use plugin</T>
@@ -1645,13 +1626,13 @@ function ProviderPluginDetail({
                   disabled={actions.locked}
                   onClick={() => void actions.uninstall()}
                 >
-                  {gt("Remove from {agent}", { agent: group.label })}
+                  {gt`Remove from ${{ agent: group.label }}`}
                 </Button>
               ) : (
                 <MutedLine>
                   {group.provider.driver === "claudeAgent"
-                    ? gt("Remove this plugin in Claude Code using its original install scope.")
-                    : gt("Remove this plugin in {agent}’s plugin manager.", { agent: group.label })}
+                    ? gt`Remove this plugin in Claude Code using its original install scope.`
+                    : gt`Remove this plugin in ${{ agent: group.label }}’s plugin manager.`}
                 </MutedLine>
               )}
             </>
@@ -1674,25 +1655,22 @@ function ProviderPluginDetail({
       <AboutCard
         rows={[
           [
-            gt("Works with"),
+            gt`Works with`,
             <WorksWithValue
               key="works-with"
               audience={providerExtensionAudience(group.provider, plugin, providers)}
             />,
           ],
           // Claude records a commit hash where others give a version; a hash tells a person nothing.
-          fact(
-            gt("Version"),
-            /^[0-9a-f]{7,40}$/.test(plugin.version ?? "") ? null : plugin.version,
-          ),
-          fact(gt("Marketplace"), plugin.marketplace),
-          fact(gt("Source"), plugin.sourceLabel),
-          fact(gt("Workspace"), workspace ? workspaceLabel(workspace) : null),
+          fact(gt`Version`, /^[0-9a-f]{7,40}$/.test(plugin.version ?? "") ? null : plugin.version),
+          fact(gt`Marketplace`, plugin.marketplace),
+          fact(gt`Source`, plugin.sourceLabel),
+          fact(gt`Workspace`, workspace ? workspaceLabel(workspace) : null),
           [
-            gt("State"),
+            gt`State`,
             plugin.enabled
-              ? gt("On", { $context: "switch state" })
-              : gt("Off", { $context: "switch state" }),
+              ? gt({ context: "switch state" })`On`
+              : gt({ context: "switch state" })`Off`,
           ],
         ]}
       />
@@ -1730,7 +1708,7 @@ function ProviderServerDetailContent({
         <DetailBack to="installed" />
         <MutedLine>
           {providerInventory.phase === "ready"
-            ? gt("This MCP server is no longer reported.")
+            ? gt`This MCP server is no longer reported.`
             : providerInventoryMessage(providerInventory, messages)}
         </MutedLine>
       </>
@@ -1754,9 +1732,9 @@ function ProviderServerDetail({
   const statusText = MCP_SERVER_STATUS_TEXT[server.status];
   const status =
     server.status === "connected"
-      ? gt("Connected")
+      ? gt`Connected`
       : statusText === null
-        ? gt("Unknown", { $context: "connector status" })
+        ? gt({ context: "connector status" })`Unknown`
         : messages(statusText);
   return (
     <DetailLayout
@@ -1774,7 +1752,7 @@ function ProviderServerDetail({
                   onClick={() => void actions.signIn()}
                 >
                   {providerServerConnectLabel(server, messages) ??
-                    (server.status === "connected" ? gt("Sign in again") : gt("Sign in"))}
+                    (server.status === "connected" ? gt`Sign in again` : gt`Sign in`)}
                 </PrimaryAction>
               ) : null}
               <ManagedBy label={group.label} />
@@ -1794,13 +1772,13 @@ function ProviderServerDetail({
       <AboutCard
         rows={[
           [
-            gt("Works with"),
+            gt`Works with`,
             <WorksWithValue
               key="works-with"
               audience={providerExtensionAudience(group.provider, server, providers)}
             />,
           ],
-          [gt("Status"), status],
+          [gt`Status`, status],
         ]}
       />
     </DetailLayout>

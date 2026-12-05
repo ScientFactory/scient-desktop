@@ -44,12 +44,12 @@ export function ComputeInstallationRow({
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     target: namedClipboardTarget("runtime path"),
     onCopy: () => setCopyError(null),
-    onError: () => setCopyError(gt("The path could not be copied. Try again.")),
+    onError: () => setCopyError(gt`The path could not be copied. Try again.`),
   });
   const items = installation ? (
     <>
       <MenuItem onClick={() => copyToClipboard(installation.executable, undefined)}>
-        {isCopied ? gt("Copied") : gt("Copy path")}
+        {isCopied ? gt`Copied` : gt`Copy path`}
       </MenuItem>
       {onForget ? (
         <MenuItem disabled={disabled || forgetDisabled} onClick={onForget}>
@@ -100,7 +100,7 @@ export function ComputeInstallationRow({
                   <Button
                     size="icon-xs"
                     variant="ghost-muted"
-                    aria-label={gt("Actions for {name}", { name: title })}
+                    aria-label={gt`Actions for ${{ name: title }}`}
                   />
                 }
               >

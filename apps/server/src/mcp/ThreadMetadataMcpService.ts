@@ -144,35 +144,14 @@ const make = Effect.gen(function* () {
           ),
         ),
       );
-    // Thread credentials retain their calling project's metadata boundary.
-    // External clients use their declared environment authority.
-    const callerShell =
-      scope.thread === undefined
-        ? undefined
-        : yield* threadManagement
-            .getThreadShell(scope.thread.threadId)
-            .pipe(
-              Effect.mapError(() =>
-                failure("orchestration_error", "Unable to locate the calling thread."),
-              ),
-            );
-    if (scope.thread !== undefined && (callerShell == null || callerShell.deletedAt !== null)) {
-      return yield* failure("thread_not_found", "The calling thread was not found.");
-    }
     if (shell === null || shell.deletedAt !== null) {
       return yield* threadNotFound(
         threadManagement,
         scope,
         threadId,
         `Thread ${threadId} was not found.`,
-        (candidate) => callerShell == null || candidate.projectId === callerShell.projectId,
       );
     }
-    // SCIENT-FORK:START — A thread credential cannot update another project's thread.
-    if (callerShell != null && shell.projectId !== callerShell.projectId) {
-      return yield* failure("thread_not_found", `Thread ${threadId} was not found.`);
-    }
-    // SCIENT-FORK:END
     const requestKey =
       input.clientRequestId === undefined ? yield* random.uuidV4() : input.clientRequestId;
     const updateCommandId = commandId({

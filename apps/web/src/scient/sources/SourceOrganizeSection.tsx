@@ -115,8 +115,8 @@ function AddTagMenu(props: {
           onKeyDown={(event) => {
             if (event.key === "Enter" && typed && !event.nativeEvent.isComposing) add(typed);
           }}
-          placeholder={gt("Find or create a tag")}
-          aria-label={gt("Find or create a tag")}
+          placeholder={gt`Find or create a tag`}
+          aria-label={gt`Find or create a tag`}
         />
         {choices.map((tag) => (
           <MenuItem key={scientSourceTagKey(tag)} onClick={() => add(tag)}>
@@ -151,7 +151,7 @@ function CategoryChip(props: { readonly label: string; readonly onShow: () => vo
         <button
           type="button"
           className="min-w-0 cursor-pointer truncate outline-none focus-visible:underline"
-          aria-label={gt("Show sources in {label}", { label: props.label })}
+          aria-label={gt`Show sources in ${{ label: props.label }}`}
           onClick={props.onShow}
         >
           {props.label}
@@ -226,8 +226,8 @@ export function SourceFiling(props: {
               <MenuItem
                 onClick={() =>
                   props.onRequestName({
-                    title: gt("New collection"),
-                    label: gt("Collection name"),
+                    title: gt`New collection`,
+                    label: gt`Collection name`,
                     initialName: "",
                     action: "Create",
                     onSubmit: async (name) =>
@@ -246,11 +246,11 @@ export function SourceFiling(props: {
           key={scientSourceTagKey(tag)}
           icon={<TagIcon className="text-muted-foreground" aria-hidden />}
           label={tag}
-          showLabel={gt("Show sources tagged {tag}", { tag })}
+          showLabel={gt`Show sources tagged ${{ tag }}`}
           {...(editable
             ? {
                 remove: {
-                  label: gt("Remove tag {tag}", { tag }),
+                  label: gt`Remove tag ${{ tag }}`,
                   disabled: organize.pending,
                   run: () =>
                     void organize.bulk(
@@ -268,11 +268,11 @@ export function SourceFiling(props: {
           key={collection.collectionId}
           icon={<Folder className="text-muted-foreground" aria-hidden />}
           label={label}
-          showLabel={gt("Show collection {label}", { label })}
+          showLabel={gt`Show collection ${{ label }}`}
           {...(editable
             ? {
                 remove: {
-                  label: gt("Remove from {label}", { label }),
+                  label: gt`Remove from ${{ label }}`,
                   disabled: organize.pending,
                   run: () => setMembership(collection.collectionId, false),
                 },

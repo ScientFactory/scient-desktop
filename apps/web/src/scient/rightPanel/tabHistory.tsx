@@ -436,14 +436,14 @@ export function TabHistoryButtons(props: {
   return (
     <div className={cn("flex shrink-0 items-center", props.className)}>
       {button(
-        gt("Back", { $context: "button, goes to the previous file in this tab" }),
+        gt({ context: "button, goes to the previous file in this tab" })`Back`,
         backKey,
         canGoBack,
         () => goBackInTab(props.threadRef, surfaceId),
         <ArrowLeft aria-hidden className="scient-quiet-icon size-4" />,
       )}
       {button(
-        gt("Forward", { $context: "button, goes to the next file in this tab" }),
+        gt({ context: "button, goes to the next file in this tab" })`Forward`,
         forwardKey,
         canGoForward,
         () => goForwardInTab(props.threadRef, surfaceId),

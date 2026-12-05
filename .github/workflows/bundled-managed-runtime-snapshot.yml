@@ -1,0 +1,123 @@
+name: Snapshot bundled provider runtimes
+
+# Keeps the app's offline/rollback floor near the qualified feed: once a week, every
+# bundled provider moves to the newest release the feed has offered for seven days
+# without withdrawing it, through an auto-merging pull request.
+on:
+  schedule:
+    - cron: "0 2 * * 0"
+      timezone: "Asia/Jerusalem"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bundled-managed-runtime-snapshot
+  cancel-in-progress: false
+
+env:
+  BUNDLED_CATALOG_PATH: apps/server/src/scient/providerLifecycle/bundled-managed-runtime-catalog.json
+  CATALOG_BRANCH: automation/managed-runtime-catalog-v1
+  SNAPSHOT_BRANCH: automation/bundled-runtime-snapshot
+
+jobs:
+  snapshot:
+    name: Snapshot the soaked qualified catalog
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - id: app-token
+        name: Mint release app token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      # As the publisher does: removing checkout credentials walks the .repos gitlinks, which have
+      # no submodule URLs, so the app token stays configured for the push instead.
+      - name: Checkout main
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: main
+          token: ${{ steps.app-token.outputs.token }}
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Fetch the published catalog history
+        run: >-
+          git fetch --no-tags origin
+          "+refs/heads/$CATALOG_BRANCH:refs/remotes/origin/$CATALOG_BRANCH"
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1
+        with:
+          node-version-file: package.json
+          cache: true
+          run-install: |
+            args:
+              - --filter=@t3tools/scripts...
+
+      - id: snapshot
+        name: Snapshot soaked releases into the bundled catalog
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/snapshot-bundled-managed-runtime-catalog.ts \
+            --feed-ref "refs/remotes/origin/$CATALOG_BRANCH" | tee "$RUNNER_TEMP/snapshot.txt"
+          if git diff --quiet -- "$BUNDLED_CATALOG_PATH"; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Each run replaces the previous proposal outright. Closing also leaves the merge queue,
+      # so a superseded or withdrawn snapshot cannot land while this one is prepared.
+      - name: Close the previous snapshot pull request
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          set -euo pipefail
+          for number in $(gh pr list --repo "$GITHUB_REPOSITORY" --head "$SNAPSHOT_BRANCH" --state open --json number --jq '.[].number'); do
+            gh pr close "$number" --repo "$GITHUB_REPOSITORY" --delete-branch \
+              --comment "Superseded by the latest bundled runtime snapshot run."
+          done
+
+      - name: Open the snapshot pull request
+        if: steps.snapshot.outputs.changed == 'true'
+        shell: bash
+        env:
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          set -euo pipefail
+          user_id="$(gh api "/users/${APP_SLUG}[bot]" --jq .id)"
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${user_id}+${APP_SLUG}[bot]@users.noreply.github.com"
+          git switch --create "$SNAPSHOT_BRANCH"
+          git add "$BUNDLED_CATALOG_PATH"
+          git commit \
+            -m "chore(provider-runtime): snapshot soaked qualified runtimes into the bundle" \
+            -m "$(cat "$RUNNER_TEMP/snapshot.txt")"
+          git push --force origin "HEAD:refs/heads/$SNAPSHOT_BRANCH"
+
+          body="$RUNNER_TEMP/body.md"
+          {
+            echo "Moves the app's bundled provider runtimes (the offline and rollback floor) to the newest qualified releases the feed has offered for seven days without withdrawing:"
+            echo
+            sed 's/^/- /' "$RUNNER_TEMP/snapshot.txt"
+            echo
+            echo "Opened by \`.github/workflows/bundled-managed-runtime-snapshot.yml\`; it merges when the required checks pass."
+          } > "$body"
+          url="$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$SNAPSHOT_BRANCH" \
+            --title "chore(provider-runtime): snapshot soaked runtimes into the bundle" \
+            --body-file "$body")"
+          gh pr merge "$url" --repo "$GITHUB_REPOSITORY" --merge --auto \
+            --match-head-commit "$(git rev-parse HEAD)"

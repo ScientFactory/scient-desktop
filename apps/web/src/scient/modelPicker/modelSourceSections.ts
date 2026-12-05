@@ -96,7 +96,7 @@ export function modelSourceSectionLabel(
 ): string {
   return section === "custom"
     ? resolve(msg("Scient custom models"))
-    : resolve(msg("Your {provider} accounts", { provider: providerDisplayName }));
+    : resolve(msg`Your ${{ provider: providerDisplayName }} accounts`);
 }
 
 /** Collapsed sections, as section keys, remembered on this device. */

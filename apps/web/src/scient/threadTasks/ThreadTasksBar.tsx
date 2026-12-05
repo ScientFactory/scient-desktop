@@ -1,7 +1,7 @@
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import * as Schema from "effect/Schema";
 import { CheckIcon, CircleDotIcon, CircleIcon, ListTodoIcon } from "lucide-react";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { useState } from "react";
 
 import { ComposerBanner } from "~/components/chat/ComposerBanner";
@@ -20,10 +20,10 @@ const MAX_DISMISSED_LISTS = 200;
 const MAX_TASK_SEGMENTS = 10;
 
 const stepStatusLabels = {
-  pending: msg("Pending", { $context: "task status" }),
-  running: msg("Running", { $context: "task status" }),
-  completed: msg("Completed", { $context: "task status" }),
-} satisfies Record<TaskStep["status"], string>;
+  pending: msg({ context: "task status" })`Pending`,
+  running: msg({ context: "task status" })`Running`,
+  completed: msg({ context: "task status" })`Completed`,
+} satisfies Record<TaskStep["status"], string | Msg>;
 
 function TaskSegments({ steps }: { readonly steps: readonly TaskStep[] }) {
   if (steps.length <= 1 || steps.length > MAX_TASK_SEGMENTS) return null;
@@ -122,16 +122,8 @@ export function ThreadTasksBar({ projection }: { readonly projection: ThreadStru
             aria-expanded={expanded}
             aria-label={
               expanded
-                ? gt("Collapse tasks: {completed} of {total} complete. Current task: {task}", {
-                    completed,
-                    total,
-                    task: current?.text ?? "",
-                  })
-                : gt("Tasks: {completed} of {total} complete. Current task: {task}", {
-                    completed,
-                    total,
-                    task: current?.text ?? "",
-                  })
+                ? gt`Collapse tasks: ${{ completed }} of ${{ total }} complete. Current task: ${{ task: current?.text ?? "" }}`
+                : gt`Tasks: ${{ completed }} of ${{ total }} complete. Current task: ${{ task: current?.text ?? "" }}`
             }
             className="min-w-0 flex-1"
             onClick={() => setExpanded((open) => !open)}
@@ -158,7 +150,7 @@ export function ThreadTasksBar({ projection }: { readonly projection: ThreadStru
             </ComposerBanner.Actions>
           </ComposerBanner.Row>
           <ComposerBanner.Dismiss
-            aria-label={gt("Dismiss tasks")}
+            aria-label={gt`Dismiss tasks`}
             className="rounded-se-xl"
             onClick={() =>
               setDismissedLists((dismissed) => [...dismissed, listKey].slice(-MAX_DISMISSED_LISTS))
@@ -170,7 +162,7 @@ export function ThreadTasksBar({ projection }: { readonly projection: ThreadStru
           <ComposerBanner.Scroll>
             <ComposerBanner.Children
               render={<ul role="list" />}
-              aria-label={gt("Task list. {completed} of {total} complete.", { completed, total })}
+              aria-label={gt`Task list. ${{ completed }} of ${{ total }} complete.`}
             >
               {list.steps.map((step) => (
                 <TaskRow key={step.id} step={step} />

@@ -18,7 +18,7 @@ export function LatexFooterLabel(props: {
   const inventory = latexLabelInventory(source);
   return (
     <LatexReferenceLabelControl
-      label={props.label ?? gt("Reference label")}
+      label={props.label ?? gt`Reference label`}
       allowEmpty={props.allowEmpty ?? true}
       value={props.value}
       draftKey={props.draftKey}

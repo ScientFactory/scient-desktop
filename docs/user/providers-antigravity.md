@@ -16,6 +16,9 @@ model picker can open the same compact setup flow. On mobile, open
 **Settings > Environments** and choose **Set up Antigravity** for the host
 environment.
 
+When the managed runtime is out of date, the sidebar **Update** button updates it together
+with your other providers (see [Updating](./updating.md)).
+
 Once the runtime is installed, you can also sign in from **Settings > Providers** in the
 mobile app.
 
@@ -194,6 +197,12 @@ Project skills should use `.agents/skills`. Scient also discovers `.gemini/skill
 and the legacy `.agent/skills` directory. For duplicate skill names, precedence is
 `.gemini/skills`, then `.agents/skills`, then `.agent/skills`.
 
+MCP servers in `~/.gemini/config/mcp_config.json` are available in Antigravity
+threads. A new session waits up to 5 seconds for them to start before its first
+turn, so a broken server delays it. While that file lists servers, Antigravity
+does not write titles or commit messages; Scient uses another ready provider for
+them.
+
 Subagent launches appear as **Antigravity subagent batch** in **Agents** on web and
 desktop, and in the mobile work log. A launch can start several agents. The batch
 stays active while its parent turn runs, then becomes idle; launch errors remain
@@ -239,7 +248,8 @@ instances can use different accounts on one environment.
 
 Open **Usage > Limits** to see the remaining Gemini and shared Claude/GPT allowances
 for Google sign-ins. Each group has separate five-hour and weekly limits and reset
-times. Limits refresh with provider status and include usage outside Scient.
+times. Limits refresh with provider status, at most every five minutes, and include usage
+outside Scient.
 
 A server restart keeps your Google sign-in. The provider shows the saved account
 until a session, a refresh, or a sign-out reports something new.

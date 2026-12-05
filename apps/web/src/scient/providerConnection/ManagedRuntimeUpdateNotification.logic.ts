@@ -235,12 +235,11 @@ export function settleManagedRuntimeUpdateRuns(
 
 function managedRuntimeUpdateSubject(targets: ReadonlyArray<ManagedRuntimeUpdateTarget>): string {
   const [first] = targets;
-  if (!first || targets.length > 1)
-    return m(msg("{count} managed providers", { count: targets.length }));
+  if (!first || targets.length > 1) return m(msg`${{ count: targets.length }} managed providers`);
   const name = PROVIDER_DISPLAY_NAMES[first.driver] ?? first.driver;
   const environments = new Set(targets.map((target) => target.environmentId));
   return environments.size > 1
-    ? m(msg("{provider} in {environment}", { provider: name, environment: first.environmentLabel }))
+    ? m(msg`${{ provider: name }} in ${{ environment: first.environmentLabel }}`)
     : name;
 }
 
@@ -256,9 +255,7 @@ export function getManagedRuntimeUpdateWaitingToastView(
   return {
     phase: "running",
     type: "loading",
-    title: m(
-      msg("{subject} will update when idle", { subject: managedRuntimeUpdateSubject(targets) }),
-    ),
+    title: m(msg`${{ subject: managedRuntimeUpdateSubject(targets) }} will update when idle`),
     description: message,
   };
 }
@@ -270,12 +267,7 @@ export function getManagedRuntimeUpdateRunningToastView(
   return {
     phase: "running",
     type: "loading",
-    title: m(
-      msg("Updating {subject}{version}", {
-        subject: managedRuntimeUpdateSubject(targets),
-        version,
-      }),
-    ),
+    title: m(msg`Updating ${{ subject: managedRuntimeUpdateSubject(targets) }}${{ version }}`),
     description: m(msg("Downloading, verifying, and testing the Scient-managed runtime.")),
   };
 }
@@ -299,9 +291,7 @@ export function getManagedRuntimeUpdateResultToastView(
       phase: "failed",
       type: "error",
       title: m(
-        msg("{subject} update failed", {
-          subject: managedRuntimeUpdateSubject(failed.map(({ target }) => target)),
-        }),
+        msg`${{ subject: managedRuntimeUpdateSubject(failed.map(({ target }) => target)) }} update failed`,
       ),
       description: failed[0]!.message,
     };
@@ -316,15 +306,10 @@ export function getManagedRuntimeUpdateResultToastView(
     type: "success",
     title: version
       ? m(
-          msg("{subject} updated to{version}", {
-            subject: managedRuntimeUpdateSubject(results.map(({ target }) => target)),
-            version,
-          }),
+          msg`${{ subject: managedRuntimeUpdateSubject(results.map(({ target }) => target)) }} updated to${{ version }}`,
         )
       : m(
-          msg("{subject} updated", {
-            subject: managedRuntimeUpdateSubject(results.map(({ target }) => target)),
-          }),
+          msg`${{ subject: managedRuntimeUpdateSubject(results.map(({ target }) => target)) }} updated`,
         ),
     description: m(msg("The verified runtime is active for new turns.")),
     dismissAfterVisibleMs: PROVIDER_UPDATE_SUCCESS_VISIBLE_MS,

@@ -34,6 +34,7 @@ import { layerMemory as SqlitePersistenceMemory } from "../../persistence/Sqlite
 import { ServerConfig } from "../../config.ts";
 import { conversationSnapshotProjection } from "../../scient/conversationExport/conversationSnapshotProjection.ts";
 import { createDeterministicAttachmentId, resolveAttachmentPath } from "../../attachmentStore.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import { forkConversation, conversationForkOf } from "../testkit/ConversationForkCommand.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
@@ -49,6 +50,13 @@ const layer = makeOrchestratorV2ReplayLayerWithRegistry(
       openSession: () => Effect.die("A history fork must not execute the provider"),
     },
   ]),
+  {
+    layerServerSettings: ServerSettings.layerTest({
+      threadSections: [
+        { id: ThreadSectionId.make("section:research"), name: "Research", order: 0 },
+      ],
+    }).pipe(Layer.orDie),
+  },
 ).pipe(Layer.provideMerge(SqlitePersistenceMemory), Layer.provideMerge(NodeServices.layer));
 
 it.effect(

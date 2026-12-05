@@ -31,7 +31,6 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as ProjectionReplay from "../orchestration-v2/testkit/ProjectionReplay.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import { planThreadDeletion } from "../orchestration-v2/ThreadDeletion.ts";
@@ -621,18 +620,6 @@ it.effect("shared V2 deletion stops a real pending clone only after deletion com
       // filesystem cleanup and SQL receipts all use their production services.
       const dependencies = Layer.mergeAll(
         Layer.succeed(ProjectService.ProjectService, service),
-        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
-          resolveMcpInvocationPolicy: (scope) =>
-            Effect.sync(() => {
-              assert.equal(scope.threadId, threadId);
-              assert.equal(scope.providerSessionId, "clone-delete-session");
-              assert.equal(scope.providerInstanceId, shell.providerInstanceId);
-              return Option.some({
-                runtimeMode: "full-access" as const,
-                interactionMode: "default" as const,
-              });
-            }),
-        }),
         Layer.mock(ThreadManagement.ThreadManagementService)({
           getThreadShell: () =>
             Effect.succeed({ ...shell, activeRunId: RunId.make("controlled-live-caller") }),

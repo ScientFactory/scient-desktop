@@ -16,12 +16,14 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  ThreadSectionId,
   TurnItemId,
   VcsProcessSpawnError,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import { TestClock } from "effect/testing";
@@ -53,6 +55,7 @@ import { ProjectionStoreV2 } from "../ProjectionStore.ts";
 import { ConversationForkService } from "./ConversationForkService.ts";
 import { checkpointRefForThreadTurn } from "./ForkCheckpointBaseline.ts";
 import { observeCheckpointOwnership } from "./checkpointOwnershipCompletion.testkit.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import * as SqlClient from "effect/sql/SqlClient";
 import {
   layerMemory as SqlitePersistenceMemory,
@@ -1098,7 +1101,12 @@ it.live("a paused running-worktree snapshot does not block an unrelated local fo
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
+      const sectionId = ThreadSectionId.make("section:paused-fork");
+      const settings = yield* Layer.build(
+        ServerSettings.layerTest({ threadSections: [{ id: sectionId, name: "Paused", order: 0 }] }),
+      );
       const runtime = makeRuntime(gitLayer, {
+        layerServerSettings: Layer.succeedContext(settings),
         decorateForkCheckpointBaseline: (baseline) => ({
           ...baseline,
           capture: (input) =>
@@ -1151,7 +1159,22 @@ it.live("a paused running-worktree snapshot does not block an unrelated local fo
         // A local fork needs no workspace and is ready while the worktree snapshot is paused.
         yield* Fiber.join(fast).pipe(Effect.timeout("5 seconds"));
         assert.equal((yield* conversationForkOf(target))?.status, "ready");
+        // Filing the paused fork's source waits for its thread lock, not while holding the catalog.
+        const filing = yield* (yield* OrchestratorV2)
+          .dispatch({
+            type: "thread.section.set",
+            commandId: CommandId.make("file-paused-source"),
+            threadId: sourceId,
+            sectionId,
+          })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        const catalog = yield* Context.get(settings, ServerSettings.ServerSettingsService)
+          .withThreadSectionCatalog(({ read }) => read)
+          .pipe(Effect.timeout("5 seconds"));
+        assert.equal(catalog.threadSections[0]?.id, sectionId);
+        assert.isUndefined(filing.pollUnsafe());
         yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(filing);
         yield* slowCreated.pipe(Effect.timeout("5 seconds"));
         yield* (yield* OrchestrationEffectWorkerV2).drain();
         yield* Fiber.join(slow);

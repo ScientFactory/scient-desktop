@@ -37,7 +37,7 @@ export function DocumentDownloadMenu(
                 <Button
                   type="button"
                   className="shrink-0"
-                  aria-label={gt("Download", { $context: "verb, downloads the document" })}
+                  aria-label={gt({ context: "verb, downloads the document" })`Download`}
                   variant="ghost"
                   size="icon-sm"
                 />

@@ -3351,7 +3351,11 @@ it.live("reports thread HTTP and WebSocket transfer budgets", () =>
                       workAnchor,
                     };
                   });
-                const readLongTurnHistoryPage = (historyCursor: string, query: string) =>
+                const readLongTurnHistoryPage = (
+                  historyCursor: string,
+                  query: string,
+                  expectMore: boolean,
+                ) =>
                   Effect.gen(function* () {
                     const http = yield* getTransferPath(
                       `${longTurnPath}/history?cursor=${encodeURIComponent(historyCursor)}&${query}`,
@@ -3359,7 +3363,7 @@ it.live("reports thread HTTP and WebSocket transfer budgets", () =>
                     const page = yield* decodeTransferHistoryPage(
                       Buffer.from(http.decodedBody).toString("utf8"),
                     );
-                    assert.isTrue(page.hasMoreHistory);
+                    assert.equal(page.hasMoreHistory, expectMore);
                     return { http, rows: page.items.length };
                   });
                 const readFleetShell = (query: string) =>
@@ -3419,10 +3423,12 @@ it.live("reports thread HTTP and WebSocket transfer budgets", () =>
                 const longTurnRunningHistoryPageLegacy = yield* readLongTurnHistoryPage(
                   longTurnCursor,
                   "",
+                  false,
                 );
                 const longTurnRunningHistoryPage = yield* readLongTurnHistoryPage(
                   longTurnCursor,
                   TRANSFER_CLIENT_HISTORY_QUERY,
+                  false,
                 );
 
                 // Once it finishes, its work stays on the server until a group is expanded.
@@ -3434,6 +3440,7 @@ it.live("reports thread HTTP and WebSocket transfer budgets", () =>
                 const longTurnWorkPage = yield* readLongTurnHistoryPage(
                   workAnchor.item.deferredWork.cursor,
                   `view=work&throughEntryId=${encodeURIComponent(workAnchor.sourceItemId)}&compactIds=1`,
+                  true,
                 );
                 // Mobile opens a thread over the socket alone.
                 const socketOpen = yield* openTransferSubscription({

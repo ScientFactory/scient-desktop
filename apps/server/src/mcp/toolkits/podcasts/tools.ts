@@ -3,7 +3,6 @@ import { PodcastNarrationError } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { Tool, Toolkit } from "effect/ai";
 import { ProjectionStoreV2 } from "../../../orchestration-v2/ProjectionStore.ts";
-import { ProviderSessionManagerV2 } from "../../../orchestration-v2/ProviderSessionManager.ts";
 import { accountSessionScope } from "../../../scient/accounts/agent/scope.ts";
 import { AgentInvocationContext } from "../../../scient/operations/AgentInvocationContext.ts";
 import { consumeAgentWorkspace } from "../../../scient/operations/AgentWorkspaceScope.ts";
@@ -19,7 +18,6 @@ import {
   PodcastStart,
 } from "../../../scient/podcast/podcastEpisodeSchemas.ts";
 import { WorkspaceBindingResolver } from "../../../scient/projectScope/WorkspaceBindingResolver.ts";
-import { requireInvocationPolicy } from "../../InvocationPolicy.ts";
 import { McpInvocationContext, requireThreadScope } from "../../McpInvocationContext.ts";
 import { ScientOperation } from "../../ScientOperationTool.ts";
 
@@ -29,7 +27,7 @@ const schemas = {
 };
 const writeSchemas = {
   ...schemas,
-  dependencies: [...schemas.dependencies, McpInvocationContext, ProviderSessionManagerV2],
+  dependencies: [...schemas.dependencies, McpInvocationContext],
 };
 const operation = (name: string, ...requiredCapabilities: OperationCapability[]) =>
   ({ id: `podcasts.${name}`, scope: "workspace", requiredCapabilities }) as const;
@@ -112,11 +110,12 @@ const currentProject = Effect.fn("ScientPodcasts.project")(function* () {
 
 const writableProject = Effect.fn("ScientPodcasts.writableProject")(function* () {
   const caller = yield* McpInvocationContext;
-  const policy = yield* requireThreadScope(caller, "Manage a project podcast").pipe(
-    Effect.flatMap(requireInvocationPolicy),
-    Effect.mapError((error) => new PodcastNarrationError({ detail: error.message })),
+  yield* Effect.mapError(
+    requireThreadScope(caller, "Manage a project podcast"),
+    (error) => new PodcastNarrationError({ detail: error.message }),
   );
-  if (policy.interactionMode === "plan" || caller.client?.access === "read-only")
+  // As for other tools, only a read-only client is limited; the thread's modes are the agent's.
+  if (caller.client?.access === "read-only")
     return yield* new PodcastNarrationError({
       detail: "This session can only read project podcasts.",
     });

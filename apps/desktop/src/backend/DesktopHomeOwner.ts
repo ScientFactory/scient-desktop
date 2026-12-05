@@ -111,30 +111,18 @@ export const homeOwnedMessage = (owner: Option.Option<HomeOwner>): string =>
       if (owner.serviceManaged) {
         return owner.serverVersion
           ? m(
-              msg(
-                "The Scient background service is using this data directory (PID {pid}, port {port}, version {version}). Stop that server and reopen Scient.",
-              ),
-              variables,
+              msg`The Scient background service is using this data directory (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}, version ${{ version: variables.version }}). Stop that server and reopen Scient.`,
             )
           : m(
-              msg(
-                "The Scient background service is using this data directory (PID {pid}, port {port}). Stop that server and reopen Scient.",
-              ),
-              variables,
+              msg`The Scient background service is using this data directory (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}). Stop that server and reopen Scient.`,
             );
       }
       return owner.serverVersion
         ? m(
-            msg(
-              "Another Scient server (for example one started over SSH) is using this data directory (PID {pid}, port {port}, version {version}). Stop that server and reopen Scient.",
-            ),
-            variables,
+            msg`Another Scient server (for example one started over SSH) is using this data directory (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}, version ${{ version: variables.version }}). Stop that server and reopen Scient.`,
           )
         : m(
-            msg(
-              "Another Scient server (for example one started over SSH) is using this data directory (PID {pid}, port {port}). Stop that server and reopen Scient.",
-            ),
-            variables,
+            msg`Another Scient server (for example one started over SSH) is using this data directory (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}). Stop that server and reopen Scient.`,
           );
     },
   });

@@ -3,6 +3,7 @@ import {
   EnvironmentId,
   ThreadId,
   type ClientSettings,
+  ProjectReadFileError,
   type ProjectReadFileResult,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
@@ -10,11 +11,12 @@ import JSZip from "jszip";
 import { StrictMode, useState, useSyncExternalStore, type ReactNode } from "react"; // SCIENT-FORK: useDraft
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { cdp, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 import { pdfBytes, waitForText } from "~/scient/pdf/anchors/pdfReaderTestKit";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import appCss from "~/index.css?inline";
 import { isMacPlatform } from "~/lib/utils";
+import { ToastProvider } from "~/components/ui/toast";
 import {
   createWorkspaceFocusController,
   requestWorkspaceFocus, // SCIENT-FORK: Scient's panel focus cases
@@ -34,6 +36,7 @@ type TestAssetUrl =
   | { readonly _tag: "Success"; url: string; expiresAt: number; fileRevision?: string };
 const state = vi.hoisted(() => ({
   file: null as TestReadFile | null,
+  readError: null as ProjectReadFileError | null,
   fileRefresh: vi.fn(),
   optimistic: null as TestReadFile | null,
   writeFile: vi.fn(),
@@ -204,7 +207,7 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
     data: (useDraft() ?? state.file) as ProjectReadFileResult | null, // SCIENT-FORK: shows the draft
     error: null,
     isPending: false,
-    readError: null,
+    readError: state.readError,
     isNotFile: false,
     isFile: true,
     // SCIENT-FORK:START — Scient's query also reports the last read and failure details.
@@ -234,7 +237,6 @@ import {
   updateClientSettings,
 } from "~/hooks/useSettings";
 import { I18nProvider } from "~/i18n/I18nProvider";
-import { initializeI18n } from "~/i18n/initializeI18n";
 import { setI18nLanguage, startI18n } from "~/i18n/runtime";
 import { ensureLocalApi } from "~/localApi";
 import FilePreviewPanel from "./FilePreviewPanel";
@@ -272,6 +274,7 @@ function setup() {
   localStorage.setItem(keys[0]!, "false");
   localStorage.setItem(keys[1]!, "true");
   state.file = null;
+  state.readError = null;
   state.fileRefresh.mockReset();
   state.optimistic = null;
   state.assetUrl = { _tag: "Loading" };
@@ -1202,6 +1205,113 @@ describe("save file", () => {
   // SCIENT-FORK:END
 });
 
+describe("binary file previews", () => {
+  it("switches a CSV that is not UTF-8 to source with its one table toggle", async () => {
+    using _settings = setup();
+    using _style = withAppCss();
+    // "张三" in GBK, which the server cannot read as text.
+    const csv = new Blob(["Name,Role\n", new Uint8Array([0xd5, 0xc5, 0xc8, 0xfd]), ",Engineer\n"]);
+    const url = URL.createObjectURL(csv);
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(url) };
+    state.mintUrl.mockResolvedValue(url);
+    state.readError = new ProjectReadFileError({
+      cwd: "/workspace",
+      relativePath: "people.csv",
+      failure: "binary_file",
+    });
+    state.assetUrl = {
+      _tag: "Success",
+      url,
+      expiresAt: Number.MAX_SAFE_INTEGER,
+    };
+    // SCIENT-FORK:START — Scient's table view of a CSV is the paged data grid (stubbed in this
+    // file), not the preview's own table; the preview shows only the source, its actions in the
+    // panel's one header.
+    const renderTable = localStorage.getItem("t3code.renderTable");
+    localStorage.removeItem("t3code.renderTable");
+    using _renderTable = {
+      [Symbol.dispose]: () =>
+        renderTable === null
+          ? localStorage.removeItem("t3code.renderTable")
+          : localStorage.setItem("t3code.renderTable", renderTable),
+    };
+    await using screen = await render(sized(filePreview("people.csv")));
+    const grid = screen.getByText("Data grid", { exact: true });
+    await expect.element(grid).toBeVisible();
+
+    const showSource = screen.getByRole("button", { name: "Show source", exact: true });
+    expect(showSource.elements()).toHaveLength(1);
+    await userEvent.click(showSource.first());
+    await expect.element(grid).not.toBeInTheDocument();
+    const showTable = screen.getByRole("button", { name: "Show table", exact: true });
+    await expect.element(showTable).toBeVisible();
+    expect(showTable.elements()).toHaveLength(1);
+    // The bytes are not UTF-8, so the source shows replacement characters before the comma.
+    await expect.element(screen.getByText(/,Engineer$/)).toBeVisible();
+    const headers = screen.container.querySelectorAll("[data-surface-subheader]");
+    expect(headers).toHaveLength(1);
+    const copy = screen.getByRole("button", { name: "Copy contents", exact: true });
+    await expect.element(copy).toBeVisible();
+    expect(headers[0]!.contains(copy.element())).toBe(true);
+    // SCIENT-FORK:END
+  });
+
+  it("switches an HTML page that is not UTF-8 to source with its one source toggle", async () => {
+    using _settings = setup();
+    using _style = withAppCss();
+    const previous = localStorage.getItem("t3code.renderBrowserFile");
+    using _rendered = {
+      [Symbol.dispose]: () =>
+        previous === null
+          ? localStorage.removeItem("t3code.renderBrowserFile")
+          : localStorage.setItem("t3code.renderBrowserFile", previous),
+    };
+    localStorage.removeItem("t3code.renderBrowserFile");
+    // "张三" in GBK, which the server cannot read as text.
+    const html = new Blob(
+      [
+        '<!doctype html><meta charset="gbk"><h1>Quarterly report</h1><p>',
+        new Uint8Array([0xd5, 0xc5, 0xc8, 0xfd]),
+        "</p>",
+      ],
+      { type: "text/html" },
+    );
+    const url = URL.createObjectURL(html);
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(url) };
+    state.mintUrl.mockResolvedValue(url);
+    state.readError = new ProjectReadFileError({
+      cwd: "/workspace",
+      relativePath: "report.html",
+      failure: "binary_file",
+    });
+    state.assetUrl = { _tag: "Success", url, expiresAt: Number.MAX_SAFE_INTEGER };
+    await using screen = await render(sized(filePreview("report.html")));
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector('iframe[title="report.html"]')).not.toBeNull(),
+    );
+    const showSource = screen.getByRole("button", { name: "Show HTML source", exact: true });
+    await expect.element(showSource).toBeVisible();
+    await userEvent.click(showSource);
+
+    await vi.waitFor(() =>
+      expect(
+        screen.container.querySelector("diffs-container")?.shadowRoot?.querySelector("pre")
+          ?.textContent ?? "",
+      ).toContain("<h1>Quarterly report</h1><p>张三</p>"),
+    );
+    expect(screen.container.querySelector('iframe[title="report.html"]')).toBeNull();
+    expect(showSource.elements()).toHaveLength(0);
+    const showRendered = screen.getByRole("button", { name: "Show rendered page", exact: true });
+    expect(showRendered.elements()).toHaveLength(1);
+
+    await userEvent.click(showRendered);
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector('iframe[title="report.html"]')).not.toBeNull(),
+    );
+    await expect.element(showSource).toBeVisible();
+  });
+});
+
 describe("workspace image previews", () => {
   it("omits the word-wrap toggle on SVG image previews", async () => {
     using _settings = setup();
@@ -1443,7 +1553,7 @@ describe("table preview select all", () => {
           .getByRole("table", { name: "catalog.sqlite: products" })
           .element().parentElement;
         await act(() =>
-          screen.container.querySelector<HTMLButtonElement>('[aria-label="Table"]')!.focus(),
+          screen.container.querySelector<HTMLButtonElement>('[aria-label="Next rows"]')!.focus(),
         );
         await userEvent.tab();
         expect(document.activeElement).toBe(scroller);
@@ -2450,14 +2560,14 @@ it("groups a truncated preview's byte count in the app language, not the browser
       byteLength: 2_345_678,
       truncated: true,
     };
-    await using screen = await render(<I18nProvider>{filePreview("flow.mmd")}</I18nProvider>);
+    await using screen = await render(<I18nProvider>{filePreview("flow.mmd")}</I18nProvider>, {
+      locale: false,
+    });
     const byteCount = () => /Datei mit (\S+) Byte/.exec(screen.container.textContent ?? "")?.[1];
     await vi.waitFor(() => expect(byteCount()).toBe("2.345.678"));
   } finally {
     await setLanguage("en");
     __resetClientSettingsPersistenceForTests();
-    // Restore the GT fallback locale for tests that render without an I18nProvider.
-    initializeI18n(() => {});
   }
 });
 
@@ -2576,3 +2686,153 @@ it("selects only notebook content on Cmd/Ctrl+A", async () => {
   await userEvent.keyboard(selectAllKey);
   expectNotebookOnlySelection();
 });
+
+it("reports a denied clipboard write for a CSV past the 1 MB preview", async () => {
+  using _settings = setup();
+  const csv = "Event,Status\nEvent 1,done\nEvent 2,done\n";
+  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+  using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(url) };
+  state.file = {
+    relativePath: "events.csv",
+    contents: "Event,Status\n",
+    byteLength: 1_200_000,
+    truncated: true,
+  };
+  // The fragment keeps the panel's appended revision query out of the blob URL.
+  state.assetUrl = { _tag: "Success", url: `${url}#`, expiresAt: Number.MAX_SAFE_INTEGER };
+  // SCIENT-FORK:START — Scient's table view of a CSV is the paged data grid, read on the server,
+  // which has no Copy contents of its own. The source view loads the whole file and copies it.
+  const renderTable = localStorage.getItem("t3code.renderTable");
+  localStorage.setItem("t3code.renderTable", "false");
+  using _renderTable = {
+    [Symbol.dispose]: () =>
+      renderTable === null
+        ? localStorage.removeItem("t3code.renderTable")
+        : localStorage.setItem("t3code.renderTable", renderTable),
+  };
+  // SCIENT-FORK:END
+  await using screen = await render(
+    <ToastProvider timeout={0}>{sized(filePreview("events.csv"))}</ToastProvider>,
+  );
+  using write = vi
+    .spyOn(navigator.clipboard, "writeText")
+    .mockRejectedValue(new DOMException("Write permission denied.", "NotAllowedError"));
+  // SCIENT-FORK: the source view shows the full file's rows rather than the table's row count.
+  await expect.element(screen.getByText(/Event 2,done/), { timeout: 10_000 }).toBeVisible();
+
+  await screen.getByRole("button", { name: "Copy contents" }).click();
+  await expect.element(page.getByText("Could not copy file")).toBeVisible();
+  expect(write).toHaveBeenCalledWith(csv);
+  expect(screen.getByRole("button", { name: "Copied" }).query()).toBeNull();
+});
+
+it.each([
+  { label: "a file", truncated: false },
+  { label: "a file past the 1 MB preview", truncated: true },
+])("does not carry the copied indicator from $label to another file", async ({ truncated }) => {
+  using _settings = setup();
+  const show = (name: string) => {
+    state.file = {
+      relativePath: `${name}.txt`,
+      contents: `${name}\n`,
+      byteLength: truncated ? 1_200_000 : name.length + 1,
+      truncated,
+    };
+    state.assetUrl = {
+      _tag: "Success",
+      url: `/assets/${name}.txt`,
+      expiresAt: Number.MAX_SAFE_INTEGER,
+    };
+    return filePreview(`${name}.txt`);
+  };
+  const realFetch = globalThis.fetch;
+  using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+    const name = /^\/assets\/(\w+)\.txt$/.exec(new URL(String(input), location.href).pathname);
+    return name ? Promise.resolve(new Response(`${name[1]} body\n`)) : realFetch(input, init);
+  });
+  await using screen = await render(show("alpha"));
+  using _write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  if (truncated) await expect.element(screen.getByText("alpha body")).toBeVisible();
+
+  await screen.getByRole("button", { name: "Copy contents" }).click();
+  await expect.element(screen.getByRole("button", { name: "Copied" })).toBeVisible();
+
+  await screen.rerender(show("beta"));
+  // Check before any wait: polling or loading can outlast useCopyToClipboard's 2s reset timer.
+  expect(screen.getByRole("button", { name: "Copied" }).query()).toBeNull();
+  expect(screen.getByRole("button", { name: "Copy contents" }).query()).not.toBeNull();
+  if (truncated) await expect.element(screen.getByText("beta body")).toBeVisible();
+});
+
+// SCIENT-FORK:START — a saved thread's project video is signed as a media file. The rooted
+// workspace-file locator only covers pages and images, so the server refused every video.
+describe("workspace video preview", () => {
+  it("asks for a saved thread's project video as a media file", async () => {
+    using _settings = setup();
+    await using _screen = await render(filePreview("artifacts/clip.mp4"));
+    await vi.waitFor(() => expect(state.assetResources).not.toHaveLength(0));
+    expect(state.assetResources).toContainEqual({
+      _tag: "media-file",
+      threadId: threadRef.threadId,
+      path: "/workspace/artifacts/clip.mp4",
+    });
+    expect(state.assetResources).not.toContainEqual(
+      expect.objectContaining({ _tag: "workspace-file" }),
+    );
+  });
+});
+
+// The grid reads through the workspace RPC; a stub marks where it is.
+vi.mock(import("~/scient/fileSurfaces/scientLazyFileSurfaces"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    ScientDataFileTable: () => <div>Data grid</div>,
+  } as unknown as Partial<typeof actual>;
+});
+
+describe("large data file copy", () => {
+  const largeCsv = () => {
+    state.file = {
+      relativePath: "events.csv",
+      contents: "Event,Status\nlogin,ok\n",
+      byteLength: 1_200_000,
+      truncated: true,
+    };
+    state.assetUrl = {
+      _tag: "Success",
+      url: "/assets/events.csv",
+      expiresAt: Number.MAX_SAFE_INTEGER,
+    };
+    return filePreview("events.csv");
+  };
+  const withRenderTable = (value: string | null) => {
+    const previous = localStorage.getItem("t3code.renderTable");
+    if (value === null) localStorage.removeItem("t3code.renderTable");
+    else localStorage.setItem("t3code.renderTable", value);
+    return {
+      [Symbol.dispose]() {
+        if (previous === null) localStorage.removeItem("t3code.renderTable");
+        else localStorage.setItem("t3code.renderTable", previous);
+      },
+    };
+  };
+
+  it("does not offer Copy contents on a large data file the grid shows", async () => {
+    using _settings = setup();
+    using _style = withAppCss();
+    using _renderTable = withRenderTable(null);
+    await using screen = await render(sized(largeCsv()));
+    await expect.element(screen.getByText("Data grid")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Copy contents" }).query()).toBeNull();
+  });
+
+  it("offers Copy contents on a large data file shown as source", async () => {
+    using _settings = setup();
+    using _style = withAppCss();
+    using _renderTable = withRenderTable("false");
+    await using screen = await render(sized(largeCsv()));
+    await expect.element(screen.getByRole("button", { name: "Copy contents" })).toBeVisible();
+  });
+});
+// SCIENT-FORK:END

@@ -1,4 +1,4 @@
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 
 import { m } from "~/i18n/messages";
 import type {
@@ -59,7 +59,7 @@ export function announceSourceMovedToTrash(input: {
       ? [input.title, elsewhere].filter(Boolean).join(" ")
       : (input.title ?? undefined),
     actionProps: {
-      children: m(msg("Undo", { $context: "verb, button that undoes a change" })),
+      children: m(msg({ context: "verb, button that undoes a change" })`Undo`),
       onClick: () => {
         toastManager.close(id);
         // The restore's own answer says whether it worked; a list read that fails after it is
@@ -142,10 +142,7 @@ export function SourceTrashPopover(props: {
         <div className="flex min-h-11 items-center justify-between gap-2 border-b border-border px-3 py-2">
           {confirmingEmpty ? (
             <PopoverTitle>
-              {gt(
-                "{count, plural, =1 {Delete 1 paper for good?} other {Delete {count} papers for good?}}",
-                { count: entries.length },
-              )}
+              {gt`${plural({ count: entries.length }, { "=1": "Delete 1 paper for good?", other: part`Delete ${{ count: entries.length }} papers for good?` })}`}
             </PopoverTitle>
           ) : (
             <PopoverTitle>
@@ -170,7 +167,7 @@ export function SourceTrashPopover(props: {
                       });
                       if (result.outcome === "changed") {
                         // The list is read again below; the person confirms what it now holds.
-                        setProblem(gt("The Trash changed. Check it and try again."));
+                        setProblem(gt`The Trash changed. Check it and try again.`);
                         return;
                       }
                       setConfirmingEmpty(false);
@@ -267,7 +264,7 @@ function TrashRow(props: {
     <li className="flex items-center gap-2 px-3 py-2">
       <div className="min-w-0 flex-1">
         <div className="line-clamp-2 text-sm wrap-break-word">
-          {props.entry.title ?? gt("Untitled source")}
+          {props.entry.title ?? gt`Untitled source`}
         </div>
         <div className="truncate text-xs text-muted-foreground">
           {byLine(props.entry.removedBy, props.entry.removedAt, resolve)}

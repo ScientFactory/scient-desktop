@@ -27,7 +27,7 @@ export function LatexStatementTypeControl(props: {
     });
   return (
     <DockMenu
-      label={gt("Scientific statement type")}
+      label={gt`Scientific statement type`}
       commandScope="latex"
       disabled={props.disabled || options.length === 1}
       chevron

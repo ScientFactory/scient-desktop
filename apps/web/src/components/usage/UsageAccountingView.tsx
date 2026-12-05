@@ -158,14 +158,14 @@ function AccountingHeader({ accounting }: { readonly accounting: AccountingAggre
   const gt = useGT();
   const statusLabel =
     accounting.status === "ok"
-      ? gt("Synced", { $context: "billing sync status" })
+      ? gt({ context: "billing sync status" })`Synced`
       : accounting.status === "cached"
-        ? gt("Cached", { $context: "billing sync status" })
+        ? gt({ context: "billing sync status" })`Cached`
         : accounting.status === "partial"
-          ? gt("Partial", { $context: "billing sync status" })
+          ? gt({ context: "billing sync status" })`Partial`
           : accounting.status === "failed"
-            ? gt("Unavailable", { $context: "billing sync status" })
-            : gt("Not connected", { $context: "billing sync status" });
+            ? gt({ context: "billing sync status" })`Unavailable`
+            : gt({ context: "billing sync status" })`Not connected`;
   const statusVariant =
     accounting.status === "ok"
       ? "success"
@@ -202,17 +202,17 @@ function SourceAlerts({ sources }: { readonly sources: readonly UsageAccountingS
   const issues = sources.filter((source) => source.status !== "ok");
   if (issues.length === 0) return null;
   return (
-    <section className="flex flex-col gap-2" aria-label={gt("Billing synchronization status")}>
+    <section className="flex flex-col gap-2" aria-label={gt`Billing synchronization status`}>
       {issues.map((source) => (
         <Alert key={source.sourceId} variant={source.status === "failed" ? "error" : "warning"}>
           <CircleAlertIcon aria-hidden />
           <AlertTitle>
             {source.status === "cached"
-              ? gt("{source}: showing cached data", { source: source.label })
+              ? gt`${{ source: source.label }}: showing cached data`
               : source.status === "partial"
-                ? gt("{source}: partial", { source: source.label })
+                ? gt`${{ source: source.label }}: partial`
                 : source.status === "failed"
-                  ? gt("{source}: failed", { source: source.label })
+                  ? gt`${{ source: source.label }}: failed`
                   : `${source.label}: ${source.status}`}
           </AlertTitle>
           {source.message ? <AlertDescription>{source.message}</AlertDescription> : null}
@@ -231,23 +231,17 @@ function AccountingEmptyState({
   const content =
     kind === "unconfigured"
       ? {
-          title: gt("Connect OpenRouter billing"),
-          description: gt(
-            "Add a management key to see provider-reported spend, tokens, requests, API keys, and models.",
-          ),
+          title: gt`Connect OpenRouter billing`,
+          description: gt`Add a management key to see provider-reported spend, tokens, requests, API keys, and models.`,
         }
       : kind === "unavailable"
         ? {
-            title: gt("Billing data is unavailable"),
-            description: gt(
-              "Scient could not load OpenRouter analytics and has no cached billing history yet.",
-            ),
+            title: gt`Billing data is unavailable`,
+            description: gt`Scient could not load OpenRouter analytics and has no cached billing history yet.`,
           }
         : {
-            title: gt("No billed activity in this period"),
-            description: gt(
-              "OpenRouter is connected and synchronized. Try a longer date range or verify that the account has activity.",
-            ),
+            title: gt`No billed activity in this period`,
+            description: gt`OpenRouter is connected and synchronized. Try a longer date range or verify that the account has activity.`,
           };
   return (
     <div className="min-h-64 rounded-xl border border-dashed border-border bg-card">
@@ -276,34 +270,29 @@ function AccountingMetrics({ accounting }: { readonly accounting: AccountingAggr
   return (
     <section className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border lg:grid-cols-4">
       <Metric
-        label={gt("Spend", { $context: "billing metric" })}
+        label={gt({ context: "billing metric" })`Spend`}
         value={formatUsdPrecise(accounting.totals.totalCostUsd)}
-        detail={gt("Selected period")}
+        detail={gt`Selected period`}
       />
       <Metric
-        label={gt("Tokens", { $context: "billing metric" })}
+        label={gt({ context: "billing metric" })`Tokens`}
         value={formatTokens(accounting.totals.totalTokens)}
-        detail={gt("{prompt} prompt · {completion} completion", {
-          prompt: formatTokens(accounting.totals.promptTokens),
-          completion: formatTokens(accounting.totals.completionTokens),
-        })}
+        detail={gt`${{ prompt: formatTokens(accounting.totals.promptTokens) }} prompt · ${{ completion: formatTokens(accounting.totals.completionTokens) }} completion`}
       />
       <Metric
-        label={gt("Requests", { $context: "billing metric" })}
+        label={gt({ context: "billing metric" })`Requests`}
         value={formatCount(accounting.totals.requests)}
-        detail={gt("Provider-billed generations")}
+        detail={gt`Provider-billed generations`}
       />
       <Metric
-        label={gt("Credits remaining")}
+        label={gt`Credits remaining`}
         value={
           accounting.creditsRemainingUsd === null
-            ? gt("Unknown", { $context: "credits remaining are not known" })
+            ? gt({ context: "credits remaining are not known" })`Unknown`
             : formatUsd(accounting.creditsRemainingUsd)
         }
         detail={
-          accounting.creditsRemainingUsd === null
-            ? gt("Not reported")
-            : gt("Current account balance")
+          accounting.creditsRemainingUsd === null ? gt`Not reported` : gt`Current account balance`
         }
       />
     </section>
@@ -345,7 +334,7 @@ function ChartControls({
   return (
     <div className="flex flex-wrap items-center gap-2">
       <ToggleGroup
-        aria-label={gt("Billing chart metric")}
+        aria-label={gt`Billing chart metric`}
         size="compact"
         value={[metric]}
         onValueChange={(next) => {
@@ -365,7 +354,7 @@ function ChartControls({
         </Toggle>
       </ToggleGroup>
       <ToggleGroup
-        aria-label={gt("Billing chart grouping")}
+        aria-label={gt`Billing chart grouping`}
         size="compact"
         value={[group]}
         onValueChange={(next) => {
@@ -431,9 +420,7 @@ function TopModels({
                 />
               </div>
               <div className="mt-1.5 flex justify-between gap-3 text-[10px] text-muted-foreground">
-                <span>
-                  {gt("{tokens} tokens", { tokens: formatTokens(model.metrics.totalTokens) })}
-                </span>
+                <span>{gt`${{ tokens: formatTokens(model.metrics.totalTokens) }} tokens`}</span>
                 <span>{(share * 100).toFixed(1)}%</span>
               </div>
             </div>
@@ -499,8 +486,8 @@ function ApiKeyRow({ entry }: { readonly entry: KeySummary }) {
             {entry.key === null ? null : (
               <Badge variant={entry.key.disabled ? "secondary" : "success"}>
                 {entry.key.disabled
-                  ? gt("Disabled", { $context: "API key state" })
-                  : gt("Active", { $context: "API key state" })}
+                  ? gt({ context: "API key state" })`Disabled`
+                  : gt({ context: "API key state" })`Active`}
               </Badge>
             )}
           </span>
@@ -517,7 +504,7 @@ function ApiKeyRow({ entry }: { readonly entry: KeySummary }) {
           {formatCount(entry.metrics.requests)}
         </span>
         <span className="hidden min-w-0 truncate text-xs text-muted-foreground md:block">
-          {entry.models[0]?.modelName ?? gt("Unknown", { $context: "model name is not known" })}
+          {entry.models[0]?.modelName ?? gt({ context: "model name is not known" })`Unknown`}
         </span>
         <ChevronDownIcon
           className="size-3.5 justify-self-end text-muted-foreground transition-transform group-data-panel-open:rotate-180"
@@ -528,19 +515,19 @@ function ApiKeyRow({ entry }: { readonly entry: KeySummary }) {
         <div className="border-b border-border/60 bg-muted/20 px-1 py-3">
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
             <Detail
-              label={gt("Prompt", { $context: "prompt tokens" })}
+              label={gt({ context: "prompt tokens" })`Prompt`}
               value={formatTokens(entry.metrics.promptTokens)}
             />
             <Detail
-              label={gt("Completion", { $context: "completion tokens" })}
+              label={gt({ context: "completion tokens" })`Completion`}
               value={formatTokens(entry.metrics.completionTokens)}
             />
             <Detail
-              label={gt("Reasoning", { $context: "reasoning tokens" })}
+              label={gt({ context: "reasoning tokens" })`Reasoning`}
               value={formatTokens(entry.metrics.reasoningTokens)}
             />
             <Detail
-              label={gt("Cached", { $context: "cached tokens" })}
+              label={gt({ context: "cached tokens" })`Cached`}
               value={formatTokens(entry.metrics.cachedTokens)}
             />
           </div>
@@ -594,23 +581,19 @@ function KeyBudget({
   const limitReset = keyData?.limitReset;
   const reset =
     limitReset === "daily"
-      ? gt("Daily", { $context: "budget resets every day" })
+      ? gt({ context: "budget resets every day" })`Daily`
       : limitReset === "weekly"
-        ? gt("Weekly", { $context: "budget resets every week" })
+        ? gt({ context: "budget resets every week" })`Weekly`
         : limitReset === "monthly"
-          ? gt("Monthly", { $context: "budget resets every month" })
-          : gt("No reset");
+          ? gt({ context: "budget resets every month" })`Monthly`
+          : gt`No reset`;
 
   if (compact) {
     return (
       <span className="mt-0.5 block text-[11px] text-muted-foreground md:hidden">
         {boundedRemaining === null
-          ? gt("{limit} limit · {reset}", { limit: formatUsd(budgetLimit), reset })
-          : gt("{remaining} left of {limit} · {reset}", {
-              remaining: formatUsd(boundedRemaining),
-              limit: formatUsd(budgetLimit),
-              reset,
-            })}
+          ? gt`${{ limit: formatUsd(budgetLimit) }} limit · ${{ reset }}`
+          : gt`${{ remaining: formatUsd(boundedRemaining) }} left of ${{ limit: formatUsd(budgetLimit) }} · ${{ reset }}`}
       </span>
     );
   }
@@ -619,20 +602,17 @@ function KeyBudget({
     <span className="hidden min-w-0 md:block">
       <span className="block truncate text-xs font-medium text-foreground tabular-nums">
         {boundedRemaining === null
-          ? gt("{limit} limit", { limit: formatUsd(budgetLimit) })
-          : gt("{remaining} left", { remaining: formatUsd(boundedRemaining) })}
+          ? gt`${{ limit: formatUsd(budgetLimit) }} limit`
+          : gt`${{ remaining: formatUsd(boundedRemaining) }} left`}
       </span>
       <span className="mt-0.5 block truncate text-[10px] text-muted-foreground tabular-nums">
         {boundedRemaining === null
           ? reset
-          : gt("of {limit} · {reset}", { limit: formatUsd(budgetLimit), reset })}
+          : gt`of ${{ limit: formatUsd(budgetLimit) }} · ${{ reset }}`}
       </span>
       {used === null || budgetLimit === 0 ? null : (
         <span
-          aria-label={gt("{used} of {limit} budget used", {
-            used: formatUsd(used),
-            limit: formatUsd(budgetLimit),
-          })}
+          aria-label={gt`${{ used: formatUsd(used) }} of ${{ limit: formatUsd(budgetLimit) }} budget used`}
           aria-valuemax={budgetLimit}
           aria-valuemin={0}
           aria-valuenow={used}
@@ -652,12 +632,12 @@ function KeyBudget({
 function CostDetails({ totals }: { readonly totals: UsageAccountingMetrics }) {
   const gt = useGT();
   const allDetails: ReadonlyArray<readonly [string, number]> = [
-    [gt("Credits", { $context: "billing cost component" }), totals.creditsCostUsd],
+    [gt({ context: "billing cost component" })`Credits`, totals.creditsCostUsd],
     ["BYOK", totals.byokCostUsd],
-    [gt("Upstream", { $context: "billing cost component" }), totals.upstreamCostUsd],
-    [gt("Cache", { $context: "billing cost component" }), totals.cacheCostUsd],
-    [gt("Data adjustment", { $context: "billing cost component" }), totals.dataCostUsd],
-    [gt("Web", { $context: "billing cost component: web search" }), totals.webCostUsd],
+    [gt({ context: "billing cost component" })`Upstream`, totals.upstreamCostUsd],
+    [gt({ context: "billing cost component" })`Cache`, totals.cacheCostUsd],
+    [gt({ context: "billing cost component" })`Data adjustment`, totals.dataCostUsd],
+    [gt({ context: "billing cost component: web search" })`Web`, totals.webCostUsd],
   ];
   const details = allDetails.filter((entry) => entry[1] !== 0);
   if (details.length === 0) return null;

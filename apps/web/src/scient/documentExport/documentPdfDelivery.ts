@@ -132,7 +132,7 @@ export function documentPdfSavedNotice(input: {
 }) {
   const { delivery, published, threadRef, navigate } = input;
   const actionProps = {
-    children: m(msg("Open", { $context: "verb, opens the exported PDF" })),
+    children: m(msg({ context: "verb, opens the exported PDF" })`Open`),
     onClick: () =>
       showInOwningThread(navigate, threadRef, () => openDocumentPdf(threadRef, published)),
   };

@@ -70,7 +70,7 @@ export function ContextualConfirmation(props: {
                 props.secondaryAction?.onSelect();
               }}
             >
-              {props.secondaryAction?.label ?? gt("Cancel")}
+              {props.secondaryAction?.label ?? gt`Cancel`}
             </Button>
             <Button
               size="xs"

@@ -225,8 +225,8 @@ export function ReferenceCheckDialog(props: {
                 onClick={() => void toggleIgnored(finding)}
               >
                 {isIgnored(finding)
-                  ? gt("Restore", { $context: "verb, button" })
-                  : gt("Ignore", { $context: "verb, hides a finding" })}
+                  ? gt({ context: "verb, button" })`Restore`
+                  : gt({ context: "verb, hides a finding" })`Ignore`}
               </Button>
             </>
           )}
@@ -264,7 +264,7 @@ export function ReferenceCheckDialog(props: {
                 if (typeof value === "string") setTarget(value);
               }}
             >
-              <SelectTrigger size="sm" className="min-w-0 flex-1" aria-label={gt("What to check")}>
+              <SelectTrigger size="sm" className="min-w-0 flex-1" aria-label={gt`What to check`}>
                 <SelectValue>
                   {(value: string | null) => targetLabel(value ?? LIBRARY, m)}
                 </SelectValue>
@@ -278,9 +278,7 @@ export function ReferenceCheckDialog(props: {
               </SelectPopup>
             </Select>
             <Button size="sm" variant="outline" disabled={running} onClick={() => void run(target)}>
-              {running
-                ? gt("Checking…")
-                : gt("Check", { $context: "verb, runs the reference check" })}
+              {running ? gt`Checking…` : gt({ context: "verb, runs the reference check" })`Check`}
             </Button>
           </div>
           {documents.truncated ? (
@@ -319,13 +317,11 @@ export function ReferenceCheckDialog(props: {
               ))}
               {hidden.length > 0 ? (
                 <section
-                  aria-label={gt("Ignored", { $context: "state of a finding" })}
+                  aria-label={gt({ context: "state of a finding" })`Ignored`}
                   className="mt-2"
                 >
                   <Button size="xs" variant="ghost" onClick={() => setShowIgnored(!showIgnored)}>
-                    {showIgnored
-                      ? gt("Hide ignored")
-                      : gt("Show {count} ignored", { count: hidden.length })}
+                    {showIgnored ? gt`Hide ignored` : gt`Show ${{ count: hidden.length }} ignored`}
                   </Button>
                   {showIgnored ? <ul className="divide-y">{hidden.map(renderFinding)}</ul> : null}
                 </section>

@@ -20,8 +20,6 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import { liveThreadShell } from "../../McpToolAccess.testkit.ts";
 import * as ThemeHandlers from "./handlers.ts";
 import { ThemeToolkit } from "./tools.ts";
-// SCIENT-FORK: Scient's caller checks read the live owner's invocation policy.
-import { ProviderSessionManagerV2 } from "../../../orchestration-v2/ProviderSessionManager.ts";
 
 const environmentId = EnvironmentId.make("environment:theme");
 const threadId = ThreadId.make("thread:theme");
@@ -52,15 +50,6 @@ it.effect("applies the theme through the service and reports a refusal as an inv
       Layer.mock(ThreadManagement.ThreadManagementService)({
         getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
       }),
-      // SCIENT-FORK:START — Scient's caller checks read the live owner's invocation policy.
-      Layer.mock(ProviderSessionManagerV2)({
-        resolveMcpInvocationPolicy: () =>
-          Effect.succeedSome({
-            runtimeMode: "full-access" as const,
-            interactionMode: "default" as const,
-          }),
-      }),
-      // SCIENT-FORK:END
       Layer.mock(EnvironmentThemeService)({
         apply: (input) =>
           "themeId" in input && input.themeId === "missing"

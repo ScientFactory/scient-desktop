@@ -138,7 +138,8 @@ it.live.each(
         assert.equal(rejected.commandId, restart);
         assert.equal(rejected.status, "rejected");
         assert.equal(rejected.commandType, "message.dispatch");
-        assert.include(rejected.error ?? "", "Failed to dispatch orchestration command");
+        // The receipt keeps the user-facing reason, as T3 records it.
+        assert.match(rejected.error ?? "", /^Target run \S+ is stopping and cannot be steered\.$/);
         const ownerAfterRefusal = yield* sessions.get(ownerId);
         assert.deepEqual(ownerAfterRefusal, ownerBeforeRefusal);
         if (Option.isSome(ownerBeforeRefusal) && Option.isSome(ownerAfterRefusal))

@@ -49,7 +49,7 @@ export function TextGeneratorAccountKey({
   );
   const shown =
     chosen !== undefined && !options.some((option) => option.value === chosen)
-      ? [...options, { value: chosen, name: gt("Removed key") }]
+      ? [...options, { value: chosen, name: gt`Removed key` }]
       : options;
   if (!shown.length && !origin?.startsWith("https://")) return null;
   const refused = snapshot.keyRefusals?.some(
@@ -58,14 +58,14 @@ export function TextGeneratorAccountKey({
   return (
     <>
       {refused ? (
-        <span className="text-xs text-destructive-foreground">{gt("Key refused")}</span>
+        <span className="text-xs text-destructive-foreground">{gt`Key refused`}</span>
       ) : null}
       <SavedKeyPicker
         environmentId={environmentId}
         snapshot={snapshot}
         canWrite={canWrite}
-        aria-label={gt("Key in Accounts")}
-        emptyLabel={gt("Type a key")}
+        aria-label={gt`Key in Accounts`}
+        emptyLabel={gt`Type a key`}
         options={shown}
         value={chosen ?? ""}
         disabled={disabled}

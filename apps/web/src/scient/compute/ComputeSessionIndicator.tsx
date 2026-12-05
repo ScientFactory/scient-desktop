@@ -40,7 +40,7 @@ export function ComputeSessionIndicator(props: {
   const { selected } = props;
   const content = (
     <>
-      {busy(selected) ? <LoaderCircle className="animate-spin" aria-label={gt("Busy")} /> : null}
+      {busy(selected) ? <LoaderCircle className="animate-spin" aria-label={gt`Busy`} /> : null}
       <span
         className={cn(
           "truncate font-normal",
@@ -66,7 +66,7 @@ export function ComputeSessionIndicator(props: {
             size="xs"
             variant="ghost-muted"
             className="min-w-0"
-            aria-label={gt("Choose session")}
+            aria-label={gt`Choose session`}
           />
         }
       >

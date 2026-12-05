@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NonBlankString, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { BrowserProfileId } from "./browserProfile.ts";
 
 const BROWSER_IMPORT_SOURCE_IDS = [
@@ -54,7 +54,7 @@ export const BrowserImportFailureReason = Schema.Literals([
 export type BrowserImportFailureReason = typeof BrowserImportFailureReason.Type;
 
 export const BrowserImportSourceProfile = Schema.Struct({
-  directory: TrimmedNonEmptyString,
+  directory: NonBlankString,
   name: TrimmedNonEmptyString,
   cookieCount: Schema.optional(Schema.Int),
 });
@@ -86,7 +86,7 @@ export type BrowserImportSource = typeof BrowserImportSource.Type;
 
 export const BrowserImportInput = Schema.Struct({
   sourceId: BrowserImportSourceId,
-  sourceProfileDirectory: TrimmedNonEmptyString,
+  sourceProfileDirectory: NonBlankString,
   targetProfileId: BrowserProfileId,
   // SCIENT-FORK:START — Scient Accounts: a refresh leaves working sign-ins alone.
   keepSites: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
@@ -97,7 +97,7 @@ export type BrowserImportInput = typeof BrowserImportInput.Type;
 export const DesktopPreviewImportCookiesInputSchema = Schema.Struct({
   environmentId: TrimmedNonEmptyString,
   sourceId: BrowserImportSourceId,
-  sourceProfileDirectory: TrimmedNonEmptyString,
+  sourceProfileDirectory: NonBlankString,
   targetProfileId: BrowserProfileId,
   // SCIENT-FORK:START — Scient Accounts: a refresh leaves working sign-ins alone.
   keepSites: BrowserImportInput.fields.keepSites,

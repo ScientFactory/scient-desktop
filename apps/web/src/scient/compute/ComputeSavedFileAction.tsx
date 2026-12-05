@@ -66,9 +66,8 @@ export function ComputeSavedFileAction(props: {
     })().catch(async (error) => {
       toastManager.add({
         type: "error",
-        title: gt("Unable to run saved file"),
-        description:
-          error instanceof Error ? error.message : gt("The file could not be submitted."),
+        title: gt`Unable to run saved file`,
+        description: error instanceof Error ? error.message : gt`The file could not be submitted.`,
       });
     });
   };
@@ -77,14 +76,14 @@ export function ComputeSavedFileAction(props: {
       <CommandDialog open={open} onOpenChange={setOpen}>
         {open ? (
           <CommandDialogPopup
-            aria-label={gt("Run saved file")}
+            aria-label={gt`Run saved file`}
             padding="none"
             className="overflow-hidden"
             onBackdropPointerDown={() => setOpen(false)}
           >
             <ProjectFilePickerForTarget
               setOpen={setOpen}
-              actionLabel={gt("Run saved file")}
+              actionLabel={gt`Run saved file`}
               target={{
                 environmentId: props.environmentId,
                 cwd: props.cwd,

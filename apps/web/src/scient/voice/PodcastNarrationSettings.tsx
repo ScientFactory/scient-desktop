@@ -65,15 +65,13 @@ function NarrationSettings({
   const gt = useGT();
   return (
     <SettingsSection
-      title={gt("Narration")}
+      title={gt`Narration`}
       icon={<PodcastIcon className="size-4 text-muted-foreground" />}
     >
       <SettingsRow
         id="podcast-narration-model"
-        title={gt("Narrate with")}
-        description={gt(
-          "Automatic uses Phonon for English narration and falls back to Kokoro. Cloud engines send the script to their providers.",
-        )}
+        title={gt`Narrate with`}
+        description={gt`Automatic uses Phonon for English narration and falls back to Kokoro. Cloud engines send the script to their providers.`}
         descriptionSize="compact"
         control={
           <div className="w-full @min-[32rem]/settings-row:w-60">
@@ -90,10 +88,8 @@ function NarrationSettings({
       {environmentId && onEngineAdded && (
         <SettingsRow
           id="podcast-cloud-key"
-          title={gt("Cloud narration")}
-          description={gt(
-            "Connect an OpenAI or xAI API key, or select a supported provider already connected in Cloud engines. Then choose it under Narrate with.",
-          )}
+          title={gt`Cloud narration`}
+          description={gt`Connect an OpenAI or xAI API key, or select a supported provider already connected in Cloud engines. Then choose it under Narrate with.`}
           control={
             <AddCloudEngine environmentId={environmentId} narration onSaved={onEngineAdded} />
           }
@@ -110,11 +106,11 @@ export function PodcastSpeechModelCatalog() {
   if (!supportsPodcastModelManagement()) return null;
   return (
     <SettingsRow
-      title={gt("Kokoro")}
-      description={gt("Podcast narration")}
+      title={gt`Kokoro`}
+      description={gt`Podcast narration`}
       control={
         <TranscriptionSelect
-          label={gt("Kokoro build")}
+          label={gt`Kokoro build`}
           value={selectedBuild}
           options={models}
           onChange={(value) => {
@@ -174,18 +170,18 @@ function useNarrationModels() {
   const narrationModels = [
     {
       value: "q8",
-      label: gt("Kokoro-82M (8-bit)"),
-      description: gt("English podcast narration · about 96 MB"),
+      label: gt`Kokoro-82M (8-bit)`,
+      description: gt`English podcast narration · about 96 MB`,
     },
     {
       value: "q4",
-      label: gt("Kokoro-82M (4-bit)"),
-      description: gt("English podcast narration \u00b7 about 309 MB"),
+      label: gt`Kokoro-82M (4-bit)`,
+      description: gt`English podcast narration · about 309 MB`,
     },
     {
       value: "fp32",
-      label: gt("Kokoro-82M full precision"),
-      description: gt("English podcast narration · about 329 MB"),
+      label: gt`Kokoro-82M full precision`,
+      description: gt`English podcast narration · about 329 MB`,
     },
   ] as const;
   return narrationModels;
@@ -242,23 +238,23 @@ function NarrationEngineSelect({
           : engine;
   const defaultName =
     selected === "auto"
-      ? gt("Automatic")
+      ? gt`Automatic`
       : selected === "phonon"
-        ? gt("Phonon")
+        ? gt`Phonon`
         : selected === "off"
-          ? gt("Off")
+          ? gt`Off`
           : selected === "kokoro"
-            ? gt("Kokoro")
+            ? gt`Kokoro`
             : selected === "chatgpt"
-              ? gt("ChatGPT unavailable")
+              ? gt`ChatGPT unavailable`
               : (cloudOptions.find((option) => option.value === selected)?.label ??
-                gt("Unavailable"));
+                gt`Unavailable`);
   const value = episode && !episode.choice ? "default" : selected;
   const cloudUnavailable =
     selected.startsWith("cloud:") && !cloudOptions.some((option) => option.value === selected);
   return (
     <TranscriptionSelect
-      label={gt("Narrate with")}
+      label={gt`Narrate with`}
       value={value}
       width="fluid"
       options={[
@@ -267,20 +263,20 @@ function NarrationEngineSelect({
               {
                 value: "default",
                 label: !episode.choice
-                  ? gt("Default ({engine})", { engine: defaultName })
-                  : gt("Use settings default"),
+                  ? gt`Default (${{ engine: defaultName }})`
+                  : gt`Use settings default`,
               },
             ]
           : []),
-        { value: "auto", label: gt("Automatic") },
-        { value: "phonon", label: gt("Phonon") },
-        { value: "kokoro", label: gt("Kokoro") },
+        { value: "auto", label: gt`Automatic` },
+        { value: "phonon", label: gt`Phonon` },
+        { value: "kokoro", label: gt`Kokoro` },
         ...(value === "chatgpt" ? [{ value, label: defaultName, disabled: true }] : []),
         ...cloudOptions,
         ...(value.startsWith("cloud:") && cloudUnavailable
-          ? [{ value, label: gt("Selected engine unavailable"), disabled: true }]
+          ? [{ value, label: gt`Selected engine unavailable`, disabled: true }]
           : []),
-        ...(!episode ? [{ value: "off", label: gt("Off") }] : []),
+        ...(!episode ? [{ value: "off", label: gt`Off` }] : []),
       ]}
       onChange={(value) => {
         if (value === "default") return onChange(undefined);

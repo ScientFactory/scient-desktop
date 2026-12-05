@@ -31,21 +31,21 @@ import { SKIP_REASON_LABELS } from "./extensionsView";
 function statusLabel(status: ThreadMcpServerStatusKind, gt: ReturnType<typeof useGT>): string {
   switch (status) {
     case "ready":
-      return gt("Ready");
+      return gt`Ready`;
     case "checking":
-      return gt("Checking…");
+      return gt`Checking…`;
     case "needs-sign-in":
-      return gt("Needs sign-in");
+      return gt`Needs sign-in`;
     case "credential-rejected":
-      return gt("Credential rejected");
+      return gt`Credential rejected`;
     case "permissions-required":
-      return gt("Permissions needed");
+      return gt`Permissions needed`;
     case "unreachable":
-      return gt("Unavailable");
+      return gt`Unavailable`;
     case "unavailable":
-      return gt("Off");
+      return gt`Off`;
     case "unknown":
-      return gt("Unknown");
+      return gt`Unknown`;
   }
 }
 
@@ -85,13 +85,13 @@ function ManagedServerAction({
             if (result._tag === "Failure") {
               toastManager.add({
                 type: "error",
-                title: gt("Check failed"),
+                title: gt`Check failed`,
                 description: formatEnvironmentQueryError(result.cause),
               });
             } else if (result.value.outcome === "ok") {
               toastManager.add({
                 type: "success",
-                title: gt("{name} is connected", { name: server.displayName }),
+                title: gt`${{ name: server.displayName }} is connected`,
               });
             }
           });
@@ -204,16 +204,10 @@ export function ExtensionsReceiptIndicator({
 
   const ariaLabel =
     issueCount > 0
-      ? gt("Connected services: {connected} ready, {issues} need attention", {
-          connected: connectedCount,
-          issues: issueCount,
-        })
+      ? gt`Connected services: ${{ connected: connectedCount }} ready, ${{ issues: issueCount }} need attention`
       : receipt !== undefined
-        ? gt("Connected services: {delivered} delivered, {skipped} skipped", {
-            delivered,
-            skipped,
-          })
-        : gt("Connected services: {count} active", { count: liveServers.length });
+        ? gt`Connected services: ${{ delivered }} delivered, ${{ skipped }} skipped`
+        : gt`Connected services: ${{ count: liveServers.length }} active`;
 
   return (
     <Popover>
@@ -245,7 +239,7 @@ export function ExtensionsReceiptIndicator({
             <T>Connected services</T>
           </PopoverTitle>
           {prominentIssues.length > 0 ? (
-            <section className="grid gap-2" aria-label={gt("Needs attention")}>
+            <section className="grid gap-2" aria-label={gt`Needs attention`}>
               <h3 className="text-warning-foreground font-medium">
                 <T>Needs attention</T>
               </h3>
@@ -262,7 +256,7 @@ export function ExtensionsReceiptIndicator({
             </section>
           ) : null}
           {receipt !== undefined ? (
-            <section className="grid gap-1" aria-label={gt("Delivered")}>
+            <section className="grid gap-1" aria-label={gt`Delivered`}>
               <h3 className="text-muted-foreground">
                 <T>Delivered to this session</T>
               </h3>
@@ -288,7 +282,7 @@ export function ExtensionsReceiptIndicator({
             </section>
           ) : null}
           {nativeServers.length > 0 ? (
-            <section className="grid gap-1.5" aria-label={gt("Agent MCP servers")}>
+            <section className="grid gap-1.5" aria-label={gt`Agent MCP servers`}>
               <h3 className="text-muted-foreground">
                 <T>Agent MCP servers</T>
               </h3>
@@ -305,7 +299,7 @@ export function ExtensionsReceiptIndicator({
             </section>
           ) : null}
           {skippedEntries.length > 0 ? (
-            <section className="grid gap-1" aria-label={gt("Skipped")}>
+            <section className="grid gap-1" aria-label={gt`Skipped`}>
               <h3 className="text-muted-foreground">
                 <T>Skipped</T>
               </h3>

@@ -186,41 +186,39 @@ export function ScientSurfaceLauncher(props: ScientSurfaceLauncherProps) {
       ? [
           {
             id: "side-chat",
-            label: gt("Side chat"),
+            label: gt`Side chat`,
             icon: MessagesSquareIcon,
             // S opens Collections here.
             shortcut: "A",
             available: props.sideChatAvailable !== false,
-            unavailableHint: props.sideChatDisabledReason ?? gt("Available in a server thread."),
+            unavailableHint: props.sideChatDisabledReason ?? gt`Available in a server thread.`,
             onClick: pick(props.onAddSideChat),
           },
         ]
       : []),
     {
       id: "files",
-      label: gt("Files", { $context: "side panel tool" }),
+      label: gt({ context: "side panel tool" })`Files`,
       icon: ScientFilesIcon,
       shortcut: "F",
       available: props.filesAvailable,
-      unavailableHint: gt("Available when a project is open."),
+      unavailableHint: gt`Available when a project is open.`,
       onClick: pick(props.onAddFiles),
     },
     {
       id: "browser",
-      label: gt("Browser", { $context: "side panel tool" }),
+      label: gt({ context: "side panel tool" })`Browser`,
       icon: Globe,
       shortcut: "B",
       available: props.browserAvailable,
-      unavailableHint: gt("Only available in the desktop app."),
+      unavailableHint: gt`Only available in the desktop app.`,
       onClick: pick(props.onAddBrowser),
       command: "preview.toggle",
       choice:
         browserDefaults.profiles.length > 1 ? (
           <CardChoice
-            label={
-              defaultProfile?.name ?? gt("Default", { $context: "the default browser profile" })
-            }
-            ariaLabel={gt("Open browser in a profile")}
+            label={defaultProfile?.name ?? gt({ context: "the default browser profile" })`Default`}
+            ariaLabel={gt`Open browser in a profile`}
           >
             {browserDefaults.profiles.map((profile) => (
               <MenuItem
@@ -235,16 +233,16 @@ export function ScientSurfaceLauncher(props: ScientSurfaceLauncherProps) {
     },
     {
       id: "documents",
-      label: gt("Document", { $context: "side panel tool: new document" }),
+      label: gt({ context: "side panel tool: new document" })`Document`,
       icon: FileText,
       shortcut: "W",
       available: props.documentsAvailable === true && props.onAddDocuments !== undefined,
-      unavailableHint: gt("Open a project to create documents."),
+      unavailableHint: gt`Open a project to create documents.`,
       onClick: () => createDocument(documentFormat),
       choice: (
         <CardChoice
           label={NEW_DOCUMENT_FORMATS[documentFormat].label}
-          ariaLabel={gt("Choose the document format")}
+          ariaLabel={gt`Choose the document format`}
         >
           <NewDocumentMenuItems onChoose={createDocument} />
         </CardChoice>
@@ -252,68 +250,68 @@ export function ScientSurfaceLauncher(props: ScientSurfaceLauncherProps) {
     },
     {
       id: "collections",
-      label: gt("Collections"),
+      label: gt`Collections`,
       icon: LayoutGrid,
       shortcut: "S",
       available: props.sourcesAvailable || Boolean(props.onAddPodcast),
-      unavailableHint: gt("Available inside a project."),
+      unavailableHint: gt`Available inside a project.`,
       onClick: () => document.getElementById(collectionsTriggerId)?.click(),
     },
     {
       id: "compute",
-      label: gt("Scientific computing"),
+      label: gt`Scientific computing`,
       icon: Sigma,
       shortcut: "C",
       available: props.computeAvailable,
-      unavailableHint: gt("Available inside a project."),
+      unavailableHint: gt`Available inside a project.`,
       onClick: pick(props.onAddCompute),
     },
     {
       id: "diff",
-      label: gt("Diff", { $context: "side panel tool: code changes" }),
+      label: gt({ context: "side panel tool: code changes" })`Diff`,
       icon: FileDiff,
       shortcut: "D",
       available: props.diffAvailable,
-      unavailableHint: gt("Available for Git repositories."),
+      unavailableHint: gt`Available for Git repositories.`,
       onClick: pick(props.onAddDiff),
       command: "diff.toggle",
     },
     {
       id: "terminal",
-      label: gt("Terminal", { $context: "side panel tool" }),
+      label: gt({ context: "side panel tool" })`Terminal`,
       icon: TerminalSquare,
       shortcut: "T",
       available: props.terminalAvailable,
-      unavailableHint: gt("Available when a project is open."),
+      unavailableHint: gt`Available when a project is open.`,
       onClick: pick(props.onAddTerminal),
     },
   ];
   const more: readonly LauncherEntry[] = [
     {
       id: "pull-request",
-      label: gt("Pull request"),
+      label: gt`Pull request`,
       icon: PullRequestGlyph.pullRequest,
       shortcut: "P",
       available: props.pullRequestAvailable,
-      unavailableHint: gt("No pull request on this branch yet."),
+      unavailableHint: gt`No pull request on this branch yet.`,
       onClick: pick(props.onAddPullRequest),
     },
     {
       id: "pull-requests",
-      label: gt("Linked items"),
+      label: gt`Linked items`,
       icon: PullRequestGlyph.link,
       shortcut: "L",
       available: props.pullRequestsAvailable,
-      unavailableHint: gt("No linked pull requests available."),
+      unavailableHint: gt`No linked pull requests available.`,
       onClick: pick(props.onAddPullRequests),
     },
     {
       id: "device",
-      label: gt("Device", { $context: "side panel tool: phone simulator" }),
+      label: gt({ context: "side panel tool: phone simulator" })`Device`,
       icon: Smartphone,
       shortcut: "M",
       available: props.deviceAvailable,
-      unavailableHint: gt("Available from a thread."),
+      unavailableHint: gt`Available from a thread.`,
       onClick: pick(props.onAddDevice),
     },
   ];
@@ -430,7 +428,7 @@ export function ScientSurfaceLauncher(props: ScientSurfaceLauncherProps) {
     <div
       ref={focusOnMount}
       tabIndex={-1}
-      aria-label={gt("Open in side panel")}
+      aria-label={gt`Open in side panel`}
       data-scient-launcher
       className="scient-reading-ui scrollbar-gutter-both @container/launcher flex min-h-0 flex-1 flex-col overflow-y-auto bg-sidebar px-4 pt-12 pb-6 outline-none"
     >
@@ -480,7 +478,7 @@ export function ScientNewTabButton(props: {
       <TooltipTrigger
         render={
           <Button
-            aria-label={gt("New tab")}
+            aria-label={gt`New tab`}
             className="shrink-0 self-center"
             size="icon-sm"
             variant="ghost-muted"

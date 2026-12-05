@@ -1,6 +1,6 @@
 import type { ScientReviewDecision } from "@scientfactory/scient-sources";
 import type { ScientSystematicReviewConflictsResult } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, part, plural, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
@@ -19,15 +19,15 @@ export const REVIEW_VERSION_LABELS = {
   untitled: msg("Untitled source"),
 } as const;
 
-export const DECISION_LABELS: Readonly<Record<ScientReviewDecision, string>> = {
-  include: msg("Included", { $context: "screening decision" }),
-  exclude: msg("Excluded", { $context: "screening decision" }),
-  maybe: msg("Maybe", { $context: "screening decision" }),
+export const DECISION_LABELS: Readonly<Record<ScientReviewDecision, string | Msg>> = {
+  include: msg({ context: "screening decision" })`Included`,
+  exclude: msg({ context: "screening decision" })`Excluded`,
+  maybe: msg({ context: "screening decision" })`Maybe`,
 };
 
 export const STAGE_WORDS = {
-  "title-abstract": msg("title and abstract", { $context: "screening stage" }),
-  "full-text": msg("full text", { $context: "screening stage" }),
+  "title-abstract": msg({ context: "screening stage" })`title and abstract`,
+  "full-text": msg({ context: "screening stage" })`full text`,
 } as const;
 
 export const reviewDate = (value: string) => {
@@ -37,9 +37,11 @@ export const reviewDate = (value: string) => {
     : new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(parsed);
 };
 
-const ALSO_WORDS: Readonly<Record<ReviewVersionDifferences["alsoDiffering"][number], string>> = {
+const ALSO_WORDS: Readonly<
+  Record<ReviewVersionDifferences["alsoDiffering"][number], string | Msg>
+> = {
   deleted: msg("whether the review is deleted"),
-  title: msg("the title", { $context: "what differs between two versions of a review" }),
+  title: msg({ context: "what differs between two versions of a review" })`the title`,
   question: msg("the question"),
   "exclusion-reasons": msg("the exclusion reasons"),
   duplicates: msg("the records marked as duplicates"),
@@ -57,63 +59,53 @@ export function differenceCounts(
   const counts = [
     [
       decisions.differing,
-      msg(
-        "{count, plural, one {{shown} decision that differs} other {{shown} decisions that differ}}",
-      ),
+      (n: number) =>
+        msg`${plural({ count: n }, { one: part`${{ shown: count(n) }} decision that differs`, other: part`${{ shown: count(n) }} decisions that differ` })}`,
     ],
     [
       decisions.onlyHere,
-      msg(
-        "{count, plural, one {{shown} decision only in this version} other {{shown} decisions only in this version}}",
-      ),
+      (n: number) =>
+        msg`${plural({ count: n }, { one: part`${{ shown: count(n) }} decision only in this version`, other: part`${{ shown: count(n) }} decisions only in this version` })}`,
     ],
     [
       decisions.onlyOther,
-      msg(
-        "{count, plural, one {{shown} decision only in the other version} other {{shown} decisions only in the other version}}",
-      ),
+      (n: number) =>
+        msg`${plural({ count: n }, { one: part`${{ shown: count(n) }} decision only in the other version`, other: part`${{ shown: count(n) }} decisions only in the other version` })}`,
     ],
     [
       searches.differing,
-      msg(
-        "{count, plural, one {{shown} search that differs} other {{shown} searches that differ}}",
-      ),
+      (n: number) =>
+        msg`${plural({ count: n }, { one: part`${{ shown: count(n) }} search that differs`, other: part`${{ shown: count(n) }} searches that differ` })}`,
     ],
     [
       searches.onlyHere,
-      msg(
-        "{count, plural, one {{shown} search only in this version} other {{shown} searches only in this version}}",
-      ),
+      (n: number) =>
+        msg`${plural({ count: n }, { one: part`${{ shown: count(n) }} search only in this version`, other: part`${{ shown: count(n) }} searches only in this version` })}`,
     ],
     [
       searches.onlyOther,
-      msg(
-        "{count, plural, one {{shown} search only in the other version} other {{shown} searches only in the other version}}",
-      ),
+      (n: number) =>
+        msg`${plural({ count: n }, { one: part`${{ shown: count(n) }} search only in the other version`, other: part`${{ shown: count(n) }} searches only in the other version` })}`,
     ],
     [
       records.onlyHere,
-      msg(
-        "{count, plural, one {{shown} record only in this version} other {{shown} records only in this version}}",
-      ),
+      (n: number) =>
+        msg`${plural({ count: n }, { one: part`${{ shown: count(n) }} record only in this version`, other: part`${{ shown: count(n) }} records only in this version` })}`,
     ],
     [
       records.onlyOther,
-      msg(
-        "{count, plural, one {{shown} record only in the other version} other {{shown} records only in the other version}}",
-      ),
+      (n: number) =>
+        msg`${plural({ count: n }, { one: part`${{ shown: count(n) }} record only in the other version`, other: part`${{ shown: count(n) }} records only in the other version` })}`,
     ],
   ] as const;
-  const parts = counts.flatMap(([value, words]) =>
-    value > 0 ? [resolve(words, { count: value, shown: count(value) })] : [],
-  );
+  const parts = counts.flatMap(([value, words]) => (value > 0 ? [resolve(words(value))] : []));
   const also = differences.alsoDiffering.map((part) => resolve(ALSO_WORDS[part]));
   return [
     parts.length > 0
-      ? resolve(msg("What differs: {parts}.", { parts: parts.join(", ") }))
+      ? resolve(msg`What differs: ${{ parts: parts.join(", ") }}.`)
       : resolve(msg("The two versions have the same decisions, searches and records.")),
     also.length > 0
-      ? resolve(msg("Also different: {parts}.", { parts: also.join(", ") }))
+      ? resolve(msg`Also different: ${{ parts: also.join(", ") }}.`)
       : parts.length === 0
         ? resolve(
             msg(
@@ -148,10 +140,10 @@ export function rowHeading(
         title: row.title?.trim() || resolve(REVIEW_VERSION_LABELS.untitled),
         standing:
           only === "here"
-            ? resolve(msg("Decided at {stage} in this version only", { stage }))
+            ? resolve(msg`Decided at ${{ stage }} in this version only`)
             : only === "other"
-              ? resolve(msg("Decided at {stage} in the other version only", { stage }))
-              : resolve(msg("Decided differently at {stage}", { stage })),
+              ? resolve(msg`Decided at ${{ stage }} in the other version only`)
+              : resolve(msg`Decided differently at ${{ stage }}`),
       };
     }
     case "search": {
@@ -209,7 +201,7 @@ export function searchText(
   resolve: MessageResolver = m,
 ): string {
   if (!side) return "";
-  const records = { count: side.records, shown: count(side.records) };
+  const shown = count(side.records);
   const onlyShown = count(side.recordsOnlyThisSide);
   return [
     [
@@ -217,22 +209,18 @@ export function searchText(
       side.searchedOn,
       side.resultCount === undefined
         ? ""
-        : resolve(msg("{count} results", { count: count(side.resultCount) })),
+        : resolve(msg`${{ count: count(side.resultCount) }} results`),
       only === "here" && side.recordsOnlyThisSide > 0
         ? resolve(
-            msg(
-              "{count, plural, one {{shown} record} other {{shown} records}} ({onlyShown} only in this version)",
-              { ...records, onlyShown },
-            ),
+            msg`${plural({ count: side.records }, { one: part`${{ shown }} record`, other: part`${{ shown }} records` })} (${{ onlyShown }} only in this version)`,
           )
         : only === "other" && side.recordsOnlyThisSide > 0
           ? resolve(
-              msg(
-                "{count, plural, one {{shown} record} other {{shown} records}} ({onlyShown} only in the other version)",
-                { ...records, onlyShown },
-              ),
+              msg`${plural({ count: side.records }, { one: part`${{ shown }} record`, other: part`${{ shown }} records` })} (${{ onlyShown }} only in the other version)`,
             )
-          : resolve(msg("{count, plural, one {{shown} record} other {{shown} records}}", records)),
+          : resolve(
+              msg`${plural({ count: side.records }, { one: part`${{ shown }} record`, other: part`${{ shown }} records` })}`,
+            ),
       side.loggedBy === "agent" ? resolve(msg("by agent")) : "",
     ]
       .filter(Boolean)
