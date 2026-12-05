@@ -1,14 +1,17 @@
-import { hasUnseenCompletion, resolveSidebarThreadStatus } from "../../components/Sidebar.logic";
+import {
+  hasUnseenCompletion,
+  resolveThreadListStatus,
+} from "@t3tools/client-runtime/state/thread-status";
 
 type StatusThread = Parameters<typeof hasUnseenCompletion>[0] &
-  Parameters<typeof resolveSidebarThreadStatus>[0];
+  Parameters<typeof resolveThreadListStatus>[0];
 
 /** Most urgent first: a project folder's dot order, plus waiting, which folders leave quiet. */
 const SECTION_STATUS_KINDS = ["attention", "failed", "done", "working", "waiting"] as const;
 export type SectionStatusKind = (typeof SECTION_STATUS_KINDS)[number];
 
 function threadStatusKind(thread: StatusThread): SectionStatusKind | null {
-  switch (resolveSidebarThreadStatus(thread)) {
+  switch (resolveThreadListStatus(thread)) {
     case "approval":
     case "input":
     case "request":

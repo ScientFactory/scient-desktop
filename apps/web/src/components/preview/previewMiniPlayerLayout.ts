@@ -7,6 +7,7 @@ import {
 } from "../../scient/rightPanel/previewResize";
 export {
   PREVIEW_MINI_PLAYER_EDGE_GAP,
+  PREVIEW_MINI_PLAYER_MIN_SIZE,
   resizePreviewMiniPlayerRect,
   type PreviewMiniPlayerResizeDirection,
 };
@@ -124,10 +125,7 @@ const availableArea = (
 });
 
 const minimumPreviewMiniPlayerWidth = (source: PreviewMiniPlayerSize) =>
-  Math.max(
-    PREVIEW_MINI_PLAYER_MIN_SIZE.width,
-    (PREVIEW_MINI_PLAYER_MIN_SIZE.height * source.width) / source.height,
-  );
+  (PREVIEW_MINI_PLAYER_MIN_SIZE.height * source.width) / source.height;
 
 function fitPreviewMiniPlayerWidth(
   desiredWidth: number,

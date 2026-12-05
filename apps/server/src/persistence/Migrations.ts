@@ -184,6 +184,8 @@ import Migration0129 from "./Migrations/129_PullRequestThreadIndex.ts";
 import Migration0130 from "./Migrations/130_WorkflowRunReferenceLookup.ts";
 import Migration0131 from "./Migrations/131_ScheduledTaskPendingOutcome.ts";
 import Migration0132 from "./Migrations/132_ScheduledRunPromptIndex.ts";
+import Migration0133 from "./Migrations/133_RunRestartContinuationIndex.ts";
+import Migration0134 from "./Migrations/134_PendingSettleScripts.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — immutable owned migration identities.
 import { validateScientMigrationLedger } from "./scientMigrationLedger.ts";
@@ -361,6 +363,8 @@ export const migrationEntries = [
   [130, "WorkflowRunReferenceLookup", Migration0130],
   [131, "ScheduledTaskPendingOutcome", Migration0131],
   [132, "ScheduledRunPromptIndex", Migration0132],
+  [133, "RunRestartContinuationIndex", Migration0133],
+  [134, "PendingSettleScripts", Migration0134],
   // SCIENT-FORK:END
 ] as const;
 

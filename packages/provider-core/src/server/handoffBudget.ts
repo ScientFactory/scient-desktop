@@ -130,8 +130,12 @@ export function handoffBudget(input: {
   const current =
     Math.ceil(Buffer.byteLength(JSON.stringify(input.userText)) / bytesPerToken) +
     attachmentTokenAllowance(input.attachments);
-  // Small windows would otherwise reserve all of themselves for work.
-  const workReserve = Math.min(Math.max(16_000, Math.ceil(window / 4)), Math.ceil(window / 2));
+  // A measured native session keeps compacting on its own, so it needs room for one turn, not a
+  // quarter of its window. Small windows would otherwise reserve all of themselves for work.
+  const workReserve = Math.min(
+    Math.max(16_000, usage == null ? Math.ceil(window / 4) : 0),
+    Math.ceil(window / 2),
+  );
   return Math.max(
     0,
     Math.min(
@@ -142,6 +146,16 @@ export function handoffBudget(input: {
     ),
   );
   // SCIENT-FORK:END
+}
+
+const HANDOFF_COMMAND_OUTPUT_CHARS = 2_000;
+
+// Keep handed-off command evidence small so it cannot crowd out conversation; verdicts are at the tail.
+export function limitCommandOutput(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+  if (item.type !== "command_execution" || item.output === undefined) return item;
+  if (item.output.length <= HANDOFF_COMMAND_OUTPUT_CHARS) return item;
+  const tail = item.output.slice(-HANDOFF_COMMAND_OUTPUT_CHARS).replace(/^[\uDC00-\uDFFF]/u, "");
+  return { ...item, output: `[truncated]\n${tail}` };
 }
 
 export function historicalMessage(
@@ -234,6 +248,7 @@ export function historyCost(
 }
 
 const MAX_LISTED_OMITTED_ITEMS = 20;
+const CONVERSATION_KINDS = new Set(["user_message", "assistant_message", "proposed_plan", "error"]);
 
 export function selectHistory(input: {
   readonly messages: ReadonlyArray<OrchestrationV2HistoricalMessage>;
@@ -324,15 +339,24 @@ export function historySelectionContext(
 }
 
 export function historySelectionOrder(
-  messages: ReadonlyArray<{ readonly role: string }>,
+  messages: ReadonlyArray<{ readonly kind: string }>,
 ): Array<number> {
+  // Tool items also carry role "assistant", so priority goes by kind. Conversation fills before
+  // tool activity, except the latest activity item, which holds the newest outcome.
+  const isTurn = (message: { readonly kind: string }) => CONVERSATION_KINDS.has(message.kind);
+  const newestFirst = Array.from(
+    { length: messages.length },
+    (_, index) => messages.length - index - 1,
+  );
   return [
     ...new Set(
       [
-        messages.findLastIndex((message) => message.role === "user"),
-        messages.findLastIndex((message) => message.role === "assistant"),
-        messages.findIndex((message) => message.role === "user"),
-        ...Array.from({ length: messages.length }, (_, index) => messages.length - index - 1),
+        messages.findLastIndex((message) => message.kind === "user_message"),
+        messages.findLastIndex((message) => message.kind === "assistant_message"),
+        messages.findIndex((message) => message.kind === "user_message"),
+        messages.findLastIndex((message) => !isTurn(message)),
+        ...newestFirst.filter((index) => isTurn(messages[index]!)),
+        ...newestFirst,
       ].filter((index) => index >= 0),
     ),
   ];

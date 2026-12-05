@@ -2,15 +2,15 @@ import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentCatalogState } from "@t3tools/client-runtime/state/connections";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import {
+  filterVisibleThreadListThreads,
+  resolveThreadListSection,
+} from "@t3tools/client-runtime/state/thread-list";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
+import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import type { EnvironmentId } from "@t3tools/contracts";
 
-import {
-  filterSidebarV2VisibleThreads,
-  hasUnseenCompletion,
-  resolveSidebarThreadSection,
-  resolveThreadLastVisitedAt,
-} from "../../components/Sidebar.logic";
+import { resolveThreadLastVisitedAt } from "../../components/Sidebar.logic";
 
 /**
  * The threads whose sidebar row shows the unread dot outside the snoozed and settled shelves, in
@@ -26,13 +26,11 @@ export function countUnreadConversations(input: {
   readonly delegatedUnderParent: ReadonlySet<string>;
 }): number {
   let count = 0;
-  for (const thread of filterSidebarV2VisibleThreads(
-    input.threads,
-    null,
-    input.delegatedUnderParent,
-  )) {
+  for (const thread of filterVisibleThreadListThreads(input.threads, {
+    delegatedUnderParent: input.delegatedUnderParent,
+  })) {
     const capabilities = input.serverConfigs.get(thread.environmentId)?.environment.capabilities;
-    const section = resolveSidebarThreadSection({
+    const section = resolveThreadListSection({
       snoozed: capabilities?.threadSnooze === true && effectiveSnoozed(thread, { now: input.now }),
       settled: capabilities?.threadSettlement === true && thread.settledOverride === "settled",
       pinned: thread.pinnedAt != null,

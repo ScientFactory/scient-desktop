@@ -318,7 +318,9 @@ describe("searchSettings", () => {
     }
   });
 
-  it("finds Words using the localized shared dictionary search term", () => {
+  // SCIENT-FORK: T3 tests the French "Cleanup" search here; Scient leaves transcript cleanup out of settings search (settingsForThisPlatform).
+
+  it("finds the shared dictionary by its displayed Japanese heading", () => {
     const japanese: Record<string, string> = {
       "Shared dictionary": ja["4cc78a4b83d91915"],
     };
