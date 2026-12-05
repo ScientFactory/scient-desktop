@@ -31,6 +31,7 @@ import { renderCachedScientMath } from "../math/ScientMath";
 import { scientMathMarkdownText, scientMathRemarkPluginsForMessage } from "../math/scientMathText";
 import { isScientMathCodeClassName } from "../math/scientWordsMath";
 import { resolveScientRichFenceKind } from "../presentation/scientRichFenceKind";
+import { orderedListGutter } from "../markdown/orderedListGutter";
 import { SCIENT_DOCUMENT_REMARK_PLUGINS } from "../markdown/scientMarkdownProfiles";
 import type { DocumentPageTracker } from "./documentPageReadiness";
 import {
@@ -482,6 +483,17 @@ const COMPONENTS = {
   details: function DocumentDetails({ node: _node, children }) {
     // Paper cannot collapse; details print expanded.
     return <details open>{children}</details>;
+  },
+  ol: function DocumentOrderedList({ node, style, ...props }) {
+    const itemValues = (node?.children ?? []).flatMap((child) =>
+      child.type === "element" && child.tagName === "li"
+        ? [child.properties.value == null ? null : Number(child.properties.value)]
+        : [],
+    );
+    const gutter = orderedListGutter(Number(props.start ?? 1), itemValues);
+    const listStyle =
+      gutter === null ? style : ({ ...style, "--list-gutter": gutter } as CSSProperties);
+    return <ol {...props} style={listStyle} />;
   },
   table: function DocumentTable({ node: _node, children, dir }) {
     return (

@@ -289,9 +289,11 @@
   margin-block: 0.65rem;
 }
 
+/* An ordered list whose markers reach two digits gets a wider --list-gutter (listGutters.ts). */
 .scient-markdown-document ul,
 .scient-markdown-document ol {
-  padding-inline-start: 1.25rem;
+  --list-gutter: 0px;
+  padding-inline-start: max(1.25rem, var(--list-gutter));
 }
 
 .scient-markdown-document ul {
@@ -353,7 +355,7 @@
   height: 0.95rem;
   flex: 0 0 auto;
   margin-block-start: calc((1.625em - 0.95rem) / 2);
-  margin-inline-start: -1.25rem;
+  margin-inline-start: calc(-1 * max(1.25rem, var(--list-gutter, 0px)));
   margin-inline-end: 0.3rem;
   accent-color: var(--primary);
 }

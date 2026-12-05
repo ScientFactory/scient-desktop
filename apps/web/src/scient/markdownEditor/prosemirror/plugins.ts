@@ -24,6 +24,7 @@ import { goToNextCell, tableEditing } from "prosemirror-tables";
 
 import { scientMarkdownDirectionPresentationPlugin } from "./directionPresentation";
 import { scientMarkdownDocumentFontPlugin } from "./documentFontPresentation";
+import { scientMarkdownListGutterPlugin } from "./listGutters";
 import { runScientMarkdownCommand } from "./commands";
 import { scientMarkdownSchema, unstyleBoundaryWhitespace } from "./schema";
 import { imageUploadPlugin } from "./imageUploads";
@@ -231,6 +232,7 @@ export function buildScientMarkdownPlugins(): ReadonlyArray<Plugin> {
     boundaryWhitespacePlugin(),
     scientMarkdownDirectionPresentationPlugin(),
     scientMarkdownDocumentFontPlugin(),
+    scientMarkdownListGutterPlugin(),
     imageUploadPlugin(),
     scientMarkdownSearchPlugin(),
     scientMarkdownOutlinePlugin(),
