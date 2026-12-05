@@ -724,7 +724,9 @@ it.effect(
         const { changes } = yield* updates.subscribe;
         harness.emit("update-downloaded", { version: "1.2.4" });
         yield* Stream.runHead(changes);
-        const result = yield* updates.installPrepared("1.2.4", { withoutSave: true });
+        const result = yield* updates.installPrepared("1.2.4", {
+          noAppLoaded: Effect.succeed(true),
+        });
         assert.isTrue(result.accepted);
         assert.isFalse(result.failed);
         assert.equal(saves, 0);

@@ -255,7 +255,9 @@ export const listen: Effect.Effect<
         if (downloadedVersion === null) return;
         // SCIENT-FORK:START — before the backend first starts, no window has loaded the app: none
         // holds work to save, and waiting for one to confirm its save would cancel the install.
-        yield* updates.installPrepared(downloadedVersion, { withoutSave: !backendHasStarted });
+        yield* updates.installPrepared(downloadedVersion, {
+          noAppLoaded: Effect.sync(() => !backendHasStarted),
+        });
         // SCIENT-FORK:END
         return;
       }

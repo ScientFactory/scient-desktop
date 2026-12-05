@@ -216,8 +216,10 @@ it.effect("installs the build the update action downloaded, not the one it offer
   Effect.scoped(
     Effect.gen(function* () {
       const installed = yield* Deferred.make<string>();
-      // SCIENT-FORK: what the install was asked to skip.
-      let installOptions: { readonly withoutSave?: boolean } | undefined;
+      // SCIENT-FORK:START — what the install was asked, and when the backend has started.
+      let noAppLoaded: Effect.Effect<boolean> | undefined;
+      const started = yield* Deferred.make<void>();
+      // SCIENT-FORK:END
       const shown = yield* Deferred.make<void>();
       let navigate: ((event: { preventDefault: () => void }, url: string) => void) | undefined;
       const recovery = {
@@ -237,7 +239,12 @@ it.effect("installs the build the update action downloaded, not the one it offer
       yield* listen.pipe(
         Effect.provide(
           Layer.mergeAll(
-            FileSystem.layerNoop({ readFileString: () => Effect.succeed("0.1.3") }),
+            // SCIENT-FORK:START — recording the started version marks the backend's start.
+            FileSystem.layerNoop({
+              readFileString: () => Effect.succeed("0.1.2"),
+              writeFileString: () => Deferred.succeed(started, undefined).pipe(Effect.asVoid),
+            }),
+            // SCIENT-FORK:END
             Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
               appVersion: "0.1.3",
               stateDir: "/task/state",
@@ -269,9 +276,12 @@ it.effect("installs the build the update action downloaded, not the one it offer
                 state: updateState({ status: "downloaded", downloadedVersion: "0.1.5" }),
               }),
               // SCIENT-FORK:START — the backend never started, so the install does not wait for saves.
-              installPrepared: (version: string, options?: { readonly withoutSave?: boolean }) =>
+              installPrepared: (
+                version: string,
+                options?: { readonly noAppLoaded?: Effect.Effect<boolean> },
+              ) =>
                 Effect.sync(() => {
-                  installOptions = options;
+                  noAppLoaded = options?.noAppLoaded;
                 }).pipe(Effect.andThen(Deferred.succeed(installed, version))),
               // SCIENT-FORK:END
             } as unknown as DesktopUpdates.DesktopUpdates["Service"]),
@@ -287,8 +297,13 @@ it.effect("installs the build the update action downloaded, not the one it offer
       yield* Deferred.await(shown);
       navigate!({ preventDefault: () => {} }, "https://startup-recovery.invalid/update");
       expect(yield* Deferred.await(installed)).toBe("0.1.5");
-      // SCIENT-FORK: the backend never started, so the install does not wait for saves.
-      expect(installOptions).toEqual({ withoutSave: true });
+      // SCIENT-FORK:START — the install skips saving only while the backend has never started.
+      expect(yield* noAppLoaded!).toBe(true);
+      // Once it starts, the app's windows save before the restart.
+      yield* SubscriptionRef.set(state.primaryBackendStartup, { _tag: "Ready" });
+      yield* Deferred.await(started);
+      expect(yield* noAppLoaded!).toBe(false);
+      // SCIENT-FORK:END
     }),
   ).pipe(Effect.provide(DesktopState.layer)),
 );

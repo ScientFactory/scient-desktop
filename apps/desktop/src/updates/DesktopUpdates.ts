@@ -103,9 +103,15 @@ interface DesktopPreparedUpdateInstallResult extends DesktopUpdateActionResult {
 }
 
 // SCIENT-FORK:START — startup recovery installs while no app window has loaded.
+const noAppLoaded = (options: DesktopPreparedUpdateInstallOptions | undefined) =>
+  options?.noAppLoaded ?? Effect.succeed(false);
+
 interface DesktopPreparedUpdateInstallOptions {
-  /** No window has loaded the app, so none can hold unsaved work or answer a save request. */
-  readonly withoutSave?: boolean;
+  /**
+   * Asked at each save barrier: true while no window has loaded the app, so none holds unsaved
+   * work or can answer a save request. Asked again later, since the app can load meanwhile.
+   */
+  readonly noAppLoaded?: Effect.Effect<boolean>;
 }
 // SCIENT-FORK:END
 
@@ -1359,7 +1365,7 @@ export const make = Effect.gen(function* () {
           }));
           yield* Ref.set(nativePreparingRef, true);
           // SCIENT-FORK: a window that never loaded the app cannot answer, and has nothing to save.
-          if (options?.withoutSave !== true && !(yield* updateSave.prepare)) {
+          if (!(yield* noAppLoaded(options)) && !(yield* updateSave.prepare)) {
             yield* Ref.set(nativePreparingRef, false);
             yield* recoverFailedInstall(
               "Scient could not save every open workspace. Save your changes and retry the update.",
@@ -1390,7 +1396,7 @@ export const make = Effect.gen(function* () {
           }));
           yield* Ref.set(desktopState.quitting, true);
           // SCIENT-FORK: see the save barrier above.
-          if (options?.withoutSave !== true && !(yield* updateSave.prepareForRestart)) {
+          if (!(yield* noAppLoaded(options)) && !(yield* updateSave.prepareForRestart)) {
             yield* Ref.set(nativePreparingRef, false);
             yield* recoverFailedInstall(
               "The update is prepared, but a workspace could not be saved. Save your changes and retry the update." +
