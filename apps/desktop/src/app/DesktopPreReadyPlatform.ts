@@ -16,6 +16,8 @@ import { trimmedString } from "./DesktopConfig.ts";
 import { resolveDesktopAppBranding } from "./DesktopEnvironment.ts";
 import {
   appImageUrlHandlerPath,
+  // SCIENT-FORK: linux-app-menu-entry.
+  isListedDesktopEntry,
   renderAppImageUrlHandler,
   renderUrlHandlerDesktopEntry,
   replacedVersionedAppImagePath,
@@ -187,6 +189,12 @@ export const make = Effect.gen(function* () {
           }
           execTarget = handlerPath;
         }
+        // SCIENT-FORK:START linux-app-menu-entry — read before this launch rewrites the entry.
+        let previousEntryListed = false;
+        try {
+          previousEntryListed = isListedDesktopEntry(NodeFS.readFileSync(desktopEntryPath, "utf8"));
+        } catch {}
+        // SCIENT-FORK:END
         NodeFS.writeFileSync(
           desktopEntryPath,
           renderUrlHandlerDesktopEntry({
@@ -197,6 +205,10 @@ export const make = Effect.gen(function* () {
             execTarget,
             scheme: ElectronProtocol.getDesktopScheme(linux.isDevelopment),
             ...(iconPath === undefined ? {} : { iconPath }),
+            // SCIENT-FORK:START linux-app-menu-entry — a second launch exits before startup
+            // rewrites the entry, so it keeps the menu listing the primary instance chose.
+            listed: previousEntryListed,
+            // SCIENT-FORK:END
           }),
           "utf8",
         );

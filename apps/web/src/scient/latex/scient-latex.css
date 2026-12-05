@@ -4034,8 +4034,9 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
    ScientLatexSurface): the zoom steps (the percentage stays), the page
    arrows, the sidebar button; build messages and Rebuild keep their icons;
    search gets shorter; Split's PDF/Visual switch moves into More; search keeps
-   its icon; the separators; the percentage; the page number. Nothing is hidden
-   while there is room for it. */
+   its icon; the separators; the percentage; the page number. When even that
+   is too wide, the row wraps onto a second line so every control stays in
+   reach. Nothing is hidden while there is room for it. */
 .scient-latex-toolbar[data-fit~="zoom"] .scient-pdf-action-zoom-step,
 .scient-latex-toolbar[data-fit~="page"] .scient-pdf-action-page-step,
 .scient-latex-toolbar[data-fit~="sidebar"] .scient-pdf-action-sidebar,
@@ -4120,6 +4121,32 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   gap: 2px;
   margin-inline-start: -3px;
   padding-inline: 2px 7px;
+}
+
+.scient-latex-toolbar[data-fit~="wrap"],
+.scient-latex-toolbar[data-fit~="wrap"] .scient-pdf-toolbar-hosted {
+  flex-wrap: wrap;
+  height: auto;
+  row-gap: 2px;
+}
+.scient-latex-toolbar[data-fit~="wrap"] > .scient-latex-status,
+.scient-latex-toolbar[data-fit~="wrap"] > .scient-latex-reader-slot {
+  flex: 1 1 auto;
+}
+.scient-latex-toolbar[data-fit~="wrap"] > .scient-latex-search-room {
+  display: none;
+}
+/* A long "Compiled from" path must not push the build messages out of the
+   group: the group wraps too, and a chip wider than the row ends in an ellipsis. */
+.scient-latex-toolbar[data-fit~="wrap"] > .scient-latex-status {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.scient-latex-toolbar[data-fit~="wrap"] .scient-latex-chip {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Visual's More lists only what the row has no room for: with everything in

@@ -19,6 +19,11 @@
     ["percent"],
     " %). Scient redémarre une fois le téléchargement terminé."
   ],
+  "3805a962e42f625b": [
+    "Installation de ",
+    ["version"],
+    ". Scient redémarre une fois l’installation terminée."
+  ],
   "bf2b26aeee1552f1": [
     "La version ",
     ["version"],
