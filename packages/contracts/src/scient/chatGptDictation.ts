@@ -181,6 +181,7 @@ export const PODCAST_LANGUAGES = ["en", "he", "fr", "de", "it", "es-ES", "pt-BR"
 export type PodcastLanguage = (typeof PODCAST_LANGUAGES)[number];
 export const PhononPodcastVoice = Schema.Literals(["maeve", "trevor", "harper", "hugh"]);
 export type PhononPodcastVoice = typeof PhononPodcastVoice.Type;
+// Grok through Scient Agent's speech route takes no language, so it narrates English only.
 export function supportsPodcastLanguage(provider: string | undefined, language: PodcastLanguage) {
   return language === "en" || provider === "openai" || (provider === "xai" && language !== "he");
 }
@@ -189,7 +190,7 @@ export const WsVoiceNarrateRpc = Rpc.make(SCIENT_CHATGPT_DICTATION_WS_METHODS.vo
   payload: Schema.Struct({
     projectId: ProjectId,
     engineId: TrimmedNonEmptyString,
-    provider: Schema.Literals(["phonon", "openai", "xai", "openrouter"]),
+    provider: Schema.Literals(["phonon", "grok", "openai", "xai", "openrouter"]),
     language: Schema.optionalKey(Schema.Literals(PODCAST_LANGUAGES)),
     text: TrimmedNonEmptyString.check(Schema.isMaxLength(1600)),
     speaker: Schema.Literals(["first", "second"]),

@@ -3,8 +3,10 @@ import {
   PhononPodcastVoice,
   PODCAST_LANGUAGES,
   type PodcastLanguage,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import { podcastScriptText } from "./podcastDialogue.ts";
+import { compareSemverVersions } from "./semver.ts";
 
 type Length = "quick" | "standard" | "deep" | "auto" | `${number}`;
 export type PodcastLibrarySource = { id: string; title: string };
@@ -285,4 +287,24 @@ export function readPodcastDocument(contents: string): PodcastDocument | undefin
       : {}),
     script: podcastScriptText(contents),
   };
+}
+
+/** The first Scient Agent release whose `auth-gateway stdio` speaks with the Grok sign-in. */
+export const GROK_SPEECH_VERSION = "0.2.0";
+
+/** Whether this provider is a checked Scient Agent, 0.2.0 or later, signed in to Grok. */
+export function canNarrateWithGrok(provider: ServerProvider): boolean {
+  const version =
+    provider.installedVersion === undefined ? provider.version : provider.installedVersion;
+  return Boolean(
+    provider.enabled &&
+    provider.driver === "scient" &&
+    provider.installed &&
+    provider.probePending !== true &&
+    version &&
+    compareSemverVersions(version, GROK_SPEECH_VERSION) >= 0 &&
+    provider.connection?.accounts?.some(
+      (account) => account.id === "xai-oauth" && account.connected,
+    ),
+  );
 }

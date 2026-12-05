@@ -138,6 +138,7 @@ import {
   podcastSectionMinutes,
   type PodcastVersion,
 } from "./podcastVersions";
+import { podcastSpeechProvider } from "./podcastNarrator";
 import { usePodcastAudio } from "./usePodcastAudio";
 import { parsePodcastDialogue } from "@t3tools/shared/podcastDialogue";
 import { podcastStemForTitle } from "@t3tools/shared/podcastDocument";
@@ -391,15 +392,17 @@ export function ThreadPodcastComposer({
     episode?.settings.language ?? language,
     { browseNarrators: true },
   );
-  const cloud = audio.narrator.kind === "cloud" ? audio.narrator.provider : undefined;
-  const languages = PODCAST_LANGUAGES.filter((code) => supportsPodcastLanguage(cloud, code));
+  const speech = podcastSpeechProvider(audio.narrator);
+  const languages = PODCAST_LANGUAGES.filter((code) => supportsPodcastLanguage(speech, code));
   const spoken = language;
   const languageAvailable = languages.includes(spoken);
-  const usesPhonon = !cloud && audio.usesPhonon && spoken === "en";
-  const engineVoices = cloud
-    ? cloud === "openai"
+  const usesPhonon = !speech && audio.usesPhonon && spoken === "en";
+  const engineVoices = speech
+    ? speech === "openai"
       ? ["Marin", "Cedar"]
-      : [gt`Voice A`, gt`Voice B`]
+      : speech === "grok"
+        ? ["Eve", "Rex"]
+        : [gt`Voice A`, gt`Voice B`]
     : undefined;
   const phononDescriptions: Record<PhononPodcastVoice, string> = {
     maeve: gt`Bright British`,

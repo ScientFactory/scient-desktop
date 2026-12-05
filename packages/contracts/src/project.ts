@@ -786,7 +786,7 @@ export const ProjectSavePodcastResult = Schema.Struct({
 });
 
 export const PodcastNarrationEngine = Schema.Struct({
-  provider: Schema.Literals(["phonon", "openai", "xai", "openrouter"]),
+  provider: Schema.Literals(["phonon", "grok", "openai", "xai", "openrouter"]),
   engineId: TrimmedNonEmptyString,
   language: Schema.Literals(PODCAST_LANGUAGES),
   dual: Schema.Boolean,

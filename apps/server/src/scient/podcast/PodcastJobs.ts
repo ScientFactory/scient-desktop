@@ -14,6 +14,7 @@ import {
   splitPodcastPassages,
 } from "@t3tools/shared/podcastDialogue";
 import {
+  canNarrateWithGrok,
   defaultEpisode,
   formatPodcastDocument,
   podcastStemForTitle,
@@ -105,6 +106,7 @@ function episodeSettings(
 function engineDetails(narrator: PodcastNarrationEngine) {
   const { model, voices } = {
     phonon: { model: "Phonon", voices: ["maeve", "trevor"] },
+    grok: { model: "Grok TTS", voices: ["eve", "rex"] },
     openai: { model: "gpt-realtime-2.1-mini", voices: ["marin", "cedar"] },
     xai: { model: "xAI TTS", voices: ["eve", "rex"] },
     openrouter: {
@@ -671,6 +673,15 @@ const make = Effect.gen(function* () {
     return { episodes, ...(next < candidates.length && page.length ? { nextOffset: next } : {}) };
   });
 
+  /** The first Scient Agent signed in to Grok, as the podcast composer picks it. */
+  const grokInstance = Effect.gen(function* () {
+    for (const instance of yield* providers.listInstances) {
+      if (!instance.enabled || !instance.narrateGrok) continue;
+      if (canNarrateWithGrok(yield* instance.snapshot.getSnapshot)) return instance.instanceId;
+    }
+    return undefined;
+  });
+
   const startSaved = Effect.fn("PodcastJobs.startSaved")(function* (
     project: PodcastProject,
     input: typeof PodcastStart.Type,
@@ -698,16 +709,21 @@ const make = Effect.gen(function* () {
       return yield* execute({ ...target, action: "retry-save", transcript: file.contents });
     }
     const provider = input.provider ?? "phonon";
-    if (provider !== "phonon" && !input.engineId)
+    const throughAgent = provider === "phonon" || provider === "grok";
+    if (!throughAgent && !input.engineId)
       return yield* failure("Select a configured cloud engine to narrate this podcast.");
     const engineId =
       input.engineId ??
-      (yield* providers.listInstances).find(
-        (instance) => instance.enabled && instance.narratePodcast,
-      )?.instanceId;
+      (provider === "grok"
+        ? yield* grokInstance
+        : (yield* providers.listInstances).find(
+            (instance) => instance.enabled && instance.narratePodcast,
+          )?.instanceId);
     if (!engineId)
       return yield* failure(
-        "Phonon is unavailable on this project environment. Connect a narrator in Settings.",
+        provider === "grok"
+          ? "Grok narration needs Scient Agent 0.2.0 or later on this project environment, signed in to Grok. Sign in under Settings."
+          : "Phonon is unavailable on this project environment. Connect a narrator in Settings.",
       );
     const { language, reverseVoices, secondVoice, phononVoice, secondPhononVoice } =
       document.settings;

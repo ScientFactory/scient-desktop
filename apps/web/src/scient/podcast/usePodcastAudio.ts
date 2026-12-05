@@ -42,6 +42,7 @@ import { formatPodcastDocument } from "./podcastDocument";
 import { useCloudRecordingChoices } from "../voice/cloudDictation";
 import {
   podcastCloudProviderNames,
+  podcastGrokInstance,
   podcastNarratorIssue,
   resolvePodcastNarrator,
 } from "./podcastNarrator";
@@ -185,7 +186,8 @@ export function usePodcastAudio(
     ...(s.podcastCloudSelection ? { podcastCloudSelection: s.podcastCloudSelection } : {}),
     ...narration,
   }));
-  const narrator = resolvePodcastNarrator(preference, environmentId, phononInstance);
+  const grokInstance = projectId && canNarrate ? podcastGrokInstance(providers) : undefined;
+  const narrator = resolvePodcastNarrator(preference, environmentId, phononInstance, grokInstance);
   const cloudChoices = useCloudRecordingChoices(
     narrator.kind === "cloud" || documentOptions?.browseNarrators ? environmentId : null,
   );
@@ -204,7 +206,9 @@ export function usePodcastAudio(
       ? podcastCloudProviderNames[narrator.provider]
       : narrator.kind === "phonon" || narrator.kind === "phonon-unavailable"
         ? "Phonon"
-        : "Kokoro";
+        : narrator.kind === "grok" || narrator.kind === "grok-unavailable"
+          ? "Grok"
+          : "Kokoro";
   const issueMessage = (
     issue: ReturnType<typeof issueForLanguage>,
     language: PodcastVersion["settings"]["language"],
@@ -220,6 +224,8 @@ export function usePodcastAudio(
         return gt`ChatGPT sign-in supports dictation. Choose a local narrator or an API key for podcasts.`;
       case "phonon-unavailable":
         return gt`Phonon requires Scient Agent 0.2.0 or later enabled on this device and permission to use it.`;
+      case "grok-unavailable":
+        return gt`Grok narration requires Scient Agent 0.2.0 or later, signed in to Grok on this device.`;
       case "cloud-unselected":
         return gt`Choose a cloud narrator connected to this environment.`;
       case "language":
@@ -476,8 +482,8 @@ export function usePodcastAudio(
               ? narrator.fallback
               : undefined;
         const engine =
-          narrator.kind === "phonon"
-            ? { provider: "phonon" as const, engineId: narrator.engineId }
+          narrator.kind === "phonon" || narrator.kind === "grok"
+            ? { provider: narrator.kind, engineId: narrator.engineId }
             : narrator.kind === "cloud"
               ? narrator
               : undefined;

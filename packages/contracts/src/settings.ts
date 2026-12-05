@@ -469,6 +469,8 @@ const PodcastNarrationEngine = Schema.Literals([
   "auto",
   "chatgpt",
   "phonon",
+  /** Grok with the Grok sign-in in Scient Agent. */
+  "grok",
   "local",
   "cloud",
   "off",

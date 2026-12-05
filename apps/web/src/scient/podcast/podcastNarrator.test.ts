@@ -1,6 +1,17 @@
-import { EnvironmentId, ProviderInstanceId, type CloudDictationChoice } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProviderInstanceId,
+  type CloudDictationChoice,
+  type ProviderConnectionAccount,
+  type ServerProvider,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vitest";
-import { podcastNarratorIssue, resolvePodcastNarrator } from "./podcastNarrator";
+import {
+  podcastGrokInstance,
+  podcastNarratorIssue,
+  podcastSpeechProvider,
+  resolvePodcastNarrator,
+} from "./podcastNarrator";
 
 const environmentId = EnvironmentId.make("podcast-test");
 const phonon = ProviderInstanceId.make("scient");
@@ -110,5 +121,39 @@ describe("podcast narrator availability", () => {
         access,
       ),
     ).toBe("language");
+  });
+
+  it("narrates with the Grok sign-in only on a signed-in Scient Agent 0.2.0 or later", () => {
+    const account = (id: string, connected: boolean) =>
+      ({
+        id,
+        name: id,
+        kind: "account",
+        connected,
+        canDisconnect: connected,
+      }) as ProviderConnectionAccount;
+    const agent = (version: string, accounts: ProviderConnectionAccount[]) =>
+      ({
+        instanceId: phonon,
+        driver: "scient",
+        enabled: true,
+        installed: true,
+        version,
+        connection: { accounts },
+      }) as unknown as ServerProvider;
+    expect(podcastGrokInstance([agent("0.2.0", [account("xai-oauth", true)])])).toBe(phonon);
+    expect(podcastGrokInstance([agent("0.1.13", [account("xai-oauth", true)])])).toBeUndefined();
+    expect(podcastGrokInstance([agent("0.2.0", [account("xai-oauth", false)])])).toBeUndefined();
+    // An xAI API key in the agent is not the sign-in; keys go through Cloud engines.
+    expect(podcastGrokInstance([agent("0.2.0", [account("xai", true)])])).toBeUndefined();
+
+    const preference = { podcastNarrationEngine: "grok", podcastSpeechModel: "q8" } as const;
+    const grok = resolvePodcastNarrator(preference, environmentId, phonon, phonon);
+    expect(grok).toEqual({ kind: "grok", engineId: phonon });
+    expect(podcastNarratorIssue(grok, "en", inventory, access)).toBeNull();
+    expect(podcastNarratorIssue(grok, "fr", inventory, access)).toBe("language");
+    expect(podcastSpeechProvider(grok)).toBe("grok");
+    const missing = resolvePodcastNarrator(preference, environmentId, phonon, undefined);
+    expect(podcastNarratorIssue(missing, "en", inventory, access)).toBe("grok-unavailable");
   });
 });

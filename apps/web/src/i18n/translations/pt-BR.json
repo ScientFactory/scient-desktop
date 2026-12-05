@@ -30474,6 +30474,7 @@
   "51b3ee019738cdbf": "Escolha um narrador para gerar áudio.",
   "29b128639300e73e": "O login no ChatGPT permite ditado. Para podcasts, escolha um narrador local ou uma chave de API.",
   "4214c4ac50a2051f": "O Phonon requer a habilitação do Scient Agent 0.2.0 ou posterior neste dispositivo e permissão para usá-lo.",
+  "72363ea5550ec959": "A narração com Grok requer o Scient Agent 0.2.0 ou posterior, conectado ao Grok neste dispositivo.",
   "c87f46501987ff4d": "Escolha um narrador de nuvem conectado a este ambiente.",
   "9029ca0e27b1f42e": [
     ["narrator"],
@@ -35627,6 +35628,7 @@
   "b5a8e1a5c6fe5358": "Narração de podcast em inglês · cerca de 309 MB",
   "88ac9a0e1df06789": "Kokoro-82M com precisão completa",
   "47086fc2ec59b92a": "Narrativa de podcast em inglês · cerca de 329 MB",
+  "b97feed95322303e": "Login do Grok",
   "018b1cf243b9f7d4": "ChatGPT não disponível",
   "4ce4c6baec360c38": ["Padrão (", ["engine"], ")"],
   "476dfae42cc5b944": "Usar configurações default",
