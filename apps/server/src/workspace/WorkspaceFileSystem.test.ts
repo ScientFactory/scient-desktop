@@ -35,8 +35,14 @@ import { PodcastJobs, layer as podcastJobsLayer } from "../scient/podcast/Podcas
 import { PodcastMedia } from "../scient/podcast/PodcastMedia.ts";
 import { ProjectStoreV2, type ProjectRow } from "../orchestration-v2/ProjectStore.ts";
 import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
+import type { ScientProviderInstance } from "../provider/ScientProviderInstance.ts";
 import { CloudEngines } from "../transcription/CloudEngines.ts";
-import { ProjectId, ThreadId, type ProjectPodcastJobInput } from "@t3tools/contracts";
+import {
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+  type ProjectPodcastJobInput,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Scope from "effect/Scope";
 // SCIENT-FORK:END
@@ -192,7 +198,9 @@ const makeWslHost = Effect.gen(function* () {
 
 it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (it) => {
   // SCIENT-FORK:START — retry a podcast save after losing its success response.
-  const podcastJobFixture = Effect.fn("podcastJobFixture")(function* () {
+  const podcastJobFixture = Effect.fn("podcastJobFixture")(function* (
+    instances: ReadonlyArray<ScientProviderInstance> = [],
+  ) {
     const cwd = yield* makeTempDir;
     const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
     const fs = yield* FileSystem.FileSystem;
@@ -224,7 +232,11 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
                   : Option.none(),
               ),
           }),
-          Layer.mock(ProviderInstanceRegistry)({}),
+          Layer.mock(ProviderInstanceRegistry)({
+            listInstances: Effect.succeed(instances),
+            getInstance: (id) =>
+              Effect.succeed(instances.find((instance) => instance.instanceId === id)),
+          }),
           Layer.mock(CloudEngines)({
             narrate: (input, agent) =>
               Effect.gen(function* () {
@@ -462,6 +474,63 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       expect(
         yield* third.jobs.read(project, { scriptPath: "Podcasts/../notes.md" }).pipe(Effect.flip),
       ).toBeInstanceOf(Error);
+    }),
+  );
+
+  it.effect("starts an agent's Grok podcast on the Scient Agent signed in to Grok", () =>
+    Effect.gen(function* () {
+      const spoken: string[] = [];
+      const agent = (id: string, signedIn: boolean) =>
+        ({
+          instanceId: ProviderInstanceId.make(id),
+          enabled: true,
+          snapshot: {
+            getSnapshot: Effect.succeed({
+              enabled: true,
+              driver: "scient",
+              installed: true,
+              version: "0.2.0",
+              connection: { accounts: [{ id: "xai-oauth", connected: signedIn }] },
+            }),
+          },
+          narrateGrok: (text: string, speaker: "first" | "second") =>
+            Effect.sync(() => {
+              spoken.push(`${id}:${speaker}:${text}`);
+              return new TextEncoder().encode("synthetic Grok MP3");
+            }),
+        }) as unknown as ScientProviderInstance;
+      const actor = {
+        threadId: ThreadId.make("podcast-agent"),
+        projectId: ProjectId.make("test-podcast-project"),
+        unattended: false,
+        scheduledTaskId: "podcast-task",
+      };
+      const signedOutOnly = yield* podcastJobFixture([agent("signed-out", false)]);
+      const lone = yield* signedOutOnly.open();
+      const loneProject = {
+        cwd: signedOutOnly.command.cwd,
+        projectId: signedOutOnly.command.projectId,
+      };
+      const unsigned = yield* lone.jobs.create(loneProject, { title: "Rivers", script: "Hello." });
+      expect(
+        yield* lone.jobs
+          .startSaved(loneProject, { ...unsigned, provider: "grok" }, actor)
+          .pipe(Effect.flip),
+      ).toMatchObject({
+        detail:
+          "Grok narration needs Scient Agent 0.2.0 or later on this project environment, signed in to Grok. Sign in under Settings.",
+      });
+      yield* lone.close;
+
+      const test = yield* podcastJobFixture([agent("signed-out", false), agent("grok", true)]);
+      const { jobs, close } = yield* test.open();
+      const project = { cwd: test.command.cwd, projectId: test.command.projectId };
+      const episode = yield* jobs.create(project, { title: "Soil", script: "Welcome." });
+      yield* jobs.startSaved(project, { ...episode, provider: "grok" }, actor);
+      yield* Deferred.await(test.ready);
+      expect(spoken).toEqual(["grok:first:Welcome."]);
+      expect(test.calls()).toBe(0);
+      yield* close;
     }),
   );
 

@@ -4,7 +4,9 @@ import {
   type EnvironmentId,
   type PodcastLanguage,
   type ProviderInstanceId,
+  type ServerProvider,
 } from "@t3tools/contracts";
+import { canNarrateWithGrok } from "@t3tools/shared/podcastDocument";
 import type { NarrationPreference } from "../voice/PodcastNarrationSettings";
 
 type SpeechModel = NarrationPreference["podcastSpeechModel"];
@@ -19,13 +21,29 @@ export const podcastCloudProviderNames = {
 export type PodcastNarrator =
   | { kind: "kokoro"; model: SpeechModel }
   | { kind: "phonon"; engineId: ProviderInstanceId; fallback?: SpeechModel }
+  | { kind: "grok"; engineId: ProviderInstanceId }
   | ({ kind: "cloud" } & CloudSelection)
-  | { kind: "off" | "cloud-unselected" | "phonon-unavailable" | "chatgpt-unsupported" };
+  | {
+      kind:
+        | "off"
+        | "cloud-unselected"
+        | "phonon-unavailable"
+        | "grok-unavailable"
+        | "chatgpt-unsupported";
+    };
+
+/** The Scient Agent that can narrate with its Grok sign-in. */
+export function podcastGrokInstance(
+  providers: readonly ServerProvider[] | undefined,
+): ProviderInstanceId | undefined {
+  return providers?.find(canNarrateWithGrok)?.instanceId;
+}
 
 export function resolvePodcastNarrator(
   preference: NarrationPreference,
   environmentId: EnvironmentId,
   phononInstance: ProviderInstanceId | undefined,
+  grokInstance?: ProviderInstanceId | undefined,
 ): PodcastNarrator {
   const {
     podcastNarrationEngine: engine,
@@ -39,6 +57,8 @@ export function resolvePodcastNarrator(
       ? { kind: "cloud", ...cloud }
       : { kind: "cloud-unselected" };
   }
+  if (engine === "grok")
+    return grokInstance ? { kind: "grok", engineId: grokInstance } : { kind: "grok-unavailable" };
   if (engine === "phonon") {
     return phononInstance
       ? { kind: "phonon", engineId: phononInstance }
@@ -61,6 +81,15 @@ export function cloudChoiceSupportsNarration(
   );
 }
 
+/** The speech service that voices the episode, when it is not Kokoro or Phonon. */
+export function podcastSpeechProvider(narrator: PodcastNarrator) {
+  return narrator.kind === "cloud"
+    ? narrator.provider
+    : narrator.kind === "grok"
+      ? ("grok" as const)
+      : undefined;
+}
+
 export function podcastNarratorIssue(
   narrator: PodcastNarrator,
   language: PodcastLanguage,
@@ -71,11 +100,11 @@ export function podcastNarratorIssue(
     narrator.kind === "off" ||
     narrator.kind === "cloud-unselected" ||
     narrator.kind === "phonon-unavailable" ||
+    narrator.kind === "grok-unavailable" ||
     narrator.kind === "chatgpt-unsupported"
   )
     return narrator.kind;
-  if (!supportsPodcastLanguage(narrator.kind === "cloud" ? narrator.provider : undefined, language))
-    return "language";
+  if (!supportsPodcastLanguage(podcastSpeechProvider(narrator), language)) return "language";
   if (narrator.kind !== "cloud") return null;
   if (!available.hasProject) return "project";
   if (!available.canNarrateRemotely) return "permission";

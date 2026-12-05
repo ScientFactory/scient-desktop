@@ -15,7 +15,12 @@ export function PodcastNarratorStatus({ audio }: { audio: ReturnType<typeof useP
       : narrator.kind === "phonon"
         ? narrator.fallback
         : undefined;
-  const cloudName = narrator.kind === "cloud" ? podcastCloudProviderNames[narrator.provider] : null;
+  const cloudName =
+    narrator.kind === "cloud"
+      ? podcastCloudProviderNames[narrator.provider]
+      : narrator.kind === "grok"
+        ? podcastCloudProviderNames.xai
+        : null;
   const cloudSettings =
     narratorIssue === "cloud-unselected" ||
     narratorIssue === "key-disconnected" ||
@@ -43,7 +48,7 @@ export function PodcastNarratorStatus({ audio }: { audio: ReturnType<typeof useP
           {gt`Open narration settings`}
         </Link>
       )}
-      {narratorIssue === "phonon-unavailable" && (
+      {(narratorIssue === "phonon-unavailable" || narratorIssue === "grok-unavailable") && (
         <Link className="underline" to="/settings/providers">
           {gt`Manage Scient Agent`}
         </Link>

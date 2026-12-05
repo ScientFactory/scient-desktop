@@ -73,7 +73,7 @@ const start = Tool.make("scient_podcast_start", {
   parameters: PodcastStart,
   success: PodcastJobResult,
   description:
-    "Start background narration for the saved script and revision. Defaults to local Phonon. A cloud provider and configured engineId send the script to that provider. Use retrySave to publish audio that is already staged.",
+    "Start background narration for the saved script and revision. Defaults to local Phonon. Provider grok narrates English with the Grok sign-in in Scient Agent. A cloud provider and configured engineId send the script to that provider. Use retrySave to publish audio that is already staged.",
 })
   .annotate(Tool.OpenWorld, true)
   .annotate(

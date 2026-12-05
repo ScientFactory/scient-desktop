@@ -1,8 +1,10 @@
 import { type PhononPodcastVoice, PodcastNarrationError } from "@t3tools/contracts";
+import { GROK_SPEECH_VERSION } from "@t3tools/shared/podcastDocument";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as RcMap from "effect/RcMap";
 import * as Semaphore from "effect/Semaphore";
+import { openGrokGateway } from "./GrokSpeechGateway.ts";
 import { openPhononWorker } from "./PhononWorker.ts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -102,6 +104,46 @@ export const makePhononNarrator = Effect.fn("ScientAgent.makePhononNarrator")(fu
       isNarrationError(cause)
         ? cause
         : new PodcastNarrationError({ detail: "Local Phonon narration is unavailable." }),
+    ),
+  );
+});
+
+/**
+ * Narrates a passage with the user's Grok sign-in through Scient Agent. One gateway serves a
+ * job's passages in turn and closes once idle.
+ */
+export const makeGrokNarrator = Effect.fn("ScientAgent.makeGrokNarrator")(function* (
+  binary: string,
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+) {
+  const mutex = yield* Semaphore.make(1);
+  const gateways = yield* RcMap.make({
+    idleTimeToLive: "45 seconds",
+    lookup: Effect.fn("Grok.acquireGateway")(function* (_key: "grok") {
+      const agent = yield* prepareScientAgent(binary, env, cwd);
+      if (compareSemverVersions(agent.version, GROK_SPEECH_VERSION) < 0)
+        return yield* new PodcastNarrationError({
+          detail: "Grok narration requires Scient Agent 0.2.0 or later.",
+        });
+      return yield* openGrokGateway(agent.resolved, agent.env, cwd);
+    }),
+  });
+  return Effect.fn("ScientAgent.narrateWithGrok")(
+    function* (text: string, speaker: "first" | "second") {
+      const speak = yield* RcMap.get(gateways, "grok");
+      return yield* speak(text, speaker);
+    },
+    Effect.timeout("3 minutes"),
+    Effect.onError(() => RcMap.invalidate(gateways, "grok")),
+    Effect.scoped,
+    mutex.withPermits(1),
+    Effect.mapError((cause) =>
+      isNarrationError(cause)
+        ? cause
+        : new PodcastNarrationError({
+            detail: "Grok narration through Scient Agent is unavailable.",
+          }),
     ),
   );
 });

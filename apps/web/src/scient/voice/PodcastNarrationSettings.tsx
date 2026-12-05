@@ -9,7 +9,8 @@ import {
   PodcastSpeechModelSetup,
   supportsPodcastModelManagement,
 } from "../podcast/PodcastSpeechModelSetup";
-import { cloudChoiceSupportsNarration } from "../podcast/podcastNarrator";
+import { useEnvironmentProviders } from "../../state/environments";
+import { cloudChoiceSupportsNarration, podcastGrokInstance } from "../podcast/podcastNarrator";
 
 type CloudOption = {
   value: string;
@@ -228,6 +229,9 @@ function NarrationEngineSelect({
   const engine = episode?.choice?.podcastNarrationEngine ?? configuredEngine;
   const model = episode?.choice?.podcastSpeechModel ?? configuredModel;
   const cloud = episode?.choice?.podcastCloudSelection ?? configuredCloud;
+  const providers = useEnvironmentProviders();
+  const grokAvailable =
+    environmentId !== undefined && podcastGrokInstance(providers.get(environmentId)) !== undefined;
   const selected =
     engine === "cloud"
       ? "cloud:" + (cloud?.environmentId === environmentId ? (cloud?.engineId ?? "") : "")
@@ -241,14 +245,16 @@ function NarrationEngineSelect({
       ? gt`Automatic`
       : selected === "phonon"
         ? gt`Phonon`
-        : selected === "off"
-          ? gt`Off`
-          : selected === "kokoro"
-            ? gt`Kokoro`
-            : selected === "chatgpt"
-              ? gt`ChatGPT unavailable`
-              : (cloudOptions.find((option) => option.value === selected)?.label ??
-                gt`Unavailable`);
+        : selected === "grok"
+          ? gt`Grok sign-in`
+          : selected === "off"
+            ? gt`Off`
+            : selected === "kokoro"
+              ? gt`Kokoro`
+              : selected === "chatgpt"
+                ? gt`ChatGPT unavailable`
+                : (cloudOptions.find((option) => option.value === selected)?.label ??
+                  gt`Unavailable`);
   const value = episode && !episode.choice ? "default" : selected;
   const cloudUnavailable =
     selected.startsWith("cloud:") && !cloudOptions.some((option) => option.value === selected);
@@ -271,6 +277,9 @@ function NarrationEngineSelect({
         { value: "auto", label: gt`Automatic` },
         { value: "phonon", label: gt`Phonon` },
         { value: "kokoro", label: gt`Kokoro` },
+        ...(grokAvailable || selected === "grok"
+          ? [{ value: "grok", label: gt`Grok sign-in`, disabled: !grokAvailable }]
+          : []),
         ...(value === "chatgpt" ? [{ value, label: defaultName, disabled: true }] : []),
         ...cloudOptions,
         ...(value.startsWith("cloud:") && cloudUnavailable
@@ -280,7 +289,7 @@ function NarrationEngineSelect({
       ]}
       onChange={(value) => {
         if (value === "default") return onChange(undefined);
-        if (value === "auto" || value === "phonon" || value === "off")
+        if (value === "auto" || value === "phonon" || value === "grok" || value === "off")
           return onChange({ podcastNarrationEngine: value });
         if (value === "kokoro") return onChange({ podcastNarrationEngine: "local" });
         const cloud = cloudOptions.find((option) => option.value === value);

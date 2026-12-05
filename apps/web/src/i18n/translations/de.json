@@ -30565,6 +30565,7 @@
   "51b3ee019738cdbf": "Narration ist abgeschaltet. Wählen Sie einen Narrator, um Audio zu generieren.",
   "29b128639300e73e": "Die ChatGPT-Anmeldung unterstützt Diktate. Wähle für Podcasts eine lokale Stimme oder einen API-Schlüssel.",
   "4214c4ac50a2051f": "Phonon erfordert Scient Agent 0.2.0 oder später auf diesem Gerät aktiviert und Erlaubnis, es zu verwenden.",
+  "72363ea5550ec959": "Für die Vertonung mit Grok ist Scient Agent 0.2.0 oder neuer nötig, auf diesem Gerät bei Grok angemeldet.",
   "c87f46501987ff4d": "Wählen Sie einen mit dieser Umgebung verbundenen Cloud-Narrator.",
   "9029ca0e27b1f42e": [
     ["narrator"],
@@ -35796,6 +35797,7 @@
   "b5a8e1a5c6fe5358": "Englischer Podcast-Narration · ca. 309 MB",
   "88ac9a0e1df06789": "Kokoro-82M Vollpräzision",
   "47086fc2ec59b92a": "Englischer Podcast-Narration · ca. 329 MB",
+  "b97feed95322303e": "Grok-Anmeldung",
   "018b1cf243b9f7d4": "ChatGPT nicht verfügbar",
   "4ce4c6baec360c38": ["Standard (", ["engine"], ")"],
   "476dfae42cc5b944": "Verwenden Sie Einstellungen default",

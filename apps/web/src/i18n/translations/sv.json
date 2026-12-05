@@ -30294,6 +30294,7 @@
   "51b3ee019738cdbf": "Narration är av. Välj en berättare för att generera ljud.",
   "29b128639300e73e": "Inloggning med ChatGPT stöder diktering. Välj en lokal berättarröst eller en API-nyckel för poddar.",
   "4214c4ac50a2051f": "Phonon kräver Scient Agent 0.2.0 eller senare aktiverad på denna enhet och tillstånd att använda den.",
+  "72363ea5550ec959": "Berättande med Grok kräver Scient Agent 0.2.0 eller senare, inloggad på Grok på den här enheten.",
   "c87f46501987ff4d": "Välj en moln berättare ansluten till denna miljö.",
   "9029ca0e27b1f42e": [
     ["narrator"],
@@ -35423,6 +35424,7 @@
   "b5a8e1a5c6fe5358": "Engelska podcast berättelse · ca 309 MB",
   "88ac9a0e1df06789": "Kokoro-82M med full precision",
   "47086fc2ec59b92a": "Engelska podcast berättelse · ca 329 MB",
+  "b97feed95322303e": "Grok-inloggning",
   "018b1cf243b9f7d4": "ChatGPT inte tillgänglig",
   "4ce4c6baec360c38": ["Standard (", ["engine"], ")"],
   "476dfae42cc5b944": "Använda inställningar default",

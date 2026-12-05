@@ -49,6 +49,11 @@ export interface ScientProviderInstance extends ProviderInstance {
     speaker: "first" | "second",
     voice?: import("@t3tools/contracts").PhononPodcastVoice,
   ) => Effect.Effect<Uint8Array, import("@t3tools/contracts").PodcastNarrationError>;
+  /** Narrates with the agent's Grok sign-in; MP3. */
+  readonly narrateGrok?: (
+    text: string,
+    speaker: "first" | "second",
+  ) => Effect.Effect<Uint8Array, import("@t3tools/contracts").PodcastNarrationError>;
   readonly voiceDictation?: ProviderVoiceDictation | undefined;
   readonly liveVoiceHost?: ProviderLiveVoiceHost | undefined;
 }

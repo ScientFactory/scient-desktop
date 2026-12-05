@@ -44,9 +44,10 @@ synthesis. The **Narrate with** control identifies that provider before
 generation. See the [narration settings](./voice-dictation.md#podcast-narration)
 and [Accounts and saved sign-ins](./accounts.md) for key setup.
 
-Phonon and Kokoro narrate English. For Hebrew, choose a connected OpenAI
-Realtime API key and select **Hebrew**. ChatGPT sign-in supports dictation.
-Podcast narration uses a local engine or a cloud API key.
+Phonon, Kokoro and the Grok sign-in narrate English. For Hebrew, choose a
+connected OpenAI Realtime API key and select **Hebrew**. ChatGPT sign-in
+supports dictation. Podcast narration uses a local engine, the Grok sign-in in
+Scient Agent, or a cloud API key.
 
 ## Reopen or recover an episode
 

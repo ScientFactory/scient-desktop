@@ -33,6 +33,16 @@ export const narratePodcastPassage = Effect.fn("Podcast.narratePassage")(functio
       : yield* agent.narratePodcast(input.text, input.speaker);
     return { audio };
   }
+  if (input.provider === "grok") {
+    if (!isProviderInstanceId(input.engineId))
+      return yield* new PodcastNarrationError({ detail: "Invalid Scient Agent instance." });
+    const agent = yield* providers.getInstance(input.engineId);
+    if (!agent?.enabled || !agent.narrateGrok)
+      return yield* new PodcastNarrationError({
+        detail: "Grok narration through Scient Agent is unavailable.",
+      });
+    return { audio: yield* agent.narrateGrok(input.text, input.speaker) };
+  }
   if (!cloud?.narrate)
     return yield* new PodcastNarrationError({ detail: "Cloud narration is unavailable." });
   return yield* cloud
