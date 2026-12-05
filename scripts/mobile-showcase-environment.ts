@@ -8,6 +8,7 @@ import * as NodeUtil from "node:util";
 const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
 
 // SCIENT-FORK: research projects replace T3's coding demo in Scient's store screenshots.
+// SHOWCASE_THREAD_ID must match the one in apps/mobile/src/features/showcase/showcaseCaptureModel.ts.
 const SHOWCASE_PROJECT_ID = "sleep-eeg";
 const SHOWCASE_THREAD_ID = "sleep-staging";
 
