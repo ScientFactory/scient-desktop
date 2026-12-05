@@ -2735,6 +2735,26 @@
       }
     ]
   ],
+  "e87bc69ee114c678": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Used podcasts ", ["count"], " time"],
+        "other": ["Used podcasts ", ["count"], " times"]
+      }
+    ]
+  ],
+  "b835f2daff5cc77f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to use podcasts ", ["count"], " time"],
+        "other": ["Tried to use podcasts ", ["count"], " times"]
+      }
+    ]
+  ],
   "79fb14c5fccbe041": [
     [
       "count",
@@ -21781,7 +21801,7 @@
   "53893f6abff70b43": "beta schneller worktree checkout klonen apfs copy-on-write cache macos geschwindigkeit",
   "0a987d7741f12045": "Vertonen mit",
   "2403b8e0c4ceeb4c": "Podcast-Narration Text zum Sprechen TTS Stimmmodell Kokoro Audio",
-  "d1eea918f6ecb99a": "Übersetzen Sie die Aufzeichnungen mit",
+  "701b134509ad4fbc": "Recording engine",
   "e568740d30adde6d": "Aufzeichnungen Default Engine Language Lectures Meet Audio Transcript Speech zu Text",
   "fc2a9da021b9fa48": "Engine für Diktate",
   "7980d0b2268783f3": "mikrofon audio senden diktat ziel sprache spracheingabe stt transkription umgebung rechner einwilligung datenschutz cloud OpenAI Grok OpenRouter",
@@ -27378,7 +27398,7 @@
   "5d2c53c60203b3c9": "Dateispeicherung wird abgeschlossen",
   "4471f9bd87defe4a": "Scient fährt automatisch fort, sobald die Datei sicher gespeichert ist. Kläre den Dateihinweis, falls das Speichern nicht abgeschlossen werden kann.",
   "83b26a5629041eec": "Das Schreiben in den Arbeitsbereich ist fehlgeschlagen.",
-  "2081df7208bd1d5b": "Neues Dokument",
+  "0475363ab0dea4b0": "New",
   "7b4c11e7e45709cc": "Externen Ordner verbinden",
   "9d24bd9075b73321": "Das Verzeichnis des Arbeitsbereichs konnte nicht geladen werden.",
   "ba16579466c17d2f": "Alle internen Dateien des Arbeitsbereichs",
@@ -35811,7 +35831,6 @@
   "04d2234944b78c86": "Wird verwendet, wenn ein Agent eine Transkription startet. Wähle eine Sprache oder lass sie automatisch erkennen.",
   "bf17f5dcf894a8ae": "Recording language",
   "471574128545f48e": "Automatische Erkennung",
-  "701b134509ad4fbc": "Recording engine",
   "af26a3df8a39088d": "Correction default",
   "68fd3864f9c7e9e8": "When a transcription finishes",
   "0c59ed9d7549eefc": "Notify me",

@@ -2714,6 +2714,26 @@
       }
     ]
   ],
+  "e87bc69ee114c678": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Used podcasts ", ["count"], " time"],
+        "other": ["Used podcasts ", ["count"], " times"]
+      }
+    ]
+  ],
+  "b835f2daff5cc77f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to use podcasts ", ["count"], " time"],
+        "other": ["Tried to use podcasts ", ["count"], " times"]
+      }
+    ]
+  ],
   "79fb14c5fccbe041": [
     [
       "count",
@@ -21745,7 +21765,7 @@
   "53893f6abff70b43": "beta rápido worktree checkout clonar apfs copy-on-write cache macos velocidade",
   "0a987d7741f12045": "Narrar com",
   "2403b8e0c4ceeb4c": "podcast narração texto para fala TTS voz modelo Kokoro áudio",
-  "d1eea918f6ecb99a": "Transcrição de gravações com",
+  "701b134509ad4fbc": "Recording engine",
   "e568740d30adde6d": "gravações de linguagem de motor padrão conferência reunião transcrição de áudio discurso para texto",
   "fc2a9da021b9fa48": "Mecanismo de ditado",
   "7980d0b2268783f3": "enviar áudio do microfone ditado destino fala voz stt transcrição ambiente máquina consentimento privacidade nuvem OpenAI Grok OpenRouter",
@@ -27313,7 +27333,7 @@
   "5d2c53c60203b3c9": "Concluindo o salvamento do arquivo",
   "4471f9bd87defe4a": "O Scient vai continuar automaticamente quando o arquivo estiver salvo com segurança. Resolva o aviso do arquivo se o salvamento não puder terminar.",
   "83b26a5629041eec": "A gravação no workspace falhou.",
-  "2081df7208bd1d5b": "Novo documento",
+  "0475363ab0dea4b0": "New",
   "7b4c11e7e45709cc": "Conectar uma pasta externa",
   "9d24bd9075b73321": "Não foi possível carregar o diretório do workspace.",
   "ba16579466c17d2f": "Todos os itens internos do workspace",
@@ -35642,7 +35662,6 @@
   "04d2234944b78c86": "Usado quando um agente inicia uma transcrição. Escolha um idioma ou use a detecção automática.",
   "bf17f5dcf894a8ae": "Recording language",
   "471574128545f48e": "Detecção automática",
-  "701b134509ad4fbc": "Recording engine",
   "af26a3df8a39088d": "Correction default",
   "68fd3864f9c7e9e8": "When a transcription finishes",
   "0c59ed9d7549eefc": "Notify me",

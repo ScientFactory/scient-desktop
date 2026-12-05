@@ -2729,6 +2729,26 @@
       }
     ]
   ],
+  "e87bc69ee114c678": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Used podcasts ", ["count"], " time"],
+        "other": ["Used podcasts ", ["count"], " times"]
+      }
+    ]
+  ],
+  "b835f2daff5cc77f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to use podcasts ", ["count"], " time"],
+        "other": ["Tried to use podcasts ", ["count"], " times"]
+      }
+    ]
+  ],
   "79fb14c5fccbe041": [
     [
       "count",
@@ -21849,7 +21869,7 @@
   "53893f6abff70b43": "bêta rapide worktree extraction clone apfs copie sur écriture cache macos vitesse",
   "0a987d7741f12045": "Narrateur",
   "2403b8e0c4ceeb4c": "podcast narration texte à discours TTS son modèle Kokoro audio",
-  "d1eea918f6ecb99a": "Transcrire les enregistrements avec",
+  "701b134509ad4fbc": "Recording engine",
   "e568740d30adde6d": "enregistrements de la lecture de langue de moteur par défaut réunion audio transcript discours à texte",
   "fc2a9da021b9fa48": "Moteur de dictée",
   "7980d0b2268783f3": "envoyer microphone audio dictée destination parole voix stt transcription environnement machine consentement confidentialité cloud OpenAI Grok OpenRouter",
@@ -27422,7 +27442,7 @@
   "5d2c53c60203b3c9": "Finalisation de l’enregistrement du fichier",
   "4471f9bd87defe4a": "Scient continuera automatiquement une fois le fichier enregistré en toute sécurité. Résolvez l’avis du fichier si l’enregistrement ne peut pas aboutir.",
   "83b26a5629041eec": "L’écriture dans l’espace de travail a échoué.",
-  "2081df7208bd1d5b": "Nouveau document",
+  "0475363ab0dea4b0": "New",
   "7b4c11e7e45709cc": "Connecter un dossier externe",
   "9d24bd9075b73321": "Le répertoire de l’espace de travail n’a pas pu être chargé.",
   "ba16579466c17d2f": "Tous les éléments internes de l’espace de travail",
@@ -35845,7 +35865,6 @@
   "04d2234944b78c86": "Utilisé lorsqu’un agent lance une transcription. Choisissez une langue ou utilisez la détection automatique.",
   "bf17f5dcf894a8ae": "Recording language",
   "471574128545f48e": "Détection automatique",
-  "701b134509ad4fbc": "Recording engine",
   "af26a3df8a39088d": "Correction default",
   "68fd3864f9c7e9e8": "When a transcription finishes",
   "0c59ed9d7549eefc": "Notify me",
