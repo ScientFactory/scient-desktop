@@ -293,7 +293,7 @@
       "purpose": "T3's \"use in another app (MCP)\" palette action lists \"connector\" as a search word; Scient only hides the action without cloud public config. Not part of Scient Extensions."
     },
     {
-      "path": "patches/@cursor__sdk@1.5.2.patch",
+      "path": "patches/@cursor__sdk@1.5.3.patch",
       "anchor": "createLocalExecutor",
       "purpose": "T3's patch to Cursor's bundled SDK; Cursor's minified code names its own connectors. Not part of Scient Extensions."
     },
@@ -598,6 +598,11 @@
       "path": "packages/scient-analytics/fixtures/contract-v11.json",
       "anchor": "toolServerOwner",
       "purpose": "Generated conformance fixture for the tool-server owner on failed turns."
+    },
+    {
+      "path": "packages/scient-analytics/fixtures/contract-v12.json",
+      "anchor": "toolServerOwner",
+      "purpose": "Generated revision-12 conformance fixture, including the tool-server owner on failed turns."
     },
     {
       "path": "apps/web/src/scient/accounts/keyUses.ts",

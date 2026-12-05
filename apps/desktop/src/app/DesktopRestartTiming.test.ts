@@ -5,6 +5,7 @@ import { makeRestartTiming, type RestartTimingEvent } from "./DesktopRestartTimi
 function fixture() {
   const state = { text: null as string | null, writable: true, sequence: 0 };
   const events: RestartTimingEvent[] = [];
+  const io: string[] = [];
   const process = (version: string, launchId: string, processStartedAt = 1_100) => {
     const clock = { wall: processStartedAt + 20, monotonic: 20 };
     const make = makeRestartTiming({
@@ -14,14 +15,19 @@ function fixture() {
       now: Effect.sync(() => ({ ...clock })),
       processId: launchId === "source" ? 100 : 200,
       randomId: Effect.sync(() => `attempt-${++state.sequence}`),
-      read: Effect.sync(() => state.text),
+      read: Effect.sync(() => {
+        io.push("read");
+        return state.text;
+      }),
       write: (text) =>
         Effect.sync(() => {
+          io.push("write");
           if (!state.writable) return false;
           state.text = text;
           return true;
         }),
       remove: Effect.sync(() => {
+        io.push("remove");
         state.text = null;
       }),
       emit: (event) =>
@@ -45,7 +51,7 @@ function fixture() {
     yield* timing.nativeHandoff;
     return timing;
   });
-  return { state, events, process, handoff };
+  return { state, events, io, process, handoff };
 }
 
 it.effect(
@@ -56,7 +62,9 @@ it.effect(
       yield* f.handoff;
       const next = f.process("1.1.0", "target");
       const timing = yield* next.make;
+      assert.isUndefined(yield* timing.confirmedAt);
       yield* timing.launch;
+      assert.equal(yield* timing.confirmedAt, 1_000);
       const token = yield* timing.readinessToken;
       assert.deepEqual(token, { attemptId: "attempt-1", launchId: "target" });
       assert.isNotNull(token);
@@ -65,7 +73,12 @@ it.effect(
       yield* timing.backendReady;
       next.clock.wall = 1_180;
       next.clock.monotonic = 80;
+      assert.isUndefined(yield* timing.confirmToReadyMs);
+      // The quit's three phases, then this launch's read and claim: nothing else before readiness.
+      assert.deepEqual(f.io.splice(0), ["write", "write", "write", "read", "write"]);
       assert.isTrue(yield* timing.workspaceReady(ack));
+      assert.equal(yield* timing.confirmToReadyMs, 180);
+      assert.deepEqual(f.io, ["remove"]);
       assert.deepEqual(
         f.events.map((event) => event.event),
         [
@@ -96,6 +109,39 @@ it.effect(
       assert.isNull(yield* timing.readinessToken);
       assert.isFalse(yield* timing.workspaceReady(ack));
     }),
+);
+
+it.effect("times a restart the same when the clock is corrected while either version runs", () =>
+  Effect.gen(function* () {
+    const restartMs = Effect.fn("restartMs")(function* (correction: {
+      readonly source: number;
+      readonly target: number;
+      readonly readyMs?: number;
+    }) {
+      const f = fixture();
+      const source = f.process("1.0.0", "source", 980);
+      const old = yield* source.make;
+      yield* old.begin("1.1.0");
+      source.clock.monotonic += 30;
+      source.clock.wall += 30 + correction.source;
+      yield* old.shutdownStarted;
+      yield* old.nativeHandoff;
+      const next = f.process("1.1.0", "target", source.clock.wall + 70);
+      const timing = yield* next.make;
+      yield* timing.launch;
+      yield* timing.backendReady;
+      next.clock.monotonic = correction.readyMs ?? 80;
+      next.clock.wall += 60 + correction.target;
+      const token = { attemptId: "attempt-1", launchId: "target" };
+      assert.isTrue(yield* timing.workspaceReady({ ...token, projectRestored: true }));
+      return yield* timing.confirmToReadyMs;
+    });
+    assert.equal(yield* restartMs({ source: 0, target: 0 }), 180);
+    assert.equal(yield* restartMs({ source: 120_000, target: 0 }), 180);
+    assert.equal(yield* restartMs({ source: 0, target: 120_000 }), 180);
+    // Past the limit, though a clock moved back leaves the wall-clock time within it.
+    assert.isUndefined(yield* restartMs({ source: 0, target: 0, readyMs: 15 * 60_000 }));
+  }),
 );
 
 it.effect("records what the restored workspace let the user reach, at readiness and settled", () =>

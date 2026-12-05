@@ -453,7 +453,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
   // SCIENT-FORK:END
   return (
     <SidebarFooter>
-      <div className="contents group-data-[collapsible=icon]:hidden">
+      <div className="-mb-1 flex flex-col gap-2 empty:hidden group-data-[collapsible=icon]:hidden">
         <SidebarHostPressureWarning />
         {/* SCIENT-FORK:START — What's new card. */}
         <ScientReleaseCard />

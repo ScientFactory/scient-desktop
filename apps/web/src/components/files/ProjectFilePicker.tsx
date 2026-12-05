@@ -173,6 +173,7 @@ export function ProjectFilePickerForTarget(
       // SCIENT-FORK:END
       inputProps={{ placeholder: gt("Search files…") }}
       mode="none"
+      items={items.map((item) => item.value)}
       onItemHighlighted={(value) => {
         setHighlightedItemValue(typeof value === "string" ? value : null);
       }}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { normalizeInheritedEvent } from "./contract.ts";
-import { eventContractViolation } from "./wireContract.ts";
+import { ANALYTICS_CONTRACT_REVISION, eventContractViolation } from "./wireContract.ts";
 
 const context = { appVersion: "0.6.27", buildChannel: "stable" } as const;
 
@@ -22,7 +22,7 @@ describe("capture and voice outcome metadata", () => {
     )!;
     expect(event.properties).toEqual({
       ...context,
-      contractRevision: "11",
+      contractRevision: ANALYTICS_CONTRACT_REVISION,
       operationKind: "compute-artifact",
       trigger: "other",
       durationBucket: "unknown",

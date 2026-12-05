@@ -441,6 +441,7 @@ function configOptions(): ReadonlyArray<AcpSchema.SessionConfigOption> {
           options: [
             { value: "", name: "Copilot" },
             { value: "example", name: "example" },
+            { value: "_t3/empty", name: "Literal" },
           ],
         },
       ]

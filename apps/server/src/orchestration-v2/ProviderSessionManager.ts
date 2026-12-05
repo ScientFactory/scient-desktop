@@ -53,6 +53,7 @@ import {
   type OrchestrationV2Run,
   OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
+  type ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
   type RunId,
@@ -327,6 +328,7 @@ export interface ProviderSessionManagerV2Shape extends ProviderTextSnapshotManag
     readonly providerSessionId: ProviderSessionId;
     readonly modelSelection: ModelSelection;
     readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+    readonly expectedDriver?: ProviderDriverKind;
     readonly resumeFromSession?: OrchestrationV2ProviderSession;
     readonly initialNativeThreadId?: string;
     readonly initialProviderItemIdentityVersion?: 2;
@@ -342,6 +344,12 @@ export interface ProviderSessionManagerV2Shape extends ProviderTextSnapshotManag
     ProviderAdapter.ProviderAdapterV2SessionRuntime,
     ProviderSessionManagerV2Error
   >;
+  /** Refuses, before any workspace change, a session `open` would refuse for its driver. */
+  readonly checkCompatible: (input: {
+    readonly providerSessionId: ProviderSessionId;
+    readonly instanceId: ProviderInstanceId;
+    readonly expectedDriver: ProviderDriverKind;
+  }) => Effect.Effect<void, ProviderSessionOpenError>;
   readonly get: (
     providerSessionId: ProviderSessionId,
   ) => Effect.Effect<
@@ -4257,6 +4265,37 @@ export const layerWithOptions = (
       });
       // SCIENT-FORK:END
 
+      const checkDriver = (
+        input: {
+          readonly providerSessionId: ProviderSessionId;
+          readonly instanceId: ProviderInstanceId;
+          readonly expectedDriver?: ProviderDriverKind | undefined;
+        },
+        driver: ProviderDriverKind,
+      ) =>
+        input.expectedDriver !== undefined && input.expectedDriver !== driver
+          ? new ProviderSessionOpenError({
+              instanceId: input.instanceId,
+              providerSessionId: input.providerSessionId,
+              cause:
+                "This thread belongs to a different provider integration. Choose another provider to continue.",
+            })
+          : Effect.void;
+      const lookupAdapter = (input: {
+        readonly providerSessionId: ProviderSessionId;
+        readonly instanceId: ProviderInstanceId;
+      }) =>
+        registry.get(input.instanceId).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProviderSessionOpenError({
+                instanceId: input.instanceId,
+                providerSessionId: input.providerSessionId,
+                cause,
+              }),
+          ),
+        );
+
       const service = ProviderSessionManagerV2.of({
         // SCIENT-FORK:START — running-fork text capture.
         ...textSnapshotRegistry.manager,
@@ -4266,6 +4305,10 @@ export const layerWithOptions = (
         withProviderWorkAdmission: sessionAuthority.withProviderWorkAdmission,
         resolveMcpInvocationPolicy: sessionAuthority.resolveMcpInvocationPolicy,
         // SCIENT-FORK:END
+        checkCompatible: Effect.fn("ProviderSessionManagerV2.checkCompatible")(function* (input) {
+          const live = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
+          yield* checkDriver(input, live?.runtime.driver ?? (yield* lookupAdapter(input)).driver);
+        }),
         open: (input) =>
           Effect.suspend(() => {
             let cleanupOpening: Effect.Effect<void> = Effect.void;
@@ -4337,6 +4380,11 @@ export const layerWithOptions = (
                     );
                   // SCIENT-FORK:END
                   const existing = (yield* Ref.get(sessions)).get(key);
+                  const target = {
+                    providerSessionId: input.providerSessionId,
+                    instanceId: input.modelSelection.instanceId,
+                    expectedDriver: input.expectedDriver,
+                  };
                   if (existing !== undefined) {
                     if (releasingRuntimes.has(existing.runtime))
                       return yield* new ProviderSessionOpenError({
@@ -4352,6 +4400,7 @@ export const layerWithOptions = (
                         cause: "The live provider session belongs to another configured instance.",
                       });
                     }
+                    yield* checkDriver(target, existing.runtime.driver);
                     // Single-workspace processes retain their opening authority. Pooled
                     // protocols may apply cwd independently to each native thread; both
                     // negotiated capabilities are required before sharing across projects.
@@ -4430,16 +4479,8 @@ export const layerWithOptions = (
                     }
                   }
 
-                  const adapter = yield* registry.get(input.modelSelection.instanceId).pipe(
-                    Effect.mapError(
-                      (cause) =>
-                        new ProviderSessionOpenError({
-                          instanceId: input.modelSelection.instanceId,
-                          providerSessionId: input.providerSessionId,
-                          cause,
-                        }),
-                    ),
-                  );
+                  const adapter = yield* lookupAdapter(target);
+                  yield* checkDriver(target, adapter.driver);
                   // SCIENT-FORK:START provider-enabled-at-open
                   yield* (
                     input.requireEnabledInstance === true

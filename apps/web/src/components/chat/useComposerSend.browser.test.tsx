@@ -211,6 +211,8 @@ async function setup(overrides: Partial<ComposerSendInput> = {}) {
       focusAt: noop,
       addDroppedFiles: noop,
       addDroppedFolders: noop,
+      attachFilesToThread: () => null,
+      attachmentLimitFor: () => null,
       hasPendingAttachments: () => countPreparingComposerImages(composerTargetKey(target)) > 0,
       insertTextAtEnd: () => true,
       pasteTextAtEnd: () => true,
@@ -380,8 +382,10 @@ async function setup(overrides: Partial<ComposerSendInput> = {}) {
         addComposerImage: (image) => useComposerDraftStore.getState().addImages(target, [image]),
         addComposerImagesToDraft: (images) =>
           useComposerDraftStore.getState().addImages(target, images),
-        addComposerFilesToDraft: (files) =>
-          useComposerDraftStore.getState().addFiles(target, files),
+        addComposerFilesToDraft: (files) => {
+          const addedIds = useComposerDraftStore.getState().addFiles(target, files);
+          return { addedIds, committedIds: addedIds };
+        },
         removeComposerImageFromDraft: (id) =>
           useComposerDraftStore.getState().removeImage(target, id),
         insertAttachmentReferences: () => true,

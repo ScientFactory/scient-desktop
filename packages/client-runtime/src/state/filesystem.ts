@@ -19,6 +19,7 @@ import {
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
   canNavigateUp,
+  collapsePosixRoot,
   ensureBrowseDirectoryPath,
   getBrowseDirectoryPath,
   getBrowseLeafPathSegment,
@@ -126,7 +127,9 @@ export function getFilesystemBrowsePath(
     enabled &&
     (scope !== null || isFilesystemBrowseQuery(resolvedQuery, platform) || isUnsupportedPath);
   // A bare drive has no separator, so it would otherwise filter its own listing by "D:".
-  const browseQuery = /^[a-zA-Z]:$/.test(resolvedQuery) ? `${resolvedQuery}\\` : resolvedQuery;
+  const browseQuery = /^[a-zA-Z]:$/.test(resolvedQuery)
+    ? `${resolvedQuery}\\`
+    : collapsePosixRoot(resolvedQuery, platform);
   const directoryPath = isBrowsing && !isUnsupportedPath ? getBrowseDirectoryPath(browseQuery) : "";
   const filterQuery =
     isBrowsing && !isUnsupportedPath && !hasTrailingPathSeparator(browseQuery)

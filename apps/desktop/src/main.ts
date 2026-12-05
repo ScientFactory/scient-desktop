@@ -40,7 +40,8 @@ import * as UpdateCheckOnWake from "./scient/updateChecks/UpdateCheckOnWake.ts";
 import * as DesktopUpdateFacts from "./scient/updateOutcomes/DesktopUpdateFacts.ts";
 import * as DesktopUpdateFactsHttpDelivery from "./scient/updateOutcomes/DesktopUpdateFactsHttpDelivery.ts";
 // SCIENT-FORK:END
-// SCIENT-FORK:START — startup timing, reported through the update facts journal.
+// SCIENT-FORK:START — startup and install timing, reported through the update facts journal.
+import * as DesktopInstallTiming from "./scient/installTiming/DesktopInstallTiming.ts";
 import * as DesktopStartupTiming from "./scient/startupTiming/DesktopStartupTiming.ts";
 // SCIENT-FORK:END
 import * as ElectronApp from "./electron/ElectronApp.ts";
@@ -226,9 +227,10 @@ const layerDesktopPreview = PreviewManager.layer.pipe(
 const layerDesktopWindow = DesktopWindow.layer.pipe(
   // SCIENT-FORK: the same journal layer as the updater's, so both share one journal.
   Layer.provideMerge(DesktopTelemetryPublisher.layer.pipe(Layer.provide(DesktopUpdateFacts.layer))),
-  // SCIENT-FORK:START — startup timing and background running join that journal, so they follow
-  // the same analytics gate.
+  // SCIENT-FORK:START — startup timing, install timing and background running join that journal,
+  // so they follow the same analytics gate.
   Layer.provideMerge(DesktopStartupTiming.layer.pipe(Layer.provide(DesktopUpdateFacts.layer))),
+  Layer.provideMerge(DesktopInstallTiming.layer.pipe(Layer.provide(DesktopUpdateFacts.layer))),
   Layer.provideMerge(DesktopBackgroundFacts.layer.pipe(Layer.provide(DesktopUpdateFacts.layer))),
   // SCIENT-FORK:END
   Layer.provideMerge(DesktopShellEnvironment.layer),

@@ -192,6 +192,7 @@ describe("workspace card beside chat", () => {
           padding: 20,
           minChatWidth: 640,
         },
+        width: 280,
         frame: null,
       })!;
       const chat = withCard(width).chat;

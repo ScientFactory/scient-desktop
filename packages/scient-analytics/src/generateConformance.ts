@@ -6,7 +6,7 @@ import * as NodeURL from "node:url";
 import { buildAnalyticsConformanceFixture } from "./conformance.ts";
 
 const defaultPath = NodeURL.fileURLToPath(
-  new URL("../fixtures/contract-v11.json", import.meta.url),
+  new URL("../fixtures/contract-v12.json", import.meta.url),
 );
 const args = process.argv.slice(2);
 const check = args.includes("--check");
