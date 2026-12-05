@@ -13,10 +13,10 @@ import type {
 } from "../../widgets/AgentActivity";
 
 const SHOWCASE_AGENT_ACTIVITY_ROWS = [
-  { threadId: "pocket-command-center", phase: "waiting_for_approval", minutesAgo: 1 },
-  { threadId: "beautiful-boot", phase: "waiting_for_input", minutesAgo: 4 },
-  { threadId: "buttery-suspense", phase: "running", minutesAgo: 2 },
-  { threadId: "remote-command-center", phase: "completed", minutesAgo: 3 },
+  { threadId: "ica-rerun", phase: "waiting_for_approval", minutesAgo: 1 },
+  { threadId: "methods-chapter", phase: "waiting_for_input", minutesAgo: 4 },
+  { threadId: "dose-response-fit", phase: "running", minutesAgo: 2 },
+  { threadId: "sleep-staging", phase: "completed", minutesAgo: 3 },
 ] as const satisfies ReadonlyArray<{
   readonly threadId: string;
   readonly phase: AgentActivityPhase;

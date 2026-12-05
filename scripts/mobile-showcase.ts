@@ -1113,7 +1113,7 @@ async function unlockIosSimulator(udid: string): Promise<void> {
 }
 
 function showcaseAgentAlert(): { readonly title: string; readonly body: string } {
-  const thread = SHOWCASE_THREADS.find((candidate) => candidate.id === "pocket-command-center");
+  const thread = SHOWCASE_THREADS.find((candidate) => candidate.id === "ica-rerun");
   const project = SHOWCASE_PROJECTS.find((candidate) => candidate.id === thread?.projectId);
   if (!thread || !project) throw new Error("The showcase fixture lost its agent-activity thread.");
   return { title: thread.title, body: `Approval: ${project.title}` };
