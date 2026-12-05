@@ -2000,7 +2000,9 @@ export default function ThreadTerminalDrawer({
         </div>
       )}
 
-      <div className="min-h-0 w-full flex-1">
+      {/* SCIENT-FORK:START — the floating toolbar no longer covers the first terminal line. */}
+      <div className={cn("min-h-0 w-full flex-1", !hasTerminalSidebar && "pt-8")}>
+        {/* SCIENT-FORK:END */}
         <div
           className={cn(
             "flex h-full min-h-0 bg-terminal-background",

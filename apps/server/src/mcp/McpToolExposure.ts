@@ -2,23 +2,17 @@ import type { McpToolExposureMode } from "@t3tools/provider-core/server/mcpSessi
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
-// SCIENT-FORK:START — Use the shared Compute tools in clients that defer MCP.
-import { SCIENT_EAGER_COMPUTE_TOOLS } from "../provider/scient/ScientAgentToolLoading.ts";
+// SCIENT-FORK:START — Derive deferring clients' up-front tools from ScientToolFacts.
+import { SCIENT_CORE_TOOLS } from "./ScientToolFacts.ts";
 // SCIENT-FORK:END
 
 export const TOOL_SEARCH = "tool_search";
 export const TOOL_CALL = "tool_call";
 
 /** What a deferring client lists before it searches. Pi's extension declares the same three. */
-const DIRECT_TOOLS: ReadonlySet<string> = new Set([
-  "orchestrator_capabilities",
-  "delegate_task",
-  "task_status",
-  // SCIENT-FORK:START — Expose project execution before discovery.
-  ...SCIENT_EAGER_COMPUTE_TOOLS,
-  // SCIENT-FORK:END
-  TOOL_SEARCH,
-]);
+// SCIENT-FORK:START — Derive up-front tools from the single ScientToolFacts declaration.
+const DIRECT_TOOLS: ReadonlySet<string> = new Set([...SCIENT_CORE_TOOLS, TOOL_SEARCH]);
+// SCIENT-FORK:END
 
 const PROXY_DIRECT_TOOLS: ReadonlySet<string> = new Set([...DIRECT_TOOLS, TOOL_CALL]);
 

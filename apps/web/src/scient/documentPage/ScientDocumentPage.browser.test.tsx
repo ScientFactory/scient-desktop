@@ -9,6 +9,7 @@ import type { ScientDocumentPageInput } from "@t3tools/contracts";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { orderedListMarkerOverhang } from "../../../test/listMarkers";
 import * as katex from "../math/katexRuntime";
 import { countDocumentBlocks, DocumentPageTracker } from "./documentPageReadiness";
 import { ScientDocumentPage, SHORT_CODE_BLOCK_LINES } from "./ScientDocumentPage";
@@ -542,6 +543,37 @@ describe("ScientDocumentPage", () => {
     const { article } = await renderPage(_fixture, input("Intro.\n\n---\n\nAfter the break.\n"));
     expect(article.querySelector("hr")).not.toBeNull();
     expect(article.textContent).toContain("After the break.");
+  });
+
+  it("fits two- and three-digit list markers, including numbers set on an item", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+    const { article } = await renderPage(
+      _fixture,
+      input(
+        '8. Eight\n9. Nine\n10. Ten\n\n<ol><li value="99">Ninety-nine</li><li>One hundred</li></ol>\n',
+      ),
+    );
+    const lists = [...article.querySelectorAll("ol")];
+    expect(lists.map((list) => list.children.length)).toEqual([3, 2]);
+    for (const list of lists) expect(orderedListMarkerOverhang(list)).toBeLessThanOrEqual(0);
+  });
+
+  it("fits list markers in a monospace document font", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+    const { article } = await renderPage(
+      _fixture,
+      input("---\nmainfont: Courier New\n---\n\n1. One\n2. Two\n\nBetween\n\n9. Nine\n10. Ten\n"),
+    );
+    await document.fonts.ready;
+    const lists = [...article.querySelectorAll("ol")];
+    expect(getComputedStyle(lists[0]!).fontFamily).toContain("Courier New");
+    expect(lists.map((list) => list.children.length)).toEqual([2, 2]);
+    // Markers fit exactly: allow one layout unit of rounding.
+    for (const list of lists) expect(orderedListMarkerOverhang(list)).toBeLessThanOrEqual(1 / 64);
   });
 
   it("uses the conversation layout and the resolved text direction", async () => {

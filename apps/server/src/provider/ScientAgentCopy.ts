@@ -26,6 +26,11 @@ export const SCIENT_AGENT_COPY_DIFFERENCES: ReadonlyArray<readonly [string, stri
     "only the user can give: use its account from `scient_accounts_list`; if none, `scient_account_add` for a key or token, `request_secret` for a one-time code, not a chat ask or a handoff.",
   ],
   ["Asked how: call now.", "Asked how: ask now; API keys: `scient_account_add`."],
+  // Services go through Scient connectors; settings MCP servers are only for explicit settings edits.
+  [
+    "Adding or changing an MCP server for T3 Code's agents: `t3_mcp_server_update`, never settings.json.",
+    "Services: connectors; app MCP settings only if asked: `scient_mcp_server_update`, never settings.json.",
+  ],
   // Scient chat renders chart and diagram fences inline.
   [
     "show any visual the user asks for here: pass an HTML file path or inline HTML to `html_preview`, then `html_render`.",

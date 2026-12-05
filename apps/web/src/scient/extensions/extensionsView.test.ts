@@ -1,4 +1,9 @@
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import {
+  type McpServerTransport,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProvider,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vitest";
 import {
   audienceLabel,
@@ -14,6 +19,10 @@ import {
   validateConnectorUrl,
   validateHeaderName,
   validateCuratedAddress,
+  canEditSettingsServer,
+  editedServerTransport,
+  serverTransportText,
+  settingsServerHasStoredKey,
 } from "./extensionsView";
 
 const provider = (driver: string, id = driver) =>
@@ -205,5 +214,61 @@ describe("curated tenant addresses", () => {
     ]) {
       expect(validateCuratedAddress(url, template), url).not.toBeNull();
     }
+  });
+});
+
+describe("settings servers", () => {
+  it("reads back every command it shows for editing unchanged", () => {
+    const transport = {
+      type: "stdio" as const,
+      command: "C:\\Program Files\\mcp.exe",
+      args: ["", "it's", 'say "hi"', "C:\\data\\", '\\"', "--flag=a b", "--root=C:\\x"],
+      env: [],
+    };
+    expect(editedServerTransport(transport, serverTransportText(transport))).toEqual(transport);
+  });
+
+  it("refuses a URL or command that agents cannot use", () => {
+    const http = { type: "http" as const, url: "https://old.example/mcp", headers: [] };
+    const stdio = { type: "stdio" as const, command: "uvx", args: [], env: [] };
+    expect(editedServerTransport(http, " https://new.example/mcp ")).toEqual({
+      ...http,
+      url: "https://new.example/mcp",
+    });
+    expect(typeof editedServerTransport(http, "https://lab example/mcp")).toBe("string");
+    expect(typeof editedServerTransport(http, "ftp://new.example")).toBe("string");
+    expect(typeof editedServerTransport(stdio, "uvx 'open")).toBe("string");
+    expect(typeof editedServerTransport(stdio, "''")).toBe("string");
+  });
+
+  it("edits a connection only when no key would follow it and its text fits one line", () => {
+    const http = { type: "http" as const, url: "https://docs.example/mcp", headers: [] };
+    const stdio = { type: "stdio" as const, command: "uvx", args: ["docs"], env: [] };
+    const variable = { name: "TOKEN", value: "", sensitive: true, valueRedacted: true };
+    const canEdit = (transport: McpServerTransport) =>
+      canEditSettingsServer({ enabled: true, transport });
+    expect([http, stdio].map(canEdit)).toEqual([true, true]);
+    expect(
+      [
+        { ...http, headers: [variable] },
+        { ...http, oauth: { clientId: "client" } },
+        { ...http, url: "https://docs.example/mcp?key=${DOCS_KEY}" },
+        { ...stdio, env: [variable] },
+        { ...stdio, args: ["--key=${env:DOCS_KEY}"] },
+        { ...stdio, args: ["first\nsecond"] },
+      ].map(canEdit),
+    ).toEqual([false, false, false, false, false, false]);
+  });
+
+  it("warns of a deleted key only when Scient stores one", () => {
+    const http = { type: "http" as const, url: "https://docs.example/mcp" };
+    const hasStoredKey = (transport: McpServerTransport) =>
+      settingsServerHasStoredKey({ enabled: true, transport });
+    const reference = { name: "Authorization", value: "Bearer ${TOKEN}", sensitive: false };
+    expect(hasStoredKey({ ...http, headers: [reference] })).toBe(false);
+    const clientSecret = { value: "", sensitive: true, valueRedacted: true };
+    expect(
+      hasStoredKey({ ...http, headers: [], oauth: { clientId: "client", clientSecret } }),
+    ).toBe(true);
   });
 });

@@ -29,7 +29,7 @@ export function isGitMissing(error: unknown): boolean {
 }
 
 /** Checks canonical ancestry, including dangling or unreadable .git entries. */
-const isOutsideGitAncestry = Effect.fn("ScratchWorkspace.isOutsideGitAncestry")(function* (
+export const isOutsideGitAncestry = Effect.fn("ScratchWorkspace.isOutsideGitAncestry")(function* (
   directory: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -45,22 +45,25 @@ const isOutsideGitAncestry = Effect.fn("ScratchWorkspace.isOutsideGitAncestry")(
 });
 
 /** Missing-Git authority is limited to the configured Scratch root and direct children. */
-export const isPlainHostScratchDirectory = Effect.fn(
-  "ScratchWorkspace.isPlainHostScratchDirectory",
-)(function* (config: ServerConfig.ServerConfig["Service"], canonicalDirectory: string) {
-  if (!SCIENT_DESKTOP_IDENTITY.projectlessThreadsEnabled) return false;
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const root = ServerConfig.scratchWorkspaceRoot(config, path);
-  const canonicalParent = yield* fs.realPath(path.dirname(root));
-  const expectedRoot = path.join(canonicalParent, path.basename(root));
-  const canonicalRoot = yield* fs.realPath(root);
-  if (canonicalRoot !== expectedRoot) return false;
-  if (canonicalDirectory !== canonicalRoot && path.dirname(canonicalDirectory) !== canonicalRoot) {
-    return false;
-  }
-  return yield* isOutsideGitAncestry(canonicalDirectory);
-});
+const isPlainHostScratchDirectory = Effect.fn("ScratchWorkspace.isPlainHostScratchDirectory")(
+  function* (config: ServerConfig.ServerConfig["Service"], canonicalDirectory: string) {
+    if (!SCIENT_DESKTOP_IDENTITY.projectlessThreadsEnabled) return false;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = ServerConfig.scratchWorkspaceRoot(config, path);
+    const canonicalParent = yield* fs.realPath(path.dirname(root));
+    const expectedRoot = path.join(canonicalParent, path.basename(root));
+    const canonicalRoot = yield* fs.realPath(root);
+    if (canonicalRoot !== expectedRoot) return false;
+    if (
+      canonicalDirectory !== canonicalRoot &&
+      path.dirname(canonicalDirectory) !== canonicalRoot
+    ) {
+      return false;
+    }
+    return yield* isOutsideGitAncestry(canonicalDirectory);
+  },
+);
 
 /** Advertisement and allocation reject redirected roots before the first folder exists. */
 export const isConfiguredScratchRootOutsideGit = Effect.fn(

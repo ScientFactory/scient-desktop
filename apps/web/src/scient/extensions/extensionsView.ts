@@ -8,6 +8,8 @@ import {
   type DiscoverCatalog,
   type DiscoverEntry,
   ExtensionCategory,
+  type McpServerConfig,
+  type McpServerTransport,
   supportsScientClaudePlugins,
   type ExtensionAudience,
   type ExtensionDeliverySkipReason,
@@ -895,6 +897,78 @@ export function splitCommandLine(text: string): ReadonlyArray<string> | null {
   if (quote !== null) return null;
   if (started) parts.push(current);
   return parts;
+}
+
+/**
+ * The agents sent the environment's settings servers; the rest take connectors only. Some take
+ * URL servers only in certain sessions, like an agent whose connector support is conditional.
+ */
+const SETTINGS_SERVER_DRIVERS: ReadonlySet<string> = new Set([
+  "acpRegistry",
+  "antigravity",
+  "claudeAgent",
+  "codex",
+  "cursor",
+  "droid",
+  "fx",
+  "grok",
+  "kiro",
+  "opencode",
+]);
+
+export const takesSettingsServers = (driver: string) => SETTINGS_SERVER_DRIVERS.has(driver);
+
+/** Whether removing a settings server also deletes a key Scient stores for it. */
+export function settingsServerHasStoredKey({ transport }: McpServerConfig): boolean {
+  const values =
+    transport.type === "stdio"
+      ? transport.env
+      : [
+          ...transport.headers,
+          ...(transport.oauth?.clientSecret ? [transport.oauth.clientSecret] : []),
+        ];
+  return values.some((value) => value.valueRedacted === true);
+}
+
+/**
+ * Whether its URL or command can change by itself: no keys that would follow it to a new
+ * destination, including a `${NAME}` filled in when a session starts, and nothing a one-line
+ * field would drop.
+ */
+export function canEditSettingsServer({ transport }: McpServerConfig): boolean {
+  const hasValues =
+    transport.type === "stdio"
+      ? transport.env.length > 0
+      : transport.headers.length > 0 || transport.oauth !== undefined;
+  return !hasValues && !/\$\{|[\r\n]/u.test(serverTransportText(transport));
+}
+
+/** A server's URL, or its command line quoted so `splitCommandLine` reads it back unchanged. */
+export function serverTransportText(transport: McpServerTransport): string {
+  if (transport.type === "http") return transport.url;
+  return [transport.command, ...transport.args]
+    .map((part) => (/^[^\s'"]+$/u.test(part) ? part : `'${part.replaceAll("'", `'"'"'`)}'`))
+    .join(" ");
+}
+
+/** `transport` with its URL or command replaced by what was typed, or why it can't be. */
+export function editedServerTransport(
+  transport: McpServerTransport,
+  text: string,
+  resolve: MessageResolver = m,
+): McpServerTransport | string {
+  const typed = text.trim();
+  if (transport.type === "http") {
+    return /^https?:$/u.test(parseUrl(typed)?.protocol ?? "")
+      ? { ...transport, url: typed }
+      : resolve(msg("Enter an http or https URL."));
+  }
+  const parts = splitCommandLine(typed);
+  if (parts === null) return resolve(msg("A quote in the command is not closed."));
+  const [command, ...args] = parts;
+  return command?.trim()
+    ? { ...transport, command: command.trim(), args }
+    : resolve(msg("Enter the command that starts the server."));
 }
 
 function canonicalUrl(value: string): string {

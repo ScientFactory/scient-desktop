@@ -551,6 +551,45 @@ describe("rich Markdown direction presentation", () => {
     expect(controller.session.session.draftSource).toContain("English replacement.");
   });
 
+  it("keeps a block's direction when its neighbour is edited or it is moved", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+    const { controller, view } = mount(
+      _fixture,
+      "This English document has enough ordinary prose to keep its stable base direction.\n\nשלום עולם.\n\nAfter.\n\nEnd.\n",
+    );
+    const hebrew = () =>
+      Array.from(view.dom.querySelectorAll("p")).find((node) => node.textContent === "שלום עולם.");
+    const positionOf = (text: string) => {
+      let found = -1;
+      view.state.doc.forEach((node, position) => {
+        if (node.textContent === text) found = position;
+      });
+      return found;
+    };
+    expect(inheritedDirection(hebrew() ?? null)).toBe("rtl");
+
+    // Typing at the start of the next paragraph, and at the end of the one before.
+    await act(() => view.dispatch(view.state.tr.insertText("Edited ", positionOf("After.") + 1)));
+    expect(inheritedDirection(hebrew() ?? null)).toBe("rtl");
+    const first = view.state.doc.child(0);
+    await act(() => view.dispatch(view.state.tr.insertText(" More.", first.nodeSize - 1)));
+    expect(inheritedDirection(hebrew() ?? null)).toBe("rtl");
+
+    // Moving a block deletes and reinserts the same node.
+    await act(() => {
+      view.dispatch(
+        view.state.tr.setSelection(
+          TextSelection.create(view.state.doc, positionOf("שלום עולם.") + 2),
+        ),
+      );
+    });
+    await act(() => controller.executeBlock("move-down"));
+    expect(hebrew()?.previousElementSibling?.textContent).toBe("Edited After.");
+    expect(inheritedDirection(hebrew() ?? null)).toBe("rtl");
+  });
+
   it("mirrors only eligible RTL prose arrows without changing source or copied text", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));

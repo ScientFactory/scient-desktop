@@ -26,7 +26,7 @@ extensions.
 - **Installed** lists what this environment already has, grouped by who manages
   it.
 
-Select any row to open its page. Its back link returns to the list you opened it
+Select a service, plugin or app to open its page. Its back link returns to the list you opened it
 from.
 
 To give your agents access to your messages, see [Link WhatsApp as a device](./whatsapp.md).
@@ -43,9 +43,9 @@ agents over the internet.
 3. If the service asks you to sign in, Scient opens its sign-in page in your
    browser. Complete it there, then return to Scient.
 
-To add a service that is not listed, open **Installed** and choose **Add by
-URL** beside **Connected services**. Enter the server's URL and, optionally, a
-name. Under **Authentication**, keep **Sign in if the server asks**, or choose
+To add a service that is not listed, choose **Add** at the top of **Extensions**, then
+**Add from a file, folder or link** if a menu opens. Paste the server's URL, choose
+**Open**, and, optionally, enter a name. Under **Authentication**, keep **Sign in if the server asks**, or choose
 **API key** when the service gives you a key instead of a sign-in page. With
 sign-in, **Advanced** lets you use an OAuth client that you registered with the
 service yourself.
@@ -88,8 +88,9 @@ running this environment, for example a connector for your university's
 course site or for files on your disk. Scient starts it and every agent can
 use its tools, exactly like a connected service.
 
-Choose **Add your own** at the top of **Extensions** (on Discover or Installed,
-or **Not here? Add your own** under search results), then:
+Choose **Add** at the top of **Extensions** (on Discover or Installed), then **Add from a
+file, folder or link** if a menu opens. Under search results, choose **Not here? Add your
+own**. Then:
 
 - Drop a file or folder on the dialog, or use **Choose…** (a `.mcpb` bundle, the
   format Claude Desktop uses for its extensions, a `.zip`, or a folder). You can
