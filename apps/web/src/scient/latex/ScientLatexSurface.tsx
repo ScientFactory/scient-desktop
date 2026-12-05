@@ -413,6 +413,7 @@ const HEADER_FIT_STEPS = [
   "separators",
   "percent",
   "page-number",
+  "wrap",
 ] as const;
 const SPLIT_SWITCH = ".scient-latex-split-modes";
 
