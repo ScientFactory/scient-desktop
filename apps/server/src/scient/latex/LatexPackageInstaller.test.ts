@@ -596,6 +596,32 @@ describe("LatexPackageInstaller", () => {
     }),
   );
 
+  it.effect("installs with an outdated tlmgr rather than stopping at its self-update warning", () =>
+    Effect.gen(function* () {
+      const { layer, runs } = yield* harness({
+        respond: (args) =>
+          args.includes("--force")
+            ? Effect.succeed({ output: "[1/1] install: microtype [58k]" })
+            : Effect.succeed({
+                output: [
+                  "tlmgr itself needs to be updated.",
+                  "Please do this via either",
+                  "  tlmgr update --self",
+                  "tlmgr.pl: Terminating; please see warning above!",
+                ].join("\n"),
+                exitCode: 1,
+              }),
+      });
+      const result = yield* installing({ packages: ["microtype"] }).pipe(Effect.provide(layer));
+
+      expect(result).toEqual({ installed: ["microtype"], failed: [] });
+      expect(tlmgrArguments(yield* Ref.get(runs))).toEqual([
+        ["install", "microtype"],
+        ["install", "--force", "microtype"],
+      ]);
+    }),
+  );
+
   it.effect("maps a file tlmgr has never heard of onto the package that ships it", () =>
     Effect.gen(function* () {
       const { layer, runs } = yield* harness({
