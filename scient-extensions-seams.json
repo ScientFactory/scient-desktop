@@ -139,8 +139,13 @@
     },
     {
       "path": "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts",
-      "anchor": "mcpSession.connectors",
+      "anchor": "McpProviderSession.connectorMcpServers(mcpSession",
       "purpose": "Deliver connectors to Codex as additional mcp_servers entries behind the session bearer."
+    },
+    {
+      "path": "apps/server/src/serverSettings.ts",
+      "anchor": "applyMcpServersPrecondition",
+      "purpose": "Apply an MCP server edit from Extensions only while that server is as the client saw it, inside the settings write lock (serverSettings.scient.test.ts)."
     },
     {
       "path": "apps/server/src/provider/Drivers/ClaudeDriver.ts",
@@ -344,6 +349,11 @@
     }
   ],
   "scientMounts": [
+    {
+      "path": ".github/workflows/managed-provider-runtime-update-provider.yml",
+      "anchor": "apps/server/src/scient/extensions/mcpServersPrecondition.ts",
+      "purpose": "Void provider runtime publications when the MCP server edit check their qualifications load changes."
+    },
     {
       "path": "apps/server/src/orchestration-v2/Adapters/OmpAdapterV2.ts",
       "anchor": "mcp.connectors",
