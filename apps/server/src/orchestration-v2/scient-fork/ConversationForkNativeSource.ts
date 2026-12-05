@@ -60,6 +60,8 @@ export function frozenForkPortableReason(input: {
   readonly targetInstanceId: ProviderInstanceId;
   readonly targetDriver: ProviderDriverKind;
   readonly capabilities: OrchestrationV2ProviderCapabilities;
+  /** The source thread now; empty when it was deleted or cannot be read. */
+  readonly liveSource: Pick<OrchestrationV2ThreadProjection, "runs" | "attempts" | "providerTurns">;
 }): string | undefined {
   const frozen = input.frozenSource;
   if (frozen === undefined) return "The frozen prefix lacks complete native ownership evidence.";
@@ -124,12 +126,25 @@ export function frozenForkPortableReason(input: {
   ) {
     return "The selected provider differs from the frozen source provider scope.";
   }
+  // Without truncation, rolling back a later run leaves its turns in the native session.
+  if (
+    !input.capabilities.checkpointing.providerCanRollbackConversation &&
+    input.liveSource.runs.some(
+      (candidate) => candidate.ordinal > run.ordinal && candidate.status === "rolled_back",
+    )
+  ) {
+    return "A later run was rolled back without truncating the native source conversation.";
+  }
+  // A fork from the native thread's newest turn forks the session head, which every native fork supports.
+  const fromSpecificTurn = frozenForkSourceTurns(frozen, input.liveSource).some(
+    (candidate) => candidate.ordinal > turn.ordinal,
+  );
   if (
     !input.capabilities.threads.canForkThread ||
-    !input.capabilities.threads.canForkFromTurn ||
+    (fromSpecificTurn && !input.capabilities.threads.canForkFromTurn) ||
     input.capabilities.identity.nativeThreadIds !== "strong"
   ) {
-    return "The selected provider cannot reproduce an exact native turn fork.";
+    return "The selected provider cannot fork the source conversation natively at this point.";
   }
   return undefined;
 }

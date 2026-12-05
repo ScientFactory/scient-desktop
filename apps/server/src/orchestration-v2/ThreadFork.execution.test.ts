@@ -2765,6 +2765,11 @@ it.effect(
       const targetThreadId = ThreadId.make("fork-head-target");
       const providerThreadId = ProviderThreadId.make("fork-head-native-thread");
       const sourceRunId = RunId.make("fork-head-source-run");
+      // SCIENT-FORK:START — native boundary identities for the source run.
+      const sourceRootNodeId = NodeId.make("fork-head-source-root");
+      const sourceAttemptId = RunAttemptId.make("fork-head-source-attempt");
+      const sourceProviderTurnId = ProviderTurnId.make("fork-head-source-turn");
+      // SCIENT-FORK:END
 
       yield* orchestrator.dispatch({
         type: "thread.create",
@@ -2819,8 +2824,11 @@ it.effect(
               modelSelection,
               providerThreadId,
               userMessageId: MessageId.make("fork-head-source-message"),
-              rootNodeId: null,
-              activeAttemptId: null,
+              // SCIENT-FORK:START — Scient forks natively only from a completed native turn
+              // whose attempt and provider turn identify the exact boundary.
+              rootNodeId: sourceRootNodeId,
+              activeAttemptId: sourceAttemptId,
+              // SCIENT-FORK:END
               status: "completed",
               queuePosition: null,
               requestedAt: now,
@@ -2830,7 +2838,7 @@ it.effect(
               contextHandoffId: null,
             },
           },
-          // SCIENT-FORK:START
+          // SCIENT-FORK:START — the source run's message, native attempt and provider turn.
           scientForkSourceMessage({
             threadId: sourceThreadId,
             runId: sourceRunId,
@@ -2838,6 +2846,47 @@ it.effect(
             messageId: MessageId.make("fork-head-source-message"),
             occurredAt: now,
           }),
+          {
+            id: EventId.make("fork-head-source-attempt"),
+            type: "run-attempt.created",
+            threadId: sourceThreadId,
+            runId: sourceRunId,
+            nodeId: sourceRootNodeId,
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: {
+              id: sourceAttemptId,
+              nativeThreadId: "native-head-source",
+              runId: sourceRunId,
+              attemptOrdinal: 1,
+              rootNodeId: sourceRootNodeId,
+              providerInstanceId: instanceId,
+              providerThreadId,
+              providerTurnId: sourceProviderTurnId,
+              reason: "initial",
+              status: "completed",
+              startedAt: now,
+              completedAt: now,
+            },
+          },
+          {
+            id: EventId.make("fork-head-source-turn"),
+            type: "provider-turn.updated",
+            threadId: sourceThreadId,
+            runId: sourceRunId,
+            occurredAt: now,
+            payload: {
+              id: sourceProviderTurnId,
+              providerThreadId,
+              nodeId: sourceRootNodeId,
+              runAttemptId: sourceAttemptId,
+              nativeTurnRef: { driver, nativeId: "native-head-source-turn", strength: "strong" },
+              ordinal: 1,
+              status: "completed",
+              startedAt: now,
+              completedAt: now,
+            },
+          },
           // SCIENT-FORK:END
         ],
       });
@@ -2864,12 +2913,8 @@ it.effect(
       });
 
       const target = yield* orchestrator.getThreadProjection(targetThreadId);
-      // SCIENT-FORK:START — a Scient fork forks natively only at an exact native turn, which
-      // this agent cannot fork, so it carries its frozen history instead.
-      assert.equal(target.contextTransfers[0]?.resolution?.strategy, "portable_context");
-      assert.lengthOf(target.contextHandoffs, 1);
-      assert.isNull(target.providerThreads[0]?.forkedFrom);
-      // SCIENT-FORK:END
+      assert.lengthOf(target.contextHandoffs, 0);
+      assert.equal(target.providerThreads[0]?.forkedFrom?.providerThreadId, providerThreadId);
     }).pipe(
       Effect.provide(
         ProviderReplayHarness.layerWithRegistry(
@@ -2913,6 +2958,11 @@ it.effect(
       const providerThreadId = ProviderThreadId.make("fork-negotiated-native-thread");
       const sourceRunId = RunId.make("fork-negotiated-source-run");
       const sessionId = ProviderSessionId.make("fork-negotiated-session");
+      // SCIENT-FORK:START — native boundary identities for the source run.
+      const sourceRootNodeId = NodeId.make("fork-negotiated-source-root");
+      const sourceAttemptId = RunAttemptId.make("fork-negotiated-source-attempt");
+      const sourceProviderTurnId = ProviderTurnId.make("fork-negotiated-source-turn");
+      // SCIENT-FORK:END
 
       yield* orchestrator.dispatch({
         type: "thread.create",
@@ -2995,8 +3045,11 @@ it.effect(
               modelSelection,
               providerThreadId,
               userMessageId: MessageId.make("fork-negotiated-source-message"),
-              rootNodeId: null,
-              activeAttemptId: null,
+              // SCIENT-FORK:START — Scient forks natively only from a completed native turn
+              // whose attempt and provider turn identify the exact boundary.
+              rootNodeId: sourceRootNodeId,
+              activeAttemptId: sourceAttemptId,
+              // SCIENT-FORK:END
               status: "completed",
               queuePosition: null,
               requestedAt: now,
@@ -3006,7 +3059,7 @@ it.effect(
               contextHandoffId: null,
             },
           },
-          // SCIENT-FORK:START
+          // SCIENT-FORK:START — the source run's message, native attempt and provider turn.
           scientForkSourceMessage({
             threadId: sourceThreadId,
             runId: sourceRunId,
@@ -3014,6 +3067,51 @@ it.effect(
             messageId: MessageId.make("fork-negotiated-source-message"),
             occurredAt: now,
           }),
+          {
+            id: EventId.make("fork-negotiated-source-attempt"),
+            type: "run-attempt.created",
+            threadId: sourceThreadId,
+            runId: sourceRunId,
+            nodeId: sourceRootNodeId,
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: {
+              id: sourceAttemptId,
+              nativeThreadId: "native-negotiated-source",
+              runId: sourceRunId,
+              attemptOrdinal: 1,
+              rootNodeId: sourceRootNodeId,
+              providerInstanceId: instanceId,
+              providerThreadId,
+              providerTurnId: sourceProviderTurnId,
+              reason: "initial",
+              status: "completed",
+              startedAt: now,
+              completedAt: now,
+            },
+          },
+          {
+            id: EventId.make("fork-negotiated-source-turn"),
+            type: "provider-turn.updated",
+            threadId: sourceThreadId,
+            runId: sourceRunId,
+            occurredAt: now,
+            payload: {
+              id: sourceProviderTurnId,
+              providerThreadId,
+              nodeId: sourceRootNodeId,
+              runAttemptId: sourceAttemptId,
+              nativeTurnRef: {
+                driver,
+                nativeId: "native-negotiated-source-turn",
+                strength: "strong",
+              },
+              ordinal: 1,
+              status: "completed",
+              startedAt: now,
+              completedAt: now,
+            },
+          },
           // SCIENT-FORK:END
         ],
       });
@@ -3040,12 +3138,8 @@ it.effect(
       });
 
       const target = yield* orchestrator.getThreadProjection(targetThreadId);
-      // SCIENT-FORK:START — a Scient fork forks natively only at an exact native turn, which
-      // this agent cannot fork, so it carries its frozen history instead.
-      assert.equal(target.contextTransfers[0]?.resolution?.strategy, "portable_context");
-      assert.lengthOf(target.contextHandoffs, 1);
-      assert.isNull(target.providerThreads[0]?.forkedFrom);
-      // SCIENT-FORK:END
+      assert.lengthOf(target.contextHandoffs, 0);
+      assert.equal(target.providerThreads[0]?.forkedFrom?.providerThreadId, providerThreadId);
     }).pipe(
       Effect.provide(
         ProviderReplayHarness.layerWithRegistry(
@@ -3103,6 +3197,8 @@ it.effect(
             occurredAt: now,
             payload: {
               id: attemptId,
+              // SCIENT-FORK: Scient freezes a native fork only from attempts on the native thread.
+              nativeThreadId: "native-rolled-back-source",
               runId,
               attemptOrdinal: 1,
               rootNodeId,
@@ -3125,7 +3221,12 @@ it.effect(
               providerThreadId,
               nodeId: rootNodeId,
               runAttemptId: attemptId,
-              nativeTurnRef: null,
+              // SCIENT-FORK: Scient freezes a native fork only from an exact native turn.
+              nativeTurnRef: {
+                driver,
+                nativeId: `native-rolled-back-turn-${ordinal}`,
+                strength: "strong" as const,
+              },
               ordinal,
               status: "completed" as const,
               startedAt: now,
@@ -3224,7 +3325,8 @@ it.effect(
               modelSelection,
               providerThreadId,
               userMessageId: MessageId.make("fork-rolled-back-source-message"),
-              rootNodeId: null,
+              // SCIENT-FORK: the root node of the source run's native turn.
+              rootNodeId: NodeId.make("fork-rolled-back-root-1"),
               activeAttemptId: RunAttemptId.make("fork-rolled-back-attempt-1"),
               status: "completed",
               queuePosition: null,

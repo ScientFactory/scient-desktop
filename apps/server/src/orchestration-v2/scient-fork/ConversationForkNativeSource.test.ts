@@ -293,6 +293,7 @@ it("rechecks exact source boundary and destination instance, driver and native c
     targetInstanceId: instanceId,
     targetDriver: driver,
     capabilities: CodexProviderCapabilitiesV2,
+    liveSource: source.projection,
   };
   assert.isUndefined(frozenForkPortableReason(input));
   assert.isString(
@@ -312,10 +313,79 @@ it("rechecks exact source boundary and destination instance, driver and native c
       ...input,
       capabilities: {
         ...input.capabilities,
-        threads: { ...input.capabilities.threads, canForkFromTurn: false },
+        threads: { ...input.capabilities.threads, canForkThread: false },
       },
     }),
   );
+});
+
+it("forks the source head without turn-level forks only while the boundary is its latest turn", () => {
+  const source = fixture();
+  const decision = freezeConversationForkNativeSource(source);
+  if (decision.strategy !== "native_fork") return assert.fail(decision.reason);
+  const headOnly = {
+    ...CodexProviderCapabilitiesV2,
+    threads: { ...CodexProviderCapabilitiesV2.threads, canForkFromTurn: false },
+  };
+  const input = {
+    frozenSource: decision.frozenSource,
+    sourceThreadId: threadId,
+    sourceRunId: source.boundaryRunId,
+    targetInstanceId: instanceId,
+    targetDriver: driver,
+    capabilities: headOnly,
+    liveSource: source.projection,
+  };
+  assert.isUndefined(frozenForkPortableReason(input));
+  const laterRun: OrchestrationV2Run = {
+    ...source.projection.runs[1]!,
+    id: RunId.make("run-3"),
+    ordinal: 3,
+    activeAttemptId: RunAttemptId.make("attempt-3"),
+  };
+  const laterAttempt = {
+    ...source.projection.attempts[1]!,
+    id: RunAttemptId.make("attempt-3"),
+    runId: laterRun.id,
+  };
+  const laterTurn = {
+    ...source.projection.providerTurns[1]!,
+    id: ProviderTurnId.make("turn-3"),
+    runAttemptId: laterAttempt.id,
+    ordinal: 3,
+  };
+  const advanced = {
+    runs: [...source.projection.runs, laterRun],
+    attempts: [...source.projection.attempts, laterAttempt],
+    providerTurns: [...source.projection.providerTurns, laterTurn],
+  };
+  // The source moved on: the boundary is an earlier point, which needs an exact turn fork.
+  assert.isString(frozenForkPortableReason({ ...input, liveSource: advanced }));
+  assert.isUndefined(
+    frozenForkPortableReason({
+      ...input,
+      capabilities: CodexProviderCapabilitiesV2,
+      liveSource: advanced,
+    }),
+  );
+  // An undo that truncated the native conversation leaves the boundary at its head again.
+  const undone = {
+    ...advanced,
+    runs: [...source.projection.runs, { ...laterRun, status: "rolled_back" as const }],
+  };
+  assert.isUndefined(frozenForkPortableReason({ ...input, liveSource: undone }));
+  // Without truncation the undone turn stays in the native conversation.
+  const keepsUndone = {
+    ...headOnly,
+    checkpointing: {
+      ...headOnly.checkpointing,
+      providerCanRollbackConversation: false,
+    },
+  };
+  assert.isString(
+    frozenForkPortableReason({ ...input, capabilities: keepsUndone, liveSource: undone }),
+  );
+  assert.isUndefined(frozenForkPortableReason({ ...input, capabilities: keepsUndone }));
 });
 
 it("keeps uncertain, imported, restarted, incomplete and foreign ownership portable", () => {
@@ -471,6 +541,7 @@ it("freezes weak Claude UUIDs only with completed root-owned strong assistant ev
       targetInstanceId: instanceId,
       targetDriver: ProviderDriverKind.make("claudeAgent"),
       capabilities: CodexProviderCapabilitiesV2,
+      liveSource: input.projection,
     }),
   );
   const lastProof = decision.frozenSource.claudeBoundaryEvidence?.at(-1);
@@ -486,6 +557,7 @@ it("freezes weak Claude UUIDs only with completed root-owned strong assistant ev
       targetInstanceId: instanceId,
       targetDriver: ProviderDriverKind.make("claudeAgent"),
       capabilities: CodexProviderCapabilitiesV2,
+      liveSource: input.projection,
     }),
   );
 });
