@@ -38,14 +38,22 @@ const accountOperation = (id: string): OperationDefinition => ({
   scope: "thread",
   requiredCapabilities: ["accounts"],
 });
-const metadata = <T extends Tool.Any>(tool: T, id: string, title: string, readOnly = false) =>
-  tool
+const metadata = <T extends Tool.Any>(
+  tool: T,
+  id: string,
+  title: string,
+  options: { readonly readOnly?: boolean; readonly openWorld?: boolean } = {},
+) => {
+  const readOnly = options.readOnly ?? false;
+  const openWorld = options.openWorld ?? true;
+  return tool
     .annotate(Tool.Title, title)
     .annotate(Tool.Readonly, readOnly)
-    .annotate(Tool.Destructive, false)
+    .annotate(Tool.Destructive, !readOnly && !openWorld)
     .annotate(Tool.Idempotent, false)
-    .annotate(Tool.OpenWorld, true)
+    .annotate(Tool.OpenWorld, openWorld)
     .annotate(ScientOperation, accountOperation(id)) as T;
+};
 const common = {
   failure: AccountsError,
   dependencies: [
@@ -107,7 +115,7 @@ const list = metadata(
   }),
   "list",
   "List available accounts",
-  true,
+  { readOnly: true, openWorld: false },
 );
 const credentials = metadata(
   Tool.make("scient_account_credentials", {
@@ -119,6 +127,7 @@ const credentials = metadata(
   }),
   "credentials",
   "Prepare account credentials",
+  { openWorld: false },
 );
 /** A one-time code as sites send it: digits, sometimes letters or a dash. */
 const SignInCode = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9-]{4,12}$/));
@@ -212,6 +221,7 @@ const browserSession = metadata(
   }),
   "browser-session",
   "Prepare a browser session",
+  { openWorld: false },
 );
 const check = metadata(
   Tool.make("scient_account_check", {
@@ -229,13 +239,13 @@ const check = metadata(
   }),
   "check",
   "Check an account",
-  true,
+  { readOnly: true, openWorld: true },
 );
 const findProfile = metadata(
   Tool.make("scient_account_find_profile", {
     ...common,
     description:
-      "When a page asks to sign in or says you need access, find an Allowed browser profile that opens it. Then continue with preview_open in the best profile. Skips profiles requiring approval.",
+      "Find an Allowed browser profile that can open a sign-in or gated URL, then continue with preview_open in the best profile. Skips profiles requiring approval.",
     parameters: Schema.Struct({ url: Schema.String.check(Schema.isMaxLength(2048)) }),
     success: Schema.Struct({
       profiles: Schema.Array(
@@ -348,7 +358,7 @@ const connectorSetup = metadata(
       SecretRequests,
     ],
     description:
-      "When a connector says it needs setup. A local one: saves settings you asked the user in chat, and asks for each missing key in a private card (or links their saved key); then call its tool again. replaceKeys asks again for a key the program rejected. A hosted one: says what it needs and who gives it.",
+      "Configure a connector that needs setup. Local: saves settings from chat and asks for missing keys in a private card (or links a saved key); then retry its tool. replaceKeys re-asks for a rejected key. Hosted: reports what it needs and who provides it.",
     parameters: Schema.Struct({
       connector: TrimmedNonEmptyString.annotate({ description: "Its MCP server name." }),
       settings: Schema.optional(
@@ -374,6 +384,7 @@ const connectorSetup = metadata(
   }),
   "connector-setup",
   "Set up a connector",
+  { openWorld: false },
 );
 const connectorDependencies = [
   ...common.dependencies,
@@ -390,7 +401,7 @@ const connectorList = metadata(
     failure: AccountsError,
     dependencies: common.dependencies,
     description:
-      "The user's connectors, hosted and local: on or off, status, last error, what is missing; host sees what passes through. query: also ones Scient can add; prefer hosting Official. Gmail, Outlook etc. come through each agent's own account. Add with scient_connector_add before making one.",
+      "List installed connectors (hosted/local): status, last error, missing setup; host sees traffic. With query, also search connectors Scient can add (prefer Official). Gmail/Outlook come via the agent's own account. Add with scient_connector_add before making one.",
     parameters: Schema.Struct({
       query: Schema.optional(Schema.String.check(Schema.isMaxLength(200))).annotate({
         description: "e.g. slack.",
@@ -428,7 +439,7 @@ const connectorList = metadata(
   }),
   "connector-list",
   "List connectors",
-  true,
+  { readOnly: true, openWorld: true },
 );
 const connectorAdd = metadata(
   Tool.make("scient_connector_add", {
@@ -510,6 +521,7 @@ const connectorCopy = metadata(
   }),
   "connector-copy",
   "Copy a connector to change",
+  { openWorld: false },
 );
 const connectorCheck = metadata(
   Tool.make("scient_connector_check", {
@@ -567,6 +579,7 @@ const connectorSave = metadata(
   }),
   "connector-save",
   "Save a connector",
+  { openWorld: false },
 );
 const paperDependencies = [
   ...common.dependencies,
@@ -586,7 +599,7 @@ const paperGet = metadata(
     failure: AccountsError,
     dependencies: paperDependencies,
     description:
-      "The first step to fetch any paper's PDF: give its DOI or link (for a title, find one first), and Scient saves it in the project from a free legal copy or the user's university access in the browser, preferring the published version. Returns its path, or why it can't arrive yet. For the user's Library set addToLibrary. For more than a few papers use scient_papers_queue.",
+      "Fetch a paper's PDF by DOI or link (find a DOI/link for a title first) and save it in the project from open access or the user's university access, preferring the published version. Returns its path or why it can't arrive yet. Set addToLibrary for the Library; use scient_papers_queue for many papers.",
     parameters: Schema.Struct({
       doi: Schema.optional(Schema.String.check(Schema.isMaxLength(300))),
       url: Schema.optional(Schema.String.check(Schema.isMaxLength(2048))),
@@ -651,7 +664,7 @@ const paperStatus = metadata(
     failure: AccountsError,
     dependencies: paperDependencies,
     description:
-      "Where this project's queued papers stand: counts, then each paper with its state, path and reason. needs-you means it waits for the user, who has been asked; no-access means it can't be reached, so say so rather than treating the paper as read. Filter with state; continue with nextOffset.",
+      "Check status of queued papers: counts and each paper's state, path and reason. needs-you waits for the user (already asked); no-access means unreachable, so report it rather than treating the paper as read. Filter with state; page with nextOffset.",
     parameters: Schema.Struct({
       state: Schema.optional(PaperItemState),
       offset: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
@@ -681,7 +694,7 @@ const paperStatus = metadata(
   }),
   "paper-status",
   "Read queued papers",
-  true,
+  { readOnly: true, openWorld: true },
 );
 const Page = {
   cursor: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
@@ -770,6 +783,7 @@ const accountManage = metadata(
   }),
   "manage",
   "Manage an account",
+  { openWorld: false },
 );
 const browserProfiles = metadata(
   Tool.make("scient_browser_profiles", {
@@ -865,6 +879,7 @@ const browserProfiles = metadata(
   }),
   "browser-profiles",
   "Manage browser profiles",
+  { openWorld: false },
 );
 export const ScientAccountsToolkit = Toolkit.make(
   list,

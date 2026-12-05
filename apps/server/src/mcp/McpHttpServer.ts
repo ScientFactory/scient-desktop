@@ -102,6 +102,9 @@ import * as McpClientInput from "./McpClientInput.ts";
 import { liftScientToolImages } from "./scientToolImages.ts";
 // SCIENT-FORK:END
 import * as McpInvocationContext from "./McpInvocationContext.ts";
+// SCIENT-FORK:START — derive MCP annotations and eager-load metadata from ScientToolFacts.
+import { applyToolFactsToMcpTool } from "./ScientToolFacts.ts";
+// SCIENT-FORK:END
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
 import * as ToolFailures from "./ToolFailures.ts";
@@ -1266,21 +1269,26 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
 ) {
   const server = yield* McpServer.McpServer;
   yield* server.addTool({
-    tool: new McpSchema.Tool({
-      name: tool.name,
-      description: Tool.getDescription(tool),
-      inputSchema: advertisedJsonSchema(tool),
-      annotations: {
-        ...Context.getOption(tool.annotations, Tool.Title).pipe(
-          Option.map((title) => ({ title })),
-          Option.getOrUndefined,
-        ),
-        readOnlyHint: Context.get(tool.annotations, Tool.Readonly),
-        destructiveHint: Context.get(tool.annotations, Tool.Destructive),
-        idempotentHint: Context.get(tool.annotations, Tool.Idempotent),
-        openWorldHint: Context.get(tool.annotations, Tool.OpenWorld),
-      },
-    }),
+    // SCIENT-FORK:START — derive annotations and alwaysLoad metadata from ScientToolFacts.
+    tool: applyToolFactsToMcpTool(
+      new McpSchema.Tool({
+        name: tool.name,
+        description: Tool.getDescription(tool),
+        inputSchema: advertisedJsonSchema(tool),
+        annotations: {
+          ...Context.getOption(tool.annotations, Tool.Title).pipe(
+            Option.map((title) => ({ title })),
+            Option.getOrUndefined,
+          ),
+          readOnlyHint: Context.get(tool.annotations, Tool.Readonly),
+          destructiveHint: Context.get(tool.annotations, Tool.Destructive),
+          idempotentHint: Context.get(tool.annotations, Tool.Idempotent),
+          openWorldHint: Context.get(tool.annotations, Tool.OpenWorld),
+        },
+      }),
+      tool,
+    ),
+    // SCIENT-FORK:END
     annotations: tool.annotations,
     handle: (payload) =>
       Effect.withFiber((fiber) => {
@@ -1826,10 +1834,15 @@ const withAdvertisedSchemas = Effect.fn("McpHttpServer.withAdvertisedSchemas")(f
           ? options
           : {
               ...options,
-              tool: new McpSchema.Tool({
-                ...options.tool,
-                inputSchema: advertisedJsonSchema(tool),
-              }),
+              // SCIENT-FORK:START — derive annotations and alwaysLoad metadata from ScientToolFacts.
+              tool: applyToolFactsToMcpTool(
+                new McpSchema.Tool({
+                  ...options.tool,
+                  inputSchema: advertisedJsonSchema(tool),
+                }),
+                tool,
+              ),
+              // SCIENT-FORK:END
             },
       );
     }),
@@ -2305,15 +2318,20 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
     McpInvocationContext.hiddenFromOutsideClients,
   );
   yield* server.addTool({
-    tool: new McpSchema.Tool({
-      name: toolCallProxy.name,
-      description: Tool.getDescription(toolCallProxy),
-      inputSchema: advertisedJsonSchema(toolCallProxy),
-      annotations: {
-        readOnlyHint: false,
-        openWorldHint: false,
-      },
-    }),
+    // SCIENT-FORK:START — derive proxy tool annotations from ScientToolFacts.
+    tool: applyToolFactsToMcpTool(
+      new McpSchema.Tool({
+        name: toolCallProxy.name,
+        description: Tool.getDescription(toolCallProxy),
+        inputSchema: advertisedJsonSchema(toolCallProxy),
+        annotations: {
+          readOnlyHint: false,
+          openWorldHint: false,
+        },
+      }),
+      toolCallProxy,
+    ),
+    // SCIENT-FORK:END
     annotations,
     handle: (payload) =>
       Effect.withFiber((fiber) => {

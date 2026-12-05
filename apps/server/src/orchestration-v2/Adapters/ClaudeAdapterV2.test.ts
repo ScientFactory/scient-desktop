@@ -93,6 +93,9 @@ import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import type { McpCapability } from "../../mcp/McpInvocationContext.ts";
 import { buildScientAwareness } from "../../provider/ScientAwareness.ts";
 import { CLAUDE_SCIENT_TOOL_PROJECTION } from "../../provider/ScientToolProjection.ts";
+// SCIENT-FORK:START — check the derived Claude read-only allowlist against ScientToolCatalog.
+import { SCIENT_CATALOG_TOOLS, SCIENT_TOOL_FACTS } from "../../mcp/ScientToolCatalog.ts";
+// SCIENT-FORK:END
 import { ScientThreadsToolkit } from "../../mcp/toolkits/threads/tools.ts";
 // SCIENT-FORK:START — Scient's copy of upstream's device rules.
 import { SCIENT_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH } from "../../provider/ScientProviderInstructions.ts";
@@ -1010,10 +1013,21 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
 
     // regression: #32022 Claude Plan mode asks before every non-read-only MCP call
     assert.include(readOnlyToolNames, "mcp__scient__scient_background_wait");
+    // SCIENT-FORK:START — D1 widens the read-only allowlist to every Scient read + thread-post tool.
+    for (const toolName of readOnlyToolNames) {
+      assert.include(ClaudeAdapterV2.CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS, toolName);
+    }
+    const scientReadOnlyToolNames = SCIENT_CATALOG_TOOLS.filter((tool) => {
+      const facts = SCIENT_TOOL_FACTS.get(tool.name)!;
+      return facts.effect === "read" || facts.effect === "thread-post";
+    })
+      .map((tool) => `mcp__scient__${tool.name}`)
+      .sort();
     assert.deepEqual(
       [...ClaudeAdapterV2.CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS].sort(),
-      readOnlyToolNames,
+      scientReadOnlyToolNames,
     );
+    // SCIENT-FORK:END
   });
 });
 
