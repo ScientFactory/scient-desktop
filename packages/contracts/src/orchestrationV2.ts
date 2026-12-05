@@ -75,11 +75,9 @@ import { OrchestrationV2PluginSignIn } from "./scient/pluginSignIn.ts";
 import {
   makeMessageForkItems,
   makeTurnItemBaseFields,
-  OrchestrationV2ClaudeForkBoundaryEvidence,
   OrchestrationV2ForkInitialization,
 } from "./scient/orchestrationV2Fork.ts";
 export {
-  OrchestrationV2ClaudeForkBoundaryEvidence,
   OrchestrationV2ForkInitialization,
   ToolHostPermission,
 } from "./scient/orchestrationV2Fork.ts";
@@ -1613,7 +1611,6 @@ export const OrchestrationV2FrozenForkSource = Schema.Struct({
   sourceProviderThread: OrchestrationV2ProviderThread,
   sourceProviderTurns: Schema.Array(OrchestrationV2ProviderTurn),
   providerTurnId: ProviderTurnId,
-  claudeBoundaryEvidence: Schema.optional(Schema.Array(OrchestrationV2ClaudeForkBoundaryEvidence)),
 });
 export type OrchestrationV2FrozenForkSource = typeof OrchestrationV2FrozenForkSource.Type;
 

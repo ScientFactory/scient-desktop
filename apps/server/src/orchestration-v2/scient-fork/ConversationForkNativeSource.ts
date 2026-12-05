@@ -4,7 +4,6 @@ import {
   OrchestrationV2RunJson,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
-  type OrchestrationV2ClaudeForkBoundaryEvidence,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   type RunId,
@@ -29,27 +28,15 @@ const turnsJson = Schema.fromJsonString(Schema.Array(OrchestrationV2ProviderTurn
 
 const isUuid = Schema.is(Schema.String.check(Schema.isUUID()));
 
+/** Claude records a turn's boundary as the SDK uuid of its last root reply (synthetic ids are
+ * `turn:`), which marks the turn's end once the turn has completed. */
 function exactNativeBoundary(
   turn: OrchestrationV2ProviderTurn,
   driver: ProviderDriverKind,
-  sourceThreadId: ThreadId,
-  providerThreadId: OrchestrationV2ProviderTurn["providerThreadId"],
-  evidence: OrchestrationV2ClaudeForkBoundaryEvidence | undefined,
 ): boolean {
   const ref = turn.nativeTurnRef;
   if (ref === null || ref.driver !== driver || !ref.nativeId?.trim()) return false;
-  if (ref.strength === "strong") return true;
-  return (
-    driver === "claudeAgent" &&
-    ref.strength === "weak" &&
-    isUuid(ref.nativeId) &&
-    evidence?.kind === "claude_root_assistant_uuid" &&
-    evidence.nativeMessageId === ref.nativeId &&
-    evidence.sourceThreadId === sourceThreadId &&
-    evidence.providerThreadId === providerThreadId &&
-    evidence.providerTurnId === turn.id &&
-    evidence.rootNodeId === turn.nodeId
-  );
+  return ref.strength === "strong" || (driver === "claudeAgent" && isUuid(ref.nativeId));
 }
 
 /** Recheck destination authority at admission and immediately before native cloning. */
@@ -86,29 +73,14 @@ export function frozenForkPortableReason(input: {
     turn.completedAt === null ||
     thread.nativeThreadRef?.strength !== "strong" ||
     !thread.nativeThreadRef.nativeId?.trim() ||
-    !exactNativeBoundary(
-      turn,
-      frozen.driver,
-      frozen.sourceThreadId,
-      thread.id,
-      frozen.claudeBoundaryEvidence?.find((proof) => proof.providerTurnId === turn.id),
-    ) ||
+    !exactNativeBoundary(turn, frozen.driver) ||
     frozen.sourceProviderTurns.some(
       (candidate) =>
         candidate.providerThreadId !== thread.id ||
         candidate.status !== "completed" ||
         candidate.completedAt === null ||
-        !exactNativeBoundary(
-          candidate,
-          frozen.driver,
-          frozen.sourceThreadId,
-          thread.id,
-          frozen.claudeBoundaryEvidence?.find((proof) => proof.providerTurnId === candidate.id),
-        ),
-    ) ||
-    (turn.nativeTurnRef?.strength === "weak" &&
-      frozen.claudeBoundaryEvidence?.find((proof) => proof.providerTurnId === turn.id)?.runId !==
-        run.id)
+        !exactNativeBoundary(candidate, frozen.driver),
+    )
   ) {
     return "The stored native proof does not identify the exact frozen root boundary.";
   }
@@ -215,7 +187,6 @@ export function freezeConversationForkNativeSource(input: {
     return portable("The frozen prefix cannot be reproduced by one completed native conversation.");
   }
   const ownedTurns: OrchestrationV2ProviderTurn[] = [];
-  const claudeBoundaryEvidence: OrchestrationV2ClaudeForkBoundaryEvidence[] = [];
   for (const run of retainedRuns) {
     const attempts = projection.attempts.filter((attempt) => attempt.runId === run.id);
     const attempt = attempts[0];
@@ -225,58 +196,6 @@ export function freezeConversationForkNativeSource(input: {
       (candidate) => candidate.runAttemptId === attempt?.id && candidate.nodeId === run.rootNodeId,
     );
     const turn = turns[0];
-    let claudeProof: OrchestrationV2ClaudeForkBoundaryEvidence | undefined;
-    if (
-      sourceProviderThread.driver === "claudeAgent" &&
-      turn?.nativeTurnRef?.strength === "weak" &&
-      isUuid(turn.nativeTurnRef.nativeId)
-    ) {
-      const nativeMessageId = turn.nativeTurnRef.nativeId;
-      const item = retainedSourceItems.find(
-        (candidate) =>
-          candidate.type === "assistant_message" &&
-          candidate.runId === run.id &&
-          candidate.status === "completed" &&
-          !candidate.streaming &&
-          candidate.parentItemId === null &&
-          candidate.completedAt !== null &&
-          candidate.threadId === projection.thread.id &&
-          candidate.providerThreadId === sourceProviderThread.id &&
-          candidate.providerTurnId === turn.id &&
-          candidate.nativeItemRef?.strength === "strong" &&
-          candidate.nativeItemRef.driver === "claudeAgent" &&
-          candidate.nativeItemRef.nativeId === nativeMessageId,
-      );
-      const node = projection.nodes.find((candidate) => candidate.id === item?.nodeId);
-      if (
-        item &&
-        node?.kind === "assistant_message" &&
-        node.status === "completed" &&
-        node.completedAt !== null &&
-        node.threadId === projection.thread.id &&
-        node.runId === run.id &&
-        node.rootNodeId === run.rootNodeId &&
-        node.parentNodeId === run.rootNodeId &&
-        node.providerThreadId === sourceProviderThread.id &&
-        node.providerTurnId === turn.id &&
-        node.nativeItemRef?.strength === "strong" &&
-        node.nativeItemRef.driver === "claudeAgent" &&
-        node.nativeItemRef.nativeId === nativeMessageId &&
-        run.rootNodeId !== null
-      ) {
-        claudeProof = {
-          kind: "claude_root_assistant_uuid",
-          sourceThreadId: projection.thread.id,
-          runId: run.id,
-          rootNodeId: run.rootNodeId,
-          assistantNodeId: node.id,
-          assistantItemId: item.id,
-          providerThreadId: sourceProviderThread.id,
-          providerTurnId: turn.id,
-          nativeMessageId,
-        };
-      }
-    }
     if (
       attempts.length !== 1 ||
       !attempt ||
@@ -294,20 +213,13 @@ export function freezeConversationForkNativeSource(input: {
       turn.providerThreadId !== sourceProviderThread.id ||
       turn.status !== "completed" ||
       turn.completedAt === null ||
-      !exactNativeBoundary(
-        turn,
-        sourceProviderThread.driver,
-        projection.thread.id,
-        sourceProviderThread.id,
-        claudeProof,
-      )
+      !exactNativeBoundary(turn, sourceProviderThread.driver)
     ) {
       return portable(
         "A retained turn lacks an exact completed native boundary or has multiple attempts.",
       );
     }
     ownedTurns.push(turn);
-    if (claudeProof) claudeBoundaryEvidence.push(claudeProof);
   }
   const boundaryTurn = ownedTurns.at(-1)!;
   const frozenRun = Schema.decodeSync(runJson)(Schema.encodeSync(runJson)(sourceRun));
@@ -323,7 +235,6 @@ export function freezeConversationForkNativeSource(input: {
       ),
       sourceProviderTurns: Schema.decodeSync(turnsJson)(Schema.encodeSync(turnsJson)(ownedTurns)),
       providerTurnId: boundaryTurn.id,
-      ...(claudeBoundaryEvidence.length === 0 ? {} : { claudeBoundaryEvidence }),
     },
   };
 }

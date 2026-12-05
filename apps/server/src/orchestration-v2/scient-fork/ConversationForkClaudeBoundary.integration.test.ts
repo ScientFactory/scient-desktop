@@ -65,7 +65,7 @@ const waitComplete = Effect.fn("ClaudeBoundary.waitComplete")(function* (threadI
 });
 
 it.live(
-  "native Claude fork uses the exact completed root assistant UUID through real SQL and first provider offer",
+  "native Claude fork cuts at the streamed reply's SDK uuid through real SQL and first provider offer",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -122,6 +122,29 @@ it.live(
                       offers.push(message);
                       yield* Queue.offerAll(messages, [
                         sdkFrame({ ...message, session_id: session, parent_tool_use_id: null }),
+                        // The CLI streams the reply under its API message id before the snapshot.
+                        ...[
+                          { type: "message_start", message: { id: `msg_${uuid}` } },
+                          {
+                            type: "content_block_start",
+                            index: 0,
+                            content_block: { type: "text", text: "" },
+                          },
+                          {
+                            type: "content_block_delta",
+                            index: 0,
+                            delta: { type: "text_delta", text },
+                          },
+                          { type: "content_block_stop", index: 0 },
+                        ].map((event, index) =>
+                          sdkFrame({
+                            type: "stream_event",
+                            event,
+                            parent_tool_use_id: null,
+                            session_id: session,
+                            uuid: `00000000-0000-4000-8001-00000000000${index}`,
+                          }),
+                        ),
                         sdkFrame({
                           type: "assistant",
                           session_id: session,
@@ -245,7 +268,8 @@ it.live(
           const source = yield* waitComplete(sourceId);
           const answer = source.turnItems.find(
             (item) =>
-              item.type === "assistant_message" && item.nativeItemRef?.nativeId === sourceUuid,
+              item.type === "assistant_message" &&
+              item.nativeItemRef?.nativeId === `msg_${sourceUuid}:text:0`,
           );
           assert.ok(answer?.type === "assistant_message");
           assert.equal(source.providerTurns[0]?.nativeTurnRef?.strength, "weak");
