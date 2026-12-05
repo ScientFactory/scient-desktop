@@ -113,10 +113,16 @@ export const startFrozenConversationFork = Effect.fn(
   } = input;
   const frozen = nativeForkTransfer.frozenSource;
   let nativeForkFailure: string | undefined;
-  // Without the live source (deleted or unreadable) the frozen turns are all there is.
+  // A deleted source leaves only the frozen turns; an unreadable one leaves its later turns unknown.
   const liveSource = yield* input.projectionStore
     .getThreadRecords(nativeForkTransfer.sourceThreadId, ["runs", "attempts", "providerTurns"])
-    .pipe(Effect.orElseSucceed(() => ({ runs: [], attempts: [], providerTurns: [] })));
+    .pipe(
+      Effect.catchTags({
+        ProjectionStoreThreadNotFoundError: () =>
+          Effect.succeed({ runs: [], attempts: [], providerTurns: [] }),
+      }),
+      Effect.orElseSucceed(() => undefined),
+    );
   let portableReason = frozenForkPortableReason({
     frozenSource: frozen,
     sourceRunId: nativeForkTransfer.sourcePoint.runId,
@@ -126,7 +132,7 @@ export const startFrozenConversationFork = Effect.fn(
     capabilities: session.providerSession.capabilities,
     liveSource,
   });
-  if (portableReason === undefined && frozen !== undefined) {
+  if (portableReason === undefined && frozen !== undefined && liveSource !== undefined) {
     const forked = yield* Effect.result(
       session.forkThread({
         sourceProviderThread: frozen.sourceProviderThread,

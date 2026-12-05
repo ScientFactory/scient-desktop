@@ -386,6 +386,67 @@ it("forks the source head without turn-level forks only while the boundary is it
     frozenForkPortableReason({ ...input, capabilities: keepsUndone, liveSource: undone }),
   );
   assert.isUndefined(frozenForkPortableReason({ ...input, capabilities: keepsUndone }));
+  // An unreadable source leaves later turns unknown, so the boundary is not proven to be the head.
+  assert.isString(frozenForkPortableReason({ ...input, liveSource: undefined }));
+});
+
+it("ignores rollbacks outside the frozen native conversation", () => {
+  const source = fixture();
+  const decision = freezeConversationForkNativeSource(source);
+  if (decision.strategy !== "native_fork") return assert.fail(decision.reason);
+  const keepsUndone = {
+    ...CodexProviderCapabilitiesV2,
+    checkpointing: {
+      ...CodexProviderCapabilitiesV2.checkpointing,
+      providerCanRollbackConversation: false,
+    },
+  };
+  const otherProviderThreadId = ProviderThreadId.make("other-provider-thread");
+  const undoneRun: OrchestrationV2Run = {
+    ...source.projection.runs[1]!,
+    id: RunId.make("run-3"),
+    ordinal: 3,
+    providerThreadId: otherProviderThreadId,
+    activeAttemptId: RunAttemptId.make("attempt-3"),
+    status: "rolled_back",
+  };
+  const undoneAttempt: OrchestrationV2RunAttempt = {
+    ...source.projection.attempts[1]!,
+    id: RunAttemptId.make("attempt-3"),
+    runId: undoneRun.id,
+    providerThreadId: otherProviderThreadId,
+    nativeThreadId: "other-native-thread",
+  };
+  const withUndone = (run: OrchestrationV2Run, attempt: OrchestrationV2RunAttempt) => ({
+    runs: [...source.projection.runs, run],
+    attempts: [...source.projection.attempts, attempt],
+    providerTurns: source.projection.providerTurns,
+  });
+  const reason = (liveSource: ReturnType<typeof withUndone>) =>
+    frozenForkPortableReason({
+      frozenSource: decision.frozenSource,
+      sourceThreadId: threadId,
+      sourceRunId: source.boundaryRunId,
+      targetInstanceId: instanceId,
+      targetDriver: driver,
+      capabilities: keepsUndone,
+      liveSource,
+    });
+  // The source switched to another provider thread and undid a run there.
+  assert.isUndefined(reason(withUndone(undoneRun, undoneAttempt)));
+  // The same provider thread, after its native conversation was replaced.
+  assert.isUndefined(
+    reason(withUndone({ ...undoneRun, providerThreadId }, { ...undoneAttempt, providerThreadId })),
+  );
+  // An undo inside the frozen native conversation still leaves its turns there.
+  assert.isString(
+    reason(
+      withUndone(
+        { ...undoneRun, providerThreadId },
+        { ...undoneAttempt, providerThreadId, nativeThreadId: "native-thread" },
+      ),
+    ),
+  );
 });
 
 it("keeps uncertain, imported, restarted, incomplete and foreign ownership portable", () => {

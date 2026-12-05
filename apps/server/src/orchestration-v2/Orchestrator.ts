@@ -10585,7 +10585,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }),
       ),
     );
-    // SCIENT-FORK:START — a frozen fork reads its live source for negotiated fork support and later turns.
+    // SCIENT-FORK:START — a frozen fork reads its live source for negotiated fork support and later
+    // turns. A deleted source leaves only the frozen turns; an unreadable one leaves them unknown.
     const frozenLiveSource =
       frozenFork && pendingForkTransfer !== undefined
         ? yield* projectionStore
@@ -10596,14 +10597,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               "providerSessions",
             ])
             .pipe(
-              Effect.orElseSucceed(() => ({
-                runs: [],
-                attempts: [],
-                providerTurns: [],
-                providerSessions: [],
-              })),
+              Effect.catchTags({
+                ProjectionStoreThreadNotFoundError: () =>
+                  Effect.succeed({
+                    runs: [],
+                    attempts: [],
+                    providerTurns: [],
+                    providerSessions: [],
+                  }),
+              }),
+              Effect.orElseSucceed(() => undefined),
             )
-        : null;
+        : undefined;
     // SCIENT-FORK:END
     const sourceRunsAfterFork =
       sourceProjection === null
@@ -10644,7 +10649,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       sourceRunsAfterFork.some((run) => run.status === "rolled_back");
     // SCIENT-FORK:START
     const frozenPortableReason =
-      pendingForkTransfer !== undefined && frozenLiveSource !== null
+      frozenFork && pendingForkTransfer !== undefined
         ? frozenForkPortableReason({
             frozenSource,
             sourceThreadId: pendingForkTransfer.sourceThreadId,
