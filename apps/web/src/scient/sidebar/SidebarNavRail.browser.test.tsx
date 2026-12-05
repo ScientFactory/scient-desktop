@@ -65,3 +65,15 @@ it("opens issues from Code review when pull requests are hidden", async () => {
   await userEvent.click(page.getByRole("button", { name: "Code review" }));
   expect(navigate).toHaveBeenCalledWith(expect.objectContaining({ to: "/issues" }));
 });
+
+it("names Collections on hover and opens Sessions as a tab, not a page", async () => {
+  await using _rail = await renderRail([]);
+  const collections = page.getByRole("button", { name: "Collections" });
+  await userEvent.hover(collections);
+  // The button is named by its label, so this text is the hover label alone.
+  await expect.element(page.getByText("Collections", { exact: true })).toBeVisible();
+  await userEvent.click(collections);
+  await userEvent.click(page.getByRole("menuitem", { name: "Sessions" }));
+  // Sessions opens in a tab beside a chat, as the Library and Podcasts do.
+  expect(navigate).not.toHaveBeenCalled();
+});
