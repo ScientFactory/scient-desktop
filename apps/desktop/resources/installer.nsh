@@ -46,5 +46,9 @@
   !ifmacrodef scientConversationInstall
     !insertmacro scientConversationInstall
   !endif
+  ; Last, so its end time covers the rest of the install.
+  !ifmacrodef scientInstallTimingInstall
+    !insertmacro scientInstallTimingInstall
+  !endif
   ; SCIENT-FORK:END
 !macroend

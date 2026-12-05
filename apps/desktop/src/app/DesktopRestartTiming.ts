@@ -81,6 +81,14 @@ export interface RestartTiming {
       readonly interaction?: WorkspaceInteraction;
     },
   ) => Effect.Effect<boolean>;
+  /** When Restart now was chosen, once this launch is known to be the restart's. */
+  readonly confirmedAt: Effect.Effect<number | undefined>;
+  /**
+   * From Restart now to the usable workspace, once this launch's workspace completed it. Each
+   * process times its own part on its monotonic clock, so a clock correction while either runs
+   * does not change it; only the gap between them is wall time.
+   */
+  readonly confirmToReadyMs: Effect.Effect<number | undefined>;
   /** The workspace that completed this launch's restart, observed again once it has settled. */
   readonly workspaceSettled: (
     input: RestartReadinessToken & { readonly interaction: WorkspaceInteraction },
@@ -116,6 +124,8 @@ export const makeRestartTiming = Effect.fn("desktop.restartTiming.make")(functio
   let confirmedMonotonic: number | null = null;
   let launched = false;
   let backendAfterLaunch: number | undefined;
+  let launchedConfirmedAt: number | undefined;
+  let completedMs: number | undefined;
   let settling: { readonly attempt: Attempt; readonly readyMonotonic: number } | null = null;
   const emit = Effect.fn("desktop.restartTiming.emit")(function* (
     event: RestartTimingEvent["event"],
@@ -219,6 +229,7 @@ export const makeRestartTiming = Effect.fn("desktop.restartTiming.make")(functio
         attempt = { ...attempt, phase: "launched" };
         launched = true;
         if (!(yield* persist())) return yield* abandon("persistence-failed");
+        launchedConfirmedAt = attempt.confirmedAt;
         yield* emit("launched", {
           confirmToLaunchMs: elapsedWall(input.processStartedAt, attempt.confirmedAt),
           ...(attempt.handoffAt === undefined
@@ -259,12 +270,21 @@ export const makeRestartTiming = Effect.fn("desktop.restartTiming.make")(functio
             )
               return false;
             const now = yield* input.now;
-            if (elapsedWall(now.wall, attempt.confirmedAt) === undefined) {
+            const confirmToReadyMs = elapsedWall(now.wall, attempt.confirmedAt);
+            if (confirmToReadyMs === undefined) {
               yield* abandon("expired-or-clock-changed");
               return false;
             }
+            const gapMs =
+              attempt.handoffAt === undefined
+                ? undefined
+                : elapsedWall(input.processStartedAt, attempt.handoffAt);
+            completedMs =
+              gapMs === undefined || attempt.handoffAfterConfirmMs === undefined
+                ? undefined
+                : elapsedWall(attempt.handoffAfterConfirmMs + gapMs + now.monotonic, 0);
             yield* emit("workspace-ready", {
-              confirmToReadyMs: elapsedWall(now.wall, attempt.confirmedAt),
+              confirmToReadyMs,
               launchToReadyMs: Math.max(0, now.monotonic),
               launchToBackendMs: backendAfterLaunch,
               projectRestored: ack.projectRestored,
@@ -278,6 +298,8 @@ export const makeRestartTiming = Effect.fn("desktop.restartTiming.make")(functio
           }),
         ),
     ),
+    confirmedAt: Effect.sync(() => launchedConfirmedAt),
+    confirmToReadyMs: Effect.sync(() => completedMs),
     workspaceSettled: Effect.fn("DesktopRestartTiming.workspaceSettled")(
       (ack: RestartReadinessToken & { readonly interaction: WorkspaceInteraction }) =>
         mutex.withPermits(1)(

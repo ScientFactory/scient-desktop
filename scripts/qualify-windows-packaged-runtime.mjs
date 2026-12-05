@@ -139,6 +139,12 @@ if (process.argv.includes("--launch-smoke")) {
     process.stdout.write(result.output);
     // Windows can hold the profile's database files briefly after the app exits.
     NodeFS.rmSync(profileRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+    // The app restarts a crashed backend, so a launch can pass after one.
+    NodeAssert.doesNotMatch(
+      result.output,
+      /backend exited unexpectedly/u,
+      `The backend must not crash during the ${name} launch, even if it recovers`,
+    );
     return { result, remaining };
   };
 

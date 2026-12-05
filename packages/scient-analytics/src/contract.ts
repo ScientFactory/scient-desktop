@@ -25,6 +25,7 @@ export const ANALYTICS_EVENT_NAMES = [
   "app.update.outcome",
   "app.update.summary",
   "app.startup.timing",
+  "app.install.timing",
   "app.background.summary",
   "app.background.event",
   "server.boot.heartbeat",
@@ -1015,6 +1016,23 @@ function byteBucket(value: unknown): string {
   return "over-100mb";
 }
 
+/**
+ * Bytes an update download transferred. A full package is roughly 270-320 MB, so the steps around
+ * it are finer than `byteBucket`'s, and a differential download's few megabytes keep their own.
+ */
+function downloadSizeBucket(value: unknown): string {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return "unknown";
+  if (value === 0) return "0";
+  const megabytes = value / 1024 ** 2;
+  if (megabytes < 10) return "under-10mb";
+  if (megabytes < 50) return "10-50mb";
+  if (megabytes < 100) return "50-100mb";
+  if (megabytes < 200) return "100-200mb";
+  if (megabytes < 300) return "200-300mb";
+  if (megabytes < 400) return "300-400mb";
+  return "over-400mb";
+}
+
 /** Bytes per second, bucketed in megabits per second as connections are quoted. */
 function throughputBucket(value: unknown): string {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return "unknown";
@@ -1073,6 +1091,19 @@ function closedEvent(input: Readonly<Record<string, unknown>>): void {
   for (const key of Object.keys(input)) property(input, key);
 }
 
+/** A measured field as its bucket; a value that is not a measurement leaves the field absent. */
+function optionalBucket(
+  input: Readonly<Record<string, unknown>>,
+  key: string,
+  name: string,
+  bucket: (value: unknown) => string,
+): Record<string, string> {
+  const value = bucket(property(input, key));
+  return value === "unknown" ? {} : { [name]: value };
+}
+
+const DOWNLOAD_MODES = ["differential", "full", "unknown"];
+
 function updateOutcomeProperties(input: Readonly<Record<string, unknown>>) {
   closedEvent(input);
   const step = closedCategory(property(input, "step"), Object.keys(UPDATE_STEP_OUTCOMES));
@@ -1096,6 +1127,14 @@ function updateOutcomeProperties(input: Readonly<Record<string, unknown>>) {
       ? { attemptRef }
       : {}),
     ...(durationMs === undefined ? {} : { durationBucket: updateAgeBucket(durationMs) }),
+    // What a download transferred and how: only a download's own outcome carries them.
+    ...(step !== "download"
+      ? {}
+      : {
+          ...optionalClosed(input, "downloadMode", DOWNLOAD_MODES),
+          ...optionalBucket(input, "downloadedBytes", "downloadSizeBucket", downloadSizeBucket),
+          ...optionalBucket(input, "bytesPerSecond", "throughputBucket", throughputBucket),
+        }),
   };
 }
 
@@ -1137,26 +1176,58 @@ function updateSummaryProperties(input: Readonly<Record<string, unknown>>) {
   };
 }
 
-/** Doubling steps the desktop computes before it journals a time; nothing finer is accepted. */
-const STARTUP_BUCKETS = ["under-2s", "2-4s", "4-8s", "8-15s", "15-30s", "30-60s", "over-60s"];
+/**
+ * Steps the desktop computes before it journals a time; nothing finer is accepted. They roughly
+ * double up to a minute; above it they are minutes, where a slow Windows launch or install lands.
+ */
+const STAGE_BUCKETS = [
+  "under-2s",
+  "2-4s",
+  "4-8s",
+  "8-15s",
+  "15-30s",
+  "30-60s",
+  "1-3m",
+  "3-10m",
+  "over-10m",
+];
+/** Builds before revision 12 journaled `over-60s`, and a pending fact outlives an update. */
+const STARTUP_BUCKETS = [...STAGE_BUCKETS, "over-60s"];
 const LAUNCH_KINDS = ["first-after-install", "first-after-update", "later"];
+
+/** A startup stage that happened is a bucket; one that did not stays absent. */
+function startupStage(input: Readonly<Record<string, unknown>>, key: string) {
+  const value = property(input, key);
+  return value === undefined ? {} : { [key]: closedCategory(value, STARTUP_BUCKETS) };
+}
 
 function startupTimingProperties(input: Readonly<Record<string, unknown>>) {
   closedEvent(input);
-  const backendReadyBucket = property(input, "backendReadyBucket");
-  const windowShownBucket = property(input, "windowShownBucket");
   return {
     launchKind: closedCategory(property(input, "launchKind"), LAUNCH_KINDS),
     platform: closedCategory(property(input, "platform"), [...PLATFORM_VALUES]),
     architecture: closedCategory(property(input, "architecture"), [...ARCHITECTURE_VALUES]),
     uiReadyBucket: closedCategory(property(input, "uiReadyBucket"), STARTUP_BUCKETS),
-    ...(backendReadyBucket === undefined
-      ? {}
-      : { backendReadyBucket: closedCategory(backendReadyBucket, STARTUP_BUCKETS) }),
-    ...(windowShownBucket === undefined
-      ? {}
-      : { windowShownBucket: closedCategory(windowShownBucket, STARTUP_BUCKETS) }),
+    ...startupStage(input, "backendReadyBucket"),
+    ...startupStage(input, "windowShownBucket"),
+    ...optionalClosed(input, "restartReadyBucket", STAGE_BUCKETS),
     projectRestored: normalizedBoolean(property(input, "projectRestored")),
+  };
+}
+
+/** What the Windows installer timed, read by the next app launch; a time in doubt is absent. */
+function installTimingProperties(input: Readonly<Record<string, unknown>>) {
+  closedEvent(input);
+  const installKind = closedCategory(property(input, "installKind"), ["fresh", "update"]);
+  return {
+    platform: closedCategory(property(input, "platform"), [...PLATFORM_VALUES]),
+    architecture: closedCategory(property(input, "architecture"), [...ARCHITECTURE_VALUES]),
+    installKind,
+    ...optionalClosed(input, "installerRunBucket", STAGE_BUCKETS),
+    ...(installKind === "update"
+      ? optionalClosed(input, "restartToInstallerBucket", STAGE_BUCKETS)
+      : {}),
+    ...optionalClosed(input, "installerToLaunchBucket", STAGE_BUCKETS),
   };
 }
 
@@ -1243,12 +1314,12 @@ function backgroundEventProperties(input: Readonly<Record<string, unknown>>) {
 const HOUR_MS = 3_600_000;
 
 /**
- * The time an event is sent with, in epoch ms. Startup timing shares its session with
- * `app.session.started`, so an exact time would give the gap between them to the millisecond; it
- * is sent by the hour.
+ * The time an event is sent with, in epoch ms. Startup and install timing share their session with
+ * `app.session.started`, so an exact time would give the gap between them to the millisecond;
+ * they are sent by the hour.
  */
 export function exportedOccurredAtMs(name: string, occurredAtMs: number): number {
-  return name === "app.startup.timing"
+  return name === "app.startup.timing" || name === "app.install.timing"
     ? Math.floor(occurredAtMs / HOUR_MS) * HOUR_MS
     : occurredAtMs;
 }
@@ -1569,6 +1640,13 @@ function normalizeEvent(
         privacyLevel: "essential",
         priority: "core",
         properties: startupTimingProperties(input),
+      };
+    case "app.install.timing":
+      return {
+        name,
+        privacyLevel: "essential",
+        priority: "core",
+        properties: installTimingProperties(input),
       };
     case "app.background.summary":
       return {

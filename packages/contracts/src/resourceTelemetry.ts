@@ -396,8 +396,8 @@ export const DesktopUpdateRemoteOutcome = Schema.Literals([
 ]);
 export type DesktopUpdateRemoteOutcome = typeof DesktopUpdateRemoteOutcome.Type;
 
-// SCIENT-FORK:START — update, startup and background-running facts the desktop journaled,
-// delivered to one backend's analytics.
+// SCIENT-FORK:START — update, startup, install and background-running facts the desktop
+// journaled, delivered to one backend's analytics.
 export const DESKTOP_UPDATE_FACTS_LIMIT = 64;
 export const DesktopUpdateFact = Schema.Struct({
   id: TrimmedNonEmptyString,
@@ -405,6 +405,7 @@ export const DesktopUpdateFact = Schema.Struct({
     "app.update.outcome",
     "app.update.summary",
     "app.startup.timing",
+    "app.install.timing",
     "app.background.summary",
     "app.background.event",
   ]),
