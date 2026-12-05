@@ -5,9 +5,11 @@ import {
   OrchestrationV2ProviderCapabilities,
   type OrchestrationV2GoalCommand,
   type OrchestrationV2ProviderGoalStatus,
+  type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   ProviderInstanceId,
+  type ProviderTurnId,
   ThreadId,
 } from "@t3tools/contracts";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
@@ -167,6 +169,103 @@ export function canForkBusySourceNatively(
     (hasNativeTurnBoundary || !capabilities.turns.exposesNativeTurnId)
   );
 }
+
+// SCIENT-FORK:START — T3's fork rules, moved out of the Orchestrator's fork dispatch so Scient's
+// frozen forks decide with the same rules, at dispatch and again just before the native clone.
+/** What a fork decision knows about the source conversation at the fork point. */
+export interface ForkSourceFacts {
+  readonly hasStrongNativeSource: boolean;
+  readonly hasNativeTurnBoundary: boolean;
+  readonly fromSpecificTurn: boolean;
+  /** Later source runs are still active. */
+  readonly sourceBusy: boolean;
+}
+
+/** Agents can advertise native forks only when a session negotiates them. */
+export function negotiatedForkCapabilities(input: {
+  readonly source: Pick<OrchestrationV2ThreadProjection, "providerSessions"> | null;
+  readonly sourceProviderThread: OrchestrationV2ProviderThread | undefined;
+  readonly targetInstanceId: ProviderInstanceId;
+  readonly capabilities: OrchestrationV2ProviderCapabilities;
+}): OrchestrationV2ProviderCapabilities {
+  return (
+    input.source?.providerSessions.find(
+      (session) =>
+        session.id === input.sourceProviderThread?.providerSessionId &&
+        session.providerInstanceId === input.targetInstanceId,
+    )?.capabilities ?? input.capabilities
+  );
+}
+
+export function forkSourceFacts(input: {
+  readonly source: Pick<
+    OrchestrationV2ThreadProjection,
+    "runs" | "attempts" | "providerTurns"
+  > | null;
+  readonly sourceRun: OrchestrationV2Run | null;
+  readonly sourceProviderThread: OrchestrationV2ProviderThread | undefined;
+  readonly sourceProviderTurnId: ProviderTurnId | undefined;
+  readonly capabilities: OrchestrationV2ProviderCapabilities;
+}): ForkSourceFacts {
+  const { source, sourceRun } = input;
+  const sourceRunsAfterFork =
+    source === null
+      ? []
+      : source.runs.filter(
+          (candidate) => sourceRun === null || candidate.ordinal > sourceRun.ordinal,
+        );
+  const sourceProviderTurn = source?.providerTurns.find(
+    (turn) => turn.id === input.sourceProviderTurnId,
+  );
+  // A fork from the provider thread's newest turn forks the session head, which every native fork supports.
+  const rolledBackRunIds = new Set(
+    sourceRunsAfterFork.filter((run) => run.status === "rolled_back").map((run) => run.id),
+  );
+  const fromSpecificTurn =
+    sourceProviderTurn === undefined
+      ? sourceRunsAfterFork.length > 0
+      : (source?.providerTurns.some(
+          (turn) =>
+            turn.providerThreadId === sourceProviderTurn.providerThreadId &&
+            turn.ordinal > sourceProviderTurn.ordinal &&
+            !source.attempts.some(
+              (attempt) => attempt.id === turn.runAttemptId && rolledBackRunIds.has(attempt.runId),
+            ),
+        ) ?? false);
+  // Without truncation, rolling back a later run swaps in an empty native session.
+  const sourceSessionLostForkHistory =
+    !input.capabilities.checkpointing.providerCanRollbackConversation &&
+    sourceRunsAfterFork.some((run) => run.status === "rolled_back");
+  return {
+    hasStrongNativeSource:
+      input.sourceProviderThread?.nativeThreadRef?.strength === "strong" &&
+      !sourceSessionLostForkHistory,
+    hasNativeTurnBoundary: sourceProviderTurn?.nativeTurnRef != null,
+    fromSpecificTurn,
+    sourceBusy: sourceRunsAfterFork.some(isActiveRun),
+  };
+}
+
+export function canForkNatively(
+  input: ForkSourceFacts & {
+    readonly capabilities: OrchestrationV2ProviderCapabilities;
+    readonly sameProvider: boolean;
+    readonly sourceRunStatus: OrchestrationV2Run["status"];
+  },
+): boolean {
+  // Unsuccessful runs may lack native cursors; fork bounded transcripts to exclude later turns.
+  return (
+    (input.sourceRunStatus === "completed" || input.sourceRunStatus === "waiting") &&
+    input.sameProvider &&
+    input.hasStrongNativeSource &&
+    (!input.sourceBusy ||
+      canForkBusySourceNatively(input.capabilities, input.hasNativeTurnBoundary)) &&
+    input.capabilities.threads.canForkThread &&
+    (!input.fromSpecificTurn || input.capabilities.threads.canForkFromTurn) &&
+    input.capabilities.identity.nativeThreadIds === "strong"
+  );
+}
+// SCIENT-FORK:END
 
 /** The run a follow-up to a finished child binds to: the latest active one, else the last that ran. */
 export function followUpOwnerRun(
@@ -436,18 +535,8 @@ const ensureContextHandoff: CommandPolicyV2Shape["ensureContextHandoff"] = (inpu
 };
 
 const decideForkExecution: CommandPolicyV2Shape["decideForkExecution"] = (input) => {
-  // Unsuccessful runs may lack native cursors; fork bounded transcripts to exclude later turns.
-  const canForkNatively =
-    (input.sourceRunStatus === "completed" || input.sourceRunStatus === "waiting") &&
-    input.sameProvider &&
-    input.hasStrongNativeSource &&
-    (!input.sourceBusy ||
-      canForkBusySourceNatively(input.capabilities, input.hasNativeTurnBoundary)) &&
-    input.capabilities.threads.canForkThread &&
-    (!input.fromSpecificTurn || input.capabilities.threads.canForkFromTurn) &&
-    input.capabilities.identity.nativeThreadIds === "strong";
-
-  if (canForkNatively) {
+  // SCIENT-FORK: the native-fork rule is shared with Scient's frozen forks.
+  if (canForkNatively(input)) {
     return Effect.succeed("native_fork");
   }
 

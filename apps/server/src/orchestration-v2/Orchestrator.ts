@@ -137,6 +137,7 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import {
+  frozenForkDecisionSource,
   frozenForkPortableReason,
   inheritedForkPrefixIsNative,
 } from "./scient-fork/ConversationForkNativeSource.ts";
@@ -191,9 +192,11 @@ import { CheckpointServiceV2 } from "./CheckpointService.ts";
 import {
   CommandPolicyV2,
   followUpOwnerRun,
+  forkSourceFacts,
   goalCommandStopsActiveRun,
   isActiveRun,
   isNativeMaintenanceCommand,
+  negotiatedForkCapabilities,
   providerSwitchWaitsForTurn,
   providerTurnCapabilities,
   resolveMessageDispatch,
@@ -10585,6 +10588,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }),
       ),
     );
+    // SCIENT-FORK:START — a frozen fork decides from its own source conversation; source records
+    // that are gone or unreadable leave its later turns unknown.
+    const frozenForkSource =
+      frozenFork && pendingForkTransfer !== undefined && frozenSource !== undefined
+        ? yield* projectionStore
+            .getThreadRecords(pendingForkTransfer.sourceThreadId, [
+              "runs",
+              "attempts",
+              "providerThreads",
+              "providerTurns",
+              "providerSessions",
+            ])
+            .pipe(
+              Effect.map((live) => frozenForkDecisionSource(frozenSource, live)),
+              Effect.orElseSucceed(() => undefined),
+            )
+        : undefined;
+    // T3's fork rules live in CommandPolicy, shared by every fork decision.
+    const forkSource = sourceProjection ?? frozenForkSource ?? null;
+    const forkCapabilities = negotiatedForkCapabilities({
+      source: forkSource,
+      sourceProviderThread,
+      targetInstanceId: modelSelection.instanceId,
+      capabilities,
+    });
+    const forkFacts = forkSourceFacts({
+      source: forkSource,
+      sourceRun,
+      sourceProviderThread,
+      sourceProviderTurnId,
+      capabilities: forkCapabilities,
+    });
     const frozenPortableReason =
       frozenFork && pendingForkTransfer !== undefined
         ? frozenForkPortableReason({
@@ -10593,45 +10628,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             sourceRunId: pendingForkTransfer.sourcePoint.runId,
             targetInstanceId: modelSelection.instanceId,
             targetDriver: adapter.driver,
-            capabilities,
+            capabilities: forkCapabilities,
+            decisionSource: frozenForkSource,
           })
         : undefined;
+    // SCIENT-FORK:END
     const sourceRunsAfterFork =
       sourceProjection === null
         ? []
         : sourceProjection.runs.filter(
             (candidate) => sourceRun === null || candidate.ordinal > sourceRun.ordinal,
           );
-    const sourceProviderTurn = sourceProjection?.providerTurns.find(
-      (turn) => turn.id === sourceProviderTurnId,
-    );
-    // A fork from the provider thread's newest turn forks the session head, which every native fork supports.
-    const rolledBackRunIds = new Set(
-      sourceRunsAfterFork.filter((run) => run.status === "rolled_back").map((run) => run.id),
-    );
-    const forkFromSpecificTurn =
-      sourceProviderTurn === undefined
-        ? sourceRunsAfterFork.length > 0
-        : (sourceProjection?.providerTurns.some(
-            (turn) =>
-              turn.providerThreadId === sourceProviderTurn.providerThreadId &&
-              turn.ordinal > sourceProviderTurn.ordinal &&
-              !sourceProjection.attempts.some(
-                (attempt) =>
-                  attempt.id === turn.runAttemptId && rolledBackRunIds.has(attempt.runId),
-              ),
-          ) ?? false);
-    // Agents can advertise native forks only when a session negotiates them.
-    const forkCapabilities =
-      sourceProjection?.providerSessions.find(
-        (session) =>
-          session.id === sourceProviderThread?.providerSessionId &&
-          session.providerInstanceId === modelSelection.instanceId,
-      )?.capabilities ?? capabilities;
-    // Without truncation, rolling back a later run swaps in an empty native session.
-    const sourceSessionLostForkHistory =
-      !forkCapabilities.checkpointing.providerCanRollbackConversation &&
-      sourceRunsAfterFork.some((run) => run.status === "rolled_back");
     const forkExecution =
       frozenFork && frozenPortableReason !== undefined
         ? yield* mapDispatchError(command)(
@@ -10653,13 +10660,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 capabilities: forkCapabilities,
                 sameProvider:
                   pendingForkTransfer.sourceProviderInstanceId === modelSelection.instanceId,
-                hasStrongNativeSource:
-                  sourceProviderThread?.nativeThreadRef?.strength === "strong" &&
-                  !sourceSessionLostForkHistory,
-                hasNativeTurnBoundary: sourceProviderTurn?.nativeTurnRef != null,
                 sourceRunStatus: sourceRun.status,
-                fromSpecificTurn: forkFromSpecificTurn,
-                sourceBusy: sourceRunsAfterFork.some(isActiveRun),
+                // SCIENT-FORK: hasStrongNativeSource, hasNativeTurnBoundary, fromSpecificTurn, sourceBusy.
+                ...forkFacts,
               }),
             );
     const canResolveForkNatively = forkExecution === "native_fork";
@@ -10672,7 +10675,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           threadId: command.threadId,
           providerInstanceId: modelSelection.instanceId,
           capabilities: forkCapabilities,
-          fromSpecificTurn: forkFromSpecificTurn,
+          fromSpecificTurn: forkFacts.fromSpecificTurn,
         }),
       );
     }
