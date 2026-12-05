@@ -68,6 +68,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
+import { readPodcastDocument } from "@t3tools/shared/podcastDocument";
 import { AuthFilesystemWriteScope } from "@t3tools/contracts";
 import {
   VirtualizedFile,
@@ -1913,16 +1914,7 @@ function FilePreviewPanelContent({
   const isMarkdownPreview = relativePath ? isMarkdownPreviewFile(relativePath) : false;
   const isRichMarkdown = relativePath ? isScientMarkdownDocumentPath(relativePath) : false;
   const isMarkdownDocument = isMarkdownPreview || isRichMarkdown;
-  const isPodcastDocument =
-    attachment === undefined &&
-    !isHostFile &&
-    relativePath?.toLowerCase().endsWith(".podcast.md") === true;
   const [podcastView, setPodcastView] = useState<{ path: string; podcast: boolean }>();
-  const showPodcast =
-    isPodcastDocument &&
-    (podcastView && podcastView.path === relativePath
-      ? podcastView.podcast
-      : fileCitation === undefined && revealLine === null);
   // SCIENT-FORK:START — attachments and files outside the project keep the read-only preview.
   const isProjectNotebook = !isHostFile && isScientNotebookFile(relativePath);
   // SCIENT-FORK:END
@@ -2124,6 +2116,21 @@ function FilePreviewPanelContent({
     hostOs,
     m,
   );
+  // SCIENT-FORK:START — saved episodes are Markdown in Podcasts/ whose front matter is a podcast.
+  const isPodcastDocument =
+    attachment === undefined &&
+    !isHostFile &&
+    relativePath !== null &&
+    (relativePath.toLowerCase().endsWith(".podcast.md") ||
+      (/^Podcasts\/[^/]+\.md$/iu.test(relativePath) &&
+        file.data !== null &&
+        readPodcastDocument(file.data.contents) !== undefined));
+  const showPodcast =
+    isPodcastDocument &&
+    (podcastView && podcastView.path === relativePath
+      ? podcastView.podcast
+      : fileCitation === undefined && revealLine === null);
+  // SCIENT-FORK:END
   const compiledRevealRevision =
     latexSourceReveal?.id === revealRequestId ? latexSourceReveal.revision : null;
   const [rejectedCompiledReveal, setRejectedCompiledReveal] = useState<number | null>(null);
