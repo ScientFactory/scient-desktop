@@ -3,6 +3,7 @@ import {
   OrchestrationV2ProviderTurnJson,
   OrchestrationV2RunJson,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2Run,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
@@ -14,6 +15,12 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import {
+  canForkBusySourceNatively,
+  canForkNatively,
+  forkSourceFacts,
+  isActiveRun,
+} from "../CommandPolicy.ts";
 import type { ConversationForkSource } from "./ConversationForkPlan.ts";
 
 export type FrozenConversationForkNativeSource = OrchestrationV2FrozenForkSource;
@@ -47,6 +54,8 @@ export function frozenForkPortableReason(input: {
   readonly targetInstanceId: ProviderInstanceId;
   readonly targetDriver: ProviderDriverKind;
   readonly capabilities: OrchestrationV2ProviderCapabilities;
+  /** From `frozenForkDecisionSource`; undefined when the source records are gone or unreadable. */
+  readonly decisionSource: FrozenForkDecisionSource | undefined;
 }): string | undefined {
   const frozen = input.frozenSource;
   if (frozen === undefined) return "The frozen prefix lacks complete native ownership evidence.";
@@ -96,12 +105,25 @@ export function frozenForkPortableReason(input: {
   ) {
     return "The selected provider differs from the frozen source provider scope.";
   }
+  // Adapters find the boundary from the turns after it, so unknown later turns cannot prove one.
+  if (input.decisionSource === undefined) {
+    return "The source conversation could not be read to confirm the native fork boundary.";
+  }
   if (
-    !input.capabilities.threads.canForkThread ||
-    !input.capabilities.threads.canForkFromTurn ||
-    input.capabilities.identity.nativeThreadIds !== "strong"
+    !canForkNatively({
+      ...forkSourceFacts({
+        source: input.decisionSource,
+        sourceRun: run,
+        sourceProviderThread: thread,
+        sourceProviderTurnId: turn.id,
+        capabilities: input.capabilities,
+      }),
+      capabilities: input.capabilities,
+      sameProvider: true,
+      sourceRunStatus: run.status,
+    })
   ) {
-    return "The selected provider cannot reproduce an exact native turn fork.";
+    return "The selected provider cannot fork the source conversation natively at this point.";
   }
   return undefined;
 }
@@ -257,26 +279,76 @@ export function providerTurnsOutsideRolledBackRuns(
   );
 }
 
-/** Turns handed to the adapter's native clone. Adapters find a turn boundary from the
- * turns after it (Kiro forks the head when none follows, Pi cuts at the next turn), but
- * the frozen prefix holds only retained turns, so the source's later live turns are added,
- * without the turns of runs an undo rolled back after the fork was frozen. */
-export function frozenForkSourceTurns(
+export type FrozenForkDecisionSource = Pick<
+  OrchestrationV2ThreadProjection,
+  "runs" | "attempts" | "providerTurns" | "providerThreads"
+>;
+
+/** The frozen native session a fork clones: only runs that ran in it count, and its turns are the
+ * frozen turns plus the later ones still in it. Adapters cut at a boundary from the turns after it
+ * (Kiro forks the head when none follows), so the fork decision and the native clone read this
+ * same list. */
+export function frozenForkDecisionSource<Live extends FrozenForkDecisionSource>(
   frozen: FrozenConversationForkNativeSource,
-  liveSource: Pick<OrchestrationV2ThreadProjection, "runs" | "attempts" | "providerTurns">,
-): ReadonlyArray<OrchestrationV2ProviderTurn> {
+  live: Live,
+): Live {
+  const thread = frozen.sourceProviderThread;
+  const frozenNativeId = thread.nativeThreadRef?.nativeId;
+  const ranInFrozenSession = (run: OrchestrationV2Run) => {
+    const attempts = live.attempts.filter((attempt) => attempt.runId === run.id);
+    return attempts.length === 0
+      ? run.providerThreadId === thread.id
+      : attempts.some(
+          (attempt) =>
+            attempt.providerThreadId === thread.id &&
+            (attempt.nativeThreadId === undefined || attempt.nativeThreadId === frozenNativeId),
+        );
+  };
   const boundary = frozen.sourceProviderTurns.find((turn) => turn.id === frozen.providerTurnId);
-  if (boundary === undefined) return frozen.sourceProviderTurns;
   const frozenIds = new Set(frozen.sourceProviderTurns.map((turn) => turn.id));
-  return [
-    ...frozen.sourceProviderTurns,
-    ...providerTurnsOutsideRolledBackRuns(liveSource).filter(
-      (turn) =>
-        turn.providerThreadId === frozen.sourceProviderThread.id &&
-        turn.ordinal > boundary.ordinal &&
-        !frozenIds.has(turn.id),
-    ),
-  ];
+  // An undo truncates the session in place only while the source still runs in it; an undo that
+  // moved the source to a new session (Pi, ACP) leaves the undone turns in the frozen one.
+  const stillCurrent =
+    live.providerThreads.find((candidate) => candidate.id === thread.id)?.nativeThreadRef
+      ?.nativeId === frozenNativeId;
+  return {
+    ...live,
+    runs: live.runs.filter(ranInFrozenSession),
+    providerTurns: [
+      ...frozen.sourceProviderTurns,
+      ...(boundary === undefined
+        ? []
+        : (stillCurrent ? providerTurnsOutsideRolledBackRuns(live) : live.providerTurns).filter(
+            (turn) =>
+              turn.providerThreadId === thread.id &&
+              turn.ordinal > boundary.ordinal &&
+              !frozenIds.has(turn.id),
+          )),
+    ],
+  };
+}
+
+/** T3 forks a running source natively only where the agent cuts at the boundary's own id (Codex,
+ * Claude), so their clones hold no later turn whatever the source does meanwhile. */
+export function frozenForkCutsExactly(
+  frozen: FrozenConversationForkNativeSource,
+  capabilities: OrchestrationV2ProviderCapabilities,
+): boolean {
+  const boundary = frozen.sourceProviderTurns.find((turn) => turn.id === frozen.providerTurnId);
+  return canForkBusySourceNatively(capabilities, boundary?.nativeTurnRef != null);
+}
+
+/** Whether a run started in the frozen session between two reads: a new run, or one that was
+ * not active and has moved on. A run is recorded before its agent gets the prompt, so a clone
+ * taken while none started holds no later turn. A run already active may only finish. */
+export function frozenForkRunStarted(
+  before: FrozenForkDecisionSource,
+  after: FrozenForkDecisionSource,
+): boolean {
+  return after.runs.some((run) => {
+    const prior = before.runs.find((candidate) => candidate.id === run.id);
+    return prior === undefined || (!isActiveRun(prior) && prior.status !== run.status);
+  });
 }
 
 /** A completed clone owns the inherited prefix even if its first local

@@ -24,8 +24,9 @@ import * as Schema from "effect/Schema";
 import { emptyProjection } from "../ProjectionStore.ts";
 import {
   freezeConversationForkNativeSource,
+  frozenForkDecisionSource,
   frozenForkPortableReason,
-  frozenForkSourceTurns,
+  frozenForkRunStarted,
 } from "./ConversationForkNativeSource.ts";
 import { CodexProviderCapabilitiesV2 } from "../Adapters/CodexAdapterV2.ts";
 import type { ConversationForkSource } from "./ConversationForkPlan.ts";
@@ -216,14 +217,22 @@ it("hands the native clone the source's live turns after the frozen boundary", (
     input.projection.providerTurns[1]!,
     otherThreadTurn,
   ];
-  const turns = frozenForkSourceTurns(frozen, { ...input.projection, providerTurns: liveTurns });
+  const turns = frozenForkDecisionSource(frozen, {
+    ...input.projection,
+    providerTurns: liveTurns,
+  }).providerTurns;
   assert.deepEqual(
     turns.map((turn) => turn.id),
     [ProviderTurnId.make("turn-1"), ProviderTurnId.make("turn-2")],
   );
   assert.equal(turns[0]?.nativeTurnRef?.nativeId, "native-turn-1");
   assert.deepEqual(
-    frozenForkSourceTurns(frozen, { runs: [], attempts: [], providerTurns: [] }),
+    frozenForkDecisionSource(frozen, {
+      runs: [],
+      attempts: [],
+      providerTurns: [],
+      providerThreads: [],
+    }).providerTurns,
     frozen.sourceProviderTurns,
   );
 });
@@ -244,6 +253,7 @@ it("leaves out the live turns of runs an undo rolled back after the fork was fro
     activeAttemptId: RunAttemptId.make("attempt-3"),
   };
   const liveSource = {
+    providerThreads: input.projection.providerThreads,
     runs: [
       input.projection.runs[0]!,
       { ...input.projection.runs[1]!, status: "rolled_back" as const },
@@ -264,7 +274,7 @@ it("leaves out the live turns of runs an undo rolled back after the fork was fro
     ],
   };
   assert.deepEqual(
-    frozenForkSourceTurns(result.frozenSource, liveSource).map((turn) => turn.id),
+    frozenForkDecisionSource(result.frozenSource, liveSource).providerTurns.map((turn) => turn.id),
     [ProviderTurnId.make("turn-1"), ProviderTurnId.make("turn-3")],
   );
 });
@@ -294,6 +304,7 @@ it("rechecks exact source boundary and destination instance, driver and native c
     targetInstanceId: instanceId,
     targetDriver: driver,
     capabilities: CodexProviderCapabilitiesV2,
+    decisionSource: frozenForkDecisionSource(decision.frozenSource, source.projection),
   };
   assert.isUndefined(frozenForkPortableReason(input));
   assert.isString(
@@ -313,9 +324,263 @@ it("rechecks exact source boundary and destination instance, driver and native c
       ...input,
       capabilities: {
         ...input.capabilities,
-        threads: { ...input.capabilities.threads, canForkFromTurn: false },
+        threads: { ...input.capabilities.threads, canForkThread: false },
       },
     }),
+  );
+});
+
+it("forks the source head without turn-level forks only while the boundary is its latest turn", () => {
+  const source = fixture();
+  const decision = freezeConversationForkNativeSource(source);
+  if (decision.strategy !== "native_fork") return assert.fail(decision.reason);
+  const headOnly = {
+    ...CodexProviderCapabilitiesV2,
+    threads: { ...CodexProviderCapabilitiesV2.threads, canForkFromTurn: false },
+  };
+  const input = {
+    frozenSource: decision.frozenSource,
+    sourceThreadId: threadId,
+    sourceRunId: source.boundaryRunId,
+    targetInstanceId: instanceId,
+    targetDriver: driver,
+    capabilities: headOnly,
+    decisionSource: frozenForkDecisionSource(decision.frozenSource, source.projection),
+  };
+  assert.isUndefined(frozenForkPortableReason(input));
+  const laterRun: OrchestrationV2Run = {
+    ...source.projection.runs[1]!,
+    id: RunId.make("run-3"),
+    ordinal: 3,
+    activeAttemptId: RunAttemptId.make("attempt-3"),
+  };
+  const laterAttempt = {
+    ...source.projection.attempts[1]!,
+    id: RunAttemptId.make("attempt-3"),
+    runId: laterRun.id,
+  };
+  const laterTurn = {
+    ...source.projection.providerTurns[1]!,
+    id: ProviderTurnId.make("turn-3"),
+    runAttemptId: laterAttempt.id,
+    ordinal: 3,
+  };
+  const advanced = {
+    providerThreads: source.projection.providerThreads,
+    runs: [...source.projection.runs, laterRun],
+    attempts: [...source.projection.attempts, laterAttempt],
+    providerTurns: [...source.projection.providerTurns, laterTurn],
+  };
+  // The source moved on: the boundary is an earlier point, which needs an exact turn fork.
+  assert.isString(
+    frozenForkPortableReason({
+      ...input,
+      decisionSource: frozenForkDecisionSource(decision.frozenSource, advanced),
+    }),
+  );
+  assert.isUndefined(
+    frozenForkPortableReason({
+      ...input,
+      capabilities: CodexProviderCapabilitiesV2,
+      decisionSource: frozenForkDecisionSource(decision.frozenSource, advanced),
+    }),
+  );
+  // An undo that truncated the native conversation leaves the boundary at its head again.
+  const undone = {
+    ...advanced,
+    runs: [...source.projection.runs, { ...laterRun, status: "rolled_back" as const }],
+  };
+  assert.isUndefined(
+    frozenForkPortableReason({
+      ...input,
+      decisionSource: frozenForkDecisionSource(decision.frozenSource, undone),
+    }),
+  );
+  // Without truncation the undone turn stays in the native conversation.
+  const keepsUndone = {
+    ...headOnly,
+    checkpointing: {
+      ...headOnly.checkpointing,
+      providerCanRollbackConversation: false,
+    },
+  };
+  assert.isString(
+    frozenForkPortableReason({
+      ...input,
+      capabilities: keepsUndone,
+      decisionSource: frozenForkDecisionSource(decision.frozenSource, undone),
+    }),
+  );
+  assert.isUndefined(frozenForkPortableReason({ ...input, capabilities: keepsUndone }));
+  // An unreadable source leaves later turns unknown, so the boundary is not proven to be the head.
+  assert.isString(frozenForkPortableReason({ ...input, decisionSource: undefined }));
+});
+
+it("ignores rollbacks outside the frozen native conversation", () => {
+  const source = fixture();
+  const decision = freezeConversationForkNativeSource(source);
+  if (decision.strategy !== "native_fork") return assert.fail(decision.reason);
+  const keepsUndone = {
+    ...CodexProviderCapabilitiesV2,
+    checkpointing: {
+      ...CodexProviderCapabilitiesV2.checkpointing,
+      providerCanRollbackConversation: false,
+    },
+  };
+  const otherProviderThreadId = ProviderThreadId.make("other-provider-thread");
+  const undoneRun: OrchestrationV2Run = {
+    ...source.projection.runs[1]!,
+    id: RunId.make("run-3"),
+    ordinal: 3,
+    providerThreadId: otherProviderThreadId,
+    activeAttemptId: RunAttemptId.make("attempt-3"),
+    status: "rolled_back",
+  };
+  const undoneAttempt: OrchestrationV2RunAttempt = {
+    ...source.projection.attempts[1]!,
+    id: RunAttemptId.make("attempt-3"),
+    runId: undoneRun.id,
+    providerThreadId: otherProviderThreadId,
+    nativeThreadId: "other-native-thread",
+  };
+  const withUndone = (run: OrchestrationV2Run, attempt: OrchestrationV2RunAttempt) => ({
+    providerThreads: source.projection.providerThreads,
+    runs: [...source.projection.runs, run],
+    attempts: [...source.projection.attempts, attempt],
+    providerTurns: source.projection.providerTurns,
+  });
+  const reason = (liveSource: ReturnType<typeof withUndone>) =>
+    frozenForkPortableReason({
+      frozenSource: decision.frozenSource,
+      sourceThreadId: threadId,
+      sourceRunId: source.boundaryRunId,
+      targetInstanceId: instanceId,
+      targetDriver: driver,
+      capabilities: keepsUndone,
+      decisionSource: frozenForkDecisionSource(decision.frozenSource, liveSource),
+    });
+  // The source switched to another provider thread and undid a run there.
+  assert.isUndefined(reason(withUndone(undoneRun, undoneAttempt)));
+  // The same provider thread, after its native conversation was replaced.
+  assert.isUndefined(
+    reason(withUndone({ ...undoneRun, providerThreadId }, { ...undoneAttempt, providerThreadId })),
+  );
+  // An undo inside the frozen native conversation still leaves its turns there.
+  assert.isString(
+    reason(
+      withUndone(
+        { ...undoneRun, providerThreadId },
+        { ...undoneAttempt, providerThreadId, nativeThreadId: "native-thread" },
+      ),
+    ),
+  );
+});
+
+it("keeps undone turns for the clone once an undo moved the source to a new session", () => {
+  const source = fixture();
+  const decision = freezeConversationForkNativeSource({
+    ...source,
+    retainedSourceItems: source.retainedSourceItems.slice(0, 1),
+    boundaryRunId: RunId.make("run-1"),
+  });
+  if (decision.strategy !== "native_fork") return assert.fail(decision.reason);
+  const undone = {
+    ...source.projection,
+    runs: [
+      source.projection.runs[0]!,
+      { ...source.projection.runs[1]!, status: "rolled_back" as const },
+    ],
+  };
+  const turnIds = (live: typeof undone) =>
+    frozenForkDecisionSource(decision.frozenSource, live).providerTurns.map((turn) => turn.id);
+  // Undone in place: turn 2 left the frozen session.
+  assert.deepEqual(turnIds(undone), [ProviderTurnId.make("turn-1")]);
+  // Pi undoes by moving to a new session file; the frozen file still holds turn 2, so the clone
+  // must cut before it.
+  const moved = {
+    ...undone,
+    providerThreads: [
+      {
+        ...source.projection.providerThreads[0]!,
+        nativeThreadRef: {
+          driver,
+          nativeId: "native-thread-after-undo",
+          strength: "strong" as const,
+        },
+      },
+    ],
+  };
+  assert.deepEqual(turnIds(moved), [ProviderTurnId.make("turn-1"), ProviderTurnId.make("turn-2")]);
+});
+
+it("keeps a clone unless a source run started while it was made", () => {
+  const { projection } = fixture();
+  const view = (runs: typeof projection.runs) => ({
+    runs,
+    attempts: projection.attempts,
+    providerThreads: projection.providerThreads,
+    providerTurns: projection.providerTurns,
+  });
+  const [first, second] = projection.runs;
+  const third = { ...second!, id: RunId.make("run-3"), ordinal: 3 };
+  const before = view([first!, second!, { ...third, status: "running" as const }]);
+  assert.isFalse(frozenForkRunStarted(before, before));
+  // A run that was already running only finished: a busy Codex or Claude fork keeps its clone.
+  assert.isFalse(
+    frozenForkRunStarted(before, view([first!, second!, { ...third, status: "completed" }])),
+  );
+  const fourth = { ...second!, id: RunId.make("run-4"), ordinal: 4, status: "starting" as const };
+  assert.isTrue(frozenForkRunStarted(before, view([...before.runs, fourth])));
+  const queued = view([first!, second!, { ...third, status: "queued" as const }]);
+  assert.isTrue(frozenForkRunStarted(queued, before));
+});
+
+it("forks a busy source natively only when the agent can fork while its conversation runs", () => {
+  const source = fixture();
+  const decision = freezeConversationForkNativeSource(source);
+  if (decision.strategy !== "native_fork") return assert.fail(decision.reason);
+  const runningRun: OrchestrationV2Run = {
+    ...source.projection.runs[1]!,
+    id: RunId.make("run-3"),
+    ordinal: 3,
+    activeAttemptId: RunAttemptId.make("attempt-3"),
+    status: "running",
+    completedAt: null,
+  };
+  const runningAttempt: OrchestrationV2RunAttempt = {
+    ...source.projection.attempts[1]!,
+    id: RunAttemptId.make("attempt-3"),
+    runId: runningRun.id,
+    status: "running",
+    completedAt: null,
+  };
+  const busy = (run: OrchestrationV2Run, attempt: OrchestrationV2RunAttempt) => ({
+    providerThreads: source.projection.providerThreads,
+    runs: [...source.projection.runs, run],
+    attempts: [...source.projection.attempts, attempt],
+    providerTurns: source.projection.providerTurns,
+  });
+  const reason = (live: ReturnType<typeof busy>, canForkWhileSourceRunning: boolean) =>
+    frozenForkPortableReason({
+      frozenSource: decision.frozenSource,
+      sourceThreadId: threadId,
+      sourceRunId: source.boundaryRunId,
+      targetInstanceId: instanceId,
+      targetDriver: driver,
+      capabilities: {
+        ...CodexProviderCapabilitiesV2,
+        threads: { ...CodexProviderCapabilitiesV2.threads, canForkWhileSourceRunning },
+      },
+      decisionSource: frozenForkDecisionSource(decision.frozenSource, live),
+    });
+  assert.isUndefined(reason(busy(runningRun, runningAttempt), true));
+  assert.isString(reason(busy(runningRun, runningAttempt), false));
+  // A run busy in another native conversation leaves the frozen one quiet.
+  assert.isUndefined(
+    reason(
+      busy(runningRun, { ...runningAttempt, nativeThreadId: "replaced-native-thread" }),
+      false,
+    ),
   );
 });
 
@@ -458,6 +723,7 @@ it("freezes Claude turns at their reply cursors, whatever ids the reply items ca
       targetInstanceId: instanceId,
       targetDriver: claudeDriver,
       capabilities: CodexProviderCapabilitiesV2,
+      decisionSource: frozenForkDecisionSource(decision.frozenSource, input.projection),
     }),
   );
   // Sources frozen before this change still carry the proof record they no longer need.
