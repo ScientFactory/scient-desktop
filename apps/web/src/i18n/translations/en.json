@@ -2684,6 +2684,26 @@
       }
     ]
   ],
+  "e87bc69ee114c678": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Used podcasts ", ["count"], " time"],
+        "other": ["Used podcasts ", ["count"], " times"]
+      }
+    ]
+  ],
+  "b835f2daff5cc77f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to use podcasts ", ["count"], " time"],
+        "other": ["Tried to use podcasts ", ["count"], " times"]
+      }
+    ]
+  ],
   "79fb14c5fccbe041": [
     [
       "count",
@@ -21450,7 +21470,7 @@
   "53893f6abff70b43": "beta fast worktree checkout clone apfs copy-on-write cache macos speed",
   "0a987d7741f12045": "Narrate with",
   "2403b8e0c4ceeb4c": "podcast narration text to speech TTS voice model Kokoro audio",
-  "d1eea918f6ecb99a": "Transcribe recordings with",
+  "701b134509ad4fbc": "Recording engine",
   "e568740d30adde6d": "recordings default engine language lecture meeting audio transcript speech to text",
   "fc2a9da021b9fa48": "Dictate with",
   "7980d0b2268783f3": "send microphone audio dictation destination speech voice stt transcription environment machine consent privacy cloud OpenAI Grok OpenRouter",
@@ -26963,7 +26983,7 @@
   "5d2c53c60203b3c9": "Finishing the file save",
   "4471f9bd87defe4a": "Scient will continue automatically when the file is safely saved. Resolve the file notice if saving cannot finish.",
   "83b26a5629041eec": "The workspace write failed.",
-  "2081df7208bd1d5b": "New document",
+  "0475363ab0dea4b0": "New",
   "7b4c11e7e45709cc": "Connect an external folder",
   "9d24bd9075b73321": "Workspace directory could not be loaded.",
   "ba16579466c17d2f": "All workspace internals",
@@ -35124,7 +35144,6 @@
   "04d2234944b78c86": "Used when an agent starts a transcription. Choose a language or use automatic detection.",
   "bf17f5dcf894a8ae": "Recording language",
   "471574128545f48e": "Automatic detection",
-  "701b134509ad4fbc": "Recording engine",
   "af26a3df8a39088d": "Correction default",
   "68fd3864f9c7e9e8": "When a transcription finishes",
   "0c59ed9d7549eefc": "Notify me",

@@ -2390,6 +2390,26 @@
       }
     ]
   ],
+  "e87bc69ee114c678": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Used podcasts ", ["count"], " time"],
+        "other": ["Used podcasts ", ["count"], " times"]
+      }
+    ]
+  ],
+  "b835f2daff5cc77f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to use podcasts ", ["count"], " time"],
+        "other": ["Tried to use podcasts ", ["count"], " times"]
+      }
+    ]
+  ],
   "79fb14c5fccbe041": [
     [
       "count",
@@ -20635,7 +20655,7 @@
   "53893f6abff70b43": "베타 빠른 워크트리 체크아웃 복제 apfs copy-on-write 캐시 macOS 속도",
   "0a987d7741f12045": "내레이션 엔진",
   "2403b8e0c4ceeb4c": "podcast 이야기 텍스트에서 연설 TTS 음성 모델 코코로 오디오",
-  "d1eea918f6ecb99a": "녹음을 전송하여",
+  "701b134509ad4fbc": "Recording engine",
   "e568740d30adde6d": "녹음 기본 엔진 언어 강의 회의 오디오 번역 연설 텍스트",
   "fc2a9da021b9fa48": "받아쓰기 엔진",
   "7980d0b2268783f3": "마이크 오디오 보내기 받아쓰기 대상 음성 stt 받아쓰기 환경 머신 동의 개인정보 클라우드 OpenAI Grok OpenRouter",
@@ -26001,7 +26021,7 @@
   "5d2c53c60203b3c9": "파일 저장을 마무리하는 중",
   "4471f9bd87defe4a": "파일이 안전하게 저장되면 Scient가 자동으로 계속합니다. 저장을 완료할 수 없으면 파일 알림을 해결하세요.",
   "83b26a5629041eec": "작업 영역 쓰기에 실패했습니다.",
-  "2081df7208bd1d5b": "새 문서",
+  "0475363ab0dea4b0": "New",
   "7b4c11e7e45709cc": "외부 폴더 연결",
   "9d24bd9075b73321": "작업 영역 디렉터리를 불러올 수 없습니다.",
   "ba16579466c17d2f": "모든 작업 영역 내부 파일",
@@ -33948,7 +33968,6 @@
   "04d2234944b78c86": "에이전트가 전사를 시작할 때 사용합니다. 언어를 선택하거나 자동 감지를 사용하세요.",
   "bf17f5dcf894a8ae": "Recording language",
   "471574128545f48e": "자동 감지",
-  "701b134509ad4fbc": "Recording engine",
   "af26a3df8a39088d": "Correction default",
   "68fd3864f9c7e9e8": "When a transcription finishes",
   "0c59ed9d7549eefc": "Notify me",

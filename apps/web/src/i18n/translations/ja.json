@@ -2435,6 +2435,26 @@
       }
     ]
   ],
+  "e87bc69ee114c678": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Used podcasts ", ["count"], " time"],
+        "other": ["Used podcasts ", ["count"], " times"]
+      }
+    ]
+  ],
+  "b835f2daff5cc77f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to use podcasts ", ["count"], " time"],
+        "other": ["Tried to use podcasts ", ["count"], " times"]
+      }
+    ]
+  ],
   "79fb14c5fccbe041": [
     [
       "count",
@@ -20763,7 +20783,7 @@
   "53893f6abff70b43": "ベータ 高速 ワークツリー チェックアウト クローン APFS コピーオンライト キャッシュ macOS 速度 fast worktree",
   "0a987d7741f12045": "読み上げエンジン",
   "2403b8e0c4ceeb4c": "ポッドカスト 講演テキスト スピーチ TTS 音声モデル Kokoro オーディオ",
-  "d1eea918f6ecb99a": "レコーディングを送信する",
+  "701b134509ad4fbc": "Recording engine",
   "e568740d30adde6d": "レコーディング デフォルト エンジン 言語講座 会議 オーディオ トランスクリプト スピーチ テキスト",
   "fc2a9da021b9fa48": "ディクテーションエンジン",
   "7980d0b2268783f3": "送信 マイク 音声 音声入力 送信先 発話 STT 文字起こし 環境 マシン 同意 プライバシー クラウド OpenAI Grok OpenRouter dictation",
@@ -26166,7 +26186,7 @@
   "5d2c53c60203b3c9": "ファイルの保存を完了しています",
   "4471f9bd87defe4a": "ファイルが安全に保存されると、Scient は自動で続行します。保存を完了できない場合は、ファイルの通知を解決してください。",
   "83b26a5629041eec": "ワークスペースへの書き込みに失敗しました。",
-  "2081df7208bd1d5b": "新しいドキュメント",
+  "0475363ab0dea4b0": "New",
   "7b4c11e7e45709cc": "外部フォルダーを接続",
   "9d24bd9075b73321": "ワークスペースのディレクトリを読み込めませんでした。",
   "ba16579466c17d2f": "ワークスペースの内部ファイルすべて",
@@ -34202,7 +34222,6 @@
   "04d2234944b78c86": "エージェントが文字起こしを開始するときに使用します。言語を選ぶか、自動検出を使用してください。",
   "bf17f5dcf894a8ae": "Recording language",
   "471574128545f48e": "自動検出",
-  "701b134509ad4fbc": "Recording engine",
   "af26a3df8a39088d": "Correction default",
   "68fd3864f9c7e9e8": "When a transcription finishes",
   "0c59ed9d7549eefc": "Notify me",

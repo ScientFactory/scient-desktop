@@ -3386,6 +3386,26 @@
       }
     ]
   ],
+  "e87bc69ee114c678": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Used podcasts ", ["count"], " time"],
+        "other": ["Used podcasts ", ["count"], " times"]
+      }
+    ]
+  ],
+  "b835f2daff5cc77f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to use podcasts ", ["count"], " time"],
+        "other": ["Tried to use podcasts ", ["count"], " times"]
+      }
+    ]
+  ],
   "79fb14c5fccbe041": [
     [
       "count",
@@ -23266,7 +23286,7 @@
   "53893f6abff70b43": "beta szybki worktree checkout klon apfs copy-on-write pamięć podręczna macos szybkość",
   "0a987d7741f12045": "Silnik narracji",
   "2403b8e0c4ceeb4c": "Podcast narracja tekst do mowy TTS głosowy model Kokoro audio",
-  "d1eea918f6ecb99a": "Przekazywanie nagrań z",
+  "701b134509ad4fbc": "Recording engine",
   "e568740d30adde6d": "nagrywanie domyślny silnik język wykład spotkanie audio transcript mówienie do tekstu",
   "fc2a9da021b9fa48": "Dyktuj za pomocą",
   "7980d0b2268783f3": "wyślij mikrofon audio dyktowanie cel mowa głos stt transkrypcja środowisko maszyna zgoda prywatność chmura OpenAI Grok OpenRouter",
@@ -29103,7 +29123,7 @@
   "5d2c53c60203b3c9": "Kończenie zapisu pliku",
   "4471f9bd87defe4a": "Scient będzie kontynuować automatycznie po bezpiecznym zapisaniu pliku. Jeśli zapis nie może się zakończyć, postępuj zgodnie z komunikatem dotyczącym pliku.",
   "83b26a5629041eec": "Zapis w obszarze roboczym się nie powiódł.",
-  "2081df7208bd1d5b": "Nowy dokument",
+  "0475363ab0dea4b0": "New",
   "7b4c11e7e45709cc": "Połącz zewnętrzny folder",
   "9d24bd9075b73321": "Nie udało się wczytać katalogu obszaru roboczego.",
   "ba16579466c17d2f": "Wszystkie wewnętrzne elementy obszaru roboczego",
@@ -38291,7 +38311,6 @@
   "04d2234944b78c86": "Używane, gdy agent rozpoczyna transkrypcję. Wybierz język lub użyj automatycznego wykrywania.",
   "bf17f5dcf894a8ae": "Recording language",
   "471574128545f48e": "Automatyczne wykrywanie",
-  "701b134509ad4fbc": "Recording engine",
   "af26a3df8a39088d": "Correction default",
   "68fd3864f9c7e9e8": "When a transcription finishes",
   "0c59ed9d7549eefc": "Notify me",

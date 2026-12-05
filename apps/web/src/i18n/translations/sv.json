@@ -2721,6 +2721,26 @@
       }
     ]
   ],
+  "e87bc69ee114c678": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Used podcasts ", ["count"], " time"],
+        "other": ["Used podcasts ", ["count"], " times"]
+      }
+    ]
+  ],
+  "b835f2daff5cc77f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to use podcasts ", ["count"], " time"],
+        "other": ["Tried to use podcasts ", ["count"], " times"]
+      }
+    ]
+  ],
   "79fb14c5fccbe041": [
     [
       "count",
@@ -21610,7 +21630,7 @@
   "53893f6abff70b43": "beta snabb worktree utcheckning klon apfs copy-on-write cache macos hastighet",
   "0a987d7741f12045": "Berättarröst",
   "2403b8e0c4ceeb4c": "podcast narration text till tal TTS röstmodell Kokoro ljud",
-  "d1eea918f6ecb99a": "Skriva inspelningar med",
+  "701b134509ad4fbc": "Recording engine",
   "e568740d30adde6d": "inspelningar standard motor språk föreläsning möte audio transcript tal till text",
   "fc2a9da021b9fa48": "Dikteringsmotor",
   "7980d0b2268783f3": "skicka mikrofonljud diktering mål tal röst stt transkribering miljö dator samtycke integritet moln OpenAI Grok OpenRouter",
@@ -27150,7 +27170,7 @@
   "5d2c53c60203b3c9": "Slutför sparningen av filen",
   "4471f9bd87defe4a": "Scient fortsätter automatiskt när filen har sparats säkert. Lös filmeddelandet om sparningen inte kan slutföras.",
   "83b26a5629041eec": "Skrivningen till arbetsytan misslyckades.",
-  "2081df7208bd1d5b": "Nytt dokument",
+  "0475363ab0dea4b0": "New",
   "7b4c11e7e45709cc": "Anslut en extern mapp",
   "9d24bd9075b73321": "Arbetsytans katalog kunde inte läsas in.",
   "ba16579466c17d2f": "Alla interna filer i arbetsytan",
@@ -35438,7 +35458,6 @@
   "04d2234944b78c86": "Används när en agent startar en transkribering. Välj språk eller använd automatisk identifiering.",
   "bf17f5dcf894a8ae": "Recording language",
   "471574128545f48e": "Automatisk identifiering",
-  "701b134509ad4fbc": "Recording engine",
   "af26a3df8a39088d": "Correction default",
   "68fd3864f9c7e9e8": "When a transcription finishes",
   "0c59ed9d7549eefc": "Notify me",
