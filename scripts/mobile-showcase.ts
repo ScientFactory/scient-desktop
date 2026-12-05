@@ -1243,7 +1243,7 @@ async function captureIos(
         const isLastAttempt = attempt === 1;
         try {
           // A fresh Expo build can spend over 30 s applying a bundled update; killing it returns to the launcher.
-          await waitForScene(isLastAttempt ? 120_000 : 240_000);
+          await waitForScene(120_000);
           break;
         } catch (error) {
           await saveIosFailureEvidence(simulator.udid, `${scene}-attempt${attempt + 1}`);
