@@ -244,6 +244,24 @@ export function freezeConversationForkNativeSource(input: {
     ownedTurns.push(turn);
   }
   const boundaryTurn = ownedTurns.at(-1)!;
+  // Claude cuts at the turn's last reply; a tool that ends the turn writes its result after it.
+  // App items (checkpoints, notices) are not in Claude's transcript.
+  if (boundaryTurn.nativeTurnRef?.strength === "weak") {
+    const lastEntry = projection.turnItems
+      .filter(
+        (item) =>
+          item.providerTurnId === boundaryTurn.id &&
+          item.parentItemId === null &&
+          item.nativeItemRef !== null,
+      )
+      .reduce<OrchestrationV2TurnItem | undefined>(
+        (last, item) => (last === undefined || item.ordinal > last.ordinal ? item : last),
+        undefined,
+      );
+    if (lastEntry?.type !== "assistant_message" || lastEntry.status !== "completed") {
+      return portable("The frozen Claude turn ends after its last reply.");
+    }
+  }
   const frozenRun = Schema.decodeSync(runJson)(Schema.encodeSync(runJson)(sourceRun));
   return {
     strategy: "native_fork",
