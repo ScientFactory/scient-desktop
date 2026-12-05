@@ -155,7 +155,7 @@ export function PlotlyChartCard({
   const parsedSource = chartSource(source, locale);
   const parsed = parsedSource.parsed;
   const fileTitle = title || parsedSource.figureTitle;
-  const displayTitle = fileTitle || gt("Plotly figure");
+  const displayTitle = fileTitle || gt`Plotly figure`;
   const description = parsedSource.description;
   const hasWebGl = parsed?.hasWebGl ?? false;
   const markdownCopy = plotlyMarkdownCopySource(source, language, fenceMeta);
@@ -266,18 +266,18 @@ export function PlotlyChartCard({
   const handleCopySource = useStableCallback(() => {
     if (activeAction != null) return;
     if (navigator.clipboard?.writeText == null) {
-      showPersistentMessage(gt("Clipboard access is unavailable."));
+      showPersistentMessage(gt`Clipboard access is unavailable.`);
       return;
     }
     setActiveAction("copy-source");
     void navigator.clipboard.writeText(source).then(
       () => {
         setActiveAction(null);
-        showTransientMessage(gt("Source copied"), "source");
+        showTransientMessage(gt`Source copied`, "source");
       },
       () => {
         setActiveAction(null);
-        showPersistentMessage(gt("Unable to copy the Plotly source."));
+        showPersistentMessage(gt`Unable to copy the Plotly source.`);
       },
     );
   });
@@ -351,11 +351,11 @@ export function PlotlyChartCard({
             scrollZoom={false}
           />
         ) : null}
-        <VisualCardToolbar label={gt("Plotly actions")}>
+        <VisualCardToolbar label={gt`Plotly actions`}>
           {ready ? (
             <ChartActionButton
               disabled={activeAction != null}
-              label={gt("Expand interactive figure")}
+              label={gt`Expand interactive figure`}
               onClick={handleExpand}
             >
               <Maximize2Icon className="size-3" strokeWidth={1.5} />
@@ -369,7 +369,7 @@ export function PlotlyChartCard({
                   <MenuTrigger
                     render={
                       <Button
-                        aria-label={gt("More Plotly actions")}
+                        aria-label={gt`More Plotly actions`}
                         disabled={activeAction != null}
                         size="icon-xs"
                         type="button"
@@ -409,8 +409,8 @@ export function PlotlyChartCard({
                   runControllerAction(
                     "download-svg",
                     (controller) => downloadPlotlySvg(controller, fileTitle),
-                    parsed?.hasWebGl ? gt("SVG downloaded; WebGL layers are rasterized") : null,
-                    gt("Unable to create the SVG image."),
+                    parsed?.hasWebGl ? gt`SVG downloaded; WebGL layers are rasterized` : null,
+                    gt`Unable to create the SVG image.`,
                   )
                 }
               >
@@ -423,13 +423,13 @@ export function PlotlyChartCard({
                   runControllerAction(
                     "copy-png",
                     copyPlotlyPng,
-                    gt("Image copied"),
-                    gt("Copy image is unavailable. You can download the PNG instead."),
+                    gt`Image copied`,
+                    gt`Copy image is unavailable. You can download the PNG instead.`,
                   )
                 }
               >
                 <ImageIcon />
-                {activeAction === "copy-png" ? gt("Copying image…") : gt("Copy current image")}
+                {activeAction === "copy-png" ? gt`Copying image…` : gt`Copy current image`}
               </MenuItem>
               <MenuItem
                 disabled={!ready || activeAction != null}
@@ -438,12 +438,12 @@ export function PlotlyChartCard({
                     "download-png",
                     (controller) => downloadPlotlyPng(controller, fileTitle),
                     null,
-                    gt("Unable to create the PNG image."),
+                    gt`Unable to create the PNG image.`,
                   )
                 }
               >
                 <FileImageIcon />
-                {activeAction === "download-png" ? gt("Creating PNG…") : gt("Download current PNG")}
+                {activeAction === "download-png" ? gt`Creating PNG…` : gt`Download current PNG`}
               </MenuItem>
               <VisualCardToolbarMenuItems />
             </ChartActionsMenuPopup>
@@ -475,8 +475,8 @@ export function PlotlyChartCard({
           ) : visibleStatus.kind !== "ready" ? (
             <div className="absolute inset-0 flex items-center justify-center text-muted-foreground text-sm">
               {visibleStatus.kind === "idle"
-                ? gt("Figure will render when visible")
-                : gt("Rendering interactive Plotly figure…")}
+                ? gt`Figure will render when visible`
+                : gt`Rendering interactive Plotly figure…`}
             </div>
           ) : null}
           {viewportActive && parsed != null && !expanded ? (
@@ -490,7 +490,7 @@ export function PlotlyChartCard({
               onWebGlContextLost={() =>
                 setStatus({
                   kind: "error",
-                  message: gt("The graphics context was lost. Retry to recreate this figure."),
+                  message: gt`The graphics context was lost. Retry to recreate this figure.`,
                   source,
                 })
               }

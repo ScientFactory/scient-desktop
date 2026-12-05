@@ -85,10 +85,10 @@ function ScopeEditor({
   });
   return (
     <>
-      {failed && <p role="status">{gt("Could not open or save Words.")}</p>}
+      {failed && <p role="status">{gt`Could not open or save Words.`}</p>}
       <WordsEditor
         leading={leading}
-        label={gt("word list")}
+        label={gt`word list`}
         words={data?.words ?? []}
         disabled={data === undefined || pending}
         onSave={(word) => void request({ action: "words-add", ...target, word })}
@@ -140,7 +140,7 @@ function WordSuggestions({
           });
         }}
       >
-        {gt("Accept {word}", { word: word.preferred ?? word.term })}
+        {gt`Accept ${{ word: word.preferred ?? word.term }}`}
       </Button>
     );
   });
@@ -191,14 +191,14 @@ function RecordingPicker({
 }) {
   const gt = useGT();
   const { data, failed } = useWordsRequest(environmentId, { action: "recordings-list", projectId });
-  if (failed) return <p role="status">{gt("Could not open recordings.")}</p>;
+  if (failed) return <p role="status">{gt`Could not open recordings.`}</p>;
   if (!data?.recordings?.length) return null;
   return (
     <TranscriptionSelect
-      label={gt("Recording")}
+      label={gt`Recording`}
       value={revisionId}
       options={[
-        { value: "", label: gt("Whole project") },
+        { value: "", label: gt`Whole project` },
         ...data.recordings.map(({ id, title }) => ({ value: id, label: title })),
       ]}
       onChange={onSelect}
@@ -226,10 +226,10 @@ function WordsSettings() {
     projects.length > 0 ? (
       <div className="flex shrink-0 flex-wrap items-center gap-2 *:w-auto">
         <TranscriptionSelect
-          label={gt("Project for Words")}
+          label={gt`Project for Words`}
           value={selection}
           options={[
-            { value: "", label: gt("Personal") },
+            { value: "", label: gt`Personal` },
             ...projects.map((item) => ({ value: keyOf(item), label: item.title })),
           ]}
           onChange={(next) => {
@@ -279,11 +279,11 @@ export function WordsSettingsSection() {
   const gt = useGT();
   const setting = useSearchableSetting();
   return (
-    <SettingsSection id="voice-dictionary" title={gt("Words")}>
+    <SettingsSection id="voice-dictionary" title={gt`Words`}>
       <SettingsRow
         {...setting("speech-dictionary")}
-        title={gt("Names and terms")}
-        description={gt("Spellings transcription should use, for you or for one project.")}
+        title={gt`Names and terms`}
+        description={gt`Spellings transcription should use, for you or for one project.`}
       >
         <div className="mt-3">
           <WordsSettings />
@@ -304,14 +304,11 @@ export function ProjectRecordingStorage({
   const { data } = useWordsRequest(environmentId, { action: "recordings-list", projectId });
   return (
     <SettingsRow
-      title={gt("Project recordings")}
+      title={gt`Project recordings`}
       description={
         data?.storageBytes !== undefined
-          ? gt("{count} audio files · {size} MB at transcription", {
-              count: data.sourceCount ?? 0,
-              size: Math.round(data.storageBytes / 1_000_000),
-            })
-          : gt("Recording storage is unavailable.")
+          ? gt`${{ count: data.sourceCount ?? 0 }} audio files · ${{ size: Math.round(data.storageBytes / 1_000_000) }} MB at transcription`
+          : gt`Recording storage is unavailable.`
       }
     />
   );

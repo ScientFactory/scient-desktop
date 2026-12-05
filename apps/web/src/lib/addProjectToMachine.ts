@@ -12,7 +12,7 @@ import type {
   ScopedProjectRef,
 } from "@t3tools/contracts";
 import { ProjectWriteFileInput } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, plural, part, type Msg } from "gt-react";
 import { create } from "zustand";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
@@ -108,7 +108,7 @@ export type ProjectFileCopy =
   | {
       readonly phase: "failed";
       /** A `msg()`, resolved where it is shown so it follows the UI language. */
-      readonly title: string;
+      readonly title: string | Msg;
       readonly failures: ReadonlyArray<string>;
     };
 
@@ -169,15 +169,13 @@ export async function addProjectToMachine(
       );
       if (result._tag === "Failure") throw new Error(`${relativePath}: ${failureMessage(result)}`);
       if (result.value.exists === false)
-        throw new Error(m(msg("{path}: File no longer exists.", { path: relativePath })));
+        throw new Error(m(msg`${{ path: relativePath }}: File no longer exists.`));
       if (result.value.outsideWorkspace)
-        throw new Error(
-          m(msg("{path}: File is outside the selected workspace.", { path: relativePath })),
-        );
+        throw new Error(m(msg`${{ path: relativePath }}: File is outside the selected workspace.`));
       if (result.value.relativePath !== relativePath)
-        throw new Error(m(msg("{path}: The source file path changed.", { path: relativePath })));
+        throw new Error(m(msg`${{ path: relativePath }}: The source file path changed.`));
       if (result.value.truncated || result.value.byteLength > COPYABLE_FILE_MAX_BYTES)
-        throw new Error(m(msg("{path}: Too large to copy.", { path: relativePath })));
+        throw new Error(m(msg`${{ path: relativePath }}: Too large to copy.`));
       const bytes = new TextEncoder().encode(result.value.contents);
       // The server decodes non-fatally but hashes original bytes. A size check
       // alone misses equally sized UTF-8 replacement characters. Refuse BOM
@@ -189,9 +187,7 @@ export async function addProjectToMachine(
       ) {
         throw new Error(
           m(
-            msg("{path}: Cannot copy as UTF-8 without changing the original bytes.", {
-              path: relativePath,
-            }),
+            msg`${{ path: relativePath }}: Cannot copy as UTF-8 without changing the original bytes.`,
           ),
         );
       }
@@ -267,10 +263,13 @@ export async function addProjectToMachine(
         ? null
         : {
             phase: "failed",
-            title: msg(
-              "Could not copy {count, plural, one {{count} file} other {{count} files}} to {target}",
-              { count: failed.length, target: input.target.label },
-            ),
+            title: msg`Could not copy ${plural(
+              { count: failed.length },
+              {
+                one: part`${{ count: failed.length }} file`,
+                other: part`${{ count: failed.length }} files`,
+              },
+            )} to ${{ target: input.target.label }}`,
             failures: failed,
           },
     );
@@ -281,7 +280,7 @@ export async function addProjectToMachine(
     void finish().catch(() => {
       setFileCopy(copyKey, {
         phase: "failed",
-        title: msg("Could not finish copying files to {target}", { target: input.target.label }),
+        title: msg`Could not finish copying files to ${{ target: input.target.label }}`,
         failures: [
           m(msg("The file transfer was interrupted. Check the destination before sending.")),
         ],

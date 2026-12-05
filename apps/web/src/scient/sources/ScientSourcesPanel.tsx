@@ -1,5 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, plural, part } from "gt-react";
 import {
   scientSourcesMayBeVersions,
   type ScientSourceIdentifierAddItem,
@@ -274,6 +274,10 @@ export function ScientSourcesPanel(props: {
   readonly onOpenFile?: (path: string, line: number) => void;
 }) {
   const m = useMessages();
+  const sourceSortItems = SCIENT_SOURCE_SORT_OPTIONS.map((option) => ({
+    value: option.value,
+    label: m(option.label),
+  }));
   const gt = useGT();
   const sources = useScientSources({
     environmentId: props.environmentId,
@@ -590,7 +594,7 @@ export function ScientSourcesPanel(props: {
   const showPackageSources = useStableCallback(
     (sourceIds: ReadonlyArray<string>, label?: string) => {
       if (!panelMounted.current || panelContextRef.current !== panelContext) return;
-      setShownSourcesLabel(label ?? gt("Papers kept after Undo"));
+      setShownSourcesLabel(label ?? gt`Papers kept after Undo`);
       setSelectedSourceId(null);
       setShowingReviews(false);
       setShowingDuplicates(null);
@@ -610,7 +614,7 @@ export function ScientSourcesPanel(props: {
       .catch((cause: unknown) => {
         toastManager.add({
           type: "error",
-          title: gt("The line was not dismissed"),
+          title: gt`The line was not dismissed`,
           description: sourcesErrorMessage(cause),
         });
       });
@@ -792,7 +796,7 @@ export function ScientSourcesPanel(props: {
       title: m(LIBRARY_LABELS.linked),
       description: m(LIBRARY_LABELS.linkedHelp),
       actionProps: {
-        children: gt("Undo", { $context: "verb, button that undoes a change" }),
+        children: gt({ context: "verb, button that undoes a change" })`Undo`,
         onClick: organize.whenFree(() => {
           void organize
             .organize(
@@ -832,7 +836,7 @@ export function ScientSourcesPanel(props: {
     const result = await sources.removeSource(record.sourceId, record.revision);
     if (result.outcome === "stale") {
       throw new Error(
-        gt("This source changed after you opened it. Review the latest version, then try again."),
+        gt`This source changed after you opened it. Review the latest version, then try again.`,
       );
     }
     if (selectedSourceId === record.sourceId) {
@@ -883,7 +887,7 @@ export function ScientSourcesPanel(props: {
         void moveToTrash(record).catch((cause: unknown) => {
           toastManager.add({
             type: "error",
-            title: gt("Source could not be moved to Trash"),
+            title: gt`Source could not be moved to Trash`,
             description: sourcesErrorMessage(cause),
           });
         }),
@@ -922,15 +926,10 @@ export function ScientSourcesPanel(props: {
                 : "advisory",
           label:
             paperQueue.requests.length > 0
-              ? gt("Getting papers needs you")
+              ? gt`Getting papers needs you`
               : paperQueue.waiting > 0
-                ? gt(
-                    "{count, plural, one {Getting {count} paper} other {Getting {count} papers}}",
-                    {
-                      count: paperQueue.waiting,
-                    },
-                  )
-                : gt("Some papers could not be reached"),
+                ? gt`${plural({ count: paperQueue.waiting }, { one: part`Getting ${{ count: paperQueue.waiting }} paper`, other: part`Getting ${{ count: paperQueue.waiting }} papers` })}`
+                : gt`Some papers could not be reached`,
           body: (
             <PaperQueueBand
               environmentId={props.environmentId}
@@ -1037,7 +1036,7 @@ export function ScientSourcesPanel(props: {
       return (
         <CenteredState
           icon={<AlertCircle />}
-          title={gt("The Library could not be loaded")}
+          title={gt`The Library could not be loaded`}
           description={sources.overviewError}
           action={
             <Button
@@ -1055,7 +1054,7 @@ export function ScientSourcesPanel(props: {
     return (
       <CenteredState
         icon={<LoaderCircle className="animate-spin" />}
-        title={gt("Loading sources…")}
+        title={gt`Loading sources…`}
       />
     );
   }
@@ -1066,16 +1065,13 @@ export function ScientSourcesPanel(props: {
       <CenteredState
         icon={conflicting ? <AlertCircle /> : <Library />}
         title={
-          conflicting
-            ? gt("Scient project setup needs attention")
-            : gt("Set up this Scient project")
+          conflicting ? gt`Scient project setup needs attention` : gt`Set up this Scient project`
         }
         description={
           conflicting
-            ? (sources.overview.issues[0]?.message ??
-              gt("Scient will not change conflicting files."))
+            ? (sources.overview.issues[0]?.message ?? gt`Scient will not change conflicting files.`)
             : (setupError ??
-              gt("Use Project package to carry this project’s sources, PDFs and highlights."))
+              gt`Use Project package to carry this project’s sources, PDFs and highlights.`)
         }
         action={
           conflicting ? null : (
@@ -1084,7 +1080,7 @@ export function ScientSourcesPanel(props: {
               onClick={() => {
                 const prepared = readPreparedConnection(props.environmentId);
                 if (!prepared) {
-                  setSetupError(gt("This environment is not connected."));
+                  setSetupError(gt`This environment is not connected.`);
                   return;
                 }
                 setSetupError(null);
@@ -1097,7 +1093,7 @@ export function ScientSourcesPanel(props: {
                   .then(() => sources.refreshOverview())
                   .catch((cause: unknown) => {
                     setSetupError(
-                      cause instanceof Error ? cause.message : gt("Scient project setup failed."),
+                      cause instanceof Error ? cause.message : gt`Scient project setup failed.`,
                     );
                   })
                   .finally(() => setSettingUpProject(false));
@@ -1141,7 +1137,7 @@ export function ScientSourcesPanel(props: {
             variant="ghost"
             size="icon-sm"
             onClick={sources.closeLibrary}
-            aria-label={gt("Go back")}
+            aria-label={gt`Go back`}
           >
             <ChevronLeft />
           </Button>
@@ -1235,8 +1231,8 @@ export function ScientSourcesPanel(props: {
                 nativeInput
                 unstyled
                 type="search"
-                aria-label={gt("Search Zotero library")}
-                placeholder={gt("Search title, creator, or year")}
+                aria-label={gt`Search Zotero library`}
+                placeholder={gt`Search title, creator, or year`}
                 value={query}
                 onChange={(event) => setQuery(event.currentTarget.value)}
                 size="inline"
@@ -1248,7 +1244,7 @@ export function ScientSourcesPanel(props: {
                   size="icon-micro"
                   variant="ghost-muted"
                   className="shrink-0"
-                  aria-label={gt("Clear Zotero search")}
+                  aria-label={gt`Clear Zotero search`}
                   onClick={() => {
                     setQuery("");
                     void sources.searchZotero("");
@@ -1275,20 +1271,15 @@ export function ScientSourcesPanel(props: {
                 >
                   <Download />
                   {sources.zoteroScope.kind === "collection"
-                    ? gt("Import collection")
-                    : gt("Import all")}
+                    ? gt`Import collection`
+                    : gt`Import all`}
                 </Button>
               }
             />
             <TooltipPopup side="bottom">
               {sources.zoteroScope.kind === "collection"
-                ? gt("Import {total} references in this collection", {
-                    total: sources.zoteroScopeTotal ?? 0,
-                  })
-                : gt("Import all {total} references in {zoteroLibraryName}", {
-                    total: sources.zoteroScopeTotal ?? 0,
-                    zoteroLibraryName,
-                  })}
+                ? gt`Import ${{ total: sources.zoteroScopeTotal ?? 0 }} references in this collection`
+                : gt`Import all ${{ total: sources.zoteroScopeTotal ?? 0 }} references in ${{ zoteroLibraryName }}`}
             </TooltipPopup>
           </Tooltip>
         </div>
@@ -1315,10 +1306,7 @@ export function ScientSourcesPanel(props: {
           <div className="shrink-0 border-b border-border bg-muted/30">
             <div className={`${SOURCES_COLUMN} flex items-center justify-between gap-3 px-3 py-2`}>
               <span className="text-xs text-muted-foreground">
-                {gt(
-                  "{count, plural, one {{count} reference selected} other {{count} references selected}}",
-                  { count: selectedKeys.size },
-                )}
+                {gt`${plural({ count: selectedKeys.size }, { one: part`${{ count: selectedKeys.size }} reference selected`, other: part`${{ count: selectedKeys.size }} references selected` })}`}
               </span>
               <Button
                 size="xs"
@@ -1333,8 +1321,8 @@ export function ScientSourcesPanel(props: {
               >
                 <Download />
                 {selectedKeys.size === 1
-                  ? gt("Import", { $context: "verb, button" })
-                  : gt("Import {size}", { size: selectedKeys.size })}
+                  ? gt({ context: "verb, button" })`Import`
+                  : gt`Import ${{ size: selectedKeys.size }}`}
               </Button>
             </div>
           </div>
@@ -1357,12 +1345,12 @@ export function ScientSourcesPanel(props: {
                   />
                   <span className="min-w-0 flex-1">
                     <span className="block text-sm font-medium">
-                      {item.title ?? gt("Untitled source")}
+                      {item.title ?? gt`Untitled source`}
                     </span>
                     <span className="mt-0.5 block text-xs text-muted-foreground">
-                      {creator?.familyName ?? creator?.literalName ?? gt("Unknown creator")}
+                      {creator?.familyName ?? creator?.literalName ?? gt`Unknown creator`}
                       {item.issuedYear ? ` · ${item.issuedYear}` : ""}
-                      {item.pdfAvailable ? gt(" · PDF") : ""}
+                      {item.pdfAvailable ? gt` · PDF` : ""}
                     </span>
                   </span>
                 </label>
@@ -1376,12 +1364,10 @@ export function ScientSourcesPanel(props: {
             ) : sources.library.items.length === 0 ? (
               <div className="p-8 text-center text-sm text-muted-foreground">
                 {query.trim()
-                  ? gt("No matching Zotero references were found.")
+                  ? gt`No matching Zotero references were found.`
                   : sources.library.total === 0
-                    ? gt("Your Zotero library is empty. Add references in Zotero, then refresh.")
-                    : gt(
-                        "No importable references were found in this part of your Zotero library.",
-                      )}
+                    ? gt`Your Zotero library is empty. Add references in Zotero, then refresh.`
+                    : gt`No importable references were found in this part of your Zotero library.`}
               </div>
             ) : null}
             {sources.library.hasMore ? (
@@ -1646,14 +1632,14 @@ export function ScientSourcesPanel(props: {
                   : "warning",
               title:
                 result.outcome === "refreshed"
-                  ? gt("Metadata refreshed")
+                  ? gt`Metadata refreshed`
                   : result.outcome === "unchanged"
-                    ? gt("Metadata is already up to date")
+                    ? gt`Metadata is already up to date`
                     : result.outcome === "stale"
-                      ? gt("Source changed while metadata was refreshed")
+                      ? gt`Source changed while metadata was refreshed`
                       : result.outcome === "duplicate"
-                        ? gt("Metadata refresh stopped")
-                        : gt("Metadata cannot be refreshed yet"),
+                        ? gt`Metadata refresh stopped`
+                        : gt`Metadata cannot be refreshed yet`,
               description: result.message ?? undefined,
             });
           }}
@@ -1680,12 +1666,12 @@ export function ScientSourcesPanel(props: {
             if (result.value.status === "attached") {
               await sources.refreshOverview();
               if (!result.value.published)
-                return gt("PDF attached: an accepted manuscript or preprint");
+                return gt`PDF attached: an accepted manuscript or preprint`;
               const university = result.value.through;
-              if (!university) return gt("PDF attached");
+              if (!university) return gt`PDF attached`;
               return result.value.route === "library"
-                ? gt("PDF attached through {university}''s library link", { university })
-                : gt("PDF attached through {university}", { university });
+                ? gt`PDF attached through ${{ university }}'s library link`
+                : gt`PDF attached through ${{ university }}`;
             }
             // What it waits for has its action in the papers band above.
             return result.value.message;
@@ -1839,7 +1825,7 @@ export function ScientSourcesPanel(props: {
   const nextView: SourceView = sourceView === "list" ? "cards" : "list";
   const pendingScope =
     sources.switchingScope && sources.overviewLoading ? sources.requestedScope : null;
-  const viewLabel = nextView === "cards" ? gt("Show as cards") : gt("Show as a list");
+  const viewLabel = nextView === "cards" ? gt`Show as cards` : gt`Show as a list`;
 
   return (
     <div
@@ -1913,7 +1899,7 @@ export function ScientSourcesPanel(props: {
                 // than the switch itself shortens them.
                 <ToggleGroup
                   className="max-w-full shrink-0 *:min-w-0 *:shrink"
-                  aria-label={gt("Source scope")}
+                  aria-label={gt`Source scope`}
                   value={[sources.requestedScope ?? scopes.listed]}
                   onValueChange={(values) => {
                     const scope = values[0];
@@ -1949,7 +1935,7 @@ export function ScientSourcesPanel(props: {
                     size="xs"
                     variant="ghost"
                     disabled={!canChange || sources.importing || sources.checkingZotero}
-                    aria-label={gt("Import sources")}
+                    aria-label={gt`Import sources`}
                   >
                     {sources.importing || sources.checkingZotero ? (
                       <LoaderCircle className="animate-spin" />
@@ -2193,9 +2179,9 @@ export function ScientSourcesPanel(props: {
                 unstyled
                 type="search"
                 aria-label={
-                  scopes?.listed === "library" ? gt("Search Library") : gt("Search project sources")
+                  scopes?.listed === "library" ? gt`Search Library` : gt`Search project sources`
                 }
-                placeholder={gt("Search sources")}
+                placeholder={gt`Search sources`}
                 value={sourceQuery}
                 onChange={(event) => setSourceQuery(event.currentTarget.value)}
                 size="inline"
@@ -2207,7 +2193,7 @@ export function ScientSourcesPanel(props: {
                   size="icon-micro"
                   variant="ghost-muted"
                   className="shrink-0"
-                  aria-label={gt("Clear source search")}
+                  aria-label={gt`Clear source search`}
                   onClick={() => setSourceQuery("")}
                 >
                   <X />
@@ -2227,7 +2213,7 @@ export function ScientSourcesPanel(props: {
             />
             <Select
               value={sourceSort}
-              items={SCIENT_SOURCE_SORT_OPTIONS}
+              items={sourceSortItems}
               onValueChange={(value) => {
                 if (SCIENT_SOURCE_SORT_OPTIONS.some((option) => option.value === value)) {
                   setSourceSort(value as ScientSourceSort);
@@ -2238,13 +2224,13 @@ export function ScientSourcesPanel(props: {
                 size="compact"
                 variant="ghost"
                 className="w-auto shrink-0 cursor-pointer"
-                aria-label={gt("Sort sources")}
+                aria-label={gt`Sort sources`}
               >
                 <ArrowDownUp className="size-3.5" aria-hidden="true" />
                 <SelectValue className="max-w-20 @max-[20rem]:hidden" />
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
-                {SCIENT_SOURCE_SORT_OPTIONS.map((option) => (
+                {sourceSortItems.map((option) => (
                   <SelectItem key={option.value} value={option.value}>
                     {option.label}
                   </SelectItem>

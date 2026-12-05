@@ -12,13 +12,11 @@ export function AutomaticThreadPlacementSettings() {
   return (
     <SettingsRow
       {...setting("automatic-thread-placement")}
-      description={gt(
-        "Move working, monitoring, unread, and attention-needed threads near the top of the sidebar and each section. Your manual moves are respected. The Working section (beta) keeps its own order.",
-      )}
+      description={gt`Move working, monitoring, unread, and attention-needed threads near the top of the sidebar and each section. Your manual moves are respected. The Working section (beta) keeps its own order.`}
       resetAction={
         !enabled ? (
           <SettingResetButton
-            ariaLabel={gt("Reset automatic thread placement to default")}
+            ariaLabel={gt`Reset automatic thread placement to default`}
             onClick={() => setEnabled(true)}
           />
         ) : null
@@ -27,7 +25,7 @@ export function AutomaticThreadPlacementSettings() {
         <Switch
           checked={enabled}
           onCheckedChange={setEnabled}
-          aria-label={gt("Keep active threads near the top")}
+          aria-label={gt`Keep active threads near the top`}
         />
       }
     />

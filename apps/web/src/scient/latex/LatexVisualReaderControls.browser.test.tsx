@@ -38,6 +38,7 @@ describe("shared PDF and Visual controls", () => {
       onToggleSearch={vi.fn()}
       onShowSearch={vi.fn()}
       shortcutLabel={() => ""}
+      focusDocument={vi.fn()}
       {...props}
     />
   );
@@ -112,6 +113,23 @@ describe("shared PDF and Visual controls", () => {
     expect(
       _fixture.host.querySelector<HTMLButtonElement>('button[aria-label="Next page"]')!.disabled,
     ).toBe(true);
+  });
+  it("keeps focus in the document when Next page reaches the last page", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    const region = document.createElement("div");
+    region.tabIndex = -1;
+    _fixture.host.append(region);
+    const focusDocument = vi.fn(() => region.focus());
+    const onPage = vi.fn();
+    await render(_fixture, { page: 2, focusDocument, onPage });
+    _fixture.host.querySelector<HTMLButtonElement>('button[aria-label="Next page"]')!.focus();
+    await click(_fixture, "Next page");
+    expect(onPage).toHaveBeenLastCalledWith(3);
+    expect(focusDocument).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(region);
   });
   it("does not navigate again when a committed page display loses focus", async () => {
     await using _fixture = _createFixture();

@@ -13,6 +13,7 @@ import {
 import { lazy, Suspense, type ReactNode } from "react";
 
 import { isElectron } from "../../env";
+import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 
@@ -114,13 +115,13 @@ function useOpenWholeLibrary() {
       toastManager.add(
         stackedThreadToast({
           type: "info",
-          title: gt("The Library is not available yet"),
-          description: gt("It opens once this computer's server is connected."),
+          title: gt`The Library is not available yet`,
+          description: gt`It opens once this computer's server is connected.`,
         }),
       );
       return;
     }
-    const project = await openScratchProject(environmentId, gt("Could not open the Library"));
+    const project = await openScratchProject(environmentId, gt`Could not open the Library`);
     if (!project) return;
     try {
       const inspection = await inspectScientProjectForOpening(prepared, project.workspaceRoot);
@@ -136,8 +137,8 @@ function useOpenWholeLibrary() {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt("Could not set up the Library"),
-          description: cause instanceof Error ? cause.message : gt("Scient project setup failed."),
+          title: gt`Could not set up the Library`,
+          description: cause instanceof Error ? cause.message : gt`Scient project setup failed.`,
         }),
       );
     }
@@ -194,6 +195,9 @@ export function SidebarNavRail({ collapsed }: { collapsed: boolean }) {
   const navigate = useNavigate();
   const page = useLocation({ select: (location) => railPageFor(location.pathname) });
   const actions = useSidebarUtilityActions();
+  const [hiddenEntries] = useHiddenNavigationEntries();
+  const showPullRequests = actions.pullRequestsSupported && !hiddenEntries.includes("pullRequests");
+  const showIssues = actions.issuesSupported && !hiddenEntries.includes("issues");
   const openLibrary = useOpenWholeLibrary();
   const go =
     (to: "/" | "/recordings" | "/settings/scheduled-tasks" | "/settings/extensions") => () => {
@@ -203,7 +207,7 @@ export function SidebarNavRail({ collapsed }: { collapsed: boolean }) {
 
   const nav = (
     <nav
-      aria-label={gt("Sidebar destinations")}
+      aria-label={gt`Sidebar destinations`}
       // A short window scrolls the rail rather than cutting off its last buttons.
       className={cn(
         "absolute start-0 top-[var(--workspace-topbar-height)] bottom-0 flex w-[var(--sidebar-nav-rail-width)] flex-col items-center justify-between gap-2 overflow-y-auto border-e border-sidebar-border py-2 [scrollbar-width:none]",
@@ -214,13 +218,13 @@ export function SidebarNavRail({ collapsed }: { collapsed: boolean }) {
       <SidebarMenu className="shrink-0 items-center">
         <RailItem
           icon={<HouseIcon />}
-          label={gt("Home")}
+          label={gt`Home`}
           onClick={go("/")}
           active={page === "home"}
         />
         <RailItem
           icon={<LibrarySourceStackIcon />}
-          label={gt("Library")}
+          label={gt`Library`}
           onClick={() => {
             actions.closeMobileSidebar();
             void openLibrary();
@@ -228,32 +232,29 @@ export function SidebarNavRail({ collapsed }: { collapsed: boolean }) {
         />
         <RailItem
           icon={<AudioLinesIcon />}
-          label={gt("Sessions")}
+          label={gt`Sessions`}
           onClick={go("/recordings")}
           active={page === "recordings"}
         />
         <RailItem
           icon={<ScheduledTasksRailIcon />}
-          label={gt("Scheduled tasks")}
+          label={gt`Scheduled tasks`}
           onClick={go("/settings/scheduled-tasks")}
           active={page === "scheduled-tasks"}
         />
         <RailItem
           icon={<ExtensionsRailIcon />}
-          label={gt("Extensions")}
+          label={gt`Extensions`}
           onClick={go("/settings/extensions")}
           active={page === "extensions"}
         />
-        {actions.pullRequestsSupported || actions.issuesSupported ? (
+        {showPullRequests || showIssues ? (
           <RailItem
             icon={<PullRequestGlyph.pullRequest />}
-            label={gt("Code review")}
+            label={gt`Code review`}
             onClick={() => {
               // Reopens whichever page the title switch last showed.
-              if (
-                actions.issuesSupported &&
-                (readCodeReviewPage() === "issues" || !actions.pullRequestsSupported)
-              ) {
+              if (showIssues && (readCodeReviewPage() === "issues" || !showPullRequests)) {
                 actions.handleIssuesClick();
               } else {
                 actions.handlePullRequestsClick();
@@ -267,7 +268,7 @@ export function SidebarNavRail({ collapsed }: { collapsed: boolean }) {
         {actions.cloudAvailable ? (
           <RailItem
             icon={<CloudIcon />}
-            label={gt("Cloud conversations")}
+            label={gt`Cloud conversations`}
             onClick={actions.handleCloudClick}
             active={page === "cloud"}
           />
@@ -279,26 +280,28 @@ export function SidebarNavRail({ collapsed }: { collapsed: boolean }) {
         />
         <RailItem
           icon={<SettingsIcon />}
-          label={gt("Settings")}
+          label={gt`Settings`}
           onClick={actions.handleSettingsClick}
           active={page === "settings"}
         />
-        <RailItem
-          icon={<ChartNoAxesColumnIcon />}
-          label={gt("Usage")}
-          onClick={actions.handleUsageClick}
-          active={page === "usage"}
-        />
+        {!hiddenEntries.includes("usage") ? (
+          <RailItem
+            icon={<ChartNoAxesColumnIcon />}
+            label={gt`Usage`}
+            onClick={actions.handleUsageClick}
+            active={page === "usage"}
+          />
+        ) : null}
         {actions.canSendFeedback ? (
           <RailItem
             icon={<FeedbackIcon />}
-            label={gt("Send feedback")}
+            label={gt`Send feedback`}
             onClick={actions.handleFeedbackClick}
           />
         ) : null}
         <RailItem
           icon={<ImportIcon />}
-          label={gt("Import conversation")}
+          label={gt`Import conversation`}
           onClick={actions.handleImportClick}
         />
         <Suspense fallback={null}>

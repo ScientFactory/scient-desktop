@@ -194,6 +194,7 @@ describe("CodexAdapterV2 post-settle continuation (Background)", () => {
                 method: "turn/steer",
                 params: {
                   threadId: nativeThreadId,
+                  clientUserMessageId: "message-captured-stop-independent-attempt",
                   expectedTurnId: newNativeTurnId,
                   input: [{ type: "text", text: "Continue the independent root." }],
                 },
@@ -849,7 +850,17 @@ describe("CodexAdapterV2 post-settle continuation (GuidanceCompaction)", () => {
           );
           assert.equal(scope?.thread.threadId, harness.threadId);
           assert.equal(scope?.thread.providerInstanceId, modelSelection.instanceId);
-          assert.deepEqual(scope?.capabilities, capabilities);
+          // Every issued credential also has T3's basic grants.
+          assert.deepEqual(
+            scope?.capabilities,
+            new Set([
+              "orchestration",
+              "worktree",
+              "pull-requests",
+              "issues",
+              ...capabilities,
+            ] as const),
+          );
           yield* sessions.set(issued.config);
           yield* Effect.addFinalizer(() =>
             registry
@@ -2698,6 +2709,7 @@ describe("Codex restored CapacitySkills", () => {
                 id: 4,
                 method: "turn/steer",
                 params: {
+                  clientUserMessageId: "message-skill-sigil-steer",
                   expectedTurnId: nativeTurnId,
                   input: [{ type: "text", text: "then $ship it" }],
                   threadId: nativeThreadId,
@@ -4415,7 +4427,7 @@ describe("Codex restored Policy", () => {
 
     it.effect("resolves Windows command shims through the shared spawn policy", () =>
       Effect.gen(function* () {
-        const command = yield* CodexAdapterV2.makeCodexAppServerSpawnCommand({
+        const { command } = yield* CodexAdapterV2.makeCodexAppServerSpawnCommand({
           command: "codex",
           args: ["app-server", "argument with spaces"],
           cwd: "C:\\workspace",
@@ -4453,7 +4465,7 @@ describe("Codex restored Policy", () => {
 
     it.effect("uses direct execution for native executables", () =>
       Effect.gen(function* () {
-        const command = yield* CodexAdapterV2.makeCodexAppServerSpawnCommand({
+        const { command } = yield* CodexAdapterV2.makeCodexAppServerSpawnCommand({
           command: "codex.exe",
           args: ["app-server"],
         });

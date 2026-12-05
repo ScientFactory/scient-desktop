@@ -1,7 +1,6 @@
 import { McpServer } from "effect/ai";
 import { McpSchema } from "effect/ai";
 import * as McpHttpServer from "../../McpHttpServer.ts";
-import { fullAccessCapturedPolicyLayer } from "../../McpToolAccess.testkit.ts";
 import { expect, it } from "@effect/vitest";
 import {
   CALM_HOST_PRESSURE,
@@ -98,7 +97,6 @@ it.effect("updates preferences for a thread caller through the /mcp registration
           }),
         ),
         Layer.provide(layerServerEnvironment),
-        Layer.provide(fullAccessCapturedPolicyLayer),
         Layer.provide(Settings.layerTest()),
         Layer.provide([
           Layer.mock(HostResources.HostResources)({}),
@@ -119,7 +117,6 @@ const layerEnvironment = (overrides: {
   readonly settings?: typeof DEFAULT_SERVER_SETTINGS;
 }) =>
   Layer.mergeAll(
-    fullAccessCapturedPolicyLayer,
     ThreadCommandExecutor.layer,
     Layer.succeed(McpInvocationContext.McpInvocationContext, {
       environmentId,

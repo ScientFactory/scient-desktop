@@ -1,6 +1,6 @@
 import type { ScientSourceImportOperation } from "@t3tools/contracts";
 import { LoaderCircle, X } from "lucide-react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { useState } from "react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
@@ -56,10 +56,7 @@ export function importResultContent(
     ...(input.rest && !input.referenceFile
       ? [
           resolve(
-            msg(
-              "{count, plural, one {{shown} more is not imported yet} other {{shown} more are not imported yet}}",
-              { count: input.rest.count, shown: input.rest.count.toLocaleString() },
-            ),
+            msg`${plural({ count: input.rest.count }, { one: part`${{ shown: input.rest.count.toLocaleString() }} more is not imported yet`, other: part`${{ shown: input.rest.count.toLocaleString() }} more are not imported yet` })}`,
           ),
         ]
       : []),
@@ -114,10 +111,7 @@ export function importResultContent(
   const exceptions = hasDetails
     ? notes.length > 0
       ? ` ${resolve(
-          msg("{count, plural, one {{shown} exception.} other {{shown} exceptions.}}", {
-            count: notes.length,
-            shown: notes.length.toLocaleString(),
-          }),
+          msg`${plural({ count: notes.length }, { one: part`${{ shown: notes.length.toLocaleString() }} exception.`, other: part`${{ shown: notes.length.toLocaleString() }} exceptions.` })}`,
         )}`
       : ""
     : notes[0]
@@ -195,11 +189,11 @@ function ImportReceiptDetails(props: {
                       className="shrink-0"
                       size="xs"
                       variant="ghost"
-                      aria-label={gt("Show: {name}", { name })}
+                      aria-label={gt`Show: ${{ name }}`}
                       onClick={() =>
                         props.onShowSources?.(
                           line.sourceIds,
-                          gt("References this was not brought for: {name}", { name }),
+                          gt`References this was not brought for: ${{ name }}`,
                         )
                       }
                     >
@@ -219,7 +213,7 @@ function ImportReceiptDetails(props: {
             >
               {allNotBrought
                 ? m(NOT_BROUGHT_LABELS.showFewer)
-                : gt("Show all ({count})", { count: notBrought.length })}
+                : gt`Show all (${{ count: notBrought.length }})`}
             </Button>
           ) : null}
         </div>
@@ -241,15 +235,12 @@ export function RunningImportBody(props: {
     <div className="flex flex-wrap items-center gap-2">
       <p className="min-w-0 flex-1">
         {toFollow > 0
-          ? gt("{progress} · {count} more to follow", {
-              progress: importProgressLabel(props.operation, m),
-              count: toFollow.toLocaleString(),
-            })
+          ? gt`${{ progress: importProgressLabel(props.operation, m) }} · ${{ count: toFollow.toLocaleString() }} more to follow`
           : importProgressLabel(props.operation, m)}
       </p>
       <Button size="xs" variant="ghost" disabled={props.cancelling} onClick={props.onCancel}>
         {props.cancelling ? <LoaderCircle className="animate-spin" /> : <X />}
-        {props.cancelling ? gt("Stopping…") : gt("Cancel after current item")}
+        {props.cancelling ? gt`Stopping…` : gt`Cancel after current item`}
       </Button>
     </div>
   );

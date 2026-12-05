@@ -18,10 +18,13 @@ import { useOrderWhileOpen } from "~/hooks/useOrderWhileOpen";
 import { moveDraftToProject } from "~/lib/moveDraftToProject";
 import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { useScratchProject } from "~/hooks/useScratchProject";
+import { useClientSettings } from "~/hooks/useSettings";
 import { isTriagePrompt } from "@t3tools/shared/triagePrompt";
 import {
   groupIconFallbacks,
   pickableProjectGroups,
+  resolveProjectDisplayTitle,
+  selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import {
   buildSidebarProjectPickerEntries,
@@ -74,6 +77,7 @@ export function DraftHeroHeadline({
 }: DraftHeroHeadlineProps) {
   const gt = useGT();
   const projects = useProjects();
+  const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   // A boolean, so typing in a draft does not re-render the hero.
@@ -122,9 +126,6 @@ export function DraftHeroHeadline({
           ),
         ) ?? null);
   const activeProjectKey = activeProjectGroup?.projectKey ?? "";
-  // The selected checkout's title leads; the group name covers a resolved
-  // project whose title has not arrived yet.
-  const activeProjectDisplayName = activeProjectTitle ?? activeProjectGroup?.displayName ?? null;
   const hasResolvedProject =
     activeProjectRef?.projectId != null &&
     (activeProjectGroup !== null || activeProjectTitle !== null);
@@ -143,6 +144,12 @@ export function DraftHeroHeadline({
             project.environmentId === activeProjectRef.environmentId &&
             project.id === activeProjectRef.projectId,
         ) ?? null);
+  const resolvedProjectTitle = activeProject
+    ? resolveProjectDisplayTitle(activeProject, projects, projectGroupingSettings)
+    : activeProjectTitle;
+  // The selected checkout's title leads; the group name covers a resolved
+  // project whose title has not arrived yet.
+  const activeProjectDisplayName = resolvedProjectTitle ?? activeProjectGroup?.displayName ?? null;
   const scratchTargetEnvironmentId = scratchEnvironmentId(activeProjectRef?.environmentId ?? null);
   const scratchWorkspaceRoot = scratchWorkspaceRootFor(scratchTargetEnvironmentId);
   const isScratchDraft =
@@ -162,8 +169,8 @@ export function DraftHeroHeadline({
   );
   const pickerItems: readonly PickerItem[] = [
     ...orderedProjectItems,
-    { value: ADD_PROJECT_VALUE, label: gt("Add project") },
-    ...(canStartScratch ? [{ value: NO_PROJECT_VALUE, label: gt("No project") }] : []),
+    { value: ADD_PROJECT_VALUE, label: gt`Add project` },
+    ...(canStartScratch ? [{ value: NO_PROJECT_VALUE, label: gt`No project` }] : []),
   ];
   // SCIENT-FORK:END
   const pickerSearch = pickerQuery.trim();
@@ -273,9 +280,7 @@ export function DraftHeroHeadline({
           )}
           <DraftProjectName
             value={
-              isScratchDraft
-                ? gt("No project")
-                : (activeProjectDisplayName ?? gt("Choose a workspace"))
+              isScratchDraft ? gt`No project` : (activeProjectDisplayName ?? gt`Choose a workspace`)
             }
             singleLine
           />
@@ -294,8 +299,8 @@ export function DraftHeroHeadline({
       >
         {/* SCIENT-FORK:END */}
         <ComboboxSearchInput
-          aria-label={gt("Search projects")}
-          placeholder={gt("Search projects...")}
+          aria-label={gt`Search projects`}
+          placeholder={gt`Search projects...`}
           value={pickerQuery}
           onChange={(event) => setPickerQuery(event.target.value)}
           onKeyDown={(event) => {
@@ -367,7 +372,7 @@ export function DraftHeroHeadline({
       className="pointer-events-auto min-w-0 max-w-full"
     >
       <FolderPlusIcon className="shrink-0" />
-      <DraftProjectName value={activeProjectTitle ?? gt("Add a project")} singleLine />
+      <DraftProjectName value={activeProjectDisplayName ?? gt`Add a project`} singleLine />
     </Button>
   );
   // SCIENT-FORK:END

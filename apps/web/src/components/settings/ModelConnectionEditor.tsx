@@ -144,7 +144,7 @@ function reuseOptionLabel(
 ): string {
   const head =
     connection.accountId || connection.credentialId
-      ? resolve(msg("Use saved key •••{suffix}", { suffix: connection.apiKeySuffix ?? "" }))
+      ? resolve(msg`Use saved key •••${{ suffix: connection.apiKeySuffix ?? "" }}`)
       : resolve(msg("Use existing connection"));
   const tail = presetId === "custom" ? ` · ${connection.baseUrl}` : "";
   return `${head} · ${connection.name}${tail}`;
@@ -165,14 +165,9 @@ function limitsSummary(
     return editing ? resolve(NOT_DETECTED) : resolve(PENDING_DETECTION);
   return detected.maxOutputTokens !== undefined
     ? resolve(
-        msg("Detected: {context} context · {output} output", {
-          context: formatTokens(detected.contextWindow),
-          output: formatTokens(detected.maxOutputTokens),
-        }),
+        msg`Detected: ${{ context: formatTokens(detected.contextWindow) }} context · ${{ output: formatTokens(detected.maxOutputTokens) }} output`,
       )
-    : resolve(
-        msg("Detected: {context} context", { context: formatTokens(detected.contextWindow) }),
-      );
+    : resolve(msg`Detected: ${{ context: formatTokens(detected.contextWindow) }} context`);
 }
 
 function reasoningSummary(
@@ -186,9 +181,7 @@ function reasoningSummary(
   const levels = detected.levels.filter((level) => level !== "off");
   return levels.length
     ? resolve(
-        msg("Detected: {levels}", {
-          levels: levels.map((level) => reasoningLevelName(level, resolve)).join(" · "),
-        }),
+        msg`Detected: ${{ levels: levels.map((level) => reasoningLevelName(level, resolve)).join(" · ") }}`,
       )
     : resolve(msg("Detected: supported"));
 }
@@ -450,9 +443,9 @@ export function ModelConnectionEditor({
   const reasoningValue = defaultReasoningLevel ?? (reasoningOverride ? "manual" : "");
   const reasoningValueLabel = (value: string) =>
     value === ""
-      ? gt("Automatic", { $context: "model setting chosen automatically" })
+      ? gt({ context: "model setting chosen automatically" })`Automatic`
       : value === "manual"
-        ? gt("Set manually")
+        ? gt`Set manually`
         : reasoningLevelLabel(value);
   const chooseReasoning = (value: string | null) => {
     if (value === null) return;
@@ -517,7 +510,7 @@ export function ModelConnectionEditor({
         setApiKey("");
         onClose();
       } catch (cause) {
-        setError(cause instanceof Error ? cause.message : gt("Could not save this model."));
+        setError(cause instanceof Error ? cause.message : gt`Could not save this model.`);
       }
     } catch (cause) {
       actionFailure = { cause };
@@ -526,7 +519,7 @@ export function ModelConnectionEditor({
     if (actionFailure) throw actionFailure.cause;
   };
   const baseUrlField = (placeholder?: string) => (
-    <Field label={gt("Base URL")}>
+    <Field label={gt`Base URL`}>
       <Input
         required
         type="url"
@@ -541,9 +534,9 @@ export function ModelConnectionEditor({
     </Field>
   );
   const apiFormatField = (
-    <Field label={gt("API format")}>
+    <Field label={gt`API format`}>
       <Choice
-        label={gt("API format")}
+        label={gt`API format`}
         value={protocol}
         onChange={(id) => {
           setProtocol(CUSTOM_MODEL_PROTOCOLS.find((p) => p.id === id)!.id);
@@ -576,7 +569,7 @@ export function ModelConnectionEditor({
         }
       >
         <DialogHeader>
-          <DialogTitle>{editing ? gt("Edit model") : gt("Add custom model")}</DialogTitle>
+          <DialogTitle>{editing ? gt`Edit model` : gt`Add custom model`}</DialogTitle>
           <DialogDescription className="sr-only">
             <T>Set up a model and choose which agents can use it.</T>
           </DialogDescription>
@@ -591,8 +584,8 @@ export function ModelConnectionEditor({
           >
             <fieldset disabled={busy} className="space-y-4">
               {!editing ? (
-                <Field label={gt("Model provider")}>
-                  <Choice label={gt("Model provider")} value={presetId} onChange={choosePreset}>
+                <Field label={gt`Model provider`}>
+                  <Choice label={gt`Model provider`} value={presetId} onChange={choosePreset}>
                     {CUSTOM_MODEL_PRESETS.map((p) => (
                       <option key={p.id} value={p.id}>
                         {messages(p.name)}
@@ -613,7 +606,7 @@ export function ModelConnectionEditor({
                   {apiFormatField}
                 </>
               ) : null}
-              <Field label={gt("Model ID")}>
+              <Field label={gt`Model ID`}>
                 <Input
                   required
                   autoFocus
@@ -623,19 +616,19 @@ export function ModelConnectionEditor({
                     setModelId(e.target.value);
                     setReasoningOverride(undefined);
                   }}
-                  placeholder={gt("Model identifier")}
+                  placeholder={gt`Model identifier`}
                 />
               </Field>
               {reusing ? (
-                <Field label={gt("API key")}>
-                  <Choice label={gt("API key")} value={connectionId} onChange={chooseConnection}>
+                <Field label={gt`API key`}>
+                  <Choice label={gt`API key`} value={connectionId} onChange={chooseConnection}>
                     {matchingConnections.map((c) => (
                       <option key={c.id} value={c.id}>
                         {reuseOptionLabel(c, presetId, messages)}
                       </option>
                     ))}
                     <option value="">
-                      {presetId === "custom" ? gt("New connection") : gt("Enter a new API key")}
+                      {presetId === "custom" ? gt`New connection` : gt`Enter a new API key`}
                     </option>
                   </Choice>
                 </Field>
@@ -643,17 +636,15 @@ export function ModelConnectionEditor({
                 <Field
                   label={
                     existing?.accountId || existing?.credentialId
-                      ? gt("API key · saved")
+                      ? gt`API key · saved`
                       : !existing && presetId !== "custom"
-                        ? gt("API key")
-                        : gt("API key (optional)")
+                        ? gt`API key`
+                        : gt`API key (optional)`
                   }
                   action={
                     !editing && matchingConnections.length > 0 ? (
                       <FieldAction onClick={() => chooseConnection(matchingConnections[0]!.id)}>
-                        {presetId === "custom"
-                          ? gt("Use existing connection")
-                          : gt("Use existing key")}
+                        {presetId === "custom" ? gt`Use existing connection` : gt`Use existing key`}
                       </FieldAction>
                     ) : undefined
                   }
@@ -661,7 +652,7 @@ export function ModelConnectionEditor({
                   {existing?.accountId && !dedicated ? null : (
                     <Input
                       type="password"
-                      aria-label={gt("API key")}
+                      aria-label={gt`API key`}
                       required={!selectedKey && !existing && presetId !== "custom"}
                       autoComplete="off"
                       spellCheck={false}
@@ -673,8 +664,8 @@ export function ModelConnectionEditor({
                       }}
                       placeholder={
                         existing?.accountId || existing?.credentialId
-                          ? gt("Leave blank to keep")
-                          : gt("API key")
+                          ? gt`Leave blank to keep`
+                          : gt`API key`
                       }
                     />
                   )}
@@ -694,8 +685,8 @@ export function ModelConnectionEditor({
                       onClick={() => setChoosingKey(true)}
                     >
                       {selectedKey
-                        ? gt("API key · {label}", { label: selectedKey.name })
-                        : gt("Choose saved key…")}
+                        ? gt`API key · ${{ label: selectedKey.name }}`
+                        : gt`Choose saved key…`}
                     </Button>
                   ) : null}
                 </Field>
@@ -739,11 +730,11 @@ export function ModelConnectionEditor({
                     >
                       <span aria-hidden className="size-4 shrink-0" />
                       <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                        {gt("{agent} (removed)", { agent: id })}
+                        {gt`${{ agent: id }} (removed)`}
                       </span>
                       <Switch
                         size="sm"
-                        aria-label={gt("Use with {agent} (removed)", { agent: id })}
+                        aria-label={gt`Use with ${{ agent: id }} (removed)`}
                         checked={instanceIds.includes(id)}
                         onCheckedChange={(checked) =>
                           setInstanceIds((ids) =>
@@ -767,16 +758,16 @@ export function ModelConnectionEditor({
                 </CollapsibleTrigger>
                 <CollapsiblePanel keepMounted>
                   <div className="mt-4 space-y-4 border-l border-border pl-4 text-sm">
-                    <Field label={gt("Display name")}>
+                    <Field label={gt`Display name`}>
                       <Input
                         maxLength={256}
                         value={name}
                         onChange={(e) => setName(e.target.value)}
-                        placeholder={modelId.trim() || gt("Same as model ID")}
+                        placeholder={modelId.trim() || gt`Same as model ID`}
                       />
                     </Field>
                     {!reusing ? (
-                      <Field label={gt("Connection name")}>
+                      <Field label={gt`Connection name`}>
                         <Input
                           maxLength={256}
                           value={connectionName}
@@ -794,23 +785,19 @@ export function ModelConnectionEditor({
                       </>
                     ) : null}
                     <Row
-                      label={gt("Limits", { $context: "model context and output limits" })}
+                      label={gt({ context: "model context and output limits" })`Limits`}
                       description={limitsSummary(detected, editing, messages)}
                       control={
                         <Select value={configurationMode} onValueChange={chooseLimitsMode}>
                           <SelectTrigger
                             size="sm"
                             className="w-36 shrink-0"
-                            aria-label={gt("Limits", {
-                              $context: "model context and output limits",
-                            })}
+                            aria-label={gt({ context: "model context and output limits" })`Limits`}
                           >
                             <SelectValue>
                               {configurationMode === "manual"
-                                ? gt("Set manually")
-                                : gt("Automatic", {
-                                    $context: "model setting chosen automatically",
-                                  })}
+                                ? gt`Set manually`
+                                : gt({ context: "model setting chosen automatically" })`Automatic`}
                             </SelectValue>
                           </SelectTrigger>
                           <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -827,7 +814,7 @@ export function ModelConnectionEditor({
                       {configurationMode === "manual" ? (
                         <div className="space-y-3">
                           <div className="grid grid-cols-2 gap-3">
-                            <Field label={gt("Context window")}>
+                            <Field label={gt`Context window`}>
                               <Input
                                 required
                                 type="number"
@@ -841,7 +828,7 @@ export function ModelConnectionEditor({
                                 }
                               />
                             </Field>
-                            <Field label={gt("Max output tokens")}>
+                            <Field label={gt`Max output tokens`}>
                               <Input
                                 required
                                 type="number"
@@ -860,7 +847,7 @@ export function ModelConnectionEditor({
                       ) : null}
                     </Row>
                     <Row
-                      label={gt("Image input")}
+                      label={gt`Image input`}
                       control={
                         <Select
                           value={imageInput}
@@ -871,16 +858,14 @@ export function ModelConnectionEditor({
                           <SelectTrigger
                             size="sm"
                             className="w-36 shrink-0"
-                            aria-label={gt("Image input")}
+                            aria-label={gt`Image input`}
                           >
                             <SelectValue>
                               {imageInput === "automatic"
-                                ? gt("Automatic", {
-                                    $context: "model setting chosen automatically",
-                                  })
+                                ? gt({ context: "model setting chosen automatically" })`Automatic`
                                 : imageInput === "enabled"
-                                  ? gt("Enabled", { $context: "model image input setting" })
-                                  : gt("Disabled", { $context: "model image input setting" })}
+                                  ? gt({ context: "model image input setting" })`Enabled`
+                                  : gt({ context: "model image input setting" })`Disabled`}
                             </SelectValue>
                           </SelectTrigger>
                           <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -898,14 +883,14 @@ export function ModelConnectionEditor({
                       }
                     />
                     <Row
-                      label={gt("Reasoning", { $context: "model reasoning setting" })}
+                      label={gt({ context: "model reasoning setting" })`Reasoning`}
                       description={reasoningSummary(detected, editing, messages)}
                       control={
                         <Select value={reasoningValue} onValueChange={chooseReasoning}>
                           <SelectTrigger
                             size="sm"
                             className="w-36 shrink-0"
-                            aria-label={gt("Reasoning", { $context: "model reasoning setting" })}
+                            aria-label={gt({ context: "model reasoning setting" })`Reasoning`}
                           >
                             <SelectValue>{reasoningValueLabel(reasoningValue)}</SelectValue>
                           </SelectTrigger>
@@ -916,9 +901,7 @@ export function ModelConnectionEditor({
                             {defaultReasoningLevel &&
                             !defaultLevels.includes(defaultReasoningLevel) ? (
                               <SelectItem hideIndicator disabled value={defaultReasoningLevel}>
-                                {gt("{level} (unavailable)", {
-                                  level: reasoningLevelLabel(defaultReasoningLevel),
-                                })}
+                                {gt`${{ level: reasoningLevelLabel(defaultReasoningLevel) }} (unavailable)`}
                               </SelectItem>
                             ) : null}
                             {defaultLevels.map((level) => (
@@ -1013,7 +996,7 @@ export function ModelConnectionEditor({
                 <T>Saved on this execution environment.</T>
               </span>
               <Button type="submit" disabled={busy}>
-                {busy ? gt("Saving…") : gt("Save model")}
+                {busy ? gt`Saving…` : gt`Save model`}
               </Button>
             </div>
           </form>

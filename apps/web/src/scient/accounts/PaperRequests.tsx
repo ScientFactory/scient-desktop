@@ -1,4 +1,4 @@
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type {
   EnvironmentId,
@@ -26,47 +26,32 @@ function requestLine(request: PaperRequest, resolve: MessageResolver = m) {
   switch (request.kind) {
     case "university":
       return resolve(
-        msg(
-          "{count, plural, one {{count} paper waits} other {{count} papers wait}} for your university.",
-          { count },
-        ),
+        msg`${plural({ count }, { one: part`${{ count }} paper waits`, other: part`${{ count }} papers wait` })} for your university.`,
       );
     case "sign-in":
       return resolve(
-        msg(
-          "{count, plural, one {{count} paper waits} other {{count} papers wait}} for you to sign in to {site}.",
-          { count, site },
-        ),
+        msg`${plural({ count }, { one: part`${{ count }} paper waits`, other: part`${{ count }} papers wait` })} for you to sign in to ${{ site }}.`,
       );
     case "check":
       return resolve(
-        msg(
-          "{count, plural, one {{count} paper waits} other {{count} papers wait}} for you to pass {site}''s check.",
-          { count, site },
-        ),
+        msg`${plural({ count }, { one: part`${{ count }} paper waits`, other: part`${{ count }} papers wait` })} for you to pass ${{ site }}'s check.`,
       );
     case "terms":
       return resolve(
-        msg(
-          "{count, plural, one {{count} paper waits} other {{count} papers wait}} for you to review and accept {site}''s terms.",
-          { count, site },
-        ),
+        msg`${plural({ count }, { one: part`${{ count }} paper waits`, other: part`${{ count }} papers wait` })} for you to review and accept ${{ site }}'s terms.`,
       );
     case "access":
       return resolve(
-        msg(
-          "{count, plural, one {{count} paper waits} other {{count} papers wait}}: this conversation may not use {site}.",
-          { count, site },
-        ),
+        msg`${plural({ count }, { one: part`${{ count }} paper waits`, other: part`${{ count }} papers wait` })}: this conversation may not use ${{ site }}.`,
       );
   }
 }
 
-const ACTION_LABELS: Readonly<Record<PaperRequest["kind"], string>> = {
+const ACTION_LABELS: Readonly<Record<PaperRequest["kind"], string | Msg>> = {
   university: msg("Connect your university"),
   "sign-in": msg("Sign in"),
-  check: msg("Open", { $context: "verb, opens the site's check page" }),
-  terms: msg("Open", { $context: "verb, opens the site's terms page" }),
+  check: msg({ context: "verb, opens the site's check page" })`Open`,
+  terms: msg({ context: "verb, opens the site's terms page" })`Open`,
   access: msg("Turn on for agents"),
 };
 
@@ -179,10 +164,7 @@ function UnreachedPapers({
     <>
       <div className="flex items-center gap-2">
         <span className="min-w-0 flex-1 text-sm text-muted-foreground">
-          {gt(
-            "{count, plural, one {{count} paper couldn't be reached.} other {{count} papers couldn't be reached.}}",
-            { count },
-          )}
+          {gt`${plural({ count }, { one: part`${{ count }} paper couldn't be reached.`, other: part`${{ count }} papers couldn't be reached.` })}`}
         </span>
         {items === null ? (
           <Button size="xs" variant="ghost" onClick={() => void show()}>
@@ -202,7 +184,7 @@ function UnreachedPapers({
         <Button
           size="icon-xs"
           variant="ghost"
-          aria-label={gt("Dismiss")}
+          aria-label={gt`Dismiss`}
           disabled={kept && !canWrite}
           onClick={() => (kept ? void resume({ root, unreached: "dismiss" }) : onDismiss())}
         >
@@ -241,23 +223,10 @@ export function PaperQueueBand({
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
           <LoaderCircleIcon className="size-3.5 animate-spin" />
           {queue.paused.length > 0
-            ? gt(
-                "Getting {count, plural, one {{count} paper} other {{count} papers}}, {saved} saved. {sites} asked Scient to slow down",
-                {
-                  count: queue.waiting,
-                  saved: queue.saved,
-                  sites: queue.paused.map((item) => item.site).join(", "),
-                },
-              )
+            ? gt`Getting ${plural({ count: queue.waiting }, { one: part`${{ count: queue.waiting }} paper`, other: part`${{ count: queue.waiting }} papers` })}, ${{ saved: queue.saved }} saved. ${{ sites: queue.paused.map((item) => item.site).join(", ") }} asked Scient to slow down`
             : queue.through
-              ? gt(
-                  "Getting {count, plural, one {{count} paper} other {{count} papers}}, {saved} saved through {university}",
-                  { count: queue.waiting, saved: queue.saved, university: queue.through },
-                )
-              : gt(
-                  "Getting {count, plural, one {{count} paper} other {{count} papers}}, {saved} saved",
-                  { count: queue.waiting, saved: queue.saved },
-                )}
+              ? gt`Getting ${plural({ count: queue.waiting }, { one: part`${{ count: queue.waiting }} paper`, other: part`${{ count: queue.waiting }} papers` })}, ${{ saved: queue.saved }} saved through ${{ university: queue.through }}`
+              : gt`Getting ${plural({ count: queue.waiting }, { one: part`${{ count: queue.waiting }} paper`, other: part`${{ count: queue.waiting }} papers` })}, ${{ saved: queue.saved }} saved`}
         </div>
       ) : null}
       <Requests

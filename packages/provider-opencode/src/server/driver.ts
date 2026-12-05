@@ -187,12 +187,6 @@ function selectOpenCodeRuntimeAdapter(input: {
     // Both native protocol versions must support the configured host channel.
     mcpSessionInjection:
       input.v1.mcpSessionInjection === true && input.v2.mcpSessionInjection === true,
-    // SCIENT-FORK:START — background-wait recovery: only the runtime a session would use counts.
-    backgroundWait: hot.pipe(
-      Effect.flatMap((adapter) => adapter.backgroundWait ?? Effect.succeed(false)),
-      Effect.orElseSucceed(() => false),
-    ),
-    // SCIENT-FORK:END
     getCapabilities: Effect.fn("OpenCodeDriver.getCapabilities")(function* () {
       const probed = Option.getOrUndefined(yield* input.probe.lastSuccess);
       const adapter = yield* pick(Effect.succeed(probed));
@@ -794,9 +788,16 @@ export const makeOpenCodeDriver = (
       checkProvider,
       checkUsageLimits,
       recoverUsageOnInterval: true,
-      enrichSnapshot: ({ settings, snapshot, publishSnapshot }) => {
+      awaitEnrichmentOnRefresh: true,
+      enrichSnapshot: Effect.fn("enrichSnapshot")(function ({
+        settings,
+        snapshot,
+        publishSnapshot,
+        signalEnriched,
+      }) {
         let enriched = snapshot;
         let catalog: ReadonlyArray<OpenCode2Model> | undefined;
+        let advisoryReady = false;
         // Each publication replaces the whole snapshot, so both sources publish their combination.
         const publishing = Semaphore.makeUnsafe(1);
         const publish = publishing.withPermit(
@@ -820,17 +821,29 @@ export const makeOpenCodeDriver = (
               Effect.provideService(ProviderLatestVersions.ProviderLatestVersions, latestVersions),
               Effect.flatMap((enrichedSnapshot) => {
                 enriched = enrichedSnapshot;
+                advisoryReady = true;
                 return publish;
               }),
+              Effect.onExit((exit) =>
+                Exit.hasInterrupts(exit)
+                  ? Effect.void
+                  : Effect.suspend(() => {
+                      const shouldPublishCatalog = !advisoryReady && catalog !== undefined;
+                      advisoryReady = true;
+                      return shouldPublishCatalog
+                        ? publish.pipe(Effect.andThen(signalEnriched))
+                        : signalEnriched;
+                    }),
+              ),
             ),
             Stream.runForEach(catalogWatch.changes, (listed) => {
               catalog = listed;
-              return publish;
+              return advisoryReady ? publish : Effect.void;
             }),
           ],
           { concurrency: "unbounded", discard: true },
         );
-      },
+      }),
     }).pipe(
       Effect.mapError(
         (cause) =>

@@ -33,7 +33,7 @@ export function BackgroundRunningSetting() {
           checked={enabled}
           disabled={pending}
           onCheckedChange={(checked) => change(Boolean(checked))}
-          aria-label={gt("Keep Scient running in the background")}
+          aria-label={gt`Keep Scient running in the background`}
         />
       }
     />

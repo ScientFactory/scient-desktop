@@ -49,9 +49,9 @@ export function UseDataInAnalysis(props: {
   const gt = useGT();
   const menu = use(GridActionMenuContext);
   const languages = [
-    { id: "python", label: gt("Python") },
-    { id: "r", label: gt("R") },
-    { id: "julia", label: gt("Julia") },
+    { id: "python", label: gt`Python` },
+    { id: "r", label: gt`R` },
+    { id: "julia", label: gt`Julia` },
   ] as const;
   const [picking, setPicking] = useState(false);
   const [scriptPath, setScriptPath] = useState<string | null>(null);
@@ -78,7 +78,7 @@ export function UseDataInAnalysis(props: {
       path === file.path ||
       (!/\.ipynb$/iu.test(path) && computeSourceLanguageForPath(path) === null)
     ) {
-      toastManager.add({ type: "error", title: gt("Choose a script or notebook") });
+      toastManager.add({ type: "error", title: gt`Choose a script or notebook` });
       return;
     }
     setPicking(false);
@@ -135,12 +135,12 @@ export function UseDataInAnalysis(props: {
       }
       if (outcome._tag === "completed") {
         setFeedback({
-          message: outcome.notebookMessage ?? outcome.message ?? gt("No linked results published."),
+          message: outcome.notebookMessage ?? outcome.message ?? gt`No linked results published.`,
           error: !outcome.notebookSaved,
         });
         return;
       }
-      toastManager.add({ type: "success", title: gt("Analysis result saved") });
+      toastManager.add({ type: "success", title: gt`Analysis result saved` });
       setScriptPath(null);
     })()
       .catch((failure: unknown) => setFeedback({ message: String(failure), error: true }))
@@ -151,18 +151,18 @@ export function UseDataInAnalysis(props: {
   return (
     <>
       <MenuItem focus="edge" disabled={!canRun} onClick={() => menu.launch(() => setPicking(true))}>
-        {gt("Use in analysis…")}
+        {gt`Use in analysis…`}
       </MenuItem>
       <CommandDialog open={picking} onOpenChange={setPicking}>
         {picking ? (
           <CommandDialogPopup
-            aria-label={gt("Choose analysis file")}
+            aria-label={gt`Choose analysis file`}
             padding="none"
             finalFocus={menu.finalFocus}
           >
             <ProjectFilePickerForTarget
               setOpen={setPicking}
-              actionLabel={gt("Choose script or notebook")}
+              actionLabel={gt`Choose script or notebook`}
               target={{
                 environmentId,
                 cwd: file.cwd,
@@ -182,17 +182,14 @@ export function UseDataInAnalysis(props: {
       >
         <DialogPopup finalFocus={menu.finalFocus}>
           <DialogHeader>
-            <DialogTitle>{gt("Use in analysis")}</DialogTitle>
+            <DialogTitle>{gt`Use in analysis`}</DialogTitle>
             <DialogDescription>
-              {gt("Declare {file} as an input when you run {analysis}.", {
-                file: file.path,
-                analysis: scriptPath ?? "",
-              })}
+              {gt`Declare ${{ file: file.path }} as an input when you run ${{ analysis: scriptPath ?? "" }}.`}
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-2">
             <p className="text-sm">
-              {gt("Copy this example into your script or notebook to read the input.")}
+              {gt`Copy this example into your script or notebook to read the input.`}
             </p>
             <div className="flex items-center justify-between gap-2">
               <Select
@@ -201,7 +198,7 @@ export function UseDataInAnalysis(props: {
                   if (value) setLanguage(value);
                 }}
               >
-                <SelectTrigger size="sm" aria-label={gt("Example language")}>
+                <SelectTrigger size="sm" aria-label={gt`Example language`}>
                   <SelectValue>{languages.find(({ id }) => id === language)?.label}</SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
@@ -218,7 +215,7 @@ export function UseDataInAnalysis(props: {
                 disabled={!snippet}
                 onClick={() => copyToClipboard(snippet, undefined)}
               >
-                {gt("Copy code")}
+                {gt`Copy code`}
               </Button>
             </div>
             {snippet ? (
@@ -252,14 +249,14 @@ export function UseDataInAnalysis(props: {
                 setScriptPath(null);
               }}
             >
-              {gt("Open analysis file")}
+              {gt`Open analysis file`}
             </Button>
             <Button disabled={!canRun || busy || scriptPath === null} onClick={() => void run()}>
               {busy
-                ? gt("Running…")
+                ? gt`Running…`
                 : draftKey !== null && !hasPendingParameters
-                  ? gt("Run with input and saved values")
-                  : gt("Run fresh with input")}
+                  ? gt`Run with input and saved values`
+                  : gt`Run fresh with input`}
             </Button>
           </DialogFooter>
         </DialogPopup>

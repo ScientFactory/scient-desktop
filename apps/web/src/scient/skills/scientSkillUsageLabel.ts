@@ -19,16 +19,16 @@ export function scientSkillUsageLabel(
   if (!displayName) return null;
   switch (asTrimmedString(item?.status)) {
     case "completed":
-      return resolve(msg("Used {skill}", { skill: displayName }));
+      return resolve(msg`Used ${{ skill: displayName }}`);
     case "failed":
-      return resolve(msg("Couldn't load {skill}", { skill: displayName }));
+      return resolve(msg`Couldn't load ${{ skill: displayName }}`);
     case "declined":
     case "stopped":
     case "cancelled":
     case "interrupted":
-      return resolve(msg("Didn't load {skill}", { skill: displayName }));
+      return resolve(msg`Didn't load ${{ skill: displayName }}`);
     default:
-      return resolve(msg("Loading {skill}", { skill: displayName }));
+      return resolve(msg`Loading ${{ skill: displayName }}`);
   }
 }
 

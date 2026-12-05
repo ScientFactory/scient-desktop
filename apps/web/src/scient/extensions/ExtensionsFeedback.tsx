@@ -84,7 +84,7 @@ export function ErrorNote({
           openOnHover
           delay={150}
           render={
-            <Button size="icon-xs" variant="ghost-muted" aria-label={gt("Show the full error")} />
+            <Button size="icon-xs" variant="ghost-muted" aria-label={gt`Show the full error`} />
           }
         >
           <InfoIcon aria-hidden />

@@ -6,6 +6,7 @@ import { useSyncExternalStore } from "react";
 
 import { act, render } from "../../test/render";
 import type { AddProjectToMachineInput } from "../lib/addProjectToMachine";
+import type { copyProjectFolder } from "../lib/copyProjectFolder";
 import { useProjectCloneToastHolds } from "../state/projectClones";
 import {
   AddProjectToMachineDialogHost,
@@ -16,6 +17,8 @@ import "../index.css";
 const mocks = vi.hoisted(() => ({
   root: "/source/repo",
   pending: false,
+  plainFolder: false,
+  copy: vi.fn(async (input: Parameters<typeof copyProjectFolder>[0]) => input.projectId),
   listeners: new Set<() => void>(),
   subscribe: (listener: () => void): (() => void) => {
     mocks.listeners.add(listener);
@@ -42,10 +45,12 @@ const fixtureProject = (environmentId: EnvironmentId, root: string) => ({
   environmentId,
   workspaceRoot: root,
   title: "Consent fixture",
-  repositoryIdentity: {
-    rootPath: root,
-    locator: { remoteUrl: "https://example.invalid/team/repo.git" },
-  },
+  repositoryIdentity: mocks.plainFolder
+    ? null
+    : {
+        rootPath: root,
+        locator: { remoteUrl: "https://example.invalid/team/repo.git" },
+      },
 });
 
 vi.mock(import("../state/entities"), async (original) => ({
@@ -113,9 +118,13 @@ vi.mock(import("../lib/addProjectToMachine"), async (original) => ({
   addProjectToMachine: mocks.clone as never,
 }));
 
-function setup(pending = false) {
+vi.mock(import("../lib/copyProjectFolder"), () => ({ copyProjectFolder: mocks.copy }));
+
+function setup(pending = false, plainFolder = false) {
   mocks.root = "/source/repo";
   mocks.pending = pending;
+  mocks.plainFolder = plainFolder;
+  mocks.copy.mockReset();
   mocks.clone.mockReset();
   mocks.newThread.mockClear();
   openAddProjectToMachine(request());
@@ -190,4 +199,32 @@ it("waits for the file choices and does not let an old clone dismiss a new reque
   await expect.element(page.getByRole("button", { name: "Clone to Machine B" })).toBeEnabled();
   expect(mocks.newThread).not.toHaveBeenCalled();
   await vi.waitFor(() => expect(useProjectCloneToastHolds.getState().size).toBe(0));
+});
+
+it("copies a project with no Git remote and opens the project only after the files arrive", async () => {
+  setup(true, true);
+  let finish!: () => void;
+  mocks.copy.mockImplementationOnce((input) => {
+    input.onProgress({ phase: "copying", percent: 65 });
+    return new Promise((resolve) => {
+      finish = () => resolve(input.projectId);
+    });
+  });
+  await using _screen = await render(<AddProjectToMachineDialogHost />);
+  await expect
+    .element(page.getByRole("textbox", { name: "Folder on Machine A" }))
+    .toHaveValue("/projects/repo");
+  await page.getByRole("button", { name: "Copy to Machine A" }).click();
+  await expect.element(page.getByRole("status")).toHaveTextContent("Copying files… 65%");
+  await expect.element(page.getByRole("textbox", { name: "Folder on Machine A" })).toBeDisabled();
+  await expect
+    .element(page.getByRole("combobox", { name: "Machine to add the project to" }))
+    .not.toBeInTheDocument();
+  expect(mocks.newThread).not.toHaveBeenCalled();
+  expect(mocks.clone).not.toHaveBeenCalled();
+  await act(() => finish());
+  expect(mocks.newThread).toHaveBeenCalledWith({
+    environmentId: targetA,
+    projectId: mocks.copy.mock.calls[0]?.[0].projectId,
+  });
 });

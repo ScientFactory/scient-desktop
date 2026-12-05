@@ -60,6 +60,7 @@ describe("T3's keep-awake hold with Scient's work", () => {
           return ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(1),
             exitCode: Effect.never,
+            exitStatus: Effect.map(Effect.never, (code) => ({ _tag: "Exited" as const, code })),
             isRunning: Effect.succeed(true),
             kill: () => Effect.void,
             unref: Effect.succeed(Effect.void),
@@ -135,6 +136,7 @@ describe("T3's keep-awake hold with Scient's work", () => {
           return ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(1),
             exitCode: Effect.never,
+            exitStatus: Effect.map(Effect.never, (code) => ({ _tag: "Exited" as const, code })),
             isRunning: Effect.succeed(true),
             kill: () => Effect.void,
             unref: Effect.succeed(Effect.void),

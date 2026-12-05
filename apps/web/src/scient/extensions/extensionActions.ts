@@ -285,7 +285,7 @@ export function useConnectorActions(connector: ConnectorSummary): ConnectorActio
         if (removed?._tag !== "Success") return false;
         toastManager.add({
           type: "success",
-          title: m(msg("Removed {name}", { name: connector.displayName })),
+          title: m(msg`Removed ${{ name: connector.displayName }}`),
           actionProps: {
             children: m(msg("Undo")),
             onClick: () => void undoChange({ environmentId, input: { connectorId } }),
@@ -295,12 +295,9 @@ export function useConnectorActions(connector: ConnectorSummary): ConnectorActio
       }
       const confirmed = await confirmDestructive(
         connector.auth.type === "none"
-          ? m(msg("Remove {name}? Agents stop receiving it.", { name: connector.displayName }))
+          ? m(msg`Remove ${{ name: connector.displayName }}? Agents stop receiving it.`)
           : m(
-              msg(
-                "Remove {name}? Its stored sign-in or key is deleted and agents stop receiving it.",
-                { name: connector.displayName },
-              ),
+              msg`Remove ${{ name: connector.displayName }}? Its stored sign-in or key is deleted and agents stop receiving it.`,
             ),
       );
       if (!confirmed) return false;
@@ -515,9 +512,7 @@ export function usePluginActions(plugin: ScientPluginSummary): PluginActionsStat
       if (lock.locked) return;
       const confirmed = await confirmDestructive(
         m(
-          msg("Remove {name}? Its skills and connected services are removed too.", {
-            name: plugin.displayName,
-          }),
+          msg`Remove ${{ name: plugin.displayName }}? Its skills and connected services are removed too.`,
         ),
       );
       if (confirmed) await lock.run("remove", () => remove({ environmentId, input: { pluginId } }));
@@ -557,12 +552,9 @@ export function useProviderPluginActions(
       const confirmed = await confirmDestructive(
         provider.driver === "antigravity"
           ? m(
-              msg(
-                "Remove {name} from Antigravity? It is removed from Antigravity for your user account on the computer Scient runs on, including the Antigravity app and every Antigravity agent there.",
-                { name },
-              ),
+              msg`Remove ${{ name }} from Antigravity? It is removed from Antigravity for your user account on the computer Scient runs on, including the Antigravity app and every Antigravity agent there.`,
             )
-          : m(msg("Remove {name} from {agent}?", { name, agent: label })),
+          : m(msg`Remove ${{ name }} from ${{ agent: label }}?`),
       );
       if (!confirmed) return;
       await lock.run("uninstall", () =>
@@ -618,9 +610,7 @@ export function useProviderServerActions(
           if (!result.value.authorizationUrl) {
             toastManager.add({
               type: "info",
-              title: m(
-                msg("{agent} started sign-in for {server}", { agent: label, server: server.name }),
-              ),
+              title: m(msg`${{ agent: label }} started sign-in for ${{ server: server.name }}`),
             });
           }
           return result.value.authorizationUrl ?? null;

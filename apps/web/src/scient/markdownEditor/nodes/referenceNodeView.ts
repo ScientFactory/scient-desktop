@@ -295,8 +295,8 @@ class ScientReferenceNodeView implements NodeView {
       this.marker.setAttribute(
         "aria-label",
         entry?.definitionPosition == null
-          ? m(msg("Footnote {number} has no definition", { number: visibleNumber }))
-          : m(msg("Go to footnote {number}", { number: visibleNumber })),
+          ? m(msg`Footnote ${{ number: visibleNumber }} has no definition`)
+          : m(msg`Go to footnote ${{ number: visibleNumber }}`),
       );
       if (entry?.definitionPosition == null) this.marker.removeAttribute("aria-describedby");
       else this.marker.setAttribute("aria-describedby", scientMarkdownFootnoteDefinitionId(label));

@@ -24,7 +24,7 @@ export function conversationExportMenuItem(
 ): ContextMenuItem<ConversationExportMenuId> {
   return {
     id: "export-conversation",
-    label: resolve(msg("Export", { $context: "submenu of conversation export formats" })),
+    label: resolve(msg({ context: "submenu of conversation export formats" })`Export`),
     icon: "download",
     children: registeredConversationExportFormats().map((registration) => ({
       id: `${EXPORT_PREFIX}${registration.format}` as const,

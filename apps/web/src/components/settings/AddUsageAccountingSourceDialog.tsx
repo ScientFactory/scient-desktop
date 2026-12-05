@@ -82,7 +82,7 @@ export function AddUsageAccountingSourceDialog({
                         type="button"
                         size="icon-micro"
                         variant="ghost-muted"
-                        aria-label={gt("About OpenRouter management keys")}
+                        aria-label={gt`About OpenRouter management keys`}
                       >
                         <InfoIcon className="size-3.5" />
                       </Button>
@@ -105,7 +105,7 @@ export function AddUsageAccountingSourceDialog({
                 autoFocus
               />
               <a
-                aria-label={gt("Create a management key in OpenRouter (opens in browser)")}
+                aria-label={gt`Create a management key in OpenRouter (opens in browser)`}
                 className="inline-flex w-fit items-center gap-1 text-xs text-foreground/80 underline decoration-border underline-offset-2 transition-colors hover:text-foreground"
                 href={OPENROUTER_MANAGEMENT_KEYS_URL}
                 rel="noreferrer noopener"

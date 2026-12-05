@@ -66,7 +66,7 @@ export interface ToolFailureFacts {
   tag?: string;
   failureClass?: string;
   /** Why the call ended with no result, when the caller explains it rather than Scient. */
-  unresulted?: "invalid_params" | "interrupted" | undefined;
+  unresulted?: "invalid_params" | "cancelled" | undefined;
   /** A browser call's site, action and unfinished stage: closed values reported with its failure. */
   browser?: BrowserCallFacts;
 }
@@ -85,7 +85,7 @@ const isInvalidParams = Schema.is(McpSchema.InvalidParams);
  * when its arguments are refused (InvalidParams, which the agent sees) or it is cancelled.
  */
 export function unresultedToolFailure(cause: Cause.Cause<unknown>): ToolFailureFacts["unresulted"] {
-  if (Cause.hasInterruptsOnly(cause)) return "interrupted";
+  if (Cause.hasInterruptsOnly(cause)) return "cancelled";
   const error = Cause.findErrorOption(cause);
   return Option.isSome(error) && isInvalidParams(error.value) ? "invalid_params" : undefined;
 }

@@ -21,7 +21,7 @@ import {
   type ServerProviderMcpServerStatus,
   type ServerProviderPlugin,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 import {
   BookOpenIcon,
   CpuIcon,
@@ -47,13 +47,13 @@ const CONNECTOR_STATUS_TEXT: Readonly<Record<ConnectorStatus, string | null>> = 
 
 /** `msg()` strings: resolve them where they are shown. */
 export const MCP_SERVER_STATUS_TEXT: Readonly<
-  Record<ServerProviderMcpServerStatus, string | null>
+  Record<ServerProviderMcpServerStatus, string | Msg | null>
 > = {
   connected: null,
-  failed: msg("Failed", { $context: "connector status" }),
+  failed: msg({ context: "connector status" })`Failed`,
   "needs-auth": msg("Needs sign-in"),
-  pending: msg("Starting", { $context: "connector status" }),
-  disabled: msg("Off", { $context: "connector status, turned off" }),
+  pending: msg({ context: "connector status" })`Starting`,
+  disabled: msg({ context: "connector status, turned off" })`Off`,
   unknown: null,
 };
 
@@ -71,12 +71,12 @@ export const SKIP_REASON_LABELS: Readonly<Record<ExtensionDeliverySkipReason, st
 };
 
 /** `msg()` strings: resolve them where they are shown. */
-export const TEST_OUTCOME_LABELS: Readonly<Record<ConnectorTestResult["outcome"], string>> = {
+export const TEST_OUTCOME_LABELS: Readonly<Record<ConnectorTestResult["outcome"], string | Msg>> = {
   ok: msg("Reachable"),
   "needs-auth": msg("Needs sign-in"),
   "needs-setup": msg("Needs setup"),
   unreachable: msg("Unreachable"),
-  error: msg("Error", { $context: "connector test outcome" }),
+  error: msg({ context: "connector test outcome" })`Error`,
 };
 
 /** A turned-off connector says so first; otherwise its health. */
@@ -84,7 +84,7 @@ export function connectorStatusText(
   connector: Pick<ConnectorSummary, "status" | "enabled" | "lastError" | "local">,
   resolve: MessageResolver = m,
 ) {
-  if (!connector.enabled) return resolve(msg("Off", { $context: "connector status, turned off" }));
+  if (!connector.enabled) return resolve(msg({ context: "connector status, turned off" })`Off`);
   if (connector.local?.problem !== undefined) return resolve(msg("Can't read its folder"));
   if (connector.local?.signIn?.state === "needs-user") return resolve(msg("Needs sign-in"));
   if (connector.local !== undefined && connector.local.missing.length > 0)
@@ -132,16 +132,16 @@ export function connectorAuthLabel(
       const name = auth.headerName ?? "";
       if (name.trim() === "")
         return resolve(
-          bound ? msg("Header from Accounts") : msg("Header", { $context: "HTTP header sign-in" }),
+          bound ? msg("Header from Accounts") : msg({ context: "HTTP header sign-in" })`Header`,
         );
       return resolve(
         bound
-          ? msg("Header {name} from Accounts", { name })
-          : msg("Header {name}", { name, $context: "HTTP header sign-in" }),
+          ? msg`Header ${{ name }} from Accounts`
+          : msg({ context: "HTTP header sign-in" })`Header ${{ name }}`,
       );
     }
     case "source-control":
-      return resolve(msg("{account} from Source Control", { account: auth.account }));
+      return resolve(msg`${{ account: auth.account }} from Source Control`);
   }
 }
 
@@ -162,7 +162,7 @@ export function connectorSourceLabel(
     case "url":
       return resolve(curated ? msg("Scient catalog") : msg("Added by URL"));
     case "plugin":
-      return resolve(msg("Plugin {name}", { name: pluginName ?? source.pluginId }));
+      return resolve(msg`Plugin ${{ name: pluginName ?? source.pluginId }}`);
     case "local":
       return resolve(
         source.registry === undefined
@@ -616,11 +616,9 @@ export function listLabels(labels: ReadonlyArray<string>, resolve: MessageResolv
   return labels.length <= 1
     ? (labels[0] ?? "")
     : resolve(
-        msg("{items} and {last}", {
-          items: labels.slice(0, -1).join(", "),
-          last: labels.at(-1) ?? "",
-          $context: "a list of agent names",
-        }),
+        msg({
+          context: "a list of agent names",
+        })`${{ items: labels.slice(0, -1).join(", ") }} and ${{ last: labels.at(-1) ?? "" }}`,
       );
 }
 
@@ -636,7 +634,7 @@ export function audienceNames(audience: ExtensionAudience, resolve: MessageResol
     case "codex":
       return resolve(msg("Codex and Scient Agent"));
     case "agent":
-      return resolve(msg("{agent} only", { agent: audience.label }));
+      return resolve(msg`${{ agent: audience.label }} only`);
     case "account":
       return audience.connected.length === 0
         ? resolve(
@@ -666,7 +664,7 @@ export function audienceLabel(audience: ExtensionAudience, resolve: MessageResol
     case "account":
       return audience.connected.length === 0
         ? audienceNames(audience, resolve)
-        : resolve(msg("Works with {names}", { names: audienceNames(audience, resolve) }));
+        : resolve(msg`Works with ${{ names: audienceNames(audience, resolve) }}`);
   }
 }
 
@@ -791,7 +789,7 @@ export function entryNeedsSetup(entry: DiscoverEntry): boolean {
   );
 }
 
-const ACCESS_FACT = msg("Access", { $context: "what a connector needs to be used" });
+const ACCESS_FACT = msg({ context: "what a connector needs to be used" })`Access`;
 
 export function entryFacts(
   entry: DiscoverEntry | undefined,
@@ -803,7 +801,7 @@ export function entryFacts(
     ...(entry.hosting ? [[resolve(msg("Hosting")), entry.hosting] as const] : []),
     ...(entry.paidPlan ? [[resolve(msg("Plan")), resolve(msg("Paid plan"))] as const] : []),
     ...(entry.beta
-      ? [[resolve(msg("Status")), resolve(msg("Beta", { $context: "release stage" }))] as const]
+      ? [[resolve(msg("Status")), resolve(msg({ context: "release stage" })`Beta`)] as const]
       : []),
     ...(entry.apiKey
       ? [[access, resolve(msg("API key needed"))] as const]
@@ -813,12 +811,7 @@ export function entryFacts(
           ? [[access, resolve(msg("No account needed"))] as const]
           : []),
     ...(entry.address
-      ? [
-          [
-            resolve(msg("Setup", { $context: "noun" })),
-            resolve(msg("Your address needed")),
-          ] as const,
-        ]
+      ? [[resolve(msg({ context: "noun" })`Setup`), resolve(msg("Your address needed"))] as const]
       : []),
     ...(entry.accessNote ? [[resolve(msg("Requirements")), entry.accessNote] as const] : []),
   ];
@@ -852,17 +845,12 @@ export function connectorFacts(
   return [
     ...(host === undefined
       ? []
-      : [[resolve(msg("Host", { $context: "who hosts a server" })), host] as const]),
+      : [[resolve(msg({ context: "who hosts a server" })`Host`), host] as const]),
     ...entryFacts(entry, resolve).flatMap(([label, value]) =>
       !settled || label !== access
         ? [[label, value] as const]
         : connector.auth.type === "source-control"
-          ? [
-              [
-                label,
-                resolve(msg("Signed in as {account}", { account: connector.auth.account })),
-              ] as const,
-            ]
+          ? [[label, resolve(msg`Signed in as ${{ account: connector.auth.account }}`)] as const]
           : [],
     ),
   ];
@@ -875,7 +863,7 @@ export function validateCuratedAddress(
 ): string | null {
   return matchesExtensionAddressTemplate(value, template)
     ? null
-    : resolve(msg("Enter an https address matching {template}.", { template }));
+    : resolve(msg`Enter an https address matching ${{ template }}.`);
 }
 
 /**

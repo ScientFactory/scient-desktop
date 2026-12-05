@@ -65,13 +65,13 @@ export function ProviderWizardAuthenticationStep({
             />
           ) : (
             <SettingsRow
-              title={gt("Account")}
+              title={gt`Account`}
               description={
                 isDiscovering
-                  ? gt("Discovering sign-in methods…")
+                  ? gt`Discovering sign-in methods…`
                   : (query.error ??
                     auth?.message ??
-                    gt("No in-app sign-in advertised. Follow the provider's docs to finish setup."))
+                    gt`No in-app sign-in advertised. Follow the provider's docs to finish setup.`)
               }
               control={
                 isDiscovering ? (
@@ -101,7 +101,7 @@ export function ProviderWizardAuthenticationStep({
           disabled={active}
           onClick={onFinish}
         >
-          {finished ? gt("Done") : gt("Skip for now")}
+          {finished ? gt`Done` : gt`Skip for now`}
         </Button>
       </WizardFooter>
     </>

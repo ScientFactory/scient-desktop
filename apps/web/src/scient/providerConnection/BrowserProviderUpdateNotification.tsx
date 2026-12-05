@@ -91,7 +91,7 @@ function useAvailabilityNotice(notice: AvailabilityNotice) {
     if (key === null) return;
     const actionProps = {
       children: notice.update
-        ? m(msg("Update", { $context: "verb, update the provider" }))
+        ? m(msg({ context: "verb, update the provider" })`Update`)
         : m(msg("Settings")),
       disabled: notice.update !== undefined && !canUpdate,
       onClick: () => (notice.update ? update(key) : settings(key)),
@@ -166,23 +166,18 @@ function BrowserAvailabilityNotices() {
             .toSorted()
             .join("|");
   const labels = groups.flatMap((group) =>
-    group.candidates.map((provider) =>
-      gt("{provider} {version} in {environment}", {
-        provider: PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver,
-        version: provider.versionAdvisory.latestVersion,
-        environment: group.label,
-      }),
+    group.candidates.map(
+      (provider) =>
+        gt`${{ provider: PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver }} ${{ version: provider.versionAdvisory.latestVersion }} in ${{ environment: group.label }}`,
     ),
   );
   useAvailabilityNotice({
     key: cliKey,
     title:
       labels.length === 1
-        ? gt("Update available for {provider}", { provider: labels[0] })
-        : gt("{count} provider updates available", { count: labels.length }),
-    description: gt(
-      "Review provider settings, or update with the app or tool that installed the provider.",
-    ),
+        ? gt`Update available for ${{ provider: labels[0] }}`
+        : gt`${{ count: labels.length }} provider updates available`,
+    description: gt`Review provider settings, or update with the app or tool that installed the provider.`,
     ...(cliUpdates.machines.length > 0
       ? {
           update: {
@@ -198,21 +193,19 @@ function BrowserAvailabilityNotices() {
   const targets = managedUpdates.targets;
   const managedLabels = managedUpdates.candidates.map(
     ({ provider, environmentLabel, availableVersion }) =>
-      gt("{provider}{version} in {environment}", {
-        provider: PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver,
+      gt`${{ provider: PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver }}${{
         version: availableVersion
           ? ` ${availableVersion.startsWith("v") ? availableVersion : `v${availableVersion}`}`
           : "",
-        environment: environmentLabel,
-      }),
+      }} in ${{ environment: environmentLabel }}`,
   );
   useAvailabilityNotice({
     key: managedRuntimeUpdateNotificationKey(managedUpdates.candidates),
     title:
       managedLabels.length === 1
-        ? gt("Update available for {provider}", { provider: managedLabels[0] })
-        : gt("{count} managed provider updates available", { count: managedLabels.length }),
-    description: gt("A verified Scient-managed update is ready to install."),
+        ? gt`Update available for ${{ provider: managedLabels[0] }}`
+        : gt`${{ count: managedLabels.length }} managed provider updates available`,
+    description: gt`A verified Scient-managed update is ready to install.`,
     update: {
       environments: targets,
       run: () => managedUpdates.update(targets),

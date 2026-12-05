@@ -56,7 +56,7 @@ function ModelSetupActions(props: ComposerModelSetupNoteProps) {
   if (entry === undefined) {
     return (
       <Button onClick={props.onChooseProvider} size="xs" type="button" variant="ghost">
-        {gt("Choose your AI")}
+        {gt`Choose your AI`}
       </Button>
     );
   }

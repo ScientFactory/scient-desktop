@@ -50,7 +50,7 @@ import { editorCompositions } from "~/scient/editorFlush/editorComposition";
 // SCIENT-FORK:END
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { CopyIcon, CheckIcon, Code2Icon, EyeIcon, Table2Icon } from "lucide-react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
@@ -128,6 +128,10 @@ import { useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";
 import { OpenInPicker } from "~/components/chat/OpenInPicker";
 import { fileManagerActionForPath } from "~/components/chat/OpenInPicker.logic";
 import { MediaVideoPlayer } from "~/components/media/MediaVideoPlayer";
+import {
+  assetUrlFailureReason,
+  useMediaUnavailableReasonText,
+} from "~/scient/media/mediaUnavailableReason"; // SCIENT-FORK
 import { MediaActions, type MediaActionSource } from "~/components/media/MediaActions";
 import { useRemoteOpenState } from "~/remoteOpen";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -136,6 +140,7 @@ import { useTheme } from "~/hooks/useTheme";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 // SCIENT-FORK:END
 import { useDiffThemeName } from "~/lib/diffRendering";
+import { observeResize } from "~/lib/observeResize";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
@@ -582,15 +587,18 @@ function WorkspaceVideoPreview(props: {
   readonly draft: boolean;
   readonly absolutePath: string;
   readonly workspaceRoot: string;
-  readonly relativePath: string;
   readonly name: string;
   readonly workspaceMutationId: string | null;
   readonly refreshKey: number;
 }) {
   const reference = mediaFileReference(props.absolutePath, props.workspaceRoot);
-  // SCIENT-FORK:START — persisted threads use rooted locators; drafts use the upstream draft resource.
-  const resource = workspaceViewerAssetResource(props, "media-file");
-  // SCIENT-FORK:END
+  const resource = workspaceAssetResource({
+    kind: "media-file",
+    threadRef: props.threadRef,
+    draft: props.draft,
+    workspaceRoot: props.workspaceRoot,
+    absolutePath: props.absolutePath,
+  });
   // Each workspace mutation re-mints the URL, so an edited file loads its new bytes.
   const assetUrl = useAssetUrlState(
     props.environmentId,
@@ -614,12 +622,19 @@ function WorkspaceVideoPreview(props: {
       ? ""
       : `${assetUrl._tag === "Success" && assetUrl.url.includes("?") ? "&" : "?"}${fileRevision !== undefined ? "file" : "workspace"}-revision=${encodeURIComponent(revision)}`;
   const latestUrl = assetUrl._tag === "Success" ? `${assetUrl.url}${revisionSuffix}` : null;
+  // SCIENT-FORK:START — say why the server could not sign the file.
+  const reasonText = useMediaUnavailableReasonText();
+  // SCIENT-FORK:END
 
   return (
     <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4">
       <MediaVideoPlayer
         src={latestUrl}
         sourceFailed={assetUrl._tag === "Failure"}
+        // SCIENT-FORK: the reason the file could not be opened.
+        unavailableDetail={
+          assetUrl._tag === "Failure" ? reasonText(assetUrlFailureReason(assetUrl)) : undefined
+        }
         label={props.name}
         revision={revision}
         preload="metadata"
@@ -682,11 +697,20 @@ function WorkspaceAudioPreview(props: {
       ? ""
       : `${assetUrl._tag === "Success" && assetUrl.url.includes("?") ? "&" : "?"}${fileRevision !== undefined ? "file" : "workspace"}-revision=${encodeURIComponent(revision)}`;
   const url = assetUrl._tag === "Success" ? `${assetUrl.url}${revisionSuffix}` : null;
+  // SCIENT-FORK:START — a refused file names its reason instead of the likely causes.
+  const reasonText = useMediaUnavailableReasonText();
+  const refusedReason = assetUrl._tag === "Failure" ? assetUrlFailureReason(assetUrl) : null;
+  // SCIENT-FORK:END
   if (assetUrl._tag === "Failure" || (url !== null && failedUrl === url)) {
     return (
       <FileSurfaceFailure
         // SCIENT-FORK: failure copy in the active language.
         {...mediaFailureCopy("audio", messages)}
+        // SCIENT-FORK:START
+        {...(refusedReason !== null && refusedReason !== "unreadable"
+          ? { description: reasonText(refusedReason) }
+          : {})}
+        // SCIENT-FORK:END
         retrying={retrying}
         onRetry={() => {
           setFailedUrl(null);
@@ -1963,6 +1987,7 @@ function FilePreviewPanelContent({
   const [explorerOpen] = usePanelFilesOpen();
   const effectiveExplorerOpen = isFolder || explorerOpen;
   // SCIENT-FORK:END
+  const [documentActionsSlot, setDocumentActionsSlot] = useState<HTMLElement | null>(null);
   const showExplorer = shouldShowFileExplorer({
     relativePath: previewPath,
     explorerOpen: effectiveExplorerOpen,
@@ -2055,12 +2080,6 @@ function FilePreviewPanelContent({
           ? ("html" as const)
           : null;
   const surfaceRendered = hasTablePreview ? renderTable : rendered;
-  const canToggleRenderedForSurface =
-    previewPath !== null &&
-    attachment === undefined &&
-    renderedMode !== null &&
-    (!isMarkdownDocument || markdownRenderable) &&
-    !(savedView !== null && surfaceRendered);
   // SCIENT-FORK:END
   // A denied read is explained in terms of the computer that holds the file.
   const hostOs =
@@ -2124,6 +2143,21 @@ function FilePreviewPanelContent({
   )
     setRejectedCompiledReveal(revealRequestId);
   // SCIENT-FORK:END
+  // Document and binary file previews render their own actions, including the rendered toggle.
+  const rendersDocumentPreview =
+    !isMedia && !renderBrowserFile && (isDocument || file.readError?.failure === "binary_file");
+  // SCIENT-FORK:START — a delimited data file's table is Scient's data grid, which the panel's
+  // toggle swaps in like HTML's browser preview, so the panel keeps that toggle.
+  const panelChoosesDocumentView =
+    isHtml || (tableDelimiter !== null && previewPath !== null && isScientDataFile(previewPath));
+  const canToggleRenderedForSurface =
+    previewPath !== null &&
+    attachment === undefined &&
+    renderedMode !== null &&
+    (panelChoosesDocumentView || !rendersDocumentPreview) &&
+    (!isMarkdownDocument || markdownRenderable) &&
+    !(savedView !== null && surfaceRendered);
+  // SCIENT-FORK:END
   // Rendered documents and media own their layout. Word wrap only applies to
   // the raw text surfaces that feed the Pierre file renderer/editor.
   const showsRawText =
@@ -2159,15 +2193,18 @@ function FilePreviewPanelContent({
     // SCIENT-FORK: some sources keep their bounded view.
     !keepsBoundedSourceView(previewPath, citationRevealActive);
   const copyLargeText = useRef<(() => Promise<string>) | null>(null);
-  const { copyToClipboard, isCopied } = useCopyToClipboard({
+  const [copiedPath, setCopiedPath] = useState<string | null>(null);
+  const { copyToClipboard, isCopied: hasCopied } = useCopyToClipboard<string>({
     target: namedClipboardTarget(previewPath ?? ""),
+    onCopy: setCopiedPath,
     onError: (error) =>
       toastManager.add({
         type: "error",
-        title: gt("Could not copy file"),
+        title: gt`Could not copy file`,
         description: error.message,
       }),
   });
+  const isCopied = hasCopied && copiedPath === previewPath;
   const awaitingMarkdownLease =
     usesDocumentSession &&
     markdownLease === null &&
@@ -2227,7 +2264,7 @@ function FilePreviewPanelContent({
       tabIndex={-1}
       data-workspace-focus-default
       data-file-content-focus
-      aria-label={gt("File contents")}
+      aria-label={gt`File contents`}
       className="sr-only"
       onFocus={() => queueMicrotask(focusEditorFromContent)}
     />
@@ -2564,16 +2601,36 @@ function FilePreviewPanelContent({
     ? (markdownSnapshot?.publicationAttention ?? null)
     : genericSaveCoordinator.publicationAttention;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the breadcrumb DOM so the deepest and current crumbs are in view after commit
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the breadcrumb DOM so the deepest and current crumbs are in view after commit and when it narrows
   useEffect(() => {
-    const crumbs = breadcrumbRef.current?.querySelectorAll<HTMLElement>("[data-file-crumb]");
+    const breadcrumbs = breadcrumbRef.current;
+    if (!breadcrumbs) return;
+    const current = () =>
+      breadcrumbs.querySelector<HTMLElement>("[data-current-file-crumb='true']");
+    const crumbs = breadcrumbs.querySelectorAll<HTMLElement>("[data-file-crumb]");
     // Show the deepest crumb when it fits, but never at the cost of the current one.
-    crumbs?.[crumbs.length - 1]?.scrollIntoView({ block: "nearest", inline: "end" });
-    breadcrumbRef.current
-      ?.querySelector<HTMLElement>("[data-current-file-crumb='true']")
-      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A new path or trail re-renders the crumbs, so the current one scrolls back into view.
-  }, [breadcrumbPath, breadcrumbTrail]);
+    crumbs[crumbs.length - 1]?.scrollIntoView({ block: "nearest", inline: "end" });
+    current()?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    // Toolbar actions that appear once the file loads narrow the breadcrumbs; only a shrink
+    // that clips a current crumb the user could see scrolls, so widening keeps their place.
+    let width = breadcrumbs.getBoundingClientRect().width;
+    return observeResize(breadcrumbs, () => {
+      const bounds = breadcrumbs.getBoundingClientRect();
+      const element = current();
+      const crumb = element?.getBoundingClientRect();
+      if (
+        crumb &&
+        bounds.width < width &&
+        crumb.left >= bounds.left - 1 &&
+        crumb.right <= bounds.left + width + 1 &&
+        crumb.right > bounds.right + 1
+      ) {
+        element?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+      width = bounds.width;
+    });
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A new path or trail re-renders the crumbs, and read access mounts them, so the current one scrolls back into view.
+  }, [breadcrumbPath, breadcrumbTrail, canReadFiles]);
 
   // SCIENT-FORK:START — the file list's switch is the tab strip's Files button
   // SCIENT-FORK:END
@@ -2603,8 +2660,8 @@ function FilePreviewPanelContent({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt("Unable to open file in browser"),
-          description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+          title: gt`Unable to open file in browser`,
+          description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
         }),
       );
     })();
@@ -2639,14 +2696,15 @@ function FilePreviewPanelContent({
     }
     return (
       <div className="p-4 text-sm text-muted-foreground">
-        {fileAccess.error ?? gt("This connection cannot read host files.")}
+        {fileAccess.error ?? gt`This connection cannot read host files.`}
       </div>
     );
   }
 
+  const showsHeader = breadcrumbPath !== null && breadcrumbTrail !== null;
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
-      {breadcrumbPath !== null && breadcrumbTrail !== null ? (
+      {showsHeader ? (
         <div
           className={cn(
             FILE_SURFACE_SUBHEADER_CLASS,
@@ -2718,9 +2776,7 @@ function FilePreviewPanelContent({
                       {...(isRichMarkdown
                         ? {
                             normalize: normalizeMarkdownCreatePath,
-                            invalidMessage: gt(
-                              "Enter a relative Markdown path inside this workspace.",
-                            ),
+                            invalidMessage: gt`Enter a relative Markdown path inside this workspace.`,
                           }
                         : {})}
                       {...(latexRename?.includedBy
@@ -2795,7 +2851,7 @@ function FilePreviewPanelContent({
               when it switches to the source and back. */}
           {showsRawText ? (
             <FileSurfaceAction
-              label={wordWrap ? gt("Disable word wrap") : gt("Enable word wrap")}
+              label={wordWrap ? gt`Disable word wrap` : gt`Enable word wrap`}
               pressed={wordWrap}
               onPress={() => setWordWrapOverride(!wordWrap)}
             >
@@ -2821,20 +2877,21 @@ function FilePreviewPanelContent({
               )}
             </FileSurfaceAction>
           ) : null}
-          {copyableContents !== null ? (
+          {copyableContents !== null && previewPath !== null ? (
             <FileSurfaceAction
-              label={isCopied ? gt("Copied") : gt("Copy contents")}
-              onPress={() => copyToClipboard(copyableContents, undefined)}
+              label={isCopied ? gt`Copied` : gt`Copy contents`}
+              onPress={() => copyToClipboard(copyableContents, previewPath)}
             >
               {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
             </FileSurfaceAction>
           ) : null}
-          {showsLargeText && absolutePath && relativePath ? (
+          {/* SCIENT-FORK: the data grid shows this file, so no large-text viewer holds its copy. */}
+          {showsLargeText && !showDataGrid && absolutePath && relativePath ? (
             <LargeFileActions name={relativePath} copyContents={copyLargeText} />
           ) : null}
           {canOpenInBrowser ? (
             <FileSurfaceAction
-              label={gt("Open file in preview browser")}
+              label={gt`Open file in preview browser`}
               onPress={handleOpenInBrowser}
             >
               <Globe className="size-3.5" />
@@ -2927,14 +2984,16 @@ function FilePreviewPanelContent({
           ) : canSaveCopy && latexDownloads ? (
             <DocumentDownloadMenu
               {...latexDownloads}
-              sourceLabel={gt("LaTeX source (.tex)")}
+              sourceLabel={gt`LaTeX source (.tex)`}
               onSaveCopy={handleSaveCopy}
             />
           ) : canSaveCopy ? (
-            <FileSurfaceAction label={gt("Save a copy to this device")} onPress={handleSaveCopy}>
+            <FileSurfaceAction label={gt`Save a copy to this device`} onPress={handleSaveCopy}>
               <Download className="size-3.5" />
             </FileSurfaceAction>
           ) : null}
+          {/* Document previews render their actions here instead of a second header row. */}
+          <div ref={setDocumentActionsSlot} className="contents" />
           {attachment === undefined && previewPath !== null ? (
             <ScientFileReloadButton
               automaticRefreshUnavailable={automaticRefreshUnavailable || sessionWatch.unavailable}
@@ -3013,10 +3072,7 @@ function FilePreviewPanelContent({
       !showsLargeText &&
       !showDataGrid ? (
         <div className="shrink-0 border-b border-warning/20 bg-warning-surface px-3 py-1.5 scient-reading-micro text-warning-foreground">
-          {gt(
-            "{count, plural, one {Read-only preview limited to the first 1 MB of a {formatted} byte file.} other {Read-only preview limited to the first 1 MB of a {formatted} byte file.}}",
-            { count: file.data.byteLength, formatted: sizeFormat.format(file.data.byteLength) },
-          )}
+          {gt`${plural({ count: file.data.byteLength }, { one: part`Read-only preview limited to the first 1 MB of a ${{ formatted: sizeFormat.format(file.data.byteLength) }} byte file.`, other: part`Read-only preview limited to the first 1 MB of a ${{ formatted: sizeFormat.format(file.data.byteLength) }} byte file.` })}`}
         </div>
       ) : null}
       {/* SCIENT-FORK:END */}
@@ -3049,7 +3105,6 @@ function FilePreviewPanelContent({
               draft={draft}
               absolutePath={absolutePath}
               workspaceRoot={cwd}
-              relativePath={relativePath}
               name={relativePath}
               workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
               refreshKey={viewerRefreshKey}
@@ -3132,7 +3187,7 @@ function FilePreviewPanelContent({
               withContentFocus(
                 <div
                   className="flex min-h-0 flex-1 items-center justify-center text-muted-foreground"
-                  aria-label={gt("Opening editor")}
+                  aria-label={gt`Opening editor`}
                 />,
                 loadingMayOpenEditor,
               )
@@ -3211,8 +3266,10 @@ function FilePreviewPanelContent({
                     mimeType="application/octet-stream"
                     sizeBytes={0}
                     asset={documentAsset}
-                    origin={gt("File", { $context: "label for a file opened from the workspace" })}
-                    embedded
+                    origin={gt({ context: "label for a file opened from the workspace" })`File`}
+                    // The panel's toggle already chose source over its own browser preview.
+                    sourceOnly={panelChoosesDocumentView}
+                    actionsTarget={showsHeader ? documentActionsSlot : undefined}
                     onSaveCopy={canSaveCopy ? handleSaveCopy : undefined}
                   />
                 </ScientFileRevisionBoundary>
@@ -3590,24 +3647,34 @@ function LargeFileActions(props: {
   copyContents: RefObject<(() => Promise<string>) | null>;
 }) {
   const gt = useGT();
-  const { copyToClipboard, isCopied } = useCopyToClipboard({
+  const [copiedPath, setCopiedPath] = useState<string | null>(null);
+  const { copyToClipboard, isCopied: hasCopied } = useCopyToClipboard<string>({
     target: namedClipboardTarget(props.name),
+    onCopy: setCopiedPath,
+    onError: (error) =>
+      toastManager.add({
+        type: "error",
+        title: gt`Could not copy file`,
+        description: error.message,
+      }),
   });
+  const isCopied = hasCopied && copiedPath === props.name;
   const showError = (cause: unknown) => {
     toastManager.add({
       type: "error",
-      title: gt("Could not read file"),
-      description: thrownErrorMessage(cause, m) ?? gt("Try again."),
+      title: gt`Could not read file`,
+      description: thrownErrorMessage(cause, m) ?? gt`Try again.`,
     });
   };
   return (
     <FileSurfaceAction
-      label={isCopied ? gt("Copied") : gt("Copy contents")}
+      label={isCopied ? gt`Copied` : gt`Copy contents`}
       onPress={() => {
         const copy = props.copyContents.current;
         if (!copy) return;
+        const name = props.name;
         void copy()
-          .then((text) => copyToClipboard(text, undefined))
+          .then((text) => copyToClipboard(text, name))
           .catch(showError);
       }}
     >
@@ -3645,8 +3712,8 @@ export function WorkspaceLargeTextPreview(props: {
   const showError = (cause: unknown) => {
     toastManager.add({
       type: "error",
-      title: gt("Could not read file"),
-      description: thrownErrorMessage(cause, m) ?? gt("Try again."),
+      title: gt`Could not read file`,
+      description: thrownErrorMessage(cause, m) ?? gt`Try again.`,
     });
   };
   // Each workspace mutation or manual refresh re-mints the file's URL and its embedded images' URLs.
@@ -3673,8 +3740,8 @@ export function WorkspaceLargeTextPreview(props: {
   if (assetUrl._tag === "Failure")
     return (
       <FileSurfaceFailure
-        title={gt("Couldn't open this file")}
-        description={gt("Scient couldn't load this file.")}
+        title={gt`Couldn't open this file`}
+        description={gt`Scient couldn't load this file.`}
         onRetry={() => {
           setRevision((value) => value + 1);
           void refreshAssetUrl().catch(showError);

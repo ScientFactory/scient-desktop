@@ -28,8 +28,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-// SCIENT-FORK: a thread caller's launch policy.
-import { ProviderSessionManagerV2 } from "../../../orchestration-v2/ProviderSessionManager.ts";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
@@ -116,17 +114,8 @@ const clientLaunchHarness = (input: {
             },
           }),
     }),
-    // SCIENT-FORK:START — a launch checks the target's clone state; a thread caller's policy.
+    // SCIENT-FORK:START — a launch checks the target's clone state.
     Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({ get: () => Effect.succeed(null) }),
-    Layer.mock(ProviderSessionManagerV2)({
-      resolveMcpInvocationPolicy: () =>
-        input.callerThread === undefined
-          ? Effect.succeedNone
-          : Effect.succeedSome({
-              runtimeMode: input.callerThread.runtimeMode,
-              interactionMode: input.callerThread.interactionMode,
-            }),
-    }),
     // SCIENT-FORK:END
     Layer.succeed(McpInvocationContext.McpInvocationContext, {
       environmentId: EnvironmentId.make("environment"),
@@ -469,6 +458,44 @@ it.effect("a worker launched by a thread starts with that thread's tool override
     expect(launched[0]?.toolOverrides).toEqual(toolOverrides);
   }),
 );
+
+// SCIENT-FORK:START — Scient once let only full-access chats in default mode start threads.
+it.effect.each([
+  { runtimeMode: "approval-required" as const, interactionMode: "default" as const },
+  { runtimeMode: "full-access" as const, interactionMode: "plan" as const },
+])("a $runtimeMode/$interactionMode chat starts threads within its own modes", (modes) =>
+  Effect.gen(function* () {
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const { projectId, modelSelection, dependencies } = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched,
+      callerThread: {
+        id: ThreadId.make("thread:narrow-caller"),
+        projectId: ProjectId.make("project:client-target"),
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          model: "claude-opus",
+        },
+        ...modes,
+        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+        activeRunId: "run:narrow-caller",
+        archivedAt: null,
+        deletedAt: null,
+      } as unknown as OrchestrationV2ThreadShell,
+    });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    yield* toolkit
+      .handle("scient_thread_launch", { projectId, title: "Worker", modelSelection })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+
+    expect(launched).toMatchObject([modes]);
+  }),
+);
+// SCIENT-FORK:END
 
 it.effect("a launch with a model its provider does not advertise creates no thread", () =>
   Effect.gen(function* () {
@@ -1742,13 +1769,6 @@ it.effect("attributes a launched thread's first message to the calling thread", 
     } as OrchestrationV2ThreadShell;
     let launchedSender: ThreadId | undefined;
     const dependencies = Layer.mergeAll(
-      Layer.mock(ProviderSessionManagerV2)({
-        resolveMcpInvocationPolicy: () =>
-          Effect.succeedSome({
-            runtimeMode: "full-access" as const,
-            interactionMode: "default" as const,
-          }),
-      }),
       ServerSettings.layerTest(),
       Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
       NodeCrypto.layer,
@@ -1829,13 +1849,6 @@ it.effect("launches a scratch thread into the Scratch project", () =>
     } as OrchestrationV2ThreadShell;
     const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
     const dependencies = Layer.mergeAll(
-      Layer.mock(ProviderSessionManagerV2)({
-        resolveMcpInvocationPolicy: () =>
-          Effect.succeedSome({
-            runtimeMode: "full-access" as const,
-            interactionMode: "default" as const,
-          }),
-      }),
       ServerSettings.layerTest(),
       Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
       NodeCrypto.layer,
@@ -1946,13 +1959,6 @@ it.effect("refuses name-only projects through the real service while the Scient 
       deletedAt: null,
     };
     const dependencies = Layer.mergeAll(
-      Layer.mock(ProviderSessionManagerV2)({
-        resolveMcpInvocationPolicy: () =>
-          Effect.succeedSome({
-            runtimeMode: "full-access" as const,
-            interactionMode: "default" as const,
-          }),
-      }),
       ServerSettings.layerTest(),
       Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
       NodeCrypto.layer,

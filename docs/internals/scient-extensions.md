@@ -239,7 +239,9 @@ vendor MCP endpoint (https)
 
 - One endpoint per connector, so each provider shows the vendor's own server name
   and tool names, and provider-native approval applies per server. Connector tools
-  never inherit the pre-approval Scient grants to its own server.
+  are not in the list of Scient's own tools that start pre-approved. An ACP agent's
+  MCP approval request does not name its server, so it follows T3's rule for every
+  server: only a mode that requires approval asks.
 - The same per-session bearer that authenticates `/mcp` authenticates connector
   endpoints. No new agent-facing secret exists.
 - Vendor tokens never cross the agent boundary: requests forward only

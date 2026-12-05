@@ -1,4 +1,4 @@
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 import { m, type MessageResolver } from "~/i18n/messages";
 import type { MathfieldElement, Style } from "mathlive";
 import { mathFormattingScopeCommand } from "./mathTextFormatting";
@@ -544,30 +544,30 @@ export interface MathEditingScope {
   readonly leaveStyle?: Style;
 }
 /** `msg()` strings, resolved with `m` when the scopes are read. */
-const mathScopeLabels: Readonly<Record<string, string>> = {
-  genfrac: msg("Fraction", { $context: "math structure" }),
-  surd: msg("Root", { $context: "math structure" }),
-  leftright: msg("Brackets", { $context: "math structure" }),
-  subsup: msg("Scripts", { $context: "math structure" }),
-  underbrace: msg("Underbrace", { $context: "math structure" }),
-  overbrace: msg("Overbrace", { $context: "math structure" }),
-  textbf: msg("Bold", { $context: "math structure" }),
-  mathbf: msg("Bold", { $context: "math structure" }),
-  textit: msg("Italic", { $context: "math structure" }),
-  mathit: msg("Italic", { $context: "math structure" }),
-  texttt: msg("Monospace", { $context: "math structure" }),
-  mathtt: msg("Monospace", { $context: "math structure" }),
-  text: msg("Text", { $context: "math structure" }),
-  mathcal: msg("Calligraphic", { $context: "math structure" }),
-  mathbb: msg("Blackboard bold", { $context: "math structure" }),
-  mathfrak: msg("Fraktur", { $context: "math structure" }),
-  mathscr: msg("Script", { $context: "math structure" }),
-  mathrm: msg("Roman", { $context: "math structure" }),
-  mathsf: msg("Sans serif", { $context: "math structure" }),
-  mathnormal: msg("Math", { $context: "math structure" }),
-  mathbfit: msg("Bold italic", { $context: "math structure" }),
-  boldsymbol: msg("Bold", { $context: "math structure" }),
-  bm: msg("Bold", { $context: "math structure" }),
+const mathScopeLabels: Readonly<Record<string, string | Msg>> = {
+  genfrac: msg({ context: "math structure" })`Fraction`,
+  surd: msg({ context: "math structure" })`Root`,
+  leftright: msg({ context: "math structure" })`Brackets`,
+  subsup: msg({ context: "math structure" })`Scripts`,
+  underbrace: msg({ context: "math structure" })`Underbrace`,
+  overbrace: msg({ context: "math structure" })`Overbrace`,
+  textbf: msg({ context: "math structure" })`Bold`,
+  mathbf: msg({ context: "math structure" })`Bold`,
+  textit: msg({ context: "math structure" })`Italic`,
+  mathit: msg({ context: "math structure" })`Italic`,
+  texttt: msg({ context: "math structure" })`Monospace`,
+  mathtt: msg({ context: "math structure" })`Monospace`,
+  text: msg({ context: "math structure" })`Text`,
+  mathcal: msg({ context: "math structure" })`Calligraphic`,
+  mathbb: msg({ context: "math structure" })`Blackboard bold`,
+  mathfrak: msg({ context: "math structure" })`Fraktur`,
+  mathscr: msg({ context: "math structure" })`Script`,
+  mathrm: msg({ context: "math structure" })`Roman`,
+  mathsf: msg({ context: "math structure" })`Sans serif`,
+  mathnormal: msg({ context: "math structure" })`Math`,
+  mathbfit: msg({ context: "math structure" })`Bold italic`,
+  boldsymbol: msg({ context: "math structure" })`Bold`,
+  bm: msg({ context: "math structure" })`Bold`,
 };
 
 /** Innermost first; formatting participates in explicit scope commands only. */
@@ -588,7 +588,7 @@ export function mathEditingScopes(math: MathfieldElement): MathEditingScope[] {
     leaveStyle: Style;
   }[] = [
     {
-      label: m(msg("Bold", { $context: "math structure" })),
+      label: m(msg({ context: "math structure" })`Bold`),
       active:
         math.queryStyle({ fontSeries: "b" }) === "all" ||
         math.queryStyle({ variantStyle: "bold" }) === "all" ||
@@ -604,7 +604,7 @@ export function mathEditingScopes(math: MathfieldElement): MathEditingScope[] {
             },
     },
     {
-      label: m(msg("Italic", { $context: "math structure" })),
+      label: m(msg({ context: "math structure" })`Italic`),
       active:
         math.queryStyle({ fontShape: "it" }) === "all" ||
         math.queryStyle({ variantStyle: "italic" }) === "all" ||
@@ -620,7 +620,7 @@ export function mathEditingScopes(math: MathfieldElement): MathEditingScope[] {
             },
     },
     {
-      label: m(msg("Monospace", { $context: "math structure" })),
+      label: m(msg({ context: "math structure" })`Monospace`),
       active:
         math.queryStyle({ fontFamily: "monospace" }) === "all" ||
         math.queryStyle({ variant: "monospace" }) === "all",
@@ -653,7 +653,7 @@ export function mathEditingScopes(math: MathfieldElement): MathEditingScope[] {
   if (script) {
     const range = mathOwnerRange(model, script);
     result.push({
-      label: m(msg("Scripts", { $context: "math structure" })),
+      label: m(msg({ context: "math structure" })`Scripts`),
       kind: "structure",
       range,
       exit: range,
@@ -678,15 +678,15 @@ export function mathEditingScopes(math: MathfieldElement): MathEditingScope[] {
             ? arrayCell(model, owner, Math.floor((index + 1) / columns), (index + 1) % columns)
             : null;
         result.push({
-          label: m(msg("Cell ({row}, {column})", { row: cell.row + 1, column: cell.column + 1 })),
+          label: m(msg`Cell (${{ row: cell.row + 1 }}, ${{ column: cell.column + 1 }})`),
           kind: "cell",
           range: cell.cell,
           exit: [previous?.cell[1] ?? cell.environment[0], next?.cell[0] ?? cell.environment[1]],
         });
         result.push({
           label: /cases/u.test(owner.environmentName ?? "")
-            ? m(msg("Cases", { $context: "math structure" }))
-            : m(msg("Matrix", { $context: "math structure" })),
+            ? m(msg({ context: "math structure" })`Cases`)
+            : m(msg({ context: "math structure" })`Matrix`),
           kind: "structure",
           range: [before, after],
           exit: [before, after],
@@ -699,7 +699,7 @@ export function mathEditingScopes(math: MathfieldElement): MathEditingScope[] {
       const label =
         knownLabel !== undefined
           ? m(knownLabel)
-          : (command ?? m(msg("Group", { $context: "math structure" })));
+          : (command ?? m(msg({ context: "math structure" })`Group`));
       if (contents?.length && after >= before) {
         const range: [number, number] = [
           model.offsetOf(contents[0]!),
@@ -727,28 +727,28 @@ export function mathEditingScopes(math: MathfieldElement): MathEditingScope[] {
           const slotLabel =
             (command === "underbrace" || command === "overbrace") &&
             (branch === "subscript" || branch === "superscript")
-              ? m(msg("Label", { $context: "math structure" }))
+              ? m(msg({ context: "math structure" })`Label`)
               : branch === "above"
                 ? owner.type === "genfrac"
-                  ? m(msg("Numerator", { $context: "math structure" }))
-                  : m(msg("Above", { $context: "math structure" }))
+                  ? m(msg({ context: "math structure" })`Numerator`)
+                  : m(msg({ context: "math structure" })`Above`)
                 : branch === "below"
                   ? owner.type === "genfrac"
-                    ? m(msg("Denominator", { $context: "math structure" }))
-                    : m(msg("Below", { $context: "math structure" }))
+                    ? m(msg({ context: "math structure" })`Denominator`)
+                    : m(msg({ context: "math structure" })`Below`)
                   : branch === "superscript"
-                    ? m(msg("Superscript", { $context: "math structure" }))
+                    ? m(msg({ context: "math structure" })`Superscript`)
                     : branch === "subscript"
-                      ? m(msg("Subscript", { $context: "math structure" }))
+                      ? m(msg({ context: "math structure" })`Subscript`)
                       : branch === "body"
-                        ? m(msg("Body", { $context: "math structure" }))
+                        ? m(msg({ context: "math structure" })`Body`)
                         : String(branch);
           result.push({ label: slotLabel, kind: "slot", range, exit: whole });
           result.push({ label, kind: "structure", range: whole, exit: whole });
           if (owner.rightSibling?.type === "subsup") {
             const scripted = mathOwnerRange(model, owner.rightSibling);
             result.push({
-              label: m(msg("Scripts", { $context: "math structure" })),
+              label: m(msg({ context: "math structure" })`Scripts`),
               kind: "structure",
               range: scripted,
               exit: scripted,
@@ -760,7 +760,7 @@ export function mathEditingScopes(math: MathfieldElement): MathEditingScope[] {
     atom = owner;
   }
   result.push({
-    label: m(msg("Equation", { $context: "math structure" })),
+    label: m(msg({ context: "math structure" })`Equation`),
     kind: "equation",
     range: [0, math.lastOffset],
     exit: [0, math.lastOffset],

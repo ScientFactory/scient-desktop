@@ -1,5 +1,5 @@
 import type { VoiceShortcutMode } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { RefreshCwIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -22,17 +22,17 @@ import { MicrophoneTest } from "./MicrophoneTest";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
-const SHORTCUT_MODES: Record<VoiceShortcutMode, { label: string; hint: string }> = {
+const SHORTCUT_MODES: Record<VoiceShortcutMode, { label: string | Msg; hint: string }> = {
   auto: {
-    label: msg("Auto", { $context: "dictation shortcut mode" }),
+    label: msg({ context: "dictation shortcut mode" })`Auto`,
     hint: msg("Tap to toggle, hold to talk"),
   },
   hold: {
-    label: msg("Hold", { $context: "dictation shortcut mode: record while the key is held" }),
+    label: msg({ context: "dictation shortcut mode: record while the key is held" })`Hold`,
     hint: msg("Record while held"),
   },
   toggle: {
-    label: msg("Toggle", { $context: "dictation shortcut mode: tap to start and stop" }),
+    label: msg({ context: "dictation shortcut mode: tap to start and stop" })`Toggle`,
     hint: msg("Tap to start, tap to stop"),
   },
 };
@@ -67,11 +67,11 @@ export function DictationInputSettings() {
   const order = microphoneOrder(settings);
   const selectedMicrophone = preferredMicrophoneId(order, microphones);
   return (
-    <SettingsSection id="voice-input" title={gt("Input")}>
+    <SettingsSection id="voice-input" title={gt`Input`}>
       <SettingsRow
         {...setting("voice-microphone")}
-        title={gt("Microphone")}
-        description={gt("Voice input uses the first connected microphone in this list.")}
+        title={gt`Microphone`}
+        description={gt`Voice input uses the first connected microphone in this list.`}
         control={
           <Tooltip>
             <TooltipTrigger
@@ -80,7 +80,7 @@ export function DictationInputSettings() {
                   type="button"
                   variant="outline"
                   size="icon-sm"
-                  aria-label={gt("Refresh microphones")}
+                  aria-label={gt`Refresh microphones`}
                   onClick={() => void refreshMicrophones()}
                 >
                   <RefreshCwIcon />
@@ -104,7 +104,7 @@ export function DictationInputSettings() {
       />
       <SettingsRow
         {...setting("dictation-shortcut-mode")}
-        title={gt("Dictation shortcut")}
+        title={gt`Dictation shortcut`}
         description={`${messages(SHORTCUT_MODES[settings.voiceShortcutMode].hint)}.`}
         control={
           <Select
@@ -114,7 +114,7 @@ export function DictationInputSettings() {
                 void updateClientSettings({ voiceShortcutMode: value as VoiceShortcutMode });
             }}
           >
-            <SelectTrigger size="sm" aria-label={gt("Dictation shortcut mode")}>
+            <SelectTrigger size="sm" aria-label={gt`Dictation shortcut mode`}>
               <SelectValue>
                 {messages(SHORTCUT_MODES[settings.voiceShortcutMode].label)}
               </SelectValue>

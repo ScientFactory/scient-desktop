@@ -119,8 +119,8 @@ export function useEmptySectionCleanup(input: {
           type: "success",
           title:
             removed.length === 1
-              ? m(msg("Removed empty section “{name}”", { name: removed[0]!.section.name }))
-              : m(msg("Removed {count} empty sections", { count: removed.length })),
+              ? m(msg`Removed empty section “${{ name: removed[0]!.section.name }}”`)
+              : m(msg`Removed ${{ count: removed.length }} empty sections`),
           actionProps: {
             children: m(msg("Undo")),
             onClick: () => {

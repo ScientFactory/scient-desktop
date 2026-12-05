@@ -15,6 +15,10 @@ import {
 } from "react";
 // SCIENT-FORK:START
 import { useRetryCachedAssetFailure } from "~/scient/images/useRetryCachedAssetFailure";
+import {
+  assetUrlFailureReason,
+  useMediaUnavailableReasonText,
+} from "~/scient/media/mediaUnavailableReason";
 // SCIENT-FORK:END
 
 import { useAssetUrlRefresh, useAssetUrlState } from "../../assets/assetUrls";
@@ -127,7 +131,7 @@ function expandableMarkdownImageProps(
     role: "button" as const,
     tabIndex: 0,
     "aria-label": previewName
-      ? resolve(msg("Preview {name}", { name: previewName }))
+      ? resolve(msg`Preview ${{ name: previewName }}`)
       : resolve(msg("Preview image")),
     onClick: expand,
     onKeyDown: (event: ReactKeyboardEvent) => {
@@ -144,10 +148,10 @@ function ChatMarkdownMediaUnavailableLabel(props: {
   const gt = useGT();
   const label =
     props.kind === "audio"
-      ? gt("Audio unavailable")
+      ? gt`Audio unavailable`
       : props.kind === "video"
-        ? gt("Video unavailable")
-        : gt("Image unavailable");
+        ? gt`Video unavailable`
+        : gt`Image unavailable`;
   return (
     <span data-thread-find-ignore className="inline-flex items-center gap-1.5">
       <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
@@ -276,7 +280,7 @@ export function ChatMarkdownImage(props: {
         id={props.imageProps?.id}
         data-markdown-copy={props.copyMarkdown}
         role="status"
-        aria-label={gt("Loading image")}
+        aria-label={gt`Loading image`}
         className={CHAT_MARKDOWN_MEDIA_LAYOUT_CLASS_NAME}
       />
     );
@@ -294,7 +298,7 @@ export function ChatMarkdownImage(props: {
         style={props.frameStyle ?? props.style}
         {...(failed
           ? { role: "alert" as const }
-          : { role: "status" as const, "aria-label": gt("Loading image") })}
+          : { role: "status" as const, "aria-label": gt`Loading image` })}
       >
         {failed ? (
           <span className="flex size-full items-center justify-center p-2 text-center text-xs text-muted-foreground">
@@ -469,6 +473,8 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   // SCIENT-FORK:START — reopening retries a cached failure; a cached URL is kept.
   useRetryCachedAssetFailure(assetUrl);
+  // A refused video names its reason.
+  const reasonText = useMediaUnavailableReasonText();
   // SCIENT-FORK:END
   // SCIENT-FORK:START — an unsignable web asset becomes a link card, not a direct fetch
   if (assetUrl._tag === "Failure" && props.failureFallback !== undefined) {
@@ -481,8 +487,14 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
     assetUrl.reason === "missing-file-access" &&
     fallbackSrc === undefined;
   const unavailableDetail = missingFileAccess
-    ? gt("This connection cannot read host files. Pair again with a new link to view it.")
+    ? gt`This connection cannot read host files. Pair again with a new link to view it.`
     : undefined;
+  // SCIENT-FORK:START — a video the server refused names the reason.
+  const videoUnavailableDetail =
+    assetUrl._tag === "Failure" && fallbackSrc === undefined
+      ? reasonText(assetUrlFailureReason(assetUrl))
+      : undefined;
+  // SCIENT-FORK:END
   const src =
     assetUrl._tag === "Success"
       ? assetUrl.url + (props.srcFragment ?? "")
@@ -518,7 +530,7 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
       <ChatMarkdownVideo
         src={src}
         sourceFailed={unavailable}
-        unavailableDetail={unavailableDetail}
+        unavailableDetail={videoUnavailableDetail} // SCIENT-FORK
         alt={props.alt}
         copyMarkdown={props.copyMarkdown}
         originalUrl={props.originalUrl}

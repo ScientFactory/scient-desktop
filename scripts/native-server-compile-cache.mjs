@@ -53,6 +53,7 @@ export async function generateNativeServerCompileCache({ appDir, executable, out
   NodeAssert.ok(!NodeFS.existsSync(output), `${output} already exists`);
   // The packaging hook itself generates, so this path stays the native packaging path.
   const prepare = NodeModule.createRequire(import.meta.url)("./prepare-server-compile-cache.cjs");
+  // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone packaging script generates for the host it runs on.
   const { platform, arch } = process;
   await prepare({
     appOutDir: appDir,

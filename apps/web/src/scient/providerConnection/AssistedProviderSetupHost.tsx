@@ -108,10 +108,10 @@ export function ProviderProbePendingSetup(props: { readonly displayName: string 
   return (
     <AssistedSetupFrame>
       <AssistedSetupStatus
-        body={gt("Verifying installation and connection status.")}
+        body={gt`Verifying installation and connection status.`}
         icon={<LoaderIcon className="size-5 animate-spin text-primary" />}
         role="status"
-        title={gt("Checking {provider}…", { provider: props.displayName })}
+        title={gt`Checking ${{ provider: props.displayName }}…`}
       />
     </AssistedSetupFrame>
   );
@@ -141,7 +141,7 @@ function SupportedAssistedProviderSetupHost(props: AssistedProviderSetupHostProp
         setDisconnectError(
           providerLifecycleFailureMessage(
             error,
-            m(msg("Scient could not sign out of {provider}.", { provider: displayName })),
+            m(msg`Scient could not sign out of ${{ provider: displayName }}.`),
           ),
         );
       }
@@ -166,8 +166,8 @@ function SupportedAssistedProviderSetupHost(props: AssistedProviderSetupHostProp
       >
         {disconnecting ? <LoaderIcon className="animate-spin" /> : <LogOutIcon />}
         {props.provider.connection.methods.includes("antigravity_credentials")
-          ? gt("Disconnect")
-          : gt("Sign out")}
+          ? gt`Disconnect`
+          : gt`Sign out`}
       </Button>
     ) : undefined;
 
@@ -363,7 +363,7 @@ export function DisabledProviderSetup(props: {
       setError(
         providerLifecycleFailureMessage(
           cause,
-          m(msg("Scient could not enable {provider}.", { provider: props.displayName })),
+          m(msg`Scient could not enable ${{ provider: props.displayName }}.`),
         ),
       );
     }
@@ -372,14 +372,12 @@ export function DisabledProviderSetup(props: {
   const body = error
     ? error
     : access === "pending"
-      ? gt("Checking whether this session can enable {provider}.", { provider: props.displayName })
+      ? gt`Checking whether this session can enable ${{ provider: props.displayName }}.`
       : access === "denied"
-        ? gt("This session can view {provider}, but cannot enable it.", {
-            provider: props.displayName,
-          })
+        ? gt`This session can view ${{ provider: props.displayName }}, but cannot enable it.`
         : canEnable
-          ? gt("Enable {provider} to continue.", { provider: props.displayName })
-          : gt("Open provider settings to enable {provider}.", { provider: props.displayName });
+          ? gt`Enable ${{ provider: props.displayName }} to continue.`
+          : gt`Open provider settings to enable ${{ provider: props.displayName }}.`;
 
   return (
     <AssistedSetupFrame>
@@ -395,8 +393,8 @@ export function DisabledProviderSetup(props: {
         role={error ? "alert" : undefined}
         title={
           error
-            ? gt("{provider} couldn’t be enabled", { provider: props.displayName })
-            : gt("{provider} is disabled", { provider: props.displayName })
+            ? gt`${{ provider: props.displayName }} couldn’t be enabled`
+            : gt`${{ provider: props.displayName }} is disabled`
         }
       />
       {canEnable ? (
@@ -413,7 +411,7 @@ export function DisabledProviderSetup(props: {
             ) : (
               <PowerIcon aria-hidden />
             )}
-            {enabling ? gt("Enabling…") : gt("Enable")}
+            {enabling ? gt`Enabling…` : gt`Enable`}
           </Button>
         </AssistedSetupActions>
       ) : null}

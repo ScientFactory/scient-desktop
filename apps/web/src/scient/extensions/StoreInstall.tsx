@@ -47,13 +47,8 @@ export function isThirdPartyPlugin(
 function useThirdPartyNoticeText(publisher: string | undefined) {
   const gt = useGT();
   return publisher
-    ? gt(
-        "{developer} makes this plugin, not Google. It can run its own code and connect to {developer}’s services. Add it only if you trust {developer}.",
-        { developer: publisher },
-      )
-    : gt(
-        "A third-party developer makes this plugin, not Google. It can run its own code and connect to that developer’s services. Add it only if you trust them.",
-      );
+    ? gt`${{ developer: publisher }} makes this plugin, not Google. It can run its own code and connect to ${{ developer: publisher }}’s services. Add it only if you trust ${{ developer: publisher }}.`
+    : gt`A third-party developer makes this plugin, not Google. It can run its own code and connect to that developer’s services. Add it only if you trust them.`;
 }
 
 export function ThirdPartyNotice({ entry }: { readonly entry: ProviderStoreEntry }) {
@@ -161,18 +156,18 @@ export function StoreInstall({
         onClick={install}
       >
         {lock.busy
-          ? gt("Adding…")
+          ? gt`Adding…`
           : compact
-            ? gt("Add", { $context: "verb, adds an extension" })
+            ? gt({ context: "verb, adds an extension" })`Add`
             : installed
-              ? gt("Added")
+              ? gt`Added`
               : target.driver === "codex"
-                ? gt("Add to Codex")
+                ? gt`Add to Codex`
                 : target.driver === "antigravity"
-                  ? gt("Add to Antigravity")
+                  ? gt`Add to Antigravity`
                   : target.driver === "claudeAgent"
-                    ? gt("Add to Claude Code")
-                    : gt("Add to Scient Agent")}
+                    ? gt`Add to Claude Code`
+                    : gt`Add to Scient Agent`}
       </PrimaryAction>
       {installed ? (
         <MutedLine>
@@ -204,7 +199,7 @@ function StoreRemove({
   const gt = useGT();
   const actions = useProviderPluginActions(
     provider,
-    provider.displayName ?? gt("this agent"),
+    provider.displayName ?? gt`this agent`,
     plugin,
     undefined,
   );
@@ -217,12 +212,12 @@ function StoreRemove({
         onClick={() => void actions.uninstall().then(refresh)}
       >
         {actions.busy
-          ? gt("Removing…")
+          ? gt`Removing…`
           : compact
-            ? gt("Remove")
+            ? gt`Remove`
             : provider.displayName === undefined
-              ? gt("Remove from this agent")
-              : gt("Remove from {agent}", { agent: provider.displayName })}
+              ? gt`Remove from this agent`
+              : gt`Remove from ${{ agent: provider.displayName }}`}
       </Button>
       <ActionFeedback feedback={actions.feedback} />
     </>

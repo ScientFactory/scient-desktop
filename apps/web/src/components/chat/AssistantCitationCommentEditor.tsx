@@ -50,15 +50,11 @@ export function AssistantCitationCommentEditor({
     }
   };
   const submitLabel =
-    mode === "create" ? gt("Add to chat") : gt("Save", { $context: "verb, saves the comment" });
+    mode === "create" ? gt`Add to chat` : gt({ context: "verb, saves the comment" })`Save`;
   const keyboardDescription =
     mode === "create"
-      ? gt(
-          "Enter to add the citation to chat; Command/Ctrl+Enter to add and send; Shift+Enter for a new line.",
-        )
-      : gt(
-          "Enter to save the citation comment; Command/Ctrl+Enter to save and send; Shift+Enter for a new line.",
-        );
+      ? gt`Enter to add the citation to chat; Command/Ctrl+Enter to add and send; Shift+Enter for a new line.`
+      : gt`Enter to save the citation comment; Command/Ctrl+Enter to save and send; Shift+Enter for a new line.`;
 
   const activeProviderInstanceId =
     sourceThread?.modelSelection?.instanceId ?? sourceThread?.providerInstanceId;
@@ -77,10 +73,10 @@ export function AssistantCitationCommentEditor({
     >
       <textarea
         ref={textareaRef}
-        aria-label={gt("Comment on selected text")}
+        aria-label={gt`Comment on selected text`}
         aria-description={keyboardDescription}
         aria-invalid={commentTooLong || undefined}
-        placeholder={gt("Add an optional comment...")}
+        placeholder={gt`Add an optional comment...`}
         rows={2}
         dir={textDirection(comment)}
         className="field-sizing-content block max-h-40 min-h-16 w-full resize-none bg-transparent px-1 py-1.5 text-base outline-none placeholder:text-muted-foreground sm:text-sm"
@@ -152,7 +148,7 @@ export function AssistantCitationCommentEditor({
             onPointerDown={(event) => event.preventDefault()}
             onClick={submit}
           >
-            {commentTooLong ? gt("Shorten comment") : submitLabel}
+            {commentTooLong ? gt`Shorten comment` : submitLabel}
           </Button>
         </div>
       </div>

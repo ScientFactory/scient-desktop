@@ -144,7 +144,7 @@ function ShortcutCircle({
               <button
                 type="button"
                 className={SHORTCUT_MENU_CLASS}
-                aria-label={gt("{name} options", { name: shortcut.name })}
+                aria-label={gt`${{ name: shortcut.name }} options`}
               />
             }
           >
@@ -198,7 +198,7 @@ function ShortcutDialog({
     >
       <DialogPopup className="sm:max-w-sm">
         <DialogHeader>
-          <DialogTitle>{shortcut ? gt("Edit shortcut") : gt("Add shortcut")}</DialogTitle>
+          <DialogTitle>{shortcut ? gt`Edit shortcut` : gt`Add shortcut`}</DialogTitle>
         </DialogHeader>
         <DialogPanel>
           <form id={formId} className="grid gap-4" onSubmit={submit}>
@@ -209,7 +209,7 @@ function ShortcutDialog({
               <Input
                 autoFocus={shortcut !== null}
                 maxLength={MAX_NAME_LENGTH}
-                placeholder={gt("Optional")}
+                placeholder={gt`Optional`}
                 value={name}
                 onChange={(event) => setName(event.target.value)}
               />
@@ -244,8 +244,8 @@ function ShortcutDialog({
           </Button>
           <Button type="submit" form={formId}>
             {shortcut
-              ? gt("Save", { $context: "saves the browser shortcut" })
-              : gt("Add", { $context: "adds the browser shortcut" })}
+              ? gt({ context: "saves the browser shortcut" })`Save`
+              : gt({ context: "adds the browser shortcut" })`Add`}
           </Button>
         </DialogFooter>
       </DialogPopup>
@@ -301,8 +301,8 @@ function HomeSearch({
               render={
                 <InputGroupInput
                   type="search"
-                  aria-label={gt("Search or enter an address")}
-                  placeholder={gt("Search or enter an address")}
+                  aria-label={gt`Search or enter an address`}
+                  placeholder={gt`Search or enter an address`}
                   spellCheck={false}
                   // The list's hidden field stops the browser submitting this form on Enter.
                   onKeyDown={(event) => {

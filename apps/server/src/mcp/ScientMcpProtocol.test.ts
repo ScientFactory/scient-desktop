@@ -1,6 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import { fullAccessCapturedPolicyLayer } from "./McpToolAccess.testkit.ts";
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -185,7 +184,6 @@ const routes = Layer.mergeAll(
   ),
 ).pipe(
   Layer.provideMerge(transport),
-  Layer.provide(fullAccessCapturedPolicyLayer),
   Layer.provide(NodeCrypto.layer),
   Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
   Layer.provide(PreviewAutomationBroker.layer.pipe(Layer.provide(NodeServices.layer))),

@@ -61,7 +61,7 @@ export function RecordingFileView({
       // The link expires; after that, ask the server for a new one.
       if (mediaRefresh > 0) appAtomRegistry.refresh(assetEnvironment.createUrl(request));
       const result = await createAssetUrl(request);
-      if (result._tag === "Failure") fail(gt("Could not open the recording"));
+      if (result._tag === "Failure") fail(gt`Could not open the recording`);
       return resolveAssetUrl(baseUrl!, result.value.relativeUrl);
     },
     undefined,
@@ -95,7 +95,7 @@ export function RecordingFileView({
             variant="ghost"
             size="icon-sm"
             onClick={onBack}
-            aria-label={gt("Back to recordings")}
+            aria-label={gt`Back to recordings`}
           >
             <ChevronLeftIcon />
           </Button>
@@ -112,7 +112,7 @@ export function RecordingFileView({
           </p>
         </div>
         <Button size="sm" onClick={() => setTranscribe(true)}>
-          {gt("Transcribe…")}
+          {gt`Transcribe…`}
         </Button>
       </header>
       <div className={`shrink-0 ${video ? "" : "mx-auto w-full max-w-3xl px-4 pt-4"}`}>
@@ -143,7 +143,7 @@ export function RecordingFileView({
         )}
         {mediaQuery.isError && (
           <p role="status" className="px-3 py-2 text-xs text-muted-foreground">
-            {gt("Could not open the recording")}
+            {gt`Could not open the recording`}
           </p>
         )}
       </div>

@@ -30,6 +30,10 @@ import { AuthFilesystemReadScope, AuthFilesystemWriteScope } from "./auth.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
+  // SCIENT-FORK:START — transferring a project reads source files and creates a destination.
+  [WS_METHODS.projectsFolderCopyRead]: AuthFilesystemReadScope,
+  [WS_METHODS.projectsFolderCopyWrite]: AuthFilesystemWriteScope,
+  // SCIENT-FORK:END
   // SCIENT-FORK:START — linked results: placing, updating and undoing write project files, as
   // any file write does; re-run starts a run.
   [WS_METHODS.computeResultsPlaceFigure]: AuthFilesystemWriteScope,
@@ -193,6 +197,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Writing a guide runs a model on this environment's providers, which reading one does not.
   [WS_METHODS.pullRequestsGenerateReviewGuide]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsCreateFromThread]: AuthOrchestrationOperateScope,
+  [WS_METHODS.threadsMoveWorkspace]: AuthOrchestrationOperateScope,
   [WS_METHODS.sourceControlCloneRepository]: AuthSourceControlWriteScope,
   [WS_METHODS.sourceControlPublishRepository]: AuthSourceControlWriteScope,
   [WS_METHODS.sourceControlStar]: AuthSourceControlWriteScope,
@@ -267,6 +272,8 @@ export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
+  if (method === WS_METHODS.projectsFolderCopyWrite)
+    return [AuthFilesystemWriteScope, AuthOrchestrationOperateScope];
   if (method === WS_METHODS.voiceSavedKeys)
     return [AuthAccessWriteScope, AuthSettingsWriteScope, AuthProvidersManageScope];
   if (method === WS_METHODS.voiceConfigureCloud)

@@ -38,7 +38,7 @@ export function CodeBlockTitle({
         render={
           <span
             className="inline-flex shrink-0 rounded-sm"
-            aria-label={gt("Language: {language}", { language })}
+            aria-label={gt`Language: ${{ language }}`}
           />
         }
       >

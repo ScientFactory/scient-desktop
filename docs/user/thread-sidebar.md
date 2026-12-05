@@ -65,6 +65,22 @@ choose a project every time.
 - **Resize or hide** (web/desktop): Drag the sidebar's right edge past its minimum width to hide it; hover the left window edge and click or drag the handle to bring it back.
 - **Drop files onto a thread** (web/desktop): Drag files from your computer onto any thread row to open it and attach them to its composer.
 
+## Move a thread on the same machine
+
+Choose **Move to project…** from an idle thread's menu or the command palette. The thread keeps
+its conversation and link. The next message runs in the destination project folder. Files stay in
+the folder where you left them.
+
+If a turn fails because its workspace folder is missing, Scient pauses sending and shows recovery
+options at the end of the conversation. If you restore the folder yourself, use **Check again** to
+re-enable sending.
+
+- **Change project folder** opens the folder picker on the thread's machine. Threads that use the
+  project folder pick up the new path. For a thread in a missing worktree, **Choose folder** changes
+  that thread's workspace.
+- **Continue without project** moves only this thread to an empty folder managed by Scient. Use
+  **Move to project…** when you want to attach it to a project again.
+
 ## Keep the computer awake
 
 In the desktop app, **Settings > Maintenance > Keep computer awake** stops this computer
@@ -341,10 +357,12 @@ section or back to **General**. Moving a thread keeps its pin, snooze, and settl
 section list shows where a section was created and which projects actually use it. Its active
 count includes every non-archived thread that isn't settled, including pinned and snoozed threads.
 
-A thread's agent can move threads in that project on the same machine. Catalog changes require
-full access. To delete a section from chat, first move its non-archived threads elsewhere in every
-project that uses it. You can ask any agent with full access to undo the deletion for 30 days, even
-from a new conversation or after restarting Scient.
+Agents can move threads in any project, on this machine or a linked one. A chat's agent can't move
+a thread that has more access than its own chat. A machine linked without full access can only
+move threads it started. Creating, renaming, reordering or deleting sections also needs full access. Deleting a
+section never deletes its threads: they move to **General**. Any agent with full access can undo the
+deletion for 30 days, even from a new conversation or after restarting Scient, which brings the
+section and its threads back.
 
 ### Removing empty sections
 

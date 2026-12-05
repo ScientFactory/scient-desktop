@@ -29,8 +29,8 @@ function showFixedNotices() {
           type: "success",
           // Shown once ever, so it waits for the person instead of timing out.
           timeout: 0,
-          title: m(msg("Fixed in Scient {version}", { version: notice.fixedIn })),
-          description: `${m(msg('"{excerpt}" Thanks for reporting it.', { excerpt: notice.excerpt }))}${notice.note ? `\n${notice.note}` : ""}`,
+          title: m(msg`Fixed in Scient ${{ version: notice.fixedIn }}`),
+          description: `${m(msg`"${{ excerpt: notice.excerpt }}" Thanks for reporting it.`)}${notice.note ? `\n${notice.note}` : ""}`,
         });
       }
     },

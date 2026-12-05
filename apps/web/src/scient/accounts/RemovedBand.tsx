@@ -22,7 +22,7 @@ export function RemovedBand({
   const items = removedItems(snapshot.removed ?? []);
   if (items.length === 0) return null;
   return (
-    <SettingsSection id="accounts-removed" title={gt("Removed")}>
+    <SettingsSection id="accounts-removed" title={gt`Removed`}>
       {items.map((item) => (
         <SettingsRow
           key={item.receipts[0]!.removalId}
@@ -49,7 +49,7 @@ export function RemovedBand({
               disabled={!canWrite}
               onClick={() => undoRemoval(item.receipts)}
             >
-              {gt("Undo")}
+              {gt`Undo`}
             </Button>
           }
         />

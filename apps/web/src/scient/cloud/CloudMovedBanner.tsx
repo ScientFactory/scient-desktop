@@ -81,7 +81,7 @@ function ComputerName({ environmentId }: { environmentId: EnvironmentId }) {
   return hasCloudAccount() ? (
     <CloudComputerName environmentId={environmentId} />
   ) : (
-    gt("another computer")
+    gt`another computer`
   );
 }
 
@@ -94,7 +94,7 @@ function CloudComputerName({ environmentId }: { environmentId: EnvironmentId }) 
   const gt = useGT();
   return (
     items?.find((computer) => computer.environmentId === environmentId)?.label ??
-    gt("another computer")
+    gt`another computer`
   );
 }
 
@@ -149,10 +149,10 @@ function TakeBackButton({
         }}
       >
         {continueHere.running
-          ? gt("Taking it back…")
+          ? gt`Taking it back…`
           : continueHere.needsCloudCopy
-            ? gt("Turn on sync and take it back")
-            : gt("Take it back")}
+            ? gt`Turn on sync and take it back`
+            : gt`Take it back`}
       </Button>
     </div>
   );

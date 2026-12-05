@@ -9,6 +9,13 @@ import { cn } from "../../lib/utils";
 import { prepareVideoFirstFrame } from "../../lib/videoFirstFrame";
 import { Button } from "../ui/button";
 import { OpenMediaLink } from "./OpenMediaLink";
+// SCIENT-FORK:START — a failed video says why.
+import {
+  type MediaUnavailableReason,
+  useMediaUnavailableReasonText,
+  videoElementFailureReason,
+} from "../../scient/media/mediaUnavailableReason";
+// SCIENT-FORK:END
 import { MediaActions, type MediaActionSource } from "./MediaActions";
 
 interface MediaVideoPlayerProps {
@@ -62,6 +69,18 @@ export function MediaVideoPlayer({
   const sourceRevision = playbackSource === null ? revision : playbackSource.revision;
   const failed = src !== null ? failedSrc === src : sourceFailed;
   const preloaded = preloadedSrc === src || typeof IntersectionObserver === "undefined";
+  // SCIENT-FORK:START — why the element could not play `src`; the server's reason comes in
+  // `unavailableDetail` when there is no source at all.
+  const reasonText = useMediaUnavailableReasonText();
+  const [elementFailure, setElementFailure] = useState<{
+    src: string;
+    reason: MediaUnavailableReason;
+  } | null>(null);
+  const failureDetail =
+    src !== null && elementFailure?.src === src
+      ? reasonText(elementFailure.reason)
+      : unavailableDetail;
+  // SCIENT-FORK:END
 
   // Re-signing must not reload a loaded source. Changed files load once playback pauses.
   if (
@@ -142,7 +161,8 @@ export function MediaVideoPlayer({
         >
           <span data-thread-find-ignore className="inline-flex items-center gap-1.5">
             <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
-            {[gt("Video unavailable"), label, unavailableDetail].filter(Boolean).join(" · ")}
+            {/* SCIENT-FORK: failureDetail adds the element's reason. */}
+            {[gt`Video unavailable`, label, failureDetail].filter(Boolean).join(" · ")}
           </span>
           <span className="flex flex-wrap items-center justify-center gap-2">
             {latestSrc !== null || onRetry ? (
@@ -153,7 +173,7 @@ export function MediaVideoPlayer({
                 onClick={() => void retry()}
               >
                 <RotateCwIcon />
-                {retrying ? gt("Retrying…") : gt("Retry video")}
+                {retrying ? gt`Retrying…` : gt`Retry video`}
               </Button>
             ) : null}
             <OpenMediaLink originalUrl={originalUrl} src={latestSrc ?? src} fileName={label} />
@@ -164,7 +184,7 @@ export function MediaVideoPlayer({
           key={loadAttempt}
           ref={attachVideo}
           src={src}
-          aria-label={label || gt("Video preview")}
+          aria-label={label || gt`Video preview`}
           aria-hidden={onOpen ? true : undefined}
           autoPlay={onOpen ? false : autoPlay}
           controls={!onOpen}
@@ -187,16 +207,23 @@ export function MediaVideoPlayer({
           }}
           onPause={() => setPlaying(false)}
           onEnded={() => setPlaying(false)}
-          onError={() => {
+          onError={(event) => {
             setPlaying(false);
             setPlaybackSource(null);
             if (latestSrc === null || src === latestSrc) setFailedSrc(src);
+            // SCIENT-FORK:START — thumbnails show no reason, so they skip the check.
+            if (!onOpen) {
+              void videoElementFailureReason(event.currentTarget.error, src).then((reason) => {
+                if (reason !== null) setElementFailure({ src, reason });
+              });
+            }
+            // SCIENT-FORK:END
           }}
         />
       ) : (
         <span
           role="status"
-          aria-label={failed ? gt("Video preview unavailable") : gt("Loading video")}
+          aria-label={failed ? gt`Video preview unavailable` : gt`Loading video`}
           className={cn("block aspect-video w-full rounded-lg bg-muted/60", stateClassName)}
           style={style}
         />
@@ -204,7 +231,7 @@ export function MediaVideoPlayer({
       {onOpen ? (
         <button
           type="button"
-          aria-label={label ? gt("Play {name}", { name: label }) : gt("Play video")}
+          aria-label={label ? gt`Play ${{ name: label }}` : gt`Play video`}
           onClick={onOpen}
           className="absolute inset-0 flex cursor-pointer items-center justify-center rounded-lg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         >

@@ -10,7 +10,7 @@ import { vi } from "vite-plus/test";
 import { mcpToolSession, runAcpMcpCliFastPath, runAcpMcpStdioBridge } from "./AcpMcpStdioBridge.ts";
 
 describe("scoped MCP tool session", () => {
-  it.effect("terminates its authenticated session without following redirects", () =>
+  it.effect("authenticates and terminates its session", () =>
     Effect.gen(function* () {
       const requests: Array<Request> = [];
       const result = yield* Effect.gen(function* () {
@@ -45,7 +45,6 @@ describe("scoped MCP tool session", () => {
       expect(requests.map((request) => request.method)).toEqual(["POST", "POST", "POST", "DELETE"]);
       for (const request of requests) {
         expect(request.url).toBe("http://127.0.0.1:1/mcp");
-        expect(request.redirect).toBe("error");
         expect(request.headers.get("authorization")).toBe("Bearer synthetic-cli-token");
       }
       expect(requests.at(-1)?.headers.get("mcp-session-id")).toBe("synthetic-session");
@@ -87,7 +86,6 @@ describe("scoped MCP tool session", () => {
 
         expect(result._tag).toBe("Failure");
         expect(requests.at(-1)?.method).toBe("DELETE");
-        expect(requests.at(-1)?.redirect).toBe("error");
         expect(requests.at(-1)?.headers.get("authorization")).toBe("Bearer synthetic-cli-token");
         expect(requests.at(-1)?.headers.get("mcp-session-id")).toBe("synthetic-session");
       }),

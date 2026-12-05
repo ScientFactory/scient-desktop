@@ -277,6 +277,7 @@ const makeProviderAdapter = Effect.fn("makeProviderAdapter")(function* (
     readonly liveStatus?: (openOrdinal: number) => OrchestrationV2ProviderSession["status"];
     readonly mcpSessionInjection?: boolean | "undeclared";
     readonly capabilities?: OrchestrationV2ProviderCapabilities;
+    readonly getCapabilities?: ProviderAdapterV2["Service"]["getCapabilities"];
     readonly mcpConfigs?: Ref.Ref<
       ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
     >;
@@ -310,7 +311,8 @@ const makeProviderAdapter = Effect.fn("makeProviderAdapter")(function* (
     ...(options.mcpSessionInjection === "undeclared"
       ? {}
       : { mcpSessionInjection: options.mcpSessionInjection ?? true }),
-    getCapabilities: () => Effect.succeed(options.capabilities ?? CodexCapabilities),
+    getCapabilities:
+      options.getCapabilities ?? (() => Effect.succeed(options.capabilities ?? CodexCapabilities)),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: Effect.fn("ProviderSessionManagerTestHarness.openSession")(function* (input) {
       if (options.spawnBeforeOpen !== true && options.beforeOpen !== undefined) {
@@ -456,6 +458,7 @@ function makeTestLayer(input: {
   readonly mcpInjectionEnabled?: Ref.Ref<boolean>;
   readonly configureMcp?: boolean;
   readonly capabilities?: OrchestrationV2ProviderCapabilities;
+  readonly getCapabilities?: ProviderAdapterV2["Service"]["getCapabilities"];
   readonly mcpConfigs?: Ref.Ref<
     ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
   >;
@@ -504,6 +507,7 @@ function makeTestLayer(input: {
       ? {}
       : { mcpSessionInjection: input.mcpSessionInjection }),
     ...(input.capabilities === undefined ? {} : { capabilities: input.capabilities }),
+    ...(input.getCapabilities === undefined ? {} : { getCapabilities: input.getCapabilities }),
     ...(input.mcpConfigs === undefined ? {} : { mcpConfigs: input.mcpConfigs }),
     ...(input.beforeOpen === undefined ? {} : { beforeOpen: input.beforeOpen }),
     ...(input.spawnBeforeOpen === undefined ? {} : { spawnBeforeOpen: input.spawnBeforeOpen }),

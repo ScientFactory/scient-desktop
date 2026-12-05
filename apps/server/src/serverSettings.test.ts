@@ -1091,6 +1091,44 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(makeServerSettingsLayer())),
   );
 
+  it.effect("drops a removed custom instance's per-project overrides only", () =>
+    Effect.sync(() => {
+      const gone = ProviderInstanceId.make("codex_work");
+      const kept = ProviderInstanceId.make("codex_home");
+      const project = ProjectId.make("project-a");
+      const next = ServerSettingsModule.applyProviderInstanceMutation(
+        {
+          ...DEFAULT_SERVER_SETTINGS,
+          providerInstances: { [gone]: { driver: ProviderDriverKind.make("codex") } },
+          projectSettingsOverrides: {
+            [project]: {
+              providerInstances: { [gone]: { enabled: false }, [kept]: { enabled: false } },
+            },
+          },
+        },
+        { operation: "remove", instanceId: gone },
+      );
+      assert.deepEqual(next.projectSettingsOverrides[project]?.providerInstances, {
+        [kept]: { enabled: false },
+      });
+
+      const builtIn = ProviderInstanceId.make("codex");
+      const reset = ServerSettingsModule.applyProviderInstanceMutation(
+        {
+          ...DEFAULT_SERVER_SETTINGS,
+          providerInstances: { [builtIn]: { driver: ProviderDriverKind.make("codex") } },
+          projectSettingsOverrides: {
+            [project]: { providerInstances: { [builtIn]: { enabled: false } } },
+          },
+        },
+        { operation: "remove", instanceId: builtIn },
+      );
+      assert.deepEqual(reset.projectSettingsOverrides[project]?.providerInstances, {
+        [builtIn]: { enabled: false },
+      });
+    }),
+  );
+
   it.effect("moves an idle compaction mode saved in the legacy switch to its own field", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
@@ -3014,6 +3052,27 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(makeServerSettingsLayer())),
   );
 
+  it.effect("keeps legacy custom models when the default instance has only an enabled flag", () =>
+    Effect.gen(function* () {
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      yield* fileSystem.writeFileString(
+        serverConfig.settingsPath,
+        JSON.stringify({
+          providers: { claudeAgent: { customModels: ["kimi-code-cn/model-a"] } },
+          providerInstances: { claudeAgent: { driver: "claudeAgent", enabled: true } },
+        }),
+      );
+
+      const settings = yield* serverSettings.getSettings;
+
+      assert.deepEqual(settings.providerInstances[ProviderInstanceId.make("claudeAgent")]?.config, {
+        customModels: ["kimi-code-cn/model-a"],
+      });
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("enables previously used optional providers while migrating legacy settings", () =>
     Effect.gen(function* () {
       const serverConfig = yield* ServerConfig.ServerConfig;
@@ -3054,6 +3113,55 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.isDefined(unused);
       assert.isFalse(resolveProviderInstanceEnabled(unused));
     }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+
+  it.effect(
+    "renames old default provider names once, so a later rename back survives a restart",
+    () =>
+      Effect.gen(function* () {
+        const serverConfig = yield* ServerConfig.ServerConfig;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+        const cursorWork = ProviderInstanceId.make("cursor_work");
+        const grokWork = ProviderInstanceId.make("grok_work");
+        yield* fileSystem.writeFileString(
+          serverConfig.settingsPath,
+          JSON.stringify({
+            providerInstances: {
+              cursor_work: { driver: "cursor", displayName: "Cursor" },
+              grok_work: { driver: "grok", displayName: "Grok" },
+            },
+          }),
+        );
+
+        const migrated = yield* serverSettings.getSettings;
+        // SCIENT-FORK:START — Scient keeps the Cursor and Grok names, so the rename keeps them.
+        assert.equal(migrated.providerInstances[cursorWork]?.displayName, "Cursor");
+        assert.equal(migrated.providerInstances[grokWork]?.displayName, "Grok");
+        assert.isTrue(migrated.providerDisplayNamesMigrated);
+        // SCIENT-FORK:END
+
+        const renamed = yield* serverSettings.updateProviderInstance({
+          operation: "upsert",
+          instanceId: cursorWork,
+          instance: { driver: ProviderDriverKind.make("cursor"), displayName: "Cursor" },
+        });
+        assert.equal(renamed.providerInstances[cursorWork]?.displayName, "Cursor");
+
+        const restarted = yield* Effect.gen(function* () {
+          const fresh = yield* ServerSettingsModule.ServerSettingsService;
+          return yield* fresh.getSettings;
+        }).pipe(
+          Effect.provide(
+            Layer.fresh(ServerSettingsModule.layer).pipe(
+              Layer.provide(Layer.merge(ServerSecretStore.layer, ManagedPolicy.layerTest())),
+            ),
+          ),
+        );
+        assert.equal(restarted.providerInstances[cursorWork]?.displayName, "Cursor");
+        // SCIENT-FORK: Scient's Grok name.
+        assert.equal(restarted.providerInstances[grokWork]?.displayName, "Grok");
+      }).pipe(Effect.provide(layerServerSettings())),
   );
 
   it.effect("keeps explicit legacy disables even when provider history shows use", () =>
@@ -3403,6 +3511,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           },
         },
         automaticGitFetchInterval: 10_000,
+        // The one-time provider rename records itself with the next write.
+        providerDisplayNamesMigrated: true,
       });
     }).pipe(Effect.provide(makeServerSettingsLayer())),
   );
@@ -3420,6 +3530,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const raw = yield* fileSystem.readFileString(serverConfig.settingsPath);
       assert.deepEqual(JSON.parse(raw), {
         addProjectBaseDirectory: "~/Development",
+        providerDisplayNamesMigrated: true,
         sourceControlWritingStyle: { mode: "conventional_commits" },
       });
       assert.deepEqual((yield* serverSettings.getSettings).sourceControlWritingStyle, {

@@ -1,4 +1,4 @@
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import { m, type MessageResolver } from "../i18n/messages";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -702,7 +702,7 @@ function RightPanelEmptyState(props: {
       data-workspace-focus-default
       tabIndex={0}
       onKeyDown={handleKeyDown}
-      aria-label={gt("Open a surface")}
+      aria-label={gt`Open a surface`}
       data-surface-launcher-keys={
         props.open ? availableActions.map((action) => action.shortcut).join("") : undefined
       }
@@ -780,7 +780,7 @@ function RightPanelEmptyState(props: {
                     <MenuTrigger
                       render={
                         <Button
-                          aria-label={gt("Open browser in a profile")}
+                          aria-label={gt`Open browser in a profile`}
                           className="absolute top-1/2 right-8 -translate-y-1/2"
                           size="icon-xs"
                           variant="ghost-muted"
@@ -893,10 +893,7 @@ function surfaceTitle(
     case "workflow-run":
       return surface.title;
     case "linked-thread":
-      return linkedThreadTitle(
-        surface,
-        resolve(msg("Thread on {label}", { label: surface.label })),
-      );
+      return linkedThreadTitle(surface, resolve(msg`Thread on ${{ label: surface.label }}`));
     case "preview": {
       const snapshot = surface.resourceId ? sessions[surface.resourceId] : null;
       if (!snapshot || snapshot.navStatus._tag === "Idle") return resolve(msg("Browser"));
@@ -1029,7 +1026,7 @@ function SurfaceIcon({
 const SIDE_CHAT_STATE_LABELS = {
   "needs approval": msg("needs approval"),
   "needs input": msg("needs input"),
-  running: msg("running", { $context: "side chat status" }),
+  running: msg({ context: "side chat status" })`running`,
 } as const;
 
 /** What a side chat tab's dot shows and its title's accessible name says. */
@@ -1373,17 +1370,14 @@ function RightPanelTab(
           onStartRename(surface.id);
         }
       }}
-      className="cursor-pointer flex min-w-0 flex-1 items-center"
+      className="cursor-pointer flex min-w-0 flex-1 items-center before:absolute before:inset-0 before:-z-10 before:rounded-md"
       aria-pressed={props.active || props.selected}
       aria-label={
         props.attention
-          ? gt("{title}: changes need attention", { title })
+          ? gt`${{ title }}: changes need attention`
           : sideChatState === null
             ? undefined
-            : gt("{title}, {state}", {
-                title,
-                state: messages(SIDE_CHAT_STATE_LABELS[sideChatState]),
-              })
+            : gt`${{ title }}, ${{ state: messages(SIDE_CHAT_STATE_LABELS[sideChatState]) }}`
       }
       onClick={(event) => onActivate(surface, event.shiftKey)}
     >
@@ -1434,7 +1428,7 @@ function RightPanelTab(
   // SCIENT-FORK:END
   const content = (
     <>
-      <PanelTabCloseButton label={gt("Close {title}", { title })} onClick={() => onClose(surface)}>
+      <PanelTabCloseButton label={gt`Close ${{ title }}`} onClick={() => onClose(surface)}>
         <SurfaceIcon
           surface={surface}
           previewUrl={props.previewUrl}
@@ -1454,10 +1448,7 @@ function RightPanelTab(
       {surface.kind === "agents" && !props.active && props.liveAgentCount > 0 ? (
         <span
           className="text-3xs tabular-nums text-info"
-          aria-label={gt(
-            "{count, plural, one {{count} agent working} other {{count} agents working}}",
-            { count: props.liveAgentCount },
-          )}
+          aria-label={gt`${plural({ count: props.liveAgentCount }, { one: part`${{ count: props.liveAgentCount }} agent working`, other: part`${{ count: props.liveAgentCount }} agents working` })}`}
         >
           {props.liveAgentCount}
         </span>
@@ -1469,9 +1460,7 @@ function RightPanelTab(
             <button
               type="button"
               className="cursor-pointer flex size-4 shrink-0 items-center justify-center rounded-sm hover:bg-muted"
-              aria-label={
-                audio === "muted" ? gt("Unmute {title}", { title }) : gt("Mute {title}", { title })
-              }
+              aria-label={audio === "muted" ? gt`Unmute ${{ title }}` : gt`Mute ${{ title }}`}
               onClick={(event) => {
                 event.stopPropagation();
                 void previewBridge
@@ -1486,12 +1475,12 @@ function RightPanelTab(
               )}
             </button>
           }
-          label={audio === "muted" ? gt("Unmute tab") : gt("Mute tab")}
+          label={audio === "muted" ? gt`Unmute tab` : gt`Mute tab`}
         />
       )}
       {props.renaming ? (
         <input
-          aria-label={gt("Device tab name")}
+          aria-label={gt`Device tab name`}
           className="w-24 min-w-0 rounded-sm bg-background px-1 outline-none ring-1 ring-inset ring-ring"
           defaultValue={title}
           ref={(element) => {
@@ -1530,7 +1519,7 @@ function RightPanelTab(
       ref={setNodeRef}
       style={{ transform: translation, transition }}
       className={cn(
-        "cursor-pointer group/tab flex h-6 max-w-36 shrink-0 items-center gap-0.5 rounded-md pr-2 pl-1.5 text-xs",
+        "cursor-pointer group/tab relative isolate flex h-6 max-w-36 shrink-0 items-center gap-0.5 rounded-md pr-2 pl-1.5 text-xs",
         // SCIENT-FORK:START — Scient's tab look (scient/rightPanel/tabStrip)
         SCIENT_PANEL_TAB_CLASS,
         // SCIENT-FORK:END
@@ -1842,18 +1831,18 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     const items: readonly ContextMenuItem<TabContextMenuAction>[] = [
       // SCIENT-FORK:START
       ...(props.onOpenSurfaceInNewWindow
-        ? ([{ id: "open-in-new-window", label: gt("Open in new window") }] as const)
+        ? ([{ id: "open-in-new-window", label: gt`Open in new window` }] as const)
         : []),
       ...(props.onDuplicateSurface &&
       canDuplicatePanelSurface(surface, { browserAvailable: props.browserAvailable })
-        ? ([{ id: "duplicate", label: gt("Duplicate") }] as const)
+        ? ([{ id: "duplicate", label: gt`Duplicate` }] as const)
         : []),
       // SCIENT-FORK:END
       ...((surface.kind === "thread" || surface.kind === "linked-thread") && props.onOpenInMainView
-        ? ([{ id: "open-in-main-view", label: gt("Open in main view") }] as const)
+        ? ([{ id: "open-in-main-view", label: gt`Open in main view` }] as const)
         : []),
       ...(surface.kind === "device" && props.onRenameDevice
-        ? ([{ id: "rename", label: gt("Rename") }] as const)
+        ? ([{ id: "rename", label: gt`Rename` }] as const)
         : []),
       ...buildTabContextMenuItems(
         {
@@ -2022,15 +2011,15 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       workspaceFocusKey={`panel:${props.environmentId}:${props.activeSurfaceId ?? "empty"}`}
       workspaceLabel={
         focusedSurface
-          ? gt("Workspace panel: {title}", {
+          ? gt`Workspace panel: ${{
               title: surfaceTitle(
                 focusedSurface,
                 props.previewSessions,
                 props.terminalLabelsById,
                 messages,
               ),
-            })
-          : gt("Workspace panel")
+            }}`
+          : gt`Workspace panel`
       }
       mode={props.mode}
       {...(props.maximized !== undefined ? { maximized: props.maximized } : {})}
@@ -2184,7 +2173,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                     ref={addSurfaceTriggerRef}
                     render={
                       <Button
-                        aria-label={gt("Add panel surface")}
+                        aria-label={gt`Add panel surface`}
                         className="shrink-0"
                         size="icon-xs"
                         variant="ghost-muted"
@@ -2317,13 +2306,13 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
               className="flex shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]"
               role="group"
               data-panel-tabs-scroll=""
-              aria-label={gt("Scroll panel tabs")}
+              aria-label={gt`Scroll panel tabs`}
             >
               <SharedTooltipTrigger
                 render={
                   <span className="inline-flex">
                     <Button
-                      aria-label={gt("Scroll tabs left")}
+                      aria-label={gt`Scroll tabs left`}
                       disabled={!tabScrollState.canScrollLeft}
                       onClick={() => scrollTabs(-1)}
                       size="icon-xs"
@@ -2343,7 +2332,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                 render={
                   <span className="inline-flex">
                     <Button
-                      aria-label={gt("Scroll tabs right")}
+                      aria-label={gt`Scroll tabs right`}
                       disabled={!tabScrollState.canScrollRight}
                       onClick={() => scrollTabs(1)}
                       size="icon-xs"
@@ -2449,7 +2438,7 @@ function DeviceTabTooltip(props: {
       <span>{props.title}</span>
       {target ? (
         <span className="text-muted-foreground">
-          {host?.label ?? gt("Device host")} ·{" "}
+          {host?.label ?? gt`Device host`} ·{" "}
           {device?.version ?? (target.platform === "ios" ? "iOS" : "Android")}
         </span>
       ) : null}

@@ -1,6 +1,6 @@
 import { LatexResultFileDigests } from "./latexResultFileDigests";
 import { m } from "~/i18n/messages";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { LatexSelect } from "./LatexSelect";
 import { LatexResultsStatus } from "../results/LatexResultsStatus";
 import {
@@ -541,7 +541,7 @@ const LatexViewerPane = memo(function LatexViewerPane({
   return (
     <div className="scient-latex-pane">
       {descriptor !== null && readerKey !== null ? (
-        <Suspense fallback={<LatexPendingViewer label={gt("Opening PDF…")} />}>
+        <Suspense fallback={<LatexPendingViewer label={gt`Opening PDF…`} />}>
           <ScientPdfReader
             showStaleNotice={false}
             key={readerKey}
@@ -563,10 +563,10 @@ const LatexViewerPane = memo(function LatexViewerPane({
           <h2>
             <T>This document did not build</T>
           </h2>
-          <p>{failureLine ?? gt("Check the build messages above.")}</p>
+          <p>{failureLine ?? gt`Check the build messages above.`}</p>
         </div>
       ) : viewer === "building" ? (
-        <LatexPendingViewer label={gt("Building…")} />
+        <LatexPendingViewer label={gt`Building…`} />
       ) : (
         <div className="scient-latex-placeholder">
           <p>
@@ -980,19 +980,19 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
   // any other text is refused.
   const handleVisualEdit = (request: LatexVisualEditRequest): LatexVisualEditOutcome => {
     const refuse = (reason: string): LatexVisualEditOutcome => ({ accepted: false, reason });
-    if (persistence === null) return refuse(gt("The source session is unavailable."));
+    if (persistence === null) return refuse(gt`The source session is unavailable.`);
     const bound = sourceBinding.current;
     const current = persistence.getSnapshot();
-    if (bound === null) return refuse(gt("The source snapshot is unavailable."));
+    if (bound === null) return refuse(gt`The source snapshot is unavailable.`);
     if (current.editingBlocked || current.conflict !== null || sourceRecovery.blocked)
-      return refuse(gt("The source session is waiting for recovery or another operation."));
+      return refuse(gt`The source session is waiting for recovery or another operation.`);
     if (
       request.snapshot.id !== bound.snapshot.id ||
       bound.documentId !== persistence.documentId ||
       bound.editVersion !== current.editVersion ||
       bound.snapshot.source !== current.draftSource
     )
-      return refuse(gt("The source changed while this edit was being prepared."));
+      return refuse(gt`The source changed while this edit was being prepared.`);
     const path = persistence.target.relativePath;
     const file = {
       contents: current.draftSource,
@@ -1237,8 +1237,8 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
       descriptor.bindingStatus !== "current"
     ) {
       setSyncNotice({
-        label: gt("Build required"),
-        message: gt("Source-to-PDF navigation is available after the current build succeeds."),
+        label: gt`Build required`,
+        message: gt`Source-to-PDF navigation is available after the current build succeeds.`,
       });
       return;
     }
@@ -1262,8 +1262,8 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
           current.editingBlocked))
     ) {
       setSyncNotice({
-        label: gt("Build required"),
-        message: gt("This source revision has not been compiled into the displayed PDF."),
+        label: gt`Build required`,
+        message: gt`This source revision has not been compiled into the displayed PDF.`,
       });
       return;
     }
@@ -1297,8 +1297,8 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
       .catch((error: unknown) => {
         if (syncRequestRef.current !== issued) return;
         setSyncNotice({
-          label: gt("Navigation failed"),
-          message: error instanceof Error ? error.message : gt("SyncTeX navigation failed."),
+          label: gt`Navigation failed`,
+          message: error instanceof Error ? error.message : gt`SyncTeX navigation failed.`,
         });
       });
   };
@@ -1322,8 +1322,8 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
       snapshot.pendingRerun
     ) {
       setSyncNotice({
-        label: gt("Build required"),
-        message: gt("PDF-to-source navigation is available after the current build succeeds."),
+        label: gt`Build required`,
+        message: gt`PDF-to-source navigation is available after the current build succeeds.`,
       });
       return;
     }
@@ -1386,8 +1386,8 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
               target.draftSource !== target.baselineSource))
         ) {
           setSyncNotice({
-            label: gt("Build required"),
-            message: gt("The matching source has changed since this PDF was compiled."),
+            label: gt`Build required`,
+            message: gt`The matching source has changed since this PDF was compiled.`,
           });
           return;
         }
@@ -1406,8 +1406,8 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
       .catch((error: unknown) => {
         if (syncRequestRef.current !== issued || !inverseSyncEnabledRef.current) return;
         setSyncNotice({
-          label: gt("Navigation failed"),
-          message: error instanceof Error ? error.message : gt("SyncTeX navigation failed."),
+          label: gt`Navigation failed`,
+          message: error instanceof Error ? error.message : gt`SyncTeX navigation failed.`,
         });
       });
   };
@@ -1502,7 +1502,7 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
       preparing.current -= 1;
     });
     if (!result.ok) {
-      setSyncNotice({ label: gt("Document not ready"), message: result.message });
+      setSyncNotice({ label: gt`Document not ready`, message: result.message });
       return null;
     }
     setSyncNotice(null);
@@ -1668,14 +1668,12 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
             compilerOwner.current.target === target &&
             compilerOwner.current.persistence === persistence,
         });
-        if (!result.ok)
-          setSyncNotice({ label: gt("Compiler not changed"), message: result.message });
+        if (!result.ok) setSyncNotice({ label: gt`Compiler not changed`, message: result.message });
         else requestLatexRebuild(target, { reprobeToolchain: true });
       } catch (error) {
         setSyncNotice({
-          label: gt("Compiler not changed"),
-          message:
-            error instanceof Error ? error.message : gt("Could not save the compiler change."),
+          label: gt`Compiler not changed`,
+          message: error instanceof Error ? error.message : gt`Could not save the compiler change.`,
         });
       }
     };
@@ -1694,13 +1692,13 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
     rootPath: target?.relativePath ?? null,
     blockedReason:
       target === null
-        ? gt("Resolve the document root before choosing its compiler.")
+        ? gt`Resolve the document root before choosing its compiler.`
         : target.relativePath !== props.relativePath
-          ? gt("The compiler belongs to the root document. Open it to change the compiler.")
+          ? gt`The compiler belongs to the root document. Open it to change the compiler.`
           : props.truncated || persistence === null
-            ? gt("This source is read-only; its compiler cannot be changed here.")
+            ? gt`This source is read-only; its compiler cannot be changed here.`
             : compilerEditBlocked
-              ? gt("Resolve recovery or the document's save notice before changing its compiler.")
+              ? gt`Resolve recovery or the document's save notice before changing its compiler.`
               : compilerState.sourceError,
     onChange: (compiler: LatexCompilerChoice) => {
       void changeCompiler(compiler);
@@ -1773,7 +1771,7 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
       <div
         className="scient-latex-modes scient-latex-split-modes"
         role="group"
-        aria-label={gt("Split right pane view")}
+        aria-label={gt`Split right pane view`}
       >
         {LATEX_SPLIT_PREVIEWS.map((candidate) => (
           <button
@@ -1821,18 +1819,18 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
     <ScientTooltip
       content={
         status.canCancel
-          ? gt("Cancel PDF build")
+          ? gt`Cancel PDF build`
           : status.busy
             ? status.label
             : status.state === "failed"
-              ? gt("Build failed. Rebuild PDF or open the log.")
-              : gt("Save and rebuild the PDF")
+              ? gt`Build failed. Rebuild PDF or open the log.`
+              : gt`Save and rebuild the PDF`
       }
     >
       <button
         type="button"
         className="scient-latex-action scient-latex-build-action"
-        aria-label={status.canCancel ? gt("Cancel PDF build") : gt("Rebuild PDF")}
+        aria-label={status.canCancel ? gt`Cancel PDF build` : gt`Rebuild PDF`}
         disabled={
           target === null ||
           (!status.canCancel && (!status.canRebuild || buildBlocked || compilerUnavailable))
@@ -1851,9 +1849,7 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
         ) : (
           <RotateCw className="size-3.5" aria-hidden="true" />
         )}
-        <span>
-          {status.canCancel ? gt("Cancel") : status.busy ? gt("Building…") : gt("Rebuild")}
-        </span>
+        <span>{status.canCancel ? gt`Cancel` : status.busy ? gt`Building…` : gt`Rebuild`}</span>
       </button>
     </ScientTooltip>
   );
@@ -1897,8 +1893,8 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
         )
       ) {
         setSyncNotice({
-          label: gt("Rebuild needed"),
-          message: gt("Rebuild the PDF before exporting the current document."),
+          label: gt`Rebuild needed`,
+          message: gt`Rebuild the PDF before exporting the current document.`,
         });
         return;
       }
@@ -1906,8 +1902,8 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
     })()
       .catch((error: unknown) =>
         setSyncNotice({
-          label: gt("Export failed"),
-          message: error instanceof Error ? error.message : gt("Could not save the PDF copy."),
+          label: gt`Export failed`,
+          message: error instanceof Error ? error.message : gt`Could not save the PDF copy.`,
         }),
       )
       .finally(() => setExportingPdf(false));
@@ -1920,7 +1916,7 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
     downloadActions.current = { pdf: exportPdf, word: exportWord };
   });
   const onDownloadActions = props.onDownloadActions;
-  const pdfUnavailableReason = gt("Rebuild PDF to export the current document.");
+  const pdfUnavailableReason = gt`Rebuild PDF to export the current document.`;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes download actions to the parent through its imperative callback
   useEffect(() => {
     onDownloadActions({
@@ -2005,9 +2001,9 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
       plain={plain}
       onWordExport={exportWord}
       wordDisabled={wordExportDisabled}
-      pdfLabel={exportingPdf ? gt("Exporting\u2026") : "PDF"}
+      pdfLabel={exportingPdf ? gt`Exporting…` : "PDF"}
       pdfDisabled={pdfExportDisabled}
-      pdfUnavailableReason={gt("Rebuild PDF to export the current document.")}
+      pdfUnavailableReason={gt`Rebuild PDF to export the current document.`}
       onPdfExport={exportPdf}
     />
   );
@@ -2020,9 +2016,7 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
         <IfRowHidden selector=".scient-latex-split-modes">
           {LATEX_SPLIT_PREVIEWS.map((candidate) => (
             <DockCommandItem key={candidate} onClick={() => selectSplitPreview(candidate)}>
-              {gt("Split preview: {mode}", {
-                mode: messages(LATEX_PREVIEW_MODE_LABELS[candidate]),
-              })}
+              {gt`Split preview: ${{ mode: messages(LATEX_PREVIEW_MODE_LABELS[candidate]) }}`}
             </DockCommandItem>
           ))}
         </IfRowHidden>
@@ -2048,7 +2042,7 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
   // The view switch and the build status. With reader controls in the row they
   // follow the zoom, so the sidebar, page and zoom controls start the row.
   const viewSwitch = (
-    <div className="scient-latex-modes" role="group" aria-label={gt("Document view")}>
+    <div className="scient-latex-modes" role="group" aria-label={gt`Document view`}>
       {LATEX_PREVIEW_MODES.map((candidate) => (
         <button
           key={candidate}
@@ -2072,12 +2066,12 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
       {target === null ? (
         <span className="scient-latex-status-label">
           {resolution.pending
-            ? gt("Finding document")
+            ? gt`Finding document`
             : resolution.result?._tag === "ambiguous" ||
                 (resolution.result?._tag === "unresolved" &&
                   resolution.result.candidates.length > 0)
-              ? gt("Choose the document to compile")
-              : (resolution.error ?? gt("No compiling document found"))}
+              ? gt`Choose the document to compile`
+              : (resolution.error ?? gt`No compiling document found`)}
         </span>
       ) : status.toolchainMissing ? (
         <ScientTooltip content={messages(LATEX_TOOLCHAIN_MISSING_HINT)}>
@@ -2096,9 +2090,7 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
         </span>
       ) : status.busy ? (
         <span className="scient-latex-status-label" role="status">
-          {descriptor !== null
-            ? gt("{status} · Previous PDF", { status: status.label })
-            : status.label}
+          {descriptor !== null ? gt`${{ status: status.label }} · Previous PDF` : status.label}
         </span>
       ) : overleafConflicts > 0 ? (
         <span
@@ -2106,22 +2098,19 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
           role="status"
           data-overleaf-conflicts={overleafConflicts}
         >
-          {gt(
-            "{count, plural, =1 {This file has 1 Overleaf conflict to settle} other {This file has {count} Overleaf conflicts to settle}}",
-            { count: overleafConflicts },
-          )}
+          {gt`${plural({ count: overleafConflicts }, { "=1": "This file has 1 Overleaf conflict to settle", other: part`This file has ${{ count: overleafConflicts }} Overleaf conflicts to settle` })}`}
         </span>
       ) : status.state === "failed" ? (
         <ScientTooltip
           content={
-            status.firstDiagnosticLine ?? build.snapshot?.failureSummary ?? gt("Open the build log")
+            status.firstDiagnosticLine ?? build.snapshot?.failureSummary ?? gt`Open the build log`
           }
         >
           <button
             type="button"
             className="scient-latex-action"
             data-diagnostics-toggle=""
-            aria-label={gt("Build failed · View details")}
+            aria-label={gt`Build failed · View details`}
             onClick={() => setDiagnosticsOpen((open) => !open)}
           >
             <CircleAlert className="scient-latex-chip-icon" aria-hidden="true" />
@@ -2139,7 +2128,7 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
           (sourceIdentity !== null && sourceIdentity.revision !== compiledRevision)) ? (
         <ScientTooltip
           content={
-            status.staleReason ?? gt("Save and rebuild to update the PDF from the current source.")
+            status.staleReason ?? gt`Save and rebuild to update the PDF from the current source.`
           }
         >
           <span className="scient-latex-status-label" role="status">
@@ -2155,7 +2144,7 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
       (resolution.result?._tag === "ambiguous" || resolution.result?._tag === "unresolved") &&
       resolution.result.candidates.length > 0 ? (
         <LatexSelect
-          aria-label={gt("Choose LaTeX document to compile")}
+          aria-label={gt`Choose LaTeX document to compile`}
           value=""
           onValueChange={(value) => {
             if (value !== "") {
@@ -2170,7 +2159,7 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
           }}
           size="compact"
           options={[
-            { value: "", label: gt("Choose document\u2026"), disabled: true },
+            { value: "", label: gt`Choose document…`, disabled: true },
             ...resolution.result.candidates.map((candidate) => ({
               value: candidate.rootRelativePath,
               label: candidate.rootRelativePath,
@@ -2180,9 +2169,7 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
       ) : null}
       {compiledFrom === null ? null : (
         <ScientTooltip
-          content={gt("This file is part of {root}, which is what Scient compiles.", {
-            root: compiledFrom,
-          })}
+          content={gt`This file is part of ${{ root: compiledFrom }}, which is what Scient compiles.`}
         >
           <span className="scient-latex-chip">
             <T>
@@ -2210,18 +2197,14 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
         <button
           type="button"
           className="scient-latex-chip scient-latex-chip-error"
-          aria-label={gt("{count, plural, one {{count} error} other {{count} errors}}", {
-            count: status.errorCount,
-          })}
+          aria-label={gt`${plural({ count: status.errorCount }, { one: part`${{ count: status.errorCount }} error`, other: part`${{ count: status.errorCount }} errors` })}`}
           aria-expanded={diagnosticsOpen}
           data-diagnostics-toggle=""
           onClick={() => setDiagnosticsOpen((open) => !open)}
         >
           <CircleAlert className="scient-latex-chip-icon" aria-hidden="true" />
           <span className="scient-latex-chip-text">
-            {gt("{count, plural, one {{count} error} other {{count} errors}}", {
-              count: status.errorCount,
-            })}
+            {gt`${plural({ count: status.errorCount }, { one: part`${{ count: status.errorCount }} error`, other: part`${{ count: status.errorCount }} errors` })}`}
           </span>
         </button>
       ) : null}
@@ -2229,18 +2212,14 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
         <button
           type="button"
           className="scient-latex-chip scient-latex-chip-warning"
-          aria-label={gt("{count, plural, one {{count} warning} other {{count} warnings}}", {
-            count: status.warningCount,
-          })}
+          aria-label={gt`${plural({ count: status.warningCount }, { one: part`${{ count: status.warningCount }} warning`, other: part`${{ count: status.warningCount }} warnings` })}`}
           aria-expanded={diagnosticsOpen}
           data-diagnostics-toggle=""
           onClick={() => setDiagnosticsOpen((open) => !open)}
         >
           <TriangleAlert className="scient-latex-chip-icon" aria-hidden="true" />
           <span className="scient-latex-chip-text">
-            {gt("{count, plural, one {{count} warning} other {{count} warnings}}", {
-              count: status.warningCount,
-            })}
+            {gt`${plural({ count: status.warningCount }, { one: part`${{ count: status.warningCount }} warning`, other: part`${{ count: status.warningCount }} warnings` })}`}
           </span>
         </button>
       ) : null}
@@ -2257,10 +2236,7 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
             className="scient-latex-chip scient-latex-chip-error"
             role="status"
             aria-live="polite"
-            aria-label={gt("{label}: {message}", {
-              label: syncNotice.label,
-              message: syncNotice.message,
-            })}
+            aria-label={gt`${{ label: syncNotice.label }}: ${{ message: syncNotice.message }}`}
           >
             {syncNotice.label}
           </span>
@@ -2338,7 +2314,7 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
             // The same button and menu the reader controls use, so Rebuild and
             // More do not shift when the mode changes.
             <DropdownMenu>
-              <DropdownMenuTrigger render={<ReaderButton label={gt("More actions")} />}>
+              <DropdownMenuTrigger render={<ReaderButton label={gt`More actions`} />}>
                 <Ellipsis />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
@@ -2376,7 +2352,7 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
             ref={diagnosticsCard}
             className="scient-latex-diagnostics"
             role="region"
-            aria-label={gt("Build messages")}
+            aria-label={gt`Build messages`}
             onKeyDown={(event) => {
               if (event.key !== "Escape" || event.defaultPrevented) return;
               event.preventDefault();
@@ -2388,9 +2364,7 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
               diagnostics.length === 0 ? (
                 <p className="scient-latex-diagnostic-message">
                   {build.snapshot?.failureSummary ??
-                    gt(
-                      "The build failed without compiler diagnostics. Check the LaTeX toolchain and rebuild.",
-                    )}
+                    gt`The build failed without compiler diagnostics. Check the LaTeX toolchain and rebuild.`}
                 </p>
               ) : (
                 <ul className="scient-latex-diagnostics-list">
@@ -2542,7 +2516,7 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
               <ResizeSeparator
                 className="absolute inset-y-0 -start-1"
                 tabIndex={0}
-                aria-label={gt("Resize LaTeX preview")}
+                aria-label={gt`Resize LaTeX preview`}
                 aria-valuemin={Math.round(MIN_LATEX_SPLIT_FRACTION * 100)}
                 aria-valuemax={Math.round((1 - MIN_LATEX_SPLIT_FRACTION) * 100)}
                 aria-valuenow={Math.round(splitFraction * 100)}
@@ -2611,9 +2585,9 @@ export const ScientLatexSurface = memo(function ScientLatexSurface(props: Scient
                         rootRelativePath={resolvedRootRelativePath}
                         rootResolutionMessage={
                           resolution.pending
-                            ? gt("Finding the document…")
+                            ? gt`Finding the document…`
                             : (resolution.error ??
-                              gt("Choose the document to compile in the toolbar."))
+                              gt`Choose the document to compile in the toolbar.`)
                         }
                         onRetryRootResolution={resolution.error ? resolution.retry : undefined}
                         rootResolutionPending={resolution.pending}

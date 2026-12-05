@@ -37,8 +37,8 @@ export function LatexStatementToolbar(props: {
     <div
       ref={bar}
       role="toolbar"
-      aria-label={props.proof ? gt("Proof tools") : gt("Statement tools")}
-      data-context-name={props.proof ? gt("Proof") : gt("Statement")}
+      aria-label={props.proof ? gt`Proof tools` : gt`Statement tools`}
+      data-context-name={props.proof ? gt`Proof` : gt`Statement`}
       data-context-presentation="inline"
       data-context-position={props.environment}
       className="scient-latex-context-toolbar"
@@ -58,7 +58,7 @@ export function LatexStatementToolbar(props: {
         className={dockButtonClass()}
         type="button"
         disabled={!props.editable}
-        aria-label={props.hasTitle ? gt("Edit statement title") : gt("Add statement title")}
+        aria-label={props.hasTitle ? gt`Edit statement title` : gt`Add statement title`}
         onClick={props.onTitle}
       >
         <T context="statement title button">Title</T>
@@ -67,7 +67,7 @@ export function LatexStatementToolbar(props: {
         props.labels.map((label) => (
           <LatexReferenceLabelControl
             key={label.id}
-            label={gt("Statement reference label")}
+            label={gt`Statement reference label`}
             allowEmpty
             value={label.value}
             draftKey={label.draftKey}

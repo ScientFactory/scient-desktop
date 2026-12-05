@@ -1,18 +1,23 @@
-import { CommandId, ProjectId, ThreadId, ThreadSectionId } from "@t3tools/contracts";
+import {
+  CommandId,
+  type OrchestrationV2LinkOrigin,
+  ProjectId,
+  ThreadId,
+  ThreadSectionId,
+} from "@t3tools/contracts";
 import { GENERAL_SECTION_GROUP_ID } from "@t3tools/shared/threadSectionCatalog";
 import { expect, it } from "@effect/vitest";
 import { McpServer } from "effect/ai";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import { DispatchModeLimit } from "../orchestration-v2/DispatchModeLimit.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { SectionFiling } from "../scient/threadSections/settingsGate.ts";
 import { ThreadSectionsToolkit } from "../scient/threadSections/tools.ts";
 import {
   codexSelection,
@@ -42,6 +47,7 @@ const createThread = (
   threadId: ThreadId,
   project = projectId,
   runtimeMode: "full-access" | "approval-required" = "full-access",
+  linkOrigin?: OrchestrationV2LinkOrigin,
 ) =>
   fx.orchestrator.dispatch({
     type: "thread.create",
@@ -56,6 +62,7 @@ const createThread = (
     worktreePath: null,
     createdBy: "user",
     creationSource: "web",
+    ...(linkOrigin === undefined ? {} : { linkOrigin }),
   });
 
 const createSection = Effect.fn("test.createSection")(function* (fx: ToolkitFixture, name: string) {
@@ -69,7 +76,7 @@ const createSection = Effect.fn("test.createSection")(function* (fx: ToolkitFixt
   return created.sectionId!;
 });
 
-it.live("lists actual non-archived membership and refuses occupied deletion", () =>
+it.live("lists membership, deletes a section with threads and restores them with undo", () =>
   withToolkit((fx) =>
     Effect.gen(function* () {
       yield* fx.startParent;
@@ -155,16 +162,22 @@ it.live("lists actual non-archived membership and refuses occupied deletion", ()
         sectionId: section,
       });
       expect(denied.isError).toBe(true);
-      const refused = yield* fx.invoke(tools.scient_thread_sections_manage.name, {
-        action: "delete",
-        sectionId: section,
-      });
-      // Exact, so another project's thread IDs cannot appear.
-      const blocked = yield* decodeManage(refused.structuredContent);
-      expect(blocked.status === "occupied" && blocked.blockers).toEqual([
-        { ...own, threadIds: [parentThreadId] },
-        other,
+      // As in the sidebar, its threads go to General until an undo.
+      const manage = (action: "delete" | "undo_delete") =>
+        fx
+          .invoke(tools.scient_thread_sections_manage.name, { action, sectionId: section })
+          .pipe(Effect.flatMap((call) => decodeManage(call.structuredContent)));
+      const list = fx
+        .invoke(tools.scient_thread_sections_list.name, {})
+        .pipe(Effect.flatMap((call) => decodeList(call.structuredContent)));
+      expect(yield* manage("delete")).toEqual({ status: "updated", sectionId: section });
+      const afterDelete = yield* list;
+      expect(afterDelete.sections).toMatchObject([
+        { sectionId: general, activeCount: 2, settledCount: 1 },
       ]);
+      expect(afterDelete.deleted).toMatchObject([{ sectionId: section }]);
+      expect(yield* manage("undo_delete")).toEqual({ status: "updated", sectionId: section });
+      expect((yield* list).sections).toEqual(sections);
     }),
   ),
 );
@@ -221,7 +234,7 @@ it.live(
           results: [
             { threadId: pinned, status: "moved" },
             { threadId: archived, status: "failed", failure: { code: "invalid_request" } },
-            { threadId: foreign, status: "failed", failure: { code: "thread_not_found" } },
+            { threadId: foreign, status: "moved" },
             { threadId: settled, status: "moved" },
           ],
         });
@@ -238,7 +251,8 @@ it.live(
           type: "thread.metadata-updated",
           payload: { sectionId, updatedAt: before[0]!.thread.updatedAt },
         });
-        expect((yield* fx.orchestrator.getThreadShell(foreign))?.sectionId ?? null).toBeNull();
+        // Threads in other projects can be filed too.
+        expect((yield* fx.orchestrator.getThreadShell(foreign))?.sectionId).toBe(sectionId);
         // Only a filing that commits restarts an empty section's cleanup date.
         const empty = yield* createSection(fx, "Empty");
         const emptySince = "2026-11-01T00:00:00.000Z";
@@ -279,30 +293,6 @@ it.live(
         const filed = yield* readEmpty;
         expect(filed).not.toHaveProperty("emptySince");
         expect(filed?.environmentIds).toEqual([scope.environmentId]);
-        // A thread that left the project after preflight is refused before its modes are compared.
-        const threads = yield* ThreadManagement.ThreadManagementService;
-        const left = yield* threads
-          .dispatch({
-            type: "thread.section.set",
-            commandId: CommandId.make("section:left-project"),
-            threadId: foreign,
-            sectionId: empty,
-          })
-          .pipe(
-            Effect.provideService(SectionFiling, {
-              environmentId: scope.environmentId,
-              projectId,
-            }),
-            Effect.provideService(DispatchModeLimit, {
-              runtimeMode: "approval-required",
-              interactionMode: "plan",
-            }),
-            Effect.flip,
-          );
-        expect(left).toMatchObject({
-          _tag: "OrchestratorDispatchError",
-          cause: "The thread is no longer in the calling project.",
-        });
         const missingTarget = yield* fx.invoke(tools.scient_thread_sections_move.name, {
           sectionId: "missing-section",
           threadIds: [pinned, settled],
@@ -329,6 +319,45 @@ it.live(
         });
       }).pipe(Effect.scoped),
     ),
+);
+
+it.live("lets a link below full access list sections and move only the threads it started", () =>
+  withToolkit((fx) =>
+    Effect.gen(function* () {
+      yield* fx.startParent;
+      const sectionId = yield* createSection(fx, "Linked work");
+      const origin = { sessionId: "link", label: "Laptop", access: "approval-required" } as const;
+      const linkStarted = ThreadId.make("thread:link-started");
+      yield* createThread(fx, supervised, projectId, "approval-required");
+      yield* createThread(fx, linkStarted, projectId, "approval-required", origin);
+      const link = {
+        ...(yield* fx.callerScopeFor(parentThreadId)),
+        thread: undefined,
+        client: { ...origin, linked: true },
+      };
+      const listed = yield* fx.invokeAs(link, tools.scient_thread_sections_list.name, {});
+      expect((yield* decodeList(listed.structuredContent)).sections).toHaveLength(2);
+      const move = (target: ThreadSectionId) =>
+        fx
+          .invokeAs(link, tools.scient_thread_sections_move.name, {
+            sectionId: target,
+            threadIds: [supervised, linkStarted],
+          })
+          .pipe(Effect.flatMap((call) => decodeMove(call.structuredContent)));
+      for (const target of [sectionId, general]) {
+        expect((yield* move(target)).results).toMatchObject([
+          { threadId: supervised, status: "failed", failure: { code: "capability_denied" } },
+          { threadId: linkStarted, status: "moved" },
+        ]);
+      }
+      const renamed = yield* fx.invokeAs(link, tools.scient_thread_sections_manage.name, {
+        action: "rename",
+        sectionId,
+        name: "Renamed",
+      });
+      expect(renamed.isError).toBe(true);
+    }),
+  ),
 );
 
 it.live(
@@ -373,20 +402,20 @@ it.live(
           ],
           { concurrency: "unbounded" },
         );
-        expect(Option.isSome(filing)).toBe(deletion.status === "occupied");
-        if (deletion.status === "occupied") {
-          const cleared = yield* fx.invoke(tools.scient_thread_sections_move.name, {
-            sectionId: general,
-          });
-          expect(cleared.isError).toBe(false);
-        }
-        const removed =
-          deletion.status === "occupied"
-            ? yield* fx
-                .invoke(manage, { action: "delete", sectionId })
-                .pipe(Effect.flatMap((call) => decodeManage(call.structuredContent)))
-            : deletion;
-        expect(removed.status).toBe("updated");
+        expect(deletion).toEqual({ status: "updated", sectionId });
+        // Whichever ran first, nothing can be filed there now and the racing thread is not lost.
+        const late = yield* threads
+          .dispatch({
+            type: "thread.section.set",
+            threadId: parentThreadId,
+            commandId: CommandId.make("section:late-file"),
+            sectionId,
+          })
+          .pipe(Effect.exit);
+        expect(Exit.isFailure(late)).toBe(true);
+        expect((yield* fx.orchestrator.getThreadShell(parentThreadId))?.sectionId ?? null).toBe(
+          Option.isSome(filing) ? sectionId : null,
+        );
         const settings = yield* ServerSettings.ServerSettingsService;
         const expiredId = ThreadSectionId.make("expired-section");
         const now = yield* DateTime.now;

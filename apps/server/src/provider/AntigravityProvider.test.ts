@@ -1065,7 +1065,6 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     }),
   );
 
-  // SCIENT-FORK:START — T3 dropped Antigravity usage limits; Scient keeps them.
   it.effect(
     "publishes limits, retains a successful read on failure, and clears them on sign-out",
     () =>
@@ -1082,10 +1081,18 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           ],
         };
         const usage = yield* Ref.make(limits);
-        const harness = yield* makeHarness({ probeUsage: Ref.get(usage) });
+        const reads = yield* Ref.make(0);
+        const harness = yield* makeHarness({
+          probeUsage: Ref.update(reads, (count) => count + 1).pipe(Effect.andThen(Ref.get(usage))),
+        });
         const published = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
         yield* harness.initialize;
         expect((yield* published)?.usageLimits).toEqual(limits);
+        // A health check inside the refresh interval does not launch agy again.
+        yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
+        yield* harness.provider.snapshot.refresh;
+        expect(yield* Ref.get(reads)).toBe(1);
+        yield* TestClock.adjust("5 minutes");
         // The second health check is the one the failed background read triggers.
         const checks = yield* Ref.make(0);
         const failedReadApplied = yield* Deferred.make<void>();
@@ -1098,6 +1105,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
             Effect.as(initializeResult),
           ),
         );
+
         yield* Ref.set(usage, {
           checkedAt: "2026-10-09T12:01:00.000Z",
           windows: [],
@@ -1106,8 +1114,14 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         yield* harness.provider.snapshot.refresh;
         yield* Deferred.await(failedReadApplied);
         expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toEqual(limits);
+        // Refreshes are serialized: this one waits out the failed read's republish, so only
+        // sign-out itself can clear the published limits below.
+        yield* harness.provider.snapshot.refresh;
+        const cleared = yield* harness.nextPublish((snapshot) => !snapshot.usageLimits);
         yield* harness.provider.onSignedOut;
         expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
+        // Subscribers see the old account's limits removed too, not only getSnapshot.
+        expect((yield* cleared)?.usageLimits).toBeUndefined();
         yield* Ref.set(usage, {
           checkedAt: "2026-10-09T12:02:00.000Z",
           windows: [],
@@ -1131,6 +1145,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       const harness = yield* makeHarness({ probeUsage: Ref.get(usage).pipe(Effect.flatten) });
       yield* harness.initialize;
       yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
+      yield* TestClock.adjust("5 minutes");
       yield* Ref.set(
         usage,
         Deferred.succeed(readStarted, undefined).pipe(Effect.andThen(Deferred.await(readResult))),
@@ -1147,6 +1162,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     }),
   );
 
+  // SCIENT-FORK:START — a signed-out account shows no quota, even when a saved token answers.
   it.effect("a read after a sign-in prompt shows no limits, though the saved token answers", () =>
     Effect.gen(function* () {
       const readDone = yield* Ref.make(yield* Deferred.make<void>());
@@ -1167,12 +1183,14 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       yield* harness.provider.onAuthRequired;
       const done = yield* Deferred.make<void>();
       yield* Ref.set(readDone, done);
+      yield* TestClock.adjust("5 minutes");
       yield* harness.provider.snapshot.refresh;
       yield* Deferred.await(done);
       yield* Effect.yieldNow;
       expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
     }),
   );
+  // SCIENT-FORK:END
 
   it.effect("reports ready and starts sessions while one shared quota read is pending", () =>
     Effect.gen(function* () {
@@ -1237,7 +1255,6 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       expect((yield* republished)?.usageLimits).toEqual(failed);
     }),
   );
-  // SCIENT-FORK:END
 });
 
 it.layer(makeLayerTest(true))("Antigravity periodic health checks", (it) => {

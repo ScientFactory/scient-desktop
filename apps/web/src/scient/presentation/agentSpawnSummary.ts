@@ -3,7 +3,7 @@ import {
   isTerminalSubagentStatus,
   type RuntimeSubagent,
 } from "@t3tools/client-runtime/state/subagentRuntime";
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
@@ -16,29 +16,18 @@ function spawnLead(
   if (batches > 0)
     return individuals > 0
       ? resolve(
-          msg(
-            "Launched {individuals, plural, one {{individuals} subagent} other {{individuals} subagents}} and {batches, plural, one {{batches} batch} other {{batches} batches}}",
-            { individuals, batches },
-          ),
+          msg`Launched ${plural({ individuals }, { one: part`${{ individuals }} subagent`, other: part`${{ individuals }} subagents` })} and ${plural({ batches }, { one: part`${{ batches }} batch`, other: part`${{ batches }} batches` })}`,
         )
       : resolve(
-          msg(
-            "{count, plural, one {Launched {count} subagent batch} other {Launched {count} subagent batches}}",
-            { count: batches },
-          ),
+          msg`${plural({ count: batches }, { one: part`Launched ${{ count: batches }} subagent batch`, other: part`Launched ${{ count: batches }} subagent batches` })}`,
         );
   if (individuals > 0)
     return live
       ? resolve(
-          msg(
-            "{count, plural, one {Kicked off {count} subagent} other {Kicked off {count} subagents}}",
-            { count: individuals },
-          ),
+          msg`${plural({ count: individuals }, { one: part`Kicked off ${{ count: individuals }} subagent`, other: part`Kicked off ${{ count: individuals }} subagents` })}`,
         )
       : resolve(
-          msg("{count, plural, one {Ran {count} subagent} other {Ran {count} subagents}}", {
-            count: individuals,
-          }),
+          msg`${plural({ count: individuals }, { one: part`Ran ${{ count: individuals }} subagent`, other: part`Ran ${{ count: individuals }} subagents` })}`,
         );
   return live ? resolve(msg("Kicked off subagents")) : resolve(msg("Ran subagents"));
 }
@@ -78,18 +67,18 @@ export function deriveAgentSpawnSummary(
     (coordinatorStatus === "completed" || (agents.length > 0 && agents.length >= agentCount));
   const status = live
     ? working > 0
-      ? resolve(msg("{count} working", { count: working }))
-      : resolve(msg("working", { $context: "subagents are still running" }))
+      ? resolve(msg`${{ count: working }} working`)
+      : resolve(msg({ context: "subagents are still running" })`working`)
     : coordinatorStatus === "failed"
       ? resolve(msg("Workflow failed"))
       : coordinatorStatus === "cancelled" || coordinatorStatus === "interrupted"
         ? resolve(msg("Workflow stopped"))
         : failed > 0
-          ? resolve(msg("{count} failed", { count: failed }))
+          ? resolve(msg`${{ count: failed }} failed`)
           : stopped > 0
-            ? resolve(msg("{count} stopped", { count: stopped }))
+            ? resolve(msg`${{ count: stopped }} stopped`)
             : idle > 0
-              ? resolve(msg("{count} idle", { count: idle }))
+              ? resolve(msg`${{ count: idle }} idle`)
               : completed
                 ? resolve(msg("✓ completed"))
                 : resolve(msg("Status unavailable"));

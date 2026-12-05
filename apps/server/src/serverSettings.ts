@@ -14,6 +14,7 @@ import {
   ModelSelection,
   ProjectId,
   ProjectScript,
+  PROVIDER_DISPLAY_NAMES,
   keepUnknownOverrideKeys,
   ProjectSettingsOverrides,
   type ProviderInstanceConfig,
@@ -186,6 +187,25 @@ const foldProviderInstanceEnabledFlags = (settings: ServerSettings): ServerSetti
   };
 };
 
+// Older builds named these providers "Cursor" and "Grok". The flag is saved with the next write,
+// so the rename happens once and users can pick those names again.
+function migrateProviderDisplayNames(settings: ServerSettings): ServerSettings {
+  if (settings.providerDisplayNamesMigrated) return settings;
+  const providerInstances = Object.fromEntries(
+    Object.entries(settings.providerInstances).map(([instanceId, instance]) => [
+      instanceId,
+      (instance.driver === "cursor" && instance.displayName === "Cursor") ||
+      (instance.driver === "grok" && instance.displayName === "Grok")
+        ? {
+            ...instance,
+            displayName: PROVIDER_DISPLAY_NAMES[instance.driver] ?? instance.displayName,
+          }
+        : instance,
+    ]),
+  );
+  return { ...settings, providerInstances, providerDisplayNamesMigrated: true };
+}
+
 const normalizeServerSettings = (
   settings: ServerSettings,
 ): Effect.Effect<ServerSettings, ServerSettingsError> =>
@@ -285,10 +305,22 @@ export function applyProviderInstanceMutation(
   const providerInstances = { ...settings.providerInstances };
   if (mutation.operation === "upsert" || mutation.operation === "create") {
     providerInstances[mutation.instanceId] = mutation.instance;
-  } else {
-    delete providerInstances[mutation.instanceId];
+    return { ...settings, providerInstances };
   }
-  return { ...settings, providerInstances };
+  const driver = providerInstances[mutation.instanceId]?.driver;
+  delete providerInstances[mutation.instanceId];
+  // Resetting a built-in default keeps its per-project switches; a custom id may be reused.
+  if (driver === undefined || mutation.instanceId === defaultInstanceIdForDriver(driver)) {
+    return { ...settings, providerInstances };
+  }
+  // A new instance given the same id must not inherit the removed one's per-project switch.
+  const projectSettingsOverrides = { ...settings.projectSettingsOverrides };
+  for (const [projectId, entry] of Object.entries(settings.projectSettingsOverrides)) {
+    if (entry?.providerInstances?.[mutation.instanceId] === undefined) continue;
+    const { [mutation.instanceId]: _removed, ...others } = entry.providerInstances;
+    projectSettingsOverrides[ProjectId.make(projectId)] = { ...entry, providerInstances: others };
+  }
+  return { ...settings, providerInstances, projectSettingsOverrides };
 }
 
 // SCIENT-FORK: section and MCP server edits apply only to what they were based on. `seen` is
@@ -955,9 +987,20 @@ function migrateLegacyProviderSettings(
     if (!isProviderDriverKind(kind) || !isLegacyProviderConfig(blob)) continue;
     const driver = kind;
     const instanceId = defaultInstanceIdForDriver(driver);
-    if (Object.hasOwn(providerInstances, instanceId)) continue;
-
     const { enabled: rawEnabled, ...remainingConfig } = blob as Record<string, unknown>;
+    const existing = providerInstances[instanceId];
+    if (existing !== undefined) {
+      // Older builds saved enabled-only default instances and still read config from the legacy blob.
+      if (
+        existing.config === undefined &&
+        existing.driver === driver &&
+        Object.keys(remainingConfig).length > 0
+      ) {
+        providerInstances[instanceId] = { ...existing, config: remainingConfig };
+      }
+      continue;
+    }
+
     const explicitEnabled = typeof rawEnabled === "boolean" ? rawEnabled : undefined;
     // Preserve malformed legacy values so the provider's own settings schema
     // can reject them. Only a valid boolean is lifted into the instance
@@ -1508,11 +1551,13 @@ const make = Effect.gen(function* () {
             ),
           );
 
-    // Preserve the prior runtime behavior where historical use opts a
-    // default-off provider instance back in after settings have moved to the
-    // provider-instance schema. Explicit disables still take precedence.
-    const providerFolded = foldProviderInstanceEnabledFlags(
-      migrateLegacyProviderSettings(settings, legacyProviders ?? {}, providerHistory),
+    // Preserve the prior runtime behavior where historical use opts a default-off provider instance
+    // back in after settings have moved to the provider-instance schema. Explicit disables still
+    // take precedence.
+    const providerFolded = migrateProviderDisplayNames(
+      foldProviderInstanceEnabledFlags(
+        migrateLegacyProviderSettings(settings, legacyProviders ?? {}, providerHistory),
+      ),
     );
     // SCIENT-FORK:START — the one-time switch-on runs only on a readable settings file, and
     // rewrites it only when it removed a stored "off".

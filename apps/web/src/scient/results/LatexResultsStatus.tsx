@@ -12,7 +12,7 @@ import {
   resultSourceChanged,
 } from "@t3tools/shared/computeResults";
 import { useAtomValue } from "@effect/atom-react";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { CircleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -32,11 +32,11 @@ import { ResultRunEvidence } from "./ResultRunEvidence";
 import { ResultRunSetup, type ResultRunOptions } from "./ResultRunSetup";
 
 /** `msg()` strings: resolve them with `useMessages()` where they show. */
-const FILE_STATE_TEXT: Record<ComputeResultPlacedFile["state"], string> = {
+const FILE_STATE_TEXT: Record<ComputeResultPlacedFile["state"], string | Msg> = {
   current: msg("matches its run"),
-  "out-of-date": msg("out of date", { $context: "A placed result file's state" }),
+  "out-of-date": msg({ context: "A placed result file's state" })`out of date`,
   edited: msg("edited after Scient placed it"),
-  missing: msg("missing", { $context: "A placed result file's state" }),
+  missing: msg({ context: "A placed result file's state" })`missing`,
 };
 
 const fileName = (path: string) => path.split("/").at(-1) ?? path;
@@ -184,7 +184,7 @@ export function LatexResultsStatus(props: {
             <CircleAlert className="scient-latex-chip-icon" aria-hidden="true" />
           )}
           <span className="scient-latex-chip-text">
-            {label === null ? gt("Results current") : messages(label)}
+            {label === null ? gt`Results current` : messages(label)}
           </span>
         </PopoverTrigger>
         <PopoverPopup side="bottom" align="end" className="w-96">
@@ -283,14 +283,14 @@ function ScriptResults(props: {
       input: { cwd: props.cwd, scriptPath, ...options },
     });
     if (response._tag !== "Success")
-      setMessage(resultErrorMessage(response, gt("The script could not run.")));
+      setMessage(resultErrorMessage(response, gt`The script could not run.`));
     else if (response.value._tag === "failed") {
       setRunFailure({ message: response.value.message, previousAttempt: lastAttempt?.finishedAt });
     } else if (response.value._tag === "completed") {
       setMessage(
         response.value.message ??
           response.value.notebookMessage ??
-          gt("No linked results published."),
+          gt`No linked results published.`,
       );
     }
   };
@@ -310,7 +310,7 @@ function ScriptResults(props: {
       },
     });
     if (response._tag !== "Success") {
-      setMessage(resultErrorMessage(response, gt("The files could not be updated.")));
+      setMessage(resultErrorMessage(response, gt`The files could not be updated.`));
       return;
     }
     if (response.value._tag === "refused") {
@@ -332,7 +332,7 @@ function ScriptResults(props: {
       input: { cwd: props.cwd, documentPath: props.rootPath, scriptPath },
     });
     if (response._tag !== "Success")
-      setMessage(resultErrorMessage(response, gt("The update could not be undone.")));
+      setMessage(resultErrorMessage(response, gt`The update could not be undone.`));
     else if (response.value._tag === "refused") setMessage(response.value.message);
     else window.dispatchEvent(new Event(RESULTS_PLACED_EVENT));
   };
@@ -367,14 +367,8 @@ function ScriptResults(props: {
         {script.files.map((file) => (
           <li key={file.path}>
             {file.usedByBuild === false
-              ? gt("{name} · {state} · not in this PDF", {
-                  name: fileName(file.path),
-                  state: messages(FILE_STATE_TEXT[file.state]),
-                })
-              : gt("{name} · {state}", {
-                  name: fileName(file.path),
-                  state: messages(FILE_STATE_TEXT[file.state]),
-                })}
+              ? gt`${{ name: fileName(file.path) }} · ${{ state: messages(FILE_STATE_TEXT[file.state]) }} · not in this PDF`
+              : gt`${{ name: fileName(file.path) }} · ${{ state: messages(FILE_STATE_TEXT[file.state]) }}`}
           </li>
         ))}
       </ul>
@@ -390,10 +384,10 @@ function ScriptResults(props: {
         <span className="text-foreground">
           {script.updateBlocked ??
             (resultSourceChanged(script.newer)
-              ? gt("A newer run is ready, but it is out of date too.")
+              ? gt`A newer run is ready, but it is out of date too.`
               : resultEnvironmentMayDiffer(script.newer)
-                ? gt("A newer run is ready. Its environment may differ.")
-                : gt("A newer run is ready."))}
+                ? gt`A newer run is ready. Its environment may differ.`
+                : gt`A newer run is ready.`)}
         </span>
       )}
       {script.changes.length > 0 ? (
@@ -416,7 +410,7 @@ function ScriptResults(props: {
             disabled={busy !== null}
             onClick={() => act("update", () => applyUpdate(script.summary.revision, []))}
           >
-            {busy === "update" ? gt("Restoring…") : gt("Restore missing files")}
+            {busy === "update" ? gt`Restoring…` : gt`Restore missing files`}
           </Button>
         ) : null}
         {canWrite &&
@@ -432,10 +426,10 @@ function ScriptResults(props: {
             }}
           >
             {busy === "update"
-              ? gt("Updating…")
+              ? gt`Updating…`
               : edited.length > 0
-                ? gt("Replace edited files")
-                : gt("Update files")}
+                ? gt`Replace edited files`
+                : gt`Update files`}
           </Button>
         ) : null}
         <Button size="xs" variant="ghost" onClick={props.onCompare}>
@@ -448,9 +442,7 @@ function ScriptResults(props: {
             disabled={busy !== null}
             onClick={() => act("rerun", runAgain)}
           >
-            {busy === "rerun"
-              ? gt("Running…")
-              : gt("Re-run {name}", { name: fileName(scriptPath) })}
+            {busy === "rerun" ? gt`Running…` : gt`Re-run ${{ name: fileName(scriptPath) }}`}
           </Button>
         ) : null}
         {canRerun && !setupOpen ? (
@@ -470,7 +462,7 @@ function ScriptResults(props: {
             disabled={busy !== null}
             onClick={() => act("undo", undo)}
           >
-            {busy === "undo" ? gt("Undoing…") : gt("Undo update")}
+            {busy === "undo" ? gt`Undoing…` : gt`Undo update`}
           </Button>
         ) : null}
       </div>

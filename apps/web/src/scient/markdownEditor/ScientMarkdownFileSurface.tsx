@@ -553,7 +553,7 @@ export function ScientMarkdownFileSurface(props: ScientMarkdownFileSurfaceProps)
         {...(props.onCite ? { onCite: props.onCite } : {})}
         citationReveal={props.citationReveal}
         citationRevealId={props.citationRevealId}
-        ariaLabel={gt("{path} Markdown document", { path: props.relativePath })}
+        ariaLabel={gt`${{ path: props.relativePath }} Markdown document`}
         resolvedTheme={props.resolvedTheme}
         workspaceResourceIndexKey={workspaceResourceIndexKey}
         onLocalHeadingOpened={() => {

@@ -131,12 +131,14 @@ function publicationLocation(record: SourceRecord): string | null {
 }
 
 function publicationContainerLabel(type: SourceRecord["type"], resolve: MessageResolver): string {
-  const context = { $context: "where a source was published" };
-  if (type === "article") return resolve(msg("Journal", context));
-  if (type === "book-chapter") return resolve(msg("Book", context));
-  if (type === "conference-paper") return resolve(msg("Proceedings", context));
-  if (type === "preprint") return resolve(msg("Repository", context));
-  return resolve(msg("Publication", context));
+  if (type === "article") return resolve(msg({ context: "where a source was published" })`Journal`);
+  if (type === "book-chapter")
+    return resolve(msg({ context: "where a source was published" })`Book`);
+  if (type === "conference-paper")
+    return resolve(msg({ context: "where a source was published" })`Proceedings`);
+  if (type === "preprint")
+    return resolve(msg({ context: "where a source was published" })`Repository`);
+  return resolve(msg({ context: "where a source was published" })`Publication`);
 }
 
 function sourceTypeLabel(record: SourceRecord, resolve: MessageResolver): string {
@@ -203,9 +205,9 @@ function DoiRow(props: { readonly value: string }) {
     void api.contextMenu
       .show(
         [
-          { id: "view", label: gt("View on doi.org"), icon: "external-link" },
-          { id: "copy-doi", label: gt("Copy DOI"), icon: "copy" },
-          { id: "copy-link", label: gt("Copy DOI link"), icon: "copy" },
+          { id: "view", label: gt`View on doi.org`, icon: "external-link" },
+          { id: "copy-doi", label: gt`Copy DOI`, icon: "copy" },
+          { id: "copy-link", label: gt`Copy DOI link`, icon: "copy" },
         ] as const,
         { x: event.clientX, y: event.clientY },
       )
@@ -232,7 +234,7 @@ function DoiRow(props: { readonly value: string }) {
               <Button
                 size="icon-xs"
                 variant="ghost"
-                aria-label={gt("View DOI on doi.org")}
+                aria-label={gt`View DOI on doi.org`}
                 onClick={() => openExternal(url)}
               >
                 <ExternalLink />
@@ -249,7 +251,7 @@ function DoiRow(props: { readonly value: string }) {
               <Button
                 size="icon-xs"
                 variant="ghost"
-                aria-label={isCopied ? gt("DOI link copied") : gt("Copy DOI link")}
+                aria-label={isCopied ? gt`DOI link copied` : gt`Copy DOI link`}
                 onClick={() => copyToClipboard(url)}
               >
                 {isCopied ? <Check /> : <Copy />}
@@ -257,7 +259,7 @@ function DoiRow(props: { readonly value: string }) {
             }
           />
           <TooltipPopup side="top">
-            {isCopied ? gt("Copied", { $context: "state, after copying" }) : gt("Copy DOI link")}
+            {isCopied ? gt({ context: "state, after copying" })`Copied` : gt`Copy DOI link`}
           </TooltipPopup>
         </Tooltip>
       </div>
@@ -278,8 +280,8 @@ function SourceUrlRow(props: { readonly url: string }) {
     void api.contextMenu
       .show(
         [
-          { id: "view", label: gt("Open source link"), icon: "external-link" },
-          { id: "copy", label: gt("Copy source link"), icon: "copy" },
+          { id: "view", label: gt`Open source link`, icon: "external-link" },
+          { id: "copy", label: gt`Copy source link`, icon: "copy" },
         ] as const,
         { x: event.clientX, y: event.clientY },
       )
@@ -308,7 +310,7 @@ function SourceUrlRow(props: { readonly url: string }) {
               <Button
                 size="icon-xs"
                 variant="ghost"
-                aria-label={gt("Open source link")}
+                aria-label={gt`Open source link`}
                 onClick={() => openExternal(props.url)}
               >
                 <ExternalLink />
@@ -325,7 +327,7 @@ function SourceUrlRow(props: { readonly url: string }) {
               <Button
                 size="icon-xs"
                 variant="ghost"
-                aria-label={isCopied ? gt("Source link copied") : gt("Copy source link")}
+                aria-label={isCopied ? gt`Source link copied` : gt`Copy source link`}
                 onClick={() => copyToClipboard(props.url)}
               >
                 {isCopied ? <Check /> : <Copy />}
@@ -333,7 +335,7 @@ function SourceUrlRow(props: { readonly url: string }) {
             }
           />
           <TooltipPopup side="top">
-            {isCopied ? gt("Copied", { $context: "state, after copying" }) : gt("Copy source link")}
+            {isCopied ? gt({ context: "state, after copying" })`Copied` : gt`Copy source link`}
           </TooltipPopup>
         </Tooltip>
       </div>
@@ -504,7 +506,7 @@ function AbstractPreview(props: {
                 setMode(mode === "compact" && hasIntermediatePreview ? "more" : "full")
               }
             >
-              {mode === "compact" ? gt("Show more") : gt("Show full abstract")}
+              {mode === "compact" ? gt`Show more` : gt`Show full abstract`}
             </Button>
           ) : null}
         </div>
@@ -585,7 +587,7 @@ function MetadataRefreshConfirmation(props: {
                     setError(
                       cause instanceof Error
                         ? cause.message
-                        : gt("Metadata could not be refreshed. Please try again."),
+                        : gt`Metadata could not be refreshed. Please try again.`,
                     );
                     setRefreshing(false);
                   });
@@ -593,8 +595,8 @@ function MetadataRefreshConfirmation(props: {
             >
               {refreshing ? <LoaderCircle className="animate-spin" /> : <RefreshCw />}
               {refreshing
-                ? gt("Refreshing…")
-                : gt("Refresh", { $context: "verb, refreshes a source's details" })}
+                ? gt`Refreshing…`
+                : gt({ context: "verb, refreshes a source's details" })`Refresh`}
             </Button>
           </div>
         </div>
@@ -681,7 +683,7 @@ function LibraryCopySection(props: {
             <li key={candidate.sourceId} className="flex items-start gap-2 text-xs">
               <div className="min-w-0 flex-1">
                 <p className="break-words text-sm">
-                  {candidate.title ?? gt("Untitled", { $context: "a source with no title" })}
+                  {candidate.title ?? gt({ context: "a source with no title" })`Untitled`}
                   {candidate.issuedYear ? ` (${candidate.issuedYear})` : ""}
                 </p>
                 {candidate.containerTitle ? (
@@ -934,7 +936,7 @@ export function SourceDetails(props: {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border p-3">
-        <Button variant="ghost" size="xs" onClick={props.onBack} aria-label={gt("Back to Library")}>
+        <Button variant="ghost" size="xs" onClick={props.onBack} aria-label={gt`Back to Library`}>
           <ChevronLeft />
           <T context="the personal Library of sources">Library</T>
         </Button>
@@ -973,7 +975,7 @@ export function SourceDetails(props: {
           <Menu>
             <MenuTrigger
               render={
-                <Button size="xs" variant="ghost" aria-label={gt("Choose a PDF to open")}>
+                <Button size="xs" variant="ghost" aria-label={gt`Choose a PDF to open`}>
                   <FileText />
                   <T>Open PDF</T>
                   <ChevronDown />
@@ -1020,10 +1022,10 @@ export function SourceDetails(props: {
             if (open) props.onSourceActionsOpen?.();
           }}
         >
-          <ScientTooltip content={gt("More source actions")}>
+          <ScientTooltip content={gt`More source actions`}>
             <MenuTrigger
               render={
-                <Button size="icon-xs" variant="ghost" aria-label={gt("More source actions")}>
+                <Button size="icon-xs" variant="ghost" aria-label={gt`More source actions`}>
                   <MoreHorizontal />
                 </Button>
               }
@@ -1077,7 +1079,7 @@ export function SourceDetails(props: {
                         checked={props.zoteroSendPdfs.include}
                         onCheckedChange={props.zoteroSendPdfs.change}
                       >
-                        {record.attachments.length === 1 ? gt("Include PDF") : gt("Include PDFs")}
+                        {record.attachments.length === 1 ? gt`Include PDF` : gt`Include PDFs`}
                       </MenuCheckboxItem>
                     </>
                   ) : null}
@@ -1105,7 +1107,7 @@ export function SourceDetails(props: {
                   void props.onRemove().catch((cause: unknown) => {
                     toastManager.add({
                       type: "error",
-                      title: gt("Source could not be moved to Trash"),
+                      title: gt`Source could not be moved to Trash`,
                       description: sourcesErrorMessage(cause),
                     });
                   });
@@ -1124,7 +1126,7 @@ export function SourceDetails(props: {
           <header className="space-y-2">
             <Badge variant="secondary">{sourceTypeLabel(record, m)}</Badge>
             <h2 className="text-lg font-semibold leading-snug">
-              {record.title ?? gt("Untitled source")}
+              {record.title ?? gt`Untitled source`}
             </h2>
             <p className="text-sm text-muted-foreground">{creatorsLabel(record, m)}</p>
             {missing ? <p className="text-xs text-muted-foreground">{missing}</p> : null}
@@ -1150,7 +1152,7 @@ export function SourceDetails(props: {
               {hasLead ? (
                 <div className="min-w-0 space-y-6 @[48rem]/source-body:col-start-1 @[48rem]/source-body:row-start-1">
                   {record.abstract ? (
-                    <DetailsSection title={gt("Abstract", { $context: "a source field" })}>
+                    <DetailsSection title={gt({ context: "a source field" })`Abstract`}>
                       <AbstractPreview text={record.abstract} sections={record.abstractSections} />
                     </DetailsSection>
                   ) : null}
@@ -1203,7 +1205,7 @@ export function SourceDetails(props: {
                 ) : null}
 
                 {moreDetails.length > 0 ? (
-                  <DetailsSection title={gt("More details")}>
+                  <DetailsSection title={gt`More details`}>
                     <div className="space-y-2">
                       {moreDetails.map(({ name, label }) => (
                         <DetailRow key={name} label={label}>
@@ -1215,7 +1217,7 @@ export function SourceDetails(props: {
                 ) : null}
 
                 {identifiers.length > 0 || (externalUrl && !hasDoi) || otherKeys.length > 0 ? (
-                  <DetailsSection title={gt("Identifiers and links")}>
+                  <DetailsSection title={gt`Identifiers and links`}>
                     <div className="space-y-2">
                       {otherKeys.length > 0 && record.citationKey ? (
                         <>
@@ -1265,7 +1267,7 @@ export function SourceDetails(props: {
                   />
                 ) : null}
                 {record.keptCopies && record.keptCopies.length > 0 ? (
-                  <DetailsSection title={gt("Earlier values kept after merge Undo")}>
+                  <DetailsSection title={gt`Earlier values kept after merge Undo`}>
                     <KeptCopies copies={record.keptCopies} />
                   </DetailsSection>
                 ) : null}

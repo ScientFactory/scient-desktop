@@ -180,7 +180,7 @@ function DiscoverResultsPage({
             className="-ms-2"
             onClick={() => onMore(nextCursor)}
           >
-            {input.category ? gt("Show more") : gt("Load more")}
+            {input.category ? gt`Show more` : gt`Load more`}
           </Button>
         </li>
       ) : null}
@@ -222,7 +222,7 @@ function DiscoverPager({
       cursors={[undefined, ...cursors]}
       seen={seen}
       hide={hide}
-      pendingLabel={pendingLabel ?? gt("Loading…")}
+      pendingLabel={pendingLabel ?? gt`Loading…`}
       onMore={(next) =>
         setPages((current) =>
           current.inputKey === inputKey && !current.cursors.includes(next)
@@ -306,7 +306,7 @@ function DiscoverHome({ kind }: { readonly kind: ExtensionKind | undefined }) {
                 </ExtensionsSection>
               );
             })}
-          <nav aria-label={gt("More categories")} className="flex flex-wrap gap-x-6 gap-y-3">
+          <nav aria-label={gt`More categories`} className="flex flex-wrap gap-x-6 gap-y-3">
             {catalog.sections
               .filter(
                 (section) =>
@@ -330,8 +330,8 @@ function DiscoverHome({ kind }: { readonly kind: ExtensionKind | undefined }) {
         </>
       )}
       {showsKind(kind, "plugins") && builtIns.length > 0 ? (
-        <ExtensionsSection title={gt("Built into Scient")}>
-          <ExtensionGrid label={gt("Built into Scient")}>
+        <ExtensionsSection title={gt`Built into Scient`}>
+          <ExtensionGrid label={gt`Built into Scient`}>
             {builtIns.map((plugin) => (
               <PluginItem key={plugin.pluginId} plugin={plugin} />
             ))}
@@ -344,7 +344,7 @@ function DiscoverHome({ kind }: { readonly kind: ExtensionKind | undefined }) {
           <ExtensionsSection title={<ScientSkillsTitle />}>
             <ScientSkillsLibrary environmentId={environmentId} providers={providers} />
           </ExtensionsSection>
-          <ExtensionsSection title={gt("Agent skills")}>
+          <ExtensionsSection title={gt`Agent skills`}>
             <AgentSkills environmentId={environmentId} providers={providers} />
           </ExtensionsSection>
         </>
@@ -392,7 +392,7 @@ function DiscoverSearchResults({
   const curatedNames = new Set(curated.data?.entries.map((entry) => entry.name));
   const catalogList = catalogEntries(catalog);
   return (
-    <ExtensionGrid label={gt("Search results")}>
+    <ExtensionGrid label={gt`Search results`}>
       {(showsKind(kind, "plugins") ? accountServicesFor(undefined, query, messages) : []).map(
         (service) => (
           <AccountServiceItem key={`account:${service.id}`} service={service} />
@@ -415,7 +415,7 @@ function DiscoverSearchResults({
             input={{ scope: "registry", query }}
             seen={curatedNames}
             hide={curatedPending ? () => true : installedHere}
-            pendingLabel={gt("Searching the MCP Registry…")}
+            pendingLabel={gt`Searching the MCP Registry…`}
           />
         </>
       ) : null}
@@ -431,7 +431,7 @@ function SkillSearchResults({ query }: { readonly query: string }) {
       <ExtensionsSection title={<ScientSkillsTitle />}>
         <ScientSkillsLibrary environmentId={environmentId} providers={providers} query={query} />
       </ExtensionsSection>
-      <ExtensionsSection title={gt("Agent skills")}>
+      <ExtensionsSection title={gt`Agent skills`}>
         <AgentSkills environmentId={environmentId} providers={providers} query={query} />
       </ExtensionsSection>
     </>
@@ -440,7 +440,7 @@ function SkillSearchResults({ query }: { readonly query: string }) {
 
 function Discover({ kind }: { readonly kind: ExtensionKind | undefined }) {
   const gt = useGT();
-  useRememberListPage(gt("Discover"));
+  useRememberListPage(gt`Discover`);
   const searchTargetId = useSettingsSearchTargetId();
   const [search, setSearch] = useState("");
   const query = useDebouncedValue(search.trim(), 300);
@@ -457,7 +457,7 @@ function Discover({ kind }: { readonly kind: ExtensionKind | undefined }) {
           <span className="flex w-full items-center gap-2 sm:w-auto">
             <AddYourOwn kind={kind} />
             <SearchField
-              label={kind === "skills" ? gt("Search skills") : gt("Search plugins")}
+              label={kind === "skills" ? gt`Search skills` : gt`Search plugins`}
               value={search}
               onChange={setSearch}
             />
@@ -525,7 +525,7 @@ function storeGroups(
           : first.driver === "claudeAgent"
             ? "Claude"
             : (first.displayName ?? "Scient Agent");
-    groups.push({ key, title: resolve(msg("From {name}’s store", { name })), providers });
+    groups.push({ key, title: resolve(msg`From ${{ name }}’s store`), providers });
   }
   return groups;
 }
@@ -593,13 +593,12 @@ function StoreSection({
       pages.flatMap(({ provider, result }) => {
         const label = provider.displayName ?? provider.driver;
         if (AsyncResult.isInitial(result))
-          return slow ? [gt("Checking {name}’s store…", { name: label })] : [];
-        if (result._tag === "Failure")
-          return [gt("Could not read {name}’s store.", { name: label })];
+          return slow ? [gt`Checking ${{ name: label }}’s store…`] : [];
+        if (result._tag === "Failure") return [gt`Could not read ${{ name: label }}’s store.`];
         const data = Option.getOrNull(AsyncResult.value(result));
         return [
           ...(data?.message ? [data.message] : []),
-          ...(data?.sourceFailures?.length ? [gt("Some plugin stores could not be read.")] : []),
+          ...(data?.sourceFailures?.length ? [gt`Some plugin stores could not be read.`] : []),
         ];
       }),
     ),
@@ -610,7 +609,7 @@ function StoreSection({
       action={
         <span className="text-xs text-muted-foreground">
           {reachesFurther
-            ? gt("Codex, and Scient Agent through ChatGPT apps")
+            ? gt`Codex, and Scient Agent through ChatGPT apps`
             : audienceLabel(storeAudience, resolve)}
         </span>
       }
@@ -796,7 +795,7 @@ function CategoryContents({
     });
   return (
     <>
-      <ExtensionsSection title={gt("Scient’s picks")}>
+      <ExtensionsSection title={gt`Scient’s picks`}>
         {picks.error ? (
           <MutedLine>{picks.error}</MutedLine>
         ) : !ready && slow && curated.length === 0 ? (
@@ -804,7 +803,7 @@ function CategoryContents({
             <T>Loading picks…</T>
           </MutedLine>
         ) : null}
-        <ExtensionGrid label={gt("Scient’s picks")}>
+        <ExtensionGrid label={gt`Scient’s picks`}>
           {services.map((service) => (
             <AccountServiceItem key={`account:${service.id}`} service={service} />
           ))}
@@ -840,7 +839,7 @@ function CategoryContents({
             />
           ))}
           {!targets.length ? (
-            <ExtensionsSection title={gt("From your agents’ stores")}>
+            <ExtensionsSection title={gt`From your agents’ stores`}>
               <MutedLine>
                 <T>No agent stores are available.</T>
               </MutedLine>
@@ -867,7 +866,7 @@ function Category({ category }: { readonly category: string }) {
   if (!isExtensionCategory(category))
     return (
       <>
-        <BackLink to="/settings/extensions">{gt("Discover")}</BackLink>
+        <BackLink to="/settings/extensions">{gt`Discover`}</BackLink>
         <MutedLine>
           <T>This category does not exist.</T>
         </MutedLine>
@@ -880,12 +879,12 @@ function Category({ category }: { readonly category: string }) {
   const missing = unlisted && catalog !== null;
   return (
     <>
-      <BackLink to="/settings/extensions">{gt("Discover")}</BackLink>
+      <BackLink to="/settings/extensions">{gt`Discover`}</BackLink>
       <ExtensionsSection
         title={title}
         action={
           unlisted ? undefined : (
-            <SearchField label={gt("Search this category")} value={search} onChange={setSearch} />
+            <SearchField label={gt`Search this category`} value={search} onChange={setSearch} />
           )
         }
       >
@@ -915,22 +914,20 @@ export function CategoryPage({ category }: { readonly category: string }) {
 
 function AllServers() {
   const gt = useGT();
-  useRememberListPage(gt("All MCP servers"));
+  useRememberListPage(gt`All MCP servers`);
   const [search, setSearch] = useState("");
   const query = useDebouncedValue(search.trim(), 300);
   return (
     <>
-      <BackLink to="/settings/extensions">{gt("Discover")}</BackLink>
+      <BackLink to="/settings/extensions">{gt`Discover`}</BackLink>
       <ExtensionsSection
-        title={gt("All MCP servers")}
-        action={
-          <SearchField label={gt("Search MCP servers")} value={search} onChange={setSearch} />
-        }
+        title={gt`All MCP servers`}
+        action={<SearchField label={gt`Search MCP servers`} value={search} onChange={setSearch} />}
       >
         <MutedLine>
           <T>Remote servers from the MCP Registry.</T>
         </MutedLine>
-        <ExtensionGrid label={gt("All MCP servers")}>
+        <ExtensionGrid label={gt`All MCP servers`}>
           <DiscoverPager input={query ? { scope: "registry", query } : { scope: "registry" }} />
         </ExtensionGrid>
       </ExtensionsSection>

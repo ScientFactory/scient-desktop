@@ -13,7 +13,7 @@ import {
 } from "@t3tools/contracts";
 import { CheckIcon, CopyIcon, RotateCwIcon, UsersIcon, XIcon } from "lucide-react";
 import { Atom } from "effect/reactivity";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useState } from "react";
 
 import { guestShareDialogThreadAtom } from "~/components/chat/guestShareDialogState";
@@ -174,7 +174,7 @@ function ShareDialog({
         <DialogPanel spacing="compact">
           <ScientConnectReadiness environmentId={threadRef.environmentId} onLeave={onClose} />
           <div className="flex items-center gap-2">
-            <RolePicker label={gt("Permission")} size="sm" value={role} onChange={setRole} />
+            <RolePicker label={gt`Permission`} size="sm" value={role} onChange={setRole} />
             <Select
               value={duration}
               onValueChange={(next) => setDuration(next as RoomAccessDuration)}
@@ -182,7 +182,7 @@ function ShareDialog({
               <SelectTrigger
                 size="sm"
                 className="w-24 min-w-0 shrink-0"
-                aria-label={gt("Access for")}
+                aria-label={gt`Access for`}
               >
                 <SelectValue>{messages(DURATION_LABEL[duration])}</SelectValue>
               </SelectTrigger>
@@ -253,12 +253,12 @@ function PeopleDialog({
           </DialogTitle>
           <DialogDescription>
             {joined.length === 0
-              ? gt("Nobody has joined yet.")
-              : gt("Changes apply at once. Removing everyone stops sharing.")}
+              ? gt`Nobody has joined yet.`
+              : gt`Changes apply at once. Removing everyone stops sharing.`}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          <ul className="flex flex-col gap-1" aria-label={gt("People in this thread")}>
+          <ul className="flex flex-col gap-1" aria-label={gt`People in this thread`}>
             {joined.map((participant) => (
               <ParticipantRow
                 key={participant.id}
@@ -278,10 +278,7 @@ function PeopleDialog({
               // Links nobody has opened yet are one line, not a row each: they are not people.
               <li className="flex h-7 items-center gap-2 ps-4 text-muted-foreground text-sm">
                 <span className="min-w-0 flex-1 truncate">
-                  {gt(
-                    "{count, plural, =1 {1 link not opened yet} other {{count} links not opened yet}}",
-                    { count: unopened.length },
-                  )}
+                  {gt`${plural({ count: unopened.length }, { "=1": "1 link not opened yet", other: part`${{ count: unopened.length }} links not opened yet` })}`}
                 </span>
                 <Button
                   size="xs"
@@ -292,7 +289,7 @@ function PeopleDialog({
                       void act({ type: "remove", participantId: participant.id });
                   }}
                 >
-                  {unopened.length === 1 ? gt("Cancel it") : gt("Cancel them")}
+                  {unopened.length === 1 ? gt`Cancel it` : gt`Cancel them`}
                 </Button>
               </li>
             ) : null}
@@ -347,8 +344,7 @@ function ParticipantRow(props: {
   const { participant } = props;
   const gt = useGT();
   const messages = useMessages();
-  const name =
-    participant.name ?? gt("Invited", { $context: "a person invited who has not joined" });
+  const name = participant.name ?? gt({ context: "a person invited who has not joined" })`Invited`;
   const nowMinute = useNowMinute();
   const expired = Date.parse(participant.expiresAt) <= Date.parse(`${nowMinute}Z`);
   return (
@@ -369,19 +365,19 @@ function ParticipantRow(props: {
           {expired ? (
             <span className="text-muted-foreground">
               {" · "}
-              {gt("Expired", { $context: "access to the room has ended" })}
+              {gt({ context: "access to the room has ended" })`Expired`}
             </span>
           ) : null}
-          <span className="sr-only">{props.online ? `, ${gt("here now")}` : ""}</span>
+          <span className="sr-only">{props.online ? `, ${gt`here now`}` : ""}</span>
         </TooltipTrigger>
         <TooltipPopup side="top">
           {expired
-            ? gt("Access ended {date}", { date: expiryLabel(participant.expiresAt) })
-            : gt("Access until {date}", { date: expiryLabel(participant.expiresAt) })}
+            ? gt`Access ended ${{ date: expiryLabel(participant.expiresAt) }}`
+            : gt`Access until ${{ date: expiryLabel(participant.expiresAt) }}`}
         </TooltipPopup>
       </Tooltip>
       <RolePicker
-        label={gt("Permission of {name}", { name })}
+        label={gt`Permission of ${{ name }}`}
         size="xs"
         value={participant.role}
         disabled={!props.canManage}
@@ -397,7 +393,7 @@ function ParticipantRow(props: {
                     size="icon-xs"
                     variant="ghost-muted"
                     disabled={!props.canManage}
-                    aria-label={gt("Renew {name}'s access", { name })}
+                    aria-label={gt`Renew ${{ name }}'s access`}
                   />
                 }
               />
@@ -429,7 +425,7 @@ function ParticipantRow(props: {
               size="icon-xs"
               variant="ghost-muted"
               disabled={!props.canManage}
-              aria-label={gt("Remove {name}", { name })}
+              aria-label={gt`Remove ${{ name }}`}
               onClick={props.onRemove}
             />
           }
@@ -464,9 +460,7 @@ export function RoomPeopleButton({ threadRef }: { readonly threadRef: ScopedThre
             variant="ghost"
             className="shrink-0"
             aria-label={
-              joined.length === 0
-                ? gt("People: nobody has joined yet")
-                : gt("People: {names}", { names })
+              joined.length === 0 ? gt`People: nobody has joined yet` : gt`People: ${{ names }}`
             }
             onClick={() => appAtomRegistry.set(roomPeopleThreadAtom, threadRef)}
           />
@@ -479,7 +473,7 @@ export function RoomPeopleButton({ threadRef }: { readonly threadRef: ScopedThre
         )}
       </TooltipTrigger>
       <TooltipPopup side="bottom">
-        {joined.length === 0 ? gt("Invited. Nobody has joined yet.") : names}
+        {joined.length === 0 ? gt`Invited. Nobody has joined yet.` : names}
       </TooltipPopup>
     </Tooltip>
   );

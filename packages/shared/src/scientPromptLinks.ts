@@ -1,4 +1,4 @@
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import {
   buildNewThreadLink,
@@ -35,7 +35,7 @@ export function scientPromptLinkDeepLink(appPath: string): string {
 }
 
 /** Errors name Scient and follow the app language when the caller passes its resolver. */
-export const parseScientNewThreadLink = (search: string, resolve?: MFunctionType) =>
+export const parseScientNewThreadLink = (search: string, resolve?: M) =>
   parseNewThreadLink(search, resolve);
-export const parseScientThreadLinkPrompt = (search: string, resolve?: MFunctionType) =>
+export const parseScientThreadLinkPrompt = (search: string, resolve?: M) =>
   parseThreadLinkPrompt(search, resolve);

@@ -245,11 +245,11 @@ function YoursTable({
       className="grid gap-10 outline-none"
     >
       <ExtensionsSection
-        title={gt("Yours", { $context: "the user's own extensions" })}
+        title={gt({ context: "the user's own extensions" })`Yours`}
         action={
           <div className="flex items-center gap-2">
             <SectionAction icon={RefreshCwIcon} disabled={!canWrite} onClick={refreshAgents}>
-              {gt("Refresh")}
+              {gt`Refresh`}
             </SectionAction>
             {rows.length > PREVIEW_ROWS ? (
               <SectionShowAllToggle
@@ -277,15 +277,15 @@ function YoursTable({
         {rows.length === 0 ? (
           <MutedLine>
             {inventory === null
-              ? gt("Loading…")
-              : gt("Nothing yet. Find something in Discover, or add your own.")}
+              ? gt`Loading…`
+              : gt`Nothing yet. Find something in Discover, or add your own.`}
           </MutedLine>
         ) : (
           <ExtensionTable
             label={
               selected
-                ? gt("Yours, for this agent")
-                : gt("Yours", { $context: "the user's own extensions" })
+                ? gt`Yours, for this agent`
+                : gt({ context: "the user's own extensions" })`Yours`
             }
           >
             {expanded ? rows : rows.slice(0, PREVIEW_ROWS)}
@@ -316,9 +316,9 @@ function YoursTable({
       {builtIn.length > 0 ? (
         <ExtensionsSection
           id={"extensions-scient-plugins" satisfies SettingsSearchItemId}
-          title={gt("Built into Scient")}
+          title={gt`Built into Scient`}
         >
-          <ExtensionTable label={gt("Built into Scient")}>
+          <ExtensionTable label={gt`Built into Scient`}>
             {builtIn.map((plugin) => (
               <PluginItem key={plugin.pluginId} plugin={plugin} />
             ))}
@@ -334,7 +334,7 @@ const CLAUDE_CONNECTORS_PAGE = "https://claude.ai/customize/connectors";
 
 function Installed({ kind }: { readonly kind: ExtensionKind | undefined }) {
   const gt = useGT();
-  useRememberListPage(gt("Installed"));
+  useRememberListPage(gt`Installed`);
   const { environmentId, inventory, inventoryError, providers, providerInventory, canWrite } =
     useExtensionsEnvironment();
   const [worksWith, setWorksWith] = useState<ProviderInstanceId | null>(null);
@@ -365,7 +365,7 @@ function Installed({ kind }: { readonly kind: ExtensionKind | undefined }) {
           <span className="w-56">
             <NativeSelect
               size="sm"
-              aria-label={gt("Works with")}
+              aria-label={gt`Works with`}
               value={worksWith ?? ""}
               onChange={(event) =>
                 setWorksWith(
@@ -374,7 +374,7 @@ function Installed({ kind }: { readonly kind: ExtensionKind | undefined }) {
                 )
               }
             >
-              <option value="">{gt("Works with any agent")}</option>
+              <option value="">{gt`Works with any agent`}</option>
               {options.map((option) => (
                 <option key={option.instanceId} value={option.instanceId}>
                   {option.label}
@@ -408,10 +408,8 @@ function Installed({ kind }: { readonly kind: ExtensionKind | undefined }) {
             !connectorsReach(selected)
               ? (selected?.support?.reason ??
                 (selected === null
-                  ? gt("This agent does not support remote MCP servers.")
-                  : gt("{agent} does not support remote MCP servers.", {
-                      agent: selected.label,
-                    })))
+                  ? gt`This agent does not support remote MCP servers.`
+                  : gt`${{ agent: selected.label }} does not support remote MCP servers.`))
               : selected?.support?.status === "conditional"
                 ? selected.support.reason
                 : undefined
@@ -425,20 +423,20 @@ function Installed({ kind }: { readonly kind: ExtensionKind | undefined }) {
 
       {showsKind(kind, "skills") ? (
         <>
-          <ExtensionsSection title={gt("Your skills")}>
+          <ExtensionsSection title={gt`Your skills`}>
             <PersonalSkillsSection environmentId={environmentId} providers={providers} />
           </ExtensionsSection>
           <ExtensionsSection title={<ScientSkillsTitle />}>
             <ScientSkillsLibrary environmentId={environmentId} providers={providers} onlyActive />
           </ExtensionsSection>
-          <ExtensionsSection title={gt("Agent skills")}>
+          <ExtensionsSection title={gt`Agent skills`}>
             <AgentSkills
               environmentId={environmentId}
               providers={providers}
               instanceId={selected?.instanceId ?? null}
             />
           </ExtensionsSection>
-          <ExtensionsSection title={gt("Project skills")}>
+          <ExtensionsSection title={gt`Project skills`}>
             <ProjectSkills environmentId={environmentId} />
           </ExtensionsSection>
         </>

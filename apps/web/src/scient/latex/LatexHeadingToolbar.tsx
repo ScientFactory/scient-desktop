@@ -47,15 +47,15 @@ export function LatexHeadingToolbar({
   return (
     <div
       role="toolbar"
-      aria-label={gt("Heading options")}
-      data-context-name={gt("Heading")}
+      aria-label={gt`Heading options`}
+      data-context-name={gt`Heading`}
       data-context-fallback=""
       data-context-presentation="inline"
       className="scient-latex-context-toolbar scient-latex-heading-bar"
     >
       <LatexReferenceLabelControl
         key={heading.sourceId}
-        label={gt("Heading reference label")}
+        label={gt`Heading reference label`}
         allowEmpty
         disabled={!editor.isEditable}
         draftKey={`${draftKey}:heading:${heading.sourceId}:label`}

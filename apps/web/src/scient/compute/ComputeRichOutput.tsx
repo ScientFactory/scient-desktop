@@ -41,7 +41,7 @@ export function ComputeTable(props: { readonly table: ComputeTablePreview }) {
   return (
     <figure className="min-w-0">
       <div className="max-w-full overflow-x-auto">
-        <table className="scient-compute-table text-xs" aria-label={gt("Result table")}>
+        <table className="scient-compute-table text-xs" aria-label={gt`Result table`}>
           <thead>
             <tr>
               {props.table.columns.map((column) => (

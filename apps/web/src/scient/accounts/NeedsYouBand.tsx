@@ -77,11 +77,11 @@ export function NeedsYouBand({
           })
         }
       >
-        {gt("Open chat")}
+        {gt`Open chat`}
       </Button>
     ) : null;
   return (
-    <SettingsSection id="accounts-needs-you" title={gt("Needs you")}>
+    <SettingsSection id="accounts-needs-you" title={gt`Needs you`}>
       {snapshot.approvals.map((approval) => (
         <SettingsRow
           key={approval.approvalId}
@@ -113,7 +113,7 @@ export function NeedsYouBand({
                   disabled={!canWrite}
                   onClick={() => void show({ handoffId: handoff.handoffId })}
                 >
-                  {gt("Open in browser")}
+                  {gt`Open in browser`}
                 </Button>
               ) : null}
               {openChat(handoff.threadId)}
@@ -123,7 +123,7 @@ export function NeedsYouBand({
                 disabled={!canWrite}
                 onClick={() => void cancel({ handoffId: handoff.handoffId })}
               >
-                {gt("Cancel sign-in")}
+                {gt`Cancel sign-in`}
               </Button>
             </span>
           }
@@ -142,14 +142,14 @@ export function NeedsYouBand({
                   disabled={!canWrite}
                   onClick={() => need.accountId && void signIn(need.accountId)}
                 >
-                  {gt("Sign in")}
+                  {gt`Sign in`}
                 </Button>
               ) : null}
               {need.threadId ? openChat(need.threadId) : null}
               <Button
                 size="icon-xs"
                 variant="ghost"
-                aria-label={gt("Dismiss")}
+                aria-label={gt`Dismiss`}
                 disabled={!canWrite}
                 onClick={() => void dismiss({ needId: need.needId })}
               >
@@ -164,21 +164,13 @@ export function NeedsYouBand({
         const what =
           held.kind === "password"
             ? held.conflict
-              ? gt("{name} changed since this new password for {site} was made. Both are kept.", {
-                  site,
-                  name: held.accountId ? nameOf(held.accountId) : (held.label ?? site),
-                })
-              : gt("Did {site} take the new password for {name}?", {
-                  site,
-                  name: held.accountId ? nameOf(held.accountId) : (held.label ?? site),
-                })
+              ? gt`${{ name: held.accountId ? nameOf(held.accountId) : (held.label ?? site) }} changed since this new password for ${{ site }} was made. Both are kept.`
+              : gt`Did ${{ site }} take the new password for ${{ name: held.accountId ? nameOf(held.accountId) : (held.label ?? site) }}?`
             : held.kind === "totp"
               ? held.label
-                ? gt("A 2FA key for {label} from this site, waiting to be saved", {
-                    label: held.label,
-                  })
-                : gt("A 2FA key from this site, waiting to be saved")
-              : gt("Backup codes from this site, waiting to be saved");
+                ? gt`A 2FA key for ${{ label: held.label }} from this site, waiting to be saved`
+                : gt`A 2FA key from this site, waiting to be saved`
+              : gt`Backup codes from this site, waiting to be saved`;
         // A factor goes where the person says: the login its label names first, then each other
         // login of the site (the server sends at most 20), or a new one.
         const choices = [
@@ -209,7 +201,7 @@ export function NeedsYouBand({
                       });
                     }}
                   >
-                    {held.conflict ? gt("Use this one") : gt("It took it")}
+                    {held.conflict ? gt`Use this one` : gt`It took it`}
                   </Button>
                 ) : (
                   <>
@@ -229,7 +221,7 @@ export function NeedsYouBand({
                             })
                           }
                         >
-                          {gt("Save to {name}", { name: nameOf(accountId) })}
+                          {gt`Save to ${{ name: nameOf(accountId) }}`}
                         </Button>
                       );
                     })}
@@ -239,7 +231,7 @@ export function NeedsYouBand({
                       disabled={!canWrite}
                       onClick={() => void pending({ type: "save", pendingId: held.pendingId })}
                     >
-                      {gt("Save as a new login")}
+                      {gt`Save as a new login`}
                     </Button>
                   </>
                 )}
@@ -250,10 +242,10 @@ export function NeedsYouBand({
                   onClick={() => void pending({ type: "discard", pendingId: held.pendingId })}
                 >
                   {held.kind !== "password"
-                    ? gt("Discard")
+                    ? gt`Discard`
                     : held.conflict
-                      ? gt("Keep the saved one")
-                      : gt("It didn't")}
+                      ? gt`Keep the saved one`
+                      : gt`It didn't`}
                 </Button>
               </span>
             }

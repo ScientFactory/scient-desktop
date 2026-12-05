@@ -62,7 +62,7 @@ import { useThreadRouteTarget } from "./useThreadRouteTarget";
 import { readUnloadedThreadCount } from "../state/olderSettledShelf";
 import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 import { m } from "../i18n/messages";
 import { toastManager } from "../components/ui/toast";
 // SCIENT-FORK:START
@@ -222,10 +222,7 @@ export function createNewThreadHandler(router: AnyRouter) {
           toastManager.add({
             type: "warning",
             title: m(
-              msg(
-                "{count, plural, one {{count} attachment stayed in the original draft} other {{count} attachments stayed in the original draft}}",
-                { count: remainingCount },
-              ),
+              msg`${plural({ count: remainingCount }, { one: part`${{ count: remainingCount }} attachment stayed in the original draft`, other: part`${{ count: remainingCount }} attachments stayed in the original draft` })}`,
             ),
             description: m(msg("Return to the original draft or attach the files again.")),
           });
@@ -397,9 +394,10 @@ export function createNewThreadHandler(router: AnyRouter) {
             ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
           });
         }
-        const storedDraft = getComposerDraft(emptyStoredDraftThread.draftId);
-        const storedDraftHasExplicitModelPick = hasExplicitComposerModelSelection(storedDraft);
-        if (!storedDraftHasExplicitModelPick) {
+        if (
+          !isDraftAlreadyOpen ||
+          !hasExplicitComposerModelSelection(getComposerDraft(emptyStoredDraftThread.draftId))
+        ) {
           applyStickyState(emptyStoredDraftThread.draftId);
           const modelSelectionOverride = resolveModelSelectionOverride(
             emptyStoredDraftThread.draftId,

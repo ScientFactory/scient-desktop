@@ -55,7 +55,7 @@ export function OnePasswordDialog({
         </DialogHeader>
         <DialogPanel>
           <div className="grid gap-4">
-            <AccountField label={gt("Connect with")}>
+            <AccountField label={gt`Connect with`}>
               <NativeSelect
                 value={mode}
                 onChange={(event) => {
@@ -63,13 +63,11 @@ export function OnePasswordDialog({
                   setValue("");
                 }}
               >
-                <option value="service-account">{gt("Service account")}</option>
-                <option value="desktop">{gt("Desktop app")}</option>
+                <option value="service-account">{gt`Service account`}</option>
+                <option value="desktop">{gt`Desktop app`}</option>
               </NativeSelect>
             </AccountField>
-            <AccountField
-              label={mode === "desktop" ? gt("Account name") : gt("Service-account token")}
-            >
+            <AccountField label={mode === "desktop" ? gt`Account name` : gt`Service-account token`}>
               <Input
                 autoComplete="off"
                 type={mode === "desktop" ? "text" : "password"}
@@ -120,9 +118,9 @@ export function PasswordStores({
   const secretProviders = useHasSecretProvidersEnvironment();
   const gt = useGT();
   return (
-    <SettingsSection title={gt("Password stores")} id="accounts-password-stores">
+    <SettingsSection title={gt`Password stores`} id="accounts-password-stores">
       {snapshot.stores.scient.protection === "file" ? (
-        <SettingsRow title="Scient" status={gt("Store key protected by a local file")} />
+        <SettingsRow title="Scient" status={gt`Store key protected by a local file`} />
       ) : null}
       <SettingsRow
         title={
@@ -137,7 +135,7 @@ export function PasswordStores({
             status={
               snapshot.stores.keychain.platform === "macos" || snapshot.stores.keychain.available
                 ? undefined
-                : gt("Unavailable")
+                : gt`Unavailable`
             }
             domain={snapshot.stores.keychain.platform === "macos" ? "apple.com" : undefined}
           />
@@ -150,9 +148,9 @@ export function PasswordStores({
             domain="1password.com"
             status={
               status.state === "connected"
-                ? gt("Connected · {label}", { label: status.label })
+                ? gt`Connected · ${{ label: status.label }}`
                 : status.state === "error"
-                  ? gt("Connection needs attention")
+                  ? gt`Connection needs attention`
                   : undefined
             }
           />
@@ -188,7 +186,7 @@ export function PasswordStores({
       ))}
       {secretProviders ? (
         <SettingsRow
-          title={gt("Secrets")}
+          title={gt`Secrets`}
           control={
             <Button size="xs" variant="outline" render={<Link to="/settings/secrets" />}>
               <T>Open</T>
@@ -253,20 +251,14 @@ export function PasswordFileInput({
             type: "success",
             title:
               [
-                result.value.created
-                  ? m(msg("Added {count}", { count: result.value.created }))
-                  : "",
-                result.value.updated
-                  ? m(msg("Updated {count}", { count: result.value.updated }))
-                  : "",
+                result.value.created ? m(msg`Added ${{ count: result.value.created }}`) : "",
+                result.value.updated ? m(msg`Updated ${{ count: result.value.updated }}`) : "",
               ]
                 .filter(Boolean)
                 .join(" · ") || m(msg("Nothing new to import")),
             ...(result.value.unmatched?.length
               ? {
-                  description: m(
-                    msg("No login for {names}", { names: result.value.unmatched.join(", ") }),
-                  ),
+                  description: m(msg`No login for ${{ names: result.value.unmatched.join(", ") }}`),
                 }
               : {}),
           });

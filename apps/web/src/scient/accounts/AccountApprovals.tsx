@@ -90,7 +90,7 @@ export function AccountHandoffs({
                 disabled={!canWrite}
                 onClick={() => void show({ handoffId: handoff.handoffId })}
               >
-                {gt("Open in browser")}
+                {gt`Open in browser`}
               </Button>
             ) : null}
             {handoff.useSaved !== undefined && handoff.useSavedRevision !== undefined ? (
@@ -106,14 +106,14 @@ export function AccountHandoffs({
                 }
               >
                 {handoff.useSaved
-                  ? gt("Use saved {username}", { username: handoff.useSaved })
-                  : gt("Use saved password")}
+                  ? gt`Use saved ${{ username: handoff.useSaved }}`
+                  : gt`Use saved password`}
               </Button>
             ) : null}
             <Button
               variant="ghost"
               size="icon-xs"
-              aria-label={gt("Cancel sign-in")}
+              aria-label={gt`Cancel sign-in`}
               disabled={!canWrite}
               onClick={() => void cancel({ handoffId: handoff.handoffId })}
             >
@@ -218,7 +218,7 @@ export function AccountApprovals({
               : ([
                   ["once", msg("Allow in this conversation")],
                   ["project", msg("Always in this project")],
-                  ["always", msg("Always", { $context: "approval decision, allow always" })],
+                  ["always", msg({ context: "approval decision, allow always" })`Always`],
                   ["deny", msg("Deny")],
                 ] as const)
             )

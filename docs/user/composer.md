@@ -302,7 +302,7 @@ which can differ from Word's own pagination. Text in a slide's pictures cannot b
 
 ## Quote an assistant response
 
-On web and desktop, select text in an assistant response, then choose **Ask in chat** from the
+On web and desktop, select text in an assistant response or an expanded proposed plan, then choose **Ask in chat** from the
 menu that appears when you release the selection. This inserts an inline quote chip at your cursor
 and opens an optional comment bubble beside the selected text; press `Enter` or choose **Save** to
 attach the comment, or leave it blank to keep just the quote. You can type before and after the
@@ -332,7 +332,7 @@ a draft or sent message, then choose **Go to message**.
 
 Press `ArrowUp` in an empty composer to bring back the last prompt you sent in this thread. Press
 `ArrowUp` again to go further back, and `ArrowDown` to come forward. Moving forward past the newest
-prompt clears the composer. Recall walks the prompts loaded in the thread. Attachments, terminal
+prompt clears the composer. Older prompts load as you reach them. Attachments, terminal
 context, and other extras from the original message are not restored, only the text you typed. A
 composer that holds an attachment or a picked element does not count as empty.
 
@@ -554,7 +554,12 @@ drop it on the composer; a multi-selection drops together. On any client, **Copy
 link to the thread that pastes into a composer as its chip. The chip shows the thread's
 current title and opens it when selected. Your prompt only carries a reference: the agent reads the thread's
 history on demand, so attaching a long thread costs nothing until the agent looks. Attaching a
-thread does not change it, and the agent cannot send messages to it unless you ask.
+thread does not change it, and the agent is told not to message or change it unless you ask.
+
+Type `@` and part of a project name to insert that project's folder path. Projects on the
+thread's machine are listed with their full paths, even outside the current workspace. This
+names the folder for the agent without changing the thread's workspace, and the agent's file
+access rules still apply.
 
 A thread from a linked machine, picked, pasted or dropped, stays a reference that the agent reads
 on that machine. A pasted link to a thread on any other machine stays a link. Dropping a thread

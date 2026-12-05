@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildThreadTitlePrompt } from "./textGenerationPrompts.ts";
+import { buildPrContentPrompt, buildThreadTitlePrompt } from "./textGenerationPrompts.ts";
 import { normalizeCliError } from "./textGenerationUtils.ts";
 
 describe("buildThreadTitlePrompt", () => {
@@ -72,5 +72,35 @@ describe("buildThreadTitlePrompt", () => {
     expect(buildThreadTitlePrompt({ message: "Fix login", instructions: " " }).prompt).toContain(
       "2-4 words, never more than 4, fewer than 30 characters.",
     );
+  });
+});
+
+describe("buildPrContentPrompt", () => {
+  const change = {
+    baseBranch: "main",
+    headBranch: "feature/subtract",
+    commitSummary: "Add subtract helper",
+    diffSummary: "math.ts | 4 ++++",
+    diffPatch: "+export function subtract(a: number, b: number) {",
+  };
+  const requiredHeadings =
+    "body must be markdown and include headings '## Summary' and '## Testing'";
+
+  it("lets custom instructions replace the default body format", () => {
+    const { prompt } = buildPrContentPrompt({
+      ...change,
+      policy: {
+        kind: "custom",
+        inferRepositoryConventions: false,
+        changeRequestInstructions:
+          "Always leave the PR/MR description completely empty. Do not include headings, summaries, testing notes, or attribution.",
+      },
+    });
+    expect(prompt).toContain("Always leave the PR/MR description completely empty.");
+    expect(prompt).not.toContain(requiredHeadings);
+  });
+
+  it("asks for Summary and Testing headings when nothing overrides them", () => {
+    expect(buildPrContentPrompt(change).prompt).toContain(requiredHeadings);
   });
 });

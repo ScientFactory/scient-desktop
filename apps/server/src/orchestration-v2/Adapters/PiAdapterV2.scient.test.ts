@@ -2170,6 +2170,7 @@ describe("PiAdapterV2 restored upstream cases", () => {
     ChildProcessSpawner.makeHandle({
       pid: ChildProcessSpawner.ProcessId(FAKE_PID),
       exitCode: options.exitCode,
+      exitStatus: Effect.map(options.exitCode, (code) => ({ _tag: "Exited" as const, code })),
       isRunning: Effect.succeed(true),
       kill: () => Effect.void,
       unref: Effect.succeed(Effect.void),
@@ -2265,6 +2266,12 @@ describe("PiAdapterV2 restored upstream cases", () => {
             pid: ChildProcessSpawner.ProcessId(FAKE_PID),
             exitCode: Effect.sleep(Duration.millis(50)).pipe(
               Effect.andThen(Effect.succeed(ChildProcessSpawner.ExitCode(1))),
+            ),
+            exitStatus: Effect.map(
+              Effect.sleep(Duration.millis(50)).pipe(
+                Effect.andThen(Effect.succeed(ChildProcessSpawner.ExitCode(1))),
+              ),
+              (code) => ({ _tag: "Exited" as const, code }),
             ),
             isRunning: Effect.succeed(true),
             kill: () => Effect.void,

@@ -49,7 +49,7 @@ export function RecordingDefaultsSettings({
       ? model.supportsLanguageDetection && model.languages.length > 1
       : model.languages.includes(language),
   );
-  const labels = { off: gt("Off"), quick: gt("Quick"), thorough: gt("Thorough") };
+  const labels = { off: gt`Off`, quick: gt`Quick`, thorough: gt`Thorough` };
 
   const selected =
     defaults.engines?.[language] ??
@@ -71,7 +71,7 @@ export function RecordingDefaultsSettings({
   const options = [
     {
       value: "",
-      label: gt("Recommended engine"),
+      label: gt`Recommended engine`,
       disabled: false,
     },
   ];
@@ -96,7 +96,7 @@ export function RecordingDefaultsSettings({
   }
   const needsAttention = Boolean(value) && !routes.has(value);
   if (needsAttention)
-    options.push({ value, label: gt("Current default needs attention"), disabled: true });
+    options.push({ value, label: gt`Current default needs attention`, disabled: true });
   const saveSelection = async (key: string) => {
     const route = routes.get(key);
     if (route?.kind === "cloud") {
@@ -117,23 +117,21 @@ export function RecordingDefaultsSettings({
   };
 
   return (
-    <SettingsSection id="recordings-defaults" title={gt("Recordings")}>
+    <SettingsSection id="recordings-defaults" title={gt`Recordings`}>
       <SettingsRow
-        title={gt("Default engine")}
-        description={gt(
-          "Used when an agent starts a transcription. Choose a language or use automatic detection.",
-        )}
+        title={gt`Default engine`}
+        description={gt`Used when an agent starts a transcription. Choose a language or use automatic detection.`}
         control={
           <div className="flex flex-wrap justify-end gap-2">
             <VoiceLanguagePicker
-              label={gt("Recording language")}
+              label={gt`Recording language`}
               value={language}
               languages={VOICE_TRANSCRIPTION_LANGUAGE_CODES}
-              special={{ value: "auto", label: gt("Automatic detection") }}
+              special={{ value: "auto", label: gt`Automatic detection` }}
               onChange={setLanguage}
             />
             <TranscriptionSelect
-              label={gt("Recording engine")}
+              label={gt`Recording engine`}
               value={value}
               options={options}
               disabled={!canWrite}
@@ -143,10 +141,10 @@ export function RecordingDefaultsSettings({
         }
       />
       <SettingsRow
-        title={gt("Correction default")}
+        title={gt`Correction default`}
         control={
           <TranscriptionSelect
-            label={gt("Correction default")}
+            label={gt`Correction default`}
             value={defaults.correction}
             disabled={!canWrite}
             options={Object.entries(labels).map(([value, label]) => ({
@@ -160,11 +158,11 @@ export function RecordingDefaultsSettings({
       {/* Speaker labels stay hidden until an engine supports diarization. */}
       {context && defaults.correction !== "off" ? <CleanupModelRow recordings /> : null}
       <SettingsRow
-        title={gt("When a transcription finishes")}
-        description={gt("Notify me")}
+        title={gt`When a transcription finishes`}
+        description={gt`Notify me`}
         control={
           <Switch
-            aria-label={gt("Notify when a transcription finishes")}
+            aria-label={gt`Notify when a transcription finishes`}
             checked={defaults.notify}
             disabled={!canWrite}
             onCheckedChange={(notify) => update({ recordingDefaults: { ...defaults, notify } })}
@@ -193,18 +191,16 @@ function RecordingNotesRecipe() {
     <SettingsRow
       serverScoped
       settingKeys={["recordingNotesRecipe"]}
-      title={gt("Make notes with a recipe")}
-      description={gt(
-        "Uses the correction model to make notes from the transcript. Leave blank to keep automatic notes off.",
-      )}
+      title={gt`Make notes with a recipe`}
+      description={gt`Uses the correction model to make notes from the transcript. Leave blank to keep automatic notes off.`}
       control={
         <input
           key={recipe}
-          aria-label={gt("Notes recipe")}
+          aria-label={gt`Notes recipe`}
           className={selectClass}
           maxLength={2000}
           defaultValue={recipe ?? ""}
-          placeholder={gt("Off")}
+          placeholder={gt`Off`}
           onBlur={(event) => {
             const value = event.target.value.trim() || null;
             if (value !== recipe) update({ recordingNotesRecipe: value });

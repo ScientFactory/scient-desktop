@@ -60,7 +60,7 @@ import {
   RunId,
 } from "@t3tools/contracts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
   expandComposerCitationsForProvider,
   serializeComposerCitation,
@@ -96,7 +96,10 @@ import { BUILT_IN_SKILL_RELEASES } from "../scient/skills/BuiltInSkillReleases.t
 import { ScientSkillSessionPlanner } from "../scient/skills/ScientSkillSession.ts";
 import { prepareScientV2SkillScope } from "../scient/skills/ScientV2SkillTurn.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { codexThreadRuntimeParams } from "./Adapters/CodexAdapterV2.ts";
+import {
+  CodexProviderCapabilitiesV2,
+  codexThreadRuntimeParams,
+} from "./Adapters/CodexAdapterV2.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import { reserveSessionForStartup } from "./scient-provider/StartupSessionHold.ts";
 import {
@@ -213,6 +216,116 @@ it.effect.each(
             enableAgentBrowserAccess: false,
             enableAgentDeviceAccess: false,
           }),
+        }),
+      ),
+    );
+  }),
+);
+
+it.effect.each([
+  { declared: true, title: "grants background waits to an adapter that declares them" },
+  { declared: false, title: "leaves background waits out when the adapter does not" },
+])("ProviderSessionManagerV2 $title", ({ declared }) =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    yield* Effect.gen(function* () {
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const ids = yield* IdAllocator.IdAllocatorV2;
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const threadId = ThreadId.make(`thread-background-wait-${declared}`);
+      const open = Effect.gen(function* () {
+        const providerSessionId = yield* ids.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        return yield* mcpSessions.read(threadId);
+      });
+      const first = yield* open;
+      assert.equal(first?.capabilities.has("background-wait"), declared);
+      // A second session on the thread keeps using the same credential.
+      assert.equal((yield* open)?.authorizationHeader, first?.authorizationHeader);
+    }).pipe(
+      Effect.provide(
+        makeTestLayer({
+          state,
+          idleTimeoutMs: 1000,
+          capabilities: {
+            ...CodexProviderCapabilitiesV2,
+            tools: { ...CodexProviderCapabilitiesV2.tools, supportsBackgroundWait: declared },
+          },
+        }),
+      ),
+    );
+  }),
+);
+
+it.effect.each([
+  { sameProvider: true, title: "a failed capability read keeps the live credential's waits" },
+  { sameProvider: false, title: "a failed capability read takes no waits from another provider" },
+])("ProviderSessionManagerV2 $title", ({ sameProvider }) =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const unreadable = yield* Ref.make(false);
+    yield* Effect.gen(function* () {
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const ids = yield* IdAllocator.IdAllocatorV2;
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const registry = yield* McpSessionRegistry.McpSessionRegistry;
+      const threadId = ThreadId.make(`thread-unreadable-wait-${sameProvider}`);
+      const open = Effect.gen(function* () {
+        const providerSessionId = yield* ids.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const config = yield* mcpSessions.read(threadId);
+        assert.isDefined(config);
+        return config!;
+      });
+      const tokenOf = (config: { readonly authorizationHeader: string }) =>
+        config.authorizationHeader.replace(/^Bearer\s+/, "");
+      let before = yield* open;
+      assert.isTrue(
+        (yield* registry.resolve(tokenOf(before)))?.capabilities.has("background-wait"),
+      );
+      if (!sameProvider) {
+        const issued = yield* registry.issue({
+          threadId,
+          providerInstanceId: ProviderInstanceId.make("another-provider"),
+          capabilities: new Set(["background-wait"]),
+        });
+        yield* mcpSessions.set(issued.config);
+        before = issued.config;
+      }
+      yield* Ref.set(unreadable, true);
+      const after = yield* open;
+      assert.equal(after.authorizationHeader === before.authorizationHeader, sameProvider);
+      assert.equal(
+        (yield* registry.resolve(tokenOf(after)))?.capabilities.has("background-wait"),
+        sameProvider,
+      );
+    }).pipe(
+      Effect.provide(
+        makeTestLayer({
+          state,
+          idleTimeoutMs: 1000,
+          getCapabilities: () =>
+            Ref.get(unreadable).pipe(
+              Effect.flatMap((failed) =>
+                failed
+                  ? Effect.fail(
+                      new ProviderAdapter.ProviderAdapterProtocolError({
+                        driver: CODEX_DRIVER,
+                        detail: "Capabilities are unavailable.",
+                      }),
+                    )
+                  : Effect.succeed({
+                      ...CodexProviderCapabilitiesV2,
+                      tools: { ...CodexProviderCapabilitiesV2.tools, supportsBackgroundWait: true },
+                    }),
+              ),
+            ),
         }),
       ),
     );
@@ -1927,15 +2040,6 @@ it.effect(
           assert.isTrue(Option.isNone(yield* manager.get(id)));
           assert.isUndefined(yield* mcp.resolve(token));
           assert.isUndefined(yield* mcpSessions.read(threadId));
-          assert.isTrue(
-            Option.isNone(
-              yield* manager.resolveMcpInvocationPolicy({
-                threadId,
-                providerInstanceId: modelSelection.instanceId,
-                providerSessionId: credential!.providerSessionId,
-              }),
-            ),
-          );
           assert.equal(
             (yield* projections.getThreadProjection(threadId)).providerSessions.at(-1)?.status,
             "stopped",

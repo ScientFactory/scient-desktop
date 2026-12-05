@@ -113,7 +113,7 @@ export function DeleteAccountSection(props: { readonly accountId: string | null 
     console.error("[scient-connect] Could not delete account", { message, traceId, cause });
     Dialog.alert(
       m(msg("Could not delete account")),
-      traceId ? `${message}\n\n${m(msg("Trace ID: {traceId}", { traceId }))}` : message,
+      traceId ? `${message}\n\n${m(msg`Trace ID: ${{ traceId }}`)}` : message,
       traceId
         ? [
             {
@@ -150,14 +150,14 @@ export function DeleteAccountSection(props: { readonly accountId: string | null 
         className="flex-row items-center gap-3 border-y border-clerk-border px-6 py-4 active:opacity-60 disabled:opacity-50"
       >
         <Text className="min-w-0 flex-1 text-base font-semibold text-clerk-danger">
-          {isDeleting ? gt("Deleting account") : gt("Delete account")}
+          {isDeleting ? gt`Deleting account` : gt`Delete account`}
         </Text>
         {isDeleting ? (
           <AppActivityIndicator colorClassName={"accent-clerk-foreground-muted"} size="small" />
         ) : null}
       </Pressable>
       <Text className="px-6 pt-3 text-xs leading-normal text-clerk-foreground-muted">
-        {gt("Deletes your Scient account and removes your linked computers from Scient Connect.")}
+        {gt`Deletes your Scient account and removes your linked computers from Scient Connect.`}
       </Text>
     </View>
   );

@@ -13,7 +13,7 @@ export const LATEX_COMPILATION_OPTIONS = [
   { id: "on-save", name: msg("On save"), description: msg("Update the PDF when you save.") },
   {
     id: "manual",
-    name: msg("Manual", { $context: "LaTeX compilation mode" }),
+    name: msg({ context: "LaTeX compilation mode" })`Manual`,
     description: msg("Update the PDF when you click Rebuild."),
   },
 ] as const;

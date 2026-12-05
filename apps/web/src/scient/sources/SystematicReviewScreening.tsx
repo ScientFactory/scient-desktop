@@ -99,7 +99,7 @@ export function SystematicReviewScreening(props: {
     ...notRetrieved.map((entry) => ({
       sourceId: entry.sourceId,
       at: entry.recordedAt,
-      label: gt("Not retrieved"),
+      label: gt`Not retrieved`,
       by: entry.recordedBy,
       undo: () => props.onRetrieval(entry.sourceId, "sought"),
     })),
@@ -131,8 +131,8 @@ export function SystematicReviewScreening(props: {
   };
   const otherReason = () =>
     props.onRequestName({
-      title: gt("Exclusion reason"),
-      label: gt("Reason"),
+      title: gt`Exclusion reason`,
+      label: gt`Reason`,
       initialName: "",
       action: "Exclude",
       onSubmit: async (reason) => {
@@ -146,14 +146,14 @@ export function SystematicReviewScreening(props: {
       <p className="text-xs text-muted-foreground tabular-nums">
         {eligible === 0
           ? stage === "full-text"
-            ? gt("Records included at title and abstract screening appear here.")
-            : gt("Log a search or add records to start screening.")
-          : gt("{value} of {eligible} decided", { value: eligible - queue.length, eligible })}
+            ? gt`Records included at title and abstract screening appear here.`
+            : gt`Log a search or add records to start screening.`
+          : gt`${{ value: eligible - queue.length }} of ${{ eligible }} decided`}
       </p>
       {current ? (
         <article
           tabIndex={0}
-          aria-label={gt("Record to screen")}
+          aria-label={gt`Record to screen`}
           className="space-y-3 rounded-md border border-border p-3 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           onKeyDown={(event) => {
             if (event.target !== event.currentTarget || event.metaKey || event.ctrlKey) return;
@@ -171,14 +171,14 @@ export function SystematicReviewScreening(props: {
               className="cursor-pointer text-left text-sm font-medium outline-none hover:underline focus-visible:underline"
               onClick={() => props.onOpenSource(current)}
             >
-              {record?.title ?? gt("Untitled source")}
+              {record?.title ?? gt`Untitled source`}
             </button>
             <p className="mt-0.5 text-xs text-muted-foreground">
               {[creatorLine(record), record?.label].filter(Boolean).join(" · ")}
             </p>
           </div>
           <p className="min-h-16 whitespace-pre-line text-sm leading-relaxed text-foreground/90">
-            {abstractReady ? (sourceDetail.abstract ?? gt("No abstract.")) : null}
+            {abstractReady ? (sourceDetail.abstract ?? gt`No abstract.`) : null}
           </p>
           <div className="flex flex-wrap items-center gap-1.5">
             <Button
@@ -262,11 +262,11 @@ export function SystematicReviewScreening(props: {
             {recent.map((entry) => (
               <li key={entry.sourceId} className="flex items-center gap-2 py-1.5 text-sm">
                 <span className="min-w-0 flex-1 truncate">
-                  {props.records.get(entry.sourceId)?.title ?? gt("Untitled source")}
+                  {props.records.get(entry.sourceId)?.title ?? gt`Untitled source`}
                 </span>
                 <span className="shrink-0 text-xs text-muted-foreground">
                   {entry.label}
-                  {entry.by === "agent" ? gt(" · by agent") : ""}
+                  {entry.by === "agent" ? gt` · by agent` : ""}
                 </span>
                 <Button
                   type="button"

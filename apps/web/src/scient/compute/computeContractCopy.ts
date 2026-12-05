@@ -1,4 +1,4 @@
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
@@ -7,31 +7,31 @@ import { m, type MessageResolver } from "~/i18n/messages";
  * same words. These tables put them in the app's language where the settings show them, keyed by
  * the contract's own text; anything else (a server failure, an origin a scan named) stays as sent.
  */
-const LANGUAGE_GROUP_TITLES: Readonly<Record<string, string>> = {
-  "Most used": msg("Most used", { $context: "group of programming languages" }),
-  "Statistics and social science": msg("Statistics and social science", {
-    $context: "group of programming languages",
-  }),
-  "Life sciences and medicine": msg("Life sciences and medicine", {
-    $context: "group of programming languages",
-  }),
-  Mathematics: msg("Mathematics", { $context: "group of programming languages" }),
-  "Physics and astronomy": msg("Physics and astronomy", {
-    $context: "group of programming languages",
-  }),
-  "Engineering and optimization": msg("Engineering and optimization", {
-    $context: "group of programming languages",
-  }),
-  "Computer science": msg("Computer science", { $context: "group of programming languages" }),
+const LANGUAGE_GROUP_TITLES: Readonly<Record<string, string | Msg>> = {
+  "Most used": msg({ context: "group of programming languages" })`Most used`,
+  "Statistics and social science": msg({
+    context: "group of programming languages",
+  })`Statistics and social science`,
+  "Life sciences and medicine": msg({
+    context: "group of programming languages",
+  })`Life sciences and medicine`,
+  Mathematics: msg({ context: "group of programming languages" })`Mathematics`,
+  "Physics and astronomy": msg({
+    context: "group of programming languages",
+  })`Physics and astronomy`,
+  "Engineering and optimization": msg({
+    context: "group of programming languages",
+  })`Engineering and optimization`,
+  "Computer science": msg({ context: "group of programming languages" })`Computer science`,
 };
 
 /** Whole status lines and the words a runtime line is built from. */
-const RUNTIME_WORDS: Readonly<Record<string, string>> = {
-  Ready: msg("Ready", { $context: "a programming language's runtime status" }),
-  Found: msg("Found", { $context: "a programming language's runtime status" }),
+const RUNTIME_WORDS: Readonly<Record<string, string | Msg>> = {
+  Ready: msg({ context: "a programming language's runtime status" })`Ready`,
+  Found: msg({ context: "a programming language's runtime status" })`Found`,
   "Kernel found": msg("Kernel found"),
   "Needs setup": msg("Needs setup"),
-  "Not found": msg("Not found", { $context: "a programming language's runtime status" }),
+  "Not found": msg({ context: "a programming language's runtime status" })`Not found`,
   "Couldn't check": msg("Couldn't check"),
   "Not set up": msg("Not set up"),
   "Set up Scientific Python or choose an existing runtime.": msg(
@@ -46,16 +46,19 @@ const RUNTIME_WORDS: Readonly<Record<string, string>> = {
   "Scient adds its kernel the first time you run": msg(
     "Scient adds its kernel the first time you run",
   ),
-  Automatic: msg("Automatic", { $context: "runtime choice, Scient picks one" }),
-  "Scient-managed": msg("Scient-managed", { $context: "where a runtime comes from" }),
-  "Custom path": msg("Custom path", { $context: "where a runtime comes from" }),
-  "Project environment": msg("Project environment", { $context: "where a runtime comes from" }),
-  System: msg("System", { $context: "where a runtime comes from" }),
-  "Xcode tools": msg("Xcode tools", { $context: "where a runtime comes from" }),
-  "Added location": msg("Added location", { $context: "where a runtime comes from" }),
+  Automatic: msg({ context: "runtime choice, Scient picks one" })`Automatic`,
+  "Scient-managed": msg({ context: "where a runtime comes from" })`Scient-managed`,
+  "Custom path": msg({ context: "where a runtime comes from" })`Custom path`,
+  "Project environment": msg({ context: "where a runtime comes from" })`Project environment`,
+  System: msg({ context: "where a runtime comes from" })`System`,
+  "Xcode tools": msg({ context: "where a runtime comes from" })`Xcode tools`,
+  "Added location": msg({ context: "where a runtime comes from" })`Added location`,
 };
 
-function known(table: Readonly<Record<string, string>>, text: string): string | undefined {
+function known(
+  table: Readonly<Record<string, string | Msg>>,
+  text: string,
+): string | Msg | undefined {
   return Object.hasOwn(table, text) ? table[text] : undefined;
 }
 

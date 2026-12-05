@@ -95,7 +95,7 @@ export function LatexContextTools(props: {
         type="button"
         className={dockButtonClass(open)}
         hidden={label === null || inline}
-        aria-label={label === null ? gt("Object options") : gt("{label} options", { label })}
+        aria-label={label === null ? gt`Object options` : gt`${{ label }} options`}
         aria-expanded={open && label !== null}
         aria-controls={panelId}
         aria-haspopup="dialog"
@@ -122,7 +122,7 @@ export function LatexContextTools(props: {
         id={panelId}
         className="scient-latex-context-inspector"
         role={!inline && open && label !== null ? "dialog" : undefined}
-        aria-label={label === null ? gt("Object options") : gt("{label} options", { label })}
+        aria-label={label === null ? gt`Object options` : gt`${{ label }} options`}
         inert={(!inline && !open) || label === null}
       >
         <div className="scient-latex-context-inspector-heading">
@@ -130,7 +130,7 @@ export function LatexContextTools(props: {
           <button
             type="button"
             className={dockButtonClass()}
-            aria-label={gt("Close object options")}
+            aria-label={gt`Close object options`}
             onClick={close}
           >
             <X aria-hidden="true" />

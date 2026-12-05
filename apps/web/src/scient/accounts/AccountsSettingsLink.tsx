@@ -16,7 +16,7 @@ export function AccountsSettingsLink({ disabled }: { disabled: boolean }) {
   );
   return available ? (
     <SettingsRow
-      title={gt("Accounts & secrets")}
+      title={gt`Accounts & secrets`}
       control={
         <Link to="/settings/accounts" className="text-sm text-primary hover:underline">
           <T>Manage accounts</T>

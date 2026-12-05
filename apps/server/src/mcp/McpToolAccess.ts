@@ -1,6 +1,3 @@
-// SCIENT-FORK:START — thread callers act within the live owner's invocation policy.
-import { requireInvocationPolicy } from "./InvocationPolicy.ts";
-// SCIENT-FORK:END
 import {
   type EnvironmentId,
   type OrchestrationV2LinkOrigin,
@@ -15,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
+import * as Semaphore from "effect/Semaphore";
 import * as Struct from "effect/Struct";
 import type * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
@@ -140,37 +138,11 @@ const refuseReadOnlyClient = McpInvocationContext.McpInvocationContext.pipe(
 const writingCaller = refuseReadOnlyClient.pipe(
   Effect.andThen(loadCaller()),
   Effect.tap(assertLiveCaller),
-  // SCIENT-FORK:START — thread callers act within the live owner's invocation policy.
-  Effect.filterOrElse(
-    (context) => context.scope.thread === undefined,
-    (context) =>
-      McpInvocationContext.requireThreadScope(context.scope, "This tool").pipe(
-        Effect.flatMap(requireInvocationPolicy),
-        Effect.map((policy) => ({
-          ...context,
-          limits: { runtimeMode: policy.runtimeMode, interactionMode: policy.interactionMode },
-        })),
-      ),
-  ),
-  // SCIENT-FORK:END
 );
 
 const orchestratingCaller = refuseReadOnlyClient.pipe(
   Effect.andThen(readCaller()),
   Effect.tap(assertLiveCaller),
-  // SCIENT-FORK:START — thread callers act within the live owner's invocation policy.
-  Effect.filterOrElse(
-    (context) => context.scope.thread === undefined,
-    (context) =>
-      McpInvocationContext.requireThreadScope(context.scope, "This tool").pipe(
-        Effect.flatMap(requireInvocationPolicy),
-        Effect.map((policy) => ({
-          ...context,
-          limits: { runtimeMode: policy.runtimeMode, interactionMode: policy.interactionMode },
-        })),
-      ),
-  ),
-  // SCIENT-FORK:END
 );
 
 const requireThreadCaller = McpInvocationContext.McpInvocationContext.pipe(
@@ -182,6 +154,14 @@ export const reads = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>)
     (params: P) => handle(params),
     () => Effect.void,
   );
+
+// Each of these reads holds one of the server's four SQLite readers for seconds on a large
+// database. A burst of agents reading history took every reader, and UI reads waited behind them.
+const historyReads = Semaphore.makeUnsafe(2);
+
+/** A read over many threads or a whole timeline. Only two run at once; the rest wait their turn. */
+export const readsHistory = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
+  reads((params: P) => historyReads.withPermits(1)(handle(params)));
 
 export const readsAsCaller = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
   declare((params: P) => requireThreadCaller.pipe(Effect.flatMap(() => handle(params))), undefined);

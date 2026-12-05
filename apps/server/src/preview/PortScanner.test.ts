@@ -20,6 +20,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
@@ -504,6 +505,40 @@ effectIt.effect("preserves explicit loopback hosts and bounds wildcard rewrites"
     expect(requests).toEqual([ipv4Url, ipv6Url]);
   }).pipe(Effect.provide(layer));
 });
+
+effectIt.effect("polls outside the trace that built the scanner", () =>
+  Effect.gen(function* () {
+    const owner = yield* Effect.makeSpan("owner");
+    const pollTraceIds: Array<string | undefined> = [];
+    const run: ProcessRunner.ProcessRunner["Service"]["run"] = () =>
+      Effect.option(Effect.currentSpan).pipe(
+        Effect.map((span) => {
+          pollTraceIds.push(Option.getOrUndefined(span)?.traceId);
+          return processOutput(`p1234\ncnode\nn*:${LSOF_TEST_PORT}\n`);
+        }),
+      );
+    const fetchFn = (() =>
+      Promise.resolve(new Response("not found", { status: 404 }))) as typeof globalThis.fetch;
+
+    yield* Effect.gen(function* () {
+      const scanner = yield* ownedScanner();
+      // SCIENT-FORK: discovery reads listeners only for a configured URL.
+      yield* scanner.subscribe(
+        { configuredUrls: [`http://localhost:${LSOF_TEST_PORT}/`], initialSnapshot: [] },
+        () => Effect.void,
+      );
+      yield* scanner.retain;
+      pollTraceIds.length = 0;
+      yield* TestClock.adjust(Duration.seconds(6));
+
+      expect(pollTraceIds.length).toBeGreaterThan(0);
+      expect(pollTraceIds).not.toContain(owner.traceId);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(layerProbeFailure(run, fetchFn).pipe(Layer.withParentSpan(owner))),
+    );
+  }),
+);
 
 effectIt.effect("projects configured paths independently for simultaneous subscribers", () => {
   const docsUrl = `http://localhost:${LSOF_TEST_PORT}/docs`;
@@ -1871,20 +1906,28 @@ effectIt.effect("stops only a job's own process group", () =>
 effectIt.effect(
   "excludes Linux agent CLIs spawned through ProcessLauncher (including after restarts) while keeping their dev servers",
   () => {
-    let launcherPid = 9_000;
+    // Keep fake processes distinct from the worker PID PortDiscovery reads.
+    const serverPid = process.pid;
+    let launcherPid = serverPid + 1;
+    const firstAgentPid = serverPid + 2;
+    const claudePid = serverPid + 3;
+    const firstDevPid = serverPid + 4;
+    const restartedLauncherPid = serverPid + 5;
+    const restartedAgentPid = serverPid + 6;
+    const restartedDevPid = serverPid + 7;
     const firstDevPort = 43_201;
     const secondDevPort = 43_202;
     let lsofStdout =
-      `p4300\ncagy\nn127.0.0.1:43200\n` +
-      `p4301\ncclaude\nn127.0.0.1:43199\n` +
-      `p4242\ncnode\nn127.0.0.1:${firstDevPort}\n`;
+      `p${firstAgentPid}\ncagy\nn127.0.0.1:43200\n` +
+      `p${claudePid}\ncclaude\nn127.0.0.1:43199\n` +
+      `p${firstDevPid}\ncnode\nn127.0.0.1:${firstDevPort}\n`;
     const procFiles: Record<string, string> = {
-      "/proc/4300/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-agy\0`,
-      "/proc/4300/stat": `4300 (agy) S ${launcherPid} 4300 4300 0`,
-      "/proc/4301/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-claude\0`,
-      "/proc/4301/stat": `4301 (claude) S ${process.pid} 4301 4301 0`,
-      "/proc/4242/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-agy\0`,
-      "/proc/4242/stat": "4242 (node) S 4300 4300 4300 0",
+      [`/proc/${firstAgentPid}/environ`]: `${PortScanner.AGENT_THREAD_ENV}=thread-agy\0`,
+      [`/proc/${firstAgentPid}/stat`]: `${firstAgentPid} (agy) S ${launcherPid} ${firstAgentPid} ${firstAgentPid} 0`,
+      [`/proc/${claudePid}/environ`]: `${PortScanner.AGENT_THREAD_ENV}=thread-claude\0`,
+      [`/proc/${claudePid}/stat`]: `${claudePid} (claude) S ${serverPid} ${claudePid} ${claudePid} 0`,
+      [`/proc/${firstDevPid}/environ`]: `${PortScanner.AGENT_THREAD_ENV}=thread-agy\0`,
+      [`/proc/${firstDevPid}/stat`]: `${firstDevPid} (node) S ${firstAgentPid} ${firstAgentPid} ${firstAgentPid} 0`,
     };
     const missing = FileSystem.makeNoop({});
     const layer = layerScanner.pipe(
@@ -1902,9 +1945,9 @@ effectIt.effect(
                 ? Effect.succeed(processOutput(lsofStdout))
                 : Effect.succeed(
                     processOutput(
-                      `${launcherPid} ${process.pid} ${process.pid}\n` +
-                        `4300 ${launcherPid} 4300\n` +
-                        "4242 4300 4300\n",
+                      `${launcherPid} ${serverPid} ${serverPid}\n` +
+                        `${firstAgentPid} ${launcherPid} ${firstAgentPid}\n` +
+                        `${firstDevPid} ${firstAgentPid} ${firstAgentPid}\n`,
                     ),
                   ),
           }),
@@ -1927,26 +1970,30 @@ effectIt.effect(
       const urls = [43_199, 43_200, firstDevPort].map((port) => `http://localhost:${port}/`);
       yield* scanner.subscribe({ configuredUrls: urls, initialSnapshot: [] }, () => Effect.void);
       expect(yield* scanner.scan(urls)).toMatchObject([
-        { port: firstDevPort, pid: 4242, agent: { threadId: "thread-agy" } },
+        { port: firstDevPort, pid: firstDevPid, agent: { threadId: "thread-agy" } },
       ]);
       // SCIENT-FORK:END explicit-url-authority
 
       // Refuses to stop a server sharing the ProcessLauncher-spawned agent CLI's process group.
-      const stop = yield* Effect.flip(scanner.stopServer({ pid: 4242, port: firstDevPort }));
+      const stop = yield* Effect.flip(scanner.stopServer({ pid: firstDevPid, port: firstDevPort }));
       expect(stop.reason).toBe("shared-group");
 
       // After ProcessLauncher restarts with a new helper PID, new agent CLIs are still excluded.
-      launcherPid = 9_001;
-      procFiles["/proc/4400/environ"] = `${PortScanner.AGENT_THREAD_ENV}=thread-agy-2\0`;
-      procFiles["/proc/4400/stat"] = `4400 (agy) S ${launcherPid} 4400 4400 0`;
-      procFiles["/proc/4401/environ"] = `${PortScanner.AGENT_THREAD_ENV}=thread-agy-2\0`;
-      procFiles["/proc/4401/stat"] = "4401 (node) S 4400 4401 4401 0";
-      lsofStdout = `p4400\ncagy\nn127.0.0.1:43210\np4401\ncnode\nn127.0.0.1:${secondDevPort}\n`;
+      launcherPid = restartedLauncherPid;
+      procFiles[`/proc/${restartedAgentPid}/environ`] =
+        `${PortScanner.AGENT_THREAD_ENV}=thread-agy-2\0`;
+      procFiles[`/proc/${restartedAgentPid}/stat`] =
+        `${restartedAgentPid} (agy) S ${launcherPid} ${restartedAgentPid} ${restartedAgentPid} 0`;
+      procFiles[`/proc/${restartedDevPid}/environ`] =
+        `${PortScanner.AGENT_THREAD_ENV}=thread-agy-2\0`;
+      procFiles[`/proc/${restartedDevPid}/stat`] =
+        `${restartedDevPid} (node) S ${restartedAgentPid} ${restartedDevPid} ${restartedDevPid} 0`;
+      lsofStdout = `p${restartedAgentPid}\ncagy\nn127.0.0.1:43210\np${restartedDevPid}\ncnode\nn127.0.0.1:${secondDevPort}\n`;
 
       // SCIENT-FORK: Scient lists only declared URLs.
       const secondUrls = [43_210, secondDevPort].map((port) => `http://localhost:${port}/`);
       expect(yield* scanner.scan(secondUrls)).toMatchObject([
-        { port: secondDevPort, pid: 4401, agent: { threadId: "thread-agy-2" } },
+        { port: secondDevPort, pid: restartedDevPid, agent: { threadId: "thread-agy-2" } },
       ]);
     }).pipe(Effect.provide(layer));
   },

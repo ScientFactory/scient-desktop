@@ -159,13 +159,12 @@ class ScientWikiLinkNodeView implements NodeView {
     this.dom.setAttribute(
       "aria-label",
       exists === false
-        ? m(msg("Open missing wiki link {target}", { target }))
-        : m(msg("Open wiki link {target}", { target })),
+        ? m(msg`Open missing wiki link ${{ target }}`)
+        : m(msg`Open wiki link ${{ target }}`),
     );
     if (exists === false) this.dom.setAttribute("aria-invalid", "true");
     else this.dom.removeAttribute("aria-invalid");
-    this.dom.title =
-      exists === false ? m(msg("Missing Markdown target: {target}", { target })) : target;
+    this.dom.title = exists === false ? m(msg`Missing Markdown target: ${{ target }}`) : target;
   }
 }
 

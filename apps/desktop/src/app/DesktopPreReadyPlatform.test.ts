@@ -50,6 +50,7 @@ vi.mock("electron", () => ({
 
 vi.mock("node:fs", () => ({
   readFileSync: readFileSyncMock,
+  existsSync: () => false,
   mkdirSync: mkdirSyncMock,
   writeFileSync: writeFileSyncMock,
   copyFileSync: copyFileSyncMock,
@@ -139,6 +140,7 @@ describe("DesktopPreReadyPlatform", () => {
     let desktopName = "t3code.desktop";
     let desktopEntry = previousEntry;
     let iconInstalled = false;
+    let handler: string | undefined;
     const iconSource = "/tmp/.mount_T3/resources/app.asar/apps/desktop/prod-resources/icon.png";
     // SCIENT-FORK:START desktop-state-isolation
     const iconPath = "/xdg/icons/scient.desktop.png";
@@ -154,6 +156,7 @@ describe("DesktopPreReadyPlatform", () => {
     writeFileSyncMock.mockImplementation((path: string, contents: string | Buffer) => {
       // SCIENT-FORK:START desktop-state-isolation
       if (path === "/xdg/applications/scient.desktop") desktopEntry = String(contents);
+      if (path === "/xdg/scient/open-url") handler = String(contents);
       // SCIENT-FORK:END desktop-state-isolation
       if (path === iconPath) iconInstalled = Buffer.compare(Buffer.from(contents), iconBytes) === 0;
     });
@@ -164,6 +167,7 @@ describe("DesktopPreReadyPlatform", () => {
           desktopName,
           desktopEntry,
           iconInstalled,
+          handler,
         }));
         yield* Layer.build(
           DesktopPreReadyPlatform.layer.pipe(
@@ -180,8 +184,9 @@ describe("DesktopPreReadyPlatform", () => {
         );
         const identity = yield* Effect.promise(() => portalIdentity);
         assert.equal(identity.desktopName, "scient.desktop");
-        assert.include(identity.desktopEntry ?? "", "Exec=/Applications/current.AppImage %U");
+        assert.include(identity.desktopEntry ?? "", "Exec=/xdg/scient/open-url %U");
         assert.include(identity.desktopEntry ?? "", "Name=Scient");
+        assert.include(identity.handler ?? "", "app='/Applications/current.AppImage'");
         assert.include(
           identity.desktopEntry ?? "",
           "MimeType=x-scheme-handler/scient;application/vnd.scient.conversation+zip;",
@@ -209,7 +214,10 @@ describe("DesktopPreReadyPlatform", () => {
     });
     return Effect.gen(function* () {
       yield* DesktopPreReadyPlatform.make;
-      const contents = writeFileSyncMock.mock.calls[0]?.[1];
+      // The AppImage link handler script is written before the desktop entry.
+      const contents = writeFileSyncMock.mock.calls.find(
+        ([path]) => path === "/xdg/applications/scient.desktop",
+      )?.[1];
       assert.include(contents, "MimeType=x-scheme-handler/scient;");
       assert.include(contents, "Icon=");
       assert.equal(setDesktopNameMock.mock.calls.length, 1);
@@ -263,7 +271,11 @@ describe("DesktopPreReadyPlatform", () => {
               ? [["T3-Code-x86_64.AppImage", "/Applications/T3-Code-0.1.8-x86_64.AppImage"]]
               : [],
           );
-          assert.include(files.get(entryPath), "Exec=/Applications/T3-Code-x86_64.AppImage %U");
+          assert.include(
+            // SCIENT-FORK: Scient's link handler.
+            files.get("/xdg/scient/open-url"),
+            "app='/Applications/T3-Code-x86_64.AppImage'",
+          );
         }),
       ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
     },

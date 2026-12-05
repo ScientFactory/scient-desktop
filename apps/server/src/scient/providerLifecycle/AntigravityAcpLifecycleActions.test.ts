@@ -266,6 +266,7 @@ it.effect("classifies system, custom, and managed ACP runtimes without taking ow
       acquire: () => Effect.die("not used"),
       start: Effect.die("not used"),
       checkForUpdate: Effect.void,
+      invalidateUpdateCheck: Effect.void,
       cancel: () => Effect.die("not used"),
       state: Effect.succeed(installState("idle")),
       changes: Stream.empty,
@@ -347,6 +348,7 @@ it.effect("never removes a managed runtime when its repair download or verificat
           });
         }),
       checkForUpdate: Effect.void,
+      invalidateUpdateCheck: Effect.void,
       cancel: () => Effect.die("not used"),
       state: Effect.succeed(
         installState("idle", { installedVersion: ANTIGRAVITY_RELEASE_VERSION }),
@@ -460,6 +462,7 @@ it.effect("offers the agy CLI as the update for a paired runtime and never back 
           return installState("downloading", { operationId: "switch", version: asset.version });
         }),
       checkForUpdate: Effect.void,
+      invalidateUpdateCheck: Effect.void,
       cancel: () => Effect.die("not used"),
       state: Effect.sync(() => installState("idle", { installedVersion: state.installed.version })),
       changes: Stream.make(installState("succeeded", { operationId: "switch" })),

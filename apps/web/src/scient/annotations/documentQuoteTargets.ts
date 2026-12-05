@@ -91,7 +91,7 @@ export async function quoteInDocument(
   if (target?.insert(quote)) {
     toastManager.add({
       type: "success",
-      title: m(msg("Quoted in {document}", { document: target.label })),
+      title: m(msg`Quoted in ${{ document: target.label }}`),
     });
     return;
   }

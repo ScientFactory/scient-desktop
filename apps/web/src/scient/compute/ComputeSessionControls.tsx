@@ -80,7 +80,7 @@ export function ComputeSessionControls(props: {
       props.contextId !== undefined &&
       getComputeContext(props.contextId)?.sessionId !== target.sessionId
     ) {
-      toastManager.add({ type: "info", title: gt("The session changed") });
+      toastManager.add({ type: "info", title: gt`The session changed` });
       return;
     }
     setOperation(kind);
@@ -110,10 +110,10 @@ export function ComputeSessionControls(props: {
     if (result._tag !== "Success" && !isAtomCommandInterrupted(result)) {
       reportComputeFailure(
         kind === "interrupt"
-          ? gt("Unable to interrupt compute")
+          ? gt`Unable to interrupt compute`
           : kind === "restart"
-            ? gt("Unable to restart compute")
-            : gt("Unable to stop compute"),
+            ? gt`Unable to restart compute`
+            : gt`Unable to stop compute`,
         result,
       );
     }
@@ -126,13 +126,13 @@ export function ComputeSessionControls(props: {
         <Button
           size="xs"
           variant="ghost-muted"
-          aria-label={gt("Interrupt running code and keep session state")}
+          aria-label={gt`Interrupt running code and keep session state`}
           disabled={operation !== null || closing}
           onClick={() => void run("interrupt", props.session)}
         >
           {operation === "interrupt" ? <LoaderCircle className="animate-spin" /> : <Square />}
           <span className="@max-[24rem]:hidden">
-            {gt("Interrupt", { $context: "verb, interrupts running code" })}
+            {gt({ context: "verb, interrupts running code" })`Interrupt`}
           </span>
         </Button>
       ) : null}
@@ -143,7 +143,7 @@ export function ComputeSessionControls(props: {
               ref={anchor}
               size="icon-xs"
               variant="ghost-muted"
-              aria-label={gt("Session actions")}
+              aria-label={gt`Session actions`}
               disabled={operation === "stop" || closing}
             />
           }
@@ -184,15 +184,13 @@ export function ComputeSessionControls(props: {
           if (!open) setConfirmation(null);
         }}
         anchor={anchor}
-        title={
-          confirmation?.kind === "stop" ? gt("Stop this session?") : gt("Restart this session?")
-        }
+        title={confirmation?.kind === "stop" ? gt`Stop this session?` : gt`Restart this session?`}
         description={
           props.binding?.borrowed === true
-            ? gt("Shared with the Console, so its variables clear too. Runs stay in Results.")
-            : gt("Clears variables. Runs stay in Results.")
+            ? gt`Shared with the Console, so its variables clear too. Runs stay in Results.`
+            : gt`Clears variables. Runs stay in Results.`
         }
-        confirmLabel={confirmation?.kind === "stop" ? gt("Stop session") : gt("Restart session")}
+        confirmLabel={confirmation?.kind === "stop" ? gt`Stop session` : gt`Restart session`}
         destructive={confirmation?.kind === "stop"}
         onConfirm={() => {
           if (confirmation !== null) void run(confirmation.kind, confirmation.session);

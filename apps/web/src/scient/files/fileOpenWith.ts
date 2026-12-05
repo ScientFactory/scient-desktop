@@ -46,7 +46,7 @@ export function withOpenWithApps(
   const children: ContextMenuItem[] = [
     ...apps.map((app, index) => ({
       id: `${OPEN_APP_PREFIX}${index}`,
-      label: app.isDefault ? resolve(msg("{app} (default)", { app: app.name })) : app.name,
+      label: app.isDefault ? resolve(msg`${{ app: app.name }} (default)`) : app.name,
     })),
     ...editors.map((editor, index) =>
       index === 0 && apps.length > 0 ? { ...editor, separatorBefore: true } : editor,

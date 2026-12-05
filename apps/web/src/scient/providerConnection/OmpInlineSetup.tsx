@@ -24,7 +24,7 @@ export function OmpInlineSetup(props: {
         displayName={props.displayName}
         environmentId={props.environmentId}
         icon={OhMyPiIcon}
-        modelSetupHint={gt("Add a custom model, or sign in to a model provider in Oh My Pi.")}
+        modelSetupHint={gt`Add a custom model, or sign in to a model provider in Oh My Pi.`}
         provider={props.provider}
       />
     );

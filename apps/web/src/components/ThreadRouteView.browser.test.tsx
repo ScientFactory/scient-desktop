@@ -98,6 +98,9 @@ vi.mock("../connection/runtime", async () => {
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
   useNavigate: () => controls.navigate,
+  // No navigation is under way while the route is mounted alone.
+  useRouterState: ({ select }: { select: (state: { isLoading: boolean }) => unknown }) =>
+    select({ isLoading: false }),
   // A promoted draft redirects by rendering <Navigate>; record it like a navigate call.
   Navigate: (props: Record<string, unknown>) => {
     controls.navigate(props);

@@ -38,7 +38,7 @@ export function LibrarySettings({ environmentId }: { environmentId: EnvironmentI
     });
     if (result._tag === "Failure") {
       const cause = squashAtomCommandFailure(result);
-      setFailure(cause instanceof Error ? cause.message : gt("The setting could not be saved."));
+      setFailure(cause instanceof Error ? cause.message : gt`The setting could not be saved.`);
       return;
     }
     setFailure(null);
@@ -48,10 +48,10 @@ export function LibrarySettings({ environmentId }: { environmentId: EnvironmentI
   return (
     <SettingsSection
       id="library"
-      title={gt("Library", { $context: "settings section for the personal Library of sources" })}
+      title={gt({ context: "settings section for the personal Library of sources" })`Library`}
     >
       <SettingsRow
-        title={gt("Contact email for reference registries")}
+        title={gt`Contact email for reference registries`}
         description={
           <>
             <T>
@@ -71,7 +71,7 @@ export function LibrarySettings({ environmentId }: { environmentId: EnvironmentI
             size="sm"
             type="email"
             className="w-full sm:w-64"
-            aria-label={gt("Contact email for reference registries")}
+            aria-label={gt`Contact email for reference registries`}
             placeholder="you@university.edu"
             value={value}
             onValueChange={setDraft}

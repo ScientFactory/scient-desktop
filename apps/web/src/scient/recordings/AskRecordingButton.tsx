@@ -87,11 +87,11 @@ export function AskRecordingButton({
         disabled={!segments.length || pending}
         onClick={() => void ask()}
       >
-        {gt("Ask in chat")}
+        {gt`Ask in chat`}
       </Button>
       {error && (
         <span className="text-xs text-muted-foreground" role="status">
-          {gt("Could not prepare recording context.")}
+          {gt`Could not prepare recording context.`}
         </span>
       )}
     </div>

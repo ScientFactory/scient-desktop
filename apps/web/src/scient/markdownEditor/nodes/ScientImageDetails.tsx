@@ -78,16 +78,14 @@ export function ScientImageDetails(props: {
       >
         <form className="flex min-w-0 flex-col gap-3" onSubmit={submit}>
           <PopoverTitle size="compact">
-            {session.intent === "caption" ? gt("Shared image caption") : gt("Image details")}
+            {session.intent === "caption" ? gt`Shared image caption` : gt`Image details`}
           </PopoverTitle>
           {session.referenceLabel !== null ? (
             <div className="flex min-w-0 flex-col gap-2 text-xs">
               <p className="wrap-anywhere text-muted-foreground">
                 {independent
-                  ? gt("This image will become independent when you apply.")
-                  : gt("Source and title belong to the shared reference [{label}].", {
-                      label: session.referenceLabel,
-                    })}
+                  ? gt`This image will become independent when you apply.`
+                  : gt`Source and title belong to the shared reference [${{ label: session.referenceLabel }}].`}
               </p>
               {!independent ? (
                 <div className="flex flex-wrap gap-1">
@@ -124,7 +122,7 @@ export function ScientImageDetails(props: {
                 </span>
                 <Input
                   ref={inputRef}
-                  aria-label={gt("Image source")}
+                  aria-label={gt`Image source`}
                   dir="ltr"
                   size="compact"
                   value={src}
@@ -137,7 +135,7 @@ export function ScientImageDetails(props: {
                   <T>Alt text</T>
                 </span>
                 <Input
-                  aria-label={gt("Image alt text")}
+                  aria-label={gt`Image alt text`}
                   dir="auto"
                   size="compact"
                   value={alt}
@@ -150,7 +148,7 @@ export function ScientImageDetails(props: {
                     <T context="image title field">Title</T>
                   </span>
                   <Input
-                    aria-label={gt("Image title")}
+                    aria-label={gt`Image title`}
                     dir="auto"
                     size="compact"
                     value={title}

@@ -257,7 +257,6 @@ export type AcpRegistryPlatformTarget =
 function resolveAcpRegistryPlatformTarget(
   platform: NodeJS.Platform,
   architecture: NodeJS.Architecture,
-  // SCIENT-FORK: only Linux has a libc to select.
   linuxLibc: "gnu" | "musl" | undefined,
 ): AcpRegistryPlatformTarget | undefined {
   const os =
@@ -367,7 +366,6 @@ export const acpRegistryManagedBinaryDirectories = Effect.fn("acpRegistryManaged
   }): Effect.fn.Return<ReadonlyArray<string>, never, FileSystem.FileSystem | Path.Path> {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    // SCIENT-FORK: reading it builds a Node report, which can crash a Windows backend.
     const libc = input.platform === "linux" ? yield* HostProcess.LinuxLibc : undefined;
     const target = resolveAcpRegistryPlatformTarget(input.platform, input.architecture, libc);
     const registryDirectory = path.join(input.cacheDir, "acp-registry");
@@ -741,7 +739,6 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
   ) {
     return yield* Effect.promise(async () => executableResolver(command, platform, environment));
   });
-  // SCIENT-FORK: reading it builds a Node report, which can crash a Windows backend.
   const linuxLibc = platform === "linux" ? yield* HostProcess.LinuxLibc : undefined;
   const platformTarget = resolveAcpRegistryPlatformTarget(platform, architecture, linuxLibc);
   const registryUrl = input.registryUrl ?? ACP_REGISTRY_URL;
@@ -1702,7 +1699,10 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     lockPath: string,
   ) {
     for (let attempt = 0; attempt < INSTALL_LOCK_RETRY_COUNT; attempt += 1) {
-      const acquired = yield* fileSystem.writeFileString(lockPath, "", { flag: "wx" }).pipe(
+      const acquired = yield* Effect.acquireRelease(
+        fileSystem.writeFileString(lockPath, "", { flag: "wx" }),
+        () => fileSystem.remove(lockPath, { force: true }).pipe(Effect.ignore),
+      ).pipe(
         Effect.as(true),
         Effect.catchIf(
           (error) => isAlreadyExists(error),
@@ -1868,19 +1868,19 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       ),
     );
     const lockPath = `${installRoot}.lock`;
-    yield* acquireInstallLock(lockPath).pipe(
-      Effect.mapError((cause) =>
-        isAcpRegistryError(cause)
-          ? cause
-          : new AcpRegistryError({
-              reason: "install_failed",
-              detail: `Could not acquire install lock for ACP Registry agent ${agent.id}.`,
-              cause,
-            }),
-      ),
-    );
 
     return yield* Effect.gen(function* () {
+      yield* acquireInstallLock(lockPath).pipe(
+        Effect.mapError((cause) =>
+          isAcpRegistryError(cause)
+            ? cause
+            : new AcpRegistryError({
+                reason: "install_failed",
+                detail: `Could not acquire install lock for ACP Registry agent ${agent.id}.`,
+                cause,
+              }),
+        ),
+      );
       if (yield* fileSystem.exists(executablePath).pipe(Effect.orElseSucceed(() => false))) {
         return yield* assertExecutableInRoot(installRoot, executablePath);
       }
@@ -2020,7 +2020,6 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       return yield* assertExecutableInRoot(installRoot, executablePath);
     }).pipe(
       Effect.scoped,
-      Effect.ensuring(fileSystem.remove(lockPath, { force: true }).pipe(Effect.ignore)),
       Effect.mapError((cause) =>
         isAcpRegistryError(cause)
           ? cause
