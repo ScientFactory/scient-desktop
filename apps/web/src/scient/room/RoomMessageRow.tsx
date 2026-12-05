@@ -81,10 +81,9 @@ const isViewer = (viewer: RoomViewer, author: RoomAuthor) =>
     : viewer.kind === "guest" && viewer.participantId === author.participantId;
 
 function authorLabel(author: RoomAuthor, viewer: RoomViewer, resolve: MessageResolver): string {
-  if (isViewer(viewer, author))
-    return resolve(msg("You", { $context: "author of a room message" }));
+  if (isViewer(viewer, author)) return resolve(msg({ context: "author of a room message" })`You`);
   return author.kind === "owner"
-    ? resolve(msg("Owner", { $context: "the thread's owner, author of a room message" }))
+    ? resolve(msg({ context: "the thread's owner, author of a room message" })`Owner`)
     : author.name;
 }
 
@@ -216,7 +215,7 @@ function RoomMessageCard({
   return (
     <article
       className={cn("group flex flex-col items-end gap-1", roomPersonClassOf(item.author))}
-      aria-label={gt("{author}, not sent to the agent", { author })}
+      aria-label={gt`${{ author }}, not sent to the agent`}
       data-room-message={item.roomMessageId}
     >
       <p className="me-1 text-2xs text-guest-foreground">{author}</p>
@@ -236,9 +235,7 @@ function RoomMessageCard({
               size="xs"
               variant="ghost-muted"
               disabled={busy}
-              aria-label={
-                mine ? gt("Send to agent") : gt("Send {author}'s message to agent", { author })
-              }
+              aria-label={mine ? gt`Send to agent` : gt`Send ${{ author }}'s message to agent`}
               onClick={() => run(() => actions.onSend(item))}
             >
               <ArrowUpIcon />
@@ -253,7 +250,7 @@ function RoomMessageCard({
                     size="icon-xs"
                     variant="ghost-muted"
                     disabled={busy}
-                    aria-label={gt("Delete message")}
+                    aria-label={gt`Delete message`}
                     onClick={() => run(() => actions.onDelete(item))}
                   />
                 }
@@ -288,9 +285,7 @@ export function RoomSentLine({ room }: { readonly room: RoomMessageAttribution }
   return (
     <p className="me-1 text-2xs text-muted-foreground">
       {/* The writer's name ends the line, where it sits above every message of theirs. */}
-      {sameSender
-        ? null
-        : `${gt("Sent by {name}", { name: authorLabel(sentBy, viewer, messages) })} · `}
+      {sameSender ? null : `${gt`Sent by ${{ name: authorLabel(sentBy, viewer, messages) }}`} · `}
       <span className="text-guest-foreground">{authorLabel(author, viewer, messages)}</span>
     </p>
   );

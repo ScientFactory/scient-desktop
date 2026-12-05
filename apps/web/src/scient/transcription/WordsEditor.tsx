@@ -21,16 +21,16 @@ export function WordsScopes({
   const gt = useGT();
   const [selection, setSelection] = useState<string>(initialScope);
   const scopes = [
-    { id: "yours", label: gt("Yours"), content: yours },
-    { id: "project", label: gt("Project"), content: project },
-    { id: "recording", label: gt("Recording"), content: recording },
+    { id: "yours", label: gt`Yours`, content: yours },
+    { id: "project", label: gt`Project`, content: project },
+    { id: "recording", label: gt`Recording`, content: recording },
   ].filter(({ content }) => content != null);
   const active = scopes.find(({ id }) => id === selection) ?? scopes[0];
   return (
     <>
       {scopes.length > 1 && (
         <ToggleGroup
-          aria-label={gt("Words scope")}
+          aria-label={gt`Words scope`}
           variant="segmented"
           value={active ? [active.id] : []}
           onValueChange={([next]) => {
@@ -101,8 +101,8 @@ export function WordsEditor(props: {
           value={termDraft}
           maxLength={160}
           disabled={disabled}
-          placeholder={gt("Add a word or phrase")}
-          aria-label={gt("Add a word or phrase to the {label}", { label })}
+          placeholder={gt`Add a word or phrase`}
+          aria-label={gt`Add a word or phrase to the ${{ label }}`}
           onChange={(event) => setTermDraft(event.target.value)}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -145,8 +145,8 @@ export function WordsEditor(props: {
                     autoFocus
                     value={aliasDraft.value}
                     maxLength={160}
-                    aria-label={gt("Alias for {term}", { term })}
-                    placeholder={gt("Misspelling")}
+                    aria-label={gt`Alias for ${{ term }}`}
+                    placeholder={gt`Misspelling`}
                     className="ms-auto w-32"
                     onChange={(event) => setAliasDraft({ key, value: event.target.value })}
                     onBlur={() => setAliasDraft(null)}
@@ -169,7 +169,7 @@ export function WordsEditor(props: {
                     variant="ghost-muted"
                     className="ms-auto"
                     disabled={disabled}
-                    aria-label={gt("Add an alias for {term}", { term })}
+                    aria-label={gt`Add an alias for ${{ term }}`}
                     onClick={() => setAliasDraft({ key, value: "" })}
                   >
                     <T>Alias</T>
@@ -182,8 +182,8 @@ export function WordsEditor(props: {
                   disabled={disabled}
                   aria-label={
                     language === "und"
-                      ? gt("Remove {term}", { term })
-                      : gt("Remove {term} ({language})", { term, language })
+                      ? gt`Remove ${{ term }}`
+                      : gt`Remove ${{ term }} (${{ language }})`
                   }
                   onClick={() => onRemove(word)}
                 >

@@ -84,7 +84,7 @@ export function FoldedSettingsSection({
                   render={<Button size="sm" variant="outline" />}
                   aria-labelledby={titleId}
                 >
-                  {open ? gt("Hide") : gt("Show")}
+                  {open ? gt`Hide` : gt`Show`}
                   <ChevronRightIcon
                     aria-hidden
                     className={cn(

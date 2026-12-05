@@ -4,7 +4,7 @@ import type {
   ScientSourcesReadingStateResult,
   ScientSourcesScope,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
@@ -23,13 +23,13 @@ export const LIBRARY_LABELS = {
   removeFromProject: msg("Remove from this project"),
   projectNote: msg("Note for this project"),
   myNote: msg("My note"),
-  unread: msg("Unread", { $context: "reading status of a source" }),
-  starred: msg("Starred", { $context: "a source marked with a star" }),
+  unread: msg({ context: "reading status of a source" })`Unread`,
+  starred: msg({ context: "a source marked with a star" })`Starred`,
   markRead: msg("Mark read"),
   markUnread: msg("Mark unread"),
-  star: msg("Star", { $context: "verb, marks a source with a star" }),
+  star: msg({ context: "verb, marks a source with a star" })`Star`,
   removeStar: msg("Remove star"),
-  readingMenu: msg("Mark", { $context: "menu that marks sources read or unread" }),
+  readingMenu: msg({ context: "menu that marks sources read or unread" })`Mark`,
   citedAs: msg("Cited as"),
   alsoCitedAs: msg("Also cited as"),
   noteForKey: msg("Note for"),
@@ -103,7 +103,7 @@ export function emptySourcesLabel(
 
 /** Under the panel's title when the Library shown is another computer's, named as the app names it. */
 export function libraryElsewhereLabel(computer: string, resolve: MessageResolver = m): string {
-  return resolve(msg("On {computer}", { computer, $context: "the computer a Library is on" }));
+  return resolve(msg({ context: "the computer a Library is on" })`On ${{ computer }}`);
 }
 
 /** An import or add started from My Library brings sources into the Library only. */
@@ -115,26 +115,20 @@ export function inLibraryNotProjectLabel(count: number, resolve: MessageResolver
 
 export function addedToProjectLabel(count: number, resolve: MessageResolver = m): string {
   return resolve(
-    msg(
-      "{count, plural, one {Added {count} source to this project} other {Added {count} sources to this project}}",
-      { count },
-    ),
+    msg`${plural({ count }, { one: part`Added ${{ count }} source to this project`, other: part`Added ${{ count }} sources to this project` })}`,
   );
 }
 
 export function removedFromProjectLabel(count: number, resolve: MessageResolver = m): string {
   return resolve(
-    msg(
-      "{count, plural, one {Removed {count} source from this project} other {Removed {count} sources from this project}}",
-      { count },
-    ),
+    msg`${plural({ count }, { one: part`Removed ${{ count }} source from this project`, other: part`Removed ${{ count }} sources from this project` })}`,
   );
 }
 
 export function removeSnapshotsLabel(count: number, resolve: MessageResolver = m): string {
   return count === 1
     ? resolve(LIBRARY_LABELS.removeSnapshot)
-    : resolve(msg("Remove {count} sources this Library does not have?", { count }));
+    : resolve(msg`Remove ${{ count }} sources this Library does not have?`);
 }
 
 export function removeSnapshotsHelp(count: number, resolve: MessageResolver = m): string {
@@ -148,9 +142,7 @@ export function goneFromComputerLabel(count: number, resolve: MessageResolver = 
   return count === 1
     ? resolve(msg("It is gone from this computer: this Library does not have it."))
     : resolve(
-        msg("{count} of them are gone from this computer: this Library does not have them.", {
-          count,
-        }),
+        msg`${{ count }} of them are gone from this computer: this Library does not have them.`,
       );
 }
 
@@ -161,9 +153,7 @@ export function alsoInOtherProjectsLabel(
 ): string | null {
   if (!projects) return null;
   return resolve(
-    msg("{count, plural, =1 {Also in 1 other project.} other {Also in {count} other projects.}}", {
-      count: projects,
-    }),
+    msg`${plural({ count: projects }, { "=1": "Also in 1 other project.", other: part`Also in ${{ count: projects }} other projects.` })}`,
   );
 }
 
@@ -172,10 +162,7 @@ export function someAlsoInOtherProjectsLabel(
   resolve: MessageResolver = m,
 ): string {
   return resolve(
-    msg(
-      "{count, plural, =1 {1 of them is also in other projects.} other {{count} of them are also in other projects.}}",
-      { count: sourceCount },
-    ),
+    msg`${plural({ count: sourceCount }, { "=1": "1 of them is also in other projects.", other: part`${{ count: sourceCount }} of them are also in other projects.` })}`,
   );
 }
 
@@ -210,38 +197,24 @@ export function readingResultLabel(
     change.starred !== undefined
       ? change.starred
         ? m(
-            msg("{count, plural, one {Starred {count} source} other {Starred {count} sources}}", {
-              count: changed,
-            }),
+            msg`${plural({ count: changed }, { one: part`Starred ${{ count: changed }} source`, other: part`Starred ${{ count: changed }} sources` })}`,
           )
         : m(
-            msg(
-              "{count, plural, one {Removed the star from {count} source} other {Removed the star from {count} sources}}",
-              { count: changed },
-            ),
+            msg`${plural({ count: changed }, { one: part`Removed the star from ${{ count: changed }} source`, other: part`Removed the star from ${{ count: changed }} sources` })}`,
           )
       : change.readingStatus === "read"
         ? m(
-            msg(
-              "{count, plural, one {Marked {count} source read} other {Marked {count} sources read}}",
-              { count: changed },
-            ),
+            msg`${plural({ count: changed }, { one: part`Marked ${{ count: changed }} source read`, other: part`Marked ${{ count: changed }} sources read` })}`,
           )
         : m(
-            msg(
-              "{count, plural, one {Marked {count} source unread} other {Marked {count} sources unread}}",
-              { count: changed },
-            ),
+            msg`${plural({ count: changed }, { one: part`Marked ${{ count: changed }} source unread`, other: part`Marked ${{ count: changed }} sources unread` })}`,
           );
   return {
     title,
     ...(missing > 0
       ? {
           description: m(
-            msg(
-              "{count, plural, =1 {1 source is no longer in the Library.} other {{count} sources are no longer in the Library.}}",
-              { count: missing },
-            ),
+            msg`${plural({ count: missing }, { "=1": "1 source is no longer in the Library.", other: part`${{ count: missing }} sources are no longer in the Library.` })}`,
           ),
         }
       : {}),

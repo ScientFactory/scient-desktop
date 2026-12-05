@@ -1,10 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 import { resolveChatCanvasLayout, type ChatCanvasPreview } from "./chatCanvasLayout";
-import { resizePreviewMiniPlayer } from "../preview/previewMiniPlayerLayout";
 import { resolveThreadDetailsCardLayout } from "./threadDetailsCardLayout";
 const preview: ChatCanvasPreview = {
   key: "browser:one",
-  width: 320,
+  width: null,
   position: null,
   source: {
     width: 1600,
@@ -87,64 +86,17 @@ describe("chat canvas layout", () => {
       }).frame!.x,
     ).toBe(672);
   });
-  it("keeps a large player when clearing the full card would leave no readable chat", () => {
-    const container = {
-      width: 1584,
-      height: 988,
-    };
-    const source = {
-      width: 1000,
-      height: 1523,
-    };
-    const layout = (width: number) => {
-      const resized = resizePreviewMiniPlayer({
-        start: {
-          x: 1332,
-          y: 610,
-          width: 240,
-          height: 366,
-        },
-        direction: "northwest",
-        delta: {
-          x: 240 - width,
-          y: ((240 - width) * source.height) / source.width,
-        },
-        container,
-        source,
+  it("reflows chat beside a preview only once the canvas fits the minimum side-by-side layout", () => {
+    const at = (width: number) =>
+      resolve(width, {
+        ...preview,
+        width: 240,
+        position: { x: width - 252, y: 200 },
       });
-      return resolveChatCanvasLayout({
-        container,
-        maxChatWidth: 736,
-        composerHeight: 206,
-        detailsCard: {
-          left: 1260,
-          right: 1572,
-          bottom: 339,
-        },
-        preview: {
-          ...preview,
-          width: resized.width,
-          position: resized,
-          source,
-        },
-      });
-    };
-    const shifted = layout(460);
-    expect(shifted.frame!.width).toBe(460);
-    expect(shifted.chat.left).toBeLessThan(424);
-    expect(shifted.overlapsDetailsCard).toBe(false);
-    expectClear(shifted);
-    const narrowed = layout(560);
-    expect(narrowed.frame!.width).toBe(560);
-    expect(narrowed.chat.width).toBe(656);
-    expect(narrowed.overlapsDetailsCard).toBe(false);
-    expectClear(narrowed);
-    const grown = layout(600);
-    expect(grown.frame!.width).toBe(600);
-    expect(grown.overlapsDetailsCard).toBe(true);
-    expect(grown.overlapsChat).toBe(false);
-    expectClear(grown);
-    expect(layout(560)).toEqual(narrowed);
+    expect(at(924).chat).toEqual(resolve(924, null).chat);
+    expect(at(924).overlapsChat).toBe(true);
+    expect(at(925).chat).toMatchObject({ left: 20, width: 641 });
+    expectClear(at(925));
   });
 });
 describe("workspace card beside chat", () => {

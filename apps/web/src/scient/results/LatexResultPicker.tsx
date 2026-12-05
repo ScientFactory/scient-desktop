@@ -35,10 +35,7 @@ export function LatexResultPicker(props: {
   const gt = useGT();
   // LaTeX's braces would read as ICU placeholders, so the commands go in as values.
   const preambleRefused = (line: string) =>
-    gt("The preamble could not be changed. Add {line} before {beginDocument}, then try again.", {
-      line,
-      beginDocument: String.raw`\begin{document}`,
-    });
+    gt`The preamble could not be changed. Add ${{ line }} before ${{ beginDocument: String.raw`\begin{document}` }}, then try again.`;
   // A picker closed while its result was being placed must not edit the document afterwards.
   const open = useRef(true);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- marks the picker closed on unmount so a pending placement does not edit the document
@@ -50,7 +47,7 @@ export function LatexResultPicker(props: {
   }, []);
 
   const pick = async (choice: ResultChoice): Promise<string | null> => {
-    if (!canPlace) return gt("You don't have permission to add files to this project.");
+    if (!canPlace) return gt`You don't have permission to add files to this project.`;
     const result = await place({
       environmentId: props.environmentId,
       input: {
@@ -63,12 +60,12 @@ export function LatexResultPicker(props: {
       },
     });
     if (result._tag !== "Success")
-      return resultErrorMessage(result, gt("The result could not be placed in the project."));
+      return resultErrorMessage(result, gt`The result could not be placed in the project.`);
     const placed = result.value;
     let preambleChanged = false;
     window.dispatchEvent(new Event(RESULTS_PLACED_EVENT));
     if (!(await props.prepareFiles(placed.files)))
-      return gt("The placed files could not be read yet. Try again in a moment.");
+      return gt`The placed files could not be read yet. Try again in a moment.`;
     if (!open.current) return null;
     for (const name of placed.packages)
       if (
@@ -84,13 +81,9 @@ export function LatexResultPicker(props: {
       return props.insertBlock(placed.insert.source)
         ? null
         : preambleChanged
-          ? gt(
-              "This spot cannot take a block. Place the cursor between paragraphs, then try again. Any preamble line Scient added stays; it does nothing until a result uses it.",
-            )
-          : gt(
-              "This spot cannot take a block. Place the cursor between paragraphs, then try again.",
-            );
-    if (placed.macro === null) return gt("The result could not be placed in the project.");
+          ? gt`This spot cannot take a block. Place the cursor between paragraphs, then try again. Any preamble line Scient added stays; it does nothing until a result uses it.`
+          : gt`This spot cannot take a block. Place the cursor between paragraphs, then try again.`;
+    if (placed.macro === null) return gt`The result could not be placed in the project.`;
     if (
       placed.preambleInput !== null &&
       // The values file's own first line shows it is included; a definition of the same name in
@@ -103,10 +96,7 @@ export function LatexResultPicker(props: {
       return preambleRefused(placed.preambleInput);
     return props.insertMacro({ ...placed.macro, source: placed.insert.source })
       ? null
-      : gt(
-          "Place the cursor in ordinary text, then try again. The {input} line Scient added to the preamble stays; it does nothing until a result uses it.",
-          { input: String.raw`\input` },
-        );
+      : gt`Place the cursor in ordinary text, then try again. The ${{ input: String.raw`\input` }} line Scient added to the preamble stays; it does nothing until a result uses it.`;
   };
 
   return (

@@ -280,8 +280,9 @@ export interface CheckpointServiceV2Shape {
   readonly capturesSoFar: (cwd: string) => Effect.Effect<number>;
   /**
    * A tracked repository's checkpoint for a run, with the baseline before it unless that is
-   * already recorded. None when the run left the repository as it found it, which costs one
-   * status and writes nothing: a project can track dozens of repositories a turn never touches.
+   * already recorded. None when the run left the repository as it found it, which costs a status
+   * and, with uncommitted work in it, a copied ref instead of a capture: a project can track
+   * dozens of repositories a turn never touches.
    */
   readonly captureRepository: (input: {
     readonly scope: OrchestrationV2CheckpointScope;
@@ -543,7 +544,20 @@ export const layer: Layer.Layer<
       repositoryStates.set(scopeId, { ...state, seenAt });
     });
 
-    const captureScopeBaseline = (input: {
+    const skipBaselineAfterRepeatedTimeouts = Effect.fnUntraced(function* (input: {
+      readonly scope: OrchestrationV2CheckpointScope;
+      readonly ordinalWithinScope: number;
+    }) {
+      const timeouts = yield* Cache.getOption(captureTimeouts, input.scope.cwd);
+      if (Option.isNone(timeouts) || timeouts.value < 2) return false;
+      yield* Effect.logWarning(
+        "orchestration V2 checkpoint baseline skipped after repeated capture timeouts",
+        { scopeId: input.scope.id, ordinalWithinScope: input.ordinalWithinScope },
+      );
+      return true;
+    });
+
+    const captureScopeBaselineLocked = (input: {
       readonly scope: OrchestrationV2CheckpointScope;
       readonly ordinalWithinScope: number;
       readonly excludePaths: ReadonlyArray<string> | undefined;
@@ -568,13 +582,7 @@ export const layer: Layer.Layer<
             return;
           }
 
-          const timeouts = yield* Cache.getOption(captureTimeouts, input.scope.cwd);
-          if (Option.isSome(timeouts) && timeouts.value >= 2) {
-            return yield* Effect.logWarning(
-              "orchestration V2 checkpoint baseline skipped after repeated capture timeouts",
-              { scopeId: input.scope.id, ordinalWithinScope: input.ordinalWithinScope },
-            );
-          }
+          if (yield* skipBaselineAfterRepeatedTimeouts(input)) return;
 
           yield* captureWorkspaceCheckpoint(
             {
@@ -599,6 +607,19 @@ export const layer: Layer.Layer<
             }),
         ),
       );
+
+    // With no ref to copy, the skip needs no lock: waiting on another thread's capture only to
+    // learn it would hold this turn start for that capture's whole timeout.
+    const captureScopeBaseline = Effect.fnUntraced(function* (
+      input: Parameters<typeof captureScopeBaselineLocked>[0],
+    ) {
+      // SCIENT-FORK:START — Scient's baselines never copy a source ref, so the skip always applies.
+      if (yield* skipBaselineAfterRepeatedTimeouts(input)) {
+        return;
+      }
+      // SCIENT-FORK:END
+      return yield* captureScopeBaselineLocked(input);
+    });
 
     // A clean repository is only noted, which costs one status. One with uncommitted work is
     // snapshotted now, before the turn can change it.
@@ -1146,6 +1167,25 @@ export const layer: Layer.Layer<
             scopeId: id,
             ordinalWithinScope: baselineOrdinal,
           });
+          // Uncommitted work the turn left alone is the baseline's snapshot again, so its ref is
+          // copied instead of every file being staged: most repositories of a turn are untouched.
+          if (
+            cleanHead === null &&
+            cleanAtStart === null &&
+            (yield* checkpointStore
+              .copyCheckpointRefIfUnchanged({
+                cwd,
+                fromCheckpointRef: baselineRef,
+                toCheckpointRef: yield* checkpointRefFor({
+                  scopeId: id,
+                  ordinalWithinScope: input.ordinalWithinScope,
+                }),
+                ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
+              })
+              .pipe(Effect.orElseSucceed(() => false)))
+          ) {
+            return unchanged;
+          }
           const baselineExists = yield* checkpointStore
             .hasCheckpointRef({ cwd, checkpointRef: baselineRef })
             .pipe(Effect.orElseSucceed(() => false));

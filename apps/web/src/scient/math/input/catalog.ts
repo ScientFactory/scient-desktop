@@ -1,4 +1,4 @@
-import { decodeMsg, msg } from "gt-react";
+import { mFallback, msg } from "gt-react";
 
 /** Commands are editor independent. Templates use | for an empty caret slot,
  * and @ for the current selection. Neither marker is written to the document. */
@@ -13,14 +13,14 @@ export interface MathCommand {
 }
 
 export const MATH_GROUP_LABELS = {
-  Greek: msg("Greek", { $context: "math palette group" }),
-  Operators: msg("Operators", { $context: "math palette group" }),
-  Relations: msg("Relations", { $context: "math palette group" }),
-  Arrows: msg("Arrows", { $context: "math palette group" }),
-  Structures: msg("Structures", { $context: "math palette group" }),
-  Accents: msg("Accents", { $context: "math palette group" }),
-  Delimiters: msg("Delimiters", { $context: "math palette group" }),
-  Matrices: msg("Matrices", { $context: "math palette group" }),
+  Greek: msg({ context: "math palette group" })`Greek`,
+  Operators: msg({ context: "math palette group" })`Operators`,
+  Relations: msg({ context: "math palette group" })`Relations`,
+  Arrows: msg({ context: "math palette group" })`Arrows`,
+  Structures: msg({ context: "math palette group" })`Structures`,
+  Accents: msg({ context: "math palette group" })`Accents`,
+  Delimiters: msg({ context: "math palette group" })`Delimiters`,
+  Matrices: msg({ context: "math palette group" })`Matrices`,
 };
 
 const greek: readonly [string, string, string][] = [
@@ -283,7 +283,7 @@ export function matchingMathCommands(
   const needle = query.replace(/^\\/u, "").toLowerCase();
   return MATH_COMMANDS.filter(
     ({ label, completion }) =>
-      `${decodeMsg(label)} ${completion ?? ""}`.toLowerCase().includes(needle) ||
+      `${mFallback(label)} ${completion ?? ""}`.toLowerCase().includes(needle) ||
       (translate?.(label).toLowerCase().includes(needle) ?? false),
   );
 }

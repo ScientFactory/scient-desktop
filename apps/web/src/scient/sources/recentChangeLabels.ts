@@ -1,5 +1,5 @@
 import type { ScientSourcesRecentChange } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
@@ -15,27 +15,27 @@ export const RECENT_CHANGES_LABELS = {
   reloadFailed: msg("The list could not be read again, so it may be out of date."),
   tryAgain: msg("Try again"),
   noOlder: msg("Showing the newest 400."),
-  undo: msg("Undo", { $context: "verb, button that undoes a change" }),
-  restore: msg("Restore", { $context: "verb, button" }),
+  undo: msg({ context: "verb, button that undoes a change" })`Undo`,
+  restore: msg({ context: "verb, button" })`Restore`,
   showSources: msg("Show sources"),
   showOlder: msg("Show older changes"),
-  undone: msg("Undone", { $context: "state of a change that was undone" }),
+  undone: msg({ context: "state of a change that was undone" })`Undone`,
   restored: msg("No earlier Library is kept"),
   nothingAdded: msg("Nothing was new"),
   addKept: msg("Add its sources"),
   putBack: msg("Put it back"),
   importRest: msg("Import the rest"),
   importedSources: msg("Sources from this import"),
-  notBrought: msg("Not brought", { $context: "items not imported" }),
+  notBrought: msg({ context: "items not imported" })`Not brought`,
   notBroughtNone: msg("The record of what was not brought is no longer there."),
-  showThese: msg("Show", { $context: "verb, shows the sources a line lists" }),
+  showThese: msg({ context: "verb, shows the sources a line lists" })`Show`,
   packageImports: msg("Package imports"),
   openPackageImports: msg("Show package imports"),
 } as const;
 
 const count = (value: number) => value.toLocaleString();
 const quoted = (title: string | null, resolve: MessageResolver) =>
-  resolve(msg("“{title}”", { title: title?.trim() || resolve(msg("Untitled source")) }));
+  resolve(msg`“${{ title: title?.trim() || resolve(msg("Untitled source")) }}”`);
 
 const INTAKE_WORDS: Record<
   Extract<ScientSourcesRecentChange, { kind: "import" }>["intake"],
@@ -58,7 +58,7 @@ export function recentChangeBy(
 ): string {
   const when = byLine(change.by, change.at, resolve, now);
   return change.kind === "merge" && change.automatic
-    ? resolve(msg("Automatic merge · {when}", { when }))
+    ? resolve(msg`Automatic merge · ${{ when }}`)
     : when;
 }
 
@@ -67,49 +67,43 @@ function bulkEditSentence(
   resolve: MessageResolver,
 ) {
   const collection = (name: string | null) =>
-    name ? resolve(msg("the collection {name}", { name })) : resolve(msg("a deleted collection"));
+    name ? resolve(msg`the collection ${{ name }}`) : resolve(msg("a deleted collection"));
   const parts = [
     ...(change.tagsAdded.length === 0
       ? []
       : [
           change.tagsAdded.length === 1
-            ? resolve(msg("added the tag {name}", { name: change.tagsAdded[0]! }))
-            : resolve(msg("added {count} tags", { count: change.tagsAdded.length })),
+            ? resolve(msg`added the tag ${{ name: change.tagsAdded[0]! }}`)
+            : resolve(msg`added ${{ count: change.tagsAdded.length }} tags`),
         ]),
     ...(change.tagsRemoved.length === 0
       ? []
       : [
           change.tagsRemoved.length === 1
-            ? resolve(msg("removed the tag {name}", { name: change.tagsRemoved[0]! }))
-            : resolve(msg("removed {count} tags", { count: change.tagsRemoved.length })),
+            ? resolve(msg`removed the tag ${{ name: change.tagsRemoved[0]! }}`)
+            : resolve(msg`removed ${{ count: change.tagsRemoved.length }} tags`),
         ]),
     ...(change.typeChanged > 0 ? [resolve(msg("changed the type"))] : []),
     ...change.collections.flatMap((entry) => [
       ...(entry.added > 0
-        ? [resolve(msg("added to {collection}", { collection: collection(entry.name) }))]
+        ? [resolve(msg`added to ${{ collection: collection(entry.name) }}`)]
         : []),
       ...(entry.removed > 0
-        ? [resolve(msg("removed from {collection}", { collection: collection(entry.name) }))]
+        ? [resolve(msg`removed from ${{ collection: collection(entry.name) }}`)]
         : []),
     ]),
   ];
   const what =
     parts.length > 0
       ? parts.join(", ")
-      : resolve(msg("edited", { $context: "what a bulk edit did to sources" }));
+      : resolve(msg({ context: "what a bulk edit did to sources" })`edited`);
   const sentence = resolve(
-    msg("{what}: {count, plural, one {{shown} source} other {{shown} sources}}", {
-      what: `${what[0]!.toUpperCase()}${what.slice(1)}`,
-      count: change.sourceCount,
-      shown: count(change.sourceCount),
-    }),
+    msg`${{ what: `${what[0]!.toUpperCase()}${what.slice(1)}` }}: ${plural({ count: change.sourceCount }, { one: part`${{ shown: count(change.sourceCount) }} source`, other: part`${{ shown: count(change.sourceCount) }} sources` })}`,
   );
   // Only the latest 250 requests are kept, so an old, large edit can have lost its first ones.
   return change.partsMissing
     ? resolve(
-        msg("{sentence} (the rest of a larger edit; its earlier part is no longer on record)", {
-          sentence,
-        }),
+        msg`${{ sentence }} (the rest of a larger edit; its earlier part is no longer on record)`,
       )
     : sentence;
 }
@@ -124,10 +118,7 @@ export function recentChangeSentence(
       return bulkEditSentence(change, resolve);
     case "merge":
       return resolve(
-        msg("Merged {merged} into {kept}", {
-          merged: quoted(change.mergedTitle, resolve),
-          kept: quoted(change.keptTitle, resolve),
-        }),
+        msg`Merged ${{ merged: quoted(change.mergedTitle, resolve) }} into ${{ kept: quoted(change.keptTitle, resolve) }}`,
       );
     case "import": {
       const here = change.available;
@@ -135,89 +126,51 @@ export function recentChangeSentence(
       return [
         change.outcome === "cancelled"
           ? resolve(
-              msg(
-                "{count, plural, one {Import stopped: imported {shown} source from {from}} other {Import stopped: imported {shown} sources from {from}}}",
-                { count: change.imported, shown: count(change.imported), from },
-              ),
+              msg`${plural({ count: change.imported }, { one: part`Import stopped: imported ${{ shown: count(change.imported) }} source from ${{ from }}`, other: part`Import stopped: imported ${{ shown: count(change.imported) }} sources from ${{ from }}` })}`,
             )
           : resolve(
-              msg(
-                "{count, plural, one {Imported {shown} source from {from}} other {Imported {shown} sources from {from}}}",
-                { count: change.imported, shown: count(change.imported), from },
-              ),
+              msg`${plural({ count: change.imported }, { one: part`Imported ${{ shown: count(change.imported) }} source from ${{ from }}`, other: part`Imported ${{ shown: count(change.imported) }} sources from ${{ from }}` })}`,
             ),
-        ...(change.failed > 0
-          ? [resolve(msg("{count} failed", { count: count(change.failed) }))]
-          : []),
+        ...(change.failed > 0 ? [resolve(msg`${{ count: count(change.failed) }} failed`)] : []),
         ...(change.remaining
-          ? [resolve(msg("{count} still to import", { count: count(change.remaining) }))]
+          ? [resolve(msg`${{ count: count(change.remaining) }} still to import`)]
           : []),
         // Merged or removed since: the count a person sees after Show would otherwise look wrong.
         ...(here < change.imported
-          ? [resolve(msg("{count} in the Library now", { count: count(here) }))]
+          ? [resolve(msg`${{ count: count(here) }} in the Library now`)]
           : []),
       ].join(" · ");
     }
     case "trash":
-      return resolve(msg("Moved {title} to the Trash", { title: quoted(change.title, resolve) }));
+      return resolve(msg`Moved ${{ title: quoted(change.title, resolve) }} to the Trash`);
     case "restore":
       return change.putBack
         ? resolve(
-            msg(
-              "{count, plural, one {Put back the Library that was replaced on {day}: {shown} source} other {Put back the Library that was replaced on {day}: {shown} sources}}",
-              {
-                day: dayLabel(change.backupCreatedAt),
-                count: change.sources,
-                shown: count(change.sources),
-              },
-            ),
+            msg`${plural({ count: change.sources }, { one: part`Put back the Library that was replaced on ${{ day: dayLabel(change.backupCreatedAt) }}: ${{ shown: count(change.sources) }} source`, other: part`Put back the Library that was replaced on ${{ day: dayLabel(change.backupCreatedAt) }}: ${{ shown: count(change.sources) }} sources` })}`,
           )
         : resolve(
-            msg(
-              "{count, plural, one {Restored the Library from the backup of {day}: {shown} source} other {Restored the Library from the backup of {day}: {shown} sources}}",
-              {
-                day: dayLabel(change.backupCreatedAt),
-                count: change.sources,
-                shown: count(change.sources),
-              },
-            ),
+            msg`${plural({ count: change.sources }, { one: part`Restored the Library from the backup of ${{ day: dayLabel(change.backupCreatedAt) }}: ${{ shown: count(change.sources) }} source`, other: part`Restored the Library from the backup of ${{ day: dayLabel(change.backupCreatedAt) }}: ${{ shown: count(change.sources) }} sources` })}`,
           );
     case "join": {
       const from =
         change.from === "backup" && change.backupCreatedAt
-          ? resolve(msg("the backup of {day}", { day: dayLabel(change.backupCreatedAt) }))
+          ? resolve(msg`the backup of ${{ day: dayLabel(change.backupCreatedAt) }}`)
           : change.from === "backup"
             ? resolve(msg("a backup"))
             : resolve(msg("the Library a restore replaced"));
       return [
         change.state === "stopped"
           ? resolve(
-              msg(
-                "{count, plural, one {Stopped part way: added {shown} source from {from}} other {Stopped part way: added {shown} sources from {from}}}",
-                { count: change.added, shown: count(change.added), from },
-              ),
+              msg`${plural({ count: change.added }, { one: part`Stopped part way: added ${{ shown: count(change.added) }} source from ${{ from }}`, other: part`Stopped part way: added ${{ shown: count(change.added) }} sources from ${{ from }}` })}`,
             )
           : resolve(
-              msg(
-                "{count, plural, one {Added {shown} source from {from}} other {Added {shown} sources from {from}}}",
-                { count: change.added, shown: count(change.added), from },
-              ),
+              msg`${plural({ count: change.added }, { one: part`Added ${{ shown: count(change.added) }} source from ${{ from }}`, other: part`Added ${{ shown: count(change.added) }} sources from ${{ from }}` })}`,
             ),
         ...(change.different > 0
-          ? [
-              resolve(
-                msg("{count} that both hold left as here", { count: count(change.different) }),
-              ),
-            ]
+          ? [resolve(msg`${{ count: count(change.different) }} that both hold left as here`)]
           : []),
         ...(change.removedHere > 0
-          ? [
-              resolve(
-                msg("{count} removed here not brought back", {
-                  count: count(change.removedHere),
-                }),
-              ),
-            ]
+          ? [resolve(msg`${{ count: count(change.removedHere) }} removed here not brought back`)]
           : []),
       ].join(" · ");
     }
@@ -226,10 +179,7 @@ export function recentChangeSentence(
 
 const undoneLeft = (left: number, resolve: MessageResolver) =>
   resolve(
-    msg(
-      "{count, plural, one {Undone; {shown} changed since and was left} other {Undone; {shown} changed since and were left}}",
-      { count: left, shown: count(left) },
-    ),
+    msg`${plural({ count: left }, { one: part`Undone; ${{ shown: count(left) }} changed since and was left`, other: part`Undone; ${{ shown: count(left) }} changed since and were left` })}`,
   );
 
 /** What stands instead of an action, when the change has none to offer now. */
@@ -268,10 +218,7 @@ export function recentChangeDetail(
 ): string | null {
   return change.kind === "restore" && change.kept
     ? resolve(
-        msg(
-          "{count, plural, one {The Library that was here ({shown} source) is kept in {path}} other {The Library that was here ({shown} sources) is kept in {path}}}",
-          { count: change.kept.sources, shown: count(change.kept.sources), path: change.kept.path },
-        ),
+        msg`${plural({ count: change.kept.sources }, { one: part`The Library that was here (${{ shown: count(change.kept.sources) }} source) is kept in ${{ path: change.kept.path }}`, other: part`The Library that was here (${{ shown: count(change.kept.sources) }} sources) is kept in ${{ path: change.kept.path }}` })}`,
       )
     : null;
 }

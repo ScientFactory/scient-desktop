@@ -26,7 +26,7 @@ export function RoomAgentToggle({
             // Shaped and hovered like the microphone beside it; blue while it is on.
             variant={on ? "ghost-primary" : "ghost"}
             className="shrink-0"
-            aria-label={gt("Send straight to the agent")}
+            aria-label={gt`Send straight to the agent`}
             aria-pressed={on}
             onClick={() => onChange(!on)}
           />
@@ -35,7 +35,7 @@ export function RoomAgentToggle({
         <BotIcon />
       </TooltipTrigger>
       <TooltipPopup side="top">
-        {on ? gt("Messages go straight to the agent") : gt("Send straight to the agent")}
+        {on ? gt`Messages go straight to the agent` : gt`Send straight to the agent`}
       </TooltipPopup>
     </Tooltip>
   );

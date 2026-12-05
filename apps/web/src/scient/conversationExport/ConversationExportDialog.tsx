@@ -168,7 +168,7 @@ function ConversationExportDialog({ request }: { readonly request: OpenRequest }
                 ? {}
                 : {
                     actionProps: {
-                      children: m(msg("Open", { $context: "verb, opens the exported file" })),
+                      children: m(msg({ context: "verb, opens the exported file" })`Open`),
                       // A sidebar export's conversation may not be the one on screen.
                       onClick: () => showInOwningThread(navigate, threadRef, open),
                     },
@@ -177,7 +177,7 @@ function ConversationExportDialog({ request }: { readonly request: OpenRequest }
               produced.warnings.length > 0
                 ? {
                     type: "warning",
-                    title: m(msg("{title} with notes", { title: produced.title })),
+                    title: m(msg`${{ title: produced.title }} with notes`),
                     description: produced.warnings.map((warning) => warning.message).join("\n"),
                     ...openAction,
                   }
@@ -258,7 +258,7 @@ function ConversationExportDialog({ request }: { readonly request: OpenRequest }
               </T>
             </DialogTitle>
             {registration ? (
-              <ExportInfoButton label={gt("About {format} export", { format: label })}>
+              <ExportInfoButton label={gt`About ${{ format: label }} export`}>
                 {messages(registration.about)}
               </ExportInfoButton>
             ) : null}
@@ -497,7 +497,7 @@ function ConversationExportForm(props: {
       ) : null}
 
       {warnings.length > 0 ? (
-        <ul className="flex flex-col gap-1" aria-label={gt("Export warnings")}>
+        <ul className="flex flex-col gap-1" aria-label={gt`Export warnings`}>
           {warnings.map((warning) => (
             <li key={warning} className="flex items-start gap-1.5 text-warning text-xs">
               <TriangleAlertIcon aria-hidden className="mt-px size-3.5 shrink-0" />

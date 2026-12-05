@@ -1,4 +1,3 @@
-import { ProviderSessionManagerV2 } from "../../../orchestration-v2/ProviderSessionManager.ts";
 import {
   OrchestratorMcpEnvironmentTarget,
   ScheduledTaskId,
@@ -58,7 +57,6 @@ const ThreadOrganizeTool = Tool.make("scient_thread_organize", {
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,
   dependencies: [
-    ProviderSessionManagerV2,
     McpInvocationContext.McpInvocationContext,
     ThreadManagementService.ThreadManagementService,
     SecureRandom.SecureRandom,
@@ -73,7 +71,6 @@ const commandTool = {
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,
   dependencies: [
-    ProviderSessionManagerV2,
     McpInvocationContext.McpInvocationContext,
     ThreadManagementService.ThreadManagementService,
     SecureRandom.SecureRandom,

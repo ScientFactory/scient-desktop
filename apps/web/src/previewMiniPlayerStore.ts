@@ -58,8 +58,6 @@ export interface PreviewMiniPlayerState {
   readonly position: PreviewMiniPlayerPosition | null;
   /** Browser height is derived from the live source ratio; artifacts retain free sizing. */
   readonly size: PreviewMiniPlayerSize | null;
-  /** Whether the last gesture was a drag or a resize; the chat lane reads it. */
-  readonly lastInteraction: "drag" | "resize";
 }
 
 interface PreviewMiniPlayerStoreState {
@@ -148,7 +146,7 @@ export const usePreviewMiniPlayerStore = create<PreviewMiniPlayerStoreState>()((
       return {
         byThreadKey: {
           ...state.byThreadKey,
-          [threadKey]: { ...current, position, lastInteraction: "drag" },
+          [threadKey]: { ...current, position },
         },
       };
     }),
@@ -161,7 +159,7 @@ export const usePreviewMiniPlayerStore = create<PreviewMiniPlayerStoreState>()((
       return {
         byThreadKey: {
           ...state.byThreadKey,
-          [threadKey]: { ...current, size, lastInteraction: "resize" },
+          [threadKey]: { ...current, size },
         },
       };
     }),
@@ -181,12 +179,7 @@ export const usePreviewMiniPlayerStore = create<PreviewMiniPlayerStoreState>()((
       return {
         byThreadKey: {
           ...state.byThreadKey,
-          [threadKey]: {
-            ...current,
-            position: rect.position,
-            size: rect.size,
-            lastInteraction: "resize",
-          },
+          [threadKey]: { ...current, position: rect.position, size: rect.size },
         },
       };
     }),

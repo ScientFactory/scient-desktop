@@ -678,7 +678,7 @@ Upstream's reader shows a handoff item's short label, not its saved summary. Sci
 narrow tool for that gap: `scient_handoff_summary_read({threadId, contextHandoffId, textOffset})`
 returns 20,000-character pages of a retained summary with `nextTextOffset` (null at the end).
 History delivery names it, with both IDs, when a summary is too large to include. It needs only the
-`threads:read` grant, reads the caller or a non-deleted thread in the caller's project, never
+`threads:read` grant, reads the caller or any non-deleted thread, withholds webhook tokens, never
 acknowledges or starts work, and is annotated read-only. The former general `scient_thread_read`
 history reader is retired; its name is not a callable alias.
 

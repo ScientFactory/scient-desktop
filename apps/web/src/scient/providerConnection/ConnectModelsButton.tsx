@@ -98,7 +98,7 @@ function ConnectModelsDialog({
           }
         >
           <DialogHeader>
-            <DialogTitle>{accountContent ? gt("Connect models") : gt("Custom models")}</DialogTitle>
+            <DialogTitle>{accountContent ? gt`Connect models` : gt`Custom models`}</DialogTitle>
             <DialogDescription className="sr-only">
               <T>Connect models to this agent.</T>
             </DialogDescription>

@@ -214,12 +214,13 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
           subagent: request.subagent === true,
         },
         client: undefined,
-        // SCIENT-FORK:START — the caller's explicit grant is the whole grant; no base
-        // orchestration/worktree/pull-requests is added behind it.
-        capabilities: new Set<McpInvocationContext.McpCapability>(
-          request.capabilities ?? (browserToolsAvailable ? (["preview"] as const) : []),
-        ),
-        // SCIENT-FORK:END
+        capabilities: new Set<McpInvocationContext.McpCapability>([
+          "orchestration",
+          "worktree",
+          "pull-requests",
+          "issues",
+          ...(request.capabilities ?? (browserToolsAvailable ? (["preview"] as const) : [])),
+        ]),
         // SCIENT-FORK:START Scient Extensions connectors
         connectorIds: new Set(connectors.map((connector) => connector.connectorId)),
         // SCIENT-FORK:END

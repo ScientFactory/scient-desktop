@@ -187,7 +187,7 @@ export function LatexVisualSourcePane(
       ) : (
         <div role="status" className="p-3 text-sm text-muted-foreground">
           {query.error ??
-            (admissionError ? gt("Could not open the source file.") : gt("Opening source…"))}
+            (admissionError ? gt`Could not open the source file.` : gt`Opening source…`)}
         </div>
       )}
     </div>

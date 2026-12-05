@@ -1,22 +1,22 @@
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { ComputeResultCause, ComputeResultParameter } from "@t3tools/contracts";
 import type { ResultReferenceState } from "@t3tools/shared/computeResults";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
-const CAUSE_TEXT: Record<ComputeResultCause["kind"], string> = {
-  "script-changed": msg("{path} changed since this run"),
-  "script-missing": msg("{path} is missing"),
-  "script-unconfirmed": msg("Notebook source unconfirmed"),
-  "input-changed": msg("{path} changed since this run"),
-  "input-missing": msg("{path} is missing"),
-  "input-changed-during-run": msg("{path} changed while the script was running"),
-  "lockfile-changed": msg("Environment may differ ({path} changed since this run)"),
+const CAUSE_TEXT: Record<ComputeResultCause["kind"], (path: string) => string | Msg> = {
+  "script-changed": (path) => msg`${{ path }} changed since this run`,
+  "script-missing": (path) => msg`${{ path }} is missing`,
+  "script-unconfirmed": () => msg("Notebook source unconfirmed"),
+  "input-changed": (path) => msg`${{ path }} changed since this run`,
+  "input-missing": (path) => msg`${{ path }} is missing`,
+  "input-changed-during-run": (path) => msg`${{ path }} changed while the script was running`,
+  "lockfile-changed": (path) => msg`Environment may differ (${{ path }} changed since this run)`,
 };
 
 export const resultCauseText = (cause: ComputeResultCause, resolve: MessageResolver = m) =>
-  resolve(CAUSE_TEXT[cause.kind], { path: cause.path });
+  resolve(CAUSE_TEXT[cause.kind](cause.path));
 
 /** `msg()` strings: resolve them with `useMessages()` where they show. */
 export const RESULT_STATE_LABEL: Record<ResultReferenceState, string> = {

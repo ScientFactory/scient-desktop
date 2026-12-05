@@ -9,7 +9,7 @@ import {
   type ForkContextHandoffSize,
 } from "@t3tools/contracts";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { useState } from "react";
 
 import { SettingsRow, SettingsSection } from "~/components/settings/settingsLayout";
@@ -25,11 +25,11 @@ import { usePrimaryEnvironmentId } from "~/state/environments";
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 
-const SIZE_LABELS: Record<ForkContextHandoffSize, string> = {
-  compact: msg("Compact", { $context: "size of the history a fork keeps" }),
-  standard: msg("Standard", { $context: "size of the history a fork keeps" }),
-  large: msg("Large", { $context: "size of the history a fork keeps" }),
-  maximum: msg("Maximum", { $context: "size of the history a fork keeps" }),
+const SIZE_LABELS: Record<ForkContextHandoffSize, string | Msg> = {
+  compact: msg({ context: "size of the history a fork keeps" })`Compact`,
+  standard: msg({ context: "size of the history a fork keeps" })`Standard`,
+  large: msg({ context: "size of the history a fork keeps" })`Large`,
+  maximum: msg({ context: "size of the history a fork keeps" })`Maximum`,
 };
 
 const SIZE_DESCRIPTIONS: Record<ForkContextHandoffSize, string> = {
@@ -66,16 +66,16 @@ function EnvironmentForkContextSettings({ environmentId }: { environmentId: Envi
     });
     if (result._tag === "Failure") {
       const cause = squashAtomCommandFailure(result);
-      setFailure(cause instanceof Error ? cause.message : gt("The setting could not be saved."));
+      setFailure(cause instanceof Error ? cause.message : gt`The setting could not be saved.`);
       return;
     }
     setFailure(null);
   };
 
   return (
-    <SettingsSection id="forks" title={gt("Forks")}>
+    <SettingsSection id="forks" title={gt`Forks`}>
       <SettingsRow
-        title={gt("History in forked conversations")}
+        title={gt`History in forked conversations`}
         description={
           <>
             {m(SIZE_DESCRIPTIONS[size])}{" "}
@@ -95,7 +95,7 @@ function EnvironmentForkContextSettings({ environmentId }: { environmentId: Envi
               }
             }}
           >
-            <SelectTrigger size="sm" className="w-full sm:w-56" aria-label={gt("History in forks")}>
+            <SelectTrigger size="sm" className="w-full sm:w-56" aria-label={gt`History in forks`}>
               <SelectValue>
                 {(value: ForkContextHandoffSize | null) =>
                   m(SIZE_LABELS[value ?? DEFAULT_FORK_CONTEXT_HANDOFF_SIZE])

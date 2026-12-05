@@ -182,7 +182,7 @@ export function PlotlyChartDialog({
                   <MenuTrigger
                     render={
                       <Button
-                        aria-label={gt("More Plotly actions")}
+                        aria-label={gt`More Plotly actions`}
                         disabled={activeAction != null}
                         size="icon-sm"
                         type="button"
@@ -201,7 +201,7 @@ export function PlotlyChartDialog({
             <MenuPopup align="end" className="min-w-56">
               <MenuItem disabled={activeAction != null} onClick={handleCopySource}>
                 {actionNotice?.copiedKind === "source" ? <CheckIcon /> : <CopyIcon />}
-                {activeAction === "copy-source" ? gt("Copying source…") : gt("Copy source")}
+                {activeAction === "copy-source" ? gt`Copying source…` : gt`Copy source`}
               </MenuItem>
               <MenuItem onClick={() => downloadPlotlySource(source, title)}>
                 <FileBracesIcon />
@@ -233,7 +233,7 @@ export function PlotlyChartDialog({
                 }
               >
                 <ImageIcon />
-                {activeAction === "copy-png" ? gt("Copying image…") : gt("Copy current image")}
+                {activeAction === "copy-png" ? gt`Copying image…` : gt`Copy current image`}
               </MenuItem>
               <MenuItem
                 disabled={status !== "ready" || activeAction != null}
@@ -247,7 +247,7 @@ export function PlotlyChartDialog({
                 }
               >
                 <FileImageIcon />
-                {activeAction === "download-png" ? gt("Creating PNG…") : gt("Download current PNG")}
+                {activeAction === "download-png" ? gt`Creating PNG…` : gt`Download current PNG`}
               </MenuItem>
             </MenuPopup>
           </Menu>
@@ -299,9 +299,7 @@ export function PlotlyChartDialog({
                 setStatus("ready");
               }}
               onWebGlContextLost={() => {
-                setErrorMessage(
-                  gt("The graphics context was lost. Retry to recreate this figure."),
-                );
+                setErrorMessage(gt`The graphics context was lost. Retry to recreate this figure.`);
                 setStatus("error");
               }}
               parsed={parsed}

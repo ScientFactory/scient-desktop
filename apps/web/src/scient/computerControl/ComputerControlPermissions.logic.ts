@@ -1,5 +1,5 @@
 import type { ToolHostPermission } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
@@ -10,14 +10,14 @@ export const COMPUTER_CONTROL_PERMISSIONS: ReadonlyArray<ToolHostPermission> = [
 
 export const COMPUTER_CONTROL_PERMISSION_COPY: Record<
   ToolHostPermission,
-  { title: string; description: string }
+  { title: string | Msg; description: string }
 > = {
   "screen-recording": {
-    title: msg("Screen & System Audio Recording", { $context: "macOS privacy setting name" }),
+    title: msg({ context: "macOS privacy setting name" })`Screen & System Audio Recording`,
     description: msg("Lets the agent see the windows it works in."),
   },
   accessibility: {
-    title: msg("Accessibility", { $context: "macOS privacy setting name" }),
+    title: msg({ context: "macOS privacy setting name" })`Accessibility`,
     description: msg("Lets the agent read windows and click and type in them."),
   },
 };

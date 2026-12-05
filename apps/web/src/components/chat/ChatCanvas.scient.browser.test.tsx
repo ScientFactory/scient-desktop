@@ -42,7 +42,6 @@ function find(_fixture: _Fixture, open: boolean, previewX = 1548) {
           width: 240,
           source: { width: 240, height: 365 },
           position: { x: previewX, y: 12 },
-          lastInteraction: "drag",
         }}
         composerOverlayElement={null}
         detailsCardTopInset={open ? 48 : 0}

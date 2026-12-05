@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, type Msg, T, useGT, useMessages } from "gt-react";
 import { EllipsisIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -28,10 +28,10 @@ import { userTemplates } from "./userTemplates";
 
 type Place = keyof TemplateLayout;
 
-const PLACES: ReadonlyArray<{ readonly id: Place; readonly label: string }> = [
+const PLACES: ReadonlyArray<{ readonly id: Place; readonly label: string | Msg }> = [
   { id: "page", label: msg("On the page") },
-  { id: "more", label: msg("More", { $context: "templates under the More menu" }) },
-  { id: "hidden", label: msg("Hidden", { $context: "templates not offered" }) },
+  { id: "more", label: msg({ context: "templates under the More menu" })`More` },
+  { id: "hidden", label: msg({ context: "templates not offered" })`Hidden` },
 ];
 
 /**
@@ -68,8 +68,8 @@ export function TemplatesSettingsRow() {
     <>
       <SettingsRow
         id="new-document-template"
-        title={gt("Templates")}
-        description={gt("New documents start as {name}", { name: nameOf(defaultTemplate) })}
+        title={gt`Templates`}
+        description={gt`New documents start as ${{ name: nameOf(defaultTemplate) }}`}
         control={
           <Button
             type="button"
@@ -80,8 +80,8 @@ export function TemplatesSettingsRow() {
             onClick={() => setOpen((current) => !current)}
           >
             {open
-              ? gt("Done", { $context: "button, closes template management" })
-              : gt("Manage", { $context: "button, opens template management" })}
+              ? gt({ context: "button, closes template management" })`Done`
+              : gt({ context: "button, opens template management" })`Manage`}
           </Button>
         }
       />
@@ -110,7 +110,7 @@ export function TemplatesSettingsRow() {
                             type="button"
                             size="icon-xs"
                             variant="ghost-muted"
-                            aria-label={gt("{name} actions", { name: nameOf(id) })}
+                            aria-label={gt`${{ name: nameOf(id) }} actions`}
                           />
                         }
                       >
@@ -119,8 +119,8 @@ export function TemplatesSettingsRow() {
                       <MenuPopup align="end" className="min-w-36">
                         <MenuItem disabled={id === defaultTemplate} onClick={() => setDefault(id)}>
                           {id === defaultTemplate
-                            ? gt("Default", { $context: "this template is the default" })
-                            : gt("Set as default")}
+                            ? gt({ context: "this template is the default" })`Default`
+                            : gt`Set as default`}
                         </MenuItem>
                         {place.id === "hidden" ? (
                           <MenuItem
@@ -148,7 +148,7 @@ export function TemplatesSettingsRow() {
                                 )
                               }
                             >
-                              {place.id === "page" ? gt("Move to More") : gt("Move to page")}
+                              {place.id === "page" ? gt`Move to More` : gt`Move to page`}
                             </MenuItem>
                           </>
                         )}
@@ -188,9 +188,9 @@ export function TemplatesSettingsRow() {
       ) : null}
       <TemplateNameDialog
         open={renaming !== null}
-        title={gt("Rename template")}
+        title={gt`Rename template`}
         initialName={renaming === null ? "" : nameOf(renaming)}
-        actionFor={() => gt("Rename", { $context: "button, renames the template" })}
+        actionFor={() => gt({ context: "button, renames the template" })`Rename`}
         onSubmit={async (name) => {
           if (renaming !== null) await userTemplates.rename(renaming, name);
         }}

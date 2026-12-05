@@ -189,7 +189,7 @@ export function ExtensionsTopBar({
       {/* Fixed heights: the bar stays put whichever tab, kind or control is showing. */}
       <div className="flex min-h-9 flex-wrap items-center justify-between gap-3">
         <ToggleGroup
-          aria-label={gt("Extensions")}
+          aria-label={gt`Extensions`}
           variant="segmented"
           value={[tab]}
           onValueChange={(next) => {
@@ -210,7 +210,7 @@ export function ExtensionsTopBar({
       </div>
       <div className="flex min-h-8 flex-wrap items-center justify-between gap-3">
         <ToggleGroup
-          aria-label={gt("Show", { $context: "which kind of extension to list" })}
+          aria-label={gt({ context: "which kind of extension to list" })`Show`}
           variant="pill"
           size="sm"
           className="-ms-3"
@@ -347,7 +347,7 @@ export function SectionShowAllToggle({
         onExpandedChange(!expanded);
       }}
     >
-      {expanded ? gt("Show less") : gt("Show all {total}", { total })}
+      {expanded ? gt`Show less` : gt`Show all ${{ total }}`}
       <Icon aria-hidden />
     </Button>
   );

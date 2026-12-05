@@ -79,7 +79,7 @@ function LanguageEntry({
   const gt = useGT();
   const messages = useMessages();
   const row = { languageId, name, environmentId };
-  if (inventory.pending) return <LanguageRow {...row} detail={gt("Checking…")} />;
+  if (inventory.pending) return <LanguageRow {...row} detail={gt`Checking…`} />;
   if (runtime === undefined) return <LanguageRow {...row} comingSoon detail="" />;
   const status = computeLanguageStatus({
     language: runtime,
@@ -98,10 +98,10 @@ function LanguageEntry({
               <Button
                 size="xs"
                 variant="outline"
-                aria-label={gt("Get {name}", { name })}
+                aria-label={gt`Get ${{ name }}`}
                 render={<a href={status.getUrl} target="_blank" rel="noreferrer" />}
               >
-                {gt("Get", { $context: "verb, download a language" })} <ExternalLinkIcon />
+                {gt({ context: "verb, download a language" })`Get`} <ExternalLinkIcon />
               </Button>
             ),
           })}

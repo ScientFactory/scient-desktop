@@ -25,6 +25,7 @@ import { historicalMessage } from "./ScientHistoricalContext.ts";
 import {
   handoffByteCap,
   handoffCoverage,
+  limitCommandOutput,
   renderHistory,
   selectHistory,
 } from "@t3tools/provider-core/server/handoffBudget";
@@ -478,7 +479,7 @@ function makeLegacyImportSummary(items: ReadonlyArray<OrchestrationV2TurnItem>):
       case "assistant_message":
         return [{ label: "Assistant", body: item.text }];
       case "user_input_request": {
-        const message = "sourceOnly" in item ? null : historicalMessage(item);
+        const message = "sourceOnly" in item ? null : historicalMessage(limitCommandOutput(item));
         return message === null ? [] : [{ label: "User", body: message.text }];
       }
       default:
@@ -576,7 +577,8 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           ? { messages: [], omittedItems: 0, omittedItemIds: [], context: coverage }
           : selectHistory({
               messages: input.items.flatMap((item) => {
-                const message = "sourceOnly" in item ? null : historicalMessage(item);
+                const message =
+                  "sourceOnly" in item ? null : historicalMessage(limitCommandOutput(item));
                 return message === null ? [] : [message];
               }),
               coverage,
@@ -667,7 +669,8 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           ? { messages: [], omittedItems: 0, omittedItemIds: [], context: coverage }
           : selectHistory({
               messages: input.deltaItems.flatMap((item) => {
-                const message = "sourceOnly" in item ? null : historicalMessage(item);
+                const message =
+                  "sourceOnly" in item ? null : historicalMessage(limitCommandOutput(item));
                 return message === null ? [] : [message];
               }),
               coverage,
@@ -764,7 +767,8 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           ? { messages: [], omittedItems: 0, omittedItemIds: [], context: coverage }
           : selectHistory({
               messages: input.items.flatMap((item) => {
-                const message = "sourceOnly" in item ? null : historicalMessage(item);
+                const message =
+                  "sourceOnly" in item ? null : historicalMessage(limitCommandOutput(item));
                 return message === null
                   ? []
                   : [

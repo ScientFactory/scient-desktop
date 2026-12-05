@@ -1,7 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { FileTextIcon, RefreshCwIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 
 import latexLogo from "~/assets/documents/latex.svg";
@@ -102,15 +102,19 @@ const SEARCH_TARGET_FORMATS: Readonly<Record<string, DocumentFormat>> = {
 };
 
 const MARKDOWN_VIEWS = [
-  { id: "rich", label: msg("Rich", { $context: "Markdown editor view" }) },
-  { id: "source", label: msg("Source", { $context: "Markdown editor view" }) },
+  { id: "rich", label: msg({ context: "Markdown editor view" })`Rich` },
+  { id: "source", label: msg({ context: "Markdown editor view" })`Source` },
 ] as const;
 
 function OptionSelect<T extends string>(props: {
   readonly label: string;
   readonly value: T;
   readonly groups: ReadonlyArray<
-    ReadonlyArray<{ readonly id: T; readonly name: string; readonly description?: string }>
+    ReadonlyArray<{
+      readonly id: T;
+      readonly name: string | Msg;
+      readonly description?: string | Msg;
+    }>
   >;
   readonly onChange: (value: T) => void;
 }) {
@@ -195,7 +199,7 @@ function LatexInstallationRow({
     <>
       <SettingsRow
         id="latex-installation"
-        title={gt("LaTeX tools")}
+        title={gt`LaTeX tools`}
         description={
           <span role={problem && view.additionalDetail === null ? "alert" : "status"}>
             <span className="block">
@@ -210,7 +214,7 @@ function LatexInstallationRow({
       {view.additionalDetail !== null ? (
         <SettingsRow
           id="latex-additional-compilers"
-          title={gt("Additional compilers")}
+          title={gt`Additional compilers`}
           description={
             <span className={cn(problem && "text-destructive")} role={problem ? "alert" : "status"}>
               {view.additionalDetail}
@@ -245,27 +249,27 @@ function LatexTechnicalDetails({
   return (
     <FoldedSettingsSection
       id="latex-compilers"
-      title={gt("Technical details")}
-      summary={gt("Compiler versions and executable paths.")}
+      title={gt`Technical details`}
+      summary={gt`Compiler versions and executable paths.`}
       headerPlacement="row"
     >
       <SettingsRow
-        title={gt("PDF build driver")}
+        title={gt`PDF build driver`}
         serverScoped
         description={
           report === null ? (
             installation === null ? (
-              gt("Offline")
+              gt`Offline`
             ) : (
-              gt("Not checked")
+              gt`Not checked`
             )
           ) : (
             <span className="flex flex-col gap-1">
               <span>
-                {report.kind ?? gt("Not installed")}
+                {report.kind ?? gt`Not installed`}
                 {report.version ? ` · ${report.version}` : ""}
                 {report.source
-                  ? ` · ${report.source === "scient-managed" ? gt("Scient-managed TinyTeX") : gt("System installation")}`
+                  ? ` · ${report.source === "scient-managed" ? gt`Scient-managed TinyTeX` : gt`System installation`}`
                   : ""}
               </span>
               {report.executable ? <ExecutablePath path={report.executable} /> : null}
@@ -277,7 +281,7 @@ function LatexTechnicalDetails({
         if (choice.id === "automatic") return null;
         const availability = report?.compilers.find((item) => item.compiler === choice.id);
         const label = availability?.available
-          ? gt("Available", { $context: "a LaTeX compiler is installed" })
+          ? gt({ context: "a LaTeX compiler is installed" })`Available`
           : latexCompilerAvailabilityLabel(report, choice.id, installation === null, messages);
         return (
           <SettingsRow
@@ -336,26 +340,26 @@ function LatexPanel(props: {
       hidden={props.hidden}
       className="space-y-6 pt-4"
     >
-      <SettingsSection id="latex-tools" title={gt("Tools")} variant="plain">
+      <SettingsSection id="latex-tools" title={gt`Tools`} variant="plain">
         <div className="space-y-3">
           <SettingsGroup>
             {props.installation ? (
               <LatexInstallationRow installation={props.installation} />
             ) : (
-              <OfflineToolRow id="latex-installation" title={gt("LaTeX tools")} />
+              <OfflineToolRow id="latex-installation" title={gt`LaTeX tools`} />
             )}
           </SettingsGroup>
           <LatexTechnicalDetails installation={props.installation} />
         </div>
       </SettingsSection>
-      <SettingsSection id="latex-preferences" title={gt("Document preferences")}>
+      <SettingsSection id="latex-preferences" title={gt`Document preferences`}>
         <TemplatesSettingsRow />
         <SettingsRow
           id="new-document-language"
-          title={gt("Language for new documents")}
+          title={gt`Language for new documents`}
           control={
             <OptionSelect
-              label={gt("Language for new documents")}
+              label={gt`Language for new documents`}
               value={normalizeNewDocumentLanguage(language)}
               groups={[NEW_DOCUMENT_LANGUAGES]}
               onChange={setLanguage}
@@ -364,10 +368,10 @@ function LatexPanel(props: {
         />
         <SettingsRow
           id="new-document-compiler"
-          title={gt("Default compiler for new documents")}
+          title={gt`Default compiler for new documents`}
           control={
             <OptionSelect
-              label={gt("Default compiler for new documents")}
+              label={gt`Default compiler for new documents`}
               value={normalizeLatexCompilerChoice(compiler)}
               groups={[LATEX_COMPILER_CHOICES]}
               onChange={setCompiler}
@@ -376,10 +380,10 @@ function LatexPanel(props: {
         />
         <SettingsRow
           id="latex-open-in"
-          title={gt("Open files in")}
+          title={gt`Open files in`}
           control={
             <OptionSelect
-              label={gt("Open LaTeX files in")}
+              label={gt`Open LaTeX files in`}
               value={normalizeLatexPreviewMode(view)}
               groups={[
                 LATEX_PREVIEW_MODES.map((mode) => ({
@@ -393,10 +397,10 @@ function LatexPanel(props: {
         />
         <SettingsRow
           id="latex-compilation"
-          title={gt("PDF compilation")}
+          title={gt`PDF compilation`}
           control={
             <OptionSelect
-              label={gt("PDF compilation")}
+              label={gt`PDF compilation`}
               value={normalizeLatexCompilation(compilation)}
               groups={[LATEX_COMPILATION_OPTIONS]}
               onChange={setCompilation}
@@ -424,10 +428,10 @@ function MarkdownPanel(props: { readonly hidden: boolean }) {
     >
       <SettingsRow
         id="markdown-open-in"
-        title={gt("Open files in")}
+        title={gt`Open files in`}
         control={
           <OptionSelect
-            label={gt("Open Markdown files in")}
+            label={gt`Open Markdown files in`}
             value={rich ? "rich" : "source"}
             groups={[MARKDOWN_VIEWS.map((entry) => ({ id: entry.id, name: entry.label }))]}
             onChange={(next) => setRich(next === "rich")}
@@ -441,7 +445,7 @@ function MarkdownPanel(props: { readonly hidden: boolean }) {
 /** A server tool's row while no server is connected: the tool is there, just out of reach. */
 function OfflineToolRow(props: { readonly id: string; readonly title: string }) {
   const gt = useGT();
-  return <SettingsRow id={props.id} title={props.title} description={gt("Offline")} />;
+  return <SettingsRow id={props.id} title={props.title} description={gt`Offline`} />;
 }
 
 function WordPanel(props: {
@@ -468,13 +472,11 @@ function WordPanel(props: {
       )}
       <SettingsRow
         id="word-citation-style"
-        title={gt("Citation style")}
-        description={gt(
-          "For Markdown exported to Word. A document's own csl setting and the project's citation style come first.",
-        )}
+        title={gt`Citation style`}
+        description={gt`For Markdown exported to Word. A document's own csl setting and the project's citation style come first.`}
         control={
           <OptionSelect
-            label={gt("Citation style")}
+            label={gt`Citation style`}
             value={normalizeWordCitationStyle(citationStyle)}
             groups={[WORD_CITATION_STYLES]}
             onChange={setCitationStyle}
@@ -529,27 +531,27 @@ function DocumentsSection(props: {
     {
       id: "latex",
       label: "LaTeX",
-      detail: props.server?.installation.view.summary ?? gt("Offline"),
+      detail: props.server?.installation.view.summary ?? gt`Offline`,
     },
-    { id: "markdown", label: "Markdown", detail: gt("Built in") },
+    { id: "markdown", label: "Markdown", detail: gt`Built in` },
     {
       id: "word",
       // oxlint-disable-next-line t3code/no-untranslated-copy -- product name
       label: "Word",
-      detail: props.server ? pandocToolSummary(props.server.pandoc.view, messages) : gt("Offline"),
+      detail: props.server ? pandocToolSummary(props.server.pandoc.view, messages) : gt`Offline`,
     },
   ];
   return (
     <SettingsSection
       id="documents"
-      title={gt("Documents")}
+      title={gt`Documents`}
       icon={<FileTextIcon className="size-4 text-muted-foreground" />}
       variant="plain"
       headerAction={props.headerAction}
     >
       <div className="px-3 sm:px-4">
         <SettingsSourceGroup activePanelId={isCollapsed ? null : `documents-${selected}`}>
-          <SettingsSourceStrip label={gt("Document formats")}>
+          <SettingsSourceStrip label={gt`Document formats`}>
             {items.map((item, index) => (
               <SettingsSourceStripItem
                 key={item.id}
@@ -614,7 +616,7 @@ function EnvironmentDocumentsSettings(props: {
                     size="icon-xs"
                     variant="ghost-muted"
                     disabled={checking}
-                    aria-label={gt("Check installations again")}
+                    aria-label={gt`Check installations again`}
                     onClick={() => {
                       pandoc.refresh();
                       void installation.refresh();

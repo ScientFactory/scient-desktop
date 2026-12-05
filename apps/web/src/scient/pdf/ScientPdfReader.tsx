@@ -1,4 +1,4 @@
-import { msg, T, useGT } from "gt-react";
+import { msg, T, useGT, plural, part, select } from "gt-react";
 import type {
   PdfSourceActions,
   PdfSourceDescriptor,
@@ -102,11 +102,8 @@ function searchRecognitionStatus(state: PdfReaderState, gt: Translate) {
   const done = ocr.recognized + ocr.failed;
   if (ocr.checked && done >= ocr.scanned) return undefined;
   return {
-    label: gt("Reading {done}/{total}", { done, total: ocr.scanned }),
-    description: gt("Text recognized on {done} of {total} scanned pages so far", {
-      done: ocr.recognized,
-      total: ocr.scanned,
-    }),
+    label: gt`Reading ${{ done }}/${{ total: ocr.scanned }}`,
+    description: gt`Text recognized on ${{ done: ocr.recognized }} of ${{ total: ocr.scanned }} scanned pages so far`,
   };
 }
 
@@ -114,20 +111,15 @@ function searchNotFoundNote(state: PdfReaderState, gt: Translate): string | unde
   const ocr = state.ocr;
   if (ocr && ocr.scanned > 0) {
     if (ocr.failed >= ocr.scanned) {
-      return gt(
-        "Text on this PDF's scanned pages couldn't be recognized, so they weren't searched.",
-      );
+      return gt`Text on this PDF's scanned pages couldn't be recognized, so they weren't searched.`;
     }
     if (ocr.failed > 0) {
-      return gt(
-        "{count, plural, one {{count} scanned page couldn't be read and wasn't searched.} other {{count} scanned pages couldn't be read and weren't searched.}}",
-        { count: ocr.failed },
-      );
+      return gt`${plural({ count: ocr.failed }, { one: part`${{ count: ocr.failed }} scanned page couldn't be read and wasn't searched.`, other: part`${{ count: ocr.failed }} scanned pages couldn't be read and weren't searched.` })}`;
     }
-    return gt("Scanned pages are searched by their recognized text, which can contain errors.");
+    return gt`Scanned pages are searched by their recognized text, which can contain errors.`;
   }
   return state.scanned
-    ? gt("This PDF's pages are images, so their words can't be searched or copied.")
+    ? gt`This PDF's pages are images, so their words can't be searched or copied.`
     : undefined;
 }
 
@@ -151,8 +143,8 @@ function PdfPasswordPrompt(props: {
       </h2>
       <p>
         {props.incorrect
-          ? gt("That password is incorrect. Try again.")
-          : gt("Enter the password to open this PDF.")}
+          ? gt`That password is incorrect. Try again.`
+          : gt`Enter the password to open this PDF.`}
       </p>
       <div className="flex w-full max-w-72 gap-2">
         <input
@@ -161,7 +153,7 @@ function PdfPasswordPrompt(props: {
           value={password}
           onChange={(event) => setPassword(event.target.value)}
           className="scient-pdf-password-input"
-          aria-label={gt("PDF password")}
+          aria-label={gt`PDF password`}
         />
         <button type="submit" className="scient-pdf-primary-button" disabled={!password}>
           <T context="verb, button">Open</T>
@@ -300,10 +292,8 @@ export function ScientPdfReader(props: {
         if (!durable)
           toastManager.add({
             type: "error",
-            title: gt("Keep a local copy"),
-            description: gt(
-              "The PDF was saved, but its location could not be remembered. Use Save copy before closing Scient.",
-            ),
+            title: gt`Keep a local copy`,
+            description: gt`The PDF was saved, but its location could not be remembered. Use Save copy before closing Scient.`,
           });
       }}
       sourceAsset={
@@ -526,34 +516,25 @@ function LoadedScientPdfReader(props: {
     >[] = [
       {
         id: "rotate",
-        label: gt("{several, select, yes {Rotate {count} pages} other {Rotate}}", {
-          several,
-          count,
-        }),
+        label: gt`${select({ several }, { yes: part`Rotate ${{ count }} pages`, other: "Rotate" })}`,
         children: [
-          { id: "left", label: gt("Left 90°") },
-          { id: "right", label: gt("Right 90°") },
+          { id: "left", label: gt`Left 90°` },
+          { id: "right", label: gt`Right 90°` },
         ],
       },
       {
         id: "move",
-        label: gt("{several, select, yes {Move {count} pages} other {Move}}", { several, count }),
+        label: gt`${select({ several }, { yes: part`Move ${{ count }} pages`, other: "Move" })}`,
         disabled: moving.length === frame.pages.length,
       },
       {
         id: "duplicate",
-        label: gt("{several, select, yes {Duplicate {count} pages} other {Duplicate}}", {
-          several,
-          count,
-        }),
+        label: gt`${select({ several }, { yes: part`Duplicate ${{ count }} pages`, other: "Duplicate" })}`,
         disabled: keepsPages,
       },
       {
         id: "delete",
-        label: gt("{several, select, yes {Delete {count} pages} other {Delete}}", {
-          several,
-          count,
-        }),
+        label: gt`${select({ several }, { yes: part`Delete ${{ count }} pages`, other: "Delete" })}`,
         destructive: true,
         separatorBefore: true,
         disabled: keepsPages || (target ?? frame.selection).length === frame.pages.length,
@@ -725,7 +706,7 @@ function LoadedScientPdfReader(props: {
     <div
       ref={rootRef}
       className="scient-pdf-reader"
-      aria-label={gt("PDF reader: {fileName}", { fileName: props.source.fileName })}
+      aria-label={gt`PDF reader: ${{ fileName: props.source.fileName }}`}
       onKeyDown={onReaderKeyDown}
     >
       {moveRequest?.sessionKey === props.editSessionKey ? (
@@ -746,6 +727,13 @@ function LoadedScientPdfReader(props: {
         sidebarOpen={sidebar !== "closed"}
         searchOpen={searchOpen}
         onPage={reader.goToPage}
+        focusDocument={() => {
+          // The pages' own scroller, so Page Up and Page Down keep moving through the document.
+          const scroller = reader.presentation?.container;
+          if (scroller && !scroller.hasAttribute("tabindex"))
+            scroller.setAttribute("tabindex", "-1");
+          (scroller ?? container)?.focus({ preventScroll: true });
+        }}
         onZoom={reader.setZoom}
         onActualSize={() => reader.setZoomMode("page-actual")}
         onFitWidth={() => reader.setZoomMode("page-width")}
@@ -781,7 +769,7 @@ function LoadedScientPdfReader(props: {
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onClick={() => area.setDrawing(true)}>
                   <SquareDashedMousePointer />
-                  {gt("Mark an area", { $context: "menu item: draw a box on a PDF page" })}
+                  {gt({ context: "menu item: draw a box on a PDF page" })`Mark an area`}
                 </DropdownMenuItem>
               </>
             ) : null}
@@ -792,7 +780,7 @@ function LoadedScientPdfReader(props: {
                 onClick={() => void saveCopy()}
               >
                 {savingCopy ? <LoaderCircle className="animate-spin" /> : <Download />}
-                {savingCopy ? gt("Saving copy…") : gt("Save a copy")}
+                {savingCopy ? gt`Saving copy…` : gt`Save a copy`}
               </DropdownMenuItem>
             ) : null}
             {canRevealSource ? (
@@ -813,7 +801,7 @@ function LoadedScientPdfReader(props: {
       />
       {area?.drawing ? (
         <div className="scient-pdf-copy-notice" role="status">
-          <span>{gt("Drag across a page to mark an area.")}</span>
+          <span>{gt`Drag across a page to mark an area.`}</span>
           <Button variant="ghost" size="xs" onClick={() => area.setDrawing(false)}>
             <T>Cancel</T>
           </Button>
@@ -821,9 +809,9 @@ function LoadedScientPdfReader(props: {
       ) : null}
       {props.copyView ? (
         <div className="scient-pdf-copy-notice">
-          <span>{props.copyView === "edited" ? gt("Edited copy") : gt("Original PDF")}</span>
+          <span>{props.copyView === "edited" ? gt`Edited copy` : gt`Original PDF`}</span>
           <Button variant="ghost" size="xs" disabled={edit.busy} onClick={props.onSwitchCopy}>
-            {props.copyView === "edited" ? gt("Show original") : gt("Open edited copy")}
+            {props.copyView === "edited" ? gt`Show original` : gt`Open edited copy`}
           </Button>
         </div>
       ) : null}
@@ -842,7 +830,7 @@ function LoadedScientPdfReader(props: {
           <Button
             variant="ghost"
             size="icon-xs"
-            aria-label={gt("Dismiss PDF editing error")}
+            aria-label={gt`Dismiss PDF editing error`}
             onClick={editSession.dismissError}
           >
             <X />
@@ -851,13 +839,13 @@ function LoadedScientPdfReader(props: {
       ) : null}
       <div className="scient-pdf-body">
         {sidebar !== "closed" && state.phase === "ready" && reader.runtimeRef.current ? (
-          <aside className="scient-pdf-sidebar" aria-label={gt("PDF navigation")} tabIndex={0}>
+          <aside className="scient-pdf-sidebar" aria-label={gt`PDF navigation`} tabIndex={0}>
             <div className="scient-pdf-sidebar-tabs">
               {canEditPages ? (
                 <input
                   type="checkbox"
                   className="scient-pdf-select-all"
-                  aria-label={gt("Select all pages")}
+                  aria-label={gt`Select all pages`}
                   disabled={edit.busy || !currentPresentation}
                   checked={
                     edit.frame.pages.length > 0 &&
@@ -880,7 +868,7 @@ function LoadedScientPdfReader(props: {
               <ScientTooltip content="Pages">
                 <button
                   type="button"
-                  aria-label={gt("Pages", { $context: "a page range" })}
+                  aria-label={gt({ context: "a page range" })`Pages`}
                   aria-pressed={sidebar === "thumbnails"}
                   data-active={sidebar === "thumbnails" || undefined}
                   onClick={() => setSidebar("thumbnails")}
@@ -891,7 +879,7 @@ function LoadedScientPdfReader(props: {
               <ScientTooltip content="Outline">
                 <button
                   type="button"
-                  aria-label={gt("Outline")}
+                  aria-label={gt`Outline`}
                   aria-pressed={sidebar === "outline"}
                   data-active={sidebar === "outline" || undefined}
                   onClick={() => setSidebar("outline")}

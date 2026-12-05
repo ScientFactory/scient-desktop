@@ -1,6 +1,11 @@
 import * as Schema from "effect/Schema";
 
-import { NonNegativeInt, ThreadSectionId, TrimmedNonEmptyString } from "../baseSchemas.ts";
+import {
+  IsoDateTime,
+  NonNegativeInt,
+  ThreadSectionId,
+  TrimmedNonEmptyString,
+} from "../baseSchemas.ts";
 
 /**
  * Section identity belongs to the thread's own environment. Removing catalog entries preserves
@@ -37,6 +42,16 @@ export type ThreadSection = typeof ThreadSection.Type;
 
 export const ThreadSections = Schema.Array(ThreadSection);
 export type ThreadSections = typeof ThreadSections.Type;
+
+/** A section an agent deleted, kept on the server for Undo beside its old neighbors. */
+export const DeletedThreadSection = Schema.Struct({
+  section: ThreadSection,
+  /** The groups before and after it, General included; null at either end. */
+  previousId: Schema.NullOr(Schema.String),
+  nextId: Schema.NullOr(Schema.String),
+  deletedAt: IsoDateTime,
+});
+export type DeletedThreadSection = typeof DeletedThreadSection.Type;
 
 /**
  * The catalog a section edit was based on. Clients replace the whole catalog,

@@ -2,9 +2,6 @@
 import { AccountsError } from "@t3tools/contracts";
 import { PreviewAccountCheckTimeoutError } from "../../../scient/accounts/agent/previewProfileAccess.ts";
 // SCIENT-FORK:END
-// SCIENT-FORK:START — acting tools read the live owner's invocation policy.
-import { ProviderSessionManagerV2 } from "../../../orchestration-v2/ProviderSessionManager.ts";
-// SCIENT-FORK:END
 import {
   BrowserNavigationTarget,
   OrchestratorMcpFailure,
@@ -38,9 +35,6 @@ import * as ServerConfig from "../../../config.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 
 const dependencies = [
-  // SCIENT-FORK:START — acting tools read the live owner's invocation policy.
-  ProviderSessionManagerV2,
-  // SCIENT-FORK:END
   McpInvocationContext.McpInvocationContext,
   ThreadManagementService.ThreadManagementService,
   PreviewAutomationBroker.PreviewAutomationBroker,

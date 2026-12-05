@@ -19,7 +19,7 @@ import {
   latexSelectionBetween,
   latexSelectionObjectAtElement,
 } from "./latexObjectSelection";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 import { m } from "~/i18n/messages";
 
 interface Scope {
@@ -34,17 +34,17 @@ interface Scope {
   after?: number;
 }
 /** `msg()` strings, resolved with `m` when a selection is captured. */
-const labels: Readonly<Record<string, string>> = {
+const labels: Readonly<Record<string, string | Msg>> = {
   bold: msg("Bold"),
   italic: msg("Italic"),
   code: msg("Monospace"),
   underline: msg("Underline"),
   latexSmallCaps: msg("Small caps"),
-  latexRoman: msg("Roman", { $context: "font style" }),
-  latexSans: msg("Sans", { $context: "font style" }),
-  latexSlanted: msg("Slanted", { $context: "font style" }),
-  latexUpright: msg("Upright", { $context: "font style" }),
-  latexMedium: msg("Medium", { $context: "font weight" }),
+  latexRoman: msg({ context: "font style" })`Roman`,
+  latexSans: msg({ context: "font style" })`Sans`,
+  latexSlanted: msg({ context: "font style" })`Slanted`,
+  latexUpright: msg({ context: "font style" })`Upright`,
+  latexMedium: msg({ context: "font weight" })`Medium`,
   latexColor: msg("Colored text"),
   latexBackground: msg("Text box"),
 };
@@ -138,7 +138,7 @@ function proseScopes(view: EditorView, source: string | null): Scope[] {
     !latexObjectOwnsPointerSelection(selection.node)
   )
     scopes.push({
-      label: m(msg("Object", { $context: "selection scope" })),
+      label: m(msg({ context: "selection scope" })`Object`),
       kind: "object",
       from: selection.from,
       to: selection.to,
@@ -159,7 +159,7 @@ function proseScopes(view: EditorView, source: string | null): Scope[] {
     });
   }
   scopes.push({
-    label: m(msg("Document", { $context: "selection scope" })),
+    label: m(msg({ context: "selection scope" })`Document`),
     kind: "document",
     from: 0,
     to: view.state.doc.content.size,
@@ -482,7 +482,7 @@ export const LatexStructuredSelection = Extension.create<{
                   for (const match of text.matchAll(/[\p{L}\p{N}_]+/gu)) {
                     if (match.index <= at && match.index + match[0].length >= at) {
                       scopes.unshift({
-                        label: m(msg("Word", { $context: "selection scope" })),
+                        label: m(msg({ context: "selection scope" })`Word`),
                         from: selection.$from.start() + match.index,
                         to: selection.$from.start() + match.index + match[0].length,
                       });

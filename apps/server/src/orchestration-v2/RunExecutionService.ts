@@ -2326,7 +2326,26 @@ export const layer: Layer.Layer<
               if (yield* agentTurnsSettled) yield* endPreviewActivity;
               return yield* shouldStopProviderEventIngestion;
             }),
-            Ref.get(rootTerminalSeen).pipe(Effect.map((seen) => !seen)),
+            // A streamed snapshot the filter will hold back writes nothing, so it stays out of
+            // the shared commit. Only a hint: ingestion decides again when the snapshot runs.
+            // Untraced: it runs for every snapshot.
+            Effect.fnUntraced(function* (
+              // SCIENT-FORK: ingestion streams Scient's internal events and timed idle flushes.
+              event:
+                | ProviderAdapter.ProviderAdapterV2InternalEvent
+                | { readonly type: "idle_flush"; readonly at: number },
+            ) {
+              if (event.type === "idle_flush" || (yield* Ref.get(rootTerminalSeen))) return false;
+              // SCIENT-FORK: Scient's text snapshot batches always join the shared commit.
+              if (event.type === "internal.text_snapshot") return true;
+              // The first held snapshot of a turn item still reserves its position.
+              if (
+                event.type === "turn_item.updated" &&
+                !reservedHeldTurnItemIds.has(event.turnItem.id)
+              )
+                return true;
+              return !assistantStreaming.holds(event, DateTime.toEpochMillis(yield* DateTime.now));
+            }),
             { threadId: input.run.threadId, delegated: isDelegatedAppThread(input.appThread) },
           )
           .pipe(

@@ -56,7 +56,7 @@ export function MuseInlineSetup(props: {
       <ManagedRuntimeComposerSetup
         {...props}
         icon={ShieldCheckIcon}
-        modelSetupHint={gt("Sign in with a Meta account or API key.")}
+        modelSetupHint={gt`Sign in with a Meta account or API key.`}
       />
     );
   }
@@ -176,7 +176,7 @@ function MuseAccountSetup(props: {
   };
   const cancelButton = (
     <Button
-      aria-label={gt("Cancel Muse sign-in")}
+      aria-label={gt`Cancel Muse sign-in`}
       disabled={disabled}
       onClick={stop}
       size="sm"
@@ -193,14 +193,14 @@ function MuseAccountSetup(props: {
       return (
         <AssistedSetupFrame>
           <AssistedSetupStatus
-            body={gt("Muse saves the key on this computer.")}
+            body={gt`Muse saves the key on this computer.`}
             icon={<ProviderSetupIcon displayName={props.displayName} driver={provider.driver} />}
-            title={gt("Use a Meta API key")}
+            title={gt`Use a Meta API key`}
           />
           <ProviderAuthorizationCodeForm
             authorizationCode={apiKey}
             disabled={disabled}
-            inputLabel={gt("Meta API key")}
+            inputLabel={gt`Meta API key`}
             onAuthorizationCodeChange={setApiKey}
             onSubmit={() =>
               void run("submit", () =>
@@ -217,7 +217,7 @@ function MuseAccountSetup(props: {
                 if (sent) setApiKey("");
               })
             }
-            placeholder={gt("Paste your Meta API key")}
+            placeholder={gt`Paste your Meta API key`}
             providerName="Muse"
             secret
             submitting={pending === "submit"}
@@ -232,13 +232,13 @@ function MuseAccountSetup(props: {
           body={
             error ??
             (verifying
-              ? gt("Muse is saving your sign-in…")
+              ? gt`Muse is saving your sign-in…`
               : deviceCode
-                ? gt("Confirm this code on Meta’s sign-in page.")
-                : gt("Starting Muse sign-in…"))
+                ? gt`Confirm this code on Meta’s sign-in page.`
+                : gt`Starting Muse sign-in…`)
           }
           icon={<LoaderIcon className="size-5 animate-spin text-primary" />}
-          title={verifying ? gt("Finishing sign-in") : gt("Finish signing in")}
+          title={verifying ? gt`Finishing sign-in` : gt`Finish signing in`}
         />
         {deviceCode ? (
           <AssistedSetupDeviceCode code={deviceCode.userCode} providerName="Muse" />
@@ -276,9 +276,9 @@ function MuseAccountSetup(props: {
     return (
       <AssistedSetupFrame>
         <AssistedSetupStatus
-          body={gt("Muse uses it for new messages.")}
+          body={gt`Muse uses it for new messages.`}
           icon={<ProviderSetupIcon displayName={props.displayName} driver={provider.driver} />}
-          title={gt("Sign-in saved")}
+          title={gt`Sign-in saved`}
         />
         <AssistedSetupActions>
           <Button
@@ -287,13 +287,7 @@ function MuseAccountSetup(props: {
               void ensureLocalApi()
                 .dialogs.confirm(
                   m(
-                    msg(
-                      "Sign out of {provider} on {computer}? This stops running threads that share this sign-in. Thread history is kept.",
-                      {
-                        provider: props.displayName,
-                        computer: providerRuntimeComputerLabel(provider, messages),
-                      },
-                    ),
+                    msg`Sign out of ${{ provider: props.displayName }} on ${{ computer: providerRuntimeComputerLabel(provider, messages) }}? This stops running threads that share this sign-in. Thread history is kept.`,
                   ),
                 )
                 .then((confirmed) => {
@@ -312,7 +306,7 @@ function MuseAccountSetup(props: {
   return (
     <AssistedSetupFrame>
       <AssistedSetupStatus
-        body={failure ?? gt("Use your Meta account or an API key.")}
+        body={failure ?? gt`Use your Meta account or an API key.`}
         icon={
           failure ? (
             <TriangleAlertIcon className="size-5 text-destructive" />
@@ -321,7 +315,7 @@ function MuseAccountSetup(props: {
           )
         }
         role={failure ? "alert" : undefined}
-        title={failure ? gt("Muse sign-in didn’t finish") : gt("Sign in to Muse")}
+        title={failure ? gt`Muse sign-in didn’t finish` : gt`Sign in to Muse`}
       />
       <AssistedSetupActions>
         {methods.has(KEY_METHOD) ? (
@@ -341,7 +335,7 @@ function MuseAccountSetup(props: {
             size="sm"
             variant="ghost-primary"
           >
-            <ExternalLinkIcon aria-hidden /> {failure ? gt("Try again") : gt("Sign in with Meta")}
+            <ExternalLinkIcon aria-hidden /> {failure ? gt`Try again` : gt`Sign in with Meta`}
           </Button>
         ) : null}
       </AssistedSetupActions>

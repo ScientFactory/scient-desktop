@@ -728,6 +728,8 @@ export const buildAppUnderTest = (options?: {
       checkpoints: {
         captureCheckpoint: () => Effect.die("VcsDriver.checkpoints not stubbed in this test"),
         hasCheckpointRef: () => Effect.die("VcsDriver.checkpoints not stubbed in this test"),
+        copyCheckpointRefIfUnchanged: () =>
+          Effect.die("VcsDriver.checkpoints not stubbed in this test"),
         restoreCheckpoint: () => Effect.die("VcsDriver.checkpoints not stubbed in this test"),
         diffCheckpoints: () => Effect.die("VcsDriver.checkpoints not stubbed in this test"),
         listAuthoredPaths: () => Effect.die("VcsDriver.checkpoints not stubbed in this test"),
@@ -1171,6 +1173,13 @@ export const buildAppUnderTest = (options?: {
             Layer.mock(ExternalLauncher.ExternalLauncher)({
               resolveAvailableEditors: () => Effect.succeed([]),
               resolveFileManagerRevealKind: () => Effect.undefined,
+              // The config stream's late discovery reads the settled variants.
+              resolveSettledAvailableEditors:
+                options?.layers?.externalLauncher?.resolveAvailableEditors ??
+                (() => Effect.succeed([])),
+              resolveSettledFileManagerRevealKind:
+                options?.layers?.externalLauncher?.resolveFileManagerRevealKind ??
+                (() => Effect.undefined),
               ...options?.layers?.externalLauncher,
             }),
             Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({

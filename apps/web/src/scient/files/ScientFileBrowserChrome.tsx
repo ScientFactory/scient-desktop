@@ -79,7 +79,7 @@ export function WorkspaceFilesMenu(props: {
                   type="button"
                   variant="ghost-muted"
                   size="icon-xs"
-                  aria-label={gt("Files menu")}
+                  aria-label={gt`Files menu`}
                 />
               }
             />
@@ -95,7 +95,7 @@ export function WorkspaceFilesMenu(props: {
         {props.refresh ? (
           <MenuItem onClick={props.refresh.onRefresh}>
             <RefreshCwIcon aria-hidden className="size-4 text-muted-foreground" />
-            {props.refresh.pending ? gt("Refreshing…") : gt("Refresh files")}
+            {props.refresh.pending ? gt`Refreshing…` : gt`Refresh files`}
           </MenuItem>
         ) : null}
         {props.folders ? (
@@ -105,7 +105,7 @@ export function WorkspaceFilesMenu(props: {
             ) : (
               <ChevronsUpDownIcon aria-hidden className="size-4 text-muted-foreground" />
             )}
-            {props.folders.allExpanded ? gt("Collapse all folders") : gt("Expand all folders")}
+            {props.folders.allExpanded ? gt`Collapse all folders` : gt`Expand all folders`}
           </MenuItem>
         ) : null}
         {props.refresh || props.folders ? <MenuSeparator /> : null}
@@ -159,31 +159,31 @@ export function ScientFileTreeSurface(props: {
   } = props;
   const gt = useGT();
   const searchEmptyMessage = isSearchPending
-    ? gt("Searching…")
+    ? gt`Searching…`
     : currentSearchError
-      ? gt("Couldn’t search unopened folders.")
-      : gt("No files or folders match “{query}”.", { query: normalizedSearchValue });
+      ? gt`Couldn’t search unopened folders.`
+      : gt`No files or folders match “${{ query: normalizedSearchValue }}”.`;
 
   return (
     <>
       <div className="sr-only" aria-live="polite">
         {isSearching
           ? isSearchPending
-            ? gt("Searching workspace files.")
+            ? gt`Searching workspace files.`
             : currentSearchError
-              ? gt("Some workspace files could not be searched.")
-              : gt("{count} matching workspace paths.", { count: props.matchingPathCount })
+              ? gt`Some workspace files could not be searched.`
+              : gt`${{ count: props.matchingPathCount }} matching workspace paths.`
           : treeSnapshot.isPending
-            ? gt("Loading workspace files.")
+            ? gt`Loading workspace files.`
             : treeSnapshot.failures.length > 0
-              ? gt("Some workspace files could not be loaded.")
-              : gt("Workspace files loaded.")}
+              ? gt`Some workspace files could not be loaded.`
+              : gt`Workspace files loaded.`}
       </div>
       {treeSnapshot.rootError && treeSnapshot.entries.size === 0 ? (
         <FileSurfaceFailure
           icon={FolderXIcon}
-          title={gt("Couldn't load project files")}
-          description={gt("Scient couldn't list the files in this project.")}
+          title={gt`Couldn't load project files`}
+          description={gt`Scient couldn't list the files in this project.`}
           details={treeSnapshot.rootError}
           retrying={treeSnapshot.isPending}
           onRetry={() => props.onRetryDirectory("")}
@@ -202,10 +202,8 @@ export function ScientFileTreeSurface(props: {
               }
             >
               {treeSnapshot.failures[0].relativeDirectory
-                ? gt("Couldn’t load {folder}. Retry", {
-                    folder: treeSnapshot.failures[0].relativeDirectory,
-                  })
-                : gt("Couldn’t load the workspace. Retry")}
+                ? gt`Couldn’t load ${{ folder: treeSnapshot.failures[0].relativeDirectory }}. Retry`
+                : gt`Couldn’t load the workspace. Retry`}
             </button>
           ) : treeSnapshot.entries.size === 0 && treeSnapshot.isPending ? (
             <div className="px-3 py-2 text-xs text-muted-foreground">
@@ -223,14 +221,12 @@ export function ScientFileTreeSurface(props: {
           {isSearching ? (
             <div className="shrink-0 border-t border-border/50 px-3 py-1.5 scient-reading-micro leading-4 text-muted-foreground">
               {isSearchPending
-                ? gt("Searching unopened folders…")
+                ? gt`Searching unopened folders…`
                 : currentSearchError
-                  ? gt("Couldn’t search unopened folders. Loaded folders are still filtered.")
+                  ? gt`Couldn’t search unopened folders. Loaded folders are still filtered.`
                   : hasCurrentSearch && props.searchTruncated
-                    ? gt("First {limit} indexed matches loaded; ignored paths may not appear.", {
-                        limit: FILE_SEARCH_LIMIT,
-                      })
-                    : gt("Unopened folders use indexed search; ignored paths may not appear.")}
+                    ? gt`First ${{ limit: FILE_SEARCH_LIMIT }} indexed matches loaded; ignored paths may not appear.`
+                    : gt`Unopened folders use indexed search; ignored paths may not appear.`}
             </div>
           ) : null}
         </div>
@@ -266,7 +262,7 @@ export function FileSearchField({
       size="sm"
       value={props.value}
       aria-label={props.ariaLabel}
-      placeholder={gt("Search files")}
+      placeholder={gt`Search files`}
       data-workspace-focus-default
       spellCheck={false}
       autoFocus={autoFocus}

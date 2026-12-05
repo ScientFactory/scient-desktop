@@ -198,7 +198,7 @@ export function ComputeConsoleInput(props: {
         <Button
           size="icon-xs"
           variant="ghost-muted"
-          aria-label={gt("Run", { $context: "verb, runs the typed code" })}
+          aria-label={gt({ context: "verb, runs the typed code" })`Run`}
           disabled={props.disabled || draft.trim() === ""}
           onClick={() => void run()}
         >
@@ -248,9 +248,7 @@ export function ComputeConsoleLanguage(props: {
   };
   const languageId = session?.languageId ?? selected?.language.descriptor.languageId ?? null;
   const missing =
-    session === null
-      ? gt("Choose a language")
-      : gt("{name} isn't available", { name: session.label });
+    session === null ? gt`Choose a language` : gt`${{ name: session.label }} isn't available`;
   const current = selected === null ? (live ? (session?.label ?? "") : missing) : label(selected);
   const mark =
     languageId === null ? null : (
@@ -277,7 +275,7 @@ export function ComputeConsoleLanguage(props: {
         size="xs"
         variant="ghost"
         className="w-fit min-w-0 max-w-full"
-        aria-label={gt("Language")}
+        aria-label={gt`Language`}
       >
         {mark}
         <SelectValue className="max-w-52">{current}</SelectValue>
@@ -357,15 +355,15 @@ export function ComputeConsoleLinks(props: {
       <CommandDialog open={picking} onOpenChange={setPicking}>
         {picking ? (
           <CommandDialogPopup
-            aria-label={gt("Open a file")}
+            aria-label={gt`Open a file`}
             padding="none"
             className="overflow-hidden"
             onBackdropPointerDown={() => setPicking(false)}
           >
             <ProjectFilePickerForTarget
               setOpen={setPicking}
-              actionLabel={gt("Open", { $context: "verb, opens a file" })}
-              target={{ environmentId, cwd, threadRef, projectName: gt("Project files") }}
+              actionLabel={gt({ context: "verb, opens a file" })`Open`}
+              target={{ environmentId, cwd, threadRef, projectName: gt`Project files` }}
               onSelectFile={open}
             />
           </CommandDialogPopup>

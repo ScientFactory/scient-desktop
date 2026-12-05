@@ -208,7 +208,7 @@ function RunFileButton(props: {
       ) : (
         <Button size="xs" variant="outline" disabled={!batch.canStart} onClick={props.onRun}>
           {batch.isStarting ? <LoaderCircle className="animate-spin" /> : <Play />}
-          {gt("Run file")}
+          {gt`Run file`}
         </Button>
       )}
     </div>
@@ -449,7 +449,7 @@ function ComputeFileSurfaceContent(
           <div
             className="flex shrink-0 items-center gap-px rounded-[6px] border border-border p-px"
             role="group"
-            aria-label={gt("{language} view layout", { language: props.language.displayName })}
+            aria-label={gt`${{ language: props.language.displayName }} view layout`}
           >
             {COMPUTE_FILE_VIEWS.map((candidate) => (
               <button
@@ -482,9 +482,9 @@ function ComputeFileSurfaceContent(
           <div
             className="flex shrink-0 items-center gap-px rounded-[6px] border border-border p-px"
             role="group"
-            aria-label={gt("Split layout orientation")}
+            aria-label={gt`Split layout orientation`}
           >
-            <ScientTooltip content={gt("Side by side")}>
+            <ScientTooltip content={gt`Side by side`}>
               <button
                 type="button"
                 className={cn(
@@ -493,13 +493,13 @@ function ComputeFileSurfaceContent(
                   splitLayout === "side-by-side" && "bg-accent text-accent-foreground",
                 )}
                 aria-pressed={splitLayout === "side-by-side"}
-                aria-label={gt("Arrange code and results side by side")}
+                aria-label={gt`Arrange code and results side by side`}
                 onClick={() => selectSplitLayout("side-by-side")}
               >
                 <Columns2 className="size-3" />
               </button>
             </ScientTooltip>
-            <ScientTooltip content={gt("Stacked")}>
+            <ScientTooltip content={gt`Stacked`}>
               <button
                 type="button"
                 className={cn(
@@ -508,7 +508,7 @@ function ComputeFileSurfaceContent(
                   splitLayout === "stacked" && "bg-accent text-accent-foreground",
                 )}
                 aria-pressed={splitLayout === "stacked"}
-                aria-label={gt("Stack code above results")}
+                aria-label={gt`Stack code above results`}
                 onClick={() => selectSplitLayout("stacked")}
               >
                 <Rows2 className="size-3" />
@@ -599,7 +599,7 @@ function ComputeFileSurfaceContent(
                       <button
                         type="button"
                         className="flex size-5 cursor-pointer items-center justify-center rounded-[4px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                        aria-label={gt("Run cell")}
+                        aria-label={gt`Run cell`}
                         onClick={() => {
                           const hoveredLine = getHoveredLine();
                           if (hoveredLine !== undefined) {
@@ -629,9 +629,7 @@ function ComputeFileSurfaceContent(
                 orientation={isStacked ? "horizontal" : "vertical"}
                 className={cn("absolute", isStacked ? "inset-x-0 -top-1" : "inset-y-0 -left-1")}
                 tabIndex={0}
-                aria-label={gt("Resize {language} results", {
-                  language: props.language.displayName,
-                })}
+                aria-label={gt`Resize ${{ language: props.language.displayName }} results`}
                 aria-valuemin={Math.round(MIN_COMPUTE_FILE_SPLIT * 100)}
                 aria-valuemax={Math.round((1 - MIN_COMPUTE_FILE_SPLIT) * 100)}
                 aria-valuenow={Math.round(split * 100)}

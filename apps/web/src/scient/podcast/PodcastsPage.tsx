@@ -202,7 +202,7 @@ function NewPodcastProjectPicker({
     actionTrigger: (
       <Button size="xs" variant="ghost" disabled={opening}>
         <PodcastIcon />
-        {gt("New podcast")}
+        {gt`New podcast`}
       </Button>
     ),
   });
@@ -239,13 +239,13 @@ export function PodcastsPage({
       const thread = await startThread(scopeProjectRef(project.environmentId, project.id));
       if (thread) openThreadPodcast(scopeThreadRef(project.environmentId, thread.threadId));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : gt("Could not open the podcast composer."));
+      setError(cause instanceof Error ? cause.message : gt`Could not open the podcast composer.`);
     }
     setOpening(false);
   };
   return (
     <main
-      aria-label={gt("Podcasts")}
+      aria-label={gt`Podcasts`}
       className="group/collection relative flex min-h-0 flex-1 flex-col"
     >
       <SavedPodcasts
@@ -255,23 +255,23 @@ export function PodcastsPage({
         {...{ openEpisode, sourceContext }}
       >
         <PanelHeader
-          {...(trash ? { title: gt("Podcast Trash"), onBack: () => setTrash(false) } : {})}
+          {...(trash ? { title: gt`Podcast Trash`, onBack: () => setTrash(false) } : {})}
           {...(!trash &&
             scopeProject && {
               start: (
                 <ToggleGroup
                   className="max-w-full shrink-0 *:min-w-0 *:shrink"
-                  aria-label={gt("Podcast scope")}
+                  aria-label={gt`Podcast scope`}
                   value={[scope]}
                   onValueChange={([value]) => {
                     if (value === "project" || value === "library") setScope(value);
                   }}
                 >
                   <Toggle value="project">
-                    <span className="truncate">{gt("This project")}</span>
+                    <span className="truncate">{gt`This project`}</span>
                   </Toggle>
                   <Toggle value="library">
-                    <span className="truncate">{gt("My Library")}</span>
+                    <span className="truncate">{gt`My Library`}</span>
                   </Toggle>
                 </ToggleGroup>
               ),
@@ -281,7 +281,7 @@ export function PodcastsPage({
               <div className="flex items-center gap-1">
                 {selectedProject && onResume && (
                   <Button size="xs" variant="ghost" onClick={onResume}>
-                    {gt("Current episode")}
+                    {gt`Current episode`}
                   </Button>
                 )}
                 {selectedProject ? (
@@ -292,7 +292,7 @@ export function PodcastsPage({
                     onClick={() => void start(selectedProject)}
                   >
                     <PodcastIcon />
-                    {gt("New podcast")}
+                    {gt`New podcast`}
                   </Button>
                 ) : (
                   <NewPodcastProjectPicker opening={opening} onSelect={start} />
@@ -303,7 +303,7 @@ export function PodcastsPage({
                       <Button
                         size="icon-xs"
                         variant="ghost"
-                        aria-label={gt("More podcast options")}
+                        aria-label={gt`More podcast options`}
                       />
                     }
                   >
@@ -312,7 +312,7 @@ export function PodcastsPage({
                   <MenuPopup align="end">
                     <MenuItem onClick={() => setTrash(true)}>
                       <Trash2 />
-                      {gt("Trash")}
+                      {gt`Trash`}
                     </MenuItem>
                   </MenuPopup>
                 </Menu>
@@ -399,13 +399,13 @@ export function ThreadPodcastComposer({
   const engineVoices = cloud
     ? cloud === "openai"
       ? ["Marin", "Cedar"]
-      : [gt("Voice A"), gt("Voice B")]
+      : [gt`Voice A`, gt`Voice B`]
     : undefined;
   const phononDescriptions: Record<PhononPodcastVoice, string> = {
-    maeve: gt("Bright British"),
-    trevor: gt("Resonant American"),
-    harper: gt("Confident American"),
-    hugh: gt("Soft British"),
+    maeve: gt`Bright British`,
+    trevor: gt`Resonant American`,
+    harper: gt`Confident American`,
+    hugh: gt`Soft British`,
   };
   const [phononVoiceOrder] = usePhononVoices();
   const phononFirst = phononVoiceOrder.includes(phononVoice) ? phononVoice : phononVoiceOrder[0]!;
@@ -499,13 +499,11 @@ export function ThreadPodcastComposer({
       const usedSources = report.filter((source) => source.status !== "unreadable");
       const hasPastedText = Boolean(text.trim());
       sourceReport = hasPastedText
-        ? [...report, { name: gt("Pasted text"), status: "ready" }]
+        ? [...report, { name: gt`Pasted text`, status: "ready" }]
         : report;
       if (report.length && !material && !text.trim()) {
         throw new Error(
-          gt(
-            "None of the selected sources could be read. Edit setup to replace them or paste readable text, then try again.",
-          ),
+          gt`None of the selected sources could be read. Edit setup to replace them or paste readable text, then try again.`,
         );
       }
       jobs.setState({ [key]: { submitted, writing, sourceReport, reviewFirst } });
@@ -522,7 +520,7 @@ export function ThreadPodcastComposer({
       const writePart = async (task: string) => {
         const prompt = task + "\n\n" + guidance;
         if (prompt.length > 200_000)
-          throw new Error(gt("Select fewer sources or a shorter passage."));
+          throw new Error(gt`Select fewer sources or a shorter passage.`);
         writing.signal.throwIfAborted();
         const result = await write(
           { environmentId, input: { projectId, modelSelection: model, prompt } },
@@ -537,7 +535,7 @@ export function ThreadPodcastComposer({
       // outline and the previous section's closing passage within the same source limit.
       const overlap = sections.length > 0 || guidance.length <= 196_000;
       if (sections.length && guidance.length > 196_000)
-        throw new Error(gt("Select fewer sources or a shorter passage."));
+        throw new Error(gt`Select fewer sources or a shorter passage.`);
       const titleInstructions =
         "Write in " +
         languageLabel(spoken) +
@@ -562,9 +560,9 @@ export function ThreadPodcastComposer({
       const script = body.slice(outline?.[0].length ?? 0).trim();
       const validateScript = (text: string) => {
         if (!text || text === "PODCAST_SOURCES_UNREADABLE")
-          throw new Error(gt("The writer returned no usable script."));
+          throw new Error(gt`The writer returned no usable script.`);
         if (text.length > MAX_PODCAST_SCRIPT_CHARACTERS)
-          throw new Error(gt("The script exceeds the narration limit. Choose a shorter duration."));
+          throw new Error(gt`The script exceeds the narration limit. Choose a shorter duration.`);
       };
       validateScript(script);
       const label =
@@ -711,7 +709,7 @@ export function ThreadPodcastComposer({
           issue: {
             stopped,
             message: stopped
-              ? gt("Script writing stopped.")
+              ? gt`Script writing stopped.`
               : error instanceof Error
                 ? error.message
                 : String(error),
@@ -812,25 +810,25 @@ export function ThreadPodcastComposer({
     const audioStopped = audio.stopped || work.audioStopped === true;
     const stopping = work.stopping || (audio.stopped && busy);
     const status = audio.saving
-      ? gt("Saving the podcast and transcript…")
+      ? gt`Saving the podcast and transcript…`
       : stopping
-        ? gt("Stopping…")
+        ? gt`Stopping…`
         : work.writing
           ? episode
-            ? gt("Writing the rest of the podcast script…")
-            : gt("Preparing the podcast script…")
+            ? gt`Writing the rest of the podcast script…`
+            : gt`Preparing the podcast script…`
           : audio.stage ||
             (issue?.stopped
-              ? gt("Script writing stopped")
+              ? gt`Script writing stopped`
               : issue && !episode
-                ? gt("Couldn’t finish the script")
+                ? gt`Couldn’t finish the script`
                 : audio.error?.rendered
-                  ? gt("Couldn’t save the MP3")
+                  ? gt`Couldn’t save the MP3`
                   : audio.error || (issue && !audioStopped)
-                    ? gt("Couldn’t generate audio")
+                    ? gt`Couldn’t generate audio`
                     : audioStopped
-                      ? gt("Audio generation stopped")
-                      : gt("Preparing podcast audio…"));
+                      ? gt`Audio generation stopped`
+                      : gt`Preparing podcast audio…`);
     if (audio.path && episode) {
       return (
         <PodcastsPage
@@ -873,15 +871,15 @@ export function ThreadPodcastComposer({
     const editSetup = () => updatePodcastDraft(key, { ...submitted, showEpisode: false });
     return (
       <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto p-4">
-        <section aria-label={gt("Podcast episode")} className="mx-auto w-full max-w-2xl">
+        <section aria-label={gt`Podcast episode`} className="mx-auto w-full max-w-2xl">
           <PanelHeader
-            title={gt("Podcasts")}
+            title={gt`Podcasts`}
             onBack={() => openPodcastCollection(threadRef, "project")}
             action={
               !busy &&
               !episode && (
                 <Button size="xs" variant="ghost" onClick={editSetup}>
-                  {gt("Edit setup")}
+                  {gt`Edit setup`}
                 </Button>
               )
             }
@@ -898,10 +896,10 @@ export function ThreadPodcastComposer({
                   dir="auto"
                   className="break-words text-start text-lg font-semibold outline-none"
                 >
-                  {episode ? episode.stem.replace(/__[a-f0-9]{8}$/u, "") : gt("New podcast")}
+                  {episode ? episode.stem.replace(/__[a-f0-9]{8}$/u, "") : gt`New podcast`}
                 </h2>
                 <p className="text-xs text-muted-foreground">
-                  {submitted.twoHosts ? gt("Two hosts") : gt("Solo narration")}
+                  {submitted.twoHosts ? gt`Two hosts` : gt`Solo narration`}
                   {" · "}
                   {languageLabel(submitted.language)}
                 </p>
@@ -910,7 +908,7 @@ export function ThreadPodcastComposer({
             {reviewing ? (
               <div className="grid gap-3 text-sm">
                 <label className="grid gap-1.5 font-medium">
-                  {gt("Edit script")}
+                  {gt`Edit script`}
                   <Textarea
                     dir="auto"
                     rows={10}
@@ -928,7 +926,7 @@ export function ThreadPodcastComposer({
                   />
                 </label>
                 <div className="grid gap-1">
-                  <div>{gt("Narrate with")}</div>
+                  <div>{gt`Narrate with`}</div>
                   <EpisodeNarrationSelect
                     environmentId={environmentId}
                     choice={submitted.narration}
@@ -951,7 +949,7 @@ export function ThreadPodcastComposer({
                     disabled={!episode.script?.trim() || !audio.canGenerate || busy}
                     onClick={renderReviewedScript}
                   >
-                    {gt("Generate audio")}
+                    {gt`Generate audio`}
                   </Button>
                 </div>
               </div>
@@ -976,13 +974,13 @@ export function ThreadPodcastComposer({
                           else work.rendering?.abort();
                         }}
                       >
-                        {gt("Stop")}
+                        {gt`Stop`}
                       </Button>
                     )}
                 </div>
                 {audio.saving && (
                   <p className="text-xs text-muted-foreground">
-                    {gt("Stopping is unavailable while the files are being saved.")}
+                    {gt`Stopping is unavailable while the files are being saved.`}
                   </p>
                 )}
                 {audio.progress && (
@@ -992,16 +990,13 @@ export function ThreadPodcastComposer({
                         className="h-2 w-full accent-primary"
                         value={audio.progress.completed}
                         max={audio.progress.total}
-                        aria-label={gt("Audio parts generated")}
+                        aria-label={gt`Audio parts generated`}
                       />
                     )}
                     <p className="text-xs text-muted-foreground">
                       {audio.progress.total === undefined
-                        ? gt("{count} audio parts ready", { count: audio.progress.completed })
-                        : gt("{count} of {total} audio parts ready", {
-                            count: audio.progress.completed,
-                            total: audio.progress.total,
-                          })}
+                        ? gt`${{ count: audio.progress.completed }} audio parts ready`
+                        : gt`${{ count: audio.progress.completed }} of ${{ total: audio.progress.total }} audio parts ready`}
                     </p>
                   </div>
                 )}
@@ -1044,7 +1039,7 @@ export function ThreadPodcastComposer({
                         audio.generate();
                       }}
                     >
-                      {audio.error?.rendered ? gt("Retry saving") : gt("Retry audio")}
+                      {audio.error?.rendered ? gt`Retry saving` : gt`Retry audio`}
                     </Button>
                   </div>
                 )}
@@ -1061,7 +1056,7 @@ export function ThreadPodcastComposer({
                       }
                       onClick={() => void create(work.reviewFirst)}
                     >
-                      {gt("Retry script")}
+                      {gt`Retry script`}
                     </Button>
                   </div>
                 )}
@@ -1071,7 +1066,7 @@ export function ThreadPodcastComposer({
               <div className="text-sm">
                 {episode?.script && !work.writing && !reviewing && (
                   <details className="border-t py-2">
-                    <summary className="cursor-pointer font-medium">{gt("Transcript")}</summary>
+                    <summary className="cursor-pointer font-medium">{gt`Transcript`}</summary>
                     <PodcastScriptText language={episode.settings.language} className="mt-2">
                       {episode.script}
                     </PodcastScriptText>
@@ -1086,7 +1081,7 @@ export function ThreadPodcastComposer({
                     }
                   >
                     <summary className="cursor-pointer font-medium">
-                      {gt("Sources")} <span className="text-muted-foreground">{sourceCount}</span>
+                      {gt`Sources`} <span className="text-muted-foreground">{sourceCount}</span>
                     </summary>
                     {work.sourceReport ? (
                       <PodcastSourceList
@@ -1112,7 +1107,7 @@ export function ThreadPodcastComposer({
                             {file.name}
                           </li>
                         ))}
-                        {includesPastedText && <li>{gt("Pasted text")}</li>}
+                        {includesPastedText && <li>{gt`Pasted text`}</li>}
                       </ul>
                     )}
                   </details>
@@ -1128,14 +1123,14 @@ export function ThreadPodcastComposer({
     <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto p-4">
       <fieldset disabled={busy} className="@container mx-auto w-full min-w-0 max-w-5xl">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-base font-semibold">{work ? gt("Edit setup") : gt("New podcast")}</h2>
+          <h2 className="text-base font-semibold">{work ? gt`Edit setup` : gt`New podcast`}</h2>
           {work && (
             <Button
               size="xs"
               variant="ghost"
               onClick={() => updatePodcastDraft(key, { showEpisode: true })}
             >
-              {gt("Back to episode")}
+              {gt`Back to episode`}
             </Button>
           )}
         </div>
@@ -1153,12 +1148,12 @@ export function ThreadPodcastComposer({
           <div className="@container/podcast-settings grid min-w-0 gap-4 rounded-lg border bg-card p-4">
             <div className="grid items-start gap-3 text-sm @md/podcast-settings:grid-cols-2">
               <div className="grid min-w-0 gap-1">
-                <span>{gt("Listening time")}</span>
+                <span>{gt`Listening time`}</span>
                 <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_3.25rem_auto] items-center gap-1.5">
                   <NativeSelect
                     size="compact"
                     className="min-w-0"
-                    aria-label={gt("Listening time")}
+                    aria-label={gt`Listening time`}
                     value={lengthMode}
                     onChange={(event) =>
                       updatePodcastDraft(key, {
@@ -1166,8 +1161,8 @@ export function ThreadPodcastComposer({
                       })
                     }
                   >
-                    <option value="auto">{gt("Automatic")}</option>
-                    <option value="manual">{gt("Custom")}</option>
+                    <option value="auto">{gt`Automatic`}</option>
+                    <option value="manual">{gt`Custom`}</option>
                   </NativeSelect>
                   <Input
                     size="sm"
@@ -1175,7 +1170,7 @@ export function ThreadPodcastComposer({
                     min={1}
                     max={MAX_PODCAST_MINUTES}
                     step={1}
-                    aria-label={gt("Minutes (1–{max})", { max: MAX_PODCAST_MINUTES })}
+                    aria-label={gt`Minutes (1–${{ max: MAX_PODCAST_MINUTES }})`}
                     disabled={lengthMode === "auto"}
                     aria-invalid={lengthMode === "manual" && !episodeLength}
                     placeholder={lengthMode === "auto" ? "−" : undefined}
@@ -1183,12 +1178,12 @@ export function ThreadPodcastComposer({
                     onChange={(event) => updatePodcastDraft(key, { minutes: event.target.value })}
                   />
                   <span aria-hidden="true" className="text-xs text-muted-foreground">
-                    {gt("min")}
+                    {gt`min`}
                   </span>
                 </div>
               </div>
               <label className="grid min-w-0 gap-1">
-                {gt("Language")}
+                {gt`Language`}
                 <NativeSelect
                   size="compact"
                   className="min-w-0"
@@ -1212,22 +1207,22 @@ export function ThreadPodcastComposer({
             </div>
             <div className="grid grid-cols-2 items-start gap-3 text-sm @md/podcast-settings:grid-cols-3">
               <label className="col-span-full grid min-w-0 gap-1 @md/podcast-settings:col-span-1">
-                {gt("Episode format")}
+                {gt`Episode format`}
                 <NativeSelect
                   size="compact"
                   className="min-w-0"
                   value={twoHosts ? "two" : "one"}
                   onChange={(e) => updatePodcastDraft(key, { twoHosts: e.target.value === "two" })}
                 >
-                  <option value="one">{gt("One speaker")}</option>
-                  <option value="two">{gt("Two speakers")}</option>
+                  <option value="one">{gt`One speaker`}</option>
+                  <option value="two">{gt`Two speakers`}</option>
                 </NativeSelect>
               </label>
               {usesPhonon ? (
                 (["first", "second"] as const).map((speaker) => {
                   const first = speaker === "first";
                   const value = first ? phononFirst : twoHosts ? phononSecond : null;
-                  const label = first ? gt("Speaker 1 voice") : gt("Speaker 2 voice");
+                  const label = first ? gt`Speaker 1 voice` : gt`Speaker 2 voice`;
                   return (
                     <div key={speaker} className="grid min-w-0 gap-1">
                       <span>{label}</span>
@@ -1260,7 +1255,7 @@ export function ThreadPodcastComposer({
               ) : engineVoices ? (
                 <>
                   <label className="grid min-w-0 gap-1">
-                    {gt("Speaker 1 voice")}
+                    {gt`Speaker 1 voice`}
                     <NativeSelect
                       size="compact"
                       className="min-w-0"
@@ -1276,7 +1271,7 @@ export function ThreadPodcastComposer({
                     </NativeSelect>
                   </label>
                   <label className="grid min-w-0 gap-1">
-                    {gt("Speaker 2 voice")}
+                    {gt`Speaker 2 voice`}
                     <NativeSelect
                       size="compact"
                       className="min-w-0"
@@ -1298,7 +1293,7 @@ export function ThreadPodcastComposer({
               ) : (
                 <>
                   <label className="grid min-w-0 gap-1">
-                    {gt("Speaker 1 voice")}
+                    {gt`Speaker 1 voice`}
                     <NativeSelect
                       size="compact"
                       className="min-w-0"
@@ -1317,7 +1312,7 @@ export function ThreadPodcastComposer({
                     </NativeSelect>
                   </label>
                   <label className="grid min-w-0 gap-1">
-                    {gt("Speaker 2 voice")}
+                    {gt`Speaker 2 voice`}
                     <NativeSelect
                       size="compact"
                       className="min-w-0"
@@ -1342,18 +1337,18 @@ export function ThreadPodcastComposer({
               )}
             </div>
             <label className="grid gap-1.5 text-sm">
-              {gt("Podcast prompt")}
+              {gt`Podcast prompt`}
               <Textarea
                 dir="auto"
                 rows={3}
-                placeholder={gt("What should the episode cover?")}
+                placeholder={gt`What should the episode cover?`}
                 value={title}
                 onChange={(e) => updatePodcastDraft(key, { title: e.target.value })}
               />
             </label>
             <div className="flex flex-wrap items-center gap-2">
               <Button size="sm" variant="outline" onClick={draftPromptInChat}>
-                {gt("Draft prompt in chat")}
+                {gt`Draft prompt in chat`}
               </Button>
               <ProviderModelPicker
                 environmentId={environmentId}
@@ -1364,7 +1359,7 @@ export function ThreadPodcastComposer({
                 instanceEntries={writerEntries}
                 modelOptionsByInstance={writerOptions}
                 size="sm"
-                triggerAriaLabel={gt("Writing model")}
+                triggerAriaLabel={gt`Writing model`}
                 triggerSuffix={effort.suffix}
                 triggerDetail={effort.detail}
                 effortColumn={<ComposerEffortColumn traits={traits} />}
@@ -1374,7 +1369,7 @@ export function ThreadPodcastComposer({
               />
             </div>
             <div className="grid gap-1 text-sm">
-              <div>{gt("Narrate with")}</div>
+              <div>{gt`Narrate with`}</div>
               <EpisodeNarrationSelect
                 environmentId={environmentId}
                 choice={narration}
@@ -1386,8 +1381,8 @@ export function ThreadPodcastComposer({
             {!writerReady || !canWrite || !audio.canSave ? (
               <p className="text-sm text-muted-foreground">
                 {!writerReady
-                  ? gt("Connect a writing model in Settings.")
-                  : gt("Podcast creation requires access to write scripts and save project files.")}
+                  ? gt`Connect a writing model in Settings.`
+                  : gt`Podcast creation requires access to write scripts and save project files.`}
               </p>
             ) : null}
             <div className="flex flex-wrap justify-end gap-2 border-t pt-3">
@@ -1404,7 +1399,7 @@ export function ThreadPodcastComposer({
                 }
                 onClick={() => void create(true)}
               >
-                {gt("Write script")}
+                {gt`Write script`}
               </Button>
               <Button
                 disabled={
@@ -1418,7 +1413,7 @@ export function ThreadPodcastComposer({
                 }
                 onClick={() => void create()}
               >
-                {gt("Generate podcast")}
+                {gt`Generate podcast`}
               </Button>
             </div>
           </div>
@@ -1536,7 +1531,7 @@ function SavedPodcasts({
                 return [];
               throw squashAtomCommandFailure(result);
             }
-            if (!result.value.complete) throw new Error(gt("Could not list all podcasts."));
+            if (!result.value.complete) throw new Error(gt`Could not list all podcasts.`);
 
             const filePaths = new Set(
               result.value.entries
@@ -1563,7 +1558,7 @@ function SavedPodcasts({
                 const added = e.createdAtMs ?? null;
                 const title =
                   /^podcast-[a-f0-9-]{32,}$/iu.test(stem) && added !== null
-                    ? gt("Podcast from {date}", { date: new Date(added).toLocaleString() })
+                    ? gt`Podcast from ${{ date: new Date(added).toLocaleString() }}`
                     : /__[a-f0-9]{8}$/u.test(stem)
                       ? stem.slice(0, -10)
                       : /-[a-f0-9]{8}$/u.test(stem)
@@ -1629,8 +1624,8 @@ function SavedPodcasts({
     else groups.set(label, [e]);
   }
   const sorts = [
-    { value: "last-added", label: gt("Last added") },
-    { value: "title", label: gt("Title") },
+    { value: "last-added", label: gt`Last added` },
+    { value: "title", label: gt`Title` },
   ];
   const mark = (key: string, value: boolean) =>
     setPlayed((previous) =>
@@ -1653,14 +1648,14 @@ function SavedPodcasts({
     const disabled = files.busy || !canWrite(e);
     const items: ContextMenuItem[] = [
       ...(trash
-        ? [{ id: "restore", label: gt("Restore"), disabled }]
+        ? [{ id: "restore", label: gt`Restore`, disabled }]
         : [
-            { id: "play", label: gt("Open player") },
-            ...(e.hasScript ? [{ id: "script", label: gt("Open script") }] : []),
-            { id: "rename", label: gt("Rename"), disabled },
+            { id: "play", label: gt`Open player` },
+            ...(e.hasScript ? [{ id: "script", label: gt`Open script` }] : []),
+            { id: "rename", label: gt`Rename`, disabled },
             {
               id: "reveal",
-              label: gt("Show in project folder"),
+              label: gt`Show in project folder`,
               disabled: !readEnvironmentScope(
                 e.project.environmentId,
                 AuthOrchestrationOperateScope,
@@ -1668,19 +1663,19 @@ function SavedPodcasts({
             },
           ]),
       ...(!trash
-        ? [{ id: "star", label: stars.includes(e.key) ? gt("Remove star") : gt("Star") }]
+        ? [{ id: "star", label: stars.includes(e.key) ? gt`Remove star` : gt`Star` }]
         : []),
-      { id: "select", label: checked.has(e.key) ? gt("Deselect") : gt("Select") },
+      { id: "select", label: checked.has(e.key) ? gt`Deselect` : gt`Select` },
       ...(trash
         ? []
         : [
             {
               id: "mark",
-              label: playedKeys.has(e.key) ? gt("Mark as unplayed") : gt("Mark as played"),
+              label: playedKeys.has(e.key) ? gt`Mark as unplayed` : gt`Mark as played`,
             },
             {
               id: "trash",
-              label: gt("Move to Trash"),
+              label: gt`Move to Trash`,
               destructive: true,
               icon: "trash",
               disabled,
@@ -1700,10 +1695,10 @@ function SavedPodcasts({
         break;
       case "rename":
         setRename({
-          title: gt("Rename podcast"),
-          label: gt("Episode name"),
+          title: gt`Rename podcast`,
+          label: gt`Episode name`,
           initialName: e.title,
-          action: gt("Rename"),
+          action: gt`Rename`,
           onSubmit: async (name) => name === e.title || files.apply([e], { kind: "rename", name }),
         });
         break;
@@ -1770,7 +1765,7 @@ function SavedPodcasts({
             <Button
               size="icon-xs"
               variant="ghost"
-              aria-label={gt("Podcast actions")}
+              aria-label={gt`Podcast actions`}
               onClick={(event) => {
                 const r = event.currentTarget.getBoundingClientRect();
                 void showActions(detail, { x: r.right, y: r.bottom });
@@ -1786,11 +1781,11 @@ function SavedPodcasts({
                 variant="ghost"
                 onClick={() => mark(detail.key, !playedKeys.has(detail.key))}
               >
-                {playedKeys.has(detail.key) ? gt("Mark as unplayed") : gt("Mark as played")}
+                {playedKeys.has(detail.key) ? gt`Mark as unplayed` : gt`Mark as played`}
               </Button>
               <CollectionStar
                 starred={stars.includes(detail.key)}
-                label={stars.includes(detail.key) ? gt("Remove star") : gt("Star")}
+                label={stars.includes(detail.key) ? gt`Remove star` : gt`Star`}
                 onClick={() => star([detail.key], !stars.includes(detail.key))}
               />
             </>
@@ -1807,7 +1802,7 @@ function SavedPodcasts({
           <CollectionSelectionBar
             count={selected.length}
             allVisibleSelected={visible.length === selected.length}
-            selectAllLabel={gt("Select all shown podcasts")}
+            selectAllLabel={gt`Select all shown podcasts`}
             onToggleAll={() =>
               setChecked(
                 visible.length === selected.length ? new Set() : new Set(visible.map((e) => e.key)),
@@ -1823,14 +1818,14 @@ function SavedPodcasts({
                 onClick={() => void files.apply(selected, { kind: "restore" })}
               >
                 <RotateCcw />
-                {gt("Restore")}
+                {gt`Restore`}
               </Button>
             ) : (
               <>
                 <Menu>
                   <MenuTrigger render={<Button variant="ghost" size="xs" disabled={files.busy} />}>
                     <BookmarkCheckIcon />
-                    {gt("Mark")}
+                    {gt`Mark`}
                   </MenuTrigger>
                   <MenuPopup align="end">
                     <MenuItem
@@ -1841,7 +1836,7 @@ function SavedPodcasts({
                         )
                       }
                     >
-                      {gt("Star")}
+                      {gt`Star`}
                     </MenuItem>
                     <MenuItem
                       onClick={() =>
@@ -1851,18 +1846,16 @@ function SavedPodcasts({
                         )
                       }
                     >
-                      {gt("Remove star")}
+                      {gt`Remove star`}
                     </MenuItem>
-                    <MenuItem onClick={() => markSelected(true)}>{gt("Mark as played")}</MenuItem>
-                    <MenuItem onClick={() => markSelected(false)}>
-                      {gt("Mark as unplayed")}
-                    </MenuItem>
+                    <MenuItem onClick={() => markSelected(true)}>{gt`Mark as played`}</MenuItem>
+                    <MenuItem onClick={() => markSelected(false)}>{gt`Mark as unplayed`}</MenuItem>
                   </MenuPopup>
                 </Menu>
                 <Button
                   variant="ghost"
                   size="icon-xs"
-                  aria-label={gt("Move selected podcasts to Trash")}
+                  aria-label={gt`Move selected podcasts to Trash`}
                   disabled={files.busy || !selected.every(canWrite)}
                   onClick={() => void files.apply(selected, { kind: "trash" })}
                 >
@@ -1876,9 +1869,9 @@ function SavedPodcasts({
         episodes.length > 0 && (
           <div className={SOURCES_COLUMN}>
             <CollectionSearchBar
-              label={gt("Search podcasts")}
-              placeholder={gt("Search podcasts")}
-              clearLabel={gt("Clear search")}
+              label={gt`Search podcasts`}
+              placeholder={gt`Search podcasts`}
+              clearLabel={gt`Clear search`}
               value={query}
               onChange={setQuery}
             >
@@ -1889,7 +1882,7 @@ function SavedPodcasts({
                       <Button
                         size="icon-xs"
                         variant={filter === "all" ? "ghost" : "selected"}
-                        aria-label={gt("Filter podcasts")}
+                        aria-label={gt`Filter podcasts`}
                       />
                     }
                   >
@@ -1903,10 +1896,10 @@ function SavedPodcasts({
                         setFilter(value);
                       }}
                     >
-                      <MenuRadioItem value="all">{gt("All podcasts")}</MenuRadioItem>
-                      <MenuRadioItem value="unplayed">{gt("Unplayed")}</MenuRadioItem>
-                      <MenuRadioItem value="starred">{gt("Starred")}</MenuRadioItem>
-                      <MenuRadioItem value="played">{gt("Played")}</MenuRadioItem>
+                      <MenuRadioItem value="all">{gt`All podcasts`}</MenuRadioItem>
+                      <MenuRadioItem value="unplayed">{gt`Unplayed`}</MenuRadioItem>
+                      <MenuRadioItem value="starred">{gt`Starred`}</MenuRadioItem>
+                      <MenuRadioItem value="played">{gt`Played`}</MenuRadioItem>
                     </MenuRadioGroup>
                   </MenuPopup>
                 </Menu>
@@ -1922,7 +1915,7 @@ function SavedPodcasts({
                   size="compact"
                   variant="ghost"
                   className="w-auto shrink-0 cursor-pointer"
-                  aria-label={gt("Sort podcasts")}
+                  aria-label={gt`Sort podcasts`}
                 >
                   <ArrowDownUp className="size-3.5" />
                   <SelectValue className="max-w-20 @max-[20rem]:hidden" />
@@ -1938,7 +1931,7 @@ function SavedPodcasts({
               <Button
                 size="icon-xs"
                 variant="ghost"
-                aria-label={view === "list" ? gt("Show as cards") : gt("Show as a list")}
+                aria-label={view === "list" ? gt`Show as cards` : gt`Show as a list`}
                 onClick={() => setView(view === "list" ? "cards" : "list")}
               >
                 {view === "list" ? <LayoutGrid /> : <ListIcon />}
@@ -1948,9 +1941,7 @@ function SavedPodcasts({
         )
       )}
       <div ref={panel} className="scrollbar-gutter-both flex min-h-0 flex-1 flex-col overflow-auto">
-        {!collection.data && (
-          <CenteredState icon={<PodcastIcon />} title={gt("Loading podcasts…")} />
-        )}
+        {!collection.data && <CenteredState icon={<PodcastIcon />} title={gt`Loading podcasts…`} />}
         {collection.data
           ?.filter((r) => r.failed)
           .map((r) => (
@@ -1960,7 +1951,7 @@ function SavedPodcasts({
               size="sm"
               onClick={() => setRefresh((n) => n + 1)}
             >
-              {gt("Could not load podcasts from {project}. Retry", { project: r.project.title })}
+              {gt`Could not load podcasts from ${{ project: r.project.title }}. Retry`}
             </Button>
           ))}
         {collection.data &&
@@ -1970,10 +1961,10 @@ function SavedPodcasts({
               icon={<PodcastIcon />}
               title={
                 episodes.length
-                  ? gt("No matching podcasts")
+                  ? gt`No matching podcasts`
                   : trash
-                    ? gt("Trash is empty")
-                    : gt("No saved podcasts")
+                    ? gt`Trash is empty`
+                    : gt`No saved podcasts`
               }
             />
           )}
@@ -2009,7 +2000,7 @@ function SavedPodcasts({
                           {!playedKeys.has(e.key) && (
                             <span
                               role="img"
-                              aria-label={gt("Unplayed")}
+                              aria-label={gt`Unplayed`}
                               className="size-1.5 rounded-full bg-sky-500"
                             />
                           )}
@@ -2018,7 +2009,7 @@ function SavedPodcasts({
                           <Button
                             size="icon-xs"
                             variant="ghost"
-                            aria-label={opened && playing ? gt("Pause") : gt("Play")}
+                            aria-label={opened && playing ? gt`Pause` : gt`Play`}
                             onClick={() => {
                               if (opened && rowAudio.current) {
                                 if (rowAudio.current.paused)
@@ -2044,7 +2035,7 @@ function SavedPodcasts({
                     <Button
                       size="icon-xs"
                       variant="ghost"
-                      aria-label={gt("Podcast actions")}
+                      aria-label={gt`Podcast actions`}
                       onClick={(event) => {
                         const bounds = event.currentTarget.getBoundingClientRect();
                         void showActions(e, { x: bounds.right, y: bounds.bottom });
@@ -2077,7 +2068,7 @@ function SavedPodcasts({
                           {selecting ? (
                             <Checkbox
                               checked={selected}
-                              aria-label={gt("Select {title}", { title: e.title })}
+                              aria-label={gt`Select ${{ title: e.title }}`}
                               onCheckedChange={() => toggleChecked(e.key)}
                             />
                           ) : (
@@ -2196,7 +2187,7 @@ function PodcastEpisodeDetail({
   });
   const savedDocument = transcript.data ? readPodcastDocument(transcript.data) : undefined;
   const document = savedDocument ?? initialDocument;
-  const sources = document ? podcastDocumentSources(document, gt("Pasted text")) : [];
+  const sources = document ? podcastDocumentSources(document, gt`Pasted text`) : [];
   const sourceCount = sources.filter(({ status }) => status !== "unreadable").length;
   const openSource = usePodcastSourceOpening({
     environmentId: project.environmentId,
@@ -2208,21 +2199,21 @@ function PodcastEpisodeDetail({
     project.title,
     added !== null ? new Date(added).toLocaleDateString() : undefined,
     document && isTargetMinutes(document.settings.length)
-      ? gt("Target {minutes} min", { minutes: document.settings.length })
+      ? gt`Target ${{ minutes: document.settings.length }} min`
       : undefined,
-    duration > 0 ? gt("Runtime {duration}", { duration: audioClock(duration) }) : undefined,
-    document ? (document.settings.secondVoice ? gt("Two hosts") : gt("Solo narration")) : undefined,
+    duration > 0 ? gt`Runtime ${{ duration: audioClock(duration) }}` : undefined,
+    document ? (document.settings.secondVoice ? gt`Two hosts` : gt`Solo narration`) : undefined,
   ]
     .filter(Boolean)
     .join(" · ");
 
   return (
     <>
-      <CollectionDetailHeader label={gt("Podcasts")} title={gt("Back to Podcasts")} onBack={onBack}>
+      <CollectionDetailHeader label={gt`Podcasts`} title={gt`Back to Podcasts`} onBack={onBack}>
         {toolbar}
       </CollectionDetailHeader>
       <CollectionDetailBody>
-        <section aria-label={gt("Podcast episode")} className="mx-auto grid w-full max-w-2xl gap-4">
+        <section aria-label={gt`Podcast episode`} className="mx-auto grid w-full max-w-2xl gap-4">
           <header className="grid gap-2">
             <div className="grid size-9 place-items-center rounded-md bg-primary/10 text-primary">
               <PodcastIcon aria-hidden="true" className="size-4" />
@@ -2261,7 +2252,7 @@ function PodcastEpisodeDetail({
                     />
                     {download && (
                       <Button size="sm" variant="outline" onClick={() => download(cwd, audioPath)}>
-                        {gt("Download MP3")}
+                        {gt`Download MP3`}
                       </Button>
                     )}
                   </>
@@ -2284,7 +2275,7 @@ function PodcastEpisodeDetail({
                 (!hasScript || transcript.data !== undefined || transcript.isError) &&
                 !savedDocument?.scriptVersionId && (
                   <Button size="sm" variant="outline" onClick={() => download(cwd, path)}>
-                    {gt("Download MP3")}
+                    {gt`Download MP3`}
                   </Button>
                 )}
             </div>
@@ -2297,14 +2288,14 @@ function PodcastEpisodeDetail({
                   open={showTranscript}
                   onToggle={(event) => onTranscriptChange(event.currentTarget.open)}
                 >
-                  <summary className="cursor-pointer font-medium">{gt("Transcript")}</summary>
+                  <summary className="cursor-pointer font-medium">{gt`Transcript`}</summary>
                   {document || transcript.data ? (
                     <PodcastScriptText language={document?.settings.language} className="mt-2">
                       {document?.script ?? transcript.data ?? ""}
                     </PodcastScriptText>
                   ) : (
                     <p className="mt-2">
-                      {transcript.isError ? gt("Could not open the saved script.") : gt("Loading…")}
+                      {transcript.isError ? gt`Could not open the saved script.` : gt`Loading…`}
                     </p>
                   )}
                 </details>
@@ -2315,7 +2306,7 @@ function PodcastEpisodeDetail({
                   open={sources.some((source) => source.status === "unreadable") || undefined}
                 >
                   <summary className="cursor-pointer font-medium">
-                    {gt("Sources")} <span className="text-muted-foreground">{sourceCount}</span>
+                    {gt`Sources`} <span className="text-muted-foreground">{sourceCount}</span>
                   </summary>
                   <PodcastSourceList
                     entries={sources}
@@ -2455,7 +2446,7 @@ function EpisodePlayer({
             aria-expanded={show}
             onClick={() => setShow(!show)}
           >
-            {show ? gt("Hide script") : gt("View script")}
+            {show ? gt`Hide script` : gt`View script`}
           </Button>
         </div>
       )}
@@ -2464,7 +2455,7 @@ function EpisodePlayer({
         (script.data ? (
           <PodcastScriptText language={script.data.language}>{script.data.text}</PodcastScriptText>
         ) : (
-          <p>{script.isError ? gt("Could not open the saved script.") : gt("Loading…")}</p>
+          <p>{script.isError ? gt`Could not open the saved script.` : gt`Loading…`}</p>
         ))}
     </div>
   );

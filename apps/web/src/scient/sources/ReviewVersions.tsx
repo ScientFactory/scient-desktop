@@ -2,7 +2,7 @@ import type {
   ScientSystematicReviewCombineReport,
   ScientSystematicReviewConflictsResult,
 } from "@t3tools/contracts";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, plural, part } from "gt-react";
 import { useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
@@ -44,31 +44,21 @@ function VersionSummary(props: { readonly heading: string; readonly version: Ver
           <p className="break-words font-medium">{version.title}</p>
           <p className="text-xs text-muted-foreground tabular-nums">
             {version.updatedBy === "agent"
-              ? gt("Changed {date} by an agent", { date: reviewDate(version.updatedAt) })
-              : gt("Changed {date} by you", { date: reviewDate(version.updatedAt) })}
+              ? gt`Changed ${{ date: reviewDate(version.updatedAt) }} by an agent`
+              : gt`Changed ${{ date: reviewDate(version.updatedAt) }} by you`}
           </p>
           {version.deletedAt ? (
             <p className="text-xs text-muted-foreground tabular-nums">
-              {gt("Deleted {date}", { date: reviewDate(version.deletedAt) })}
+              {gt`Deleted ${{ date: reviewDate(version.deletedAt) }}`}
             </p>
           ) : null}
           <p className="text-xs text-muted-foreground tabular-nums">
-            {gt(
-              "{searches, plural, one {{searchesShown} search} other {{searchesShown} searches}} · {records, plural, one {{recordsShown} record} other {{recordsShown} records}} · {decisions, plural, one {{decisionsShown} decision} other {{decisionsShown} decisions}}",
-              {
-                searches: version.searches,
-                searchesShown: version.searches.toLocaleString(),
-                records: version.records,
-                recordsShown: version.records.toLocaleString(),
-                decisions: version.decisions,
-                decisionsShown: version.decisions.toLocaleString(),
-              },
-            )}
+            {gt`${plural({ searches: version.searches }, { one: part`${{ searchesShown: version.searches.toLocaleString() }} search`, other: part`${{ searchesShown: version.searches.toLocaleString() }} searches` })} · ${plural({ records: version.records }, { one: part`${{ recordsShown: version.records.toLocaleString() }} record`, other: part`${{ recordsShown: version.records.toLocaleString() }} records` })} · ${plural({ decisions: version.decisions }, { one: part`${{ decisionsShown: version.decisions.toLocaleString() }} decision`, other: part`${{ decisionsShown: version.decisions.toLocaleString() }} decisions` })}`}
           </p>
           <p className="text-xs text-muted-foreground tabular-nums">
             {version.lastDecidedAt
-              ? gt("Last decision {date}", { date: reviewDate(version.lastDecidedAt) })
-              : gt("No decisions yet")}
+              ? gt`Last decision ${{ date: reviewDate(version.lastDecidedAt) }}`
+              : gt`No decisions yet`}
           </p>
         </>
       ) : (
@@ -105,14 +95,14 @@ function DifferenceRows(props: {
                 <p className="text-xs text-muted-foreground">{heading.standing}</p>
                 {row.kind === "decision" ? (
                   <Sides
-                    label={gt("Decision", { $context: "screening decision on a record" })}
+                    label={gt({ context: "screening decision on a record" })`Decision`}
                     here={decisionText(row.here, m)}
                     other={decisionText(row.other, m)}
                     {...names}
                   />
                 ) : row.kind === "search" ? (
                   <Sides
-                    label={gt("Search", { $context: "a logged literature search" })}
+                    label={gt({ context: "a logged literature search" })`Search`}
                     here={searchText(row.here, row.other ? "here" : null, m)}
                     other={searchText(row.other, row.here ? "other" : null, m)}
                     {...names}
@@ -310,15 +300,13 @@ export function ReviewVersionsLine(props: {
         pick,
         ...(currentRevision ? { currentRevision } : {}),
       },
-      gt("The version was not chosen"),
+      gt`The version was not chosen`,
     );
     if (changed && changed.outcome !== "resolved") {
       toastManager.add({
         type: "warning",
-        title: gt("The version was not chosen"),
-        description: gt(
-          "This review changed somewhere else after these versions were read. Look at them again.",
-        ),
+        title: gt`The version was not chosen`,
+        description: gt`This review changed somewhere else after these versions were read. Look at them again.`,
       });
     }
     await load();
@@ -370,34 +358,27 @@ export function CombineReportNotice(props: {
   const { report } = props;
   const gt = useGT();
   const m = useMessages();
-  const counted = (count: number) => ({ count, shown: count.toLocaleString() });
+  const undecided = report.undecidedPairs.length;
+  const differing = report.differingSearches.length;
+  const reopened = report.reopened.length;
   const counts = [
-    report.undecidedPairs.length > 0
-      ? gt(
-          "{count, plural, one {{shown} duplicate pair left undecided} other {{shown} duplicate pairs left undecided}}",
-          counted(report.undecidedPairs.length),
-        )
+    undecided > 0
+      ? gt`${plural({ count: undecided }, { one: part`${{ shown: undecided.toLocaleString() }} duplicate pair left undecided`, other: part`${{ shown: undecided.toLocaleString() }} duplicate pairs left undecided` })}`
       : null,
-    report.differingSearches.length > 0
-      ? gt(
-          "{count, plural, one {{shown} search with different details} other {{shown} searches with different details}}",
-          counted(report.differingSearches.length),
-        )
+    differing > 0
+      ? gt`${plural({ count: differing }, { one: part`${{ shown: differing.toLocaleString() }} search with different details`, other: part`${{ shown: differing.toLocaleString() }} searches with different details` })}`
       : null,
-    report.reopened.length > 0
-      ? gt(
-          "{count, plural, one {{shown} record reopened} other {{shown} records reopened}}",
-          counted(report.reopened.length),
-        )
+    reopened > 0
+      ? gt`${plural({ count: reopened }, { one: part`${{ shown: reopened.toLocaleString() }} record reopened`, other: part`${{ shown: reopened.toLocaleString() }} records reopened` })}`
       : null,
-  ].filter((part): part is string => part !== null);
+  ].filter((text): text is string => text !== null);
   return (
     <div className="space-y-1 rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
       <div className="flex items-center gap-2">
         <span className="min-w-0 flex-1 tabular-nums">
           {counts.length > 0
-            ? gt("Combined with the other version: {counts}.", { counts: counts.join(", ") })
-            : gt("Combined with the other version. Nothing was left to decide.")}
+            ? gt`Combined with the other version: ${{ counts: counts.join(", ") }}.`
+            : gt`Combined with the other version. Nothing was left to decide.`}
         </span>
         {props.reviews.canResolve ? (
           <Button
@@ -408,7 +389,7 @@ export function CombineReportNotice(props: {
               void props.reviews.changeConflict(
                 props.reviewId,
                 { action: "dismiss-report" },
-                gt("The report was not dismissed"),
+                gt`The report was not dismissed`,
               )
             }
           >
@@ -425,27 +406,17 @@ export function CombineReportNotice(props: {
             <ul className="mt-1 space-y-0.5">
               {report.undecidedPairs.map(([first, second]) => (
                 <li key={`${first}:${second}`} className="break-words">
-                  {gt("Undecided: {first} and {second}", {
-                    first: props.title(first),
-                    second: props.title(second),
-                  })}
+                  {gt`Undecided: ${{ first: props.title(first) }} and ${{ second: props.title(second) }}`}
                 </li>
               ))}
               {report.differingSearches.map((search) => (
                 <li key={search.searchId} className="break-words">
-                  {gt("Search {name}: the other version has {database}, {searchedOn}", {
-                    name: props.searchName(search.searchId),
-                    database: search.incoming.database,
-                    searchedOn: search.incoming.searchedOn,
-                  })}
+                  {gt`Search ${{ name: props.searchName(search.searchId) }}: the other version has ${{ database: search.incoming.database }}, ${{ searchedOn: search.incoming.searchedOn }}`}
                 </li>
               ))}
               {report.reopened.map((entry) => (
                 <li key={`${entry.sourceId}:${entry.stage}`} className="break-words">
-                  {gt("Reopened: {title} ({stage})", {
-                    title: props.title(entry.sourceId),
-                    stage: m(STAGE_WORDS[entry.stage]),
-                  })}
+                  {gt`Reopened: ${{ title: props.title(entry.sourceId) }} (${{ stage: m(STAGE_WORDS[entry.stage]) }})`}
                 </li>
               ))}
             </ul>

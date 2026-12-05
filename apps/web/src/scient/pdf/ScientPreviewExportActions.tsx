@@ -51,7 +51,7 @@ export function ScientPreviewExportActions(props: {
     <>
       <MenuSeparator />
       <MenuGroup>
-        <MenuGroupLabel>{exporting ? gt("Exporting PDF…") : gt("Export to PDF")}</MenuGroupLabel>
+        <MenuGroupLabel>{exporting ? gt`Exporting PDF…` : gt`Export to PDF`}</MenuGroupLabel>
         <MenuItem
           data-export-action="open"
           disabled={props.disabled || exporting}

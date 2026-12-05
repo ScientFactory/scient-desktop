@@ -20,20 +20,6 @@ export const SCIENT_AGENT_COPY_DIFFERENCES: ReadonlyArray<readonly [string, stri
     "Creation may omit it without T3 Connect remote access or run permission.",
     "Creation may omit it without run permission or a public URL for this environment.",
   ],
-  // A thread credential reaches only its own project's threads.
-  [
-    "Read any thread by id.",
-    "Read a thread in this project, or one the user attached as context, by id.",
-  ],
-  ["Send a message to any thread.", "Send a message to a thread in this project."],
-  [
-    "List threads newest first, in one project or with `allProjects`.",
-    "List threads newest first: inside a thread, only yours; outside one, in one project or with `allProjects`.",
-  ],
-  [
-    "`projectId`: one project, else yours, else all outside a thread.",
-    "`projectId`: inside a thread, only yours; outside a thread, one project, else all.",
-  ],
   // API keys and tokens go into Scient Accounts; request_secret stays for codes used once.
   [
     "only the user can give: call `request_secret`, not a chat ask or a handoff.",

@@ -77,14 +77,12 @@ export function CustomModelSavedKeyPicker({
           <DialogPanel>
             <div className="space-y-3">
               <p className="text-sm text-muted-foreground">
-                {origin || gt("Enter the endpoint first.")}
+                {origin || gt`Enter the endpoint first.`}
               </p>
               {keys.length ? (
                 <Select value={selection} onValueChange={setSelection} disabled={busy}>
-                  <SelectTrigger aria-label={gt("Saved key")}>
-                    <SelectValue placeholder={gt("Choose saved key…")}>
-                      {selected?.name}
-                    </SelectValue>
+                  <SelectTrigger aria-label={gt`Saved key`}>
+                    <SelectValue placeholder={gt`Choose saved key…`}>{selected?.name}</SelectValue>
                   </SelectTrigger>
                   <SelectPopup alignItemWithTrigger={false}>
                     {keys.map((key) => (
@@ -113,8 +111,8 @@ export function CustomModelSavedKeyPicker({
                   onClick={() => void choose(selected.accountId, selected.name)}
                 >
                   {currentAccountId && currentAccountId !== selected.accountId
-                    ? gt("Use this key for {name}", { name })
-                    : gt("Use saved key")}
+                    ? gt`Use this key for ${{ name }}`
+                    : gt`Use saved key`}
                 </Button>
               ) : null}
               {error ? (

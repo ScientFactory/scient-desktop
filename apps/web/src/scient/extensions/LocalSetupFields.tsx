@@ -122,8 +122,7 @@ export function setupInput(
     if (typeof value === "boolean") settings[field.key] = value;
     else if (field.type === "number") {
       const number = Number(value);
-      if (!Number.isFinite(number))
-        return m(msg("{name} must be a number.", { name: field.title }));
+      if (!Number.isFinite(number)) return m(msg`${{ name: field.title }} must be a number.`);
       settings[field.key] = number;
     } else if (field.multiple) {
       settings[field.key] = value
@@ -159,7 +158,7 @@ export function LocalSetupFields({
     <div className="grid gap-4">
       {fields.map((field) => {
         const id = `local-setting-${field.key}`;
-        const label = field.required ? field.title : gt("{name} (optional)", { name: field.title });
+        const label = field.required ? field.title : gt`${{ name: field.title }} (optional)`;
         const answer = answers[field.key];
         const description = field.description ? (
           <p className="text-xs text-muted-foreground">{field.description}</p>
@@ -171,11 +170,11 @@ export function LocalSetupFields({
             <div key={field.key} className="grid gap-1.5">
               <Label htmlFor={id}>{label}</Label>
               <ApiKeyAccountPicker
-                aria-label={gt("{name} key", { name: field.title })}
+                aria-label={gt`${{ name: field.title }} key`}
                 emptyLabel={
                   keyStatus?.[field.key]
-                    ? gt("Keep {account}", { account: keyStatus[field.key] ?? "" })
-                    : gt("Paste a new key")
+                    ? gt`Keep ${{ account: keyStatus[field.key] ?? "" }}`
+                    : gt`Paste a new key`
                 }
                 value={key.ref}
                 options={keyOptions(
@@ -191,7 +190,7 @@ export function LocalSetupFields({
                 <SecretInput
                   id={id}
                   value={key.value}
-                  placeholder={keyStatus?.[field.key] ? gt("Paste to replace it") : undefined}
+                  placeholder={keyStatus?.[field.key] ? gt`Paste to replace it` : undefined}
                   onChange={(event) => onChange(field.key, { ...key, value: event.target.value })}
                 />
               )}
@@ -223,7 +222,7 @@ export function LocalSetupFields({
                 id={id}
                 rows={3}
                 value={text}
-                placeholder={gt("One per line")}
+                placeholder={gt`One per line`}
                 onChange={(event) =>
                   onChange(field.key, { kind: "plain", value: event.target.value })
                 }
@@ -346,7 +345,7 @@ export function LocalSetupDialog({
                     onChange={(event) => setSignInAccount(event.target.value)}
                   >
                     <option value="" disabled>
-                      {gt("Choose a sign-in")}
+                      {gt`Choose a sign-in`}
                     </option>
                     {signIns.map((account) => (
                       <option key={account.accountId} value={account.accountId}>
@@ -369,7 +368,7 @@ export function LocalSetupDialog({
             <T>Cancel</T>
           </Button>
           <Button disabled={saving} onClick={() => void save()}>
-            {saving ? gt("Saving…") : gt("Save")}
+            {saving ? gt`Saving…` : gt`Save`}
           </Button>
         </DialogFooter>
       </DialogPopup>

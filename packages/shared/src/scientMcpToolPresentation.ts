@@ -220,6 +220,18 @@ export const SCIENT_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     ["Change", "Changing", "Changed", "custom models"],
     "scient-custom-models",
   ),
+  t3_thread_sections_list: tool(
+    ["List", "Listing", "Listed", "sidebar sections"],
+    "environment-read",
+  ),
+  t3_thread_sections_manage: tool(
+    ["Change", "Changing", "Changed", "sidebar sections"],
+    "environment-update",
+  ),
+  t3_thread_sections_move: tool(
+    ["Move", "Moving", "Moved", "threads to a section"],
+    "thread-organize",
+  ),
   t3_compute_run: tool(["Run", "Running", "Ran", "code"], "scient-compute"),
   t3_compute_run_file: tool(["Run", "Running", "Ran", "a project file"], "scient-compute"),
   t3_notebook_read: tool(["Read", "Reading", "Read", "a notebook"], "scient-compute"),

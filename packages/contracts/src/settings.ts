@@ -10,7 +10,11 @@ import {
   ScientificComputingSettings,
   ScientificComputingSettingsPatch,
 } from "./scient/scientificComputingSettings.ts";
-import { ThreadSections, ThreadSectionsPrecondition } from "./scient/threadSections.ts";
+import {
+  DeletedThreadSection,
+  ThreadSections,
+  ThreadSectionsPrecondition,
+} from "./scient/threadSections.ts";
 export {
   DEFAULT_SCIENTIFIC_COMPUTING_LANGUAGE_SETTINGS,
   resolveScientificComputingExecutable,
@@ -20,6 +24,7 @@ export {
   ScientificComputingSettings,
 } from "./scient/scientificComputingSettings.ts";
 export {
+  DeletedThreadSection,
   threadSectionCatalogsEqual,
   ThreadSection,
   ThreadSectionProjectRef,
@@ -46,6 +51,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 import {
   EnvironmentId,
   ForwardCompatibleNullable,
+  CliArgsString,
   ForwardCompatibleOptional,
   OmittedWhenNull,
   ProjectId,
@@ -618,6 +624,8 @@ export const ClientSettingsSchema = Schema.Struct({
   onboardingCompletedAt: Schema.NullOr(Schema.String).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  // Mirrors ServerSettings.githubStarPromptDismissed; synced directly rather than via UnifiedSettings.
+  githubStarPromptDismissed: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   persistComposerContextStrip: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
@@ -920,7 +928,7 @@ export const CodexSettings = makeProviderSettingsSchema(
         },
       }),
     ),
-    launchArgs: TrimmedString.pipe(
+    launchArgs: CliArgsString.pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
         title: "Launch arguments",
@@ -1633,6 +1641,10 @@ export const ServerSettings = Schema.Struct({
   // Where the built-in General group (unsectioned threads) sits among the
   // sections: 0 is first.
   threadSectionsGeneralIndex: NonNegativeInt.pipe(Schema.withDecodingDefault(Effect.succeed(0))),
+  // Sections agents deleted, saved with the catalog for Undo. Clients never see or write these.
+  threadSectionsDeleted: Schema.Array(DeletedThreadSection).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
   // Delete a section after it has held no threads for this many days; null
   // (the default) keeps empty sections. Same range as auto-settle.
   threadSectionsDeleteEmptyAfterDays: Schema.NullOr(SidebarAutoSettleAfterDays).pipe(
@@ -1746,11 +1758,16 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
   // SCIENT-FORK:END
+  /** Rename old default provider names once so users can choose them again. */
+  providerDisplayNamesMigrated: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
 
   enableAgentDeviceAccess: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Enabling the Device panel must not grant providers device control. */
   enableDeviceSupport: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   deviceOnboardingCompleted: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  githubStarPromptDismissed: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   deviceHosts: SshDeviceHostConfigs.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   easDeviceHosts: EasDeviceHostConfigs.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   simlockDeviceHosts: SimlockDeviceHostConfigs.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
@@ -2310,6 +2327,7 @@ export const ServerSettingsPatch = Schema.Struct({
   enableAgentDeviceAccess: Schema.optionalKey(Schema.Boolean),
   enableDeviceSupport: Schema.optionalKey(Schema.Boolean),
   deviceOnboardingCompleted: Schema.optionalKey(Schema.Boolean),
+  githubStarPromptDismissed: Schema.optionalKey(Schema.Boolean),
   deviceHosts: Schema.optionalKey(SshDeviceHostConfigs),
   easDeviceHosts: Schema.optionalKey(EasDeviceHostConfigs),
   simlockDeviceHosts: Schema.optionalKey(SimlockDeviceHostConfigs),
@@ -2568,6 +2586,7 @@ export const ClientSettingsPatch = Schema.Struct({
   contentDirection: Schema.optionalKey(ContentDirection),
   glassOpacity: Schema.optionalKey(GlassOpacity),
   onboardingCompletedAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  githubStarPromptDismissed: Schema.optionalKey(Schema.Boolean),
   fontSizeInterface: Schema.optionalKey(InterfaceFontSize),
   fontWeightInterface: Schema.optionalKey(InterfaceFontWeight),
   fontSizePrompt: Schema.optionalKey(PromptFontSize),

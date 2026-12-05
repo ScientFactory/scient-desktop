@@ -33,7 +33,7 @@ export function SkillCandidateRows({
   return (
     <ul className="divide-y divide-border rounded-lg border border-border">
       {candidates.map((candidate) => {
-        const title = candidate.name ? displayName(candidate.name) : gt("Untitled notes");
+        const title = candidate.name ? displayName(candidate.name) : gt`Untitled notes`;
         return (
           <li key={candidate.key} className="flex items-start gap-3 px-3 py-2">
             <div className="grid min-w-0 flex-1 gap-0.5">
@@ -68,18 +68,16 @@ export function SkillCandidateRows({
                 size="xs"
                 variant="outline"
                 aria-label={
-                  candidate.exists
-                    ? gt("Replace {name}", { name: title })
-                    : gt("Add {name}", { name: title })
+                  candidate.exists ? gt`Replace ${{ name: title }}` : gt`Add ${{ name: title }}`
                 }
                 disabled={busy !== null}
                 onClick={() => onAdd(candidate)}
               >
                 {busy === candidate.key
-                  ? gt("Adding…")
+                  ? gt`Adding…`
                   : candidate.exists
-                    ? gt("Replace")
-                    : gt("Add", { $context: "verb, adds an extension" })}
+                    ? gt`Replace`
+                    : gt({ context: "verb, adds an extension" })`Add`}
               </Button>
             ) : onFinish ? (
               <Button
@@ -130,11 +128,11 @@ export function ImportableSkillRows({
               <Button
                 size="xs"
                 variant="outline"
-                aria-label={gt("Add {name} from {app}", { name: skill.name, app: skill.appLabel })}
+                aria-label={gt`Add ${{ name: skill.name }} from ${{ app: skill.appLabel }}`}
                 disabled={busy !== null}
                 onClick={() => onAdd(skill)}
               >
-                {busy === key ? gt("Adding…") : gt("Add", { $context: "verb, adds an extension" })}
+                {busy === key ? gt`Adding…` : gt({ context: "verb, adds an extension" })`Add`}
               </Button>
             )}
           </li>

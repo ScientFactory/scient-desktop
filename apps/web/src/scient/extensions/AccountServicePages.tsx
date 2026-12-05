@@ -50,7 +50,7 @@ function AgentAccountServiceItem({ service }: { readonly service: AccountService
           <Button
             size="icon-sm"
             variant="ghost-muted"
-            aria-label={gt("Connect {name}", { name: service.name })}
+            aria-label={gt`Connect ${{ name: service.name }}`}
             onClick={connect}
           >
             <PlusIcon aria-hidden />
@@ -85,7 +85,7 @@ function AgentAccountServiceSetup({ service }: { readonly service: AccountServic
   const chatgptPage = accountRoutes.find((route) => route.family === "chatgpt")?.page;
   const claudePage = accountRoutes.find((route) => route.family === "claude")?.page;
   return (
-    <DetailSection title={gt("Your agents")}>
+    <DetailSection title={gt`Your agents`}>
       <ServiceAgents service={service} />
       <div className="flex flex-wrap gap-2">
         {chatgptPage ? (
@@ -122,7 +122,7 @@ function AccountServiceDetail({ service }: { readonly service: AccountService })
     >
       <AgentAccountServiceSetup service={service} />
       {service.websiteUrl ? (
-        <AboutCard rows={[[gt("Website"), service.websiteUrl.replace(/^https:\/\//, "")]]} />
+        <AboutCard rows={[[gt`Website`, service.websiteUrl.replace(/^https:\/\//, "")]]} />
       ) : null}
     </DetailLayout>
   );
@@ -144,8 +144,8 @@ function AccountServiceDetailContent({ serviceId }: { readonly serviceId: string
   return (
     <MutedLine>
       {["ready", "partial", "error"].includes(providerInventory.phase)
-        ? gt("Not found.")
-        : gt("Reading your agents…")}
+        ? gt`Not found.`
+        : gt`Reading your agents…`}
     </MutedLine>
   );
 }

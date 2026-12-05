@@ -1,5 +1,6 @@
 import type { JSONContent } from "@tiptap/core";
 import hebrewTemplate from "./fixtures/hebrew-math-and-tables.tex?raw";
+import { mFallback } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import { invertLatexSourcePatches } from "./latexSourceEditPlan";
@@ -129,7 +130,7 @@ def square(x):
     const projection = projectLatexVisualDocument(
       document(String.raw`\begin{unknown}body\end{unknown}`),
     );
-    expect(projection.content.content![0]!.attrs?.reason).toContain("unknown structure");
+    expect(mFallback(projection.content.content![0]!.attrs?.reason)).toContain("unknown structure");
     expect(
       applyLatexVisualDocumentChange(
         document(String.raw`\begin{unknown}body\end{unknown}`),

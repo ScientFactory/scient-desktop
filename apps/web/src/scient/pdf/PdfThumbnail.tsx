@@ -216,7 +216,7 @@ export function PdfThumbnail(props: {
         <input
           type="checkbox"
           className="scient-pdf-page-checkbox"
-          aria-label={gt("Select page {pageNumber}", { pageNumber: props.pageNumber })}
+          aria-label={gt`Select page ${{ pageNumber: props.pageNumber }}`}
           checked={props.selected}
           disabled={props.disabled}
           onChange={(event) => {

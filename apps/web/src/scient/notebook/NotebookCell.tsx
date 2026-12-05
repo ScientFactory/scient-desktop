@@ -199,19 +199,14 @@ function runLabel(
 ): string {
   if (stale === "edited") return resolve(msg("Run · edited since it ran"));
   if (stale === "upstream") return resolve(msg("Run · output may be out of date"));
-  if (cell.run === null) return resolve(msg("Run", { $context: "verb, runs a notebook cell" }));
+  if (cell.run === null) return resolve(msg({ context: "verb, runs a notebook cell" })`Run`);
   const time = new Date(cell.run.at).toLocaleTimeString([], {
     hour: "2-digit",
     minute: "2-digit",
   });
   return cell.run.ms === null
-    ? resolve(msg("Run · ran at {time}", { time }))
-    : resolve(
-        msg("Run · ran at {time} in {duration}", {
-          time,
-          duration: formatRunTime(cell.run.ms),
-        }),
-      );
+    ? resolve(msg`Run · ran at ${{ time }}`)
+    : resolve(msg`Run · ran at ${{ time }} in ${{ duration: formatRunTime(cell.run.ms) }}`);
 }
 
 /** A cell's state, one mark in one place; the pointer or focus turns it into Run or Stop. */
@@ -231,17 +226,17 @@ function CellGutter(props: {
       <span className="flex h-6 items-center justify-center group-focus-within/cell:hidden group-hover/cell:hidden">
         {activity === "running" ? (
           <LoaderCircle
-            aria-label={gt("Running")}
+            aria-label={gt`Running`}
             className="size-3.5 animate-spin text-muted-foreground"
           />
         ) : activity === "queued" ? (
           <span
-            aria-label={gt("Queued")}
+            aria-label={gt`Queued`}
             className="size-2 rounded-full border border-muted-foreground/70"
           />
         ) : stale !== null ? (
           <span
-            aria-label={stale === "upstream" ? gt("Output may be out of date") : gt("Out of date")}
+            aria-label={stale === "upstream" ? gt`Output may be out of date` : gt`Out of date`}
             className="size-2 rounded-full bg-warning"
           />
         ) : (
@@ -262,7 +257,7 @@ function CellGutter(props: {
           </CellAction>
         ) : (
           <CellAction
-            label={gt("Stop", { $context: "verb, stops a running cell" })}
+            label={gt({ context: "verb, stops a running cell" })`Stop`}
             onClick={props.onStop}
           >
             <Square />
@@ -298,7 +293,7 @@ function CellInsertStrip(props: {
           disabled={props.editsDisabled}
           onClick={() => props.onInsert("code")}
         >
-          <Plus /> {gt("Code", { $context: "inserts a code cell" })}
+          <Plus /> {gt({ context: "inserts a code cell" })`Code`}
         </Button>
         <Button
           variant="ghost-muted"
@@ -306,7 +301,7 @@ function CellInsertStrip(props: {
           disabled={props.editsDisabled}
           onClick={() => props.onInsert("markdown")}
         >
-          <Plus /> {gt("Text", { $context: "inserts a text cell" })}
+          <Plus /> {gt({ context: "inserts a text cell" })`Text`}
         </Button>
       </span>
     </div>
@@ -341,16 +336,16 @@ function CodeCellTopRow(props: {
     >
       <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-focus-within/cell:opacity-100 group-hover/cell:opacity-100">
         {props.onAsk !== null ? (
-          <CellAction label={gt("Ask in chat")} onClick={props.onAsk}>
+          <CellAction label={gt`Ask in chat`} onClick={props.onAsk}>
             <MessageSquarePlus />
           </CellAction>
         ) : null}
         {props.editsDisabled ? null : (
           <>
-            <CellAction label={gt("Move up")} onClick={() => props.onMove(-1)}>
+            <CellAction label={gt`Move up`} onClick={() => props.onMove(-1)}>
               <ArrowUp />
             </CellAction>
-            <CellAction label={gt("Move down")} onClick={() => props.onMove(1)}>
+            <CellAction label={gt`Move down`} onClick={() => props.onMove(1)}>
               <ArrowDown />
             </CellAction>
           </>
@@ -358,7 +353,7 @@ function CodeCellTopRow(props: {
         {props.menu}
         {props.editsDisabled ? null : (
           <CellAction
-            label={gt("Delete", { $context: "verb, deletes a cell" })}
+            label={gt({ context: "verb, deletes a cell" })`Delete`}
             onClick={props.onDelete}
           >
             <Trash2 />
@@ -390,7 +385,7 @@ function CellRow(props: {
             disabled={props.editsDisabled}
             onClick={() => props.onInsert("code")}
           >
-            <Plus /> {gt("Code", { $context: "inserts a code cell" })}
+            <Plus /> {gt({ context: "inserts a code cell" })`Code`}
           </Button>
           <Button
             variant="ghost-muted"
@@ -398,27 +393,27 @@ function CellRow(props: {
             disabled={props.editsDisabled}
             onClick={() => props.onInsert("markdown")}
           >
-            <Plus /> {gt("Text", { $context: "inserts a text cell" })}
+            <Plus /> {gt({ context: "inserts a text cell" })`Text`}
           </Button>
         </span>
       </div>
       <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-focus-within/cell:opacity-100 group-hover/cell:opacity-100">
         {props.menu}
         {props.onAsk !== null ? (
-          <CellAction label={gt("Ask in chat")} onClick={props.onAsk}>
+          <CellAction label={gt`Ask in chat`} onClick={props.onAsk}>
             <MessageSquarePlus />
           </CellAction>
         ) : null}
         {props.editsDisabled ? null : (
           <>
-            <CellAction label={gt("Move up")} onClick={() => props.onMove(-1)}>
+            <CellAction label={gt`Move up`} onClick={() => props.onMove(-1)}>
               <ArrowUp />
             </CellAction>
-            <CellAction label={gt("Move down")} onClick={() => props.onMove(1)}>
+            <CellAction label={gt`Move down`} onClick={() => props.onMove(1)}>
               <ArrowDown />
             </CellAction>
             <CellAction
-              label={gt("Delete", { $context: "verb, deletes a cell" })}
+              label={gt({ context: "verb, deletes a cell" })`Delete`}
               onClick={props.onDelete}
             >
               <Trash2 />
@@ -503,7 +498,7 @@ export function NotebookCell(props: {
     isCode || sectionHeading ? (
       <Menu>
         <MenuTrigger
-          render={<Button variant="ghost-muted" size="icon-xs" aria-label={gt("Cell actions")} />}
+          render={<Button variant="ghost-muted" size="icon-xs" aria-label={gt`Cell actions`} />}
         >
           <Ellipsis />
         </MenuTrigger>
@@ -544,7 +539,7 @@ export function NotebookCell(props: {
       data-notebook-cell={cellId}
       data-assistant-citation-source={cellId}
       role="application"
-      aria-label={isCode ? gt("Code cell") : gt("Text cell")}
+      aria-label={isCode ? gt`Code cell` : gt`Text cell`}
       tabIndex={-1}
       className="group/cell grid grid-cols-[1.75rem_minmax(0,1fr)] gap-x-1 pr-3 pl-1 outline-none [content-visibility:auto] [contain-intrinsic-size:auto_6rem]"
       onFocusCapture={() => controller.select(cellId)}

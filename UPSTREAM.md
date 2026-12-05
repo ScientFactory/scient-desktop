@@ -693,8 +693,9 @@ literal merge `0ebeec9e509336fc22bb107148dbecf64d9e9163`, whose parents are the
 target, retaining all 176 further donor commits. Scient keeps its labels, product
 name and Stable/Beta channels, its publication workflows and CI structure, archived
 and queued work out of settled-worktree cleanup, mode authority across steering,
-write authority capped by the thread's current modes as upstream does (and, during an
-active run, additionally by the run's captured modes), and older clients' pull-request
+write authority capped by the thread's current modes as upstream does (the extra cap by
+a run's captured modes was removed on 2026-12-02; see
+[Agent access](#agent-access)), and older clients' pull-request
 views by gating branch deletion until clients decode actions forward-compatibly.
 Release remains separate.
 
@@ -731,12 +732,11 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
-`0a5e0e3660e383a9bf224d935d32c082a6ebd03b` is recorded in
-[the 2026-12-01 0a5e0e3660e receipt](docs/internals/t3-upstream-sync-20261201-0a5e0e3660e.md), Scient PR #1214.
-Literal merge `2a17c830647327e1327192306e51012a270472da` retains the 253 official commits after
-`0f7ae4e8aea`, starting from owned base `0aa188fdf0dde6061452e0ac07ae278f338fd8af`.
-Scient's Grok CLI paths stay, and the move to the Cursor SDK is a separate change.
-Account-deletion email is included with sending off.
+`8816644c5722e854121b837b30a54d80be2d5661` is recorded in
+[the 2026-12-05 8816644c572 receipt](docs/internals/t3-upstream-sync-20261205-8816644c572.md), Scient PR #1238.
+Literal merge `89df49646316f1a6932edfa3ece54241e94d31e5` retains the 299 official commits after
+`74eaca7d5a7`, starting from owned base `1c2e6bc51c07eea29077441ba69bc0db658097b3`.
+It adds the redesigned Workflows page, hidden sidebar navigation entries and Linux AppImage links.
 
 The previous committed alignment through
 `0f7ae4e8aea9be49497376b6b3494519b5eb8b74` is recorded in
@@ -2725,9 +2725,10 @@ T3's background wait and `delegate_task` refuse calls an agent cannot repair, so
 `background-wait recovery`, `delegate target recovery` and `ID recovery` seams until T3 takes the
 same behaviour (the upstream issue draft is in the analytics-failures review folder).
 
-- **Background wait.** `ProviderAdapterV2.backgroundWait` (Claude, OpenCode v2) is stamped on the
-  MCP credential in `ProviderSessionManager.prepareMcpSession`; `shownWithBackgroundWait` hides
-  `scient_background_wait` from every other provider. The adapters remember finished task ids
+- **Background wait.** As in T3, adapters that declare `supportsBackgroundWait` get the grant in
+  `ProviderSessionManager.prepareMcpSession`, and `shownWithBackgroundWait` hides
+  `scient_background_wait` from every other provider. Scient once used its own flag, which left out
+  Cursor and Antigravity. The Claude and OpenCode v2 adapters remember finished task ids
   (`scientBackgroundWait.ts`, 64 per session) and return them as `settled`, and a registration
   that matches nothing lists up to 5 running, unawaited ids through
   `ThreadManagementBackgroundWaitError.running`. The tool, Claude note and OpenCode instruction say
@@ -2739,8 +2740,7 @@ same behaviour (the upstream issue draft is in the analytics-failures review fol
   capabilities description no longer promises that any catalog model works. `t3_thread_launch`
   keeps T3's exact-model check and message.
 - **IDs.** `task_status` and `task_cancel` misses name the owning thread and its child, from
-  `orchestration_v2_projection_subagents`, each only when it is in the caller's project
-  (`DelegatedTaskOwner.ts`). The task and thread inputs say which ID they take.
+  `orchestration_v2_projection_subagents`, in any project (`DelegatedTaskOwner.ts`). The task and thread inputs say which ID they take.
 
 When T3 ships any of these, take its version and delete the matching seam, helper and test.
 
@@ -2802,6 +2802,60 @@ gate), `UsageService.ts` (`grantOf`, so `accessRequests` stays empty and no clie
 saves `"denied"`). T3's question UI stays in place and unused. When T3 changes the grant, keep
 unanswered as allowed. Tests: the usage-access cases in `UsageService.test.ts` and
 `ProviderInstanceRegistry.test.ts`.
+
+## Agent access
+
+Agents get at least T3's access; the rule is principle 9 of the alignment protocol. On 2026-12-02 the
+owner had Scient's stricter limits removed: the cap on a running turn, the own-project limits on
+threads, scheduled tasks, issues and pull requests, and the launch limit. T3 had removed or
+loosened its own project and launch limits in #15219 and #16335, but Scient kept them.
+
+Do not bring them back when resolving conflicts. `McpToolAccess.ts`, `threadAccess.ts` and the issue
+tools should differ from T3 only in names and wording. Scient's handoff-summary reader reads any
+project and withholds webhook tokens, as T3's thread reads do.
+
+Known limits still to remove, each after its check:
+
+- **Browser tabs without a profile:** first protect tabs where a connector waits for the user to
+  sign in.
+- **Thread moves** with several repositories, no commits, or a missing or unreadable checkout: first
+  prove that source cleanup cannot delete what did not move.
+- **Plugin MCP servers turned off for a plugin key:** test Claude and Codex live.
+- **Queue and message sizes:** edit drafts and captured text rely on them. Before changing the
+  attachment ownership check, make sure cleanup keeps queued attachments.
+- **OpenCode 1.x permission read-back, Pi-started work, and stopping Claude or its workflows:** keep
+  the checks for the right session, process or run.
+- **Undeclared local servers missing from the list:** still send no request to them.
+
+Waiting for the owner's decision. Report these and don't change them; only the owner adds to this
+list:
+
+- modes saved with queued messages;
+- mode changes while Pi works by itself;
+- queued work after its provider is turned off;
+- university and OpenAthens pages;
+- moving a project inside a larger repository;
+- ChatGPT subscription sharing;
+- using the Library before the web for literature work;
+- Accounts, connectors and WhatsApp for outside clients and linked machines;
+- the 15-minute wait between password fills; and
+- agents adding GitHub and other connectors they can't add now.
+
+Other Scient-only limits and differences may remain; each alignment checks what it touches.
+
+These stricter checks in code T3 also has stay for now, each for a concrete reason:
+
+- **Browser profiles and tabs:** a profile the user turned off or limited is the user's choice. A tab
+  where the user is signing in, or one filled with a sign-in the agent may not use, could show a
+  password.
+- **Reserved `scient-account:` request IDs:** an ordinary secret request must not be treated as an
+  Accounts card.
+- **A browser profile that will not close:** reopening it could corrupt it or bring back cleared
+  sign-ins.
+- **Compute's private ports:** HTTP requests can disrupt them, so local server discovery skips them.
+
+`SessionAuthority.withProviderWorkAdmission` is not an agent limit. It keeps work that a provider
+starts by itself out of the wrong session.
 
 ## Security policy
 

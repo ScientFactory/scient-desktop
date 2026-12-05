@@ -21,12 +21,9 @@ export function PandocSettingsRow({ controller }: { readonly controller: PandocT
   // keeps the export dialogs' longer sentences for the states that need them.
   const description =
     view.kind === "ready"
-      ? gt("Installed")
+      ? gt`Installed`
       : view.kind === "offer"
-        ? [
-            gt("Not installed"),
-            status?.downloadBytes ? formatMegabytes(status.downloadBytes) : null,
-          ]
+        ? [gt`Not installed`, status?.downloadBytes ? formatMegabytes(status.downloadBytes) : null]
             .filter(Boolean)
             .join(" · ")
         : view.detail;
@@ -44,9 +41,7 @@ export function PandocSettingsRow({ controller }: { readonly controller: PandocT
               <>
                 {" · "}
                 <a
-                  aria-label={gt("{release} source code (opens in browser)", {
-                    release: notice.release,
-                  })}
+                  aria-label={gt`${{ release: notice.release }} source code (opens in browser)`}
                   className="inline-flex items-center gap-1 text-foreground/80 underline decoration-border underline-offset-2 transition-colors hover:text-foreground"
                   href={notice.sourceUrl}
                   rel="noreferrer noopener"
@@ -70,7 +65,7 @@ export function PandocSettingsRow({ controller }: { readonly controller: PandocT
             disabled={view.busy || checking}
             onClick={act}
           >
-            {view.kind === "offer" ? gt("Install now") : view.actionLabel}
+            {view.kind === "offer" ? gt`Install now` : view.actionLabel}
           </Button>
         )
       }

@@ -149,8 +149,8 @@ export function DroidInlineSetup(props: {
           providerLifecycleFailureMessage(
             error,
             action === "install"
-              ? gt("Scient could not install Droid.")
-              : gt("Scient could not repair Droid."),
+              ? gt`Scient could not install Droid.`
+              : gt`Scient could not repair Droid.`,
           ),
         );
       }
@@ -170,11 +170,11 @@ export function DroidInlineSetup(props: {
         const provider = await updateManagedOrExternalProviderRuntime(
           props.controller,
           props.provider,
-          gt("No Droid update is currently available."),
+          gt`No Droid update is currently available.`,
         );
         setLocalRuntime(provider.connection?.runtime ?? null);
       } catch (error) {
-        setLocalError(providerLifecycleFailureMessage(error, gt("Scient could not update Droid.")));
+        setLocalError(providerLifecycleFailureMessage(error, gt`Scient could not update Droid.`));
       }
     } catch (cause) {
       actionFailure = { cause };
@@ -193,7 +193,7 @@ export function DroidInlineSetup(props: {
         await props.controller.cancelRuntime(activeRuntimeOperation.operationId);
       } catch (error) {
         setLocalError(
-          providerLifecycleFailureMessage(error, gt("Scient could not cancel Droid setup.")),
+          providerLifecycleFailureMessage(error, gt`Scient could not cancel Droid setup.`),
         );
       }
     } catch (cause) {
@@ -214,7 +214,7 @@ export function DroidInlineSetup(props: {
         await props.controller.startConnection("droid_device_pairing");
       } catch (error) {
         setLocalError(
-          providerLifecycleFailureMessage(error, gt("Scient could not start Droid sign in.")),
+          providerLifecycleFailureMessage(error, gt`Scient could not start Droid sign in.`),
         );
       }
     } catch (cause) {
@@ -234,7 +234,7 @@ export function DroidInlineSetup(props: {
       try {
         await props.controller.refresh();
       } catch (error) {
-        setCheckError(providerLifecycleFailureMessage(error, gt("Scient could not check Droid.")));
+        setCheckError(providerLifecycleFailureMessage(error, gt`Scient could not check Droid.`));
       }
     } catch (cause) {
       actionFailure = { cause };
@@ -245,7 +245,7 @@ export function DroidInlineSetup(props: {
   /** `quiet` beside the frame's own primary action. */
   const checkAgainButton = (label: string, quiet = false) => (
     <Button
-      aria-label={gt("Check Droid again")}
+      aria-label={gt`Check Droid again`}
       disabled={pendingAction !== null}
       onClick={() => void checkAgain()}
       size="sm"
@@ -271,7 +271,7 @@ export function DroidInlineSetup(props: {
         await props.controller.cancelConnection(activeConnectionOperation.operationId);
       } catch (error) {
         setLocalError(
-          providerLifecycleFailureMessage(error, gt("Scient could not cancel Droid sign in.")),
+          providerLifecycleFailureMessage(error, gt`Scient could not cancel Droid sign in.`),
         );
       }
     } catch (cause) {
@@ -293,8 +293,8 @@ export function DroidInlineSetup(props: {
       <AssistedSetupFrame>
         <AssistedSetupStatus
           icon={null}
-          title={gt("Custom models")}
-          body={gt("Connect models to Droid.")}
+          title={gt`Custom models`}
+          body={gt`Connect models to Droid.`}
         />
         <AssistedSetupActions key="connect-models">{modelsActions.primary}</AssistedSetupActions>
       </AssistedSetupFrame>
@@ -310,14 +310,14 @@ export function DroidInlineSetup(props: {
     return (
       <AssistedSetupFrame>
         <AssistedSetupStatus
-          body={activeRuntimeOperation?.message ?? gt("Preparing the private Droid runtime…")}
+          body={activeRuntimeOperation?.message ?? gt`Preparing the private Droid runtime…`}
           icon={<LoaderIcon className="size-5 animate-spin text-primary" />}
           title={
             action === "update"
-              ? gt("Updating Droid")
+              ? gt`Updating Droid`
               : action === "repair"
-                ? gt("Repairing Droid")
-                : gt("Installing Droid")
+                ? gt`Repairing Droid`
+                : gt`Installing Droid`
           }
         />
         {activeRuntimeOperation ? (
@@ -372,11 +372,11 @@ export function DroidInlineSetup(props: {
           }
           icon={<TriangleAlertIcon className="size-5 text-warning" />}
           role="alert"
-          title={gt("Droid needs repair")}
+          title={gt`Droid needs repair`}
         />
         <AssistedSetupActions>
           {/* A start that failed once may work again; Droid is only re-checked on request. */}
-          {checkAgainButton(gt("Try again"), true)}
+          {checkAgainButton(gt`Try again`, true)}
           <Button
             disabled={pendingAction === "check"}
             onClick={() => void runRuntime("repair")}
@@ -402,8 +402,8 @@ export function DroidInlineSetup(props: {
           body={
             installationError ??
             (canInstall
-              ? gt("Scient can install a reviewed Factory Droid runtime privately for this app.")
-              : (props.provider.message ?? gt("Install Droid to continue.")))
+              ? gt`Scient can install a reviewed Factory Droid runtime privately for this app.`
+              : (props.provider.message ?? gt`Install Droid to continue.`))
           }
           icon={
             installationError ? (
@@ -413,21 +413,19 @@ export function DroidInlineSetup(props: {
             )
           }
           role={installationError ? "alert" : undefined}
-          title={installationError ? gt("Droid installation couldn’t finish") : gt("Install Droid")}
+          title={installationError ? gt`Droid installation couldn’t finish` : gt`Install Droid`}
         />
         {canInstall ? (
           <AssistedSetupActions>
             <Button
-              aria-label={
-                installationError ? gt("Retry installation of Droid") : gt("Install Droid")
-              }
+              aria-label={installationError ? gt`Retry installation of Droid` : gt`Install Droid`}
               onClick={() => void runRuntime("install")}
               size="sm"
               type="button"
               variant="ghost-primary"
             >
               {installationError ? <RefreshCwIcon aria-hidden /> : <DownloadIcon aria-hidden />}
-              {installationError ? gt("Retry installation") : gt("Install")}
+              {installationError ? gt`Retry installation` : gt`Install`}
             </Button>
           </AssistedSetupActions>
         ) : null}
@@ -444,24 +442,20 @@ export function DroidInlineSetup(props: {
         <AssistedSetupStatus
           body={
             starting
-              ? gt("Checking Droid and preparing Factory sign in…")
+              ? gt`Checking Droid and preparing Factory sign in…`
               : verifying
-                ? gt("Confirming your Factory account…")
-                : gt("Complete Factory sign in in the browser opened by Droid.")
+                ? gt`Confirming your Factory account…`
+                : gt`Complete Factory sign in in the browser opened by Droid.`
           }
           icon={<LoaderIcon className="size-5 animate-spin text-primary" />}
           title={
-            starting
-              ? gt("Starting sign in")
-              : verifying
-                ? gt("Verifying sign in")
-                : gt("Finish sign in")
+            starting ? gt`Starting sign in` : verifying ? gt`Verifying sign in` : gt`Finish sign in`
           }
         />
         {activeConnectionOperation ? (
           <AssistedSetupActions>
             <Button
-              aria-label={gt("Cancel Droid sign-in")}
+              aria-label={gt`Cancel Droid sign-in`}
               disabled={pendingAction === "cancel-sign-in"}
               onClick={() => void cancelSignIn()}
               size="sm"
@@ -512,10 +506,10 @@ export function DroidInlineSetup(props: {
           body={
             isReady ? (
               <ProviderAccountManagementLink provider="droid">
-                {providerAccountIdentity(props.provider) ?? gt("Factory account")}
+                {providerAccountIdentity(props.provider) ?? gt`Factory account`}
               </ProviderAccountManagementLink>
             ) : (
-              (props.provider.message ?? gt("Your Factory account is connected."))
+              (props.provider.message ?? gt`Your Factory account is connected.`)
             )
           }
           icon={
@@ -525,7 +519,7 @@ export function DroidInlineSetup(props: {
               <TriangleAlertIcon className="size-5 text-warning" />
             )
           }
-          title={isReady ? gt("Droid is ready") : gt("Droid needs attention")}
+          title={isReady ? gt`Droid is ready` : gt`Droid needs attention`}
           trailing={props.accountAction}
         />
         {modelsActions ? (
@@ -545,17 +539,14 @@ export function DroidInlineSetup(props: {
       <AssistedSetupFrame>
         <AssistedSetupStatus
           body={
-            checkError ??
-            localError ??
-            props.provider.message ??
-            gt("Scient could not start Droid.")
+            checkError ?? localError ?? props.provider.message ?? gt`Scient could not start Droid.`
           }
           icon={<TriangleAlertIcon className="size-5 text-destructive" />}
           role="alert"
-          title={gt("Droid couldn’t start")}
+          title={gt`Droid couldn’t start`}
         />
         <AssistedSetupActions>
-          {checkAgainButton(gt("Try again"), updateOffer !== null)}
+          {checkAgainButton(gt`Try again`, updateOffer !== null)}
           {updateOffer ? (
             <AssistedSetupUpdateButton name="Droid" onClick={() => void update()} retry={false} />
           ) : null}
@@ -584,15 +575,13 @@ export function DroidInlineSetup(props: {
             checkError ??
             signInError ??
             props.provider.message ??
-            gt("Assisted sign in is unavailable.")
+            gt`Assisted sign in is unavailable.`
           }
           icon={<TriangleAlertIcon className="size-5 text-warning" />}
           role={(checkError ?? signInError) ? "alert" : undefined}
-          title={
-            usesApiKey ? gt("Factory rejected the API key") : gt("Assisted sign in unavailable")
-          }
+          title={usesApiKey ? gt`Factory rejected the API key` : gt`Assisted sign in unavailable`}
         />
-        <AssistedSetupActions>{checkAgainButton(gt("Check again"))}</AssistedSetupActions>
+        <AssistedSetupActions>{checkAgainButton(gt`Check again`)}</AssistedSetupActions>
         {secondaryActions}
         {runtimeDiagnostics}
       </AssistedSetupFrame>
@@ -605,9 +594,7 @@ export function DroidInlineSetup(props: {
         body={
           checkError ??
           signInError ??
-          gt(
-            "Sign in with your existing Factory subscription. Droid owns the secure flow; Scient never sees your password.",
-          )
+          gt`Sign in with your existing Factory subscription. Droid owns the secure flow; Scient never sees your password.`
         }
         icon={
           (checkError ?? signInError) ? (
@@ -617,13 +604,13 @@ export function DroidInlineSetup(props: {
           )
         }
         role={(checkError ?? signInError) ? "alert" : undefined}
-        title={signInError ? gt("Droid sign-in didn’t finish") : gt("Sign in required")}
+        title={signInError ? gt`Droid sign-in didn’t finish` : gt`Sign in required`}
       />
       <AssistedSetupActions>
         {/* A sign-in finished outside Scient shows only after a status check. */}
-        {checkAgainButton(gt("Check again"), true)}
+        {checkAgainButton(gt`Check again`, true)}
         <Button
-          aria-label={signInError ? gt("Try again to sign in to Droid") : undefined}
+          aria-label={signInError ? gt`Try again to sign in to Droid` : undefined}
           disabled={pendingAction === "check"}
           onClick={() => void signIn()}
           size="sm"
@@ -631,7 +618,7 @@ export function DroidInlineSetup(props: {
           variant="ghost-primary"
         >
           {signInError ? <RefreshCwIcon aria-hidden /> : <ExternalLinkIcon aria-hidden />}
-          {signInError ? gt("Try sign in again") : gt("Sign in with Factory")}
+          {signInError ? gt`Try sign in again` : gt`Sign in with Factory`}
         </Button>
       </AssistedSetupActions>
       {secondaryActions}

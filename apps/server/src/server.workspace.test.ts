@@ -1,10 +1,13 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import * as NodeCrypto from "node:crypto";
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   CommandId,
+  DEFAULT_SERVER_SETTINGS,
   ORCHESTRATION_V2_WS_METHODS,
+  PROJECT_FOLDER_COPY_CHUNK_BYTES,
   EnvironmentFilePath,
   ThreadSectionId,
   GitCommandError,
@@ -850,6 +853,125 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
     registerAnalysisRpcTests(it, scientRpcHarness);
     registerComputeRpcTests(it, scientRpcHarness);
     registerMarkdownTransportTests(it, scientRpcHarness);
+
+    // SCIENT-FORK:START — qualify the archive bytes across authenticated sockets.
+    it.effect("copies and registers a plain project across authenticated socket reconnects", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const parent = yield* fs.makeTempDirectoryScoped({ prefix: "scient-folder-copy-rpc-" });
+        const sourceRoot = path.join(parent, "source");
+        const targetRoot = path.join(parent, "target");
+        const sourceId = ProjectId.make("folder-copy-source");
+        const targetId = ProjectId.make("folder-copy-target");
+        const copyId = NodeCrypto.randomUUID();
+        const contents = Uint8Array.from(
+          NodeCrypto.randomBytes(PROJECT_FOLDER_COPY_CHUNK_BYTES + 17),
+        );
+        yield* fs.makeDirectory(sourceRoot);
+        yield* fs.writeFile(path.join(sourceRoot, ".sample.bin"), contents);
+
+        yield* buildAppUnderTest();
+        const sourceUrl = yield* getWsServerUrl("/ws");
+        const targetUrl = yield* getWsServerUrl("/ws");
+        const prepared = yield* Effect.scoped(
+          withWsRpcClient(sourceUrl, (source) =>
+            Effect.gen(function* () {
+              yield* source[WS_METHODS.projectsMutate]({
+                type: "project.create",
+                commandId: CommandId.make("cmd-folder-copy-source"),
+                projectId: sourceId,
+                title: "Source project",
+                workspaceRoot: sourceRoot,
+              });
+              return yield* source[WS_METHODS.projectsFolderCopyRead]({
+                _tag: "prepare",
+                copyId,
+                projectId: sourceId,
+              });
+            }),
+          ),
+        );
+        if (prepared._tag !== "prepared") return assert.fail("Expected a prepared copy.");
+        yield* Effect.scoped(
+          withWsRpcClient(targetUrl, (target) =>
+            Effect.gen(function* () {
+              const foreign = yield* target[WS_METHODS.projectsFolderCopyRead]({
+                _tag: "chunk",
+                copyId,
+                offset: 0,
+              }).pipe(Effect.flip);
+              assert.equal(foreign._tag, "ProjectFolderCopyError");
+
+              yield* target[WS_METHODS.projectsFolderCopyWrite]({
+                _tag: "begin",
+                copyId,
+                projectId: targetId,
+                title: "Copied project",
+                destinationPath: targetRoot,
+                size: prepared.size,
+                unpackedSize: prepared.unpackedSize,
+                digest: prepared.digest,
+              });
+            }),
+          ),
+        );
+        const firstLength = 32 * 1024;
+        let offset = 0;
+        let count = 0;
+        while (offset < prepared.size) {
+          const chunk = yield* Effect.scoped(
+            withWsRpcClient(sourceUrl, (source) =>
+              source[WS_METHODS.projectsFolderCopyRead]({
+                _tag: "chunk",
+                copyId,
+                offset,
+                // Pre-release clients send no length and expect a full chunk.
+                ...(offset === 0 ? { length: firstLength } : {}),
+              }),
+            ),
+          );
+          if (chunk._tag !== "chunk") return assert.fail("Expected archive bytes.");
+          assert.equal(
+            chunk.bytes.length,
+            Math.min(
+              offset === 0 ? firstLength : PROJECT_FOLDER_COPY_CHUNK_BYTES,
+              prepared.size - offset,
+            ),
+          );
+          const request = { _tag: "chunk", copyId, offset, bytes: chunk.bytes } as const;
+          yield* Effect.scoped(
+            withWsRpcClient(targetUrl, (target) =>
+              target[WS_METHODS.projectsFolderCopyWrite](request),
+            ),
+          );
+          // Simulate losing the acknowledgement after the bytes were committed.
+          if (offset === 0) {
+            yield* Effect.scoped(
+              withWsRpcClient(targetUrl, (target) =>
+                target[WS_METHODS.projectsFolderCopyWrite](request),
+              ),
+            );
+          }
+          offset += chunk.bytes.length;
+          count++;
+        }
+        assert.isAbove(count, 1);
+        for (const attempt of [0, 1]) {
+          assert.deepEqual(
+            yield* Effect.scoped(
+              withWsRpcClient(targetUrl, (target) =>
+                target[WS_METHODS.projectsFolderCopyWrite]({ _tag: "finish", copyId }),
+              ),
+            ),
+            { _tag: "finished", projectId: targetId },
+            `Finish attempt ${attempt}`,
+          );
+        }
+        assert.deepEqual(yield* fs.readFile(path.join(targetRoot, ".sample.bin")), contents);
+      }).pipe(Effect.provide(NodeHttpServerTest)),
+    );
+    // SCIENT-FORK:END
 
     it.effect("creates a missing workspace root during native websocket project mutation", () =>
       Effect.gen(function* () {
@@ -2158,7 +2280,21 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       "dispatches V2 creation, section assignment and exact-boundary forks through the real shared websocket RPC",
       () =>
         Effect.gen(function* () {
-          const app = yield* buildAppUnderTest();
+          const sectionId = ThreadSectionId.make("section:ws-native");
+          const app = yield* buildAppUnderTest({
+            layers: {
+              serverSettings: {
+                withThreadSectionCatalog: (use) =>
+                  use({
+                    read: Effect.succeed({
+                      ...DEFAULT_SERVER_SETTINGS,
+                      threadSections: [{ id: sectionId, name: "Native", order: 0 }],
+                    }),
+                    write: () => Effect.die("Filing must not write the catalog"),
+                  }),
+              },
+            },
+          });
           const fs = yield* FileSystem.FileSystem;
           const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "scient-ws-v2-fork-" });
           const projectId = ProjectId.make("transfer-project");
@@ -2185,7 +2321,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
                 createdBy: "user",
                 creationSource: "web",
               });
-              const sectionId = ThreadSectionId.make("section:ws-native");
               yield* client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
                 type: "thread.section.set",
                 commandId: CommandId.make("ws-native-section"),
@@ -2427,6 +2562,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
                     ),
                   hasCheckpointRef: () =>
                     Effect.die("A running fork must capture its own baseline"),
+                  // Nothing to copy from, so the capture runs and fails.
+                  copyCheckpointRefIfUnchanged: () => Effect.succeed(false),
                   restoreCheckpoint: () =>
                     Effect.die("Rejected capture must not restore a checkout"),
                   diffCheckpoints: () => Effect.die("Rejected capture must not read a diff"),

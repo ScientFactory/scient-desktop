@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { msg, useGT, useMessages } from "gt-react";
+import { msg, useGT, useMessages, type Msg } from "gt-react";
 import { ChevronRightIcon } from "lucide-react";
 import { Collapsible, CollapsiblePanel } from "../../components/ui/collapsible";
 import {
@@ -21,20 +21,20 @@ import { cn } from "../../lib/utils";
 
 /** Section labels are `msg()` strings, resolved where they show. */
 const SETTINGS_PAGE_SECTIONS: Partial<
-  Readonly<Record<SettingsPath, ReadonlyArray<{ label: string; targetId: string }>>>
+  Readonly<Record<SettingsPath, ReadonlyArray<{ label: string | Msg; targetId: string }>>>
 > = {
   "/settings/general": [
-    { label: msg("Notifications", { $context: "settings section" }), targetId: "notifications" },
-    { label: msg("Sidebar", { $context: "settings section" }), targetId: "sidebar" },
+    { label: msg({ context: "settings section" })`Notifications`, targetId: "notifications" },
+    { label: msg({ context: "settings section" })`Sidebar`, targetId: "sidebar" },
     { label: msg("Confirmations"), targetId: "confirmations" },
     {
-      label: msg("Display", { $context: "settings section about what is shown" }),
+      label: msg({ context: "settings section about what is shown" })`Display`,
       targetId: "display",
     },
   ],
   "/settings/appearance": [
     { label: msg("Colors & themes"), targetId: "appearance" },
-    { label: msg("Interface", { $context: "settings section" }), targetId: "appearance-interface" },
+    { label: msg({ context: "settings section" })`Interface`, targetId: "appearance-interface" },
     { label: msg("Typography"), targetId: "typography" },
   ],
   "/settings/threads": [
@@ -43,12 +43,12 @@ const SETTINGS_PAGE_SECTIONS: Partial<
     { label: msg("Usage limits"), targetId: "usage-limits" },
     { label: msg("Auto-settle"), targetId: "auto-settle" },
     { label: msg("Text generation"), targetId: "text-generation" },
-    { label: msg("Forks", { $context: "settings section" }), targetId: "forks" },
+    { label: msg({ context: "settings section" })`Forks`, targetId: "forks" },
   ],
   "/settings/browser": [
     { label: msg("Agent access"), targetId: "browser-agent-access" },
-    { label: msg("Browsing", { $context: "settings section" }), targetId: "browser" },
-    { label: msg("Recordings", { $context: "settings section" }), targetId: "browser-recordings" },
+    { label: msg({ context: "settings section" })`Browsing`, targetId: "browser" },
+    { label: msg({ context: "settings section" })`Recordings`, targetId: "browser-recordings" },
   ],
   "/settings/source-control": [
     { label: msg("Repositories"), targetId: "source-control-defaults" },
@@ -56,14 +56,14 @@ const SETTINGS_PAGE_SECTIONS: Partial<
     { label: msg("Writing & review"), targetId: "source-control-text-generation" },
   ],
   "/settings/maintenance": [
-    { label: msg("Updates", { $context: "settings section" }), targetId: "updates" },
+    { label: msg({ context: "settings section" })`Updates`, targetId: "updates" },
     { label: msg("Background activity"), targetId: "background" },
     { label: msg("Artifacts and logs"), targetId: "storage-artifacts" },
     { label: msg("Diagnostics"), targetId: "diagnostics-section" },
   ],
   "/settings/about": [
-    { label: msg("App", { $context: "settings section about the app" }), targetId: "about" },
-    { label: msg("Legal", { $context: "settings section" }), targetId: "legal" },
+    { label: msg({ context: "settings section about the app" })`App`, targetId: "about" },
+    { label: msg({ context: "settings section" })`Legal`, targetId: "legal" },
   ],
 };
 
@@ -163,8 +163,8 @@ export function useScientSettingsNavigation(
             type="button"
             aria-label={
               pageSectionsExpanded
-                ? gt("Hide {page} sections", { page: item.label })
-                : gt("Show {page} sections", { page: item.label })
+                ? gt`Hide ${{ page: item.label }} sections`
+                : gt`Show ${{ page: item.label }} sections`
             }
             aria-expanded={pageSectionsExpanded}
             aria-controls={pageSectionsId}

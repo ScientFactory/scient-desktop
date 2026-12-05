@@ -73,10 +73,10 @@ export async function openProviderSignInPage(input: {
     toastManager.add({
       type: blocked ? "warning" : "error",
       title: blocked
-        ? m(msg("{provider} sign-in page blocked", { provider: input.providerName }))
-        : m(msg("{provider} sign-in didn’t open", { provider: input.providerName })),
+        ? m(msg`${{ provider: input.providerName }} sign-in page blocked`)
+        : m(msg`${{ provider: input.providerName }} sign-in didn’t open`),
       actionProps: {
-        children: m(msg("Open", { $context: "verb, opens the sign-in page" })),
+        children: m(msg({ context: "verb, opens the sign-in page" })`Open`),
         onClick: () => void openProviderSignInPage(input),
       },
     });

@@ -188,11 +188,11 @@ function ProjectChooser({
         <T>Continue in</T>
       </span>
       <Select value={selected} onValueChange={(value) => setSelected(value)}>
-        <SelectTrigger size="sm" className="w-auto max-w-56" aria-label={gt("Project")}>
+        <SelectTrigger size="sm" className="w-auto max-w-56" aria-label={gt`Project`}>
           <SelectValue>
             {(value: ProjectId | null) =>
               candidates.find((candidate) => candidate.projectId === value)?.title ??
-              gt("Choose a project")
+              gt`Choose a project`
             }
           </SelectValue>
         </SelectTrigger>

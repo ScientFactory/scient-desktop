@@ -147,13 +147,11 @@ export function TranscribeDialog({
           providerInstanceId: provider.instanceId,
           title:
             connections.length === 1
-              ? gt("ChatGPT")
-              : gt("ChatGPT ({connection})", {
-                  connection: provider.displayName ?? provider.instanceId,
-                }),
+              ? gt`ChatGPT`
+              : gt`ChatGPT (${{ connection: provider.displayName ?? provider.instanceId }})`,
         }))
       : inventory.data?.chatgpt.signedIn
-        ? [{ id: "chatgpt", providerInstanceId: undefined, title: gt("ChatGPT") }]
+        ? [{ id: "chatgpt", providerInstanceId: undefined, title: gt`ChatGPT` }]
         : [];
   const engines = [
     ...(inventory.data?.local ?? [])
@@ -166,20 +164,18 @@ export function TranscribeDialog({
         model: model.id,
         engine: "local" as const,
         title: model.name,
-        destination: gt("Runs on this computer"),
+        destination: gt`Runs on this computer`,
         speed: model.secondsPer30s.accelerated,
         grade: model.grade,
         size: model.size,
         accuracy: model.accuracy,
-        timing: /parakeet/i.test(model.id)
-          ? gt("Tap any word to seek")
-          : gt("Tap a sentence to seek"),
+        timing: /parakeet/i.test(model.id) ? gt`Tap any word to seek` : gt`Tap a sentence to seek`,
       })),
     ...chatGptChoices.map((connection) => ({
       ...connection,
       model: "chatgpt",
       engine: "chatgpt" as const,
-      destination: gt("Uses your ChatGPT sign-in"),
+      destination: gt`Uses your ChatGPT sign-in`,
     })),
     ...(inventory.data?.cloud ?? []).map(
       ({ id, provider, model, accountName, origin, audioHourUsd }) => ({
@@ -191,18 +187,18 @@ export function TranscribeDialog({
         audioHourUsd,
         retention:
           provider === "openrouter"
-            ? gt("Scient requests zero data retention.")
-            : gt("Retention follows your provider account."),
-        destination: gt("Uses your {destination} key", {
+            ? gt`Scient requests zero data retention.`
+            : gt`Retention follows your provider account.`,
+        destination: gt`Uses your ${{
           destination:
             provider === "compatible"
               ? origin && URL.canParse(origin)
                 ? new URL(origin).host
-                : accountName?.trim() || gt("your configured endpoint")
+                : accountName?.trim() || gt`your configured endpoint`
               : origin && URL.canParse(origin)
                 ? new URL(origin).host
                 : accountName?.trim() || provider,
-        }),
+        }} key`,
       }),
     ),
   ];
@@ -301,17 +297,17 @@ export function TranscribeDialog({
       ? (engine.speed * duration) / 30
       : undefined;
   const usd = new Intl.NumberFormat(locale, { style: "currency", currency: "USD" });
-  const unknownCost = gt("Cost unknown for this provider");
+  const unknownCost = gt`Cost unknown for this provider`;
   const audioCost = (rate: number | undefined) => {
     if (rate === undefined) return unknownCost;
-    const perHour = gt("{cost} per audio hour", { cost: usd.format(rate) });
+    const perHour = gt`${{ cost: usd.format(rate) }} per audio hour`;
     return duration && Number.isFinite(duration) && duration > 0
-      ? `${perHour} · ${gt("About {cost} for this recording", { cost: usd.format((rate * duration) / 3600) })}`
+      ? `${perHour} · ${gt`About ${{ cost: usd.format((rate * duration) / 3600) }} for this recording`}`
       : perHour;
   };
   const selectedCost =
     engine?.engine === "local"
-      ? gt("No provider charge")
+      ? gt`No provider charge`
       : engine?.engine === "cloud"
         ? audioCost(engine.audioHourUsd)
         : undefined;
@@ -430,7 +426,7 @@ export function TranscribeDialog({
     >
       <DialogPopup className="max-w-[630px]!">
         <DialogHeader>
-          <DialogTitle>{gt("Transcribe {title}", { title })}</DialogTitle>
+          <DialogTitle>{gt`Transcribe ${{ title }}`}</DialogTitle>
           <DialogDescription>
             {[
               projectTitle,
@@ -450,17 +446,17 @@ export function TranscribeDialog({
             }}
           >
             <div className="flex items-center justify-between gap-2 text-sm">
-              <span>{gt("Language")}</span>
+              <span>{gt`Language`}</span>
               <RecordingSelect
-                label={gt("Language")}
+                label={gt`Language`}
                 variant="outline"
                 value={language}
                 options={[
                   {
                     value: "auto",
                     label: detected
-                      ? gt("{language} (detected)", { language: languageLabel(detected, locale) })
-                      : gt("Detect automatically"),
+                      ? gt`${{ language: languageLabel(detected, locale) }} (detected)`
+                      : gt`Detect automatically`,
                   },
                   ...["en", "he", "ar"].map((value) => ({
                     value,
@@ -480,32 +476,21 @@ export function TranscribeDialog({
                 <div className="rounded-lg bg-muted px-3 py-2 text-xs">
                   <Collapsible>
                     <CollapsibleTrigger className="text-start font-medium">
-                      {gt("Recommended for {language}: {model}", {
+                      {gt`Recommended for ${{
                         language:
                           displayLanguage === "auto"
-                            ? gt("automatic language detection")
+                            ? gt`automatic language detection`
                             : languageLabel(displayLanguage, locale),
-                        model: recommendedModel?.name ?? recommended.id,
-                      })}{" "}
-                      · {gt("Why?")}
+                      }}: ${{ model: recommendedModel?.name ?? recommended.id }}`}{" "}
+                      · {gt`Why?`}
                     </CollapsibleTrigger>
                     <CollapsiblePanel>
                       <p className="mt-2 text-muted-foreground">
                         {recommendedBenchmark
-                          ? gt(
-                              "Measured grade {grade} with {error}% word error in this language.",
-                              {
-                                grade: recommendedBenchmark.grade,
-                                error: recommendedBenchmark.errorPercent,
-                              },
-                            )
+                          ? gt`Measured grade ${{ grade: recommendedBenchmark.grade }} with ${{ error: recommendedBenchmark.errorPercent }}% word error in this language.`
                           : recommended.installed
-                            ? gt(
-                                "This model is installed and supports the selected language. See its measured speech benchmark on the engine card.",
-                              )
-                            : gt(
-                                "Download this model to recognize this language on your computer.",
-                              )}
+                            ? gt`This model is installed and supports the selected language. See its measured speech benchmark on the engine card.`
+                            : gt`Download this model to recognize this language on your computer.`}
                       </p>
                     </CollapsiblePanel>
                   </Collapsible>
@@ -516,15 +501,13 @@ export function TranscribeDialog({
                 <div className="flex items-center justify-between gap-2 text-sm">
                   <span>
                     {quality?.subtitleLanguage
-                      ? gt("Subtitles · {language}", {
-                          language: languageLabel(quality.subtitleLanguage, locale),
-                        })
-                      : gt("Subtitles")}
+                      ? gt`Subtitles · ${{ language: languageLabel(quality.subtitleLanguage, locale) }}`
+                      : gt`Subtitles`}
                   </span>
                 </div>
                 <RadioGroup
                   className="mt-1"
-                  aria-label={gt("Subtitle source")}
+                  aria-label={gt`Subtitle source`}
                   value={subtitleMode}
                   onValueChange={(value) => setSubtitleMode(value as typeof subtitleMode)}
                 >
@@ -532,18 +515,18 @@ export function TranscribeDialog({
                     [
                       [
                         "transcribe",
-                        gt("Transcribe only"),
-                        gt("Turn the audio into a new transcript."),
+                        gt`Transcribe only`,
+                        gt`Turn the audio into a new transcript.`,
                       ],
                       [
                         "subtitles",
-                        gt("Use subtitles"),
-                        gt("Read the existing text with its timings."),
+                        gt`Use subtitles`,
+                        gt`Read the existing text with its timings.`,
                       ],
                       [
                         "both",
-                        gt("Transcribe with subtitle hints"),
-                        gt("Transcribe the audio with names and terms from subtitles."),
+                        gt`Transcribe with subtitle hints`,
+                        gt`Transcribe the audio with names and terms from subtitles.`,
                       ],
                     ] as const
                   ).map(([value, label, description]) => (
@@ -565,48 +548,42 @@ export function TranscribeDialog({
                 </RadioGroup>
                 {quality?.coverage != null && (
                   <p className="mt-2 text-xs text-muted-foreground">
-                    {gt("Speech coverage {percent}%", {
-                      percent: Math.round(100 * quality.coverage),
-                    })}
+                    {gt`Speech coverage ${{ percent: Math.round(100 * quality.coverage) }}%`}
                     {quality.wordErrorRate != null &&
-                      ` · ${gt("Spot-check word error {percent}%", { percent: Math.round(100 * quality.wordErrorRate) })}`}
+                      ` · ${gt`Spot-check word error ${{ percent: Math.round(100 * quality.wordErrorRate) }}%`}`}
                   </p>
                 )}
                 {timingOffset !== undefined && timingOffset !== 0 && (
                   <p className="mt-2 text-xs text-muted-foreground">
-                    {gt("Timing offset {seconds} s", {
-                      seconds: Math.round(timingOffset * 10) / 10,
-                    })}
+                    {gt`Timing offset ${{ seconds: Math.round(timingOffset * 10) / 10 }} s`}
                   </p>
                 )}
                 <p className="mt-2 text-xs text-muted-foreground">
                   {checking
-                    ? gt("Checking subtitles against the audio…")
+                    ? gt`Checking subtitles against the audio…`
                     : choice === "use-subtitles"
-                      ? gt("The sampled subtitles closely match the audio.")
+                      ? gt`The sampled subtitles closely match the audio.`
                       : choice === "both"
-                        ? gt("The subtitles can help with names and terms.")
+                        ? gt`The subtitles can help with names and terms.`
                         : choice === "transcribe-only"
-                          ? gt("The quality check favors transcribing from the audio.")
-                          : gt("Subtitle quality could not be checked.")}
+                          ? gt`The quality check favors transcribing from the audio.`
+                          : gt`Subtitle quality could not be checked.`}
                 </p>
               </div>
             )}
             {subtitleMode !== "subtitles" && (
               <section className="space-y-1.5">
                 <h3 id={`${formId}-engines`} className="text-sm font-medium">
-                  {gt("Engine")}
+                  {gt`Engine`}
                 </h3>
                 {!inventory.data && !inventory.isError && (
                   <p role="status" className="text-xs text-muted-foreground">
-                    {gt("Checking available engines…")}
+                    {gt`Checking available engines…`}
                   </p>
                 )}
                 {inventory.data && preferredId && !engine && (
                   <p role="status" className="text-sm text-muted-foreground">
-                    {gt(
-                      "The selected recording engine is unavailable. Choose another engine to continue.",
-                    )}
+                    {gt`The selected recording engine is unavailable. Choose another engine to continue.`}
                   </p>
                 )}
                 <RadioGroup
@@ -654,21 +631,19 @@ export function TranscribeDialog({
                               {option.title}
                               {option.id === recommended?.id && (
                                 <Badge size="sm" variant="outline">
-                                  {gt("Recommended")}
+                                  {gt`Recommended`}
                                 </Badge>
                               )}
                               {inventory.data?.recommendations.enFast?.id === option.id && (
                                 <Badge size="sm" variant="outline">
-                                  {gt("Faster")}
+                                  {gt`Faster`}
                                 </Badge>
                               )}
                               {option.engine === "local" && (measured?.grade ?? option.grade) && (
                                 <Badge size="sm" variant="secondary">
-                                  {gt("Grade {grade}", {
-                                    grade: measured?.grade ?? option.grade ?? "",
-                                  })}
+                                  {gt`Grade ${{ grade: measured?.grade ?? option.grade ?? "" }}`}
                                   {measured &&
-                                    ` · ${gt("{error}% word error", { error: measured.errorPercent })}`}
+                                    ` · ${gt`${{ error: measured.errorPercent }}% word error`}`}
                                 </Badge>
                               )}
                             </span>
@@ -681,19 +656,19 @@ export function TranscribeDialog({
                                 {option.size !== undefined && ` · ${formatBytes(option.size)}`}
                                 {option.speed != null &&
                                   (duration
-                                    ? ` · ${gt("About {time} for this recording", { time: recordingTime((option.speed * duration) / 30) })}`
-                                    : ` · ${gt("About {time} for 90 min", { time: recordingTime(option.speed * 180) })}`)}
+                                    ? ` · ${gt`About ${{ time: recordingTime((option.speed * duration) / 30) }} for this recording`}`
+                                    : ` · ${gt`About ${{ time: recordingTime(option.speed * 180) }} for 90 min`}`)}
                               </span>
                             )}
                             {option.engine === "chatgpt" ? (
                               <span className="text-xs text-muted-foreground">
-                                {gt("Tap a sentence to seek")}
+                                {gt`Tap a sentence to seek`}
                               </span>
                             ) : option.engine === "cloud" ? (
                               <span className="text-xs text-muted-foreground">
                                 {audioCost(option.audioHourUsd)} · {option.retention}
                                 {option.retiresInFebruary && (
-                                  <span className="block">{gt("Retiring Feb 2027")}</span>
+                                  <span className="block">{gt`Retiring Feb 2027`}</span>
                                 )}
                               </span>
                             ) : null}
@@ -711,7 +686,7 @@ export function TranscribeDialog({
                               <PopoverTrigger
                                 render={<Button type="button" size="sm" variant="ghost" />}
                               >
-                                {gt("More engines")}
+                                {gt`More engines`}
                                 <ChevronRightIcon
                                   aria-hidden
                                   className="-me-1 size-3.5 opacity-60"
@@ -741,15 +716,13 @@ export function TranscribeDialog({
                                           option.engine === "local" &&
                                           option.speed != null &&
                                           duration
-                                            ? gt("About {time}", {
-                                                time: recordingTime((option.speed * duration) / 30),
-                                              })
+                                            ? gt`About ${{ time: recordingTime((option.speed * duration) / 30) }}`
                                             : undefined,
                                           option.engine === "cloud"
                                             ? audioCost(option.audioHourUsd)
                                             : undefined,
                                           option.engine === "cloud" && option.retiresInFebruary
-                                            ? gt("Retiring Feb 2027")
+                                            ? gt`Retiring Feb 2027`
                                             : undefined,
                                         ]
                                           .filter(Boolean)
@@ -763,7 +736,7 @@ export function TranscribeDialog({
                                       <button
                                         key={model.id}
                                         type="button"
-                                        aria-label={gt("Download {model}", { model: model.name })}
+                                        aria-label={gt`Download ${{ model: model.name }}`}
                                         aria-busy={downloads.includes(model.id)}
                                         className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-start hover:bg-accent"
                                         onClick={() => downloadModel(model.id)}
@@ -787,7 +760,7 @@ export function TranscribeDialog({
                                               />
                                             </>
                                           ) : downloads.includes(model.id) ? (
-                                            gt("Waiting")
+                                            gt`Waiting`
                                           ) : (
                                             <DownloadIcon aria-hidden className="size-4" />
                                           )}
@@ -797,11 +770,11 @@ export function TranscribeDialog({
                                   <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 border-t px-2 pt-2">
                                     {!inventory.data.chatgpt.signedIn && (
                                       <Link to="/settings/providers" className="text-primary">
-                                        {gt("Sign in to ChatGPT")}
+                                        {gt`Sign in to ChatGPT`}
                                       </Link>
                                     )}
                                     <Link to="/settings/accounts" className="text-primary">
-                                      {gt("Add a cloud account")}
+                                      {gt`Add a cloud account`}
                                     </Link>
                                   </div>
                                 </div>
@@ -818,7 +791,7 @@ export function TranscribeDialog({
             {subtitleMode !== "subtitles" && (
               <fieldset className="space-y-1 border-t pt-3">
                 <div className="flex items-center justify-between gap-2">
-                  <legend className="float-left text-sm font-medium">{gt("Correction")}</legend>
+                  <legend className="float-left text-sm font-medium">{gt`Correction`}</legend>
                   <ToggleGroup
                     variant="segmented"
                     value={[correction]}
@@ -829,9 +802,9 @@ export function TranscribeDialog({
                   >
                     {(
                       [
-                        ["off", gt("Off")],
-                        ["quick", gt("Quick")],
-                        ["thorough", gt("Thorough")],
+                        ["off", gt`Off`],
+                        ["quick", gt`Quick`],
+                        ["thorough", gt`Thorough`],
                       ] as const
                     ).map(([value, label]) => (
                       <Toggle
@@ -846,10 +819,10 @@ export function TranscribeDialog({
                 </div>
                 <p className="text-xs text-muted-foreground">
                   {correction === "off"
-                    ? gt("Keep the transcript as recognized.")
+                    ? gt`Keep the transcript as recognized.`
                     : correction === "quick"
-                      ? gt("Fixes spelling and unclear spots. Keeps the original wording.")
-                      : gt("Also checks names, numbers and unclear audio.")}
+                      ? gt`Fixes spelling and unclear spots. Keeps the original wording.`
+                      : gt`Also checks names, numbers and unclear audio.`}
                 </p>
                 {correction !== "off" && (
                   <CorrectionModelPicker
@@ -860,12 +833,10 @@ export function TranscribeDialog({
                 {needsEstimate && (
                   <p role="status" className="text-xs text-muted-foreground">
                     {estimate.data?.estimate
-                      ? gt("Correction estimate: up to {time}", {
-                          time: recordingTime(estimate.data.estimate.wallSeconds),
-                        })
+                      ? gt`Correction estimate: up to ${{ time: recordingTime(estimate.data.estimate.wallSeconds) }}`
                       : estimate.isError || estimate.data?.unavailable
-                        ? gt("Could not estimate correction.")
-                        : gt("Estimating correction…")}
+                        ? gt`Could not estimate correction.`
+                        : gt`Estimating correction…`}
                   </p>
                 )}
               </fieldset>
@@ -873,17 +844,17 @@ export function TranscribeDialog({
             <div className="border-t pt-3 text-sm">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="font-medium">{gt("Use Words")}</p>
+                  <p className="font-medium">{gt`Use Words`}</p>
                   <p className="text-xs text-muted-foreground">
                     {vocabulary.data
-                      ? gt("{count} saved words help with names and terms.", {
+                      ? gt`${{
                           count: vocabulary.data
                             .slice(0, previousId ? 3 : 2)
                             .reduce((total, words) => total + words.length, 0),
-                        })
+                        }} saved words help with names and terms.`
                       : vocabulary.isError
-                        ? gt("Could not load Words")
-                        : gt("Loading Words…")}{" "}
+                        ? gt`Could not load Words`
+                        : gt`Loading Words…`}{" "}
                     {environmentId && projectId ? (
                       <Popover
                         onOpenChange={(open) => {
@@ -893,7 +864,7 @@ export function TranscribeDialog({
                         <PopoverTrigger
                           render={<button type="button" className="text-foreground underline" />}
                         >
-                          {gt("Edit Words")}
+                          {gt`Edit Words`}
                         </PopoverTrigger>
                         <PopoverPopup width="md" align="start">
                           <div className="space-y-3">
@@ -908,13 +879,13 @@ export function TranscribeDialog({
                       </Popover>
                     ) : (
                       <Link to="/settings/transcription" className="text-foreground underline">
-                        {gt("Edit Words")}
+                        {gt`Edit Words`}
                       </Link>
                     )}
                   </p>
                 </div>
                 <Switch
-                  aria-label={gt("Use Words")}
+                  aria-label={gt`Use Words`}
                   checked={wordsEnabled}
                   onCheckedChange={setWordsEnabled}
                 />
@@ -922,11 +893,11 @@ export function TranscribeDialog({
               {vocabulary.data?.some((words) => words.length) ? (
                 <Collapsible>
                   <CollapsibleTrigger className="mt-1 text-xs text-muted-foreground hover:text-foreground">
-                    {gt("Show saved words")}
+                    {gt`Show saved words`}
                   </CollapsibleTrigger>
                   <CollapsiblePanel>
                     <dl className="mt-2 space-y-2 text-xs">
-                      {([gt("Personal"), gt("Project"), gt("Recording")] as const)
+                      {([gt`Personal`, gt`Project`, gt`Recording`] as const)
                         .slice(0, previousId ? 3 : 2)
                         .map((scope, index) => (
                           <div key={scope}>
@@ -934,7 +905,7 @@ export function TranscribeDialog({
                             <dd className="max-h-24 overflow-auto break-words text-muted-foreground">
                               {vocabulary.data?.[index]
                                 ?.map((word) => word.preferred ?? word.term)
-                                .join(", ") || gt("No saved words")}
+                                .join(", ") || gt`No saved words`}
                             </dd>
                           </div>
                         ))}
@@ -945,20 +916,18 @@ export function TranscribeDialog({
             </div>
             {downloadError && (
               <p role="status" className="text-sm">
-                {gt("Could not download the model.")}
+                {gt`Could not download the model.`}
               </p>
             )}
-            {inventory.isError && <p role="status">{gt("Could not load available engines")}</p>}
+            {inventory.isError && <p role="status">{gt`Could not load available engines`}</p>}
             {mediaUnavailable && (
               <p role="status" className="text-sm">
-                {gt(
-                  "Install FFmpeg on the computer running the Scient server, then reopen this dialog.",
-                )}
+                {gt`Install FFmpeg on the computer running the Scient server, then reopen this dialog.`}
               </p>
             )}
             {failed && (
               <p role="status">
-                {gt("Could not start transcription. Check the engine and try again.")}
+                {gt`Could not start transcription. Check the engine and try again.`}
               </p>
             )}
           </form>
@@ -966,13 +935,13 @@ export function TranscribeDialog({
         <DialogFooter className="flex-col!">
           <p aria-live="polite" className="w-full text-xs text-muted-foreground">
             {subtitleMode === "subtitles"
-              ? gt("Use the existing subtitles")
+              ? gt`Use the existing subtitles`
               : engine &&
                 [
                   engine.title,
                   estimatedSeconds === undefined
                     ? undefined
-                    : gt("About {time}", { time: recordingTime(estimatedSeconds) }),
+                    : gt`About ${{ time: recordingTime(estimatedSeconds) }}`,
                   selectedCost,
                   engine.destination,
                 ]
@@ -981,7 +950,7 @@ export function TranscribeDialog({
           </p>
           <div className="flex w-full justify-end gap-2">
             <Button type="button" variant="outline" onClick={onClose} disabled={pending}>
-              {gt("Cancel")}
+              {gt`Cancel`}
             </Button>
             <DialogAction
               ref={
@@ -995,7 +964,7 @@ export function TranscribeDialog({
                 !canStart || pending || checking || (needsEstimate && !estimate.data?.estimateId)
               }
             >
-              {subtitleMode === "subtitles" ? gt("Use subtitles") : gt("Transcribe")}
+              {subtitleMode === "subtitles" ? gt`Use subtitles` : gt`Transcribe`}
             </DialogAction>
           </div>
         </DialogFooter>

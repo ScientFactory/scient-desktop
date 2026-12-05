@@ -1,4 +1,4 @@
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 import {
@@ -33,15 +33,13 @@ function reason(item: ScientSourceIdentifierAddItem, resolve: MessageResolver): 
     case "duplicate":
       return resolve(msg("Already in the Library"));
     case "identifier-not-found":
-      return resolve(msg("Not found at {registry}", { registry: String(registry) }));
+      return resolve(msg`Not found at ${{ registry: String(registry) }}`);
     case "unavailable":
-      return resolve(
-        msg("Couldn't reach {registry}. Try again later.", { registry: String(registry) }),
-      );
+      return resolve(msg`Couldn't reach ${{ registry: String(registry) }}. Try again later.`);
     case "unrecognized":
       return resolve(msg("Not a DOI, PMID, arXiv ID or ISBN"));
     case "imported":
-      return resolve(msg("Added", { $context: "a source was added to the Library" }));
+      return resolve(msg({ context: "a source was added to the Library" })`Added`);
   }
 }
 
@@ -54,7 +52,7 @@ export function identifierAddResult(
   const added = results.filter((item) => item.outcome === "imported").length;
   if (added === 0) return null;
   const title = resolve(
-    msg("{count, plural, =1 {Added 1 source} other {Added {count} sources}}", { count: added }),
+    msg`${plural({ count: added }, { "=1": "Added 1 source", other: part`Added ${{ count: added }} sources` })}`,
   );
   return {
     tone: "success",
@@ -90,18 +88,16 @@ export function AddByIdentifier(props: {
   const canChange = useCanChangeLibrary(props.environmentId);
   const canAdd = canChange && readable > 0 && !tooMany && !adding;
   const hint = tooMany
-    ? gt("Up to {count} at a time", { count: MAX_SOURCE_IDENTIFIER_BATCH })
+    ? gt`Up to ${{ count: MAX_SOURCE_IDENTIFIER_BATCH }} at a time`
     : readable > 0
       ? [
-          gt("{count, plural, one {{count} identifier} other {{count} identifiers}}", {
-            count: readable,
-          }),
-          unreadable > 0 ? gt("{count} not recognized", { count: unreadable }) : null,
+          gt`${plural({ count: readable }, { one: part`${{ count: readable }} identifier`, other: part`${{ count: readable }} identifiers` })}`,
+          unreadable > 0 ? gt`${{ count: unreadable }} not recognized` : null,
         ]
           .filter(Boolean)
           .join(", ")
       : text.trim()
-        ? gt("No identifiers found")
+        ? gt`No identifiers found`
         : null;
 
   const add = async () => {
@@ -154,8 +150,8 @@ export function AddByIdentifier(props: {
         </DialogHeader>
         <DialogPanel>
           <Textarea
-            aria-label={gt("Identifiers to add")}
-            placeholder={gt("DOIs, PMIDs, arXiv IDs or ISBNs, one per line")}
+            aria-label={gt`Identifiers to add`}
+            placeholder={gt`DOIs, PMIDs, arXiv IDs or ISBNs, one per line`}
             rows={4}
             size="sm"
             value={text}
@@ -179,8 +175,8 @@ export function AddByIdentifier(props: {
             <div aria-live="polite">
               <div className="text-sm font-medium">
                 {added > 0
-                  ? gt("Added {added} of {count}", { added, count: results.length })
-                  : gt("Nothing added")}
+                  ? gt`Added ${{ added }} of ${{ count: results.length }}`
+                  : gt`Nothing added`}
               </div>
               <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
                 {results
@@ -213,15 +209,15 @@ export function AddByIdentifier(props: {
         </DialogPanel>
         <DialogFooter>
           <Button variant="ghost" disabled={adding} onClick={props.onClose}>
-            {results ? gt("Close") : gt("Cancel")}
+            {results ? gt`Close` : gt`Cancel`}
           </Button>
           <Button disabled={!canAdd} onClick={() => void add()}>
             {adding ? <LoaderCircle className="animate-spin" /> : null}
             {adding
-              ? gt("Adding…")
+              ? gt`Adding…`
               : readable > 1
-                ? gt("Add {count}", { count: readable, $context: "adds sources by identifier" })
-                : gt("Add", { $context: "adds sources by identifier" })}
+                ? gt({ context: "adds sources by identifier" })`Add ${{ count: readable }}`
+                : gt({ context: "adds sources by identifier" })`Add`}
           </Button>
         </DialogFooter>
       </DialogPopup>

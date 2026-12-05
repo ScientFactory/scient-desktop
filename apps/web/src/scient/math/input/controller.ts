@@ -166,10 +166,7 @@ export class MathInputController {
     this.update({
       open: true,
       notice: m(
-        msg(
-          "This command requires {name}. Add {command} to the LaTeX preamble in Source, then insert it here.",
-          { name, command: `\\usepackage{${name}}` },
-        ),
+        msg`This command requires ${{ name }}. Add ${{ command: `\\usepackage{${name}}` }} to the LaTeX preamble in Source, then insert it here.`,
       ),
     });
     return false;

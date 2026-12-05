@@ -65,7 +65,7 @@ export function LatexToolchainSetupCard(props: {
         <div
           className="scient-latex-progress"
           role="progressbar"
-          aria-label={gt("TinyTeX installation progress")}
+          aria-label={gt`TinyTeX installation progress`}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={model.progressPercent}

@@ -230,11 +230,14 @@ export const make = Effect.gen(function* () {
         "generatePodcastText",
         input.modelSelection,
         input.projectId,
-        (service, modelSelection) => service.generatePodcastText?.({ ...input, modelSelection }) ??
-          Effect.fail(new TextGenerationError({
-            operation: "generatePodcastText",
-            detail: "The selected model does not support standalone podcast conversations.",
-          })),
+        (service, modelSelection) =>
+          service.generatePodcastText?.({ ...input, modelSelection }) ??
+          Effect.fail(
+            new TextGenerationError({
+              operation: "generatePodcastText",
+              detail: "The selected model does not support standalone podcast conversations.",
+            }),
+          ),
       );
     }),
     generateCommitMessage: Effect.fn("TextGeneration.generateCommitMessage")(function (input) {

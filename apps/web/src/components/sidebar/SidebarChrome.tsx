@@ -18,6 +18,7 @@ import { Link, useLocation } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
+import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { shortcutLabelForCommand } from "../../keybindings";
 import {
   navigateHistory,
@@ -118,7 +119,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
           className="relative top-auto translate-y-0"
           {...(backdropVariant ? { stage: backdropVariant } : {})}
           data-stage-variant={backdropVariant ?? undefined}
-          aria-label={gt("Toggle main sidebar")}
+          aria-label={gt`Toggle main sidebar`}
         />
       </div>
       <div className="relative z-10 flex h-8 min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden py-0.5">
@@ -193,7 +194,7 @@ function HistoryNavigationButton({ direction }: { direction: HistoryDirection })
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const enabled = useCanNavigateHistory(direction);
   const gt = useGT();
-  const label = direction === "back" ? gt("Go back") : gt("Go forward");
+  const label = direction === "back" ? gt`Go back` : gt`Go forward`;
   const shortcutLabel = shortcutLabelForCommand(
     keybindings,
     direction === "back" ? "navigation.back" : "navigation.forward",
@@ -243,7 +244,7 @@ function SidebarBrand({
   const gt = useGT();
   return (
     <Link
-      aria-label={gt("{name} home", { name: APP_BASE_NAME })}
+      aria-label={gt`${{ name: APP_BASE_NAME }} home`}
       className={cn(
         "sidebar-brand relative z-10 ml-[var(--workspace-titlebar-content-left)] h-7 w-fit min-w-0 shrink items-center gap-1.5 overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset group-data-[collapsible=icon]:hidden",
         onBackdrop ? "sidebar-brand-on-stage" : "text-foreground",
@@ -327,6 +328,7 @@ export const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   } = useSidebarUtilityActions();
   // Usage's handler moved into useSidebarUtilityActions with the others.
   // SCIENT-FORK:END
+  const [hiddenEntries] = useHiddenNavigationEntries();
 
   const handleBackClick = () => {
     closeMobileSidebar();
@@ -350,40 +352,42 @@ export const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
           <>
             <SidebarUtilityItem
               icon={<ImportIcon />}
-              label={gt("Import conversation")}
+              label={gt`Import conversation`}
               onClick={handleImportClick}
               secondary
             />
             <SidebarUtilityItem
               icon={<SettingsIcon />}
-              label={gt("Settings")}
+              label={gt`Settings`}
               onClick={handleSettingsClick}
             />
-            {pullRequestsSupported ? (
+            {pullRequestsSupported && !hiddenEntries.includes("pullRequests") ? (
               <SidebarUtilityItem
                 icon={<PullRequestGlyph.pullRequest />}
-                label={gt("Pull Requests")}
+                label={gt`Pull Requests`}
                 onClick={handlePullRequestsClick}
               />
             ) : null}
-            {issuesSupported ? (
+            {issuesSupported && !hiddenEntries.includes("issues") ? (
               <SidebarUtilityItem
                 icon={<IssueGlyph.issue />}
-                label={gt("Issues", { $context: "sidebar link to the list of issues" })}
+                label={gt({ context: "sidebar link to the list of issues" })`Issues`}
                 onClick={handleIssuesClick}
               />
             ) : null}
-            <SidebarUtilityItem
-              icon={<ChartNoAxesColumnIcon />}
-              label={gt("Usage")}
-              onClick={handleUsageClick}
-              secondary
-            />
+            {!hiddenEntries.includes("usage") ? (
+              <SidebarUtilityItem
+                icon={<ChartNoAxesColumnIcon />}
+                label={gt`Usage`}
+                onClick={handleUsageClick}
+                secondary
+              />
+            ) : null}
             {/* SCIENT-FORK:START — Scient Cloud conversations. */}
             {cloudAvailable ? (
               <SidebarUtilityItem
                 icon={<CloudIcon />}
-                label={gt("Cloud conversations")}
+                label={gt`Cloud conversations`}
                 onClick={handleCloudClick}
                 secondary
               />
@@ -393,7 +397,7 @@ export const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             {canSendFeedback ? (
               <SidebarUtilityItem
                 icon={<FeedbackIcon />}
-                label={gt("Send feedback")}
+                label={gt`Send feedback`}
                 onClick={handleFeedbackClick}
                 secondary
               />
@@ -402,7 +406,7 @@ export const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             <SidebarMenuItem className="hidden shrink-0" data-sidebar-utility="overflow">
               <Menu>
                 <MenuTrigger
-                  render={<SidebarMenuButton size="icon" aria-label={gt("More sidebar actions")} />}
+                  render={<SidebarMenuButton size="icon" aria-label={gt`More sidebar actions`} />}
                 >
                   <EllipsisVerticalIcon />
                 </MenuTrigger>
@@ -411,10 +415,12 @@ export const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
                     <ImportIcon />
                     <T>Import conversation</T>
                   </MenuItem>
-                  <MenuItem onClick={handleUsageClick}>
-                    <ChartNoAxesColumnIcon />
-                    <T>Usage</T>
-                  </MenuItem>
+                  {!hiddenEntries.includes("usage") ? (
+                    <MenuItem onClick={handleUsageClick}>
+                      <ChartNoAxesColumnIcon />
+                      <T>Usage</T>
+                    </MenuItem>
+                  ) : null}
                   {/* SCIENT-FORK:START — Scient Cloud conversations. */}
                   {cloudAvailable ? (
                     <MenuItem onClick={handleCloudClick}>

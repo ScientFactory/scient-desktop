@@ -106,10 +106,10 @@ export function ScientFileReloadButton(props: {
   // A reload usually takes a few milliseconds; one short turn shows it happened.
   const [turns, setTurns] = useState(0);
   const actionLabel = props.isPending
-    ? gt("Reloading file…")
+    ? gt`Reloading file…`
     : props.automaticRefreshUnavailable
-      ? (props.labels?.paused ?? gt("Automatic updates paused: reload file from disk"))
-      : (props.labels?.reload ?? gt("Reload file from disk"));
+      ? (props.labels?.paused ?? gt`Automatic updates paused: reload file from disk`)
+      : (props.labels?.reload ?? gt`Reload file from disk`);
   return (
     <Tooltip>
       <TooltipTrigger
@@ -189,12 +189,10 @@ export function ScientFileFreshnessNotices(props: {
           )}
           <div className="min-w-0 flex-1 leading-snug">
             {visibleNotice.kind === "manual-reload"
-              ? gt("This file has unsaved edits. Reloading discards them.")
+              ? gt`This file has unsaved edits. Reloading discards them.`
               : visibleNotice.kind === "confirm-overwrite"
-                ? gt(
-                    "Replace the newer file on disk with your version? A further change on disk is still caught.",
-                  )
-                : gt("This file changed on disk while you were editing. Nothing was overwritten.")}
+                ? gt`Replace the newer file on disk with your version? A further change on disk is still caught.`
+                : gt`This file changed on disk while you were editing. Nothing was overwritten.`}
           </div>
           {visibleNotice.kind === "external-change" ? (
             <Button
@@ -218,9 +216,7 @@ export function ScientFileFreshnessNotices(props: {
               props.onResolve(visibleNotice.kind === "confirm-overwrite" ? "retry" : "discard")
             }
           >
-            {visibleNotice.kind === "confirm-overwrite"
-              ? gt("Overwrite disk")
-              : gt("Reload from disk")}
+            {visibleNotice.kind === "confirm-overwrite" ? gt`Overwrite disk` : gt`Reload from disk`}
           </Button>
         </div>
       ) : null}
@@ -254,10 +250,8 @@ export function ScientFileFreshnessNotices(props: {
               <p className="min-w-0 flex-1 truncate">
                 <span className="font-medium">
                   {documentFailurePlainReason(visibleSaveError.error)
-                    ? gt("Couldn’t save: {reason}.", {
-                        reason: documentFailurePlainReason(visibleSaveError.error),
-                      })
-                    : gt("Couldn’t save.")}
+                    ? gt`Couldn’t save: ${{ reason: documentFailurePlainReason(visibleSaveError.error) }}.`
+                    : gt`Couldn’t save.`}
                 </span>{" "}
                 <span className="text-muted-foreground">
                   <T>Your changes are still here.</T>
@@ -295,7 +289,7 @@ export function ScientFileFreshnessNotices(props: {
                   size="xs"
                   variant="outline"
                   className="max-w-48"
-                  title={gt("Open {path}", { path: choice })}
+                  title={gt`Open ${{ path: choice }}`}
                   onClick={() => openFile(choice)}
                 >
                   <span className="truncate">{choice}</span>
@@ -357,18 +351,18 @@ export function ScientFileFreshnessStatus(
   const retrying = !needsAttention && props.pending && props.retrying === true;
   // The short label is the button's text; the status is its full name.
   const [label, status] = retainedAttention
-    ? [gt("Not saved"), retainedAttention.title]
+    ? [gt`Not saved`, retainedAttention.title]
     : conflict
-      ? [gt("File changed"), gt("File changed on disk")]
+      ? [gt`File changed`, gt`File changed on disk`]
       : failed
-        ? [gt("Not saved"), gt("Not saved")]
+        ? [gt`Not saved`, gt`Not saved`]
         : retrying
-          ? [gt("Retrying…"), gt("Not saved yet, retrying")]
+          ? [gt`Retrying…`, gt`Not saved yet, retrying`]
           : readFailed
-            ? [gt("Not loaded"), gt("The latest file couldn’t be loaded")]
+            ? [gt`Not loaded`, gt`The latest file couldn’t be loaded`]
             : props.pending
-              ? [gt("Saving…"), gt("Saving", { $context: "file save status" })]
-              : [gt("Saved"), gt("Saved")];
+              ? [gt`Saving…`, gt({ context: "file save status" })`Saving`]
+              : [gt`Saved`, gt`Saved`];
   return (
     <Popover>
       <PopoverTrigger
@@ -377,7 +371,7 @@ export function ScientFileFreshnessStatus(
             size="xs"
             variant={needsAttention ? "ghost-warning" : "ghost"}
             className="w-24 shrink-0"
-            aria-label={gt("File status: {status}", { status })}
+            aria-label={gt`File status: ${{ status }}`}
             title={status}
           />
         }
@@ -400,7 +394,7 @@ export function ScientFileFreshnessStatus(
         </PopoverTitle>
         {props.sessionAttention ? (
           <p className="mt-2 text-xs text-muted-foreground">
-            {gt("{status}. The notice above the document has the options.", { status })}
+            {gt`${{ status }}. The notice above the document has the options.`}
           </p>
         ) : needsAttention ? (
           <div className="mt-2 [&>div]:flex-wrap [&>div]:rounded-md [&>div]:border-0 [&>div>span]:whitespace-normal [&>div>span]:overflow-visible">
@@ -409,8 +403,8 @@ export function ScientFileFreshnessStatus(
         ) : (
           <p className="mt-2 text-xs text-muted-foreground">
             {props.pending
-              ? gt("Your changes are being saved to the project file.")
-              : gt("There are no pending file warnings.")}
+              ? gt`Your changes are being saved to the project file.`
+              : gt`There are no pending file warnings.`}
           </p>
         )}
       </PopoverPopup>

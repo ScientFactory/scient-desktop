@@ -47,6 +47,32 @@ In the desktop app, open **Add project** and choose **Local folder**. You can:
 
 **Open in Finder** remains available while browsing on macOS.
 
+## Copy a project to another machine
+
+Connect the other computer through [Scient Connect](remote-access.md#scient-connect).
+Start a new thread in the project. In its **Run on** menu, choose **Add to
+another machine**, pick a computer and a new folder inside an existing
+directory, then select **Copy to**. Both computers need a version of Scient
+that supports folder copies.
+
+For a project without a Git remote, Scient copies binary files, hidden files and
+empty folders, then opens the copy as a project. Review the folder before
+copying because it can contain local secrets or data. Git metadata and history
+stay on the source. Copies are limited by available disk space. Large projects
+need free space for a temporary archive on both computers and for the
+extracted files on the destination. If any entry is a symbolic link, a special
+file, or has a name that cannot be used across supported platforms, the copy
+stops with the path.
+
+Keep the copy dialog open. Scient can retry brief connection drops while
+both servers are still running. After a server restart, check whether the
+destination project opened. If the destination folder is incomplete, use a
+new folder name for the next attempt.
+
+This is a one-time copy. Threads and later edits stay with the computer where
+they are made. Projects with a Git remote use the same menu to clone the
+repository on the other computer.
+
 ## Overleaf folders
 
 A folder inside a project can be linked to an Overleaf project, so you write in

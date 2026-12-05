@@ -2,7 +2,7 @@
 // kept only here, and a skipped, local-only or conflict-marked file can be sent anyway. A
 // decision waits for the tab's next Sync, which carries it.
 import type { ScientOverleafReview } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import type { ReactNode } from "react";
 
 import type { MessageResolver } from "~/i18n/messages";
@@ -29,7 +29,7 @@ function skippedReasonText(reason: string, resolve: MessageResolver): string {
     case "lfs-pointer":
       return resolve(msg("Git LFS pointer"));
     default:
-      return resolve(msg("Skipped", { $context: "why a new file is not sent to Overleaf" }));
+      return resolve(msg({ context: "why a new file is not sent to Overleaf" })`Skipped`);
   }
 }
 
@@ -46,7 +46,7 @@ function DecisionButton(props: {
       type="button"
       aria-pressed={props.pressed}
       disabled={props.disabled}
-      aria-label={gt("{action}: {path}", { action: props.label, path: props.path })}
+      aria-label={gt`${{ action: props.label }}: ${{ path: props.path }}`}
       className={cn(
         "h-5 shrink-0 cursor-pointer rounded px-1.5 text-2xs transition-colors duration-75",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
@@ -105,18 +105,13 @@ export function OverleafNewFiles(props: {
   return (
     <>
       {review.additions.length > 0 ? (
-        <section className="flex flex-col gap-1" aria-label={gt("New files")}>
+        <section className="flex flex-col gap-1" aria-label={gt`New files`}>
           <h3 className="flex items-baseline justify-between gap-2 px-1 text-xs font-medium text-muted-foreground">
             <T>New files</T>
             <span className="font-normal" data-overleaf-new-files>
               {pending
-                ? gt(
-                    "{count, plural, one {{count} will be sent at the next sync} other {{count} will be sent at the next sync}}",
-                    { count: sending },
-                  )
-                : gt("{count, plural, one {{count} will be sent} other {{count} will be sent}}", {
-                    count: sending,
-                  })}
+                ? gt`${plural({ count: sending }, { one: part`${{ count: sending }} will be sent at the next sync`, other: part`${{ count: sending }} will be sent at the next sync` })}`
+                : gt`${plural({ count: sending }, { one: part`${{ count: sending }} will be sent`, other: part`${{ count: sending }} will be sent` })}`}
             </span>
           </h3>
           <ul className="flex flex-col">
@@ -132,7 +127,7 @@ export function OverleafNewFiles(props: {
                   onOpenFile={props.onOpenFile}
                 >
                   <DecisionButton
-                    label={gt("Keep only here")}
+                    label={gt`Keep only here`}
                     path={addition.path}
                     pressed={decisions.get(addition.path) === "keep"}
                     disabled={props.disabled ?? false}
@@ -149,7 +144,7 @@ export function OverleafNewFiles(props: {
                 >
                   {UNSENDABLE_REASONS.has(addition.skippedBecause ?? "") ? null : (
                     <DecisionButton
-                      label={gt("Send this file")}
+                      label={gt`Send this file`}
                       path={addition.path}
                       pressed={decisions.get(addition.path) === "send"}
                       disabled={props.disabled ?? false}
@@ -163,7 +158,7 @@ export function OverleafNewFiles(props: {
         </section>
       ) : null}
       {review.unresolvedMarkers.length > 0 ? (
-        <section className="flex flex-col gap-1" aria-label={gt("Waiting for conflicts")}>
+        <section className="flex flex-col gap-1" aria-label={gt`Waiting for conflicts`}>
           <h3 className="px-1 text-xs font-medium text-muted-foreground">
             <T>Waiting for conflicts</T>
           </h3>
@@ -177,7 +172,7 @@ export function OverleafNewFiles(props: {
                 onOpenFile={props.onOpenFile}
               >
                 <DecisionButton
-                  label={gt("Send it anyway")}
+                  label={gt`Send it anyway`}
                   path={path}
                   pressed={decisions.get(path) === "release"}
                   disabled={props.disabled ?? false}
@@ -189,7 +184,7 @@ export function OverleafNewFiles(props: {
         </section>
       ) : null}
       {review.localOnly.length > 0 ? (
-        <section className="flex flex-col gap-1" aria-label={gt("Kept only here")}>
+        <section className="flex flex-col gap-1" aria-label={gt`Kept only here`}>
           <h3 className="px-1 text-xs font-medium text-muted-foreground">
             <T>Kept only here</T>
           </h3>
@@ -203,7 +198,7 @@ export function OverleafNewFiles(props: {
                 onOpenFile={props.onOpenFile}
               >
                 <DecisionButton
-                  label={gt("Send this file")}
+                  label={gt`Send this file`}
                   path={path}
                   pressed={decisions.get(path) === "send"}
                   disabled={props.disabled ?? false}

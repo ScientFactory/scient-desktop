@@ -98,7 +98,7 @@ export function exportSaveLabel(
   return resolve(
     variant?.choices.find((choice) => choice.value === value)?.saveLabel ??
       registration?.saveLabel ??
-      msg("Save", { $context: "button that saves the exported file" }),
+      msg({ context: "button that saves the exported file" })`Save`,
   );
 }
 

@@ -17,6 +17,7 @@ import * as Stream from "effect/Stream";
 import { AcpRegistryOrchestratorReplayHarness } from "../Adapters/AcpRegistryAdapterV2.testkit.ts";
 import { EventSinkV2 } from "../EventSink.ts";
 import { OrchestratorV2 } from "../Orchestrator.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import { layerProviderReplay as makeOrchestratorV2ProviderReplayLayer } from "../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import { readProviderReplayTranscript } from "@t3tools/provider-testing/replayTranscript";
@@ -95,6 +96,9 @@ it.live("forks an ordinary native ACP answer through its persisted direct-child 
           creationSource: "web",
         });
         const sectionId = ThreadSectionId.make("section:native-answer");
+        yield* (yield* ServerSettings.ServerSettingsService).updateSettings({
+          threadSections: [{ id: sectionId, name: "Native", order: 0 }],
+        });
         yield* orchestrator.dispatch({
           type: "thread.section.set",
           commandId: CommandId.make("native-answer:section-set"),

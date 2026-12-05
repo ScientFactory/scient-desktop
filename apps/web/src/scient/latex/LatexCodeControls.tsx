@@ -1,4 +1,4 @@
-import { T, useGT } from "gt-react";
+import { T, useGT, plural, part } from "gt-react";
 import { useContext, useId, useState, type ReactNode } from "react";
 import type { NodeViewProps } from "@tiptap/react";
 import { Input } from "~/components/ui/input";
@@ -56,16 +56,16 @@ function CodeLanguage(props: { value: string; onChange: (value: string) => void 
   if (!choices.includes(props.value)) choices.push(props.value);
   const languages = choices.map((value) => ({
     value,
-    label: value === "[LaTeX]TeX" ? "LaTeX" : value || gt("Plain text"),
+    label: value === "[LaTeX]TeX" ? "LaTeX" : value || gt`Plain text`,
   }));
   return (
     <>
-      <LatexContextMenuForm label={gt("Find code language")}>
+      <LatexContextMenuForm label={gt`Find code language`}>
         <Input
           size="compact"
           type="search"
-          aria-label={gt("Find code language")}
-          placeholder={gt("Search languages")}
+          aria-label={gt`Find code language`}
+          placeholder={gt`Search languages`}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
@@ -95,11 +95,11 @@ function CodeFirstNumber(props: { value: number; onChange: (value: string) => vo
   const [draft, setDraft] = useState(String(props.value));
   const valid = /^\d+$/u.test(draft) && Number(draft) <= 100000;
   return (
-    <LatexContextMenuForm label={gt("First line number")}>
+    <LatexContextMenuForm label={gt`First line number`}>
       <Input
         size="compact"
         type="number"
-        aria-label={gt("First line number")}
+        aria-label={gt`First line number`}
         min={0}
         max={100000}
         value={draft}
@@ -160,14 +160,14 @@ export function LatexCodeControls({
     option({ basicstyle: `{${next}${size === "inherit" ? "" : `\\${size}`}}` });
   };
   const sizes = [
-    { value: "inherit", label: gt("Document", { $context: "font size: document default" }) },
-    { value: "tiny", label: gt("Tiny", { $context: "font size" }) },
-    { value: "scriptsize", label: gt("Script", { $context: "font size" }) },
-    { value: "footnotesize", label: gt("Footnote", { $context: "font size" }) },
-    { value: "small", label: gt("Small", { $context: "font size" }) },
-    { value: "normalsize", label: gt("Normal", { $context: "font size" }) },
-    { value: "large", label: gt("Large", { $context: "font size" }) },
-    { value: "Large", label: gt("Larger", { $context: "font size" }) },
+    { value: "inherit", label: gt({ context: "font size: document default" })`Document` },
+    { value: "tiny", label: gt({ context: "font size" })`Tiny` },
+    { value: "scriptsize", label: gt({ context: "font size" })`Script` },
+    { value: "footnotesize", label: gt({ context: "font size" })`Footnote` },
+    { value: "small", label: gt({ context: "font size" })`Small` },
+    { value: "normalsize", label: gt({ context: "font size" })`Normal` },
+    { value: "large", label: gt({ context: "font size" })`Large` },
+    { value: "Large", label: gt({ context: "font size" })`Larger` },
   ];
   const tabs = [2, 4, 8];
   if (!tabs.includes(settings.tabSize)) tabs.push(settings.tabSize);
@@ -179,8 +179,8 @@ export function LatexCodeControls({
   return (
     <>
       <DockMenu
-        label={gt("Code language")}
-        icon={gt("Language", { $context: "code language" })}
+        label={gt`Code language`}
+        icon={gt({ context: "code language" })`Language`}
         commandScope="latex"
         disabled={!editable}
         chevron
@@ -191,19 +191,19 @@ export function LatexCodeControls({
         />
       </DockMenu>
       <DockMenu
-        label={gt("Code appearance")}
-        icon={gt("Appearance")}
+        label={gt`Code appearance`}
+        icon={gt`Appearance`}
         commandScope="latex"
         disabled={!editable}
       >
-        <CodeSubmenu label={gt("Frame", { $context: "code frame" })}>
+        <CodeSubmenu label={gt({ context: "code frame" })`Frame`}>
           <MenuRadioGroup value={settings.frame}>
             {[
-              { value: "none", label: gt("None", { $context: "code frame" }) },
-              { value: "single", label: gt("Full frame") },
-              { value: "lines", label: gt("Top and bottom") },
-              { value: "topline", label: gt("Top", { $context: "code frame" }) },
-              { value: "bottomline", label: gt("Bottom", { $context: "code frame" }) },
+              { value: "none", label: gt({ context: "code frame" })`None` },
+              { value: "single", label: gt`Full frame` },
+              { value: "lines", label: gt`Top and bottom` },
+              { value: "topline", label: gt({ context: "code frame" })`Top` },
+              { value: "bottomline", label: gt({ context: "code frame" })`Bottom` },
             ].map((choice) => (
               <DockCommandRadioItem
                 key={choice.value}
@@ -223,7 +223,7 @@ export function LatexCodeControls({
         >
           <T>Wrap long lines</T>
         </MenuCheckboxItem>
-        <CodeSubmenu label={gt("Font size")}>
+        <CodeSubmenu label={gt`Font size`}>
           <MenuRadioGroup value={settings.basic.size}>
             {sizes.map((choice) => (
               <DockCommandRadioItem
@@ -236,7 +236,7 @@ export function LatexCodeControls({
             ))}
           </MenuRadioGroup>
         </CodeSubmenu>
-        <CodeSubmenu label={gt("Tab width")}>
+        <CodeSubmenu label={gt`Tab width`}>
           <MenuRadioGroup value={String(settings.tabSize)}>
             {tabs.map((value) => (
               <DockCommandRadioItem
@@ -249,7 +249,7 @@ export function LatexCodeControls({
             ))}
           </MenuRadioGroup>
         </CodeSubmenu>
-        <CodeSubmenu label={gt("Line numbers")}>
+        <CodeSubmenu label={gt`Line numbers`}>
           <MenuCheckboxItem
             variant="switch"
             checked={numbered}
@@ -265,13 +265,13 @@ export function LatexCodeControls({
           </MenuCheckboxItem>
           <MenuSeparator />
           <CodeSubmenu
-            label={gt("Position", { $context: "line number position" })}
+            label={gt({ context: "line number position" })`Position`}
             disabled={!numbered}
           >
             <MenuRadioGroup value={settings.numbers}>
               {[
-                { value: "left", label: gt("Left", { $context: "line number position" }) },
-                { value: "right", label: gt("Right", { $context: "line number position" }) },
+                { value: "left", label: gt({ context: "line number position" })`Left` },
+                { value: "right", label: gt({ context: "line number position" })`Right` },
               ].map((choice) => (
                 <DockCommandRadioItem
                   key={choice.value}
@@ -283,14 +283,14 @@ export function LatexCodeControls({
               ))}
             </MenuRadioGroup>
           </CodeSubmenu>
-          <CodeSubmenu label={gt("First number")} disabled={!numbered}>
+          <CodeSubmenu label={gt`First number`} disabled={!numbered}>
             <CodeFirstNumber
               key={settings.firstNumber}
               value={settings.firstNumber}
               onChange={(value) => option({ firstnumber: value })}
             />
           </CodeSubmenu>
-          <CodeSubmenu label={gt("Number every")} disabled={!numbered}>
+          <CodeSubmenu label={gt`Number every`} disabled={!numbered}>
             <MenuRadioGroup value={String(settings.step)}>
               {intervals.map((value) => (
                 <DockCommandRadioItem
@@ -299,20 +299,18 @@ export function LatexCodeControls({
                   onClick={() => option({ stepnumber: String(value) })}
                 >
                   {value === 1
-                    ? gt("Every line")
-                    : gt("{count, plural, one {Every {count} line} other {Every {count} lines}}", {
-                        count: value,
-                      })}
+                    ? gt`Every line`
+                    : gt`${plural({ count: value }, { one: part`Every ${{ count: value }} line`, other: part`Every ${{ count: value }} lines` })}`}
                 </DockCommandRadioItem>
               ))}
             </MenuRadioGroup>
           </CodeSubmenu>
         </CodeSubmenu>
-        <CodeSubmenu label={gt("Caption position")}>
+        <CodeSubmenu label={gt`Caption position`}>
           <MenuRadioGroup value={settings.captionPosition}>
             {[
-              { value: "t", label: gt("Above", { $context: "caption position" }) },
-              { value: "b", label: gt("Below", { $context: "caption position" }) },
+              { value: "t", label: gt({ context: "caption position" })`Above` },
+              { value: "b", label: gt({ context: "caption position" })`Below` },
             ].map((choice) => (
               <DockCommandRadioItem
                 key={choice.value}
@@ -329,14 +327,14 @@ export function LatexCodeControls({
         className={dockButtonClass()}
         type="button"
         disabled={!editable}
-        aria-label={captioned ? gt("Edit code caption") : gt("Add code caption")}
+        aria-label={captioned ? gt`Edit code caption` : gt`Add code caption`}
         onClick={onCaption}
       >
         <T>Caption</T>
       </button>
       {captioned && (
         <LatexReferenceLabelControl
-          label={gt("Code reference label")}
+          label={gt`Code reference label`}
           value={label}
           allowEmpty
           draftKey={draftKey}

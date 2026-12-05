@@ -3,7 +3,9 @@ import "../../index.css";
 import { render as _fixtureRender, type Screen, act, stubGlobal } from "../../../test/render";
 
 import { describe, expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
+import { MenuSub, MenuSubPopup, MenuSubTrigger } from "~/components/ui/menu";
 import { DockCommandItem as MenuItem, DockMenu, DockOverflowRow } from "./dockChrome";
 
 describe("DockOverflowRow", () => {
@@ -297,6 +299,141 @@ describe("DockOverflowRow", () => {
       expect(document.activeElement).toBe(destination);
     },
   );
+});
+
+describe("DockMenu switching", () => {
+  const openMenuText = () =>
+    Array.from(document.body.querySelectorAll("[role='menu']"), (menu) => menu.textContent);
+
+  // A bar with a menu that holds submenus, like Text, next to a plain one, like Document.
+  // Brackets names its own owner, as LaTeX Visual's Brackets submenu does.
+  async function renderBar() {
+    const host = document.createElement("div");
+    host.className = "scient-markdown-editor-dock";
+    host.style.display = "flex";
+    const screen = await _fixtureRender(
+      <>
+        <DockMenu label="Text" icon={<span>Text</span>}>
+          <MenuSub>
+            <MenuSubTrigger>Formatting</MenuSubTrigger>
+            <MenuSubPopup>
+              <MenuItem>Bold</MenuItem>
+            </MenuSubPopup>
+          </MenuSub>
+          <MenuSub>
+            <MenuSubTrigger id="brackets-owner">Brackets</MenuSubTrigger>
+            <MenuSubPopup data-writing-menu-owner="brackets-owner">
+              <button type="button">Left bracket</button>
+            </MenuSubPopup>
+          </MenuSub>
+        </DockMenu>
+        <DockMenu label="Document" icon={<span>Document</span>}>
+          <MenuItem>Export</MenuItem>
+        </DockMenu>
+        <button type="button" disabled aria-label="Undo">
+          Undo
+        </button>
+        <button type="button" aria-label="Redo">
+          Redo
+        </button>
+        {/* A menu elsewhere in the app that was already open. */}
+        <button type="button" aria-haspopup="menu" aria-expanded="true" aria-label="Elsewhere">
+          Elsewhere
+        </button>
+      </>,
+      { container: host, router: false },
+    );
+    const trigger = (label: string) =>
+      host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+    try {
+      // Open Text as a person does: the press lands once the menu has taken focus.
+      await userEvent.click(trigger("Text"));
+      await vi.waitFor(() =>
+        expect(document.activeElement?.closest("[role='menu']")?.textContent).toBe(
+          "FormattingBrackets",
+        ),
+      );
+    } catch (error) {
+      await screen[Symbol.asyncDispose]();
+      throw error;
+    }
+    return { host, trigger, [Symbol.asyncDispose]: () => screen[Symbol.asyncDispose]() };
+  }
+
+  it("opens another bar menu with one click while a menu is open", async () => {
+    await using bar = await renderBar();
+    await userEvent.click(bar.trigger("Document"));
+
+    // Text returns focus when its popup unmounts, after Document has opened; Document must
+    // keep that focus and stay open.
+    const textPopup = `[data-writing-menu-owner="${CSS.escape(bar.trigger("Text").id)}"]`;
+    await vi.waitFor(() => {
+      expect(document.body.querySelector(textPopup)).toBeNull();
+      expect(document.activeElement?.closest("[role='menu']")?.textContent).toBe("Export");
+    });
+    expect(openMenuText()).toEqual(["Export"]);
+  });
+
+  it("returns focus to its button when closed from a submenu that names its own owner", async () => {
+    await using bar = await renderBar();
+    // The writing bar keeps a press from moving focus, so focus is still in Brackets at close.
+    bar.host.addEventListener("mousedown", (event) => event.preventDefault());
+    // Like the chat composer, a field elsewhere takes focus that falls to the page.
+    const composer = document.createElement("textarea");
+    document.body.append(composer);
+    const takeLostFocus = (event: FocusEvent) => {
+      if (event.relatedTarget === null) composer.focus();
+    };
+    document.addEventListener("focusout", takeLostFocus);
+    await using _restore = {
+      [Symbol.asyncDispose]: async () => {
+        document.removeEventListener("focusout", takeLostFocus);
+        composer.remove();
+      },
+    };
+    await userEvent.click(document.body.querySelector<HTMLElement>("#brackets-owner")!);
+    const bracket = await vi.waitFor(() => {
+      const button = Array.from(document.body.querySelectorAll("button")).find(
+        (candidate) => candidate.textContent === "Left bracket",
+      );
+      expect(button).toBeDefined();
+      return button!;
+    });
+    bracket.focus();
+    await userEvent.click(bar.trigger("Text"));
+
+    await vi.waitFor(() => expect(openMenuText()).toEqual([]));
+    await vi.waitFor(() => expect(document.activeElement).toBe(bar.trigger("Text")));
+  });
+
+  it.each([
+    "a disabled control",
+    "a control that opens no menu",
+    "a secondary click on another menu",
+  ])("returns focus to its button when dismissed by %s", async (press) => {
+    await using bar = await renderBar();
+    // LaTeX Visual's bar cancels mousedown on its buttons.
+    bar.host.addEventListener("mousedown", (event) => event.preventDefault());
+    if (press === "a disabled control") {
+      await userEvent.click(bar.trigger("Undo"), { force: true });
+    } else if (press === "a control that opens no menu") {
+      await userEvent.click(bar.trigger("Redo"));
+    } else {
+      await userEvent.click(bar.trigger("Document"), { button: "right" });
+    }
+
+    await vi.waitFor(() => expect(openMenuText()).toEqual([]));
+    await vi.waitFor(() => expect(document.activeElement).toBe(bar.trigger("Text")));
+  });
+
+  it("still returns focus to its button when dismissed on empty space", async () => {
+    await using bar = await renderBar();
+    // The menu's backdrop takes this press, as it would in the app.
+    await userEvent.click(document.body, { position: { x: 5, y: 600 }, force: true });
+
+    await vi.waitFor(() => expect(openMenuText()).toEqual([]));
+    await vi.waitFor(() => expect(document.activeElement).toBe(bar.trigger("Text")));
+  });
 });
 
 function _createFixture() {

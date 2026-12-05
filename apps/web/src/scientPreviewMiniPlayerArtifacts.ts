@@ -37,7 +37,6 @@ export function openContent(
     content,
     position: position ?? current?.position ?? null,
     size: current?.size ?? null,
-    lastInteraction: current?.lastInteraction ?? "drag",
   };
 }
 

@@ -19,9 +19,9 @@ export function LatexReferenceLabelField(props: {
   const [message, setMessage] = useState<string | null>(null);
   const validate = (value: string) =>
     !((props.allowEmpty && value === "") || /^[^{}\\%\s#$&~^]+$/u.test(value))
-      ? gt("Use a label without spaces or LaTeX special characters.")
+      ? gt`Use a label without spaces or LaTeX special characters.`
       : !(props.isAvailable?.(value) ?? true)
-        ? gt("This label is already used. Choose another label.")
+        ? gt`This label is already used. Choose another label.`
         : null;
   return (
     <div className="scient-latex-reference-label-field">
@@ -32,7 +32,7 @@ export function LatexReferenceLabelField(props: {
         aria-invalid={message !== null}
         rows={1}
         wrap="off"
-        placeholder={gt("Add label")}
+        placeholder={gt`Add label`}
         spellCheck={false}
         disabled={props.disabled}
         value={props.value}

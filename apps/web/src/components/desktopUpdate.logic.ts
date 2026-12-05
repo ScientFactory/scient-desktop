@@ -126,23 +126,20 @@ export function getDesktopUpdateBackgroundTooltip(
   if (state.status !== "downloading") {
     return version === null
       ? resolve(msg("Update will download in the background"))
-      : resolve(msg("Update {version} will download in the background", { version }));
+      : resolve(msg`Update ${{ version }} will download in the background`);
   }
   const percent = state.downloadPercent;
   if (typeof percent === "number" && Number.isFinite(percent)) {
     const progress = Math.floor(Math.min(100, Math.max(0, percent)));
     return version === null
-      ? resolve(msg("Downloading update in the background ({percent}%)", { percent: progress }))
+      ? resolve(msg`Downloading update in the background (${{ percent: progress }}%)`)
       : resolve(
-          msg("Downloading update {version} in the background ({percent}%)", {
-            version,
-            percent: progress,
-          }),
+          msg`Downloading update ${{ version }} in the background (${{ percent: progress }}%)`,
         );
   }
   return version === null
     ? resolve(msg("Downloading update in the background"))
-    : resolve(msg("Downloading update {version} in the background", { version }));
+    : resolve(msg`Downloading update ${{ version }} in the background`);
 }
 // SCIENT-FORK:END
 
@@ -160,9 +157,9 @@ export function getScientDesktopUpdateLabel(
   const action = resolveDesktopUpdateButtonAction(state);
   if (action === "none") return null;
   if (state.errorContext === "download" || state.errorContext === "install")
-    return resolve(msg("Retry", { $context: "button, retries a failed app update" }));
+    return resolve(msg({ context: "button, retries a failed app update" })`Retry`);
   // SCIENT-FORK: a downloaded update is one click away; its card offers the restart.
-  return resolve(msg("Update", { $context: "button, starts an app update" }));
+  return resolve(msg({ context: "button, starts an app update" })`Update`);
 }
 
 export function isDesktopUpdateButtonDisabled(state: DesktopUpdateState | null): boolean {
@@ -212,7 +209,7 @@ export function getDesktopUpdateButtonTooltip(
     getDesktopUpdateDownloadedVersion(state) === state.notAppliedVersion
   ) {
     return resolve(
-      msg("Update {version} did not apply. Click to retry.", { version: state.notAppliedVersion }),
+      msg`Update ${{ version: state.notAppliedVersion }} did not apply. Click to retry.`,
     );
   }
   if (
@@ -221,41 +218,39 @@ export function getDesktopUpdateButtonTooltip(
     state.availableVersion
   ) {
     return resolve(
-      msg("Download failed for {version}. Click to retry.", { version: state.availableVersion }),
+      msg`Download failed for ${{ version: state.availableVersion }}. Click to retry.`,
     );
   }
   if (state.status === "available") {
     return state.availableVersion === null
       ? resolve(msg("Update available ready to download"))
-      : resolve(msg("Update {version} ready to download", { version: state.availableVersion }));
+      : resolve(msg`Update ${{ version: state.availableVersion }} ready to download`);
   }
   if (state.status === "downloading") {
     return typeof state.downloadPercent === "number"
-      ? resolve(
-          msg("Downloading update ({percent}%)", { percent: Math.floor(state.downloadPercent) }),
-        )
+      ? resolve(msg`Downloading update (${{ percent: Math.floor(state.downloadPercent) }}%)`)
       : resolve(msg("Downloading update"));
   }
   if (state.status === "downloaded") {
     if (state.errorContext === "install" && state.downloadedVersion) {
       return resolve(
-        msg("Install failed for {version}. Click to retry.", { version: state.downloadedVersion }),
+        msg`Install failed for ${{ version: state.downloadedVersion }}. Click to retry.`,
       );
     }
     // SCIENT-FORK: the click opens the restart card.
     const version = state.downloadedVersion ?? state.availableVersion;
     return version === null
       ? resolve(msg("Restart and update to the new version"))
-      : resolve(msg("Restart and update to {version}", { version }));
+      : resolve(msg`Restart and update to ${{ version }}`);
   }
   if (state.status === "error") {
     if (state.errorContext === "install" && state.downloadedVersion) {
       return resolve(
-        msg("Install failed for {version}. Click to retry.", { version: state.downloadedVersion }),
+        msg`Install failed for ${{ version: state.downloadedVersion }}. Click to retry.`,
       );
     }
     if (state.downloadedVersion) {
-      return resolve(msg("Restart and update to {version}", { version: state.downloadedVersion }));
+      return resolve(msg`Restart and update to ${{ version: state.downloadedVersion }}`);
     }
     if (state.trackMismatch !== undefined) {
       return resolve(
@@ -270,6 +265,21 @@ export function getDesktopUpdateButtonTooltip(
   // SCIENT-FORK: no off-track notice. Scient's updater still offers a newer build of the selected
   // track to a build from another one, so "Up to date" stays true there.
   return resolve(msg("Up to date"));
+}
+
+/** The hover card prints the version on its own line, so the plain titles leave it out. */
+export function getDesktopUpdateCardTitle(
+  state: DesktopUpdateState,
+  resolve: MessageResolver = m,
+): string {
+  if (
+    state.errorContext === null &&
+    state.notAppliedVersion !== getDesktopUpdateDownloadedVersion(state)
+  ) {
+    if (state.status === "available") return resolve(msg("Update ready to download"));
+    if (state.status === "downloaded") return resolve(msg("Update ready to install"));
+  }
+  return getDesktopUpdateButtonTooltip(state, resolve);
 }
 
 export function getDesktopUpdateInstallConfirmationMessage(
@@ -287,10 +297,9 @@ export function getDesktopUpdateInstallConfirmationMessage(
     : null;
   const confirmation = version
     ? resolve(
-        msg(
-          "Install update {version} and restart Scient?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
-          { version },
-        ),
+        msg`Install update ${{ version }} and restart Scient?
+
+Any running tasks will be interrupted. Make sure you're ready before continuing.`,
       )
     : resolve(
         msg(
@@ -367,12 +376,17 @@ export function getDesktopUpdateDisabledReason(
 }
 
 export function getDesktopUpdateIdleTooltip(
-  state: Pick<DesktopUpdateState, "enabled" | "status" | "message"> | null,
+  state: DesktopUpdateState | null,
   managedDenial?: string,
   resolve: MessageResolver = m,
 ) {
   const disabledReason = getDesktopUpdateDisabledReason(state, managedDenial, resolve);
-  return disabledReason
-    ? { title: resolve(msg("Updates unavailable")), detail: disabledReason }
-    : { title: resolve(msg("Check for updates")), detail: null };
+  if (disabledReason) {
+    return { title: resolve(msg("Updates unavailable")), detail: disabledReason };
+  }
+  return {
+    title: resolve(msg("Check for updates")),
+    // A failed check leaves no offer to show, so the idle button says why.
+    detail: state?.status === "error" ? getDesktopUpdateButtonTooltip(state, resolve) : null,
+  };
 }

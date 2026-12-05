@@ -26,7 +26,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import * as Schema from "effect/Schema";
-import { msg, T, useGT } from "gt-react";
+import { msg, T, useGT, select, part, plural } from "gt-react";
 import {
   use,
   useEffect,
@@ -354,7 +354,7 @@ export function useScientFileActions(input: {
     if (failure === undefined) return true;
     toastManager.add({
       type: "error",
-      title: m(msg("Couldn’t save {name} first", { name: baseName(failure.path) })),
+      title: m(msg`Couldn’t save ${{ name: baseName(failure.path) }} first`),
       description: failure.message,
     });
     return false;
@@ -664,10 +664,7 @@ export function useScientFileActions(input: {
       { _tag: "trash", relativePaths: targets },
       {
         failureTitle: m(
-          msg(
-            "{os, select, windows {Couldn’t move to the Recycle Bin} other {Couldn’t move to the Trash}}",
-            { os: trashOs },
-          ),
+          msg`${select({ os: trashOs }, { windows: "Couldn’t move to the Recycle Bin", other: "Couldn’t move to the Trash" })}`,
         ),
         onUndoRecord: (record) => {
           ownUndo = record;
@@ -683,16 +680,10 @@ export function useScientFileActions(input: {
       title:
         trashed.length === 1
           ? m(
-              msg(
-                "{os, select, windows {Moved {name} to the Recycle Bin} other {Moved {name} to the Trash}}",
-                { os: trashOs, name: baseName(trashed[0]!.from ?? "") },
-              ),
+              msg`${select({ os: trashOs }, { windows: part`Moved ${{ name: baseName(trashed[0]!.from ?? "") }} to the Recycle Bin`, other: part`Moved ${{ name: baseName(trashed[0]!.from ?? "") }} to the Trash` })}`,
             )
           : m(
-              msg(
-                "{os, select, windows {Moved {count} items to the Recycle Bin} other {Moved {count} items to the Trash}}",
-                { os: trashOs, count: trashed.length },
-              ),
+              msg`${select({ os: trashOs }, { windows: part`Moved ${{ count: trashed.length }} items to the Recycle Bin`, other: part`Moved ${{ count: trashed.length }} items to the Trash` })}`,
             ),
       ...(canUndo
         ? {
@@ -932,14 +923,11 @@ export function useScientFileActions(input: {
         <AlertDialogHeader>
           <AlertDialogTitle>
             {clash?.paths.length === 1
-              ? gt("“{name}” already exists here", { name: baseName(clash.paths[0]!) })
-              : gt("{count} items already exist here", { count: clash?.paths.length ?? 0 })}
+              ? gt`“${{ name: baseName(clash.paths[0]!) }}” already exists here`
+              : gt`${{ count: clash?.paths.length ?? 0 }} items already exist here`}
           </AlertDialogTitle>
           <AlertDialogDescription>
-            {gt(
-              "{os, select, windows {{count, plural, =1 {Replace moves what is there now to the Recycle Bin. Keep Both gives the new item a numbered name.} other {Replace moves what is there now to the Recycle Bin. Keep Both gives the new items a numbered name.}}} other {{count, plural, =1 {Replace moves what is there now to the Trash. Keep Both gives the new item a numbered name.} other {Replace moves what is there now to the Trash. Keep Both gives the new items a numbered name.}}}}",
-              { os: trashOs, count: clash?.paths.length ?? 0 },
-            )}
+            {gt`${select({ os: trashOs }, { windows: part`${plural({ count: clash?.paths.length ?? 0 }, { "=1": "Replace moves what is there now to the Recycle Bin. Keep Both gives the new item a numbered name.", other: "Replace moves what is there now to the Recycle Bin. Keep Both gives the new items a numbered name." })}`, other: part`${plural({ count: clash?.paths.length ?? 0 }, { "=1": "Replace moves what is there now to the Trash. Keep Both gives the new item a numbered name.", other: "Replace moves what is there now to the Trash. Keep Both gives the new items a numbered name." })}` })}`}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -992,9 +980,9 @@ export function useScientFileActions(input: {
       const count = targets.length;
       const what = single
         ? isFolder(targets[0]!)
-          ? m(msg("Folder", { $context: "copy the folder" }))
-          : m(msg("File", { $context: "copy the file" }))
-        : m(msg("{count} Items", { count }));
+          ? m(msg({ context: "copy the folder" })`Folder`)
+          : m(msg({ context: "copy the file" })`File`)
+        : m(msg`${{ count }} Items`);
       const create: ContextMenuItem[] = [
         {
           id: MENU.newFile,
@@ -1014,25 +1002,25 @@ export function useScientFileActions(input: {
       const edit: ContextMenuItem[] = [
         {
           id: MENU.cut,
-          label: single ? m(msg("Cut")) : m(msg("Cut {count} Items", { count })),
+          label: single ? m(msg("Cut")) : m(msg`Cut ${{ count }} Items`),
           separatorBefore: true,
           disabled: !allWritable,
         },
         {
           id: "files:copy-menu",
-          label: m(msg("Copy", { $context: "submenu of things to copy" })),
+          label: m(msg({ context: "submenu of things to copy" })`Copy`),
           children: [
             { id: MENU.copy, label: what, disabled: !allWritable },
-            { id: MENU.copyPath, label: m(msg("Path", { $context: "copy the file path" })) },
+            { id: MENU.copyPath, label: m(msg({ context: "copy the file path" })`Path`) },
             { id: MENU.copyRelativePath, label: m(msg("Relative Path")) },
             // The panel's own Copy mention, kept under Copy.
-            { id: "copy-mention", label: m(msg("Mention", { $context: "copy an @-mention" })) },
+            { id: "copy-mention", label: m(msg({ context: "copy an @-mention" })`Mention`) },
           ],
         },
         { id: MENU.paste, label: m(msg("Paste")), disabled: !canPaste },
         {
           id: MENU.duplicate,
-          label: single ? m(msg("Duplicate")) : m(msg("Duplicate {count} Items", { count })),
+          label: single ? m(msg("Duplicate")) : m(msg`Duplicate ${{ count }} Items`),
           disabled: !allWritable,
         },
         ...(single ? [{ id: MENU.rename, label: m(msg("Rename…")), disabled: !allWritable }] : []),
@@ -1042,15 +1030,10 @@ export function useScientFileActions(input: {
           id: MENU.trash,
           label: single
             ? m(
-                msg("{os, select, windows {Move to Recycle Bin} other {Move to Trash}}", {
-                  os: trashOs,
-                }),
+                msg`${select({ os: trashOs }, { windows: "Move to Recycle Bin", other: "Move to Trash" })}`,
               )
             : m(
-                msg(
-                  "{os, select, windows {Move {count} Items to Recycle Bin} other {Move {count} Items to Trash}}",
-                  { os: trashOs, count },
-                ),
+                msg`${select({ os: trashOs }, { windows: part`Move ${{ count }} Items to Recycle Bin`, other: part`Move ${{ count }} Items to Trash` })}`,
               ),
           destructive: true,
           separatorBefore: true,
@@ -1154,11 +1137,11 @@ export function useScientFileActions(input: {
               <span className="mb-3 rounded-md bg-popover px-2.5 py-1 text-xs text-popover-foreground shadow-md">
                 {dropTarget.allowed
                   ? dropTarget.folder
-                    ? gt("Copy into {folder}", { folder: baseName(dropTarget.folder) })
-                    : gt("Copy into the project")
+                    ? gt`Copy into ${{ folder: baseName(dropTarget.folder) }}`
+                    : gt`Copy into the project`
                   : canImport()
-                    ? gt("Files can’t change this folder")
-                    : gt("Files can be added only to a project on this computer")}
+                    ? gt`Files can’t change this folder`
+                    : gt`Files can be added only to a project on this computer`}
               </span>
             </div>
           ) as ReactNode),

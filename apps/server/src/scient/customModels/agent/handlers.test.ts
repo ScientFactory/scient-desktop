@@ -22,7 +22,6 @@ import * as McpInvocationContext from "../../../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../../../mcp/McpToolAccess.ts";
 import { liveThreadShell } from "../../../mcp/McpToolAccess.testkit.ts";
 import { ProjectionStoreV2 } from "../../../orchestration-v2/ProjectionStore.ts";
-import { ProviderSessionManagerV2 } from "../../../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import { ProviderInstanceRegistry } from "../../../provider/ProviderInstanceRegistry.ts";
@@ -91,13 +90,6 @@ it.effect("adds, limits and removes a custom model through the agent tools", () 
       }),
       Layer.mock(ThreadManagement.ThreadManagementService)({
         getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
-      }),
-      Layer.mock(ProviderSessionManagerV2)({
-        resolveMcpInvocationPolicy: () =>
-          Effect.succeedSome({
-            runtimeMode: "full-access" as const,
-            interactionMode: "default" as const,
-          }),
       }),
       Layer.mock(ServerSettingsService)({
         getSettings: Effect.sync(() => ({ ...DEFAULT_SERVER_SETTINGS, customModels })),

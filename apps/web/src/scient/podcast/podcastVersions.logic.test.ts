@@ -24,6 +24,8 @@ import {
   scriptRequest,
 } from "./podcastVersions";
 
+const isSavePodcastInput = Schema.is(ProjectSavePodcastInput);
+
 it("keeps the target and source report when saving a script at the narration limit", () => {
   const script = "a".repeat(MAX_PODCAST_SCRIPT_CHARACTERS);
   const sourceReport = [
@@ -46,7 +48,7 @@ it("keeps the target and source report when saving a script at the narration lim
     script,
   });
   expect(
-    Schema.is(ProjectSavePodcastInput)({
+    isSavePodcastInput({
       cwd: "/test",
       stem: "test",
       audio: Uint8Array.of(1),

@@ -1,5 +1,5 @@
 import type { ScientManagedBibliographyFileStatus } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, part, plural, T, useGT, useMessages } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
@@ -26,27 +26,19 @@ function changeSummary(
   if (!changes) return "";
   const parts = [
     changes.added.length > 0
-      ? resolve(
-          msg("{count} added", { count: changes.added.length, $context: "bibliography entries" }),
-        )
+      ? resolve(msg({ context: "bibliography entries" })`${{ count: changes.added.length }} added`)
       : null,
     changes.changed.length > 0
       ? resolve(
-          msg("{count} changed", {
-            count: changes.changed.length,
-            $context: "bibliography entries",
-          }),
+          msg({ context: "bibliography entries" })`${{ count: changes.changed.length }} changed`,
         )
       : null,
     changes.removed.length > 0
       ? resolve(
-          msg("{count} removed", {
-            count: changes.removed.length,
-            $context: "bibliography entries",
-          }),
+          msg({ context: "bibliography entries" })`${{ count: changes.removed.length }} removed`,
         )
       : null,
-  ].filter((part): part is string => part !== null);
+  ].filter((text): text is string => text !== null);
   return parts.length > 0 ? parts.join(", ") : "";
 }
 
@@ -57,19 +49,15 @@ function keptSummary(
 ): string | null {
   const kept = file.kept ?? [];
   if (kept.length === 0) return null;
-  const values = { name: file.name, files: kept.join(", "), count: kept.length };
+  const name = file.name;
+  const files = kept.join(", ");
+  const count = kept.length;
   return failed
     ? resolve(
-        msg(
-          "{count, plural, one {{name} could not be written. Its earlier text is kept in {files}; delete it once you no longer need it.} other {{name} could not be written. Its earlier text is kept in {files}; delete them once you no longer need them.}}",
-          values,
-        ),
+        msg`${plural({ count }, { one: part`${{ name }} could not be written. Its earlier text is kept in ${{ files }}; delete it once you no longer need it.`, other: part`${{ name }} could not be written. Its earlier text is kept in ${{ files }}; delete them once you no longer need them.` })}`,
       )
     : resolve(
-        msg(
-          "{count, plural, one {Earlier text of {name} is kept in {files}; delete it once you no longer need it.} other {Earlier text of {name} is kept in {files}; delete them once you no longer need them.}}",
-          values,
-        ),
+        msg`${plural({ count }, { one: part`Earlier text of ${{ name }} is kept in ${{ files }}; delete it once you no longer need it.`, other: part`Earlier text of ${{ name }} is kept in ${{ files }}; delete them once you no longer need them.` })}`,
       );
 }
 
@@ -110,13 +98,8 @@ function ManagedBibliographyNotice(props: ManagedBibliographyProps) {
               <div className="flex items-center gap-2">
                 <span className="min-w-0 flex-1">
                   {changeSummary(file, m)
-                    ? gt("{name} was edited outside Scient ({changes}). Your edits are kept.", {
-                        name: file.name,
-                        changes: changeSummary(file, m),
-                      })
-                    : gt("{name} was edited outside Scient. Your edits are kept.", {
-                        name: file.name,
-                      })}
+                    ? gt`${{ name: file.name }} was edited outside Scient (${{ changes: changeSummary(file, m) }}). Your edits are kept.`
+                    : gt`${{ name: file.name }} was edited outside Scient. Your edits are kept.`}
                 </span>
                 {file.changes && file.changes.added.length > 0 ? (
                   <Button
@@ -132,9 +115,7 @@ function ManagedBibliographyNotice(props: ManagedBibliographyProps) {
               </div>
             ) : file.state === "unmanaged" ? (
               <div>
-                {gt("{name} was not written by Scient, so the Library is not saved to it.", {
-                  name: file.name,
-                })}
+                {gt`${{ name: file.name }} was not written by Scient, so the Library is not saved to it.`}
               </div>
             ) : null}
             {kept ? <div className="break-words">{kept}</div> : null}

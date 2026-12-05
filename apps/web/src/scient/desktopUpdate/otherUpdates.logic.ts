@@ -1,4 +1,4 @@
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
 import {
   PROVIDER_DISPLAY_NAMES,
@@ -575,10 +575,7 @@ export function otherUpdateVersionLabel(item: OtherUpdateItem): string | null {
 
 export function stopsThreadsLabel(count: number, resolve: MessageResolver = m): string {
   return resolve(
-    msg(
-      "{count, plural, one {Stops {count} running thread} other {Stops {count} running threads}}",
-      { count },
-    ),
+    msg`${plural({ count }, { one: part`Stops ${{ count }} running thread`, other: part`Stops ${{ count }} running threads` })}`,
   );
 }
 

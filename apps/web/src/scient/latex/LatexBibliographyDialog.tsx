@@ -59,8 +59,8 @@ export function LatexBibliographyDialog(props: {
           </DialogTitle>
           <DialogDescription>
             {biblatex
-              ? gt("Use this document’s existing bibliography resources and style.")
-              : gt("Choose an existing .bib file, or create a manual reference list.")}
+              ? gt`Use this document’s existing bibliography resources and style.`
+              : gt`Choose an existing .bib file, or create a manual reference list.`}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -86,10 +86,10 @@ export function LatexBibliographyDialog(props: {
                   <LatexSelect
                     value={mode}
                     onValueChange={(value) => setMode(value)}
-                    aria-label={gt("Reference list")}
+                    aria-label={gt`Reference list`}
                     options={[
-                      { value: "file", label: gt("From a .bib file") },
-                      { value: "manual", label: gt("Manual entries") },
+                      { value: "file", label: gt`From a .bib file` },
+                      { value: "manual", label: gt`Manual entries` },
                     ]}
                   />
                 </label>
@@ -109,17 +109,15 @@ export function LatexBibliographyDialog(props: {
                         <LatexSelect
                           value={style}
                           onValueChange={(value) => setStyle(value)}
-                          aria-label={gt("Bibliography style")}
+                          aria-label={gt`Bibliography style`}
                           options={[
-                            { value: natbib ? "plainnat" : "plain", label: gt("Alphabetical") },
-                            { value: natbib ? "unsrtnat" : "unsrt", label: gt("Citation order") },
+                            { value: natbib ? "plainnat" : "plain", label: gt`Alphabetical` },
+                            { value: natbib ? "unsrtnat" : "unsrt", label: gt`Citation order` },
                             {
                               value: natbib ? "abbrvnat" : "abbrv",
-                              label: gt("Abbreviated names"),
+                              label: gt`Abbreviated names`,
                             },
-                            ...(!natbib
-                              ? [{ value: "alpha", label: gt("Author/year labels") }]
-                              : []),
+                            ...(!natbib ? [{ value: "alpha", label: gt`Author/year labels` }] : []),
                           ]}
                         />
                       </label>

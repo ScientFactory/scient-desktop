@@ -5,6 +5,7 @@ import {
   ThreadId,
   type OrchestrationV2ServerCommand as OrchestrationCommand,
   PullRequestOperationError,
+  PullRequestUnavailableError,
   type OrchestrationProjectShell,
   type PullRequestActionInput,
   type PullRequestDiffResult,
@@ -29,6 +30,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { McpSchema, type Tool } from "effect/ai";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 
 import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
@@ -44,6 +46,7 @@ import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import * as ToolFailures from "../../ToolFailures.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import { listThreadPullRequests } from "./handlers.ts";
 import * as PullRequestsHandlers from "./handlers.ts";
@@ -56,22 +59,15 @@ const testCrypto = SecureRandom.make((size) => new Uint8Array(size).fill(7));
 
 const invocation = (
   capabilities: ReadonlyArray<McpInvocationContext.McpCapability>,
-  clientAccess?: McpInvocationContext.McpClientCaller["access"],
 ): McpInvocationContext.McpInvocationScope => ({
   environmentId: EnvironmentId.make("environment-1"),
   requestNamespace: "provider-session-1",
-  thread:
-    clientAccess === undefined
-      ? {
-          threadId: THREAD_ID,
-          providerSessionId: "provider-session-1",
-          providerInstanceId: ProviderInstanceId.make("codex"),
-        }
-      : undefined,
-  client:
-    clientAccess === undefined
-      ? undefined
-      : { sessionId: "oauth-1", label: "Fixture", access: clientAccess },
+  thread: {
+    threadId: THREAD_ID,
+    providerSessionId: "provider-session-1",
+    providerInstanceId: ProviderInstanceId.make("codex"),
+  },
+  client: undefined,
   capabilities: new Set(capabilities),
   issuedAt: 1,
 });
@@ -155,7 +151,8 @@ function makeLink(
 }
 
 interface HarnessOptions {
-  readonly clientAccess?: McpInvocationContext.McpClientCaller["access"];
+  /** SCIENT-FORK: calls as a read-only outside client. */
+  readonly readOnlyClient?: boolean;
   readonly thread?: PullRequestTestThread | null;
   readonly project?: OrchestrationProjectShell | null;
   readonly reject?: (command: OrchestrationCommand) => string | null;
@@ -178,7 +175,6 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
 ) {
   const commands = yield* Ref.make<ReadonlyArray<OrchestrationCommand>>([]);
   const guideRequests = yield* Ref.make<ReadonlyArray<PullRequestRef>>([]);
-  const guideReads = yield* Ref.make<ReadonlyArray<PullRequestRef>>([]);
   const thread = options.thread === undefined ? makeThread([]) : options.thread;
   const project = options.project === undefined ? makeProject() : options.project;
   const dispatch: Orchestrator.OrchestratorV2Shape["dispatch"] = (command) =>
@@ -200,8 +196,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       listShells: () => Effect.succeed(options.projects ?? (project ? [project] : [])),
     }),
     Layer.mock(PullRequestReviewGuideService.PullRequestReviewGuideService)({
-      get: (input) =>
-        Ref.update(guideReads, (recorded) => [...recorded, input]).pipe(Effect.as(NO_GUIDE)),
+      get: () => Effect.succeed(NO_GUIDE),
       generate: (input) =>
         Ref.update(guideRequests, (recorded) => [...recorded, input]).pipe(
           Effect.andThen(
@@ -255,29 +250,22 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       Effect.map(
         (chunk) => chunk.at(-1)!.result as Tool.Success<(typeof PullRequestsToolkit.tools)[Name]>,
       ),
-      Effect.provideService(
-        McpInvocationContext.McpInvocationContext,
-        invocation(capabilities, options.clientAccess),
-      ),
+      Effect.provideService(McpInvocationContext.McpInvocationContext, {
+        ...invocation(capabilities),
+        // SCIENT-FORK: a read-only outside client.
+        ...(options.readOnlyClient === true
+          ? {
+              thread: undefined,
+              client: { sessionId: "reader", label: "Reader", access: "read-only" as const },
+            }
+          : {}),
+      }),
       Effect.provide(layerDependencies),
     );
-  return { commands, guideRequests, guideReads, call };
+  return { commands, guideRequests, call };
 });
 
 describe("pull request toolkit handlers", () => {
-  it.effect("rejects a missing thread without dispatching", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness({ thread: null });
-      const error = yield* harness
-        .call("link_pull_request", {
-          url: "https://github.com/t3tools/t3code/pull/123",
-        })
-        .pipe(Effect.flip);
-      expect(error).toMatchObject({ _tag: "OrchestratorMcpFailure", code: "thread_not_found" });
-      expect(yield* Ref.get(harness.commands)).toEqual([]);
-    }),
-  );
-
   it.effect("refuses a credential without the pull-requests capability", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
@@ -774,14 +762,11 @@ describe("pull request guide tools", () => {
           }),
           id: ProjectId.make("project-fork"),
         };
-        const harness = yield* makeHarness({
-          clientAccess: "full-access",
-          projects: [makeProject(), other, fork],
-        });
+        const harness = yield* makeHarness({ projects: [makeProject(), other, fork] });
         const result = yield* harness.call("write_pull_request_guides", {
           pullRequests: [
             { url: "https://github.com/acme/web/pull/7" },
-            { host: "github.com", repository: "t3tools/t3code", number: 12 },
+            { repository: "t3tools/t3code", number: 12 },
             { url: "https://github.com/someone/else/pull/1" },
             { url: "https://github.com/someone/web/pull/3" },
           ],
@@ -869,10 +854,7 @@ describe("pull request guide tools", () => {
         }),
         id: ProjectId.make("project-azure"),
       };
-      const harness = yield* makeHarness({
-        clientAccess: "full-access",
-        projects: [makeProject(), azure],
-      });
+      const harness = yield* makeHarness({ projects: [makeProject(), azure] });
       const result = yield* harness.call("write_pull_request_guides", {
         pullRequests: [{ host: "dev.azure.com", repository: "org/project/_git/web", number: 9 }],
       });
@@ -882,94 +864,21 @@ describe("pull request guide tools", () => {
       ]);
     }),
   );
-});
 
-describe("native review-guide project scope", () => {
-  const other = {
-    ...makeProject({
-      canonicalKey: "github.com/acme/web",
-      locator: {
-        source: "git-remote",
-        remoteName: "origin",
-        remoteUrl: "git@github.com:acme/web.git",
-      },
-      provider: SourceControlProviderKind.make("github"),
-      displayName: "acme/web",
-      owner: "acme",
-      name: "web",
+  // SCIENT-FORK:START — T3 has no test that a read-only client cannot generate a guide.
+  it.effect("refuses to generate a guide for a read-only client", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ readOnlyClient: true });
+      const refused = yield* harness
+        .call("write_pull_request_guides", {
+          pullRequests: [{ url: "https://github.com/t3tools/t3code/pull/12" }],
+        })
+        .pipe(Effect.flip);
+      expect(refused).toMatchObject({ code: "capability_denied" });
+      expect(yield* Ref.get(harness.guideRequests)).toEqual([]);
     }),
-    id: ProjectId.make("foreign-project"),
-  };
-
-  it.effect(
-    "refuses foreign guide writes and reads a foreign pull request only through its own project",
-    () =>
-      Effect.gen(function* () {
-        const harness = yield* makeHarness({ projects: [makeProject(), other] });
-        const target = { url: "https://github.com/acme/web/pull/7" };
-        const written = yield* harness.call("write_pull_request_guides", {
-          pullRequests: [target],
-        });
-        expect(written.guides[0]).toMatchObject({
-          outcome: "failed",
-          repository: "acme/web",
-          number: 7,
-        });
-        expect(yield* Ref.get(harness.guideRequests)).toEqual([]);
-        // GitHub reads without a checkout, so the caller's own project serves it, never `other`.
-        const read = yield* harness.call("read_pull_request_guide", target);
-        expect(read).toMatchObject({ repository: "acme/web", number: 7, guide: null });
-        expect((yield* Ref.get(harness.guideReads)).map((ref) => ref.projectId)).toEqual([
-          PROJECT_ID,
-        ]);
-      }),
   );
-
-  it.effect(
-    "writes and reads the native caller's own repository even when another checkout names the same repository",
-    () =>
-      Effect.gen(function* () {
-        const duplicate = { ...makeProject(), id: ProjectId.make("equivalent-project") };
-        const harness = yield* makeHarness({ projects: [duplicate, makeProject(), other] });
-        const target = { url: "https://github.com/T3Tools/T3Code/pull/12" };
-        const written = yield* harness.call("write_pull_request_guides", {
-          pullRequests: [target],
-        });
-        expect(written.guides[0]?.outcome).toBe("started");
-        expect((yield* Ref.get(harness.guideRequests))[0]?.projectId).toBe(PROJECT_ID);
-        yield* harness.call("read_pull_request_guide", target);
-        expect((yield* Ref.get(harness.guideReads))[0]?.projectId).toBe(PROJECT_ID);
-      }),
-  );
-
-  it.effect(
-    "fails a native read closed when its own thread disappeared instead of adopting a matching foreign checkout",
-    () =>
-      Effect.gen(function* () {
-        const harness = yield* makeHarness({ thread: null, projects: [other] });
-        const error = yield* harness
-          .call("read_pull_request_guide", { url: "https://github.com/acme/web/pull/7" })
-          .pipe(Effect.flip);
-        expect(error).toMatchObject({ _tag: "OrchestratorMcpFailure", code: "thread_not_found" });
-        expect(yield* Ref.get(harness.guideReads)).toEqual([]);
-      }),
-  );
-
-  it.effect(
-    "lets an environment client read another project's guide but refuses a read-only client's generation",
-    () =>
-      Effect.gen(function* () {
-        const harness = yield* makeHarness({ clientAccess: "read-only", projects: [other] });
-        const target = { url: "https://github.com/acme/web/pull/7" };
-        yield* harness.call("read_pull_request_guide", target);
-        expect((yield* Ref.get(harness.guideReads))[0]?.projectId).toBe(other.id);
-        const error = yield* harness
-          .call("write_pull_request_guides", { pullRequests: [target] })
-          .pipe(Effect.flip);
-        expect(error).toMatchObject({ code: "capability_denied" });
-        expect(yield* Ref.get(harness.guideRequests)).toEqual([]);
-      }),
-  );
+  // SCIENT-FORK:END
 });
 
 describe("source control tools", () => {
@@ -1327,6 +1236,44 @@ describe("source control tools", () => {
     }),
   );
 
+  it.effect("a merge whose state cannot be read back is reported as done", () =>
+    Effect.gen(function* () {
+      const unreadable = new PullRequestOperationError({
+        operation: "summary",
+        detail: "GitHub returned an unreadable getPullRequestSummary response.",
+      });
+      const harness = yield* makeHarness({
+        thread: branchThread,
+        pullRequests: {
+          runAction: () => Effect.undefined,
+          summary: () => Effect.fail(unreadable),
+        },
+      });
+      const merged = yield* harness.call("pull_request_merge", { expectedHeadSha: "abc123" });
+      expect(merged).toMatchObject({ number: 42, state: null });
+      expect(merged.note).toContain("The host accepted the merge");
+      expect(merged.note).toContain(unreadable.message);
+      expect(merged.note).toContain("Do not merge again");
+      const auto = yield* harness.call("pull_request_merge", {
+        expectedHeadSha: "abc123",
+        auto: true,
+      });
+      expect(auto.note).toContain("Auto-merge is on");
+
+      const refused = yield* makeHarness({
+        thread: branchThread,
+        pullRequests: {
+          runAction: () => Effect.fail(unreadable),
+          summary: () => Effect.die("a refused merge has nothing to read back"),
+        },
+      });
+      const error = yield* refused
+        .call("pull_request_merge", { expectedHeadSha: "abc123" })
+        .pipe(Effect.flip);
+      expect(error._tag).toBe("PullRequestForgeError");
+    }),
+  );
+
   it.effect("a stack merge pins every open layer up to the PR", () =>
     Effect.gen(function* () {
       const actions: Array<PullRequestActionInput> = [];
@@ -1533,6 +1480,80 @@ describe("source control tools", () => {
     }),
   );
 
+  it.effect("reports the forge's reason for a failure as its code and keeps the message", () =>
+    Effect.gen(function* () {
+      const providerError = (reason: PullRequestProviderError["reason"]) =>
+        new PullRequestProviderError({
+          provider: SourceControlProviderKind.make("gitlab"),
+          operation: "getChangeRequest",
+          reason,
+          detail: "glab said no.",
+        });
+      const failed = (error: PullRequestOperationError | PullRequestUnavailableError) =>
+        Effect.gen(function* () {
+          const harness = yield* makeHarness({
+            thread: branchThread,
+            pullRequests: { detail: () => Effect.fail(error) },
+          });
+          return yield* Effect.flip(harness.call("pull_request_read", {}));
+        });
+      const operation = (reason: PullRequestProviderError["reason"]) =>
+        new PullRequestOperationError({
+          operation: "detail",
+          detail: "glab said no.",
+          cause: providerError(reason),
+        });
+
+      const limited = yield* failed(operation("rate-limited"));
+      expect(ToolFailures.declaredFailureCode(limited)).toBe("PullRequestForgeRateLimited");
+      expect(limited.message).toBe("Pull request operation detail failed: glab said no.");
+      expect(
+        ToolFailures.declaredFailureCode(
+          yield* failed(
+            new PullRequestUnavailableError({
+              reason: "cli-unauthenticated",
+              cause: providerError("unauthenticated"),
+            }),
+          ),
+        ),
+      ).toBe("PullRequestForgeUnauthenticated");
+      // A cause the forge layer could not name stays in the general bucket.
+      expect(ToolFailures.declaredFailureCode(yield* failed(operation("failed")))).toBe(
+        "PullRequestForgeError",
+      );
+      expect(
+        ToolFailures.declaredFailureCode(
+          yield* failed(new PullRequestOperationError({ operation: "detail", detail: "No." })),
+        ),
+      ).toBe("PullRequestForgeError");
+
+      const list = yield* makeHarness({
+        thread: branchThread,
+        pullRequests: {
+          list: () =>
+            Effect.succeed({
+              viewers: {},
+              providers: [],
+              entries: [],
+              errors: [
+                {
+                  projectId: PROJECT_ID,
+                  projectTitle: "t3code",
+                  message: "t3tools/t3code could not be read.",
+                  reason: "rate-limited",
+                },
+              ],
+              truncated: false,
+              nextCursors: {},
+            }),
+        },
+      });
+      const unlisted = yield* Effect.flip(list.call("pull_request_list", {}));
+      expect(ToolFailures.declaredFailureCode(unlisted)).toBe("PullRequestForgeRateLimited");
+      expect(unlisted.message).toBe("t3tools/t3code could not be read.");
+    }),
+  );
+
   it.effect("says the branch was pushed and why the PR did not open", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({
@@ -1549,6 +1570,7 @@ describe("source control tools", () => {
                   provider: SourceControlProviderKind.make("github"),
                   operation: "listChangeRequests",
                   cwd: "/repo",
+                  reason: "rate-limited",
                   detail:
                     "GitHub API rate limit exceeded. Requests resume at 2026-11-30 18:05:00 UTC.",
                 }),
@@ -1560,6 +1582,7 @@ describe("source control tools", () => {
         harness.call("pull_request_create", { title: "Add tools", body: "Adds tools." }),
       );
       expect(error).toMatchObject({ _tag: "PullRequestForgeError" });
+      expect(ToolFailures.declaredFailureCode(error)).toBe("PullRequestForgeRateLimited");
       expect(error.message).toContain(
         "Pushed tools to origin/tools, but could not open the pull request.",
       );

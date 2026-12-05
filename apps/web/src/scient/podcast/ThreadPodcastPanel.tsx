@@ -29,8 +29,9 @@ export function ThreadPodcastPanel({
 }) {
   const hasCurrentEpisode = useThreadPodcastHasEpisode(threadRef);
   const legacyStem = usePodcastActivity(threadRef).target?.stem;
-  const projection = useQuietThreadProjection(!collection && legacyStem ? detailThreadRef : null)
-    ?.projection;
+  const projection = useQuietThreadProjection(
+    !collection && legacyStem ? detailThreadRef : null,
+  )?.projection;
 
   if (collection) {
     return (
@@ -73,7 +74,8 @@ export function ThreadPodcastPanel({
             {...{ cwd, threadRef, onOpenFile }}
             version={legacyEpisode}
             onRevise={() => {
-              if (project && cwd) openThreadPodcast(threadRef, { text: legacyEpisode.script ?? "" });
+              if (project && cwd)
+                openThreadPodcast(threadRef, { text: legacyEpisode.script ?? "" });
             }}
           />
         </div>

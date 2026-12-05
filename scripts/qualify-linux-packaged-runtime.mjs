@@ -286,7 +286,13 @@ async function qualify() {
       NodePath.join(env.XDG_DATA_HOME, "applications/scient.desktop"),
       "utf8",
     );
-    NodeAssert.ok(entry.includes(image), "Registration must launch the AppImage");
+    // The entry runs the URL handler script, which launches the AppImage.
+    const handler = NodePath.join(env.XDG_DATA_HOME, "scient/open-url");
+    NodeAssert.ok(entry.includes(handler), "Registration must launch the URL handler");
+    NodeAssert.ok(
+      NodeFS.readFileSync(handler, "utf8").includes(image),
+      "The URL handler must launch the AppImage",
+    );
     NodeAssert.match(entry, /x-scheme-handler\/scient/);
     const comparison = compareLinuxPayloads(root, baselineRoot);
     const cleanBytes = NodeFS.statSync(image).size;

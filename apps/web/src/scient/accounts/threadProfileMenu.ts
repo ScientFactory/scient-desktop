@@ -44,8 +44,8 @@ export function browserProfileMenu(input: {
       {
         id: "browser-profile:inherit",
         label: project
-          ? m(msg("Project's ({name})", { name: inherited?.name ?? "Main" }))
-          : m(msg("Default ({name})", { name: inherited?.name ?? "Main" })),
+          ? m(msg`Project's (${{ name: inherited?.name ?? "Main" }})`)
+          : m(msg`Default (${{ name: inherited?.name ?? "Main" }})`),
         checked: own === undefined,
       },
       ...input.profiles.map((profile, index) => ({

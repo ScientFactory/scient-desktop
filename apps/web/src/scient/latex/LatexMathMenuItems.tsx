@@ -39,8 +39,8 @@ export function LatexMathMenuItems({
       <MenuRadioGroup value={placement}>
         {(
           [
-            ["inline-math", gt("Inline math")],
-            ["equation", gt("Display math")],
+            ["inline-math", gt`Inline math`],
+            ["equation", gt`Display math`],
           ] as const
         ).map(([value, label]) => (
           <DockCommandRadioItem
@@ -49,7 +49,7 @@ export function LatexMathMenuItems({
             disabled={disabled || protectedSource || (value === "equation" && !displayAvailable)}
             title={
               value === "equation" && !displayAvailable
-                ? gt("This container supports inline math.")
+                ? gt`This container supports inline math.`
                 : undefined
             }
             onClick={() => {
@@ -66,7 +66,7 @@ export function LatexMathMenuItems({
       <DockCommandItem
         disabled={disabled || protectedSource || !displayAvailable}
         onClick={onAligned}
-        title={!displayAvailable ? gt("This container supports inline math.") : undefined}
+        title={!displayAvailable ? gt`This container supports inline math.` : undefined}
       >
         <T>Aligned equations</T>
       </DockCommandItem>

@@ -202,10 +202,7 @@ function stageStatus(stage: Stage, resolve: MessageResolver): string | null {
       return stage.sentBytes === null || stage.totalBytes < 2 * 1024 * 1024
         ? resolve(msg("Sending the file…"))
         : resolve(
-            msg("Sending the file… {sent} of {total}", {
-              sent: formatMegabytes(stage.sentBytes),
-              total: formatMegabytes(stage.totalBytes),
-            }),
+            msg`Sending the file… ${{ sent: formatMegabytes(stage.sentBytes) }} of ${{ total: formatMegabytes(stage.totalBytes) }}`,
           );
     case "checking":
       return resolve(msg("Checking the file…"));
@@ -719,21 +716,19 @@ function ConversationImportDialog({ source }: { readonly source: ConversationImp
     unreadable !== null || confirmation !== null
       ? null
       : destinationGone
-        ? gt("That project's environment is no longer available. Choose another project.")
+        ? gt`That project's environment is no longer available. Choose another project.`
         : connectionLost
           ? environmentLabel(destination)
-            ? gt("Lost the connection to {environment}. Choose another project or try again.", {
-                environment: environmentLabel(destination),
-              })
-            : gt("Lost the connection to that environment. Choose another project or try again.")
+            ? gt`Lost the connection to ${{ environment: environmentLabel(destination) }}. Choose another project or try again.`
+            : gt`Lost the connection to that environment. Choose another project or try again.`
           : file !== null && environmentId === null && destination === null
-            ? gt("Nothing to import into is connected. Reconnect to import this file.")
+            ? gt`Nothing to import into is connected. Reconnect to import this file.`
             : stage._tag === "failed"
               ? stage.message
               : preview !== null && environmentProjects.length === 0
-                ? gt("Add a project to import this conversation.")
+                ? gt`Add a project to import this conversation.`
                 : preview !== null && project !== null && modelSelection === null
-                  ? gt("No model is available. Connect a provider to import.")
+                  ? gt`No model is available. Connect a provider to import.`
                   : null;
   const offersWholeFile = stage._tag === "failed" && stage.wholeFile === true;
   // "Try again" resends to the same destination, only once it is connected.
@@ -756,11 +751,11 @@ function ConversationImportDialog({ source }: { readonly source: ConversationImp
   const title =
     preview === null
       ? file === null
-        ? gt("Import conversation")
-        : gt("Import “{name}”", { name: file.name })
+        ? gt`Import conversation`
+        : gt`Import “${{ name: file.name }}”`
       : isDocument
-        ? gt("Start a conversation from {name}", { name: file?.name ?? preview.fileName })
-        : gt("Import “{name}”", { name: preview.conversation.title });
+        ? gt`Start a conversation from ${{ name: file?.name ?? preview.fileName }}`
+        : gt`Import “${{ name: preview.conversation.title }}”`;
 
   return (
     <Dialog
@@ -824,7 +819,7 @@ function ConversationImportDialog({ source }: { readonly source: ConversationImp
                       }}
                     >
                       <SelectTrigger aria-labelledby={`${id}-project`} className="min-w-0 flex-1">
-                        <SelectValue placeholder={gt("Choose a project")} />
+                        <SelectValue placeholder={gt`Choose a project`} />
                       </SelectTrigger>
                       <SelectPopup>
                         {projectGroups.map((group) =>
@@ -944,7 +939,7 @@ function ConversationImportDialog({ source }: { readonly source: ConversationImp
         </DialogPanel>
         <DialogFooter variant="bare">
           <Button type="button" variant="outline" disabled={!closable} onClick={close}>
-            {confirmation === null ? gt("Cancel") : gt("Close")}
+            {confirmation === null ? gt`Cancel` : gt`Close`}
           </Button>
           {file === null ? (
             <Button type="button" onClick={() => fileInputRef.current?.click()}>
@@ -962,10 +957,10 @@ function ConversationImportDialog({ source }: { readonly source: ConversationImp
             >
               {busy ? <Spinner aria-hidden="true" /> : null}
               {importError?.attempt === attempt
-                ? gt("Try again")
+                ? gt`Try again`
                 : isDocument
-                  ? gt("Start", { $context: "starts a conversation from the file" })
-                  : gt("Import", { $context: "verb, imports the conversation" })}
+                  ? gt({ context: "starts a conversation from the file" })`Start`
+                  : gt({ context: "verb, imports the conversation" })`Import`}
             </Button>
           ) : null}
         </DialogFooter>

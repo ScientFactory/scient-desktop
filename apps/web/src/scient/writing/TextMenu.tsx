@@ -31,15 +31,15 @@ export function TextMenuItems(props: TextMenuContents) {
   );
   return (
     <>
-      {category(gt("Paragraph style"), props.paragraphStyle)}
-      {category(gt("Formatting", { $context: "text formatting commands" }), props.formatting)}
-      {props.font ? category(gt("Font / Size"), props.font) : null}
+      {category(gt`Paragraph style`, props.paragraphStyle)}
+      {category(gt({ context: "text formatting commands" })`Formatting`, props.formatting)}
+      {props.font ? category(gt`Font / Size`, props.font) : null}
       {props.alignment
-        ? category(gt("Alignment", { $context: "text alignment" }), props.alignment)
+        ? category(gt({ context: "text alignment" })`Alignment`, props.alignment)
         : null}
       {props.direction
         ? category(
-            props.directionLabel ?? gt("Direction", { $context: "text direction" }),
+            props.directionLabel ?? gt({ context: "text direction" })`Direction`,
             props.direction,
             true,
           )

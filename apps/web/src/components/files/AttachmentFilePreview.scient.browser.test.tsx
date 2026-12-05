@@ -1,5 +1,6 @@
 import { act, render, stubGlobal } from "../../../test/render";
 import { EnvironmentId } from "@t3tools/contracts";
+import { useEffect, type ReactNode } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -16,6 +17,11 @@ vi.mock(import("./ReadOnlySourcePreview"), () => ({
 }));
 
 import { AttachmentFilePreview } from "./AttachmentFilePreview";
+import {
+  ScientDocumentShelf,
+  ShelfItem,
+  useShelfPlace,
+} from "~/scient/documentShelf/ScientDocumentShelf";
 
 // SCIENT-FORK:START
 describe("Scient attachment recovery assertions", () => {
@@ -26,13 +32,16 @@ describe("Scient attachment recovery assertions", () => {
       .mockReset()
       .mockResolvedValueOnce("https://environment.test/original.html")
       .mockResolvedValue("https://environment.test/renewed.html");
+    const fetchAttachment = vi.fn<typeof fetch>(async () => new Response("<p>Captured HTML</p>"));
+    const originalFetch = globalThis.fetch.bind(globalThis);
     stack.use(
-      stubGlobal(
-        "fetch",
-        vi.fn(async () => new Response("<p>Captured HTML</p>")),
-      ),
+      stubGlobal("fetch", ((input, init) => {
+        const url = input instanceof Request ? input.url : String(input);
+        if (url.startsWith("https://environment.test/")) return fetchAttachment(input, init);
+        return originalFetch(input, init);
+      }) satisfies typeof fetch),
     );
-    return stack.move();
+    return Object.assign(stack.move(), { fetchAttachment });
   }
   const click = async (container: HTMLElement, label: string) => {
     const el = [...container.querySelectorAll("button")].find(
@@ -51,12 +60,12 @@ describe("Scient attachment recovery assertions", () => {
       />,
     );
   it("keeps a renewed URL for subsequent rendered and source views with the original remote fixture", async () => {
-    using _setup = setup();
+    using fixture = setup();
     await using screen = await open();
     const { container } = screen;
     vi.mocked(Date.now).mockReturnValue(61 * 60_000);
     await click(container, "Show HTML source");
-    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+    expect(fixture.fetchAttachment).toHaveBeenCalledExactlyOnceWith(
       "https://environment.test/renewed.html",
       expect.any(Object),
     );
@@ -66,20 +75,19 @@ describe("Scient attachment recovery assertions", () => {
     );
     await click(container, "Show HTML source");
     expect(refresh).toHaveBeenCalledTimes(2);
-    expect(fetch).toHaveBeenCalledTimes(2);
-    expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual([
+    expect(fixture.fetchAttachment.mock.calls.map(([url]) => url)).toEqual([
       "https://environment.test/renewed.html",
       "https://environment.test/renewed.html",
     ]);
   });
   it("keeps plain copy visible and the unavailable reauthorization reason behind Details", async () => {
-    using _setup = setup();
+    using fixture = setup();
     await using screen = await open();
     const { container } = screen;
     vi.mocked(Date.now).mockReturnValue(61 * 60_000);
     refresh.mockResolvedValue(null);
     await click(container, "Show HTML source");
-    expect(fetch).not.toHaveBeenCalled();
+    expect(fixture.fetchAttachment).not.toHaveBeenCalled();
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(
       "Scient couldn't load this attachment.",
     );
@@ -92,7 +100,7 @@ describe("Scient attachment recovery assertions", () => {
     await click(container, "Show rendered page");
     await click(container, "Show HTML source");
     expect(refresh).toHaveBeenCalledTimes(3);
-    expect(fetch).not.toHaveBeenCalled();
+    expect(fixture.fetchAttachment).not.toHaveBeenCalled();
   });
   it("shows plain media copy and remounts a local Blob preview on retry", async () => {
     const file = new Blob([new Uint8Array([0x89, 0x50])], { type: "image/png" });
@@ -136,6 +144,42 @@ describe("Scient attachment recovery assertions", () => {
     );
     await vi.waitFor(() => expect(screen.container.querySelector("iframe")).not.toBeNull());
     expect(screen.container.querySelector("[data-surface-subheader]")).toBeNull();
+  });
+  it("puts its actions in the host's header, and takes them out while the shelf hides it", async () => {
+    const slot = document.createElement("div");
+    document.body.append(slot);
+    using _slot = { [Symbol.dispose]: () => slot.remove() };
+    function KeptReader() {
+      const place = useShelfPlace();
+      useEffect(() => place?.keep({ hide: () => true, show: () => undefined }), [place]);
+      return null;
+    }
+    const file = new Blob(["Kept notes\n"], { type: "text/plain" });
+    const preview = (
+      <ShelfItem shelfKey="notes.txt">
+        <KeptReader />
+        <AttachmentFilePreview
+          name="notes.txt"
+          mimeType="text/plain"
+          sizeBytes={file.size}
+          file={file}
+          actionsTarget={slot}
+        />
+      </ShelfItem>
+    );
+    const shelf = (child: ReactNode) => <ScientDocumentShelf>{child}</ScientDocumentShelf>;
+    const slotActions = () =>
+      [...slot.querySelectorAll("button")].map((button) => button.ariaLabel);
+    await using screen = await render(shelf(preview));
+    await vi.waitFor(() => expect(slotActions()).toContain("Copy contents"));
+    expect(screen.container.querySelector("[data-surface-subheader]")).toBeNull();
+
+    await screen.rerender(shelf(<p>Other file</p>));
+    expect(screen.container.querySelector("pre")?.textContent).toBe("Kept notes\n");
+    expect(slotActions()).toEqual([]);
+
+    await screen.rerender(shelf(preview));
+    await vi.waitFor(() => expect(slotActions()).toContain("Copy contents"));
   });
 });
 // SCIENT-FORK:END

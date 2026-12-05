@@ -320,9 +320,6 @@ export function acpMcpToolApprovalElicitationDisposition(
   runtimePolicy: AcpRuntimePolicy,
   request: EffectAcpSchema.CreateElicitationRequest,
   nativeRequestId?: string,
-  // SCIENT-FORK:START — Scient Extensions connectors (remote MCP servers proxied by Scient).
-  sessionHasConnectors = false,
-  // SCIENT-FORK:END
 ): "ask" | "allow" | undefined {
   if (
     request.mode !== "form" ||
@@ -331,16 +328,6 @@ export function acpMcpToolApprovalElicitationDisposition(
   ) {
     return undefined;
   }
-  // SCIENT-FORK:START — Scient Extensions connectors never inherit the grant below. The
-  // elicitation does not name its MCP server, so once connectors share the session it is
-  // answered only by a policy that already allows any operation; otherwise the user decides.
-  if (sessionHasConnectors) {
-    return acpOperationDisposition(runtimePolicy, { kind: "other", changedPaths: "unknown" }) ===
-      "allow"
-      ? "allow"
-      : "ask";
-  }
-  // SCIENT-FORK:END
   // T3's authenticated MCP endpoint enforces scope; only explicit approval mode needs a user prompt.
   return acpPolicyRequiresApproval(runtimePolicy) ? "ask" : "allow";
 }

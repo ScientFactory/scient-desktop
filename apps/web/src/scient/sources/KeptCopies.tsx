@@ -47,12 +47,12 @@ function KeptValue(props: { readonly label: string; readonly value: unknown }) {
         <span className="min-w-0 truncate">{props.label}</span>
         {text !== null ? (
           <ScientTooltip
-            content={isCopied ? gt("Copied", { $context: "state, after copying" }) : gt("Copy")}
+            content={isCopied ? gt({ context: "state, after copying" })`Copied` : gt`Copy`}
           >
             <Button
               size="icon-micro"
               variant="ghost-muted"
-              aria-label={gt("Copy {value}", { value: props.label })}
+              aria-label={gt`Copy ${{ value: props.label }}`}
               onClick={() => copyToClipboard(text)}
             >
               {isCopied ? <Check /> : <Copy />}
@@ -61,9 +61,7 @@ function KeptValue(props: { readonly label: string; readonly value: unknown }) {
         ) : null}
       </div>
       <p className="text-sm whitespace-pre-wrap wrap-break-word">
-        {text ?? (
-          <span className="text-muted-foreground">{gt("None", { $context: "no value" })}</span>
-        )}
+        {text ?? <span className="text-muted-foreground">{gt({ context: "no value" })`None`}</span>}
       </p>
     </div>
   );
@@ -85,9 +83,9 @@ export function KeptCopies(props: { readonly copies: ReadonlyArray<KeptCopy> }) 
         const holder =
           copy.holder === "review"
             ? copy.holderName
-              ? gt("In the review “{name}”", { name: copy.holderName })
-              : gt("In a review")
-            : gt("Cited as {key}", { key: copy.heldBy });
+              ? gt`In the review “${{ name: copy.holderName }}”`
+              : gt`In a review`
+            : gt`Cited as ${{ key: copy.heldBy }}`;
         const when = dayLabel(copy.undoneAt);
         return (
           <section
@@ -98,8 +96,8 @@ export function KeptCopies(props: { readonly copies: ReadonlyArray<KeptCopy> }) 
               {holder}
               <span className="font-normal text-muted-foreground">
                 {copy.holderPresent
-                  ? ` · ${gt("merge undone on {date}", { date: when })}`
-                  : ` · ${gt("merge undone on {date}; no longer in this project", { date: when })}`}
+                  ? ` · ${gt`merge undone on ${{ date: when }}`}`
+                  : ` · ${gt`merge undone on ${{ date: when }}; no longer in this project`}`}
               </span>
             </h4>
             {copy.fields.map((field) => {
@@ -110,8 +108,8 @@ export function KeptCopies(props: { readonly copies: ReadonlyArray<KeptCopy> }) 
                   key={field.field}
                   className="grid gap-x-4 gap-y-2 border-t border-border pt-2 @[28rem]/kept:grid-cols-2"
                 >
-                  <KeptValue label={gt("{field} before", { field: label })} value={field.earlier} />
-                  <KeptValue label={gt("{field} now", { field: label })} value={field.current} />
+                  <KeptValue label={gt`${{ field: label }} before`} value={field.earlier} />
+                  <KeptValue label={gt`${{ field: label }} now`} value={field.current} />
                 </div>
               );
             })}

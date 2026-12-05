@@ -12,7 +12,6 @@ import {
   ScientPodcastsToolkit,
   ScientPodcastsToolkitHandlersLive,
 } from "../../mcp/toolkits/podcasts/tools.ts";
-import { ProviderSessionManagerV2 } from "../../orchestration-v2/ProviderSessionManager.ts";
 import { PodcastJobs } from "../podcast/PodcastJobs.ts";
 import { AgentInvocationContext, type AgentInvocationScope } from "./AgentInvocationContext.ts";
 import {
@@ -168,7 +167,7 @@ it.effect("withholds skill operations when a grant has no authorized release sco
 );
 
 it.effect(
-  "allows podcast tools to read in plan mode without starting or editing an episode",
+  "allows a read-only client to read podcasts without starting or editing an episode",
   () => {
     const agent = invocation("podcast-plan", [
       "podcasts:read",
@@ -183,26 +182,19 @@ it.effect(
         issuedAt: 1,
         requestNamespace: agent.providerSessionId,
         thread: agent,
-        client: undefined,
+        client: { sessionId: "client-session", label: "Reader", access: "read-only" },
         capabilities: new Set(["podcasts:read", "podcasts:write", "podcasts:narrate"] as const),
       }),
       Layer.succeed(
         WorkspaceBindingResolver,
         resolver(() => Effect.die("Unexpected root resolution")),
       ),
-      Layer.mock(ProviderSessionManagerV2)({
-        resolveMcpInvocationPolicy: () =>
-          Effect.succeedSome({
-            interactionMode: "plan",
-            runtimeMode: "full-access",
-          }),
-      }),
       Layer.mock(PodcastJobs)({
         list: ({ cwd }) => {
           expect(cwd).toBe("/fixture/podcast-plan");
           return Effect.succeed({ episodes: [] });
         },
-        create: () => Effect.die("Plan mode must not create a file"),
+        create: () => Effect.die("A read-only client must not create a file"),
       }),
     );
     return Effect.gen(function* () {
@@ -213,7 +205,7 @@ it.effect(
       expect(listed.result).toEqual({ episodes: [] });
       const denied = yield* toolkit
         .handle("scient_podcast_create", {
-          title: "Plan",
+          title: "Read only",
           script: "Draft.",
         })
         .pipe(

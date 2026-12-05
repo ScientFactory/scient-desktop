@@ -12,7 +12,7 @@ import type {
   ScientSourcesBulkResult,
   ScientSourcesOrganizeRequest,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 import { useRef, useState } from "react";
 
 import { m } from "~/i18n/messages";
@@ -256,19 +256,13 @@ export function useSourcesOrganize(input: {
         title: m(msg("Some changes were not undone")),
         description: [
           m(
-            msg(
-              "{count, plural, =1 {1 change could not be undone.} other {{count} changes could not be undone.}}",
-              { count: failed.length },
-            ),
+            msg`${plural({ count: failed.length }, { "=1": "1 change could not be undone.", other: part`${{ count: failed.length }} changes could not be undone.` })}`,
           ),
           // What Undo left on purpose is said here too, not lost behind the failure.
           ...(kept.length > 0
             ? [
                 m(
-                  msg(
-                    "{count, plural, =1 {1 later change was kept.} other {{count} later changes were kept.}}",
-                    { count: kept.length },
-                  ),
+                  msg`${plural({ count: kept.length }, { "=1": "1 later change was kept.", other: part`${{ count: kept.length }} later changes were kept.` })}`,
                 ),
               ]
             : []),
@@ -295,10 +289,7 @@ export function useSourcesOrganize(input: {
         conflicts.length === 1
           ? conflicts[0]!.message
           : m(
-              msg("{first} {more} more were kept as well.", {
-                first: conflicts[0]!.message,
-                more: conflicts.length - 1,
-              }),
+              msg`${{ first: conflicts[0]!.message }} ${{ more: conflicts.length - 1 }} more were kept as well.`,
             ),
     });
   };
@@ -382,7 +373,7 @@ export function useSourcesOrganize(input: {
         ...(undo.length > 0
           ? {
               actionProps: {
-                children: m(msg("Undo", { $context: "verb, button that undoes a change" })),
+                children: m(msg({ context: "verb, button that undoes a change" })`Undo`),
                 onClick: whenFree(() => {
                   toastManager.close(id);
                   void undoInParts(undo);
@@ -457,12 +448,10 @@ export function useSourcesOrganize(input: {
       const id = toastManager.add({
         type: "success",
         title: m(
-          msg("{count, plural, =1 {Changed 1 source} other {Changed {count} sources}}", {
-            count: undo.sourceCount,
-          }),
+          msg`${plural({ count: undo.sourceCount }, { "=1": "Changed 1 source", other: part`Changed ${{ count: undo.sourceCount }} sources` })}`,
         ),
         actionProps: {
-          children: m(msg("Undo", { $context: "verb, button that undoes a change" })),
+          children: m(msg({ context: "verb, button that undoes a change" })`Undo`),
           onClick: whenFree(() => {
             toastManager.close(id);
             void undoBulk(undo.batchId);
@@ -573,18 +562,15 @@ export function useSourcesOrganize(input: {
       }
       toastManager.add({
         type: "success",
-        title: m(msg("Deleted collection “{name}”", { name })),
+        title: m(msg`Deleted collection “${{ name }}”`),
         description:
           under === 0
             ? m(msg("Its sources stay in the Library."))
             : m(
-                msg(
-                  "{count, plural, =1 {Its sources stay in the Library, and its subcollection moved up a level.} other {Its sources stay in the Library, and its {count} subcollections moved up a level.}}",
-                  { count: under },
-                ),
+                msg`${plural({ count: under }, { "=1": "Its sources stay in the Library, and its subcollection moved up a level.", other: part`Its sources stay in the Library, and its ${{ count: under }} subcollections moved up a level.` })}`,
               ),
         actionProps: {
-          children: m(msg("Undo", { $context: "verb, button that undoes a change" })),
+          children: m(msg({ context: "verb, button that undoes a change" })`Undo`),
           onClick: () => {
             void organize(
               { action: "restore-collection", collectionId },
@@ -612,9 +598,9 @@ export function useSourcesOrganize(input: {
       if (current.savedSearchId === searchId) update({ savedSearchId: null });
       toastManager.add({
         type: "success",
-        title: m(msg("Deleted saved search “{name}”", { name: search.name })),
+        title: m(msg`Deleted saved search “${{ name: search.name }}”`),
         actionProps: {
-          children: m(msg("Undo", { $context: "verb, button that undoes a change" })),
+          children: m(msg({ context: "verb, button that undoes a change" })`Undo`),
           onClick: () => {
             void organize(
               { action: "save-search", name: search.name, filter: search.filter },

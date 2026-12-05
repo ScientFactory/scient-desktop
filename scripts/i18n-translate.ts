@@ -8,17 +8,25 @@
 //
 // `export` writes `<app>-NNN.json` batches of every key whose <locale> value is still the English
 // text. `--skip-kept-by de` leaves out keys German also keeps in English (names, commands, code).
-// Each batch is `{ app, locale, entries: { key: english } }`; the translator writes
-// `<app>-NNN.out.json` as `{ key: translation }`, keeping every key and placeholder.
+// Each batch is `{ app, locale, entries: { key: english } }`: a message as an ICU string, printed
+// from its catalog tree, and a JSX entry as its tree. The translator writes `<app>-NNN.out.json`
+// as `{ key: translation }` in the same form, keeping every key, placeholder and JSX element.
 // `check` reports what `apply` would reject in one batch, so a translator can fix it first.
 // `apply` checks each translation against its English and writes the good ones into the
-// catalogs. Placeholders, select branches, tags and JSX structure must match the English, and
-// plurals must cover every plural form the language has. Rejected entries go to `rejected.json`
-// with the reason; they stay English, so the next `export` offers them again.
+// catalogs as trees. GT's checker compares messages: variables, select branches, tags and plural
+// count markers must match the English, and plurals must cover every plural form the language
+// has. Rejected entries go to `rejected.json` with the reason; they stay English, so the next
+// `export` offers them again.
 // Docs: docs/internals/14_i18n.md ("Filling a language").
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import { parse, TYPE, type MessageFormatElement } from "@generaltranslation/icu";
+import {
+  checkTranslation,
+  getPluralCategories,
+  icuToMessage,
+  messageTreeToIcu,
+} from "@generaltranslation/icu/convert";
+import { isMessageTree, type MessageNode, type MessageTree } from "@generaltranslation/icu";
 
 type Catalog = Record<string, unknown>;
 interface Batch {
@@ -53,122 +61,267 @@ function option(args: string[], name: string): string | undefined {
   return value;
 }
 
+/** A `<T>` entry holds element and variable objects, which a message tree cannot. */
+const isJsx = (entry: unknown) => !isMessageTree(entry);
+
+/** What a batch offers the translator: an ICU string for a message, the tree for a JSX entry. */
+const exported = (english: unknown) =>
+  isJsx(english) ? english : messageTreeToIcu(english as MessageTree);
+
+const PLURAL_KINDS = new Set(["plural", "selectordinal"]);
+const isPlural = (kind: unknown) => typeof kind === "string" && PLURAL_KINDS.has(kind);
+const pluralType = (kind: string) => (kind === "selectordinal" ? "ordinal" : "cardinal");
+type Parts = readonly [name: string, kind?: string, children?: unknown, offset?: number];
+type Branches = Record<string, MessageTree>;
+const asNode = (parts: readonly unknown[]) => parts as unknown as MessageNode;
+const nodes = (tree: MessageTree): readonly MessageNode[] =>
+  typeof tree === "string" ? [tree] : tree;
+
 /**
- * Placeholders, tags and select branches: a translation must keep the same set. A plural reads its
- * argument, so a translation may add or drop one where its grammar needs it.
+ * Rebuilds a tree bottom-up. `visit` gets each node with its branches rebuilt and the plural its
+ * count marker `#` stands for, and returns the nodes that replace it.
  */
-function signature(elements: readonly MessageFormatElement[], into = new Set<string>()) {
-  for (const element of elements) {
-    switch (element.type) {
-      case TYPE.argument:
-      case TYPE.plural:
-        into.add(`argument:${element.value}`);
-        if (element.type === TYPE.plural) {
-          for (const branch of Object.values(element.options)) signature(branch.value, into);
-        }
-        break;
-      case TYPE.number:
-      case TYPE.date:
-      case TYPE.time:
-        into.add(`${element.type}:${element.value}`);
-        break;
-      case TYPE.select:
-        into.add(`select:${element.value}:${Object.keys(element.options).sort().join("|")}`);
-        for (const branch of Object.values(element.options)) signature(branch.value, into);
-        break;
-      case TYPE.tag:
-        into.add(`tag:${element.value}`);
-        signature(element.children, into);
-        break;
-      default:
-        break;
+function rebuild(
+  tree: MessageTree,
+  visit: (node: MessageNode, plural: string | undefined) => readonly MessageNode[],
+  plural?: string,
+): MessageTree {
+  if (typeof tree === "string") return tree;
+  return tree.flatMap((node) => {
+    if (!Array.isArray(node)) return visit(node, plural);
+    const [name, kind, children, offset] = node as Parts;
+    if (kind === "tag") {
+      return visit(asNode([name, kind, rebuild(children as MessageTree, visit, plural)]), plural);
     }
-  }
-  return into;
+    if (kind !== "select" && !isPlural(kind)) return visit(node, plural);
+    const inner = kind === "select" ? plural : offset ? undefined : name;
+    const branches = Object.fromEntries(
+      Object.entries(children as Branches).map(([key, branch]) => [
+        key,
+        rebuild(branch, visit, inner),
+      ]),
+    );
+    const rebuilt = offset === undefined ? [name, kind, branches] : [name, kind, branches, offset];
+    return visit(asNode(rebuilt), plural);
+  }) as MessageTree;
 }
 
-function plurals(
-  elements: readonly MessageFormatElement[],
-  into: Array<{ name: string; type: string; options: string[] }> = [],
-) {
-  for (const element of elements) {
-    if (element.type === TYPE.plural) {
-      into.push({
-        name: element.value,
-        type: element.pluralType ?? "cardinal",
-        options: Object.keys(element.options),
-      });
-    }
-    if (element.type === TYPE.plural || element.type === TYPE.select) {
-      for (const branch of Object.values(element.options)) plurals(branch.value, into);
-    }
-    if (element.type === TYPE.tag) plurals(element.children, into);
-  }
-  return into;
+/**
+ * GT's checker tells `#` from `{count}`. It lets a form for one number omit a `#`, but does not
+ * see a `#` inside a nested select, so a message is checked once with each spelling.
+ */
+const markerAsVariable = (tree: MessageTree) =>
+  rebuild(tree, (node, plural) => (node === 0 && plural !== undefined ? [[plural]] : [node]));
+
+/** `{count}` directly in its own plural, as `#`. */
+function countAsMarker(tree: MessageTree, plural?: string): MessageTree {
+  if (typeof tree === "string") return tree;
+  return tree.map((node) => {
+    if (!Array.isArray(node)) return node;
+    const [name, kind, children, offset] = node as Parts;
+    if (kind === undefined) return name === plural ? 0 : node;
+    if (kind === "tag") return [name, kind, countAsMarker(children as MessageTree, plural)];
+    if (kind !== "select" && !isPlural(kind)) return node;
+    const inner = isPlural(kind) && !offset ? name : undefined;
+    const branches = Object.fromEntries(
+      Object.entries(children as Branches).map(([key, branch]) => [
+        key,
+        countAsMarker(branch, inner),
+      ]),
+    );
+    return offset === undefined ? [name, kind, branches] : [name, kind, branches, offset];
+  }) as MessageTree;
 }
 
-function parseMessage(message: string): MessageFormatElement[] | Error {
-  try {
-    return parse(message);
-  } catch (error) {
-    return error instanceof Error ? error : new Error(String(error));
-  }
+/** Each variable a tree reads, with the kind of its plural when it has one. */
+function variables(tree: MessageTree) {
+  const found = new Map<string, string | undefined>();
+  rebuild(tree, (node) => {
+    if (Array.isArray(node)) {
+      const [name, kind] = node as Parts;
+      if (kind === undefined || isPlural(kind)) found.set(name, found.get(name) ?? kind);
+    }
+    return [node];
+  });
+  return found;
 }
 
-function checkMessage(english: string, translation: string, locale: string): string | null {
-  const source = parseMessage(english);
-  if (source instanceof Error) return null; // English GT accepts but this parser does not; trust it.
-  const target = parseMessage(translation);
-  if (target instanceof Error) return `does not parse: ${target.message}`;
-  const want = [...signature(source)].sort();
-  const got = [...signature(target)].sort();
-  if (!same(want, got))
-    return `placeholders differ: want ${want.join(", ")}; got ${got.join(", ")}`;
-  const sourcePlurals = plurals(source);
-  for (const plural of plurals(target)) {
-    const english = sourcePlurals.find((entry) => entry.name === plural.name);
-    // An English plural with only exact (=N) branches and `other` needs no forms; a plural the
-    // translation added does.
-    if (
-      english &&
-      !english.options.some((option) => !option.startsWith("=") && option !== "other")
-    ) {
-      continue;
+/** Plural `name`'s branches, at each place it occurs in the tree. */
+function pluralBranches(tree: MessageTree, name: string): Branches[] {
+  const found: Branches[] = [];
+  rebuild(tree, (node) => {
+    if (Array.isArray(node)) {
+      const [variable, kind, branches, offset] = node as Parts;
+      if (variable === name && isPlural(kind) && !offset) found.push(branches as Branches);
     }
-    const forms = new Intl.PluralRules(locale, {
-      type: plural.type === "ordinal" ? "ordinal" : "cardinal",
-    }).resolvedOptions().pluralCategories;
-    const missing = forms.filter((form) => !plural.options.includes(form));
-    if (missing.length > 0) return `plural {${plural.name}} lacks ${missing.join(", ")}`;
+    return [node];
+  });
+  return found;
+}
+
+/** The tree with plural `name` replaced by its `other` branch, `#` there reading as `{name}`. */
+function dropPlural(tree: MessageTree, name: string) {
+  const own = "\u0000";
+  return rebuild(tree, (node) => {
+    if (!Array.isArray(node)) return [node];
+    const [variable, kind, branches, offset] = node as Parts;
+    if (variable !== name || !isPlural(kind) || offset) return [node];
+    const other = (branches as Branches).other ?? "";
+    return nodes(
+      rebuild(other, (inner, plural) => (inner === 0 && plural === own ? [[name]] : [inner]), own),
+    );
+  });
+}
+
+/**
+ * A language with one plural form may drop a plural; the English is then checked as that plural's
+ * `other` branch. Not when an exact `=N` branch would be lost, or the translation leaves out a
+ * variable that `other` reads.
+ */
+function collapsePlurals(source: MessageTree, translation: MessageTree, locale: string) {
+  const to = variables(translation);
+  for (const [name, kind] of variables(source)) {
+    if (kind === undefined || to.get(name) !== undefined) continue;
+    if (getPluralCategories(locale, pluralType(kind))?.length !== 1) continue;
+    const occurrences = pluralBranches(source, name);
+    if (occurrences.length === 0) continue;
+    for (const branches of occurrences) {
+      if (Object.keys(branches).some((key) => key.startsWith("="))) {
+        return { reason: `"${name}" has exact =N forms; keep the plural with those branches` };
+      }
+      const other = dropPlural(
+        [[name, kind, { other: branches.other ?? "" }]] as MessageTree,
+        name,
+      );
+      const missing = [...variables(other).keys()].filter((variable) => !to.has(variable));
+      if (missing.length > 0) {
+        return {
+          reason: `dropping plural "${name}" loses ${missing.map((v) => `{${v}}`).join(", ")}`,
+        };
+      }
+    }
+    const collapsed = dropPlural(source, name);
+    source = collapsed;
+  }
+  return { source };
+}
+
+/** Each `select` in the tree as `name: branch keys`, so repeated selects are compared one by one. */
+function selectShapes(tree: MessageTree) {
+  const shapes: string[] = [];
+  rebuild(tree, (node) => {
+    if (Array.isArray(node)) {
+      const [name, kind, branches] = node as Parts;
+      if (kind === "select")
+        shapes.push(
+          `${name}: ${Object.keys(branches as Branches)
+            .sort()
+            .join(", ")}`,
+        );
+    }
+    return [node];
+  });
+  return shapes.sort();
+}
+
+function checkMessage(english: MessageTree, translation: MessageTree, locale: string) {
+  const collapsed = collapsePlurals(english, translation, locale);
+  if (!("source" in collapsed)) return collapsed.reason;
+  const from = selectShapes(collapsed.source);
+  const to = selectShapes(translation);
+  if (!same(from, to)) return `select branches differ: expected ${from.join("; ")}`;
+  let reason: string | null = null;
+  for (const spell of [countAsMarker, markerAsVariable]) {
+    const problem = checkTranslation(
+      spell(collapsed.source),
+      { tree: spell(translation), formats: {} },
+      { locale },
+    );
+    if (problem === undefined) return null;
+    reason ??= problem;
+  }
+  return reason;
+}
+
+type JsxObject = Record<string, unknown>;
+const isObject = (node: unknown): node is JsxObject =>
+  node !== null && typeof node === "object" && !Array.isArray(node);
+
+/**
+ * Why a JSX translation's elements or variables differ from the English, or null. Strings may
+ * change and move; elements pair by their id `i`, and branches (`b`) by key. A `<Plural>` may add
+ * the language's forms, each shaped like the English form of that name or else `other`.
+ */
+function jsxDiff(
+  english: unknown,
+  translation: unknown,
+  locale: string,
+  at = "JSX",
+): string | null {
+  if (typeof english === "string") {
+    return typeof translation === "string" ? null : `${at}: expected text`;
+  }
+  if (Array.isArray(english)) {
+    if (!Array.isArray(translation)) return `${at}: elements or variables differ`;
+    const from = english.filter((child) => typeof child !== "string");
+    const to = translation.filter((child) => typeof child !== "string");
+    if (from.length !== to.length) return `${at}: elements or variables differ`;
+    for (const [index, child] of from.entries()) {
+      const id = isObject(child) ? child.i : undefined;
+      const match =
+        id === undefined ? to[index] : to.find((other) => isObject(other) && other.i === id);
+      const diff = jsxDiff(child, match, locale, at);
+      if (diff !== null) return diff;
+    }
+    return null;
+  }
+  if (!isObject(english)) {
+    return same(english, translation) ? null : `${at}: elements or variables differ`;
+  }
+  if (
+    !isObject(translation) ||
+    !same(Object.keys(english).sort(), Object.keys(translation).sort())
+  ) {
+    return `${at}: elements or variables differ`;
+  }
+  for (const [key, value] of Object.entries(english)) {
+    // `t` names an element or a branch kind (`p`, `s`); `v` and `k` a variable's type and name.
+    const fixed = key === "t" || key === "v" || key === "k";
+    if (fixed && !same(value, translation[key])) return `${at}: elements or variables differ`;
+    const diff = fixed
+      ? null
+      : key === "b" && isObject(value) && isObject(translation.b)
+        ? jsxBranchDiff(english.t, value, translation.b, locale, at)
+        : jsxDiff(value, translation[key], locale, at);
+    if (diff !== null) return diff;
   }
   return null;
 }
 
-/** JSX entries keep their elements and variables; only their strings change, and may move. */
-function skeleton(node: unknown): unknown {
-  if (typeof node === "string") return null;
-  if (Array.isArray(node)) {
-    return node
-      .filter((child) => typeof child !== "string")
-      .map((child) => JSON.stringify(skeleton(child)))
-      .sort();
+function jsxBranchDiff(
+  kind: unknown,
+  english: JsxObject,
+  translation: JsxObject,
+  locale: string,
+  at: string,
+): string | null {
+  const forms = new Set<string>(new Intl.PluralRules(locale).resolvedOptions().pluralCategories);
+  const plural = kind === "p";
+  for (const key of Object.keys(english)) {
+    if (!plural && !Object.hasOwn(translation, key)) return `${at}: branch "${key}" is missing`;
   }
-  if (node !== null && typeof node === "object") {
-    return Object.fromEntries(
-      Object.entries(node)
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([key, value]) => [
-          key,
-          // Plural branches (`b`) may be added for the language's forms; each keeps an English shape.
-          key === "b" && value !== null && typeof value === "object"
-            ? [
-                ...new Set(Object.values(value).map((branch) => JSON.stringify(skeleton(branch)))),
-              ].sort()
-            : skeleton(value),
-        ]),
-    );
+  for (const [key, branch] of Object.entries(translation)) {
+    // GT v12 picks a `<Plural>` branch by its plural form only; a form the English lacks reads as `other`.
+    const reference = Object.hasOwn(english, key)
+      ? english[key]
+      : plural && forms.has(key)
+        ? english.other
+        : undefined;
+    if (reference === undefined) return `${at}: branch "${key}" is not in the English`;
+    const diff = jsxDiff(reference, branch, locale, `${at} branch "${key}"`);
+    if (diff !== null) return diff;
   }
-  return node;
+  return null;
 }
 
 /** Plural forms the language has that a JSX `<Plural>` translation leaves to its `other` branch. */
@@ -185,12 +338,9 @@ function jsxPluralGaps(node: unknown, locale: string): string | null {
   const data = record.d as { t?: unknown; b?: Record<string, unknown> } | undefined;
   if (data?.t === "p" && data.b !== undefined) {
     const branches = Object.keys(data.b);
-    // GT names the `one` form `singular`.
     const missing = new Intl.PluralRules(locale)
       .resolvedOptions()
-      .pluralCategories.filter(
-        (form) => !branches.includes(form) && !(form === "one" && branches.includes("singular")),
-      );
+      .pluralCategories.filter((form) => !branches.includes(form));
     if (missing.length > 0) return `<Plural> lacks ${missing.join(", ")}`;
   }
   for (const value of Object.values(record)) {
@@ -200,15 +350,30 @@ function jsxPluralGaps(node: unknown, locale: string): string | null {
   return null;
 }
 
-function check(english: unknown, translation: unknown, locale: string): string | null {
-  if (typeof english === "string") {
-    if (typeof translation !== "string") return "expected a string";
-    if (translation.trim().length === 0) return "empty";
-    return checkMessage(english, translation, locale);
+/** The tree to write for a translation, or why it cannot be written. */
+function review(
+  english: unknown,
+  translation: unknown,
+  locale: string,
+): { tree: unknown } | { reason: string } {
+  if (!isJsx(english)) {
+    if (typeof translation !== "string") return { reason: "expected an ICU string" };
+    if (translation.trim().length === 0) return { reason: "empty" };
+    let tree: MessageTree;
+    try {
+      tree = icuToMessage(translation).tree;
+    } catch (error) {
+      return { reason: `does not parse: ${error instanceof Error ? error.message : error}` };
+    }
+    const reason = checkMessage(english as MessageTree, tree, locale);
+    return reason === null ? { tree } : { reason };
   }
-  if (typeof translation === "string") return "expected the JSX structure, got a string";
-  if (!same(skeleton(english), skeleton(translation))) return "JSX elements or variables differ";
-  return jsxPluralGaps(translation, locale);
+  if (typeof translation === "string")
+    return { reason: "expected the JSX structure, got a string" };
+  const diff = jsxDiff(english, translation, locale);
+  if (diff !== null) return { reason: diff };
+  const gap = jsxPluralGaps(translation, locale);
+  return gap === null ? { tree: translation } : { reason: gap };
 }
 
 function exportBatches(locale: string, dir: string, batchSize: number, keptBy: string | undefined) {
@@ -229,7 +394,7 @@ function exportBatches(locale: string, dir: string, batchSize: number, keptBy: s
       const batch: Batch = {
         app,
         locale,
-        entries: Object.fromEntries(keys.map((key) => [key, english[key]])),
+        entries: Object.fromEntries(keys.map((key) => [key, exported(english[key])])),
       };
       const file = NodePath.join(
         dir,
@@ -257,16 +422,24 @@ function reviewBatch(batch: Batch, out: Record<string, unknown>, english: Catalo
   for (const key of Object.keys(batch.entries)) {
     const source = english[key];
     // The source moved on since the export: the key is gone or its English changed.
-    if (source === undefined || !same(source, batch.entries[key])) continue;
+    if (source === undefined || !same(exported(source), batch.entries[key])) continue;
     if (!Object.hasOwn(out, key)) {
       rejected[key] = { app: batch.app, english: source, translation: null, reason: "missing" };
       continue;
     }
     const translation = out[key];
-    if (same(translation, source)) continue; // Kept in English on purpose.
-    const reason = check(source, translation, locale);
-    if (reason === null) accepted.push([key, translation]);
-    else rejected[key] = { app: batch.app, english: source, translation, reason };
+    if (same(translation, batch.entries[key])) continue; // Kept in English on purpose.
+    const result = review(source, translation, locale);
+    if ("tree" in result) {
+      if (!same(result.tree, source)) accepted.push([key, result.tree]);
+    } else {
+      rejected[key] = {
+        app: batch.app,
+        english: batch.entries[key],
+        translation,
+        reason: result.reason,
+      };
+    }
   }
   return { accepted, rejected };
 }

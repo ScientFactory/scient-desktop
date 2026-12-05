@@ -107,7 +107,7 @@ export function latexInstallationView(
   return {
     kind: active ? "installing" : failed ? "failed" : ready ? "ready" : "missing",
     summary: ready
-      ? resolve(msg("Ready", { $context: "LaTeX tools are installed" }))
+      ? resolve(msg({ context: "LaTeX tools are installed" })`Ready`)
       : active
         ? resolve(msg("Installing…"))
         : resolve(msg("Not installed")),

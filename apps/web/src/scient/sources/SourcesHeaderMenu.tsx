@@ -105,7 +105,7 @@ export function SourcesHeaderMenu(props: {
               ref={trigger}
               size="icon-xs"
               variant="ghost"
-              aria-label={gt("More Library actions")}
+              aria-label={gt`More Library actions`}
             />
           }
         >
@@ -130,10 +130,8 @@ export function SourcesHeaderMenu(props: {
             <MenuItem onClick={props.onGetMissingPdfs}>
               <FileDown />
               {props.missingPdfCount === 1
-                ? gt("Get the missing PDF")
-                : gt("Get {missingPdfCount} missing PDFs", {
-                    missingPdfCount: props.missingPdfCount,
-                  })}
+                ? gt`Get the missing PDF`
+                : gt`Get ${{ missingPdfCount: props.missingPdfCount }} missing PDFs`}
             </MenuItem>
           ) : null}
           {props.onRefreshZotero ? (

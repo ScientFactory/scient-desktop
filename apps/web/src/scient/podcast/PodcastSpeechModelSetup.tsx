@@ -65,7 +65,7 @@ export function PodcastSpeechModelSetup({
         setStatus(next);
         if (next.downloading || downloading) timer = window.setTimeout(() => void refresh(), 750);
       } catch {
-        if (!controller.signal.aborted) setError(gt("Couldn’t check the speech model."));
+        if (!controller.signal.aborted) setError(gt`Couldn’t check the speech model.`);
       }
     };
     void refresh();
@@ -81,7 +81,7 @@ export function PodcastSpeechModelSetup({
     try {
       await downloadPodcastModel(model);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : gt("Couldn’t download the speech model."));
+      setError(cause instanceof Error ? cause.message : gt`Couldn’t download the speech model.`);
     }
     setDownloading(false);
   };
@@ -98,19 +98,16 @@ export function PodcastSpeechModelSetup({
     return (
       <span role="status" className="text-sm text-muted-foreground">
         {status
-          ? gt("Downloading · {installed} of {total} files", {
-              installed: status.installed,
-              total: status.total,
-            })
-          : gt("Starting download…")}
+          ? gt`Downloading · ${{ installed: status.installed }} of ${{ total: status.total }} files`
+          : gt`Starting download…`}
       </span>
     );
   }
   if (usage && !status && !error) return null;
   const downloadLabel = label
     ? error
-      ? gt("Retry downloading {name}", { name: label })
-      : gt("Download {name}", { name: label })
+      ? gt`Retry downloading ${{ name: label }}`
+      : gt`Download ${{ name: label }}`
     : undefined;
   return (
     <div className="grid justify-items-start gap-1">
@@ -121,7 +118,7 @@ export function PodcastSpeechModelSetup({
         aria-label={downloadLabel}
         onClick={() => void download()}
       >
-        {error ? gt("Retry download") : gt("Download model")}
+        {error ? gt`Retry download` : gt`Download model`}
       </Button>
       {error && (
         <span role="alert" className="text-sm text-destructive">

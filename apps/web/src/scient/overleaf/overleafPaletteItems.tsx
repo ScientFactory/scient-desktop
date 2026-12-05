@@ -40,9 +40,9 @@ export function useOverleafPaletteItems(input: {
     kind: "action",
     value: `action:overleaf-sync:${connection.connectionId}`,
     searchTerms: ["overleaf", "sync", "latex", "paper", connection.folder],
-    title: gt("Sync with Overleaf"),
+    title: gt`Sync with Overleaf`,
     ...(several || connection.folder !== ""
-      ? { description: connection.folder === "" ? gt("This project") : connection.folder }
+      ? { description: connection.folder === "" ? gt`This project` : connection.folder }
       : {}),
     icon: <OverleafMark aria-hidden className={ITEM_ICON_CLASS} />,
     disabled: workspace.syncing.has(connection.connectionId),

@@ -1042,4 +1042,28 @@ describe("durable publication lifecycle", () => {
     expect(persist.mock.calls[1]).toEqual(persist.mock.calls[0]);
     expect(pending).toHaveBeenLastCalledWith(false);
   });
+
+  // SCIENT-FORK:START — T3's failed-then-successful save check, in Scient's save coordinator.
+  // A successful autosave clears the file's earlier save error: the panel shows the failure from
+  // onFailure and clears it from onConfirmed (useWorkspaceFileRefresh).
+  it("confirms the next successful write after a failed one, so its error clears", async () => {
+    const onFailure = vi.fn();
+    const onConfirmed = vi.fn();
+    const persist = vi
+      .fn()
+      .mockResolvedValueOnce(refused())
+      .mockResolvedValue(AsyncResult.success({ revision: "rC" }));
+    const owner = open({ persist, onFailure, onConfirmed });
+    await owner.ready();
+    owner.change("B");
+    await expect(owner.flush()).resolves.toBe(false);
+    expect(onFailure).toHaveBeenCalledOnce();
+    expect(onConfirmed).not.toHaveBeenCalled();
+
+    owner.change("C");
+    await expect(owner.flush()).resolves.toBe(true);
+    expect(onConfirmed).toHaveBeenCalledWith("C", { revision: "rC" });
+    expect(owner.hasPendingChanges).toBe(false);
+  });
+  // SCIENT-FORK:END
 });

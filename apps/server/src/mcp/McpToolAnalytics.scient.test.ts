@@ -28,7 +28,6 @@ import { BrowserToolCallLedger, BrowserToolCalls } from "../telemetry/ScientMcpA
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
-import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
 
 // Same tag as the contract's error; a declared failure with a message reaches MCP as text only.
 class PreviewAutomationTimeoutError extends Schema.TaggedError<PreviewAutomationTimeoutError>()(
@@ -110,7 +109,6 @@ it.effect("names a browser tool's failure and counts every browser call toward i
         }),
       ).pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provide(McpToolAccessTestkit.fullAccessCapturedPolicyLayer),
         Layer.provide(Layer.succeed(BrowserToolCalls, ledger)),
         Layer.provide(
           Layer.succeed(
@@ -163,7 +161,7 @@ it.effect(
           failureOwner: "input",
         });
         expect(yield* outcome("probe_cancelled")).toEqual({
-          errorCode: "interrupted",
+          errorCode: "cancelled",
           failureOwner: "cancelled",
         });
         // A real defect stays Scient's: Effect returns it as a scrubbed internal-error result.
@@ -179,7 +177,6 @@ it.effect(
             }),
           ).pipe(
             Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-            Layer.provide(McpToolAccessTestkit.fullAccessCapturedPolicyLayer),
             Layer.provide(Layer.succeed(BrowserToolCalls, new BrowserToolCallLedger())),
             Layer.provide(
               Layer.succeed(
@@ -261,7 +258,6 @@ it.effect("an HTML refusal reports its own code and reason, to the agent and to 
     }).pipe(
       Effect.provide(
         McpHttpServer.layerHtmlToolkit.pipe(
-          Layer.provide(McpToolAccessTestkit.fullAccessCapturedPolicyLayer),
           Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
           Layer.provide(McpProviderSessions.layer),
           Layer.provide(ThreadViewers.layer),

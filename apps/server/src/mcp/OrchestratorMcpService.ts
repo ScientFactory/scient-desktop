@@ -1,5 +1,6 @@
 import {
   CommandId,
+  ProviderDriverKind,
   type RunId,
   idleCompactionOf,
   isProviderAvailable,
@@ -147,13 +148,16 @@ import {
   runtimeModeRank,
   taskPrompt,
 } from "./delegatedTaskModes.ts";
-import { assertTargetWithinLimits, isLiveCallerShell, threadNotFound } from "./threadAccess.ts";
+import {
+  assertTargetWithinLimits,
+  isLiveCallerShell,
+  readableDelegatedTaskId,
+  threadNotFound,
+} from "./threadAccess.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
-import { requireInvocationPolicy } from "./InvocationPolicy.ts";
-import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionManager.ts";
 // SCIENT-FORK:START — delegate target recovery: bare model names and refusals that name the way on.
 import {
   ambiguousModelMessage,
@@ -186,6 +190,8 @@ const DEFAULT_THREAD_LIST_LIMIT = 10;
 const DEFAULT_THREAD_READ_LIMIT = 10;
 const DEFAULT_THREAD_RUN_LIMIT = 10;
 const DEFAULT_THREAD_ITEM_MAX_CHARS = 500;
+const THREAD_READ_TRUNCATED_NOTE =
+  "Some items are cut off (`textTruncated`). For the rest, raise `maxCharsPerItem`, or read again with that `itemId` and `textOffset=nextTextOffset`.";
 const THREAD_PULL_REQUEST_PREVIEW_LIMIT = 5;
 // Claude Code saves MCP results over ~25k tokens to a file instead of showing them. Bytes, not
 // chars: CJK text runs near one token per char, which a char budget lets through at 30k tokens.
@@ -289,10 +295,6 @@ export const isThreadManagementError = Schema.is(ThreadManagementService.ThreadM
 function failure(code: OrchestratorMcpFailure["code"], message: string): OrchestratorMcpFailure {
   return new OrchestratorMcpFailure({ code, message });
 }
-
-// SCIENT-FORK:START — Scient tests read the liveness predicate from this service.
-export { isLiveCallerShell };
-// SCIENT-FORK:END
 
 export function threadManagementFailure(error: unknown): OrchestratorMcpFailure {
   if (!isThreadManagementError(error)) return failure("orchestration_error", errorMessage(error));
@@ -451,6 +453,8 @@ function capabilityModelOption(descriptor: ProviderOptionDescriptor): Orchestrat
   };
 }
 
+const ACP_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
+
 const advertisedModel = (provider: ServerProvider, model: string) =>
   provider.models.find((candidate) => candidate.slug === model) ??
   provider.models.find((candidate) =>
@@ -489,6 +493,39 @@ export const withWorkspaceModels = (
       });
 
 const withV = (version: string) => (version.startsWith("v") ? version : `v${version}`);
+
+/**
+ * On the generic ACP driver an unlisted model can belong to the catalog another picked option
+ * switches to (an agent's provider choice). Returns the listed model whose descriptors offer that
+ * switch; the ACP session checks the model against the catalog the agent advertises after applying
+ * it. Other drivers hand an unknown slug straight to their CLI, so they keep the up-front refusal.
+ */
+export const modelCatalogSwitchedByOptions = (
+  provider: ServerProvider,
+  model: string,
+  options: ReadonlyArray<ProviderOptionSelection> | undefined,
+) => {
+  if (
+    provider.driver !== ACP_DRIVER_KIND ||
+    options === undefined ||
+    advertisedModel(provider, model) !== undefined
+  ) {
+    return undefined;
+  }
+  return provider.models.find((candidate) =>
+    options.some((selection) => {
+      const descriptor = candidate.capabilities?.optionDescriptors?.find(
+        (entry) => entry.id === selection.id,
+      );
+      return (
+        descriptor?.type === "select" &&
+        descriptor.role === undefined &&
+        descriptor.currentValue !== selection.value &&
+        descriptor.options.some((choice) => choice.id === selection.value)
+      );
+    }),
+  );
+};
 
 /** A provider that lists no models accepts any slug. */
 export const requireAdvertisedModel = (provider: ServerProvider, model: string) => {
@@ -619,8 +656,9 @@ export const validateModelOptions = (
   provider: ServerProvider,
   model: string,
   options: ReadonlyArray<ProviderOptionSelection> | undefined,
+  descriptorModel: ServerProviderModel | undefined = advertisedModel(provider, model),
 ): Effect.Effect<ReadonlyArray<ProviderOptionSelection> | undefined, OrchestratorMcpFailure> => {
-  const descriptors = advertisedModel(provider, model)?.capabilities?.optionDescriptors;
+  const descriptors = descriptorModel?.capabilities?.optionDescriptors;
   const normalized = withLegacyUltracodeEffort(descriptors, options);
   if (normalized === undefined) return Effect.undefined;
   const invalid = invalidOptionSelections(normalized, descriptors);
@@ -1247,7 +1285,60 @@ function jsonText(value: unknown): string {
 const asRecord = (value: unknown) =>
   typeof value === "object" && value !== null ? (value as Readonly<Record<string, unknown>>) : null;
 
-function withoutWebhookSigningSecret(toolInput: unknown): unknown {
+// SCIENT-FORK:START — schedule_task's schedule can arrive as JSON text (OpenCode) or inside a
+// provider's argument wrapper (Kiro). JSON text is shown re-encoded from its decoded value, so a
+// duplicate key the decoder dropped cannot show a secret. Text that does not decode is refused by
+// the tool, so it stored no secret and is shown as written.
+const SCHEDULE_TASK_TOOL = /(?:^|[_.:/-])schedule_task$/;
+const MAX_ARGUMENT_WRAPPING = 3;
+
+function decodedJson(text: string): { readonly value: unknown } | undefined {
+  try {
+    return { value: JSON.parse(text) };
+  } catch {
+    return undefined;
+  }
+}
+
+const withoutObjectScheduleSecret = (schedule: unknown) =>
+  asRecord(withoutWebhookSigningSecret({ schedule }))?.schedule;
+
+// Only an object schedule can hold a secret; other text is shown as written.
+function withoutScheduleSecret(schedule: unknown): unknown {
+  if (typeof schedule !== "string") return withoutObjectScheduleSecret(schedule);
+  const decoded = decodedJson(schedule);
+  return asRecord(decoded?.value) === null
+    ? schedule
+    : JSON.stringify(withoutObjectScheduleSecret(decoded?.value));
+}
+
+function withoutWrappedScheduleSecret(value: unknown, depth: number): unknown {
+  if (typeof value === "string" && depth === 0) {
+    const decoded = decodedJson(value);
+    if (decoded === undefined) return value;
+    const shown = withoutWrappedScheduleSecret(decoded.value, depth + 1);
+    return shown === decoded.value ? value : JSON.stringify(shown);
+  }
+  const record = asRecord(value);
+  if (record === null || Array.isArray(value) || depth > MAX_ARGUMENT_WRAPPING) return value;
+  let changed = false;
+  const shown = Object.fromEntries(
+    Object.entries(record).map(([key, child]) => {
+      const next =
+        key === "schedule"
+          ? withoutScheduleSecret(child)
+          : withoutWrappedScheduleSecret(child, depth + 1);
+      if (next !== child) changed = true;
+      return [key, next];
+    }),
+  );
+  return changed ? shown : value;
+}
+// SCIENT-FORK:END
+
+function withoutWebhookSigningSecret(toolInput: unknown, toolName?: string | null): unknown {
+  // SCIENT-FORK: schedule_task's schedule may be JSON text or inside an argument wrapper.
+  if (SCHEDULE_TASK_TOOL.test(toolName ?? "")) return withoutWrappedScheduleSecret(toolInput, 0);
   const input = asRecord(toolInput);
   const schedule = asRecord(input?.schedule);
   const signature = asRecord(schedule?.signature);
@@ -1352,7 +1443,8 @@ function turnItemText(item: OrchestrationV2TurnItem): string | null {
     case "dynamic_tool":
       return jsonText({
         toolName: item.toolName,
-        input: withoutWebhookSigningSecret(item.input),
+        // SCIENT-FORK: the tool name scopes the JSON-text schedule to schedule_task.
+        input: withoutWebhookSigningSecret(item.input, item.toolName),
         output: item.output,
       });
   }
@@ -1491,12 +1583,6 @@ function timelineItemsWithinBudget(
 
 const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
-  const sessionManager = yield* ProviderSessionManagerV2;
-  const invocationPolicy = (scope: McpInvocationScope) =>
-    requireThreadScope(scope, "native invocation policy").pipe(
-      Effect.flatMap(requireInvocationPolicy),
-      Effect.provideService(ProviderSessionManagerV2, sessionManager),
-    );
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
@@ -1603,20 +1689,6 @@ const make = Effect.gen(function* () {
     } as const;
   });
 
-  // SCIENT-FORK:START — native caller ceilings belong to the admitted runtime, never mutable defaults.
-  const loadWritingCaller = Effect.fn("OrchestratorMcpService.loadWritingCaller")(function* <
-    K extends "runs",
-  >(scope: McpInvocationScope, fields: ReadonlyArray<K>) {
-    const caller = yield* loadCaller(scope, fields);
-    if (scope.thread === undefined) return caller;
-    const policy = yield* invocationPolicy(scope);
-    return {
-      ...caller,
-      limits: { runtimeMode: policy.runtimeMode, interactionMode: policy.interactionMode },
-    };
-  });
-  // SCIENT-FORK:END
-
   const loadThreadCaller = Effect.fn("OrchestratorMcpService.loadThreadCaller")(function* (
     scope: McpInvocationScope,
     operation: string,
@@ -1641,8 +1713,6 @@ const make = Effect.gen(function* () {
   const loadTargetThread = Effect.fn("OrchestratorMcpService.loadTargetThread")(function* (
     scope: McpInvocationScope,
     threadId: ThreadId,
-    // SCIENT-FORK: a thread credential's not-found hints stay inside its project.
-    projectId?: ProjectId,
   ) {
     const shell = yield* threadManagement
       .getThreadShell(threadId)
@@ -1653,7 +1723,6 @@ const make = Effect.gen(function* () {
         scope,
         threadId,
         `Thread ${threadId} was not found.`,
-        (candidate) => projectId === undefined || candidate.projectId === projectId,
       );
     }
     // Keeps legacy import and project validation; callers read only the thread row.
@@ -1665,20 +1734,12 @@ const make = Effect.gen(function* () {
   const loadScopedThread = Effect.fn("OrchestratorMcpService.loadScopedThread")(function* <
     K extends "runs",
   >(scope: McpInvocationScope, threadId: ThreadId, callerFields: ReadonlyArray<K>) {
-    // SCIENT-FORK: writes are bounded by the caller's admitted runtime policy.
-    const caller = yield* loadWritingCaller(scope, callerFields);
+    const caller = yield* loadCaller(scope, callerFields);
     // Only the thread row: the caller's own record holds just its active runs.
     const target: Pick<OrchestrationV2ThreadProjection, "thread"> =
       caller.parent !== undefined && threadId === caller.parent.thread.id
         ? caller.parent
-        : yield* loadTargetThread(scope, threadId, caller.parent?.thread.projectId);
-    // SCIENT-FORK:START — a thread credential cannot reach threads in another project.
-    if (caller.parent !== undefined && target.thread.projectId !== caller.parent.thread.projectId)
-      return yield* failure(
-        "thread_not_found",
-        "The target thread is outside the calling project.",
-      );
-    // SCIENT-FORK:END
+        : yield* loadTargetThread(scope, threadId);
     return { ...caller, target } as const;
   });
 
@@ -1694,14 +1755,12 @@ const make = Effect.gen(function* () {
 
   const assertLiveCallerForOtherProject = (
     scope: McpInvocationScope,
-    parent: Pick<OrchestrationV2ThreadProjection, "thread"> | undefined,
+    parent: Pick<OrchestrationV2ThreadProjection, "thread" | "runs"> | undefined,
     projectId: ProjectId,
   ) =>
-    parent !== undefined && projectId !== parent.thread.projectId
-      ? Effect.fail(
-          failure("thread_not_found", "The target project is outside the calling project."),
-        )
-      : Effect.void;
+    parent === undefined || projectId === parent.thread.projectId
+      ? Effect.void
+      : assertLiveCaller(scope, parent);
 
   const assertLiveCaller = (
     scope: McpInvocationScope,
@@ -1728,19 +1787,6 @@ const make = Effect.gen(function* () {
       activeRun.providerInstanceId !== scope.thread?.providerInstanceId
       ? Effect.fail(notActive)
       : Effect.void;
-  };
-
-  const userAttachedThreadIds = (
-    parent: Pick<OrchestrationV2ThreadProjection, "messages">,
-  ): Set<ThreadId> => {
-    const ids = new Set<ThreadId>();
-    for (const message of parent.messages) {
-      if (message.role !== "user" || message.createdBy !== "user") continue;
-      for (const record of message.context?.records ?? []) {
-        if (record.kind === "thread" && "threadId" in record) ids.add(record.threadId);
-      }
-    }
-    return ids;
   };
 
   // A background subagent keeps calling tools after the run that started it settles. Its
@@ -1770,41 +1816,25 @@ const make = Effect.gen(function* () {
     runLimit: number,
   ) {
     const { parent } = yield* loadCaller(scope, []);
-    // SCIENT-FORK:START — only a thread outside the project needs the prompts that attached it.
-    const attachedThreadIds =
-      parent === undefined
-        ? Effect.succeed(new Set<ThreadId>())
-        : loadThreadRecords(parent.thread.id, ["messages"], {
-            turnItemTypes: [],
-            messageRoles: ["user"],
-          }).pipe(Effect.map(userAttachedThreadIds));
-    // SCIENT-FORK:END
-    const shell = yield* threadManagement
+    const exactShell = yield* threadManagement
       .getThreadShell(threadId)
       .pipe(Effect.mapError(threadManagementFailure));
+    const candidate = exactShell === null ? readableDelegatedTaskId(threadId) : null;
+    const shell =
+      candidate === null
+        ? exactShell
+        : yield* threadManagement
+            .getThreadShell(candidate)
+            .pipe(Effect.mapError(threadManagementFailure));
     if (shell === null || shell.deletedAt !== null) {
-      const attached = yield* attachedThreadIds;
       return yield* threadNotFound(
         threadManagement,
         scope,
         threadId,
         `Thread ${threadId} is no longer available.`,
-        (candidate) =>
-          parent === undefined ||
-          candidate.projectId === parent.thread.projectId ||
-          attached.has(candidate.id),
       );
     }
-    if (
-      parent !== undefined &&
-      shell.projectId !== parent.thread.projectId &&
-      !(yield* attachedThreadIds).has(threadId)
-    )
-      return yield* failure(
-        "thread_not_found",
-        "The thread is outside the calling project and was not attached by the user.",
-      );
-    const input = { projectId: shell.projectId, threadId };
+    const input = { projectId: shell.projectId, threadId: shell.id };
     // Acknowledging a caller's child-task result matches it against every run and transfer.
     if (
       parent !== undefined &&
@@ -1828,7 +1858,7 @@ const make = Effect.gen(function* () {
         runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
         runtimeRequestStatuses: ["pending"],
       }),
-      threadManagement.getRunCount(threadId),
+      threadManagement.getRunCount(shell.id),
     ]).pipe(Effect.mapError(threadManagementFailure));
     const { providerTurns } = yield* threadManagement
       .getProjectThreadRecords(input, ["providerTurns"], {
@@ -1964,9 +1994,6 @@ const make = Effect.gen(function* () {
     readonly skipProjectEnablementFilter?: boolean;
     /** A retry replays its accepted command; refusing it here would lose that replay. */
     readonly skipAgentModeRefusal?: boolean;
-    // SCIENT-FORK:START — the caller's mode is its native invocation policy, as everywhere else here.
-    readonly callerRuntimeMode: RuntimeMode;
-    // SCIENT-FORK:END
   }): Effect.fn.Return<ResolvedTarget, OrchestratorMcpFailure> {
     const requestedInstanceId = input.target?.providerInstanceId;
     const requestedDriver = input.target?.driverKind;
@@ -2049,7 +2076,11 @@ const make = Effect.gen(function* () {
         : antigravitySuffixedModel(provider, input.target.model);
     // SCIENT-FORK:START — delegate target recovery: the same model without its account prefix.
     const requestedModel =
-      input.target?.model === undefined || antigravityTarget !== undefined
+      input.target?.model === undefined ||
+      antigravityTarget !== undefined ||
+      // A model in the catalog another picked option switches to is checked below, as in T3.
+      modelCatalogSwitchedByOptions(provider, input.target.model, input.target.options) !==
+        undefined
         ? input.target?.model
         : yield* resolveRequestedModel(provider, input.target.model);
     // SCIENT-FORK:END
@@ -2065,13 +2096,24 @@ const make = Effect.gen(function* () {
         `Provider ${instanceId} has no model available for inheritance.`,
       );
     }
-    if (requestedModel !== undefined) yield* requireAdvertisedModel(provider, model);
+    const optionCatalogModel =
+      requestedModel === undefined
+        ? undefined
+        : modelCatalogSwitchedByOptions(provider, model, input.target?.options);
+    if (requestedModel !== undefined && optionCatalogModel === undefined) {
+      yield* requireAdvertisedModel(provider, model);
+    }
     const advertised = advertisedModel(provider, model);
-    const descriptors = advertised?.capabilities?.optionDescriptors;
-    const requestedOptions = yield* validateModelOptions(provider, model, input.target?.options);
+    const descriptors = (advertised ?? optionCatalogModel)?.capabilities?.optionDescriptors;
+    const requestedOptions = yield* validateModelOptions(
+      provider,
+      model,
+      input.target?.options,
+      optionCatalogModel,
+    );
     if (input.skipAgentModeRefusal !== true) {
       yield* refuseAgentModePick({
-        callerRuntimeMode: input.callerRuntimeMode, // SCIENT-FORK: native invocation policy.
+        callerRuntimeMode: input.parent.thread.runtimeMode,
         picked: requestedOptions,
         descriptors: descriptors ?? [],
         held:
@@ -2123,16 +2165,12 @@ const make = Effect.gen(function* () {
       if (owner === undefined || owner.threadId === scope.thread.threadId) return "";
       const shellOrNull = (threadId: ThreadId) =>
         threadManagement.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
-      const caller = yield* shellOrNull(scope.thread.threadId);
-      // Owner and child move between projects independently, so each is checked on its own.
       const readable = Effect.fn("OrchestratorMcpService.taskNotFound.readable")(function* (
         threadId: ThreadId | null,
       ) {
-        if (caller === null || threadId === null) return undefined;
+        if (threadId === null) return undefined;
         const shell = yield* shellOrNull(threadId);
-        return shell !== null && shell.deletedAt === null && shell.projectId === caller.projectId
-          ? shell
-          : undefined;
+        return shell !== null && shell.deletedAt === null ? shell : undefined;
       });
       const ownerShell = yield* readable(owner.threadId);
       if (ownerShell === undefined) return "";
@@ -2708,18 +2746,11 @@ const make = Effect.gen(function* () {
           ? scope.client?.access !== "read-only"
           : Exit.isSuccess(yield* Effect.exit(assertLiveCaller(scope, caller.parent)));
       const modes = yield* scheduledTaskRunModes(task).pipe(Effect.option);
-      // A bearer webhook is invocation authority. Current defaults are only future
-      // admission policy; an internal credential must fit its captured native owner.
-      const capturedLimits =
-        scope.thread === undefined
-          ? Option.some(caller.limits)
-          : yield* invocationPolicy(scope).pipe(Effect.option);
       return scheduledTaskSummary(
         task,
         live &&
-          Option.isSome(capturedLimits) &&
           Option.isSome(modes) &&
-          modes.value.every((mode) => withinLimits(capturedLimits.value, mode)),
+          modes.value.every((mode) => withinLimits(caller.limits, mode)),
       );
     },
   );
@@ -2768,7 +2799,7 @@ const make = Effect.gen(function* () {
 
   return OrchestratorMcpService.of({
     scheduleTask: Effect.fn("OrchestratorMcpService.scheduleTask")(function* (scope, input) {
-      const { parent, limits } = yield* loadWritingCaller(scope, ["runs"]);
+      const { parent, limits } = yield* loadCaller(scope, ["runs"]);
       const projectId = yield* resolveProjectTarget(parent, input.projectId);
       yield* assertLiveCallerForOtherProject(scope, parent, projectId);
       const project = yield* requireProject(projectId);
@@ -2785,10 +2816,6 @@ const make = Effect.gen(function* () {
       }
       const modelSelection =
         parent?.thread.modelSelection ?? (yield* projectDefaultModelSelection(project));
-      if (bindToCurrentThread && parent !== undefined) {
-        yield* resolveRuntimeMode(limits.runtimeMode, parent.thread.runtimeMode);
-        yield* resolveInteractionMode(limits.interactionMode, parent.thread.interactionMode);
-      }
       const derivedTitle = promptTitle(input.prompt);
       const title =
         firstLineTitle(input.title) ?? (derivedTitle.length > 0 ? derivedTitle : "Scheduled task");
@@ -2849,10 +2876,6 @@ const make = Effect.gen(function* () {
       function* (scope, input) {
         const { parent } = yield* loadCaller(scope, []);
         const projectId = input.projectId ?? parent?.thread.projectId;
-        // SCIENT-FORK:START — Thread credentials cannot read another project's task prompts or grants.
-        if (projectId !== undefined)
-          yield* assertLiveCallerForOtherProject(scope, parent, projectId);
-        // SCIENT-FORK:END
         const { tasks } = yield* scheduledTasks
           .list()
           .pipe(
@@ -2873,7 +2896,7 @@ const make = Effect.gen(function* () {
     ),
     updateScheduledTask: Effect.fn("OrchestratorMcpService.updateScheduledTask")(
       function* (scope, input) {
-        const { parent, limits } = yield* loadWritingCaller(scope, ["runs"]);
+        const { parent, limits } = yield* loadCaller(scope, ["runs"]);
         const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
         if (
@@ -2905,10 +2928,6 @@ const make = Effect.gen(function* () {
             : input.bindToCurrentThread && parent !== undefined
               ? parent.thread.id
               : null;
-        if (threadId !== null && threadId !== existing.threadId) {
-          yield* resolveRuntimeMode(limits.runtimeMode, parent!.thread.runtimeMode);
-          yield* resolveInteractionMode(limits.interactionMode, parent!.thread.interactionMode);
-        }
         // Reset the workspace only when the binding flips, so unbinding cannot leave runs in the shared checkout.
         const workspaceStrategy =
           (threadId === null) === (existing.threadId === null)
@@ -2954,7 +2973,7 @@ const make = Effect.gen(function* () {
     ),
     deleteScheduledTask: Effect.fn("OrchestratorMcpService.deleteScheduledTask")(
       function* (scope, input) {
-        const { parent, limits } = yield* loadWritingCaller(scope, ["runs"]);
+        const { parent, limits } = yield* loadCaller(scope, ["runs"]);
         const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
         yield* scheduledTasks
@@ -3277,7 +3296,6 @@ const make = Effect.gen(function* () {
           "A local task runs in this thread's project. Omit target.projectId, or pass target.environmentId to run it in that environment's project.",
         );
       }
-      const policy = yield* invocationPolicy(scope);
       const parentRun =
         ThreadManagementService.latestActiveRun(parent) ??
         (yield* backgroundSubagentRun(scope, parent.thread.id));
@@ -3306,11 +3324,14 @@ const make = Effect.gen(function* () {
         cwd: yield* parentWorkspaceCwd(parent),
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
-        callerRuntimeMode: policy.runtimeMode, // SCIENT-FORK: native invocation policy.
       });
-      const runtimeMode = yield* resolveRuntimeMode(policy.runtimeMode, input.runtimeMode, target);
+      const runtimeMode = yield* resolveRuntimeMode(
+        parent.thread.runtimeMode,
+        input.runtimeMode,
+        target,
+      );
       const interactionMode = yield* resolveInteractionMode(
-        policy.interactionMode,
+        parent.thread.interactionMode,
         input.interactionMode,
       );
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
@@ -3687,7 +3708,6 @@ const make = Effect.gen(function* () {
     createThreads: Effect.fn("OrchestratorMcpService.createThreads")(
       function* (callerScope, input) {
         const { scope, parent } = yield* loadThreadCaller(callerScope, "create_threads");
-        const policy = yield* invocationPolicy(scope);
         const parentRun = ThreadManagementService.latestActiveRun(parent);
         if (
           parentRun === undefined ||
@@ -3725,7 +3745,6 @@ const make = Effect.gen(function* () {
                       target: request.target,
                       providers,
                       cwd,
-                      callerRuntimeMode: policy.runtimeMode,
                     })
                   : {
                       modelSelection: accepted.thread.modelSelection,
@@ -3733,10 +3752,13 @@ const make = Effect.gen(function* () {
                     };
               const runtimeMode =
                 accepted?.thread.runtimeMode ??
-                (yield* resolveRuntimeMode(policy.runtimeMode, request.runtimeMode, target));
+                (yield* resolveRuntimeMode(parent.thread.runtimeMode, request.runtimeMode, target));
               const interactionMode =
                 accepted?.thread.interactionMode ??
-                (yield* resolveInteractionMode(policy.interactionMode, request.interactionMode));
+                (yield* resolveInteractionMode(
+                  parent.thread.interactionMode,
+                  request.interactionMode,
+                ));
               // The prompt below owns a different command receipt. Its fresh dispatch still
               // checks project enablement and current target modes at the normal chokepoint.
               // SCIENT-FORK:END
@@ -3906,12 +3928,6 @@ const make = Effect.gen(function* () {
             input.projectId,
             "Pass projectId, or allProjects: true for every project. This MCP client is not running inside a Scient thread.",
           );
-      // SCIENT-FORK:START — Explicit list targets, including allProjects, do not widen a thread credential's project.
-      if (projectId === null && parent !== undefined) {
-        return yield* failure("thread_not_found", "allProjects is outside the calling project.");
-      }
-      if (projectId !== null) yield* assertLiveCallerForOtherProject(scope, parent, projectId);
-      // SCIENT-FORK:END
       if (!input.allProjects && input.projectId !== undefined) {
         yield* requireProject(input.projectId);
       }
@@ -3929,7 +3945,7 @@ const make = Effect.gen(function* () {
         input.statuses === undefined || input.statuses.length === 0
           ? null
           : new Set(input.statuses);
-      const titleContains = input.titleContains?.toLocaleLowerCase();
+      const titleContains = input.titleContains?.normalize("NFC").toLocaleLowerCase();
       // A live status needs a source the index's mayBeLive covers, so a live-only filter
       // skips building shells for every thread that cannot match.
       const mayBeLiveIds =
@@ -3951,7 +3967,8 @@ const make = Effect.gen(function* () {
         )
         .filter(
           (thread) =>
-            titleContains === undefined || thread.title.toLocaleLowerCase().includes(titleContains),
+            titleContains === undefined ||
+            thread.title.normalize("NFC").toLocaleLowerCase().includes(titleContains),
         )
         // Only a snooze that ends later can hold, so the rest skip building a shell.
         .filter(
@@ -4010,7 +4027,7 @@ const make = Effect.gen(function* () {
       const maxChars = input.maxCharsPerItem ?? DEFAULT_THREAD_ITEM_MAX_CHARS;
       const newestFirst = input.beforePosition !== undefined || input.afterPosition === undefined;
       const timeline = yield* threadManagement
-        .getTimelinePage(input.threadId, {
+        .getTimelinePage(shell.id, {
           ...(input.afterPosition === undefined ? {} : { afterPosition: input.afterPosition }),
           ...(newestFirst
             ? { beforePosition: input.beforePosition ?? Number.POSITIVE_INFINITY }
@@ -4061,7 +4078,14 @@ const make = Effect.gen(function* () {
         .slice(0, runLimit)
         .map((run) => threadRun(target, run));
       const { items, start } = timelineItemsWithinBudget(
-        { thread, recentRuns, nextPosition: null, hasMore: false, earlierPosition: null },
+        {
+          thread,
+          recentRuns,
+          nextPosition: null,
+          hasMore: false,
+          earlierPosition: null,
+          note: THREAD_READ_TRUNCATED_NOTE,
+        },
         timeline.items.map((row) => ({
           row,
           maxChars,
@@ -4128,6 +4152,7 @@ const make = Effect.gen(function* () {
         nextPosition: items.at(-1)?.position ?? null,
         hasMore: timeline.hasMore || (!newestFirst && items.length < timeline.items.length),
         earlierPosition: timeline.hasEarlier || start > 0 ? (items[0]?.position ?? null) : null,
+        ...(items.some((item) => item.textTruncated) ? { note: THREAD_READ_TRUNCATED_NOTE } : {}),
       } satisfies OrchestratorMcpThreadReadResult;
     }),
     sendToThread: Effect.fn("OrchestratorMcpService.sendToThread")(function* (scope, input) {
@@ -4344,7 +4369,6 @@ export const layer: Layer.Layer<
   | ProviderRegistry.ProviderRegistry
   | ProviderAdapterRegistry.ProviderAdapterRegistryV2
   | ScheduledTaskService.ScheduledTaskService
-  | ProviderSessionManagerV2
   | ProjectService.ProjectService
   | SecretRequests.SecretRequests
   | ServerSettings.ServerSettingsService

@@ -76,7 +76,7 @@ export function NewDocumentButton(props: {
   const gt = useGT();
   return (
     <MenuButton
-      label={gt("New")}
+      label={gt`New document`}
       icon={<FilePlus2Icon aria-hidden className="scient-quiet-icon size-4" />}
     >
       <MenuPopup align="start" sideOffset={6} className="min-w-48">
@@ -102,7 +102,7 @@ export function ConnectFolderButton(props: {
   const [comingSoon, setComingSoon] = useState<string | null>(null);
   return (
     <MenuButton
-      label={gt("Connect an external folder")}
+      label={gt`Connect an external folder`}
       icon={<FolderSyncIcon aria-hidden className="scient-quiet-icon size-4" />}
       onOpenChange={(open) => {
         if (!open) setComingSoon(null);

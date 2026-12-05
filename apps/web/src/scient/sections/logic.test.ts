@@ -2,26 +2,14 @@ import { ThreadSectionId, type ThreadSection } from "@t3tools/contracts";
 import { describe, expect, it } from "vitest";
 
 import {
-  GENERAL_SECTION_GROUP_ID,
-  catalogWithCreatedSection,
-  catalogWithOccupiedSection,
-  catalogWithRenamedSection,
-  catalogWithRestoredSection,
-  catalogWithoutSection,
   combinedSectionLayoutOrder,
   environmentGroupOrder,
   groupThreadsBySection,
-  layoutFromGroupOrder,
   mergeListedGroupOrder,
   newSectionTitle,
   sectionGroupId,
   sectionGroupIdsInProjectScope,
-  sectionLayoutOrder,
   sectionRefFromGroupId,
-  capitalizeSectionName,
-  normalizeSectionName,
-  readThreadSections,
-  sweepEmptySections,
   planSectionsThreadDrop,
   resolveSectionDragOrder,
   sectionShifts,
@@ -32,6 +20,20 @@ import {
   type SectionsLifecycle,
   type SectionsListItem,
 } from "./logic";
+import {
+  GENERAL_SECTION_GROUP_ID,
+  catalogWithCreatedSection,
+  catalogWithOccupiedSection,
+  catalogWithRenamedSection,
+  catalogWithRestoredSection,
+  catalogWithoutSection,
+  layoutFromGroupOrder,
+  sectionLayoutOrder,
+  capitalizeSectionName,
+  normalizeSectionName,
+  readThreadSections,
+  sweepEmptySections,
+} from "@t3tools/shared/threadSectionCatalog";
 
 const sid = (id: string) => ThreadSectionId.make(id);
 const section = (id: string, name: string, order: number): ThreadSection => ({

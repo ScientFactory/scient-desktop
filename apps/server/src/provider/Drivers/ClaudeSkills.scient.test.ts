@@ -16,8 +16,16 @@ it.effect(
       const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped();
       const home = path.join(root, "claude");
-      const skillFolder = path.join(home, "skills", "synced", "bucket", "docs");
+      const org = "11111111-1111-4111-8111-111111111111";
+      const account = "22222222-2222-4222-8222-222222222222";
+      const synced = path.join(home, "skills", "synced");
+      const skillFolder = path.join(synced, `${org}_${account}`, "docs");
       yield* fs.makeDirectory(skillFolder, { recursive: true });
+      yield* fs.writeFileString(path.join(synced, `.bucket-${org}_${account}`), "");
+      yield* fs.writeFileString(
+        path.join(home, ".claude.json"),
+        JSON.stringify({ oauthAccount: { organizationUuid: org, accountUuid: account } }),
+      );
       yield* fs.writeFileString(
         path.join(skillFolder, "SKILL.md"),
         "---\nname: docs\ndescription: Write docs\n---\n# Documents",
@@ -44,10 +52,10 @@ it.effect(
       const discovered = yield* discoverClaudeSkills({ homePath: home }, undefined, {});
       assert.deepEqual(
         discovered.map((skill) => skill.name),
-        ["docs", "writing:review"],
+        ["anthropic-skills:docs", "writing:review"],
       );
       const skills = mergeClaudeReportedSkills(discovered, [
-        { name: "docs" },
+        { name: "anthropic-skills:docs" },
         { name: "writing:review" },
         { name: "simplify" },
       ]);
@@ -70,7 +78,7 @@ it.effect(
         ]),
       );
       for (const [name, text] of [
-        ["docs", "# Documents"],
+        ["anthropic-skills:docs", "# Documents"],
         ["writing:review", "# Plugin review"],
       ]) {
         const skill = skills.find((skill) => skill.name === name)!;

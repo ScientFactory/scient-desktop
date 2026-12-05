@@ -29,15 +29,15 @@ export function RoomAgentSwitch(props: { readonly threadKey: string; readonly di
   return (
     <View className="flex-row px-2 pb-2">
       <Button
-        label={gt("Straight to agent")}
+        label={gt`Straight to agent`}
         size="compact"
         tone={direct ? "primary" : "secondary"}
         disabled={props.disabled}
         onPress={() => setRoomDirect(props.threadKey, !direct)}
         accessibilityLabel={
           direct
-            ? gt("Straight to agent, on")
-            : gt("Straight to agent, off. Messages go to everyone first.")
+            ? gt`Straight to agent, on`
+            : gt`Straight to agent, off. Messages go to everyone first.`
         }
       />
     </View>

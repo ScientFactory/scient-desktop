@@ -7,7 +7,7 @@ import {
   type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
 import { RegistryContext } from "@effect/atom-react";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, Var, plural, part } from "gt-react";
 import {
   createContext,
   memo,
@@ -210,9 +210,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       ? undefined
       : selectedInstanceOptions[0]);
   const unresolvedTitle =
-    props.model === ANTIGRAVITY_DEFAULT_MODEL
-      ? gt("Choose model")
-      : props.model || gt("Choose model");
+    props.model === ANTIGRAVITY_DEFAULT_MODEL ? gt`Choose model` : props.model || gt`Choose model`;
   const group =
     activeEntry &&
     getAntigravityModelGroups(
@@ -231,7 +229,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       ? getTriggerDisplayModelName(triggerModel, activeEntry?.driverKind)
       : unresolvedTitle);
   const withUnavailable = (model: string, isUnavailable: boolean | undefined) =>
-    isUnavailable ? gt("{model} (Unavailable)", { model }) : model;
+    isUnavailable ? gt`${{ model }} (Unavailable)` : model;
   const triggerLabel =
     props.statusLabel ??
     (triggerModel
@@ -316,19 +314,29 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   });
   const multipleLabel = selectedEntries
     ? selectedEntries.length === 0
-      ? gt("Choose models")
+      ? gt`Choose models`
       : selectedEntries.length > 2
-        ? gt("{count, plural, one {{models}, {count} more} other {{models}, {count} more}}", {
-            models: selectedEntries
-              .slice(0, 2)
-              .map((selection) => selection.label)
-              .join(", "),
-            count: selectedEntries.length - 2,
-          })
+        ? gt`${plural(
+            { count: selectedEntries.length - 2 },
+            {
+              one: part`${{
+                models: selectedEntries
+                  .slice(0, 2)
+                  .map((selection) => selection.label)
+                  .join(", "),
+              }}, ${{ count: selectedEntries.length - 2 }} more`,
+              other: part`${{
+                models: selectedEntries
+                  .slice(0, 2)
+                  .map((selection) => selection.label)
+                  .join(", "),
+              }}, ${{ count: selectedEntries.length - 2 }} more`,
+            },
+          )}`
         : selectedEntries.map((selection) => selection.label).join(", ")
     : undefined;
   const allModelNames = selectedEntries
-    ? selectedEntries.map((selection) => selection.fullLabel).join(", ") || gt("Choose models")
+    ? selectedEntries.map((selection) => selection.fullLabel).join(", ") || gt`Choose models`
     : undefined;
   const triggerTooltipContent = [
     props.triggerLabel ?? allModelNames ?? triggerLabel,
@@ -376,7 +384,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       {...(props.onOpenProviderSetup ? { onOpenProviderSetup: props.onOpenProviderSetup } : {})}
       getModelDisabledReason={(instanceId, model) =>
         props.disabled
-          ? gt("Model picker is disabled")
+          ? gt`Model picker is disabled`
           : (props.getModelDisabledReason?.(instanceId, model) ?? null)
       }
       {...(props.isProviderSetupAvailable
@@ -426,9 +434,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                   props.triggerAriaLabel ?? props.triggerLabel ?? allModelNames ?? triggerLabel,
                   // SCIENT-FORK:START — a hidden model name keeps its cost in the trigger's name.
                   props.modelNameHidden && !props.statusLabel && selectedModel?.providerCostLabel
-                    ? gt("Costs {cost} of the provider's base token rate", {
-                        cost: selectedModel.providerCostLabel,
-                      })
+                    ? gt`Costs ${{ cost: selectedModel.providerCostLabel }} of the provider's base token rate`
                     : null,
                   // SCIENT-FORK:END
                   props.statusLabel ? null : props.triggerDetail,

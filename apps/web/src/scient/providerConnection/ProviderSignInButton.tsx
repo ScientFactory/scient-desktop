@@ -45,7 +45,7 @@ export function ProviderSignInButton(props: {
       <Button
         ref={triggerRef}
         // Connect models lists its own "Sign in" for each account, so this one names the agent.
-        aria-label={gt("Sign in to {provider}", { provider: props.displayName })}
+        aria-label={gt`Sign in to ${{ provider: props.displayName }}`}
         onClick={() => setDialogOpen(true)}
         size={props.appearance === "banner" ? "xs" : "sm"}
         type="button"

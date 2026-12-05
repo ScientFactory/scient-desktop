@@ -185,10 +185,10 @@ export function LatexTikzArtwork(props: {
     null,
   );
   const status = !admitted
-    ? gt("Drawing preview is off. You can continue editing in Source.")
+    ? gt`Drawing preview is off. You can continue editing in Source.`
     : resultState?.key === requestKey
       ? resultState.message
-      : gt("Rendering drawing…");
+      : gt`Rendering drawing…`;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the containing panel DOM node width until unmount
   useLayoutEffect(() => {
     const panel = root.current?.closest<HTMLElement>(
@@ -288,7 +288,7 @@ export function LatexTikzArtwork(props: {
       <canvas
         ref={canvas}
         role="img"
-        aria-label={props.label ?? gt("TikZ drawing")}
+        aria-label={props.label ?? gt`TikZ drawing`}
         hidden={status !== null}
       />
       {status !== null && (

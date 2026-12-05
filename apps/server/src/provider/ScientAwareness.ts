@@ -40,10 +40,10 @@ A project folder can be linked to one Overleaf project and synced both ways on r
 
 /** Included when this provider can receive turn-scoped Scient skills. */
 const buildScientSkillsAwareness = (tools: ScientToolProjection): string => `## Scient skills
-Scient skills are instructions the user manages in Scient, separate from your provider's own skills. A turn note lists them or says the list is unchanged; when one fits, or the user selected one, load it with \`${tools.name("scient_skill_load")}\` before that part of the work. Without a note, call \`${tools.name("scient_skills_list")}\`. Save a skill the user keeps with \`${tools.name("scient_skill_save")}\`, not in your provider's own skills folder.${tools.deferred ? " If these tools are deferred, find their exact names through `ToolSearch` first." : ""} Skills give guidance only and grant no tools or permissions.`;
+Scient skills are instructions the user manages in Scient, separate from your provider's own skills. A turn note lists them or says the list is unchanged; when one fits, or the user selected one, load it with \`${tools.name("scient_skill_load")}\` before that part of the work. Without a note, call \`${tools.name("scient_skills_list")}\`. Save a skill the user keeps with \`${tools.name("scient_skill_save")}\`.${tools.deferred ? " If these tools are deferred, find their exact names through `ToolSearch` first." : ""} Skills give guidance only and grant no tools or permissions.`;
 
 const buildScientComputeAwareness = (tools: ScientToolProjection): string => `## Scient Compute
-Run saved project scripts with \`${tools.name("scient_compute_run_file")}\` and analysis snippets with \`${tools.name("scient_compute_run")}\`, never through the shell, so they use the project's environment and are recorded.
+Prefer running saved project scripts with \`${tools.name("scient_compute_run_file")}\` and analysis snippets with \`${tools.name("scient_compute_run")}\` over the shell: they use the project's environment and are recorded.
 Use \`${tools.name("scient_compute_sessions")}\` to find sessions, \`${tools.name("scient_compute_inventory")}\` for runtimes, and \`${tools.name("scient_notebook_run")}\` for notebooks.${tools.deferred ? " Load those three tools through `ToolSearch` first if deferred." : ""}`;
 
 /** The sign-in sentence needs the browser grant as well as Accounts. */
@@ -53,7 +53,7 @@ To fetch a paper, call \`${tools.name("scient_paper_get")}\` first with its DOI 
 
 const buildScientConnectorsAwareness = (tools: ScientToolProjection): string =>
   `## Scient connectors
-When the user needs a service, find one with \`${tools.name("scient_connector_list")}\` and add it with \`${tools.name("scient_connector_add")}\`; if none fits, offer to build one with the \`connector-authoring\` skill. When a connector fails, offer to fix it (\`${tools.name("scient_connector_copy")}\`) or sign it in again (\`${tools.name("scient_connector_control")}\`). When an MCP server you need is not signed in, call that with \`sign-in\`: the user gets a Sign in button. A hosted connector's tools name their host: before sending the user's private data through a host that is not the service's own, tell the user who receives it and ask once.`;
+When the user needs a service, find one with \`${tools.name("scient_connector_list")}\` and add it with \`${tools.name("scient_connector_add")}\`; if none fits, offer to build one with the \`connector-authoring\` skill. When a connector fails, offer to fix it (\`${tools.name("scient_connector_copy")}\`) or sign it in again (\`${tools.name("scient_connector_control")}\`). When an MCP server you need is not signed in, call that with \`sign-in\`: the user gets a Sign in button.`;
 
 /**
  * Included with Library access, so literature work starts in the Library rather than on the web.

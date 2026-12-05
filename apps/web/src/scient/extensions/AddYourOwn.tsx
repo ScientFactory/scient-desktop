@@ -27,7 +27,7 @@ export function AddYourOwn({
   readonly kind?: ExtensionKind | undefined;
 }) {
   const gt = useGT();
-  const addLabel = gt("Add", { $context: "verb, adds an extension" });
+  const addLabel = gt({ context: "verb, adds an extension" })`Add`;
   const { environmentId, canWrite, callbackOrigin } = useExtensionsEnvironment();
   const startChat = useConnectorAgentChat(environmentId);
   const create =

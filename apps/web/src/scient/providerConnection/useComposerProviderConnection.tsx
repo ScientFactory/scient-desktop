@@ -63,12 +63,12 @@ export function useComposerProviderRuntimeUpdate(input: {
     preparingRuntimeUpdateInstanceId === selectedInstanceId ||
     activeSelectedProviderRuntimeUpdate !== null;
   const selectedProviderUpdateLabel = selectedProviderEntry
-    ? gt("Updating {provider}…", { provider: selectedProviderEntry.displayName })
-    : gt("Updating provider…");
+    ? gt`Updating ${{ provider: selectedProviderEntry.displayName }}…`
+    : gt`Updating provider…`;
   const providerRuntimeUpdateSendDisabledReason = selectedProviderIsUpdating
     ? selectedProviderEntry
-      ? gt("{provider} is updating.", { provider: selectedProviderEntry.displayName })
-      : gt("Provider is updating.")
+      ? gt`${{ provider: selectedProviderEntry.displayName }} is updating.`
+      : gt`Provider is updating.`
     : null;
   const getComposerModelDisabledReason = (instanceId: ProviderInstanceId, model: string) =>
     instanceId === selectedInstanceId && providerRuntimeUpdateSendDisabledReason
@@ -113,8 +113,8 @@ export function useComposerProviderRuntimeUpdate(input: {
       ? {
           statusLabel: selectedProviderUpdateLabel,
           triggerAriaLabel: selectedProviderEntry
-            ? gt("{provider} update in progress", { provider: selectedProviderEntry.displayName })
-            : gt("Provider update in progress"),
+            ? gt`${{ provider: selectedProviderEntry.displayName }} update in progress`
+            : gt`Provider update in progress`,
         }
       : {},
   };

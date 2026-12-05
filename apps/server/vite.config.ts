@@ -11,6 +11,9 @@ import packageJson from "./package.json" with { type: "json" };
 import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
 import { WeightedShardSequencer } from "./src/testUtils/weightedShardSequencer.ts";
 import pureUnitFiles from "./src/testUtils/pureUnitFiles.json" with { type: "json" };
+
+// NSIS install time tracks file count, not bytes.
+import { cliAssets } from "../../scripts/lib/cli-assets.ts";
 // WSL's plain Node cannot read inside asar; external packages must exist on disk.
 // Bundle everything except cli-external-packages exemptions to bound installer file count.
 import {
@@ -140,8 +143,8 @@ export default mergeConfig(
       outDir: packBootstrap ? "dist-exe" : packExecutable ? cliAssetDir : "dist",
       sourcemap: !packExecutable,
       clean: true,
-      // SEA can only resolve built-ins; keep dynamic imports inside each emitted module.
-      ...(packExecutable ? { outputOptions: { codeSplitting: false } } : {}),
+      // The SEA main can only resolve built-ins; bin.ts serves the CLI's chunks from SEA assets.
+      ...(packBootstrap ? { outputOptions: { codeSplitting: false } } : {}),
       ...(packMode === "1"
         ? {
             exe: {
@@ -153,7 +156,7 @@ export default mergeConfig(
                 useCodeCache: false,
                 // The bootstrap loads the embedded CLI with require(esm).
                 execArgv: ["--require-module"],
-                assets: { "binMain.mjs": NodePath.join(cliAssetDir, "binMain.mjs") },
+                assets: cliAssets(cliAssetDir),
               },
             },
           }

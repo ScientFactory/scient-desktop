@@ -43,13 +43,13 @@ function goalChipLabel(
 ): string {
   switch (goal.status) {
     case "active":
-      return working ? gt("Goal · running") : gt("Goal set");
+      return working ? gt`Goal · running` : gt`Goal set`;
     case "paused":
-      return gt("Goal paused");
+      return gt`Goal paused`;
     case "complete":
-      return gt("Goal done");
+      return gt`Goal done`;
     default:
-      return gt("Goal stopped");
+      return gt`Goal stopped`;
   }
 }
 
@@ -86,8 +86,8 @@ export const ComposerModeChips = memo(function ComposerModeChips(props: {
       aria-pressed
       aria-label={
         mode === "goal"
-          ? gt("{label}: your next message is sent as a goal. Click to cancel.", { label })
-          : gt("{label}: your next message is sent as a plan. Click to cancel.", { label })
+          ? gt`${{ label }}: your next message is sent as a goal. Click to cancel.`
+          : gt`${{ label }}: your next message is sent as a plan. Click to cancel.`
       }
       onClick={() => props.onModeChange(null)}
     >
@@ -102,7 +102,7 @@ export const ComposerModeChips = memo(function ComposerModeChips(props: {
   // A chip shows only while it means something: a mode picked from the / menu, a goal still
   // being worked on, or plan mode on in the agent.
   const goalChip = !props.supportsGoal ? null : props.mode === "goal" ? (
-    modeChip("goal", goal === null ? gt("Goal") : gt("New goal"), TargetIcon)
+    modeChip("goal", goal === null ? gt`Goal` : gt`New goal`, TargetIcon)
   ) : goal === null || goal.status === "complete" || onSendCommand === undefined ? null : (
     <Menu open={goalMenuOpen} onOpenChange={setGoalMenuOpen}>
       <MenuTrigger
@@ -124,16 +124,14 @@ export const ComposerModeChips = memo(function ComposerModeChips(props: {
         <div className="px-2 py-1.5 text-muted-foreground text-xs">{goal.objective}</div>
         <MenuSeparator />
         {presentProviderGoal(goal, props.working).canResume && !props.working ? (
-          <MenuItem
-            onClick={() => void onSendCommand("/goal resume", gt("Failed to resume goal."))}
-          >
+          <MenuItem onClick={() => void onSendCommand("/goal resume", gt`Failed to resume goal.`)}>
             <T>Resume goal</T>
           </MenuItem>
         ) : null}
         <MenuItem onClick={() => props.onModeChange("goal")}>
           <T>Set a new goal</T>
         </MenuItem>
-        <MenuItem onClick={() => void onSendCommand("/goal clear", gt("Failed to clear goal."))}>
+        <MenuItem onClick={() => void onSendCommand("/goal clear", gt`Failed to clear goal.`)}>
           <T>Clear goal</T>
         </MenuItem>
       </MenuPopup>
@@ -141,7 +139,7 @@ export const ComposerModeChips = memo(function ComposerModeChips(props: {
   );
 
   const planChip = !props.supportsPlan ? null : props.mode === "plan" ? (
-    modeChip("plan", gt("Plan", { $context: "noun, composer mode chip" }), ListChecksIcon)
+    modeChip("plan", gt({ context: "noun, composer mode chip" })`Plan`, ListChecksIcon)
   ) : !props.planMode || onSendCommand === undefined ? null : (
     <Menu open={planMenuOpen} onOpenChange={setPlanMenuOpen}>
       <MenuTrigger
@@ -150,7 +148,7 @@ export const ComposerModeChips = memo(function ComposerModeChips(props: {
             size={size}
             className={chipClassName}
             aria-pressed
-            aria-label={gt("Planning: the agent changes nothing until you approve a plan")}
+            aria-label={gt`Planning: the agent changes nothing until you approve a plan`}
           />
         }
       >
@@ -160,7 +158,7 @@ export const ComposerModeChips = memo(function ComposerModeChips(props: {
         </span>
       </MenuTrigger>
       <MenuPopup align="start" {...composerMenuProps}>
-        <MenuItem onClick={() => void onSendCommand("/plan off", gt("Failed to leave plan mode."))}>
+        <MenuItem onClick={() => void onSendCommand("/plan off", gt`Failed to leave plan mode.`)}>
           <T>Leave plan mode</T>
         </MenuItem>
       </MenuPopup>

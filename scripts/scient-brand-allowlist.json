@@ -411,35 +411,7 @@
   },
   {
     "path": "apps/web/src/components/clerk/T3ConnectUserProfilePage.tsx",
-    "line": "{t3Chat.pending === \"link\" ? gt(\"Opening…\") : gt(\"Link T3 Chat\")}",
-    "rules": ["bare-t3"],
-    "kind": "relay-gated",
-    "reason": "T3 Chat plan link: rendered only when the relay has T3CHAT_LINK_SECRET. Scient's relay has none, so it reports T3 Chat unavailable and this never shows."
-  },
-  {
-    "path": "apps/web/src/components/clerk/T3ConnectUserProfilePage.tsx",
     "line": "<T>Upgrade on T3 Chat</T>",
-    "rules": ["bare-t3"],
-    "kind": "relay-gated",
-    "reason": "T3 Chat plan link: rendered only when the relay has T3CHAT_LINK_SECRET. Scient's relay has none, so it reports T3 Chat unavailable and this never shows."
-  },
-  {
-    "path": "apps/web/src/components/cloud/TunnelUsage.tsx",
-    "line": "msg(\"Link T3 Chat Pro for up to {pro} tunnels, or Premier for up to {premier}.\", {",
-    "rules": ["bare-t3"],
-    "kind": "relay-gated",
-    "reason": "T3 Chat plan link: rendered only when the relay has T3CHAT_LINK_SECRET. Scient's relay has none, so it reports T3 Chat unavailable and this never shows."
-  },
-  {
-    "path": "apps/web/src/components/cloud/TunnelUsage.tsx",
-    "line": "msg(\"Upgrade to T3 Chat Pro for up to {pro} tunnels, or Premier for up to {premier}.\", {",
-    "rules": ["bare-t3"],
-    "kind": "relay-gated",
-    "reason": "T3 Chat plan link: rendered only when the relay has T3CHAT_LINK_SECRET. Scient's relay has none, so it reports T3 Chat unavailable and this never shows."
-  },
-  {
-    "path": "apps/web/src/components/cloud/TunnelUsage.tsx",
-    "line": "return resolve(msg(\"Upgrade to T3 Chat Premier for up to {premier} tunnels.\", { premier }));",
     "rules": ["bare-t3"],
     "kind": "relay-gated",
     "reason": "T3 Chat plan link: rendered only when the relay has T3CHAT_LINK_SECRET. Scient's relay has none, so it reports T3 Chat unavailable and this never shows."
@@ -460,22 +432,15 @@
   },
   {
     "path": "apps/web/src/components/cloud/TunnelUsage.tsx",
-    "line": "? gt(\"Switch to Tailscale or get more tunnels by linking your T3 Chat sub (sorry!)\")",
+    "line": "? gt`Switch to Tailscale or get more tunnels by linking your T3 Chat sub (sorry!)`",
     "rules": ["bare-t3"],
     "kind": "relay-gated",
     "reason": "T3 Chat plan link: rendered only when the relay has T3CHAT_LINK_SECRET. Scient's relay has none, so it reports T3 Chat unavailable and this never shows."
   },
   {
     "path": "apps/web/src/components/cloud/TunnelUsage.tsx",
-    "line": "? gt(\"Switch to Tailscale or get more tunnels by upgrading your T3 Chat sub (sorry!)\")",
+    "line": "? gt`Switch to Tailscale or get more tunnels by upgrading your T3 Chat sub (sorry!)`",
     "rules": ["bare-t3"],
-    "kind": "relay-gated",
-    "reason": "T3 Chat plan link: rendered only when the relay has T3CHAT_LINK_SECRET. Scient's relay has none, so it reports T3 Chat unavailable and this never shows."
-  },
-  {
-    "path": "packages/client-runtime/src/relay/errorPresentation.ts",
-    "line": "\"Relay refused the link: this account already has its maximum of {maxTunnels} managed tunnels. Unlink an environment, or link a paid T3 Chat account in your T3 Connect account settings on web or desktop. Pro raises the default limit to {pro} and Premier to {premier}.\",",
-    "rules": ["bare-t3", "t3-connect"],
     "kind": "relay-gated",
     "reason": "T3 Chat plan link: rendered only when the relay has T3CHAT_LINK_SECRET. Scient's relay has none, so it reports T3 Chat unavailable and this never shows."
   },
@@ -737,5 +702,40 @@
     "rules": ["bare-t3"],
     "kind": "api-name",
     "reason": "`T3` is the global API the workflow runtime gives every workflow script."
+  },
+  {
+    "path": "packages/client-runtime/src/relay/errorPresentation.ts",
+    "line": "msg`Relay refused the link: this account already has its maximum of ${{ maxTunnels: error.maxTunnels }} managed tunnels. Unlink an environment, or link a paid T3 Chat account in your T3 Connect account settings on web or desktop. Pro raises the default limit to ${{ pro: T3CHAT_PLAN_TUNNEL_LIMITS.pro }} and Premier to ${{ premier: T3CHAT_PLAN_TUNNEL_LIMITS.premier }}.`,",
+    "rules": ["bare-t3", "t3-connect"],
+    "kind": "relay-gated",
+    "reason": "T3 Chat plan link: rendered only when the relay has T3CHAT_LINK_SECRET. Scient's relay has none, so it reports T3 Chat unavailable and this never shows."
+  },
+  {
+    "path": "apps/web/src/components/clerk/T3ConnectUserProfilePage.tsx",
+    "line": "{t3Chat.pending === \"link\" ? gt`Opening…` : gt`Link T3 Chat`}",
+    "rules": ["bare-t3"],
+    "kind": "relay-gated",
+    "reason": "T3 Chat plan link: rendered only when the relay has T3CHAT_LINK_SECRET. Scient's relay has none, so it reports T3 Chat unavailable and this never shows."
+  },
+  {
+    "path": "apps/web/src/components/cloud/TunnelUsage.tsx",
+    "line": "msg`Link T3 Chat Pro for up to ${{ pro }} tunnels, or Premier for up to ${{ premier }}.`,",
+    "rules": ["bare-t3"],
+    "kind": "relay-gated",
+    "reason": "T3 Chat plan link: rendered only when the relay has T3CHAT_LINK_SECRET. Scient's relay has none, so it reports T3 Chat unavailable and this never shows."
+  },
+  {
+    "path": "apps/web/src/components/cloud/TunnelUsage.tsx",
+    "line": "msg`Upgrade to T3 Chat Pro for up to ${{ pro }} tunnels, or Premier for up to ${{ premier }}.`,",
+    "rules": ["bare-t3"],
+    "kind": "relay-gated",
+    "reason": "T3 Chat plan link: rendered only when the relay has T3CHAT_LINK_SECRET. Scient's relay has none, so it reports T3 Chat unavailable and this never shows."
+  },
+  {
+    "path": "apps/web/src/components/cloud/TunnelUsage.tsx",
+    "line": "return resolve(msg`Upgrade to T3 Chat Premier for up to ${{ premier }} tunnels.`);",
+    "rules": ["bare-t3"],
+    "kind": "relay-gated",
+    "reason": "T3 Chat plan link: rendered only when the relay has T3CHAT_LINK_SECRET. Scient's relay has none, so it reports T3 Chat unavailable and this never shows."
   }
 ]

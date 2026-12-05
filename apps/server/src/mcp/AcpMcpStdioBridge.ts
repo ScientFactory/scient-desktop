@@ -121,7 +121,6 @@ export const mcpToolSession = Effect.fn("AcpMcpStdioBridge.toolSession")(functio
       try: (signal) =>
         fetchImplementation(options.endpoint, {
           method: "POST",
-          redirect: "error",
           headers: { "content-type": "application/json", ...headers() },
           body: JSON.stringify(message),
           signal,
@@ -172,7 +171,6 @@ export const mcpToolSession = Effect.fn("AcpMcpStdioBridge.toolSession")(functio
           try: () =>
             fetchImplementation(options.endpoint, {
               method: "DELETE",
-              redirect: "error",
               headers: headers(),
             }),
           catch: bridgeError,
