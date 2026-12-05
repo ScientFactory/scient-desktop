@@ -878,50 +878,6 @@ async function iosSimulatorDataPath(udid: string): Promise<string> {
   return dataPath;
 }
 
-// SCIENT-FORK:START store-capture-locale
-// A runner-prepared simulator can boot in the Mac's region, so a Mac set to Israel adds a Hebrew
-// date to the lock screen. Store captures use US English: set it on the booted simulator and
-// reboot once so SpringBoard reads it.
-const IOS_STORE_LOCALE = "en_US";
-async function pinIosStoreLocale(udid: string): Promise<void> {
-  const current = await commandOutput("xcrun", [
-    "simctl",
-    "spawn",
-    udid,
-    "defaults",
-    "read",
-    "-g",
-    "AppleLocale",
-  ]).catch(() => "");
-  if (current.trim() === IOS_STORE_LOCALE) return;
-  await runCommand("xcrun", [
-    "simctl",
-    "spawn",
-    udid,
-    "defaults",
-    "write",
-    "-g",
-    "AppleLocale",
-    "-string",
-    IOS_STORE_LOCALE,
-  ]);
-  await runCommand("xcrun", [
-    "simctl",
-    "spawn",
-    udid,
-    "defaults",
-    "write",
-    "-g",
-    "AppleLanguages",
-    "-array",
-    "en-US",
-  ]);
-  await runCommand("xcrun", ["simctl", "shutdown", udid]);
-  await runCommand("xcrun", ["simctl", "boot", udid]);
-  await runCommand("xcrun", ["simctl", "bootstatus", udid, "-b"]);
-}
-// SCIENT-FORK:END store-capture-locale
-
 // Apple Intelligence posts persistent first-boot banners; mark readiness and clear queued CoreFollowUp notices.
 async function suppressIosSystemFollowUps(udid: string): Promise<void> {
   const dataPath = await iosSimulatorDataPath(udid);
@@ -1184,7 +1140,6 @@ async function captureIos(
   await suppressIosSystemFollowUps(simulator.udid);
   await runCommand("xcrun", ["simctl", "boot", simulator.udid]);
   await runCommand("xcrun", ["simctl", "bootstatus", simulator.udid, "-b"]);
-  await pinIosStoreLocale(simulator.udid);
   if (capture.device.orientation === "landscape") {
     await ensureIosFullScreenAppsMode(simulator.udid);
   }
