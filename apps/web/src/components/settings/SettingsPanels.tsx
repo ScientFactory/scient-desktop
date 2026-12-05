@@ -316,11 +316,16 @@ function AboutVersionSection() {
   };
   const buttonLabel =
     actionLabel[action] ?? statusLabel[updateState?.status ?? ""] ?? gt`Check for Updates`;
+  // SCIENT-FORK:START — About names the version on offer before Download or Install.
+  const offeredVersion = updateState?.downloadedVersion ?? updateState?.availableVersion ?? null;
   const description = isPreparingUpdate
     ? (updateState.message ?? gt`Preparing update…`)
     : action === "download" || action === "install"
-      ? gt`Update available.`
-      : (getDesktopUpdateDisabledReason(updateState, updatesDenial, messages) ??
+      ? offeredVersion
+        ? gt`Version ${{ version: offeredVersion }} is available.`
+        : gt`Update available.`
+      : // SCIENT-FORK:END
+        (getDesktopUpdateDisabledReason(updateState, updatesDenial, messages) ??
         gt`Current version of the application.`);
 
   return (

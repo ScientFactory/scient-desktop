@@ -1,6 +1,19 @@
 import { observeResize } from "~/lib/observeResize";
 import { afterEditorPaint } from "./afterEditorPaint";
 
+/**
+ * The row fits when nothing spills past its edge and no group that clips its own content, such as
+ * a status strip squeezed to nothing, is hiding a control.
+ */
+function fits(row: HTMLElement) {
+  if (row.scrollWidth > row.clientWidth + 1) return false;
+  for (const child of row.children) {
+    if (!(child instanceof HTMLElement) || child.scrollWidth <= child.clientWidth + 1) continue;
+    if (getComputedStyle(child).overflowX !== "visible") return false;
+  }
+  return true;
+}
+
 /** Fit responsive controls after paint, coalescing size and content notifications. */
 export function observeLatexHeaderFit(row: HTMLElement, steps: readonly string[]) {
   let disposed = false;
@@ -11,7 +24,7 @@ export function observeLatexHeaderFit(row: HTMLElement, steps: readonly string[]
     const hidden: string[] = [];
     row.dataset.fit = "";
     for (const step of steps) {
-      if (row.scrollWidth <= row.clientWidth + 1) break;
+      if (fits(row)) break;
       hidden.push(step);
       row.dataset.fit = hidden.join(" ");
     }

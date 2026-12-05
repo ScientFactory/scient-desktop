@@ -125,8 +125,10 @@ body {
   margin: 0 0 0.8em;
 }
 
+/* An ordered list whose markers reach two digits sets its own wider --list-gutter inline. */
 .scient-document :where(ul, ol) {
-  padding-inline-start: 1.6em;
+  --list-gutter: 0px;
+  padding-inline-start: max(1.6em, var(--list-gutter));
 }
 
 .scient-document li > :where(ul, ol) {

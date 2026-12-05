@@ -991,6 +991,53 @@ describe("the LaTeX surface on a document session", () => {
     });
   });
 
+  it("keeps every header control reachable when the panel is too narrow for one row", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    build.snapshot = {
+      logicalDocumentKey: "latex:paper.tex",
+      rootRelativePath: "paper.tex",
+      state: "failed",
+      diagnostics: [],
+      descriptor: null,
+      failureSummary: "Compiler failed.",
+      startedAtEpochMs: null,
+      finishedAtEpochMs: null,
+      toolchain: null,
+      pendingRerun: false,
+      visualSourceRevisions: {},
+    };
+    build.toolchain = {
+      kind: "tectonic",
+      executable: "tectonic",
+      version: "test",
+      probedAtEpochMs: 1,
+    };
+    // A side panel beside chat and the Files list, as on a 1024-pixel-wide window.
+    _fixture.container.style.width = "180px";
+    await mount(_fixture, "source");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+
+    const row = _fixture.container.querySelector<HTMLElement>(".scient-latex-toolbar")!;
+    const bounds = row.getBoundingClientRect();
+    const controls = [
+      row.querySelector<HTMLElement>('[aria-label="Build failed · View details"]')!,
+      row.querySelector<HTMLElement>('[aria-label="More actions"]')!,
+    ];
+    for (const control of controls) {
+      const box = control.getBoundingClientRect();
+      expect(box.width).toBeGreaterThan(0);
+      expect(box.right).toBeLessThanOrEqual(bounds.right + 0.5);
+      expect(box.bottom).toBeLessThanOrEqual(bounds.bottom + 0.5);
+      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      expect(control.contains(hit)).toBe(true);
+    }
+  });
+
   it("gives the source pane the session, so every keystroke has one owner", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

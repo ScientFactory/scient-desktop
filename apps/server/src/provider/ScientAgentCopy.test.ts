@@ -90,6 +90,14 @@ it("gives every provider's agent Scient's names, built from upstream's current c
     assert.include(text, "Scient", channel);
   }
   assert.include(agentText["MCP tools/list"], "scient_thread_launch");
+  assert.include(
+    SCIENT_ORCHESTRATION_INSTRUCTIONS,
+    "Services: connectors; app MCP settings only if asked: `scient_mcp_server_update`, never settings.json.",
+  );
+  assert.notInclude(
+    SCIENT_ORCHESTRATION_INSTRUCTIONS,
+    "Adding or changing an MCP server for Scient's agents",
+  );
 
   // A deliberate difference must still match upstream's text, or it silently stops applying.
   const upstream = [JSON.stringify(listedTools), T3_CODE_ORCHESTRATION_INSTRUCTIONS].join("\n");

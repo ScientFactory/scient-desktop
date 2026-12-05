@@ -139,8 +139,13 @@
     },
     {
       "path": "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts",
-      "anchor": "mcpSession.connectors",
+      "anchor": "McpProviderSession.connectorMcpServers(mcpSession",
       "purpose": "Deliver connectors to Codex as additional mcp_servers entries behind the session bearer."
+    },
+    {
+      "path": "apps/server/src/serverSettings.ts",
+      "anchor": "applyMcpServersPrecondition",
+      "purpose": "Apply an MCP server edit from Extensions only while that server is as the client saw it, inside the settings write lock (serverSettings.scient.test.ts)."
     },
     {
       "path": "apps/server/src/provider/Drivers/ClaudeDriver.ts",
@@ -345,6 +350,11 @@
   ],
   "scientMounts": [
     {
+      "path": ".github/workflows/managed-provider-runtime-update-provider.yml",
+      "anchor": "apps/server/src/scient/extensions/mcpServersPrecondition.ts",
+      "purpose": "Void provider runtime publications when the MCP server edit check their qualifications load changes."
+    },
+    {
       "path": "apps/server/src/orchestration-v2/Adapters/OmpAdapterV2.ts",
       "anchor": "mcp.connectors",
       "purpose": "Pass delivered connectors to the Oh My Pi bootstrap."
@@ -508,6 +518,11 @@
       "path": "apps/server/src/provider/ScientAwareness.ts",
       "anchor": "buildScientConnectorsAwareness",
       "purpose": "Offer agents to build a connector when none reaches a service, or to fix one that fails."
+    },
+    {
+      "path": "apps/server/src/provider/ScientAgentCopy.ts",
+      "anchor": "Services: connectors; app MCP settings only if asked",
+      "purpose": "Route service connections through Scient connectors and restrict scient_mcp_server_update to explicit app MCP settings edits."
     },
     {
       "path": "apps/server/src/scient/accounts/agent/connectorAuthoring.ts",

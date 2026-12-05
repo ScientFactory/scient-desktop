@@ -52,6 +52,8 @@ const engines = Tool.make("scient_transcription_engines", {
   parameters: InventoryInput,
 })
   .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.OpenWorld, false)
   .annotate(ScientOperation, operation("engines"));
 
 const start = Tool.make("scient_transcription_start", {
@@ -72,7 +74,11 @@ const start = Tool.make("scient_transcription_start", {
     providerInstanceId: StartRequest.fields.providerInstanceId,
     waitSeconds,
   }),
-}).annotate(ScientOperation, operation("start"));
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(ScientOperation, operation("start"));
 
 const status = Tool.make("scient_transcription_status", {
   ...schemas,
@@ -82,6 +88,8 @@ const status = Tool.make("scient_transcription_status", {
   parameters: Schema.Struct({ id: RevisionId, waitSeconds }),
 })
   .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.OpenWorld, false)
   .annotate(ScientOperation, operation("status"));
 
 const cancel = Tool.make("scient_transcription_cancel", {
@@ -89,7 +97,11 @@ const cancel = Tool.make("scient_transcription_cancel", {
   success: JobSummary,
   description: "Cancel a transcription job in this project and keep its committed windows.",
   parameters: Schema.Struct({ id: RevisionId }),
-}).annotate(ScientOperation, operation("cancel"));
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(ScientOperation, operation("cancel"));
 
 const list = Tool.make("scient_transcription_list", {
   ...schemas,
@@ -98,6 +110,8 @@ const list = Tool.make("scient_transcription_list", {
   parameters: Schema.Record(Schema.String, Schema.Never),
 })
   .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.OpenWorld, false)
   .annotate(ScientOperation, operation("list"));
 
 export const ScientTranscriptionToolkit = Toolkit.make(engines, start, status, cancel, list);

@@ -1,8 +1,10 @@
+import appCss from "../../index.css?inline";
 import {
   ConnectorId,
   type ConnectorSummary,
   type ConnectorTestResult,
   type DiscoverCatalog,
+  type McpServers,
   type DiscoverEntry,
   type DiscoverPage as DiscoverPageResult,
   ExtensionsError,
@@ -13,6 +15,7 @@ import {
   ProviderInstanceId,
   type ScientPluginSummary,
   type ServerProvider,
+  ServerSettingsError,
   type ProviderStoreEntry,
   type ProviderRuntimeSummary,
   type WhatsAppStatus,
@@ -56,6 +59,9 @@ vi.mock("../../components/ChatMarkdown", () => ({
 }));
 
 const state = vi.hoisted(() => ({
+  sharedServers: null as McpServers | null,
+  refusesStaleServers: true,
+  lockedSettings: [] as ReadonlyArray<string>,
   primaryEnvironmentId: "local" as string | null,
   /** The environment the settings scope picker selected; undefined means no scope. */
   scopeEnvironmentId: undefined as string | null | undefined,
@@ -97,6 +103,7 @@ const state = vi.hoisted(() => ({
   hash: "",
   navigate: vi.fn(),
   commands: {
+    settingsUpdate: vi.fn(),
     add: vi.fn(),
     update: vi.fn(),
     remove: vi.fn(),
@@ -162,6 +169,7 @@ vi.mock("../../state/server", async () => {
   return {
     providersIgnoringCheckedAtAtom: (environmentId: string) => environmentId,
     serverEnvironment: {
+      updateSettings: { name: "settingsUpdate" },
       refreshProviders: {
         permissionAtom: () => permission,
         // Commands run as Effects; the fakes below answer with a Promise of the settled result.
@@ -175,7 +183,19 @@ vi.mock("../../state/server", async () => {
 vi.mock("../../state/environments", () => ({
   usePrimaryEnvironmentId: () => state.primaryEnvironmentId,
   usePrimaryEnvironment: () => null,
-  useEnvironment: () => null,
+  useEnvironment: () => {
+    useStateVersion();
+    return state.sharedServers === null
+      ? null
+      : {
+          connection: { phase: "connected" },
+          serverConfig: {
+            mcpServersExpected: state.refusesStaleServers,
+            managedPolicy: { organization: "Example Corp", lockedSettings: state.lockedSettings },
+            settings: { mcpServers: state.sharedServers },
+          },
+        };
+  },
   useEnvironmentHttpBaseUrl: (environmentId: string | null) =>
     environmentId === null ? null : (state.httpBaseUrls[environmentId] ?? null),
 }));
@@ -220,6 +240,7 @@ vi.mock("../analytics/client", () => ({ useScientAnalyticsView: () => {} }));
 vi.mock("../../state/session", () => ({
   useEnvironmentScope: (_environmentId: string, scope: string) => {
     useStateVersion();
+    if (scope === "providers:manage") return state.canManageProviders;
     return scope === "settings:write" ? state.canWrite : state.canRead;
   },
   useEnvironmentsWithScope: () => new Set(),
@@ -742,6 +763,9 @@ function setup() {
   state.primaryEnvironmentId = "local";
   state.scopeEnvironmentId = undefined;
   state.httpBaseUrls = { local: "http://127.0.0.1:3773/" };
+  state.sharedServers = null;
+  state.refusesStaleServers = true;
+  state.lockedSettings = [];
   state.canWrite = true;
   state.canRead = true;
   state.refreshInventory
@@ -1494,6 +1518,142 @@ describe("Discover", () => {
 });
 
 describe("Installed", () => {
+  it("lists and changes settings servers beside connectors, with one way to add", async () => {
+    await using fixture = setup();
+    state.scopeEnvironmentId = "remote";
+    // The server asks only for providers:manage.
+    state.canWrite = false;
+    const mail = {
+      enabled: true,
+      transport: {
+        type: "http" as const,
+        url: "${MAIL_MCP_URL}",
+        headers: [{ name: "Authorization", sensitive: true, value: "", valueRedacted: true }],
+        oauth: {
+          clientId: "client",
+          clientSecret: { value: "", sensitive: true, valueRedacted: true },
+        },
+      },
+    };
+    const papers = {
+      enabled: false,
+      transport: { type: "stdio" as const, command: "uvx", args: ["papers", "my lab"], env: [] },
+    };
+    state.sharedServers = { papers, mail };
+    state.commands.settingsUpdate.mockResolvedValue({ _tag: "Success" });
+    const installed = (
+      <>
+        <style>{appCss}</style>
+        <InstalledPage />
+      </>
+    );
+    await fixture.render(installed);
+    const yours = page.getByRole("list", { name: "Yours" });
+    await expect.element(yours.getByText("uvx papers my lab")).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Add MCP server" }))
+      .not.toBeInTheDocument();
+
+    expect(fixture.row("papers").textContent).not.toContain("All agents");
+
+    const mailRow = page.elementLocator(fixture.row("mail"));
+    await expect.element(mailRow.getByRole("menuitem", { name: "Remove" })).toBeVisible();
+    await expect.element(mailRow.getByRole("menuitem", { name: "Edit" })).not.toBeInTheDocument();
+    await userEvent.click(mailRow.getByRole("menuitem", { name: "Turn off" }));
+    expect(state.commands.settingsUpdate).toHaveBeenLastCalledWith({
+      environmentId: "remote",
+      input: {
+        patch: {
+          mcpServers: { mail: { ...mail, enabled: false } },
+          mcpServersExpected: { mail },
+        },
+      },
+    });
+
+    const papersRow = page.elementLocator(fixture.row("papers"));
+    await userEvent.click(papersRow.getByRole("menuitem", { name: "Edit" }));
+    const command = page.getByLabelText("Command", { exact: true });
+    await expect.element(command).toHaveValue("uvx papers 'my lab'");
+    await userEvent.fill(command, "uvx papers 'other lab'");
+    await userEvent.click(page.getByRole("button", { name: "Save", exact: true }));
+    expect(state.commands.settingsUpdate).toHaveBeenLastCalledWith({
+      environmentId: "remote",
+      input: {
+        patch: {
+          mcpServers: {
+            papers: {
+              ...papers,
+              transport: { ...papers.transport, args: ["papers", "other lab"] },
+            },
+          },
+          mcpServersExpected: { papers },
+        },
+      },
+    });
+    await expect.element(command).not.toBeInTheDocument();
+    expect(state.commands.add).not.toHaveBeenCalled();
+
+    // Another client adds a key, then removes the server, while the form is open: the form keeps
+    // what was typed, sends the server it was opened on, and reports the refusal.
+    await userEvent.click(papersRow.getByRole("menuitem", { name: "Edit" }));
+    await userEvent.fill(command, "uvx other");
+    const env = [{ name: "TOKEN", sensitive: true, value: "", valueRedacted: true }];
+    state.sharedServers = { mail, papers: { ...papers, transport: { ...papers.transport, env } } };
+    await fixture.render(installed);
+    state.commands.settingsUpdate.mockResolvedValue({
+      _tag: "Failure",
+      cause: Cause.fail(
+        new ServerSettingsError({ settingsPath: "settings.json", operation: "mcp-server-changed" }),
+      ),
+    });
+    await userEvent.click(page.getByRole("button", { name: "Save", exact: true }));
+    await expect
+      .element(page.getByText("This server changed elsewhere, so nothing was saved."))
+      .toBeInTheDocument();
+    await expect.element(command).toHaveValue("uvx other");
+    state.sharedServers = { mail };
+    await fixture.render(installed);
+    await expect.element(command).toHaveValue("uvx other");
+    await userEvent.click(page.getByRole("button", { name: "Save", exact: true }));
+    await expect
+      .element(page.getByText("This server changed elsewhere, so nothing was saved."))
+      .toBeInTheDocument();
+    expect(state.commands.settingsUpdate).toHaveBeenLastCalledWith({
+      environmentId: "remote",
+      input: {
+        patch: {
+          mcpServers: {
+            papers: { ...papers, transport: { ...papers.transport, args: ["other"] } },
+          },
+          mcpServersExpected: { papers },
+        },
+      },
+    });
+  });
+
+  it.each([
+    ["the connection cannot manage providers", { canManageProviders: false }],
+    ["the server would save a stale change", { refusesStaleServers: false }],
+    ["a policy locks part of it", { lockedSettings: ["mcpServers.docs.transport"] }],
+  ])("shows settings servers without actions when %s", async (_reason, limits) => {
+    await using fixture = setup();
+    Object.assign(state, limits);
+    state.sharedServers = {
+      docs: {
+        enabled: true,
+        transport: { type: "http", url: "https://docs.example/mcp", headers: [] },
+      },
+    };
+    await fixture.render(<InstalledPage />);
+    await expect.element(page.getByText("https://docs.example/mcp")).toBeInTheDocument();
+    await expect
+      .element(page.getByRole("button", { name: "More for docs" }))
+      .not.toBeInTheDocument();
+    expect(fixture.row("docs").textContent?.includes("Managed by Example Corp.")).toBe(
+      state.lockedSettings.length > 0,
+    );
+  });
+
   it("lists WhatsApp while linking or linked and removes it when unlinked", async () => {
     await using fixture = setup();
     const device = { deviceName: "My Computer", platformSupported: true };
@@ -1750,6 +1910,12 @@ describe("Installed", () => {
     state.providersByEnvironment = {
       local: [...state.providersByEnvironment.local!, provider(pi, "pi", { displayName: "Pi" })],
     };
+    state.sharedServers = {
+      docs: {
+        enabled: true,
+        transport: { type: "http", url: "https://docs.example/mcp", headers: [] },
+      },
+    };
     await fixture.render(<InstalledPage />);
     const worksWith = fixture.container.querySelector<HTMLSelectElement>(
       'select[aria-label="Works with"]',
@@ -1762,11 +1928,13 @@ describe("Installed", () => {
     ]);
     await userEvent.selectOptions(worksWith, "claude");
     const forClaude = fixture.rowNames(fixture.section("Yours"));
-    expect(forClaude).toEqual(expect.arrayContaining(["superpowers", "Linear"]));
+    expect(forClaude).toEqual(expect.arrayContaining(["superpowers", "Linear", "docs"]));
     expect(forClaude).not.toContain("github");
 
     await userEvent.selectOptions(worksWith, "pi");
-    expect(fixture.rowNames(fixture.section("Yours"))).not.toContain("Linear");
+    const forPi = fixture.rowNames(fixture.section("Yours"));
+    expect(forPi).not.toContain("Linear");
+    expect(forPi).not.toContain("docs");
     expect(fixture.section("Yours").textContent).toContain("Pi cannot reach remote MCP servers.");
   });
 

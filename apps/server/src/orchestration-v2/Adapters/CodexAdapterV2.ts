@@ -1,8 +1,8 @@
 import { pipe } from "effect/Function";
 import { brokenRuntimeError } from "../../provider/providerCompatibility.ts";
-// SCIENT-FORK:START — plugin-scoped server policy preserves native plugin skills; card waits.
+// SCIENT-FORK:START — plugin-scoped server policy preserves native plugin skills; direct-only tools.
 import { codexPluginKeyConfig } from "../../provider/Drivers/PluginKeyProviderConfig.ts";
-import { SCIENT_PERSON_WAIT_TOOLS } from "../../provider/ScientPersonWaitTools.ts";
+import { SCIENT_CODEX_DIRECT_ONLY_TOOLS } from "../../mcp/ScientToolFacts.ts";
 // SCIENT-FORK:END
 import type { RuntimeCitationSource } from "@t3tools/contracts";
 import { extractCodexCitationSources } from "../../provider/codexCitations.ts";
@@ -1875,12 +1875,8 @@ const CODEX_T3_MCP_SERVERS: ReadonlySet<string> = new Set([
   CODEX_T3_MCP_SERVER,
   CODEX_T3_DIRECT_MCP_SERVER,
 ]);
-// SCIENT-FORK:START — tools that wait on the person's card are direct-only as well.
-const CODEX_DIRECT_ONLY_T3_TOOLS = [
-  "scient_thread_wait",
-  "delegate_task",
-  ...SCIENT_PERSON_WAIT_TOOLS,
-];
+// SCIENT-FORK:START — derived from ScientToolFacts (thread waits + person-wait cards).
+const CODEX_DIRECT_ONLY_T3_TOOLS: ReadonlyArray<string> = SCIENT_CODEX_DIRECT_ONLY_TOOLS;
 // SCIENT-FORK:END
 
 /** Names of the stdio MCP servers in a `config/read` config, the ones Codex starts per thread. */
@@ -1966,14 +1962,8 @@ export function codexThreadRuntimeParams(input: {
             // SCIENT-FORK:START Scient Extensions connectors (same session bearer, Scient proxy URL).
             // Each connector is its own `mcp_servers.<name>` override, like the owned server
             // above, so the user's MCP configuration stays in place beside them.
-            ...Object.fromEntries(
-              mcpSession.connectors.map((connector) => [
-                `mcp_servers.${mcpSession.pluginKeyServerNames?.[connector.serverName] === undefined ? connector.serverName : JSON.stringify(mcpSession.pluginKeyServerNames[connector.serverName])}`,
-                {
-                  url: connector.url,
-                  http_headers: { Authorization: mcpSession.authorizationHeader },
-                },
-              ]),
+            ...codexUserMcpServers(
+              McpProviderSession.connectorMcpServers(mcpSession, (name) => JSON.stringify(name)),
             ),
             ...Object.fromEntries(
               (mcpSession.pluginKeyStdioServers ?? []).map(({ serverName, ...config }) => [

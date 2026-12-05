@@ -81,6 +81,7 @@ import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
 // SCIENT-FORK:START
+import { applyMcpServersPrecondition } from "./scient/extensions/mcpServersPrecondition.ts";
 import {
   applyThreadSectionsPrecondition,
   withDeletedSections,
@@ -321,6 +322,24 @@ export function applyProviderInstanceMutation(
   }
   return { ...settings, providerInstances, projectSettingsOverrides };
 }
+
+// SCIENT-FORK: section and MCP server edits apply only to what they were based on. `seen` is
+// `current` as clients read it.
+const translateEdit = (
+  current: ServerSettings,
+  seen: ServerSettings,
+  patch: ServerSettingsPatch,
+  settingsPath: string,
+) =>
+  applyMcpServersPrecondition(
+    seen,
+    applyThreadSectionsPrecondition(seen, patch),
+    settingsPath,
+  ).pipe(
+    Effect.flatMap((applicable) =>
+      translateLegacyProviderSettingsPatch(current, applicable, settingsPath),
+    ),
+  );
 
 /** `settings` with one server in a project's overrides set, or removed with `null`; the rest is kept. */
 function setProjectMcpServer(
@@ -587,11 +606,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
 
   const updateSettings: WriteCatalog<ServerSettingsPatch> = (patch, deletedSections) =>
     updateTestSettings((currentSettings) =>
-      translateLegacyProviderSettingsPatch(
-        currentSettings,
-        applyThreadSectionsPrecondition(currentSettings, patch),
-        "test settings",
-      ).pipe(
+      translateEdit(currentSettings, currentSettings, patch, "test settings").pipe(
         Effect.map((translatedPatch) =>
           withDeletedSections(
             applyServerSettingsPatch(currentSettings, translatedPatch),
@@ -636,9 +651,10 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
               mutation,
               "test settings",
             );
-            const translatedPatch = yield* translateLegacyProviderSettingsPatch(
+            const translatedPatch = yield* translateEdit(
               currentSettings,
-              applyThreadSectionsPrecondition(currentSettings, patch),
+              currentSettings,
+              patch,
               "test settings",
             );
             const patched = applyServerSettingsPatch(currentSettings, translatedPatch);
@@ -2309,10 +2325,11 @@ const make = Effect.gen(function* () {
       ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
         // SCIENT-FORK:START — thread-section edits apply only to the catalog they were based on.
         Effect.andThen(
-          translateLegacyProviderSettingsPatch(
+          translateEdit(
             current,
             // Callers read the catalog with the administrator's locks applied.
-            applyThreadSectionsPrecondition(managed.applyLocks(current), patch),
+            managed.applyLocks(current),
+            patch,
             settingsPath,
           ),
         ),
@@ -2391,9 +2408,10 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             yield* ensureSecretProviderWritesAllowed(patch, settingsPath);
             yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
-            const translatedPatch = yield* translateLegacyProviderSettingsPatch(
+            const translatedPatch = yield* translateEdit(
               current,
-              applyThreadSectionsPrecondition(managed.applyLocks(current), patch),
+              managed.applyLocks(current),
+              patch,
               settingsPath,
             );
             const patched = applyServerSettingsPatch(current, translatedPatch);

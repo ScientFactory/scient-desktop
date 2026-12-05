@@ -209,14 +209,7 @@ it.effect("keeps the eager Claude list small and exposes Compute before discover
       .filter(({ tool }) => tool._meta?.["anthropic/alwaysLoad"] === true)
       .map(({ tool }) => tool.name)
       .toSorted();
-    expect(alwaysLoad).toEqual([
-      "request_secret",
-      "scient_background_wait",
-      ...SCIENT_EAGER_COMPUTE_TOOLS,
-      "scient_skill_load",
-      "scient_skills_list",
-      "send_to_user",
-    ]);
+    expect(alwaysLoad).toEqual([...SCIENT_ALWAYS_LOADED_TOOLS].toSorted());
     const exposure = McpToolExposure.make(
       () => [],
       () => Effect.void,

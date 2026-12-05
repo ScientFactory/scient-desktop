@@ -2313,6 +2313,7 @@ export const layerWsRpc = (
           threadFind: true,
           threadFindProgressive: true,
           secretProviderSettings: true,
+          mcpServersExpected: true, // SCIENT-FORK
           secretReferences: true,
           secretRequestReferences: true,
           featureFlags: {

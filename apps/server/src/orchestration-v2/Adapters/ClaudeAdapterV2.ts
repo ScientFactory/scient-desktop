@@ -10,6 +10,9 @@ import {
   makeClaudeWorkflowMembers,
 } from "../scient-provider/ClaudeWorkflowMemberPresentation.ts";
 import { buildScientAwareness } from "../../provider/ScientAwareness.ts";
+// SCIENT-FORK:START — derive Claude read-only allowlist from ScientToolFacts.
+import { CLAUDE_READ_ONLY_SCIENT_MCP_TOOLS } from "../../mcp/ScientToolCatalog.ts";
+// SCIENT-FORK:END
 import { CLAUDE_SCIENT_TOOL_PROJECTION } from "../../provider/ScientToolProjection.ts";
 // SCIENT-FORK:START Scient Extensions native inventory
 import {
@@ -3126,31 +3129,10 @@ export const readClaudeLaunchArgSettings = Effect.fn("ClaudeAdapterV2.readLaunch
 
 export const CLAUDE_T3_MCP_TOOL_WILDCARD = "mcp__scient__*";
 
-// Keep in sync with OrchestratorToolkit Tool.Readonly annotations; ClaudeAdapterV2.test.ts checks this.
-export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
-  "mcp__scient__orchestrator_capabilities",
-  "mcp__scient__list_scheduled_tasks",
-  "mcp__scient__scient_background_wait",
-  "mcp__scient__scient_thread_list",
-  // SCIENT-FORK:START — Scient's read-only handoff summary reader.
-  "mcp__scient__scient_handoff_summary_read",
-  // SCIENT-FORK:END
-  "mcp__scient__scient_thread_wait",
-  "mcp__scient__scient_worktree_status",
-  "mcp__scient__scient_worktree_list",
-  "mcp__scient__scient_project_list",
-  "mcp__scient__scient_project_read",
-  "mcp__scient__scient_thread_search",
-  "mcp__scient__scient_preview_list",
-  "mcp__scient__scient_environment_read",
-  "mcp__scient__scient_environment_links",
-  "mcp__scient__scient_mcp_servers_read",
-  "mcp__scient__scient_theme_read",
-  "mcp__scient__html_preview",
-  "mcp__scient__html_render",
-  "mcp__scient__send_to_user",
-  "mcp__scient__scient_submit_output",
-];
+// SCIENT-FORK:START — derived from ScientToolFacts: every read tool plus the three thread-post tools.
+export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> =
+  CLAUDE_READ_ONLY_SCIENT_MCP_TOOLS;
+// SCIENT-FORK:END
 
 // The name this adapter registers T3's MCP server under, and so the one Claude gives for it.
 // SCIENT-FORK: Scient registers its MCP server as `scient`.
@@ -3206,16 +3188,7 @@ export function claudeMcpQueryOverrides(input: {
         timeout: CLAUDE_T3_MCP_TOOL_TIMEOUT_MS,
       },
       // SCIENT-FORK:START Scient Extensions connectors (same session bearer, Scient proxy URL)
-      ...Object.fromEntries(
-        session.connectors.map((connector) => [
-          session.pluginKeyServerNames?.[connector.serverName] ?? connector.serverName,
-          {
-            type: "http" as const,
-            url: connector.url,
-            headers: { Authorization: session.authorizationHeader },
-          },
-        ]),
-      ),
+      ...claudeUserMcpServers(McpProviderSession.connectorMcpServers(session)),
       ...Object.fromEntries(
         (session.pluginKeyStdioServers ?? []).map(({ serverName, ...config }) => [
           serverName,

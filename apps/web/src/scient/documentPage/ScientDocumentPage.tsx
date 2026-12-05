@@ -31,11 +31,13 @@ import { renderCachedScientMath } from "../math/ScientMath";
 import { scientMathMarkdownText, scientMathRemarkPluginsForMessage } from "../math/scientMathText";
 import { isScientMathCodeClassName } from "../math/scientWordsMath";
 import { resolveScientRichFenceKind } from "../presentation/scientRichFenceKind";
+import { orderedListGutter, type MarkerFont } from "../markdown/orderedListGutter";
 import { SCIENT_DOCUMENT_REMARK_PLUGINS } from "../markdown/scientMarkdownProfiles";
 import type { DocumentPageTracker } from "./documentPageReadiness";
 import {
   DOCUMENT_FONT_SANITIZE_ATTRIBUTES,
   documentFontFamilyCss,
+  documentMarkerFont,
   documentFontOfMarkdown,
   rehypeApplyFontSpans,
   rehypeMarkFontSpans,
@@ -57,6 +59,7 @@ interface DocumentPageContext {
   readonly assets: ReadonlyMap<string, ScientDocumentPageAsset>;
   readonly assetBaseUrl: URL;
   readonly katex: KatexRuntime;
+  readonly markerFont: MarkerFont;
   readonly tracker: DocumentPageTracker;
 }
 
@@ -483,6 +486,18 @@ const COMPONENTS = {
     // Paper cannot collapse; details print expanded.
     return <details open>{children}</details>;
   },
+  ol: function DocumentOrderedList({ node, style, ...props }) {
+    const { markerFont } = useDocumentPage();
+    const itemValues = (node?.children ?? []).flatMap((child) =>
+      child.type === "element" && child.tagName === "li"
+        ? [child.properties.value == null ? null : Number(child.properties.value)]
+        : [],
+    );
+    const gutter = orderedListGutter(Number(props.start ?? 1), itemValues, "decimal", markerFont);
+    const listStyle =
+      gutter === null ? style : ({ ...style, "--list-gutter": gutter } as CSSProperties);
+    return <ol {...props} style={listStyle} />;
+  },
   table: function DocumentTable({ node: _node, children, dir }) {
     return (
       <div className="scient-document-table">
@@ -515,6 +530,7 @@ export function ScientDocumentPage(props: ScientDocumentPageProps) {
     assets: new Map(input.assets.map((asset) => [asset.id, asset])),
     assetBaseUrl: props.inputUrl,
     katex: props.katex,
+    markerFont: documentMarkerFont(documentFont.fontFamily),
     tracker,
   };
   const rehypePlugins: NonNullable<ReactMarkdownOptions["rehypePlugins"]> = [

@@ -2130,6 +2130,8 @@ export const ServerSettingsOperation = Schema.Literals([
   // SCIENT-FORK:START — Scient Accounts: keep a removed agent's keys before its secrets are deleted.
   "keep-removed-agent-keys",
   // SCIENT-FORK:END
+  // SCIENT-FORK: only a patch with `mcpServersExpected` gets this.
+  "mcp-server-changed",
 ]);
 export type ServerSettingsOperation = typeof ServerSettingsOperation.Type;
 
@@ -2155,6 +2157,10 @@ export class ServerSettingsError extends Schema.TaggedError<ServerSettingsError>
   override get message(): string {
     if (this.operation === "write-managed-setting") {
       return `${this.managedSetting ?? "This setting"} is managed by ${this.managedBy ?? "your organization"} and cannot be changed.`;
+    }
+    // SCIENT-FORK: an edit based on an older copy of an MCP server.
+    if (this.operation === "mcp-server-changed") {
+      return "This server changed elsewhere, so nothing was saved.";
     }
     // SCIENT-FORK:START — Scient Accounts: keep a removed agent's keys before its secrets are deleted.
     if (this.operation === "keep-removed-agent-keys") {
@@ -2195,6 +2201,8 @@ export const ServerSettingsPatch = Schema.Struct({
   threadSections: Schema.optionalKey(ThreadSections),
   threadSectionsGeneralIndex: Schema.optionalKey(NonNegativeInt),
   threadSectionsExpected: Schema.optionalKey(ThreadSectionsPrecondition),
+  /** Fails the patch with `mcp-server-changed` unless each server is still as the client saw it. */
+  mcpServersExpected: Schema.optionalKey(McpServers),
   threadSectionsDeleteEmptyAfterDays: Schema.optionalKey(Schema.NullOr(SidebarAutoSettleAfterDays)),
   scientCloudSyncEnabled: Schema.optionalKey(Schema.Boolean),
   // SCIENT-FORK:END
@@ -2502,7 +2510,8 @@ export function requiredScopesForServerSettingsPatch(
       key === "textGenerators" ||
       key === "secretProviders" ||
       // A server is a command T3 runs for every agent, like a provider binary.
-      key === "mcpServers"
+      key === "mcpServers" ||
+      key === "mcpServersExpected" // SCIENT-FORK
     ) {
       changesProviders = true;
     } else {

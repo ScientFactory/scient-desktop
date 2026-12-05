@@ -605,6 +605,11 @@
       "purpose": "Tools that wait for a person's card are direct-only on Codex, and each card closes before the calling agent would drop the call."
     },
     {
+      "path": "apps/server/src/mcp/ScientToolFacts.ts",
+      "anchor": "scient_account_add",
+      "purpose": "Declare account, connector, and paper tool facts (core load, person-wait cards, and local/external boundaries) once."
+    },
+    {
       "path": "apps/server/src/scient/extensions/PluginKeySessionCache.ts",
       "anchor": "bindingRevision",
       "purpose": "Keep Redacted plugin keys in memory per credential, invalidate through the lock-free Accounts epoch and changes feed, and throttle allowed audit only."
