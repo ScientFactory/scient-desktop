@@ -23,10 +23,9 @@ import * as DateTime from "effect/DateTime";
 import { emptyProjection } from "../ProjectionStore.ts";
 import {
   freezeConversationForkNativeSource,
-  frozenForkClonesHead,
   frozenForkDecisionSource,
   frozenForkPortableReason,
-  frozenForkSourceChanged,
+  frozenForkRunStarted,
 } from "./ConversationForkNativeSource.ts";
 import { CodexProviderCapabilitiesV2 } from "../Adapters/CodexAdapterV2.ts";
 import type { ConversationForkSource } from "./ConversationForkPlan.ts";
@@ -513,40 +512,26 @@ it("keeps undone turns for the clone once an undo moved the source to a new sess
   assert.deepEqual(turnIds(moved), [ProviderTurnId.make("turn-1"), ProviderTurnId.make("turn-2")]);
 });
 
-it("checks the source after a clone only when the clone copies the whole session", () => {
-  const source = fixture();
-  const view = (projection: typeof source.projection) => ({
-    runs: projection.runs,
+it("keeps a clone unless a source run started while it was made", () => {
+  const { projection } = fixture();
+  const view = (runs: typeof projection.runs) => ({
+    runs,
     attempts: projection.attempts,
     providerThreads: projection.providerThreads,
     providerTurns: projection.providerTurns,
   });
-  const latest = freezeConversationForkNativeSource(source);
-  const first = freezeConversationForkNativeSource({
-    ...source,
-    retainedSourceItems: source.retainedSourceItems.slice(0, 1),
-    boundaryRunId: RunId.make("run-1"),
-  });
-  if (latest.strategy !== "native_fork") return assert.fail(latest.reason);
-  if (first.strategy !== "native_fork") return assert.fail(first.reason);
-  const live = view(source.projection);
-  // Turn 2 follows the first response, so every agent cuts the clone before it.
-  assert.isFalse(frozenForkClonesHead(first.frozenSource, live));
-  assert.isTrue(frozenForkClonesHead(latest.frozenSource, live));
-  const started = {
-    ...live,
-    runs: [
-      ...live.runs,
-      { ...live.runs[1]!, id: RunId.make("run-3"), ordinal: 3, status: "starting" as const },
-    ],
-  };
-  const settled = {
-    ...live,
-    runs: [live.runs[0]!, { ...live.runs[1]!, status: "rolled_back" as const }],
-  };
-  assert.isFalse(frozenForkSourceChanged(live, view(source.projection)));
-  assert.isTrue(frozenForkSourceChanged(live, started));
-  assert.isTrue(frozenForkSourceChanged(live, settled));
+  const [first, second] = projection.runs;
+  const third = { ...second!, id: RunId.make("run-3"), ordinal: 3 };
+  const before = view([first!, second!, { ...third, status: "running" as const }]);
+  assert.isFalse(frozenForkRunStarted(before, before));
+  // A run that was already running only finished: a busy Codex or Claude fork keeps its clone.
+  assert.isFalse(
+    frozenForkRunStarted(before, view([first!, second!, { ...third, status: "completed" }])),
+  );
+  const fourth = { ...second!, id: RunId.make("run-4"), ordinal: 4, status: "starting" as const };
+  assert.isTrue(frozenForkRunStarted(before, view([...before.runs, fourth])));
+  const queued = view([first!, second!, { ...third, status: "queued" as const }]);
+  assert.isTrue(frozenForkRunStarted(queued, before));
 });
 
 it("forks a busy source natively only when the agent can fork while its conversation runs", () => {

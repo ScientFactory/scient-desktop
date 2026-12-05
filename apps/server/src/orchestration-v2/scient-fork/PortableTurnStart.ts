@@ -24,10 +24,9 @@ import type {
 import type { ProviderTurnStartError } from "../ProviderTurnStartService.ts";
 import type { ContextHandoffItem } from "./ContextHistoryCandidates.ts";
 import {
-  frozenForkClonesHead,
   frozenForkDecisionSource,
   frozenForkPortableReason,
-  frozenForkSourceChanged,
+  frozenForkRunStarted,
 } from "./ConversationForkNativeSource.ts";
 
 /** Read turn-start history without rolled-back runs. A failed read on the last start
@@ -118,6 +117,8 @@ export const startFrozenConversationFork = Effect.fn(
   } = input;
   const frozen = nativeForkTransfer.frozenSource;
   let nativeForkFailure: string | undefined;
+  // Like T3 after a failed native fork: an adapter may still serve the clone it made (ACP).
+  let cloneAttempted = false;
   // The source may have moved on since dispatch: decide again from its conversation now, with
   // the fork support this session negotiated.
   const readDecisionSource =
@@ -145,6 +146,7 @@ export const startFrozenConversationFork = Effect.fn(
     decisionSource,
   });
   if (portableReason === undefined && frozen !== undefined && decisionSource !== undefined) {
+    cloneAttempted = true;
     const forked = yield* Effect.result(
       session.forkThread({
         sourceProviderThread: frozen.sourceProviderThread,
@@ -155,16 +157,13 @@ export const startFrozenConversationFork = Effect.fn(
         runtimePolicy: resolvedRuntimePolicy,
       }),
     );
-    // A head clone copies all the session holds by the time it runs, so it is kept only when
-    // the source's runs stood still while it ran.
-    const settled =
-      forked._tag === "Success" && frozenForkClonesHead(frozen, decisionSource)
-        ? yield* readDecisionSource
-        : decisionSource;
+    // An adapter may copy all the session holds when it clones (Pi, Kiro), so the clone is kept
+    // only when no source run started while it ran.
+    const settled = forked._tag === "Success" ? yield* readDecisionSource : decisionSource;
     if (
       forked._tag === "Success" &&
       settled !== undefined &&
-      !frozenForkSourceChanged(decisionSource, settled)
+      !frozenForkRunStarted(decisionSource, settled)
     )
       return { providerThread: forked.success, portableHandoff: undefined };
     if (!(yield* input.stillStarting))
@@ -192,6 +191,7 @@ export const startFrozenConversationFork = Effect.fn(
       modelSelection: run.modelSelection,
       runtimePolicy: resolvedRuntimePolicy,
       providerSessionId,
+      ...(cloneAttempted ? { forceNewNativeThread: true } : {}),
       existingProviderThread: {
         ...providerThread,
         nativeThreadRef: null,

@@ -2436,6 +2436,8 @@ const runForkWithFailingNativeSource = (
   const modelSelection = { instanceId, model: "test-model" };
   const started = Deferred.makeUnsafe<ProviderAdapter.ProviderAdapterV2TurnInput>();
   let forkCalls = 0;
+  // SCIENT-FORK: the fallback asks for a fresh native session after a clone attempt.
+  let forcedNewThreads = 0;
   const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
     instanceId,
     driver,
@@ -2461,14 +2463,20 @@ const runForkWithFailingNativeSource = (
             lastError: null,
           },
           events: Stream.never,
-          ensureThread: ({ threadId, existingProviderThread }) =>
-            Effect.succeed({
-              ...existingProviderThread!,
-              appThreadId: threadId,
-              nativeThreadRef: { driver, nativeId: "native-fresh-fork", strength: "strong" },
-              status: "idle",
-              updatedAt: now,
-            }),
+          // SCIENT-FORK:START
+          ensureThread: ({ threadId, existingProviderThread, forceNewNativeThread }) =>
+            Effect.sync(() => {
+              if (forceNewNativeThread === true) forcedNewThreads += 1;
+            }).pipe(
+              Effect.as({
+                ...existingProviderThread!,
+                appThreadId: threadId,
+                nativeThreadRef: { driver, nativeId: "native-fresh-fork", strength: "strong" },
+                status: "idle",
+                updatedAt: now,
+              }),
+            ),
+          // SCIENT-FORK:END
           resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
           startTurn: (turn) => Deferred.succeed(started, turn).pipe(Effect.asVoid),
           steerTurn: () => Effect.void,
@@ -2696,7 +2704,8 @@ const runForkWithFailingNativeSource = (
       [],
     );
     assert.equal(projection.runs[0]?.status, "running");
-    return { projection, turn: yield* Deferred.await(started), forkCalls };
+    // SCIENT-FORK: forcedNewThreads
+    return { projection, turn: yield* Deferred.await(started), forkCalls, forcedNewThreads };
   }).pipe(
     Effect.provide(
       ProviderReplayHarness.layerWithRegistry(
@@ -2890,8 +2899,8 @@ it.effect(
     }),
 );
 
-// The clone copies the whole source session here: no turn follows the fork point. The start
-// reads the source before and after it; `laterRunFrom` adds a source run from that read on.
+// The start reads the source before and after the clone; `laterRunFrom` adds a source run from
+// that read on. No turn follows the fork point, so Pi and Kiro would copy that run's prompt.
 const runForkWhileSourceStarts = (laterRunFrom: number) => {
   let decisionReads = 0;
   return runForkWithFailingNativeSource(0, {
@@ -2923,7 +2932,7 @@ const runForkWhileSourceStarts = (laterRunFrom: number) => {
   }).pipe(Effect.map((result) => ({ ...result, decisionReads })));
 };
 
-it.effect("a fork keeps its whole-session clone while the source stays still", () =>
+it.effect("a fork keeps its native clone while no source run starts", () =>
   Effect.gen(function* () {
     const { projection, forkCalls, decisionReads } = yield* runForkWhileSourceStarts(
       Number.POSITIVE_INFINITY,
@@ -2934,10 +2943,12 @@ it.effect("a fork keeps its whole-session clone while the source stays still", (
   }),
 );
 
-it.effect("a fork drops its whole-session clone when the source starts a run meanwhile", () =>
+it.effect("a fork drops its native clone when a source run starts meanwhile", () =>
   Effect.gen(function* () {
-    const { projection, forkCalls } = yield* runForkWhileSourceStarts(2);
+    const { projection, forkCalls, forcedNewThreads } = yield* runForkWhileSourceStarts(2);
     assert.equal(forkCalls, 1);
+    // ACP keeps serving a clone it made unless asked for a new session.
+    assert.equal(forcedNewThreads, 1);
     assert.equal(projection.contextTransfers[0]?.resolution?.strategy, "portable_context");
     assert.include(projection.contextTransfers[0]?.portableReason ?? "", "moved on");
     assert.isNull(projection.providerThreads[0]?.forkedFrom);
