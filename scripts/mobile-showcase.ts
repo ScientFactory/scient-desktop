@@ -993,10 +993,10 @@ async function iosAppContainer(udid: string): Promise<string> {
 // SCIENT-FORK:START ios-failure-evidence
 // A scene timeout used to leave nothing to inspect: cleanup shuts the simulator down. Keep its
 // screen and the app log for the workflow's failure artifact.
-async function saveIosFailureEvidence(udid: string, scene: ShowcaseScene): Promise<void> {
+async function saveIosFailureEvidence(udid: string, label: string): Promise<void> {
   const directory = NodePath.join(REPO_ROOT, "artifacts/showcase-failure");
   await NodeFSP.mkdir(directory, { recursive: true });
-  const prefix = NodePath.join(directory, `${udid}-${scene}`);
+  const prefix = NodePath.join(directory, `${udid}-${label}`);
   await runCommand("xcrun", ["simctl", "io", udid, "screenshot", `${prefix}.png`]).catch(
     () => undefined,
   );
@@ -1243,13 +1243,11 @@ async function captureIos(
         const isLastAttempt = attempt === 1;
         try {
           // A fresh Expo build can spend over 30 s applying a bundled update; killing it returns to the launcher.
-          await waitForScene(120_000);
+          await waitForScene(isLastAttempt ? 120_000 : 240_000);
           break;
         } catch (error) {
-          if (isLastAttempt) {
-            await saveIosFailureEvidence(simulator.udid, scene);
-            throw error;
-          }
+          await saveIosFailureEvidence(simulator.udid, `${scene}-attempt${attempt + 1}`);
+          if (isLastAttempt) throw error;
           await launchShowcaseApp(true);
         }
       }
