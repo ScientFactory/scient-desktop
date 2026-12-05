@@ -1,9 +1,18 @@
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+
+import {
+  selectActiveRightPanelSurface,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "~/rightPanelStore";
 import { render } from "../../../test/render";
 import { SidebarProvider } from "../../components/ui/sidebar";
 import { TooltipProvider } from "../../components/ui/tooltip";
+import { scientRecordingsSurface } from "../rightPanel/surfaces";
 import { SidebarNavRail } from "./SidebarNavRail";
 
 const HIDDEN_ENTRIES_KEY = "t3code.hiddenNavigationEntries";
@@ -25,11 +34,24 @@ vi.mock("../cloud/cloudConversationsAvailable", () => ({
 vi.mock("../../components/clerk/T3ConnectSidebarSignIn", () => ({
   T3ConnectRailAccount: () => null,
 }));
+const scratch = vi.hoisted(() => ({ available: false }));
 vi.mock("../../hooks/useScratchProject", () => ({
-  useScratchProject: () => ({ scratchEnvironmentId: () => null }),
+  useScratchProject: () => ({
+    scratchEnvironmentId: () => (scratch.available ? "local" : null),
+    openScratchProject: async () => ({
+      environmentId: "local",
+      id: "scratch",
+      workspaceRoot: "/scratch",
+      title: "Scratch",
+    }),
+  }),
+}));
+vi.mock("../../state/session", async (original) => ({
+  ...(await original<typeof import("../../state/session")>()),
+  readPreparedConnection: () => ({}),
 }));
 vi.mock("../../hooks/useHandleNewThread", () => ({
-  useNewThreadHandler: () => async () => null,
+  useNewThreadHandler: () => async () => ({ threadId: "sessions-thread" }),
 }));
 
 async function renderRail(hidden: readonly string[]) {
@@ -67,6 +89,7 @@ it("opens issues from Code review when pull requests are hidden", async () => {
 });
 
 it("names Collections on hover and opens Sessions as a tab, not a page", async () => {
+  scratch.available = true;
   await using _rail = await renderRail([]);
   const collections = page.getByRole("button", { name: "Collections" });
   await userEvent.hover(collections);
@@ -74,6 +97,21 @@ it("names Collections on hover and opens Sessions as a tab, not a page", async (
   await expect.element(page.getByText("Collections", { exact: true })).toBeVisible();
   await userEvent.click(collections);
   await userEvent.click(page.getByRole("menuitem", { name: "Sessions" }));
-  // Sessions opens in a tab beside a chat, as the Library and Podcasts do.
+  // Sessions opens in a full-width tab beside a new thread, as the Library and Podcasts do.
+  const ref = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("sessions-thread"));
+  await expect
+    .poll(() => selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, ref))
+    .toEqual(scientRecordingsSurface());
+  expect(
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).maximized,
+  ).toBe(true);
   expect(navigate).not.toHaveBeenCalled();
+});
+
+it("opens the Sessions page when there is no scratch folder for the tab", async () => {
+  scratch.available = false;
+  await using _rail = await renderRail([]);
+  await userEvent.click(page.getByRole("button", { name: "Collections" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Sessions" }));
+  expect(navigate).toHaveBeenCalledWith({ to: "/recordings" });
 });
