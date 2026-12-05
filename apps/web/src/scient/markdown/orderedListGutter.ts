@@ -16,22 +16,35 @@ const ROMAN: ReadonlyArray<readonly [number, string]> = [
   [1, "i"],
 ];
 
-/** Letter widths in `ch`: `i` and `l` about half, `m` and `w` about one and a half. */
-function lettersWidth(letters: string): number {
-  return [...letters].reduce(
-    (width, letter) => width + ("il".includes(letter) ? 0.5 : "mw".includes(letter) ? 1.5 : 1),
-    0,
-  );
+/** How wide a font draws a list marker's characters, in `ch`. */
+export interface MarkerFont {
+  /** A digit's or lowercase letter's width. */
+  readonly width: (character: string) => number;
+  /** The width of the `. ` after a marker, or `null` when only an upper bound (2) is known. */
+  readonly suffix: number | null;
 }
 
-/** A marker's width in `ch`, without its `. `. */
-function markerWidth(number: number, style: OrderedListMarkerStyle): number {
+/** Typical proportional fonts: digits 1ch, `i` and `l` about half, `m` and `w` one and a half. */
+export const PROPORTIONAL_MARKER_FONT: MarkerFont = {
+  width: (character) => ("il".includes(character) ? 0.5 : "mw".includes(character) ? 1.5 : 1),
+  suffix: null,
+};
+
+/** Every character one `ch` wide. */
+export const MONOSPACE_MARKER_FONT: MarkerFont = { width: () => 1, suffix: 2 };
+
+function charactersWidth(characters: string, font: MarkerFont): number {
+  return [...characters].reduce((width, character) => width + font.width(character), 0);
+}
+
+/** A marker's characters, without its `. `. */
+function markerText(number: number, style: OrderedListMarkerStyle): string {
   if (style === "lower-alpha" && number >= 1) {
     let letters = "";
     for (let rest = number; rest > 0; rest = Math.floor((rest - 1) / 26)) {
       letters = String.fromCharCode(97 + ((rest - 1) % 26)) + letters;
     }
-    return lettersWidth(letters);
+    return letters;
   }
   // Browsers fall back to decimal outside the range Roman numerals cover.
   if (style === "lower-roman" && number >= 1 && number <= 3999) {
@@ -43,27 +56,37 @@ function markerWidth(number: number, style: OrderedListMarkerStyle): number {
         rest -= value;
       }
     }
-    return lettersWidth(roman);
+    return roman;
   }
-  return String(number).length;
+  return String(number);
+}
+
+/** Rounded up to a tenth, so a measured width still fits. */
+function chs(width: number): string {
+  return `${Math.ceil(width * 10 - 1e-9) / 10}ch`;
 }
 
 /**
- * The `--list-gutter` an ordered list needs once a marker is two characters wide, as T3's chat
- * sizes decimal lists: the `. ` after a marker is at most two characters wide in any font. Narrower
- * lists keep each surface's own indent. A `null` item value continues the count.
+ * An ordered list's `--list-gutter`. With two-character markers, T3's chat gutter: the widest marker
+ * plus 2ch, the most a `. ` takes. With one-character markers, their exact width when the font's
+ * `. ` is known, else none (each surface's indent is wider). A `null` item value continues the count.
  */
 export function orderedListGutter(
   start: number,
   itemValues: ReadonlyArray<number | null>,
   style: OrderedListMarkerStyle = "decimal",
+  font: MarkerFont = PROPORTIONAL_MARKER_FONT,
 ): string | null {
   let number = Number.isFinite(start) ? Math.trunc(start) : 1;
   let widest = 0;
+  let longest = 0;
   for (const value of itemValues) {
     if (value !== null && Number.isFinite(value)) number = Math.trunc(value);
-    widest = Math.max(widest, markerWidth(number, style));
+    const text = markerText(number, style);
+    widest = Math.max(widest, charactersWidth(text, font));
+    longest = Math.max(longest, text.length);
     number += 1;
   }
-  return widest >= 2 ? `${widest + 2}ch` : null;
+  if (longest >= 2) return chs(widest + 2);
+  return longest === 0 || font.suffix === null ? null : chs(widest + font.suffix);
 }

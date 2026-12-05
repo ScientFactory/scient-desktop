@@ -560,6 +560,22 @@ describe("ScientDocumentPage", () => {
     for (const list of lists) expect(orderedListMarkerOverhang(list)).toBeLessThanOrEqual(0);
   });
 
+  it("fits list markers in a monospace document font", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+    const { article } = await renderPage(
+      _fixture,
+      input("---\nmainfont: Courier New\n---\n\n1. One\n2. Two\n\nBetween\n\n9. Nine\n10. Ten\n"),
+    );
+    await document.fonts.ready;
+    const lists = [...article.querySelectorAll("ol")];
+    expect(getComputedStyle(lists[0]!).fontFamily).toContain("Courier New");
+    expect(lists.map((list) => list.children.length)).toEqual([2, 2]);
+    // Markers fit exactly: allow one layout unit of rounding.
+    for (const list of lists) expect(orderedListMarkerOverhang(list)).toBeLessThanOrEqual(1 / 64);
+  });
+
   it("uses the conversation layout and the resolved text direction", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));

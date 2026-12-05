@@ -20,7 +20,6 @@ interface DirectionPresentationState {
   readonly direction: FixedContentDirection;
   readonly decorations: DecorationSet;
   readonly headingDirections: ReadonlyMap<ProseMirrorNode, FixedContentDirection>;
-  readonly topLevelNodes: ReadonlySet<ProseMirrorNode>;
 }
 
 interface DirectionContext {
@@ -339,10 +338,8 @@ function buildDirectionPresentation(document: ProseMirrorNode): DirectionPresent
   const direction = resolveScientMarkdownDocumentDirection(document);
   const headingDirections = resolveHeadingDirections(document, direction);
   const decorations: Decoration[] = [];
-  const topLevelNodes = new Set<ProseMirrorNode>();
 
   document.forEach((child, offset) => {
-    topLevelNodes.add(child);
     addNodeDecorations(
       child,
       offset,
@@ -356,8 +353,31 @@ function buildDirectionPresentation(document: ProseMirrorNode): DirectionPresent
     direction,
     decorations: DecorationSet.create(document, decorations),
     headingDirections,
-    topLevelNodes,
   };
+}
+
+/**
+ * Where the transaction kept a top-level block whole: the same node, mapped without any part
+ * deleted, so its decorations mapped with it. A moved block is deleted and reinserted as the same
+ * node and loses its decorations, so it is not kept.
+ */
+function keptTopLevelPositions(transaction: Transaction, document: ProseMirrorNode): Set<number> {
+  const after = new Map<number, ProseMirrorNode>();
+  document.forEach((node, position) => after.set(position, node));
+  const kept = new Set<number>();
+  transaction.before.forEach((node, position) => {
+    const from = transaction.mapping.mapResult(position, 1);
+    const to = transaction.mapping.mapResult(position + node.nodeSize, -1);
+    if (
+      !from.deleted &&
+      !to.deleted &&
+      to.pos - from.pos === node.nodeSize &&
+      after.get(from.pos) === node
+    ) {
+      kept.add(from.pos);
+    }
+  });
+  return kept;
 }
 
 function updateDirectionPresentation(
@@ -366,40 +386,39 @@ function updateDirectionPresentation(
   document: ProseMirrorNode,
 ): DirectionPresentationState {
   if (!transaction.docChanged) return current;
-  const changed: Array<{ readonly node: ProseMirrorNode; readonly position: number }> = [];
-  const topLevelNodes = new Set<ProseMirrorNode>();
-  document.forEach((node, position) => {
-    topLevelNodes.add(node);
-    if (!current.topLevelNodes.has(node)) {
-      changed.push({ node, position });
-    }
-  });
   const direction = resolveScientMarkdownDocumentDirection(document);
   const headingDirections = resolveHeadingDirections(document, direction);
+  // Checking every block against every step of a long transaction (a paste with one source
+  // identity step per block) costs more than rebuilding.
   if (
     direction !== current.direction ||
-    !directionsEqual(headingDirections, current.headingDirections)
+    !directionsEqual(headingDirections, current.headingDirections) ||
+    transaction.steps.length > 1
   ) {
     return buildDirectionPresentation(document);
   }
 
+  const kept = keptTopLevelPositions(transaction, document);
   let decorations = current.decorations.map(transaction.mapping, document);
-  for (const block of changed) {
+  document.forEach((node, position) => {
+    if (kept.has(position)) return;
+    const end = position + node.nodeSize;
+    // `find` also returns the decorations of the blocks this one touches.
     decorations = decorations.remove(
-      decorations.find(block.position, block.position + block.node.nodeSize),
+      decorations.find(position, end).filter((found) => found.from >= position && found.to <= end),
     );
     const replacements: Decoration[] = [];
     addNodeDecorations(
-      block.node,
-      block.position,
+      node,
+      position,
       { domDirection: direction },
       direction,
       headingDirections,
       replacements,
     );
     decorations = decorations.add(document, replacements);
-  }
-  return { decorations, direction, headingDirections, topLevelNodes };
+  });
+  return { decorations, direction, headingDirections };
 }
 
 /** Semantic `dir` is presentation state: it never enters transactions or Markdown source. */
