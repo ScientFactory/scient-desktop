@@ -13,6 +13,7 @@ import {
 import { lazy, Suspense, type ReactNode } from "react";
 
 import { isElectron } from "../../env";
+import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 
@@ -194,6 +195,9 @@ export function SidebarNavRail({ collapsed }: { collapsed: boolean }) {
   const navigate = useNavigate();
   const page = useLocation({ select: (location) => railPageFor(location.pathname) });
   const actions = useSidebarUtilityActions();
+  const [hiddenEntries] = useHiddenNavigationEntries();
+  const showPullRequests = actions.pullRequestsSupported && !hiddenEntries.includes("pullRequests");
+  const showIssues = actions.issuesSupported && !hiddenEntries.includes("issues");
   const openLibrary = useOpenWholeLibrary();
   const go =
     (to: "/" | "/recordings" | "/settings/scheduled-tasks" | "/settings/extensions") => () => {
@@ -244,16 +248,13 @@ export function SidebarNavRail({ collapsed }: { collapsed: boolean }) {
           onClick={go("/settings/extensions")}
           active={page === "extensions"}
         />
-        {actions.pullRequestsSupported || actions.issuesSupported ? (
+        {showPullRequests || showIssues ? (
           <RailItem
             icon={<PullRequestGlyph.pullRequest />}
             label={gt`Code review`}
             onClick={() => {
               // Reopens whichever page the title switch last showed.
-              if (
-                actions.issuesSupported &&
-                (readCodeReviewPage() === "issues" || !actions.pullRequestsSupported)
-              ) {
+              if (showIssues && (readCodeReviewPage() === "issues" || !showPullRequests)) {
                 actions.handleIssuesClick();
               } else {
                 actions.handlePullRequestsClick();
@@ -283,12 +284,14 @@ export function SidebarNavRail({ collapsed }: { collapsed: boolean }) {
           onClick={actions.handleSettingsClick}
           active={page === "settings"}
         />
-        <RailItem
-          icon={<ChartNoAxesColumnIcon />}
-          label={gt`Usage`}
-          onClick={actions.handleUsageClick}
-          active={page === "usage"}
-        />
+        {!hiddenEntries.includes("usage") ? (
+          <RailItem
+            icon={<ChartNoAxesColumnIcon />}
+            label={gt`Usage`}
+            onClick={actions.handleUsageClick}
+            active={page === "usage"}
+          />
+        ) : null}
         {actions.canSendFeedback ? (
           <RailItem
             icon={<FeedbackIcon />}
