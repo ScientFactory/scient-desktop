@@ -4136,6 +4136,18 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 .scient-latex-toolbar[data-fit~="wrap"] > .scient-latex-search-room {
   display: none;
 }
+/* A long "Compiled from" path must not push the build messages out of the
+   group: the group wraps too, and a chip wider than the row ends in an ellipsis. */
+.scient-latex-toolbar[data-fit~="wrap"] > .scient-latex-status {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.scient-latex-toolbar[data-fit~="wrap"] .scient-latex-chip {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 /* Visual's More lists only what the row has no room for: with everything in
    the row there is nothing to list, so the button is not shown. */
