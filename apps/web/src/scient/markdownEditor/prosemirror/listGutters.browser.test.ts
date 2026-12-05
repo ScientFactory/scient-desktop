@@ -6,6 +6,7 @@ import { act } from "../../../../test/render";
 import "../../../index.css";
 import "../scient-markdown-editor.css";
 
+import { runScientMarkdownDocumentFont } from "./commands";
 import { ScientMarkdownEditorView } from "./view";
 
 async function mountEditor(source: string) {
@@ -20,6 +21,8 @@ async function mountEditor(source: string) {
   host.style.width = "480px";
   document.body.append(host);
   await act(() => editor.mount(host));
+  // The plugin measures the editor's font in a microtask, and again once fonts finish loading.
+  await act(() => document.fonts.ready);
   return {
     editor,
     view: editor.view!,
@@ -80,4 +83,38 @@ it("fits nested letter and Roman markers and keeps a task checkbox at the list's
   const tasks = lists[3]!;
   const checkbox = tasks.querySelector("input[type='checkbox']")!;
   expect(checkbox.getBoundingClientRect().left).toBeCloseTo(tasks.getBoundingClientRect().left, 0);
+});
+
+it("fits markers in a monospace document font, single digits included", async () => {
+  await using fixture = await mountEditor(
+    "---\nmainfont: Courier New\n---\n\n1. One\n2. Two\n\n   1. Middle\n\n      1. i\n      2. ii\n      3. iii\n\nAfter\n\n9. Nine\n10. Ten\n",
+  );
+  const lists = fixture.lists();
+  expect(getComputedStyle(lists[0]!).fontFamily).toContain("Courier New");
+  expect(lists.map((list) => getComputedStyle(list).listStyleType)).toEqual([
+    "decimal",
+    "lower-alpha",
+    "lower-roman",
+    "decimal",
+  ]);
+  // Markers fit exactly: allow one layout unit of rounding.
+  for (const list of lists) expect(orderedListMarkerOverhang(list)).toBeLessThanOrEqual(1 / 64);
+});
+
+it("measures again when the document font changes", async () => {
+  await using fixture = await mountEditor("1. One\n2. Two\n");
+  const { view } = fixture;
+  const [list] = fixture.lists();
+  expect(orderedListMarkerOverhang(list!)).toBeLessThanOrEqual(0);
+
+  await act(() =>
+    runScientMarkdownDocumentFont(
+      { fontFamily: "Courier New", fontSize: null },
+      view.state,
+      view.dispatch,
+    ),
+  );
+  expect(getComputedStyle(list!).fontFamily).toContain("Courier New");
+  // Markers fit exactly: allow one layout unit of rounding.
+  expect(orderedListMarkerOverhang(list!)).toBeLessThanOrEqual(1 / 64);
 });
