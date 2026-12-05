@@ -28,6 +28,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { type FileCitation } from "@t3tools/contracts";
 import { serializeComposerCitation } from "@t3tools/shared/composerCitations";
 
+import { orderedListMarkerOverhang } from "../../test/listMarkers";
 import { act, fakeTimers, render, stubGlobal } from "../../test/render";
 import "../index.css";
 import { useTheme } from "../hooks/useTheme";
@@ -703,6 +704,36 @@ describe("ChatMarkdown code block direction", () => {
     await using screen = await renderText(["```ts", 'const greeting = "שלום";', "```"].join("\n"));
     expect(screen.container.querySelector(".chat-markdown-codeblock")?.getAttribute("dir")).toBe(
       "ltr",
+    );
+  });
+});
+
+describe("ChatMarkdown numbered list markers", () => {
+  it("fits two- and three-digit markers in either direction, with task checkboxes at the edge", async () => {
+    setup();
+    await using screen = await render(
+      <div>
+        <ChatMarkdown cwd={undefined} text={"8. Eight\n9. Nine\n10. Ten\n11. Eleven"} />
+        <ChatMarkdown cwd={undefined} text={"99. Ninety-nine\n100. One hundred"} />
+        <ChatMarkdown cwd={undefined} text={"10. עשר\n11. אחת עשרה"} />
+        <ChatMarkdown cwd={undefined} text={"10. [ ] Ten\n11. [x] Eleven"} />
+      </div>,
+    );
+    const lists = [...screen.container.querySelectorAll("ol")];
+    expect(lists.map((list) => list.closest("[dir]")?.getAttribute("dir"))).toEqual([
+      "ltr",
+      "ltr",
+      "rtl",
+      "ltr",
+    ]);
+    for (const list of lists.slice(0, 3)) {
+      expect(orderedListMarkerOverhang(list)).toBeLessThanOrEqual(0);
+    }
+    const tasks = lists[3]!;
+    const checkbox = tasks.querySelector("input[type='checkbox']")!;
+    expect(checkbox.getBoundingClientRect().left).toBeCloseTo(
+      tasks.getBoundingClientRect().left,
+      0,
     );
   });
 });
