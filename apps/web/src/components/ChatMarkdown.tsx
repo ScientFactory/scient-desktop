@@ -183,7 +183,7 @@ import { useOpenIssueLink } from "../lib/openIssueLink";
 import { issueTrackerEnvironment } from "../state/issueTrackers";
 import { useEnvironmentQuery } from "../state/query";
 import { readThreadShell, useProjects } from "../state/entities";
-import { serverEnvironment } from "../state/server";
+import { environmentServerConfigsAtom, serverEnvironment } from "../state/server";
 import { shellEnvironment } from "../state/shell";
 import { assetEnvironment } from "../state/assets";
 import {
@@ -220,6 +220,7 @@ import { useOpenLink } from "../browser/useOpenLink";
 import { loopbackWebPort, useOpenInSystemBrowser } from "../browser/useOpenInSystemBrowser";
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { isPreviewAvailableFor } from "../browser/previewRuntime";
+import { isPreviewSupportedInRuntime } from "../previewStateStore";
 // SCIENT-FORK:START — Scient chat-markdown capabilities: file-link opening and copy, direction,
 // rich fences, images and math. Their bodies live under scient/**.
 import {
@@ -558,10 +559,11 @@ const NO_MARKDOWN_EDITORS: ReadonlyArray<EditorId> = [];
 
 type MarkdownServerConfigFields = ReturnType<typeof markdownServerConfigFields>;
 
-function markdownServerConfigFields(config: ServerConfig | null) {
+function markdownServerConfigFields(config: ServerConfig | null, serverBrowser: boolean) {
   return {
     pullRequestsEnabled: config !== null,
     issuesEnabled: config?.environment.capabilities.issues === true,
+    serverBrowser,
     isMacOS: config?.environment.platform.os === "darwin",
     availableEditors: config?.availableEditors ?? NO_MARKDOWN_EDITORS,
     revealInFileManager:
@@ -578,6 +580,7 @@ function markdownServerConfigFieldsEqual(
   return (
     previous.pullRequestsEnabled === next.pullRequestsEnabled &&
     previous.issuesEnabled === next.issuesEnabled &&
+    previous.serverBrowser === next.serverBrowser &&
     previous.isMacOS === next.isMacOS &&
     previous.revealInFileManager === next.revealInFileManager &&
     previous.availableEditors.length === next.availableEditors.length &&
@@ -588,7 +591,12 @@ function markdownServerConfigFieldsEqual(
 // Compare only markdown config fields to avoid rerendering replies on every provider status push.
 const markdownServerConfigFieldsAtom = Atom.family((environmentId: EnvironmentId | null) =>
   Atom.make((get) => {
-    const next = markdownServerConfigFields(get(serverEnvironment.configValueAtom(environmentId)));
+    const next = markdownServerConfigFields(
+      get(serverEnvironment.configValueAtom(environmentId)),
+      environmentId !== null &&
+        get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
+          .serverBrowser === true,
+    );
     const previous = Option.getOrNull(get.self<MarkdownServerConfigFields>());
     return previous !== null && markdownServerConfigFieldsEqual(previous, next) ? previous : next;
   }).pipe(Atom.withLabel("markdown-server-config-fields")),
@@ -878,8 +886,18 @@ function useChatMarkdownState(
       },
     );
   };
-  const { pullRequestsEnabled, issuesEnabled, availableEditors, revealInFileManager, isMacOS } =
-    useAtomValue(markdownServerConfigFieldsAtom(environmentId));
+  const {
+    pullRequestsEnabled,
+    issuesEnabled,
+    availableEditors,
+    revealInFileManager,
+    isMacOS,
+    serverBrowser,
+  } = useAtomValue(markdownServerConfigFieldsAtom(environmentId));
+  const canPreviewFiles =
+    threadRef !== undefined &&
+    canOperatePreview &&
+    (isPreviewSupportedInRuntime() || serverBrowser);
   const revealInFileManagerLabel =
     revealInFileManager === undefined
       ? undefined
@@ -1278,10 +1296,7 @@ function useChatMarkdownState(
         // SCIENT-FORK:START — the browser target follows the canonical workspace-file policy;
         // pages outside the workspace open through the environment.
         onOpenInBrowser={
-          threadRef &&
-          canOperatePreview &&
-          isPreviewAvailableFor(threadRef.environmentId) &&
-          resolveWorkspaceFileLinkOpenTarget(fileLinkMeta.filePath) === "browser"
+          canPreviewFiles && resolveWorkspaceFileLinkOpenTarget(fileLinkMeta.filePath) === "browser"
             ? () =>
                 openHtmlLinkInBrowser(fileLinkMeta.filePath, browserRelativePath, homeRelativePath)
             : undefined
@@ -1382,6 +1397,70 @@ function markdownHeadingRenderer(level: 1 | 2 | 3 | 4 | 5 | 6) {
       />
     );
   };
+}
+
+function MarkdownCode({
+  node,
+  children,
+  className,
+  ...props
+}: ComponentProps<"code"> & { node?: HastElement | undefined }) {
+  // SCIENT-FORK:START — file-link root, and math streaming state.
+  const {
+    cwd,
+    imageBaseDir,
+    inlineCodeFileLinkMetaByText,
+    fileLinkChip,
+    fileLinkWorkspaceRoot,
+    isStreaming,
+    inline,
+  } = use(ChatMarkdownRendererContext);
+  // SCIENT-FORK:END
+  // SCIENT-FORK:START — retain scientific inline math while Find reveals authored source.
+  if (isScientMathCodeClassName(className)) {
+    const tex = nodeToPlainText(children);
+    return (
+      <ScientMathFindSurface sourceText={scientMathNodeSource(node, tex)}>
+        <ScientInlineMath tex={tex} isStreaming={isStreaming} focusable={!inline} />
+      </ScientMathFindSurface>
+    );
+  }
+  // SCIENT-FORK:END
+  if (node?.properties?.dataInlineCode != null) {
+    const codeText = nodeToPlainText(children);
+    const fileLinkMeta =
+      inlineCodeFileLinkMetaByText.get(codeText.trim()) ??
+      // SCIENT-FORK:START — file links resolve against the editable workspace root.
+      resolveInlineCodeFileLinkMeta(codeText, cwd, imageBaseDir ?? cwd, fileLinkWorkspaceRoot);
+    // SCIENT-FORK:END
+    if (fileLinkMeta) {
+      return fileLinkChip(
+        fileLinkMeta,
+        `\`${codeText}\``,
+        inlineCodeFilePathCandidate(codeText) ?? codeText.trim(),
+      );
+    }
+    // SCIENT-FORK:START — render exact CSS colors beside inline code (DF-027)
+    const inlineCssColor = resolveInlineCssColor(codeText);
+    if (inlineCssColor) {
+      return (
+        <ScientInlineColorCode
+          codeProps={{ ...props, className, dir: "ltr" }}
+          color={inlineCssColor}
+        >
+          {children}
+        </ScientInlineColorCode>
+      );
+    }
+    // SCIENT-FORK:END
+  }
+  return (
+    // SCIENT-FORK:START — code stays left-to-right inside right-to-left prose.
+    <code {...props} className={className} dir="ltr">
+      {/* SCIENT-FORK:END */}
+      {children}
+    </code>
+  );
 }
 
 const CHAT_MARKDOWN_COMPONENTS = {
@@ -1885,70 +1964,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       </span>
     );
   },
-  code: function MarkdownCode({ node, children, className, ...props }) {
-    // SCIENT-FORK:START — file-link root, and math streaming state.
-    const {
-      cwd,
-      imageBaseDir,
-      inlineCodeFileLinkMetaByText,
-      fileLinkChip,
-      fileLinkWorkspaceRoot,
-      isStreaming,
-      inline,
-    } = use(ChatMarkdownRendererContext);
-    // SCIENT-FORK:END
-    // SCIENT-FORK:START — retain scientific inline math while Find reveals authored source.
-    if (isScientMathCodeClassName(className)) {
-      const tex = nodeToPlainText(children);
-      return (
-        <ScientMathFindSurface sourceText={scientMathNodeSource(node, tex)}>
-          <ScientInlineMath tex={tex} isStreaming={isStreaming} focusable={!inline} />
-        </ScientMathFindSurface>
-      );
-    }
-    // SCIENT-FORK:END
-    if (node?.properties?.dataInlineCode != null) {
-      const codeText = nodeToPlainText(children);
-      const fileLinkMeta =
-        inlineCodeFileLinkMetaByText.get(codeText.trim()) ??
-        // SCIENT-FORK:START — file links resolve against the editable workspace root.
-        resolveInlineCodeFileLinkMeta(codeText, cwd, imageBaseDir ?? cwd, fileLinkWorkspaceRoot);
-      // SCIENT-FORK:END
-      if (fileLinkMeta) {
-        return fileLinkChip(
-          fileLinkMeta,
-          `\`${codeText}\``,
-          inlineCodeFilePathCandidate(codeText) ?? codeText.trim(),
-        );
-      }
-      // SCIENT-FORK:START — render exact CSS colors beside inline code (DF-027)
-      const inlineCssColor = resolveInlineCssColor(codeText);
-      if (inlineCssColor) {
-        return (
-          <ScientInlineColorCode
-            codeProps={{ ...props, className, dir: "ltr" }}
-            color={inlineCssColor}
-          >
-            {children}
-          </ScientInlineColorCode>
-        );
-      }
-      // SCIENT-FORK:END
-      return (
-        // SCIENT-FORK: code stays left-to-right inside right-to-left prose.
-        <code {...props} className={className} dir="ltr">
-          {children}
-        </code>
-      );
-    }
-    return (
-      // SCIENT-FORK:START — code stays left-to-right inside right-to-left prose.
-      <code {...props} className={className} dir="ltr">
-        {/* SCIENT-FORK:END */}
-        {children}
-      </code>
-    );
-  },
+  code: MarkdownCode,
   img: function MarkdownImage({ node, title, src, alt, ...props }) {
     const {
       expandMedia,

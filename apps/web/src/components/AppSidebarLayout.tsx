@@ -8,7 +8,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
-import { useLocation, useRouter, type AnyRouter } from "@tanstack/react-router";
+import { useLocation, useMatches, useRouter, type AnyRouter } from "@tanstack/react-router";
 
 import { moveWorkspaceFocus, workspaceAreaProps } from "../lib/workspaceFocus";
 import { isElectron } from "../env";
@@ -27,9 +27,7 @@ import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "..
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { cn, isMacPlatform } from "../lib/utils";
 import { primaryServerKeybindingsAtom } from "../state/server";
-// SCIENT-FORK:START — the toggle centres over the collapsed icon rail.
 import { useClientSettings, useEnvironmentIdentificationMode } from "../hooks/useSettings";
-// SCIENT-FORK:END
 import {
   PanelAnimationSuppressionProvider,
   usePanelAnimationSettings,
@@ -405,17 +403,23 @@ export function AppSidebarLayout({
   }));
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
-  const pathname = useLocation({ select: (location) => location.pathname });
-  const panelAnimationsSuppressed = usePanelNavigationSuppression(pathname);
+  // The rendered route, not the location: a navigation moves the location one commit before
+  // its route renders, and suppressing from there rendered the outgoing thread once more.
+  const renderedPathname = useMatches({ select: (matches) => matches.at(-1)?.pathname ?? "" });
+  const panelAnimationsSuppressed = usePanelNavigationSuppression(
+    renderedPathname,
+    panelAnimationsActive,
+  );
   const routePanelAnimationsActive = panelAnimationsActive && !panelAnimationsSuppressed;
   const isMacosDesktop = isElectron && isMacPlatform(navigator.platform);
   const [sidebarWidth, setSidebarWidth] = useState(readInitialThreadSidebarWidth);
   // A clamped drag may not change width, so viewport changes need a separate subscription.
   const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, readViewportWidth);
   const [brandWidth, setBrandWidth] = useState(0);
+  const interfaceFontSize = useClientSettings((settings) => settings.fontSizeInterface);
   // SCIENT-FORK:START — with the icon rail on, the sidebar's minimum leaves the thread list room.
   const sidebarMinimumWidth = useSidebarMinimumWidthWithRail(
-    resolveThreadSidebarMinimumWidth(brandWidth),
+    resolveThreadSidebarMinimumWidth(brandWidth, interfaceFontSize),
   );
   // SCIENT-FORK:END
   const sidebarMaximumWidth = resolveThreadSidebarMaximumWidth(viewportWidth, sidebarMinimumWidth);

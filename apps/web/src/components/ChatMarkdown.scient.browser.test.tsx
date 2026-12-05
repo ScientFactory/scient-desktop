@@ -89,6 +89,15 @@ vi.mock(import("../browser/previewRuntime"), async (original) => {
     previewRuntimeFor: (id) => (htmlOpening.enabled ? "server" : actual.previewRuntimeFor(id)),
   };
 });
+// File links read preview availability through the runtime check and the environment's
+// server-browser capability together.
+vi.mock(import("../previewStateStore"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    isPreviewSupportedInRuntime: () => htmlOpening.enabled || actual.isPreviewSupportedInRuntime(),
+  };
+});
 vi.mock(import("../browser/browserDefaults"), async (original) => {
   const actual = await original();
   return {

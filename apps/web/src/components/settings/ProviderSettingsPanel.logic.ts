@@ -3,6 +3,7 @@ import type {
   EnvironmentId,
   ProjectId,
   ProjectSettingsOverrides,
+  ProviderInstanceConfig,
   ProviderInstanceId,
   ServerSettings,
 } from "@t3tools/contracts";
@@ -76,6 +77,20 @@ export type ProviderEnvironmentAccess =
   | { readonly kind: "error" };
 
 /** Send providerInstances even when empty; omission preserves the stored map for older clients. */
+
+/** Older servers save an instance without the fields their schema lacks (e.g. `usageAccess`). */
+export function providerInstanceFieldsDropped(
+  sent: ProviderInstanceConfig,
+  saved: ProviderInstanceConfig | undefined,
+): boolean {
+  if (saved === undefined) return false;
+  return Object.entries(sent).some(
+    ([key, value]) =>
+      key !== "config" &&
+      value !== undefined &&
+      saved[key as keyof ProviderInstanceConfig] === undefined,
+  );
+}
 
 export function buildProviderInstanceOverridePatch(
   settings: Pick<ServerSettings, "projectSettingsOverrides">,

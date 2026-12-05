@@ -194,6 +194,7 @@ describe("CodexAdapterV2 post-settle continuation (Background)", () => {
                 method: "turn/steer",
                 params: {
                   threadId: nativeThreadId,
+                  clientUserMessageId: "message-captured-stop-independent-attempt",
                   expectedTurnId: newNativeTurnId,
                   input: [{ type: "text", text: "Continue the independent root." }],
                 },
@@ -2708,6 +2709,7 @@ describe("Codex restored CapacitySkills", () => {
                 id: 4,
                 method: "turn/steer",
                 params: {
+                  clientUserMessageId: "message-skill-sigil-steer",
                   expectedTurnId: nativeTurnId,
                   input: [{ type: "text", text: "then $ship it" }],
                   threadId: nativeThreadId,

@@ -209,7 +209,6 @@ export function useThreadPreviewCanvasSource(
     key: content.id,
     width: miniPlayer.size?.width ?? null,
     position: miniPlayer.position,
-    lastInteraction: miniPlayer.lastInteraction,
     source:
       content.kind === "browser"
         ? browser.sourceSize

@@ -14,6 +14,7 @@ import {
   ModelSelection,
   ProjectId,
   ProjectScript,
+  PROVIDER_DISPLAY_NAMES,
   keepUnknownOverrideKeys,
   ProjectSettingsOverrides,
   type ProviderInstanceConfig,
@@ -184,6 +185,25 @@ const foldProviderInstanceEnabledFlags = (settings: ServerSettings): ServerSetti
     providerInstances: providerInstances as ServerSettings["providerInstances"],
   };
 };
+
+// Older builds named these providers "Cursor" and "Grok". The flag is saved with the next write,
+// so the rename happens once and users can pick those names again.
+function migrateProviderDisplayNames(settings: ServerSettings): ServerSettings {
+  if (settings.providerDisplayNamesMigrated) return settings;
+  const providerInstances = Object.fromEntries(
+    Object.entries(settings.providerInstances).map(([instanceId, instance]) => [
+      instanceId,
+      (instance.driver === "cursor" && instance.displayName === "Cursor") ||
+      (instance.driver === "grok" && instance.displayName === "Grok")
+        ? {
+            ...instance,
+            displayName: PROVIDER_DISPLAY_NAMES[instance.driver] ?? instance.displayName,
+          }
+        : instance,
+    ]),
+  );
+  return { ...settings, providerInstances, providerDisplayNamesMigrated: true };
+}
 
 const normalizeServerSettings = (
   settings: ServerSettings,
@@ -1515,11 +1535,13 @@ const make = Effect.gen(function* () {
             ),
           );
 
-    // Preserve the prior runtime behavior where historical use opts a
-    // default-off provider instance back in after settings have moved to the
-    // provider-instance schema. Explicit disables still take precedence.
-    const providerFolded = foldProviderInstanceEnabledFlags(
-      migrateLegacyProviderSettings(settings, legacyProviders ?? {}, providerHistory),
+    // Preserve the prior runtime behavior where historical use opts a default-off provider instance
+    // back in after settings have moved to the provider-instance schema. Explicit disables still
+    // take precedence.
+    const providerFolded = migrateProviderDisplayNames(
+      foldProviderInstanceEnabledFlags(
+        migrateLegacyProviderSettings(settings, legacyProviders ?? {}, providerHistory),
+      ),
     );
     // SCIENT-FORK:START — the one-time switch-on runs only on a readable settings file, and
     // rewrites it only when it removed a stored "off".

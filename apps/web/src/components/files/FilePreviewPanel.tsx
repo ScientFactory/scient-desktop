@@ -140,6 +140,7 @@ import { useTheme } from "~/hooks/useTheme";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 // SCIENT-FORK:END
 import { useDiffThemeName } from "~/lib/diffRendering";
+import { observeResize } from "~/lib/observeResize";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
@@ -1986,6 +1987,7 @@ function FilePreviewPanelContent({
   const [explorerOpen] = usePanelFilesOpen();
   const effectiveExplorerOpen = isFolder || explorerOpen;
   // SCIENT-FORK:END
+  const [documentActionsSlot, setDocumentActionsSlot] = useState<HTMLElement | null>(null);
   const showExplorer = shouldShowFileExplorer({
     relativePath: previewPath,
     explorerOpen: effectiveExplorerOpen,
@@ -2078,12 +2080,6 @@ function FilePreviewPanelContent({
           ? ("html" as const)
           : null;
   const surfaceRendered = hasTablePreview ? renderTable : rendered;
-  const canToggleRenderedForSurface =
-    previewPath !== null &&
-    attachment === undefined &&
-    renderedMode !== null &&
-    (!isMarkdownDocument || markdownRenderable) &&
-    !(savedView !== null && surfaceRendered);
   // SCIENT-FORK:END
   // A denied read is explained in terms of the computer that holds the file.
   const hostOs =
@@ -2146,6 +2142,21 @@ function FilePreviewPanelContent({
     rejectedCompiledReveal !== revealRequestId
   )
     setRejectedCompiledReveal(revealRequestId);
+  // SCIENT-FORK:END
+  // Document and binary file previews render their own actions, including the rendered toggle.
+  const rendersDocumentPreview =
+    !isMedia && !renderBrowserFile && (isDocument || file.readError?.failure === "binary_file");
+  // SCIENT-FORK:START — a delimited data file's table is Scient's data grid, which the panel's
+  // toggle swaps in like HTML's browser preview, so the panel keeps that toggle.
+  const panelChoosesDocumentView =
+    isHtml || (tableDelimiter !== null && previewPath !== null && isScientDataFile(previewPath));
+  const canToggleRenderedForSurface =
+    previewPath !== null &&
+    attachment === undefined &&
+    renderedMode !== null &&
+    (panelChoosesDocumentView || !rendersDocumentPreview) &&
+    (!isMarkdownDocument || markdownRenderable) &&
+    !(savedView !== null && surfaceRendered);
   // SCIENT-FORK:END
   // Rendered documents and media own their layout. Word wrap only applies to
   // the raw text surfaces that feed the Pierre file renderer/editor.
@@ -2590,16 +2601,36 @@ function FilePreviewPanelContent({
     ? (markdownSnapshot?.publicationAttention ?? null)
     : genericSaveCoordinator.publicationAttention;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the breadcrumb DOM so the deepest and current crumbs are in view after commit
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the breadcrumb DOM so the deepest and current crumbs are in view after commit and when it narrows
   useEffect(() => {
-    const crumbs = breadcrumbRef.current?.querySelectorAll<HTMLElement>("[data-file-crumb]");
+    const breadcrumbs = breadcrumbRef.current;
+    if (!breadcrumbs) return;
+    const current = () =>
+      breadcrumbs.querySelector<HTMLElement>("[data-current-file-crumb='true']");
+    const crumbs = breadcrumbs.querySelectorAll<HTMLElement>("[data-file-crumb]");
     // Show the deepest crumb when it fits, but never at the cost of the current one.
-    crumbs?.[crumbs.length - 1]?.scrollIntoView({ block: "nearest", inline: "end" });
-    breadcrumbRef.current
-      ?.querySelector<HTMLElement>("[data-current-file-crumb='true']")
-      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A new path or trail re-renders the crumbs, so the current one scrolls back into view.
-  }, [breadcrumbPath, breadcrumbTrail]);
+    crumbs[crumbs.length - 1]?.scrollIntoView({ block: "nearest", inline: "end" });
+    current()?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    // Toolbar actions that appear once the file loads narrow the breadcrumbs; only a shrink
+    // that clips a current crumb the user could see scrolls, so widening keeps their place.
+    let width = breadcrumbs.getBoundingClientRect().width;
+    return observeResize(breadcrumbs, () => {
+      const bounds = breadcrumbs.getBoundingClientRect();
+      const element = current();
+      const crumb = element?.getBoundingClientRect();
+      if (
+        crumb &&
+        bounds.width < width &&
+        crumb.left >= bounds.left - 1 &&
+        crumb.right <= bounds.left + width + 1 &&
+        crumb.right > bounds.right + 1
+      ) {
+        element?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+      width = bounds.width;
+    });
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A new path or trail re-renders the crumbs, and read access mounts them, so the current one scrolls back into view.
+  }, [breadcrumbPath, breadcrumbTrail, canReadFiles]);
 
   // SCIENT-FORK:START — the file list's switch is the tab strip's Files button
   // SCIENT-FORK:END
@@ -2670,9 +2701,10 @@ function FilePreviewPanelContent({
     );
   }
 
+  const showsHeader = breadcrumbPath !== null && breadcrumbTrail !== null;
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
-      {breadcrumbPath !== null && breadcrumbTrail !== null ? (
+      {showsHeader ? (
         <div
           className={cn(
             FILE_SURFACE_SUBHEADER_CLASS,
@@ -2960,6 +2992,8 @@ function FilePreviewPanelContent({
               <Download className="size-3.5" />
             </FileSurfaceAction>
           ) : null}
+          {/* Document previews render their actions here instead of a second header row. */}
+          <div ref={setDocumentActionsSlot} className="contents" />
           {attachment === undefined && previewPath !== null ? (
             <ScientFileReloadButton
               automaticRefreshUnavailable={automaticRefreshUnavailable || sessionWatch.unavailable}
@@ -3233,7 +3267,9 @@ function FilePreviewPanelContent({
                     sizeBytes={0}
                     asset={documentAsset}
                     origin={gt({ context: "label for a file opened from the workspace" })`File`}
-                    embedded
+                    // The panel's toggle already chose source over its own browser preview.
+                    sourceOnly={panelChoosesDocumentView}
+                    actionsTarget={showsHeader ? documentActionsSlot : undefined}
                     onSaveCopy={canSaveCopy ? handleSaveCopy : undefined}
                   />
                 </ScientFileRevisionBoundary>

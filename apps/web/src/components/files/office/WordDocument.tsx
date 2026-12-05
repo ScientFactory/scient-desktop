@@ -170,8 +170,9 @@ export default function WordDocument(props: {
   const scroll = useRef<((index: number, y?: number) => void) | null>(null);
   const view = useRef<HTMLDivElement>(null);
   // The latest followed bookmark; one followed before layout reaches its page is retried once
-  // layout finishes, unless the reader has followed another or scrolled away since.
-  const following = useRef(0);
+  // layout finishes, unless the reader has followed another or moved from where they followed it
+  // (`top`), even if they later return there.
+  const following = useRef<{ request: number; top?: number | undefined }>({ request: 0 });
   // SCIENT-FORK:START
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Shows the document session's state as it lays out, and leaves the session to its slot's owner, or closes it, on unmount.
   useEffect(() => {
@@ -205,21 +206,32 @@ export default function WordDocument(props: {
       window.open(link.url, "_blank", "noopener,noreferrer");
       return;
     }
-    const request = ++following.current;
-    const top = scrollTop(view.current);
+    const bookmarks = following.current;
+    const request = ++bookmarks.request;
+    bookmarks.top = scrollTop(view.current);
     const find = () => opened.engine.call("bookmark", { name: link.bookmark });
     void find()
       // SCIENT-FORK: the session's layout promise stands in for T3's laid-out flag.
       .then(async (found) => found ?? (await opened.laidOut, await find()))
       .then((target) => {
-        if (target && request === following.current && top === scrollTop(view.current))
+        if (target && request === bookmarks.request && bookmarks.top === scrollTop(view.current))
           scroll.current?.(target.index, target.y);
       })
       .catch(onError);
   };
+  // Scroll events reach this capture listener from the pages scroller, including native scrollbar drags.
+  const cancelFollowingOnMove = () => {
+    const bookmarks = following.current;
+    if (scrollTop(view.current) === bookmarks.top) return;
+    bookmarks.request++;
+  };
   return (
     // SCIENT-FORK:START — Scient's reader draws the pages with its controls, sidebar and find.
-    <div ref={view} className="flex min-h-0 flex-1 flex-col">
+    <div
+      ref={view}
+      className="flex min-h-0 flex-1 flex-col"
+      onScrollCapture={cancelFollowingOnMove}
+    >
       <ScientOfficeReader
         document={{
           kind: "document",

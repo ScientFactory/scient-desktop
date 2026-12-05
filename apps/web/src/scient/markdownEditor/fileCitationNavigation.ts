@@ -8,6 +8,7 @@ import {
 import { formatFileCitationHref, parseFileCitationHref } from "@t3tools/shared/composerCitations";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Result from "effect/Result";
+import type { ParsedLocation } from "@tanstack/react-router";
 import { msg } from "gt-react";
 import { useEffect, useRef } from "react";
 import { useRightPanelStore } from "~/rightPanelStore";
@@ -112,6 +113,31 @@ export function openFileCitation(
   });
 }
 
+function locationFileCitation(href: string) {
+  return (
+    fileCitationFromLocation(href) ??
+    pdfCitationFromLocation(href) ??
+    computeCitationFromLocation(href) ??
+    officeCitationFromLocation(href)
+  );
+}
+
+/** Selects a file citation link's location only, so other navigation re-renders nothing. */
+export function selectFileCitationHref(location: ParsedLocation): string | null {
+  return locationFileCitation(location.href) === null ? null : location.href;
+}
+
+/** A file citation activation re-keys the request, so a repeated click opens it again. */
+export function selectFileCitationKey(location: ParsedLocation): string | null {
+  if (locationFileCitation(location.href) === null) return null;
+  return (
+    location.state.fileCitationActivation ??
+    location.state.assistantCitationActivation ??
+    location.state.__TSR_key ??
+    null
+  );
+}
+
 /** Reuse route activation: copied links and repeated clicks also open the exact source. */
 export function useFileCitationTarget(
   ref: ScopedThreadRef | null,
@@ -119,11 +145,7 @@ export function useFileCitationTarget(
   currentCwd: string | undefined,
   runAfterPendingSave: (surfaceId: string, run: () => void) => void,
 ): void {
-  const citation =
-    fileCitationFromLocation(location.href) ??
-    pdfCitationFromLocation(location.href) ??
-    computeCitationFromLocation(location.href) ??
-    officeCitationFromLocation(location.href);
+  const citation = locationFileCitation(location.href);
   const handled = useRef<string | null>(null);
   // Leaving the thread abandons the PDF quote this view started, if it is
   // still the latest. The cleanup waits a task: React's development replay

@@ -18,6 +18,7 @@ import {
   historyMessageCost,
   historySelectionOrder,
   historySelectionContext,
+  limitCommandOutput,
 } from "@t3tools/provider-core/server/handoffBudget";
 import { historicalMessage } from "../ScientHistoricalContext.ts";
 import { presentInheritedItem } from "./ForkHistory.ts";
@@ -387,6 +388,7 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
     return (handoff.history?.messages ?? []).map((message) => ({
       itemId: message.itemId,
       role: message.role,
+      kind: message.kind,
       bytes: Buffer.byteLength(message.text),
       read: () => Effect.succeed(message as OrchestrationV2HistoricalMessage | null),
     }));
@@ -407,14 +409,16 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
       readonly raw_bytes: number;
       readonly item_id: string;
       readonly role: string;
+      readonly kind: string | null;
     }>`${
       shared
         ? sql`SELECT message.position, message.text_bytes AS bytes, body.bytes AS raw_bytes,
-            message.item_id, message.role
+            message.item_id, message.role, json_extract(body.body, '$.kind') AS kind
           FROM scient_handoff_shared_messages AS message
           JOIN scient_history_bodies AS body ON body.hash = message.body_hash
           WHERE message.source_id = ${source.id} ORDER BY message.position`
-        : sql`SELECT position, text_bytes AS bytes, octet_length(payload_json) AS raw_bytes, item_id, role
+        : sql`SELECT position, text_bytes AS bytes, octet_length(payload_json) AS raw_bytes, item_id, role,
+            json_extract(payload_json, '$.kind') AS kind
           FROM scient_handoff_legacy_messages WHERE source_id = ${source.id} ORDER BY position`
     }`;
     if (index.length !== source.itemCount)
@@ -425,6 +429,7 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
     return index.map((row) => ({
       itemId: row.item_id,
       role: row.role,
+      kind: row.kind ?? "",
       bytes: row.bytes,
       read: Effect.fn("ContextHistorySource.read")(function* () {
         if (row.raw_bytes > readLimit) return null;
@@ -444,6 +449,7 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
     readonly position: number;
     readonly source_item_id: string;
     readonly role: string;
+    readonly kind: string;
     readonly view_thread_id: string;
     readonly fork_position: number | null;
     readonly run_status: OrchestrationV2HistoricalMessage["runStatus"] | null;
@@ -454,6 +460,7 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
       CASE json_extract(COALESCE(frozen.item_json, body.item_json, item.payload_json), '$.type')
         WHEN 'user_message' THEN 'user' WHEN 'user_input_request' THEN 'user'
         ELSE 'assistant' END AS role,
+      COALESCE(json_extract(COALESCE(frozen.item_json, body.item_json, item.payload_json), '$.type'), '') AS kind,
       octet_length(${contextItemSql(sql, sql`COALESCE(frozen.item_json, body.item_json, item.payload_json)`)}) AS bytes
     FROM (${handoffHistoryRowsSql(sql, sql`${source.id}`)}) AS history
     LEFT JOIN scient_handoff_frozen_items AS body ON body.body_id = history.body_id
@@ -471,6 +478,7 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
   return index.map((row) => ({
     itemId: row.source_item_id,
     role: row.role,
+    kind: row.kind,
     // The full row includes metadata, so it is not a context-cost estimate.
     // Its bounded read is followed by the shared exact serialized-cost check.
     bytes: 0,
@@ -490,7 +498,7 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
         row.fork_position === null || original.threadId === row.view_thread_id
           ? original
           : presentInheritedItem(original, row.fork_position, ThreadId.make(row.view_thread_id));
-      const message = historicalMessage(item);
+      const message = historicalMessage(limitCommandOutput(item));
       return message === null
         ? null
         : { ...message, ...(row.run_status === null ? {} : { runStatus: row.run_status }) };

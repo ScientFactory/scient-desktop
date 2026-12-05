@@ -61,6 +61,7 @@ function Card({
           layout={DEFAULT_SIDEBAR_ROW_LAYOUT}
           variantAction="settle"
           settlementSupported
+          multiplePullRequestsSupported={false}
           snoozeSupported
           pinningSupported
           isPinned={false}

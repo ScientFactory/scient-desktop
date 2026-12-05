@@ -59,7 +59,6 @@ describe("Scient floating previews", () => {
       },
       position: { x: 24, y: 48 },
       size: { width: 480, height: 320 },
-      lastInteraction: "resize",
     });
   });
 
@@ -87,7 +86,6 @@ describe("Scient floating previews", () => {
       content: { kind: "static-artifact", id: updated.surfaceId, artifact: updated },
       position: { x: 90, y: 70 },
       size: { width: 500, height: 340 },
-      lastInteraction: "resize",
     });
   });
 
@@ -103,7 +101,7 @@ describe("Scient floating previews", () => {
     expect(usePreviewMiniPlayerStore.getState().byThreadKey).toEqual({});
   });
 
-  it("keeps a resize placement after release and clears it when dragging", () => {
+  it("keeps a resized card's size and placement after release and when dragged", () => {
     const store = usePreviewMiniPlayerStore.getState();
     store.open(refA, tabA);
     store.setRect(refA, "browser:tab-a", {
@@ -112,19 +110,11 @@ describe("Scient floating previews", () => {
     });
     expect(
       selectThreadPreviewMiniPlayer(usePreviewMiniPlayerStore.getState().byThreadKey, refA),
-    ).toMatchObject({
-      size: { width: 460 },
-      position: { x: 1112, y: 275 },
-      lastInteraction: "resize",
-    });
+    ).toMatchObject({ size: { width: 460 }, position: { x: 1112, y: 275 } });
     store.move(refA, "browser:tab-a", { x: 1104, y: 275 });
     expect(
       selectThreadPreviewMiniPlayer(usePreviewMiniPlayerStore.getState().byThreadKey, refA),
-    ).toMatchObject({
-      size: { width: 460 },
-      position: { x: 1104, y: 275 },
-      lastInteraction: "drag",
-    });
+    ).toMatchObject({ size: { width: 460 }, position: { x: 1104, y: 275 } });
   });
 
   it("floats one source per thread, so a device replaces the browser tab", () => {

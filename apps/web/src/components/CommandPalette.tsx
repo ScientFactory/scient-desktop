@@ -354,7 +354,7 @@ import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
 const NEW_THREAD_IN_GROUP = "projects";
-const latestDraftProjectOpen = new Map<DraftId, symbol>();
+const latestProjectOpen = new Map<DraftId | null, symbol>();
 
 /** The submenu an open intent starts in; its groups resolve while rendering. */
 function openIntentView(
@@ -725,7 +725,7 @@ function OpenCommandPaletteDialog(props: {
   const captureProjectOpen = () => {
     const draftId = addProjectDraftId;
     const request = Symbol();
-    if (draftId !== null) latestDraftProjectOpen.set(draftId, request);
+    latestProjectOpen.set(draftId, request);
     let draftProjectChanged = false;
     const assignment =
       draftId === null ? null : useComposerDraftStore.getState().getDraftSession(draftId);
@@ -741,13 +741,14 @@ function OpenCommandPaletteDialog(props: {
           });
     return {
       pathname: router.latestLocation.pathname,
-      isCurrent: () =>
-        !draftProjectChanged &&
-        (draftId === null || latestDraftProjectOpen.get(draftId) === request),
+      claim: () => {
+        latestProjectOpen.set(draftId, request);
+      },
+      isCurrent: () => !draftProjectChanged && latestProjectOpen.get(draftId) === request,
       [Symbol.dispose]: () => {
         unsubscribe?.();
-        if (draftId !== null && latestDraftProjectOpen.get(draftId) === request) {
-          latestDraftProjectOpen.delete(draftId);
+        if (latestProjectOpen.get(draftId) === request) {
+          latestProjectOpen.delete(draftId);
         }
       },
     };
@@ -2324,6 +2325,8 @@ function OpenCommandPaletteDialog(props: {
     navigationIntent: NewThreadNavigationIntent,
     handoff: () => void,
     closeProjectView: () => void,
+    // SCIENT-FORK: T3's claim, reported to useProjectOpening; null withdraws it.
+    onProjectOpen: (claim: (() => void) | null) => void,
   ) => {
     const canCommitNavigation = navigationIntent.isCurrent;
     if (!canCommitNavigation()) return;
@@ -2467,6 +2470,7 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
     using projectOpen = captureProjectOpen();
+    onProjectOpen(projectOpen.claim);
     const projectId = newProjectId();
     const createResult = await createProject({
       environmentId: input.environmentId,
@@ -2482,6 +2486,8 @@ function OpenCommandPaletteDialog(props: {
     // lets a waiting draft take the added project, but never opens a new thread. Awaited so
     // `projectOpen` stays registered until the draft has moved.
     const settleLostClaim = async () => {
+      // Submitting this folder again now starts a new opening, which finds the added project.
+      onProjectOpen(null);
       if (addProjectDraftId === null || createResult._tag === "Failure") return;
       // As in openAddedProject, a lagging shell must not strand the draft.
       const project = (await waitForProject(
@@ -2576,8 +2582,8 @@ function OpenCommandPaletteDialog(props: {
             router.state.location.state.key ??
             router.state.location.href,
         }),
-      ({ navigationIntent, handoff }) =>
-        performProjectOpening(input, navigationIntent, handoff, closeProjectView),
+      ({ navigationIntent, handoff, onProjectOpen }) =>
+        performProjectOpening(input, navigationIntent, handoff, closeProjectView, onProjectOpen),
       (error) => {
         toastManager.add(
           stackedThreadToast({
