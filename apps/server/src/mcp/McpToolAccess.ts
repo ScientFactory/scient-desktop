@@ -53,9 +53,20 @@ const refuseOutsideConstruction = (token: symbol) => {
   }
 };
 
+// SCIENT-FORK:START — expose wrapper access kind so tool facts check against real wrappers.
+import type { ToolAccessKind } from "./ScientToolFacts.ts";
+
+let accessKindOf: <Handler>(declaration: Declaration<Handler>) => ToolAccessKind;
+const recordedAccessKinds = new Map<string, ToolAccessKind>();
+export const registeredToolAccessKinds = (): ReadonlyMap<string, ToolAccessKind> =>
+  recordedAccessKinds;
+// SCIENT-FORK:END
+
 let declare: <P, A, E, R>(
   handle: (params: P) => Effect.Effect<A, E, R>,
   remote: RemoteCheck<P> | undefined,
+  // SCIENT-FORK: record wrapper kind beside handler declaration.
+  accessKind: ToolAccessKind,
   forwarded?: Forwarded<P, A, E, R>,
 ) => Declaration<(params: P) => Effect.Effect<A, E, R>>;
 
@@ -95,28 +106,34 @@ let handlersLayer: <Tools extends Record<string, Tool.Any>, EX, RX>(
 export class Declaration<out Handler> {
   readonly #handle: Handler;
   readonly #remote: RemoteCheck<never> | undefined;
+  // SCIENT-FORK: wrapper access kind for tool-fact consistency checks.
+  readonly #accessKind: ToolAccessKind;
   readonly #forwarded: Forwarded<never, unknown, unknown, unknown> | undefined;
   private constructor(
     token: typeof builtHere,
     handle: Handler,
     remote: RemoteCheck<never> | undefined,
+    accessKind: ToolAccessKind,
     forwarded: Forwarded<never, unknown, unknown, unknown> | undefined,
   ) {
     refuseOutsideConstruction(token);
     this.#handle = handle;
     this.#remote = remote;
+    this.#accessKind = accessKind;
     this.#forwarded = forwarded;
   }
   static {
-    declare = (handle, remote, forwarded) =>
+    declare = (handle, remote, accessKind, forwarded) =>
       new Declaration(
         builtHere,
         handle,
         remote,
+        accessKind,
         forwarded as Forwarded<never, unknown, unknown, unknown> | undefined,
       );
     checkedHandler = Struct.lambda<CheckedHandler>((declaration) => declaration.#handle);
     remoteCheckOf = (declaration) => declaration.#remote;
+    accessKindOf = (declaration) => declaration.#accessKind;
     forwardedOf = (declaration) => declaration.#forwarded;
   }
 }
@@ -153,6 +170,7 @@ export const reads = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>)
   declare(
     (params: P) => handle(params),
     () => Effect.void,
+    "read",
   );
 
 // Each of these reads holds one of the server's four SQLite readers for seconds on a large
@@ -164,7 +182,11 @@ export const readsHistory = <P, A, E, R>(handle: (params: P) => Effect.Effect<A,
   reads((params: P) => historyReads.withPermits(1)(handle(params)));
 
 export const readsAsCaller = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
-  declare((params: P) => requireThreadCaller.pipe(Effect.flatMap(() => handle(params))), undefined);
+  declare(
+    (params: P) => requireThreadCaller.pipe(Effect.flatMap(() => handle(params))),
+    undefined,
+    "read",
+  );
 
 export const actsAsCaller = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
   declare(
@@ -174,6 +196,7 @@ export const actsAsCaller = <P, A, E, R>(handle: (params: P) => Effect.Effect<A,
         Effect.flatMap(() => handle(params)),
       ),
     undefined,
+    "ambiguous",
   );
 
 /**
@@ -199,6 +222,7 @@ export const writes = <P, A, E, R>(
         Effect.flatMap(() => handle(params)),
       ),
     () => orchestratingCaller,
+    "write",
   );
 
 /**
@@ -216,6 +240,7 @@ export const writesOwnerWork = <P, A, E, R>(
   return declare(
     (params: P) => check.pipe(Effect.flatMap(() => handle(params))),
     () => check,
+    "write",
   );
 };
 
@@ -228,6 +253,7 @@ export const writesWithCapability = <P, A, E, R>(handle: (params: P) => Effect.E
         Effect.flatMap(() => handle(params)),
       ),
     () => writingCaller,
+    "write",
   );
 
 export const writesThreads = <P, A, E, R>(
@@ -262,6 +288,7 @@ export const writesThreads = <P, A, E, R>(
         );
       }),
     () => writingCaller,
+    "write",
   );
 
 const escalationDenied = (refusal: DispatchModeRefusal) =>
@@ -312,6 +339,7 @@ export const startsThreads = <P, A, E, R>(
         return yield* handle(params, yield* started(caller, params));
       }),
     (params: P) => Effect.flatMap(writingCaller, (caller) => started(caller, params)),
+    "write",
   );
 };
 
@@ -335,6 +363,7 @@ export const either = <P, A, E, R, A2, E2, R2>(
           message: "This action acts as the calling thread, which is here. Omit environmentId.",
         }),
       ),
+    "ambiguous",
   );
 };
 
@@ -349,6 +378,7 @@ export const afterForwarding = <P, A, E, R, E2, R2>(
   declare(
     checkedHandler(declaration) as (params: P) => Effect.Effect<A, E | E2, R | R2>,
     remoteCheckOf(declaration) as RemoteCheck<P> | undefined,
+    accessKindOf(declaration),
     forwarded,
   );
 
@@ -387,6 +417,7 @@ export const writesEnvironment = <P, A, E, R>(
       orchestratingCaller.pipe(
         Effect.tap((caller) => assertFullAccess(caller, fullAccessRequired)),
       ),
+    "write",
   );
 };
 
@@ -463,6 +494,8 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
   const forwarding = yield* Effect.serviceOption(PeerForwarding.PeerForwarding);
   const handlers: Record<string, unknown> = { ...checked };
   for (const [name, declaration] of Object.entries<Declaration<unknown>>(declarations)) {
+    // SCIENT-FORK: record wrapper kind for tool-fact consistency verification.
+    recordedAccessKinds.set(name, accessKindOf(declaration));
     const tool = toolkit.tools[name];
     if (tool === undefined) continue;
     const remote = remoteCheckOf(declaration);
