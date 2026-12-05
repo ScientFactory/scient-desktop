@@ -669,8 +669,53 @@ it.each([
   );
   expect(scopes.openDraft).toHaveBeenLastCalledWith(
     expect.objectContaining({ environmentId, projectId: opened?.input.projectId }),
+    // SCIENT-FORK: Scient passes the opening's navigation claim.
+    expect.anything(),
   );
 });
+
+// SCIENT-FORK:START — the same reuse applies when the add picks a draft's project.
+it.each([
+  { replies: ["next", "right"], picked: ["next", "next"] },
+  { replies: ["right", "next"], picked: ["original", "next"] },
+] as const)("picks the resubmitted folder for the draft when replies arrive %j", async (row) => {
+  setup();
+  const draftId = DraftId.make("draft-adding-resubmitted");
+  const store = useComposerDraftStore.getState();
+  store.setProjectDraftThreadId(
+    scopeProjectRef(environmentId, ProjectId.make("original")),
+    draftId,
+  );
+  store.setPrompt(draftId, "Keep this draft");
+  const pending = new Map<string, PromiseWithResolvers<void>>();
+  scopes.addProject.mockImplementation(async (command) => {
+    if (!command) throw new Error("Missing create command");
+    const reply = Promise.withResolvers<void>();
+    pending.set(command.input.workspaceRoot, reply);
+    await reply.promise;
+    return { _tag: "Success", value: project(command.input.workspaceRoot.split("/").at(-1)!) };
+  });
+  try {
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+    await submitProjectAdd("Local folder", "/workspace/next", draftId);
+    for (const name of ["right", "next"]) {
+      await page.getByRole("combobox").fill(`/workspace/${name}`);
+      await userEvent.keyboard("{Enter}");
+    }
+    for (const [index, name] of row.replies.entries()) {
+      await act(async () => {
+        const reply = pending.get(`/workspace/${name}`);
+        reply?.resolve();
+        await reply?.promise;
+      });
+      expect(store.getDraftSession(draftId)?.projectId).toBe(row.picked[index]);
+    }
+    expect(scopes.addProject).toHaveBeenCalledTimes(2);
+  } finally {
+    store.clearDraftThread(draftId);
+  }
+});
+// SCIENT-FORK:END
 
 it("keeps a reopened palette open after a late folder pick", async () => {
   setup();

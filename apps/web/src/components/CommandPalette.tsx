@@ -2325,6 +2325,8 @@ function OpenCommandPaletteDialog(props: {
     navigationIntent: NewThreadNavigationIntent,
     handoff: () => void,
     closeProjectView: () => void,
+    // SCIENT-FORK: T3's claim, reported to useProjectOpening; null withdraws it.
+    onProjectOpen: (claim: (() => void) | null) => void,
   ) => {
     const canCommitNavigation = navigationIntent.isCurrent;
     if (!canCommitNavigation()) return;
@@ -2468,6 +2470,7 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
     using projectOpen = captureProjectOpen();
+    onProjectOpen(projectOpen.claim);
     const projectId = newProjectId();
     const createResult = await createProject({
       environmentId: input.environmentId,
@@ -2483,6 +2486,8 @@ function OpenCommandPaletteDialog(props: {
     // lets a waiting draft take the added project, but never opens a new thread. Awaited so
     // `projectOpen` stays registered until the draft has moved.
     const settleLostClaim = async () => {
+      // Submitting this folder again now starts a new opening, which finds the added project.
+      onProjectOpen(null);
       if (addProjectDraftId === null || createResult._tag === "Failure") return;
       // As in openAddedProject, a lagging shell must not strand the draft.
       const project = (await waitForProject(
@@ -2577,8 +2582,8 @@ function OpenCommandPaletteDialog(props: {
             router.state.location.state.key ??
             router.state.location.href,
         }),
-      ({ navigationIntent, handoff }) =>
-        performProjectOpening(input, navigationIntent, handoff, closeProjectView),
+      ({ navigationIntent, handoff, onProjectOpen }) =>
+        performProjectOpening(input, navigationIntent, handoff, closeProjectView, onProjectOpen),
       (error) => {
         toastManager.add(
           stackedThreadToast({
