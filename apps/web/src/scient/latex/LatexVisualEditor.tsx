@@ -3947,7 +3947,11 @@ function LatexRichPreviewView({
           inline
         >
           {panels.length > 1 && (
-            <DockMenu icon={undefined} label={gt`Panel`} commandScope="latex">
+            <DockMenu
+              icon={undefined}
+              label={gt({ context: "LaTeX object" })`Panel`}
+              commandScope="latex"
+            >
               <MenuRadioGroup value={String(activePanel)}>
                 {panels.map((_panel, index) => (
                   <DockCommandRadioItem
