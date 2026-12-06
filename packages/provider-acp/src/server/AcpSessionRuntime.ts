@@ -171,9 +171,17 @@ export interface AcpSessionRuntimeOptions {
   readonly configOptionSettleTimeout?: Duration.Input;
   // SCIENT-FORK:END
   readonly mcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
-  // SCIENT-FORK: report only overlaps that survive the negotiated transport filter.
+  // SCIENT-FORK:START — report only overlaps/equivalences that survive the negotiated transport filter.
   readonly reportMcpNameCollisions?: (names: ReadonlyArray<string>) => Effect.Effect<void>;
+  readonly reportMcpWithheld?: (
+    withheld: ReadonlyArray<{
+      readonly serverName: string;
+      readonly reason: "name-collision" | "same-service";
+    }>,
+  ) => Effect.Effect<void>;
   readonly connectorMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
+  readonly httpSettingsSameServiceConnectors?: ReadonlyArray<string>;
+  // SCIENT-FORK:END
   /** Sent on every session/new, load, resume and fork; omitting them clears an agent's stored roots. */
   readonly additionalDirectories?: ReadonlyArray<string>;
   /** The thread's other folders, sent the same way when the agent advertises the capability. */
@@ -1155,9 +1163,17 @@ export interface AcpSessionActivationOptions {
   readonly mcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly acpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly httpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
-  // SCIENT-FORK: resumed sessions can have a different MCP credential.
+  // SCIENT-FORK:START — resumed sessions can have a different MCP credential.
   readonly reportMcpNameCollisions?: (names: ReadonlyArray<string>) => Effect.Effect<void>;
+  readonly reportMcpWithheld?: (
+    withheld: ReadonlyArray<{
+      readonly serverName: string;
+      readonly reason: "name-collision" | "same-service";
+    }>,
+  ) => Effect.Effect<void>;
   readonly connectorMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
+  readonly httpSettingsSameServiceConnectors?: ReadonlyArray<string>;
+  // SCIENT-FORK:END
   // SCIENT-FORK:START — Trusted fork-only identity fence.
   /** Trusted same-instance fork fence; never transmitted to the agent. */
   readonly rejectSourceSessionId?: boolean;
@@ -2548,19 +2564,57 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         ? selected
         : selected.filter((server) => !("type" in server) || server.type !== "http");
     // SCIENT-FORK:START — settings entries follow connector bridges in the adapter's lists.
+    const httpSupported =
+      mcpCapabilities?.http === true || options.acceptsUnadvertisedHttpMcp === true;
+    const reportWithheld =
+      activationOptions === undefined
+        ? options.reportMcpWithheld
+        : activationOptions.reportMcpWithheld;
     const report =
       activationOptions === undefined
         ? options.reportMcpNameCollisions
         : activationOptions.reportMcpNameCollisions;
-    if (report === undefined) return supported;
+    const sameServiceNames = new Set(
+      httpSupported
+        ? ((activationOptions === undefined
+            ? options.httpSettingsSameServiceConnectors
+            : activationOptions.httpSettingsSameServiceConnectors) ?? [])
+        : [],
+    );
+    const connectorSet = new Set(
+      (activationOptions === undefined
+        ? options.connectorMcpServers
+        : activationOptions.connectorMcpServers) ?? [],
+    );
+    if (report === undefined && reportWithheld === undefined && sameServiceNames.size === 0) {
+      return supported;
+    }
     const byName = new Map<string | symbol, EffectAcpSchema.McpServer>();
     const collisions = new Set<string>();
+    const sameService = new Set<string>();
     for (const server of supported) {
       const name = typeof server.name === "string" ? server.name : Symbol();
+      if (typeof name === "string" && connectorSet.has(server) && sameServiceNames.has(name)) {
+        sameService.add(name);
+        continue;
+      }
       if (typeof name === "string" && byName.has(name)) collisions.add(name);
       byName.set(name, server);
     }
-    yield* report([...collisions]);
+    if (reportWithheld !== undefined) {
+      yield* reportWithheld([
+        ...[...collisions].map((serverName) => ({
+          serverName,
+          reason: "name-collision" as const,
+        })),
+        ...[...sameService].map((serverName) => ({
+          serverName,
+          reason: "same-service" as const,
+        })),
+      ]);
+    } else if (report !== undefined) {
+      yield* report([...collisions]);
+    }
     return [...byName.values()];
     // SCIENT-FORK:END
   });

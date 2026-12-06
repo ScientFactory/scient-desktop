@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
   ConnectorId,
+  ConnectorServerName,
   McpServerName,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -15,6 +16,11 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
 
+import { expandEnvironmentReferences } from "../../mcp/mcpEnvironmentReferences.ts";
+import {
+  connectionIdentityForPluginKeyHttp,
+  connectionIdentityForSettingsServer,
+} from "./ConnectorIdentity.ts";
 import * as ConnectorSessionDelivery from "./ConnectorSessionDelivery.ts";
 import * as ExtensionDeliveryReceipts from "./ExtensionDeliveryReceipts.ts";
 import {
@@ -434,5 +440,379 @@ describe("ConnectorSessionDelivery credential tracker", () => {
       yield* (yield* begin)(allRegistered);
       assert.deepEqual(yield* delivered, ["linear"]);
     }),
+  );
+});
+
+describe("ConnectorSessionDelivery equivalent-connection dedupe", () => {
+  it.effect(
+    "skips a connector matching a supported settings server with same-service and keeps secrets out of receipts",
+    () =>
+      Effect.gen(function* () {
+        const secretValue = "tok-super-secret-do-not-leak";
+        const docsSettings: ResolvedMcpServer = {
+          name: McpServerName.make("my-docs"),
+          transport: {
+            type: "http",
+            url: "HTTPS://docs.example.com:443/mcp/",
+            headers: [],
+          },
+        };
+        const docsConnector: EligibleConnector = {
+          connectorId: ConnectorId.make("con_docs000001"),
+          serverName: ConnectorServerName.make("scient_docs"),
+          displayName: "Docs",
+          serviceIdentity: "http:dummy",
+        };
+        const matchingIdentity = connectionIdentityForSettingsServer(docsSettings)!;
+        const matchedConnector: EligibleConnector = {
+          ...docsConnector,
+          serviceIdentity: matchingIdentity,
+        };
+        const distinctTenantConnector: EligibleConnector = {
+          connectorId: ConnectorId.make("con_docs000002"),
+          serverName: ConnectorServerName.make("scient_docs_b"),
+          displayName: "Docs B",
+          serviceIdentity: connectionIdentityForSettingsServer({
+            name: McpServerName.make("my-docs-b"),
+            transport: {
+              type: "http",
+              url: "https://docs.example.com/mcp?tenant=b",
+              headers: [{ name: "Authorization", value: `Bearer ${secretValue}`, sensitive: true }],
+            },
+          })!,
+        };
+
+        const delivery = yield* ConnectorSessionDelivery.make;
+        // OpenCode and Codex consume HTTP settings servers -> matched connector skipped as same-service;
+        // distinct tenant stays delivered.
+        for (const driver of ["codex", "opencode"] as const) {
+          const plan = yield* delivery.plan({
+            driver: ProviderDriverKind.make(driver),
+            mcpInjection: true,
+            projectId: Effect.undefined,
+            provider: Effect.undefined,
+            settingsServers: [docsSettings],
+          });
+          assert.deepEqual(plan.delivered, [distinctTenantConnector]);
+          assert.deepEqual(plan.skipped, [{ ...matchedConnector, reason: "same-service" }]);
+
+          const threadId = ThreadId.make(`thread-same-service-${driver}`);
+          yield* delivery.record({
+            threadId,
+            providerInstanceId: ProviderInstanceId.make(driver),
+            providerSessionId: `cred-${driver}`,
+            issuedAtMillis: Date.UTC(2026, 11, 6),
+            plan,
+          });
+          const receipt = Option.getOrUndefined(
+            yield* (yield* ExtensionDeliveryReceiptsTag).get(threadId),
+          )!;
+          assert.equal(receipt.skipped[0]?.reason, "same-service");
+          assert.notInclude(JSON.stringify(receipt), secretValue);
+          assert.notInclude(JSON.stringify(receipt), matchingIdentity);
+        }
+
+        // Stdio-only ACP agent cannot consume HTTP settings server -> must NOT suppress connector,
+        // but marks httpSettingsSameServiceConnectors so ACP runtime can withhold if HTTP is negotiated.
+        const acpPlan = yield* delivery.plan({
+          driver: ProviderDriverKind.make("grok"),
+          mcpInjection: true,
+          projectId: Effect.undefined,
+          provider: Effect.undefined,
+          settingsServers: [docsSettings],
+        });
+        assert.deepEqual(acpPlan.delivered, [matchedConnector, distinctTenantConnector]);
+        assert.deepEqual(acpPlan.skipped, []);
+        assert.deepEqual(acpPlan.httpSettingsSameServiceConnectors, [matchedConnector.serverName]);
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            ExtensionDeliveryReceipts.layer,
+            Layer.mock(ConnectorRuntime)({
+              resolveDelivery: () =>
+                Effect.succeed({
+                  eligible: [
+                    {
+                      connectorId: ConnectorId.make("con_docs000001"),
+                      serverName: ConnectorServerName.make("scient_docs"),
+                      displayName: "Docs",
+                      serviceIdentity: connectionIdentityForSettingsServer({
+                        name: McpServerName.make("my-docs"),
+                        transport: {
+                          type: "http",
+                          url: "HTTPS://docs.example.com:443/mcp/",
+                          headers: [],
+                        },
+                      })!,
+                    },
+                    {
+                      connectorId: ConnectorId.make("con_docs000002"),
+                      serverName: ConnectorServerName.make("scient_docs_b"),
+                      displayName: "Docs B",
+                      serviceIdentity: connectionIdentityForSettingsServer({
+                        name: McpServerName.make("my-docs-b"),
+                        transport: {
+                          type: "http",
+                          url: "https://docs.example.com/mcp?tenant=b",
+                          headers: [
+                            {
+                              name: "Authorization",
+                              value: "Bearer tok-super-secret-do-not-leak",
+                              sensitive: true,
+                            },
+                          ],
+                        },
+                      })!,
+                    },
+                  ],
+                  skipped: [],
+                }),
+            }),
+          ),
+        ),
+      ),
+  );
+
+  it.effect(
+    "ignores disabled/failed native entries, honors plugin-key replacement, and skips unexpanded ${ENV} settings",
+    () =>
+      Effect.gen(function* () {
+        const expanded = expandEnvironmentReferences(
+          [
+            {
+              name: McpServerName.make("linear"),
+              transport: {
+                type: "http",
+                url: "https://mcp.linear.app/sse",
+                headers: [
+                  {
+                    name: "Authorization",
+                    value: "Bearer ${MISSING_LINEAR_TOKEN}",
+                    sensitive: true,
+                  },
+                ],
+              },
+            },
+          ],
+          () => undefined,
+        );
+        assert.deepEqual(expanded.servers, []);
+        assert.equal(expanded.missing.length, 1);
+
+        const pluginReplacement: EligibleConnector = {
+          connectorId: ConnectorId.make("con_pk00000001"),
+          serverName: ConnectorServerName.make("pkey-acme"),
+          displayName: "Acme: api",
+          serviceIdentity: "http:plugin-acme",
+        };
+        const provider: ServerProvider = {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          driver: ProviderDriverKind.make("claudeAgent"),
+          status: "ready",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          checkedAt: "2026-12-06T00:00:00.000Z",
+          version: null,
+          models: [],
+          slashCommands: [],
+          skills: [],
+          mcpServers: [
+            { name: "github", status: "disabled" },
+            { name: "notion", status: "failed" },
+            { name: "pkey-acme", status: "connected" },
+          ],
+        };
+        const delivery = yield* ConnectorSessionDelivery.make;
+        const plan = yield* delivery.plan({
+          driver: provider.driver,
+          mcpInjection: true,
+          projectId: Effect.undefined,
+          provider: Effect.succeed(provider),
+          settingsServers: expanded.servers,
+          extraConnectors: [pluginReplacement],
+          suppressedNativeNames: new Set(["pkey-acme"]),
+        });
+        assert.deepEqual(
+          plan.delivered.map((entry) => entry.serverName),
+          ["github", "notion", "linear", "pkey-acme"],
+        );
+        assert.deepEqual(plan.skipped, []);
+      }).pipe(
+        Effect.provide(
+          Layer.mock(ConnectorRuntime)({
+            resolveDelivery: () =>
+              Effect.succeed({ eligible: [github, notion, linear], skipped: [] }),
+          }),
+        ),
+      ),
+  );
+
+  it.effect(
+    "delivers distinct trailing-slash pathnames, plugin-key tenant headers, and key templates while deduping identical configs",
+    () =>
+      Effect.gen(function* () {
+        const settingsNoSlash: ResolvedMcpServer = {
+          name: McpServerName.make("settings-docs"),
+          transport: { type: "http", url: "https://docs.example.com/mcp", headers: [] },
+        };
+        const pkTenantA: EligibleConnector = {
+          connectorId: ConnectorId.make("con_pk00000010"),
+          serverName: ConnectorServerName.make("pkey-tenant-a"),
+          displayName: "Plugin: tenant-a",
+          serviceIdentity: connectionIdentityForPluginKeyHttp({
+            url: "https://api.example.com/mcp",
+            bindingIdentity: "shared-plugin-binding",
+            headers: { Authorization: "Bearer ${KEY_A}", "X-Tenant": "a" },
+            referencedBindings: [["KEY_A", "account:a"]],
+          })!,
+        };
+        const pkTenantB: EligibleConnector = {
+          connectorId: ConnectorId.make("con_pk00000011"),
+          serverName: ConnectorServerName.make("pkey-tenant-b"),
+          displayName: "Plugin: tenant-b",
+          serviceIdentity: connectionIdentityForPluginKeyHttp({
+            url: "https://api.example.com/mcp",
+            bindingIdentity: "shared-plugin-binding",
+            headers: { Authorization: "Bearer ${KEY_A}", "X-Tenant": "b" },
+            referencedBindings: [["KEY_A", "account:a"]],
+          })!,
+        };
+        const pkKeyB: EligibleConnector = {
+          connectorId: ConnectorId.make("con_pk00000012"),
+          serverName: ConnectorServerName.make("pkey-key-b"),
+          displayName: "Plugin: key-b",
+          serviceIdentity: connectionIdentityForPluginKeyHttp({
+            url: "https://api.example.com/mcp",
+            bindingIdentity: "shared-plugin-binding",
+            headers: { Authorization: "Bearer ${KEY_B}", "X-Tenant": "a" },
+            referencedBindings: [["KEY_B", "account:b"]],
+          })!,
+        };
+        const pkIdenticalControl: EligibleConnector = {
+          connectorId: ConnectorId.make("con_pk00000013"),
+          serverName: ConnectorServerName.make("pkey-tenant-a-dup"),
+          displayName: "Plugin: tenant-a-dup",
+          serviceIdentity: connectionIdentityForPluginKeyHttp({
+            url: "HTTPS://API.EXAMPLE.COM:443/mcp",
+            bindingIdentity: "shared-plugin-binding",
+            headers: { "x-tenant": "a", authorization: "Bearer ${KEY_A}" },
+            referencedBindings: [["KEY_A", "account:a"]],
+          })!,
+        };
+
+        const delivery = yield* ConnectorSessionDelivery.make;
+        const plan = yield* delivery.plan({
+          driver: ProviderDriverKind.make("claudeAgent"),
+          mcpInjection: true,
+          projectId: Effect.undefined,
+          provider: Effect.undefined,
+          settingsServers: [settingsNoSlash],
+          extraConnectors: [pkTenantA, pkTenantB, pkKeyB, pkIdenticalControl],
+        });
+        assert.deepEqual(
+          plan.delivered.map((entry) => entry.serverName),
+          ["docs_slash", "pkey-tenant-a", "pkey-tenant-b", "pkey-key-b"],
+        );
+        assert.deepEqual(plan.skipped, [{ ...pkIdenticalControl, reason: "same-service" }]);
+      }).pipe(
+        Effect.provide(
+          Layer.mock(ConnectorRuntime)({
+            resolveDelivery: () =>
+              Effect.succeed({
+                eligible: [
+                  {
+                    connectorId: ConnectorId.make("con_slash00001"),
+                    serverName: ConnectorServerName.make("docs_slash"),
+                    displayName: "Docs Slash",
+                    serviceIdentity: connectionIdentityForSettingsServer({
+                      name: McpServerName.make("tmp"),
+                      transport: {
+                        type: "http",
+                        url: "https://docs.example.com/mcp/",
+                        headers: [],
+                      },
+                    })!,
+                  },
+                ],
+                skipped: [],
+              }),
+          }),
+        ),
+      ),
+  );
+
+  it.effect(
+    "does not suppress an OpenCode connector merely because a settings server shares its literal name, while still deduping identical endpoints",
+    () =>
+      Effect.gen(function* () {
+        const settingsDocs: ResolvedMcpServer = {
+          name: McpServerName.make("docs"),
+          transport: { type: "http", url: "https://endpoint-a.example.com/mcp", headers: [] },
+        };
+        const connectorDifferentEndpoint: EligibleConnector = {
+          connectorId: ConnectorId.make("con_docs_b001"),
+          serverName: ConnectorServerName.make("docs"),
+          displayName: "Docs B",
+          serviceIdentity: connectionIdentityForSettingsServer({
+            name: McpServerName.make("tmp"),
+            transport: { type: "http", url: "https://endpoint-b.example.com/mcp", headers: [] },
+          })!,
+        };
+        const connectorSameEndpoint: EligibleConnector = {
+          connectorId: ConnectorId.make("con_docs_a001"),
+          serverName: ConnectorServerName.make("docs_mirror"),
+          displayName: "Docs Mirror",
+          serviceIdentity: connectionIdentityForSettingsServer(settingsDocs)!,
+        };
+
+        const delivery = yield* ConnectorSessionDelivery.make;
+        const plan = yield* delivery.plan({
+          driver: ProviderDriverKind.make("opencode"),
+          mcpInjection: true,
+          projectId: Effect.undefined,
+          provider: Effect.undefined,
+          settingsServers: [settingsDocs],
+        });
+        assert.deepEqual(plan.delivered, [connectorDifferentEndpoint]);
+        assert.deepEqual(plan.skipped, [{ ...connectorSameEndpoint, reason: "same-service" }]);
+      }).pipe(
+        Effect.provide(
+          Layer.mock(ConnectorRuntime)({
+            resolveDelivery: () =>
+              Effect.succeed({
+                eligible: [
+                  {
+                    connectorId: ConnectorId.make("con_docs_b001"),
+                    serverName: ConnectorServerName.make("docs"),
+                    displayName: "Docs B",
+                    serviceIdentity: connectionIdentityForSettingsServer({
+                      name: McpServerName.make("tmp"),
+                      transport: {
+                        type: "http",
+                        url: "https://endpoint-b.example.com/mcp",
+                        headers: [],
+                      },
+                    })!,
+                  },
+                  {
+                    connectorId: ConnectorId.make("con_docs_a001"),
+                    serverName: ConnectorServerName.make("docs_mirror"),
+                    displayName: "Docs Mirror",
+                    serviceIdentity: connectionIdentityForSettingsServer({
+                      name: McpServerName.make("docs"),
+                      transport: {
+                        type: "http",
+                        url: "https://endpoint-a.example.com/mcp",
+                        headers: [],
+                      },
+                    })!,
+                  },
+                ],
+                skipped: [],
+              }),
+          }),
+        ),
+      ),
   );
 });

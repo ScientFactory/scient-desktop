@@ -26784,6 +26784,7 @@
   "ca800c30b5dabd62": "Inte vald för den här agenten",
   "025b60924bd58bc2": "Stöds inte av den här agenten",
   "3ead8662855ced70": "Namnet används av agentens egen server",
+  "b6b5b54bcf895169": "Samma tjänst tillhandahålls redan av en annan server",
   "a3adfb8724ffe85b": "Agentens egna servrar kunde inte kontrolleras",
   "7d21323b08de7b5e": "Agenten kunde inte ansluta den",
   "d38b27d96220b078": "Fel",

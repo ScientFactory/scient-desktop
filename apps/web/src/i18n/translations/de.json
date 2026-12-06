@@ -27009,6 +27009,7 @@
   "ca800c30b5dabd62": "Für diesen Agenten nicht gewählt",
   "025b60924bd58bc2": "Von diesem Agenten nicht unterstützt",
   "3ead8662855ced70": "Name vom eigenen Server des Agenten belegt",
+  "b6b5b54bcf895169": "Derselbe Dienst wird bereits von einem anderen Server bereitgestellt",
   "a3adfb8724ffe85b": "Die eigenen Server des Agenten konnten nicht geprüft werden",
   "7d21323b08de7b5e": "Der Agent konnte es nicht verbinden",
   "d38b27d96220b078": "Fehler",

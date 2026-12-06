@@ -26597,6 +26597,7 @@
   "ca800c30b5dabd62": "Not chosen for this agent",
   "025b60924bd58bc2": "Not supported by this agent",
   "3ead8662855ced70": "Name taken by the agent's own server",
+  "b6b5b54bcf895169": "Same service already provided by another server",
   "a3adfb8724ffe85b": "Agent's own servers couldn't be checked",
   "7d21323b08de7b5e": "The agent couldn't connect it",
   "d38b27d96220b078": "Error",

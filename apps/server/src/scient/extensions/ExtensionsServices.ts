@@ -71,6 +71,8 @@ export interface EligibleConnector {
   readonly displayName: string;
   /** Credential generation: reconnect bumps it so providers refresh stale empty tool catalogs. */
   readonly authRevision?: number;
+  /** Non-secret offline connection identity used to dedupe proven-equivalent connections. */
+  readonly serviceIdentity?: string;
 }
 
 export interface ConnectorDeliveryResolution {
@@ -136,6 +138,7 @@ export interface ConnectorRuntimeShape {
     readonly displayName: string;
     readonly url: string;
     readonly projectId: ProjectId | undefined;
+    readonly serviceIdentity?: string;
     readonly authorize: (scope: McpInvocationScope | undefined) => Effect.Effect<
       {
         readonly headers: Readonly<Record<string, string>>;

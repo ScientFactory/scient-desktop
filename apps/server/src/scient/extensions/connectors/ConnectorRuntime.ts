@@ -64,6 +64,7 @@ import {
   type EligibleConnector,
 } from "../ExtensionsServices.ts";
 import { PluginConnectorEligibility } from "../plugins/PluginConnectorEligibility.ts";
+import { connectionIdentityForConnectorRecord } from "../ConnectorIdentity.ts";
 import { extractToolParameters } from "./toolParameters.ts";
 import {
   connectorHostOf,
@@ -320,12 +321,19 @@ const toSummary = (record: ConnectorRecord): ConnectorSummary => ({
   ...(record.lastError === undefined ? {} : { lastError: record.lastError }),
 });
 
-const eligibleOf = (record: ConnectorRecord): EligibleConnector => ({
-  connectorId: record.connectorId,
-  serverName: record.serverName,
-  displayName: record.displayName,
-  authRevision: record.authRevision,
-});
+const eligibleOf = (
+  record: ConnectorRecord,
+  overrideServiceIdentity?: string,
+): EligibleConnector => {
+  const serviceIdentity = overrideServiceIdentity ?? connectionIdentityForConnectorRecord(record);
+  return {
+    connectorId: record.connectorId,
+    serverName: record.serverName,
+    displayName: record.displayName,
+    authRevision: record.authRevision,
+    ...(serviceIdentity === undefined ? {} : { serviceIdentity }),
+  };
+};
 
 const secretFingerprint = (secrets: ReadonlyArray<string | undefined>): string =>
   NodeCrypto.createHash("sha256")
@@ -3540,7 +3548,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         updatedAt: createdAt,
       };
       pluginHttp.set(input.connectorId, { record, authorize: input.authorize });
-      return eligibleOf(record);
+      return eligibleOf(record, input.serviceIdentity);
     }),
     list: Effect.fn("ConnectorRuntime.list")(function* () {
       yield* followSourceControlNow;

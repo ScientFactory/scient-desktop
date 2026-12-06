@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import type { ProviderRegistryShape } from "../../provider/ProviderRegistry.ts";
 import type { ConnectorRuntimeShape, EligibleConnector } from "./ExtensionsServices.ts";
+import { connectionIdentityForPluginKeyHttp } from "./ConnectorIdentity.ts";
 import type { PluginKeyBindings } from "./PluginKeyBindings.ts";
 import { readLocalPluginContents, readLocalPluginKeyHttpServers } from "./LocalPluginContents.ts";
 import { tryLocalPluginRead } from "./LocalPluginFiles.ts";
@@ -156,6 +157,15 @@ export const preparePluginKeyHttpDelivery = Effect.fn("PluginKeyHttpDelivery.pre
           }),
         );
       }, Effect.mapError(denied));
+      const referencedBindings = server.envNames.map(
+        (envName) => [envName, expectedRefs.get(envName) ?? ""] as const,
+      );
+      const serviceIdentity = connectionIdentityForPluginKeyHttp({
+        url: server.url,
+        headers: server.headers,
+        referencedBindings,
+        bindingIdentity,
+      });
       connectors.push(
         yield* runtime.registerPluginKeyHttp({
           connectorId: ConnectorId.make(`con_pk${generation.slice(0, 32)}`),
@@ -163,6 +173,7 @@ export const preparePluginKeyHttpDelivery = Effect.fn("PluginKeyHttpDelivery.pre
           displayName: `${policy.pluginName}: ${server.name}`,
           url: server.url,
           projectId: input.projectId,
+          ...(serviceIdentity === undefined ? {} : { serviceIdentity }),
           authorize,
         }),
       );

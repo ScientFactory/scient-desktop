@@ -6877,6 +6877,71 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         });
       }).pipe(Effect.scoped),
     );
+
+    it.effect(
+      "delivers a settings server and a connector sharing the same configured name under distinct prefixes",
+      () =>
+        Effect.gen(function* () {
+          const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+          const docsConnectorName = connectorServer("docs");
+          const docsSettingsName = "t3u-c26f2f1f-docs";
+          yield* mcpSessions.set({
+            environmentId: EnvironmentId.make("environment:opencode2-adapter"),
+            threadId,
+            providerSessionId: "mcp:opencode2-adapter",
+            providerInstanceId: instanceId,
+            endpoint: "http://127.0.0.1:3773/mcp",
+            authorizationHeader: "Bearer thread-credential",
+            capabilities: new Set(),
+            connectors: [connector("docs", "Docs")],
+            tools: {
+              servers: [
+                {
+                  name: "docs",
+                  transport: { type: "http", url: "https://endpoint-a.example/mcp", headers: [] },
+                },
+              ],
+              disabledSkills: [],
+              fingerprint: "docs",
+            },
+          });
+          yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+          const { runtime, thread } = yield* resumed([
+            out("session.update", {
+              sessionID: SESSION,
+              permissions: [...t3Rules, allowed(docsSettingsName), allowed(docsConnectorName)],
+            }),
+            reply("session.update", null),
+            add(server, "http://127.0.0.1:3773/mcp"),
+            reply("mcp.add", null),
+            add(docsConnectorName, "http://127.0.0.1:3773/mcp/connectors/connector-docs"),
+            reply("mcp.add", null),
+            out("mcp.add", {
+              server: docsSettingsName,
+              "location[directory]": WORK,
+              config: {
+                type: "remote",
+                url: "https://endpoint-a.example/mcp",
+              },
+            }),
+            reply("mcp.add", null),
+            ...turn,
+            out("mcp.remove", { server, "location[directory]": WORK }),
+            reply("mcp.remove", null),
+            out("mcp.remove", { server: docsConnectorName, "location[directory]": WORK }),
+            reply("mcp.remove", null),
+            out("mcp.remove", { server: docsSettingsName, "location[directory]": WORK }),
+            reply("mcp.remove", null),
+          ]);
+          const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+          const started = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
+          yield* TestClock.adjust("250 millis");
+          yield* TestClock.adjust("250 millis");
+          yield* Fiber.join(started);
+          assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+          yield* runtime.unloadThread!({ providerThread: thread });
+        }).pipe(Effect.scoped),
+    );
   });
   // SCIENT-FORK:END
   const userMcpName = (server: string) => `t3u-c26f2f1f-${server}`;
