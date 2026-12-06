@@ -704,6 +704,7 @@ function claudeFixture() {
             nativeId: claudeCursor(index),
             strength: "weak" as const,
           },
+          nativeCursorEndsTurn: true,
         }),
       ),
     },
@@ -726,6 +727,13 @@ it("freezes Claude turns at their reply cursors, whatever ids the reply items ca
       decisionSource: frozenForkDecisionSource(decision.frozenSource, input.projection),
     }),
   );
+  // A turn recorded before the adapter checked its cursor is not known to end there.
+  const { nativeCursorEndsTurn: _endsTurn, ...unchecked } = input.projection.providerTurns[1]!;
+  input.projection.providerTurns[1] = unchecked;
+  assert.deepStrictEqual(freezeConversationForkNativeSource(input), {
+    strategy: "portable_context",
+    reason: "The frozen Claude turn is not known to end at its last reply.",
+  });
   // Sources frozen before this change still carry the proof record they no longer need.
   const stored = {
     ...encodeFrozenSource(decision.frozenSource),

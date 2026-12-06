@@ -90,6 +90,10 @@ it.live.each([
     caseTitle: "a Claude turn that ends on a tool result after its reply hands off context",
     tool: "after-reply",
   },
+  {
+    caseTitle: "a Claude turn a Stop hook ended after its reply hands off context",
+    tool: "stop-hook",
+  },
 ] as const)("$caseTitle", ({ tool }) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -258,6 +262,11 @@ it.live.each([
                         num_turns: 1,
                         result: text,
                         stop_reason: "end_turn",
+                        // A Stop hook's reason is saved after the reply without a user frame.
+                        terminal_reason:
+                          tool === "stop-hook" && input.threadId === sourceId
+                            ? "stop_hook_prevented"
+                            : "completed",
                         total_cost_usd: 0,
                         usage: {
                           input_tokens: 1,
@@ -360,10 +369,10 @@ it.live.each([
           boundaryRunId: source.runs.at(-1)?.id ?? null,
           sourceKind: "assistant-response",
         });
-        if (tool === "after-reply") {
+        if (tool === "after-reply" || tool === "stop-hook") {
           assert.deepStrictEqual(nativeDecision, {
             strategy: "portable_context",
-            reason: "The frozen Claude turn ends after its last reply.",
+            reason: "The frozen Claude turn is not known to end at its last reply.",
           });
           return;
         }

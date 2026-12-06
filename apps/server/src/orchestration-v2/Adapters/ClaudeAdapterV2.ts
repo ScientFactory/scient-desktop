@@ -8461,8 +8461,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           },
           ordinal: input.context.providerTurnOrdinal,
           status: input.status,
-          // SCIENT-FORK: Scient's frozen forks clone only up to a cursor that ends its turn.
-          ...(input.context.nativeCursorFollowed ? { nativeCursorFollowed: true as const } : {}),
           ...nativeTurnAcceptance(input.context),
           startedAt: input.context.startedAt,
           completedAt: input.completedAt,
@@ -11457,6 +11455,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     completedAt: input.completedAt,
                   }),
                   ...(promptDropped ? { promptDropped: true as const } : {}),
+                  // SCIENT-FORK: Scient's frozen forks clone natively only up to a cursor seen to end its turn.
+                  ...(input.status === "completed" &&
+                  input.result?.terminal_reason === "completed" &&
+                  input.context.nativeMessageCursor !== null &&
+                  !input.context.nativeCursorFollowed
+                    ? { nativeCursorEndsTurn: true as const }
+                    : {}),
                   turnTokenUsage: normalizeClaudeTurnTokenUsage(
                     input.result,
                     input.context.subagentsByTaskId.size > 0 ||

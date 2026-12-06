@@ -244,9 +244,13 @@ export function freezeConversationForkNativeSource(input: {
     ownedTurns.push(turn);
   }
   const boundaryTurn = ownedTurns.at(-1)!;
-  // Claude cuts at the turn's last reply; a tool that ends the turn writes its result after it.
-  if (boundaryTurn.nativeCursorFollowed === true) {
-    return portable("The frozen Claude turn ends after its last reply.");
+  // Claude cuts at the turn's last reply. A tool that ends the turn writes its result after it,
+  // and turns recorded before the adapter checked this are unknown.
+  if (
+    boundaryTurn.nativeTurnRef?.strength === "weak" &&
+    boundaryTurn.nativeCursorEndsTurn !== true
+  ) {
+    return portable("The frozen Claude turn is not known to end at its last reply.");
   }
   const frozenRun = Schema.decodeSync(runJson)(Schema.encodeSync(runJson)(sourceRun));
   return {
