@@ -4457,84 +4457,130 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       }).pipe(Effect.scoped),
     );
 
+    // Completes once a registration report withholds nothing: every connector is registered.
+    const untilAllRegistered = (begin: Effect.Effect<McpConnectorRegistrationReporter>) =>
+      Effect.gen(function* () {
+        const allRegistered = yield* Deferred.make<void>();
+        const tracked = Effect.map(
+          begin,
+          (report): McpConnectorRegistrationReporter =>
+            (outcome) =>
+              report(outcome).pipe(
+                Effect.andThen(
+                  outcome.withheld.length === 0
+                    ? Deferred.succeed(allRegistered, undefined)
+                    : Effect.void,
+                ),
+              ),
+        );
+        return { allRegistered, tracked };
+      });
+
+    // A reopened thread registers its connector only after every older add or removal of the
+    // same (directory, name) has finished, so a stale generation can neither delete nor
+    // overwrite the newer registration.
+    const reopenScript = (gen1Tail: ReadonlyArray<ProviderReplayEntry>) => [
+      // Generation 1: linear hangs past the 5s startup cap; github succeeds.
+      out("session.update", {
+        sessionID: SESSION,
+        permissions: [...t3Rules, allowed(github), allowed(linear)],
+      }),
+      reply("session.update", null),
+      add(server, "http://127.0.0.1:3773/mcp"),
+      reply("mcp.add", null),
+      add(github, "http://127.0.0.1:3773/mcp/connectors/connector-github"),
+      add(linear, "http://127.0.0.1:3773/mcp/connectors/connector-linear"),
+      reply("mcp.add", null),
+      reply("mcp.add", null),
+      ...turn,
+      out("mcp.remove", { server, "location[directory]": WORK }),
+      reply("mcp.remove", null),
+      out("mcp.remove", { server: github, "location[directory]": WORK }),
+      reply("mcp.remove", null),
+      ...gen1Tail,
+      // Generation 2: the thread reopens; github registers at once, linear waits its turn.
+      out("session.get", { sessionID: SESSION }),
+      replyData("session.get", sessionInfo()),
+      ...noOpenRequests,
+      out("session.update", {
+        sessionID: SESSION,
+        permissions: [...t3Rules, allowed(github), allowed(linear)],
+      }),
+      reply("session.update", null),
+      add(server, "http://127.0.0.1:3773/mcp"),
+      reply("mcp.add", null),
+      add(github, "http://127.0.0.1:3773/mcp/connectors/connector-github"),
+      reply("mcp.add", null),
+      out("session.instructions.entry.put", {
+        sessionID: SESSION,
+        key: "t3-code",
+        value: "<any>",
+      }),
+      reply("session.instructions.entry.put", null),
+      ...turn,
+      // Generation 2's own add of linear lands last, after generation 1 let go of the entry.
+      add(linear, "http://127.0.0.1:3773/mcp/connectors/connector-linear"),
+      reply("mcp.add", null),
+      out("mcp.remove", { server, "location[directory]": WORK }),
+      reply("mcp.remove", null),
+      out("mcp.remove", { server: github, "location[directory]": WORK }),
+      reply("mcp.remove", null),
+      out("mcp.remove", { server: linear, "location[directory]": WORK }),
+      reply("mcp.remove", null),
+    ];
+    const reopenAndAwaitLinear = (
+      runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+      thread: OrchestrationV2ProviderThread,
+      receipt: { readonly current: Effect.Effect<unknown> },
+      releaseOld: Effect.Effect<void>,
+      allRegistered: Deferred.Deferred<void>,
+    ) =>
+      Effect.gen(function* () {
+        const reopened = yield* runtime.resumeThread({
+          providerThread: thread,
+          threadId,
+          modelSelection: bigPickle,
+          runtimePolicy: policy(),
+        });
+        const terminal2 = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+        const started2 = yield* runtime.startTurn(turnInput(reopened)).pipe(Effect.forkScoped);
+        yield* TestClock.adjust("5 seconds");
+        yield* TestClock.adjust("250 millis");
+        yield* Fiber.join(started2);
+        assert.equal((yield* Fiber.join(terminal2))?.status, "completed");
+        assert.deepEqual(yield* receipt.current, {
+          delivered: ["github"],
+          skipped: [["linear", "registration-failed"]],
+        });
+        yield* releaseOld;
+        // Generation 2 registers linear late, and its receipt says so.
+        yield* Deferred.await(allRegistered);
+        assert.deepEqual(yield* receipt.current, { delivered: ["github", "linear"], skipped: [] });
+        yield* runtime.unloadThread!({ providerThread: reopened });
+      });
+
     it.effect(
-      "never lets a stale hanging add from before unload remove a reopened thread's active connector",
+      "waits for a stale hanging add before registering the reopened thread's connector",
       () =>
         Effect.gen(function* () {
           const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
           const receipt = yield* makeReceipt;
+          const { allRegistered, tracked } = yield* untilAllRegistered(receipt.begin);
           yield* setConnectors(
             [connector("github", "GitHub"), connector("linear", "Linear")],
-            receipt.begin,
+            tracked,
           );
           yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
           const releaseOldLinear = yield* Deferred.make<void>();
-          const oldLinearReleased = yield* Deferred.make<void>();
-          let linearAddCalls = 0;
-          const { runtime, thread } = yield* resumed(
-            [
-              // Generation 1: linear hangs past the 5s startup cap; github succeeds.
-              out("session.update", {
-                sessionID: SESSION,
-                permissions: [...t3Rules, allowed(github), allowed(linear)],
-              }),
-              reply("session.update", null),
-              add(server, "http://127.0.0.1:3773/mcp"),
-              reply("mcp.add", null),
-              add(github, "http://127.0.0.1:3773/mcp/connectors/connector-github"),
-              add(linear, "http://127.0.0.1:3773/mcp/connectors/connector-linear"),
-              reply("mcp.add", null),
-              reply("mcp.add", null),
-              ...turn,
-              out("mcp.remove", { server, "location[directory]": WORK }),
-              reply("mcp.remove", null),
-              out("mcp.remove", { server: github, "location[directory]": WORK }),
-              reply("mcp.remove", null),
-              // Generation 2: thread reopens and registers both github and linear cleanly.
-              out("session.get", { sessionID: SESSION }),
-              replyData("session.get", sessionInfo()),
-              ...noOpenRequests,
-              out("session.update", {
-                sessionID: SESSION,
-                permissions: [...t3Rules, allowed(github), allowed(linear)],
-              }),
-              reply("session.update", null),
-              add(server, "http://127.0.0.1:3773/mcp"),
-              reply("mcp.add", null),
-              add(github, "http://127.0.0.1:3773/mcp/connectors/connector-github"),
-              add(linear, "http://127.0.0.1:3773/mcp/connectors/connector-linear"),
-              reply("mcp.add", null),
-              reply("mcp.add", null),
-              out("session.instructions.entry.put", {
-                sessionID: SESSION,
-                key: "t3-code",
-                value: "<any>",
-              }),
-              reply("session.instructions.entry.put", null),
-              ...turn,
-              // Only Generation 2's explicit unload removes server, github, and linear;
-              // releasing Generation 1's hanging add must NOT emit an extra mcp.remove(linear).
-              out("mcp.remove", { server, "location[directory]": WORK }),
-              reply("mcp.remove", null),
-              out("mcp.remove", { server: github, "location[directory]": WORK }),
-              reply("mcp.remove", null),
-              out("mcp.remove", { server: linear, "location[directory]": WORK }),
-              reply("mcp.remove", null),
-            ],
-            {
-              beforeResponse: (path) => {
-                if (!path.endsWith(linear)) return Effect.void;
-                linearAddCalls += 1;
-                if (linearAddCalls !== 1) return Effect.void;
-                return Deferred.await(releaseOldLinear).pipe(
-                  Effect.andThen(Deferred.succeed(oldLinearReleased, undefined)),
-                  Effect.asVoid,
-                );
-              },
+          let linearCalls = 0;
+          const { runtime, thread } = yield* resumed(reopenScript([]), {
+            beforeResponse: (path) => {
+              if (!path.endsWith(linear)) return Effect.void;
+              linearCalls += 1;
+              return linearCalls === 1 ? Deferred.await(releaseOldLinear) : Effect.void;
             },
-          );
+          });
 
-          // Generation 1 turn completes after the 5s cap while linear is still pending.
           const terminal1 = yield* terminalOf(runtime).pipe(Effect.forkScoped);
           const started1 = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
           yield* TestClock.adjust("5 seconds");
@@ -4547,7 +4593,86 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           });
           yield* runtime.unloadThread!({ providerThread: thread });
 
-          // Generation 2 reopens the same thread and successfully registers linear.
+          // Generation 1's add resolves only after generation 2 started: it neither removes
+          // linear nor lands after generation 2's own add.
+          yield* reopenAndAwaitLinear(
+            runtime,
+            thread,
+            receipt,
+            Deferred.succeed(releaseOldLinear, undefined).pipe(Effect.asVoid),
+            allRegistered,
+          );
+          assert.equal(linearCalls, 3);
+        }).pipe(Effect.scoped),
+    );
+
+    it.effect(
+      "never lets a stale removal in flight delete the reopened thread's new connector",
+      () =>
+        Effect.gen(function* () {
+          const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+          const receipt = yield* makeReceipt;
+          const { allRegistered, tracked } = yield* untilAllRegistered(receipt.begin);
+          yield* setConnectors(
+            [connector("github", "GitHub"), connector("linear", "Linear")],
+            tracked,
+          );
+          yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+          const reopenedGithubAdded = yield* Deferred.make<void>();
+          let githubCalls = 0;
+          const releaseOldLinear = yield* Deferred.make<void>();
+          const staleRemovalStarted = yield* Deferred.make<void>();
+          const releaseStaleRemoval = yield* Deferred.make<void>();
+          let linearCalls = 0;
+          const script = reopenScript([
+            // Generation 1's late add finds its thread gone and removes linear again.
+            out("mcp.remove", { server: linear, "location[directory]": WORK }),
+            reply("mcp.remove", null),
+          ]);
+          // Generation 2 adds linear inside its startup wait, right after the stale removal ends.
+          const reopenAt = script.findIndex((entry) =>
+            JSON.stringify(entry).includes("session.get"),
+          );
+          const lateAdd = script.findIndex(
+            (entry, index) =>
+              index > reopenAt && JSON.stringify(entry).includes("connector-linear"),
+          );
+          const [linearAdd, linearReply] = script.splice(lateAdd, 2);
+          const instructionsAt = script.findIndex(
+            (entry, index) =>
+              index > reopenAt && JSON.stringify(entry).includes("instructions.entry.put"),
+          );
+          script.splice(instructionsAt, 0, linearAdd!, linearReply!);
+          const { runtime, thread } = yield* resumed(script, {
+            beforeResponse: (path) => {
+              // github: generation 1's add and removal, then generation 2's add.
+              if (path.endsWith(github) && ++githubCalls === 3) {
+                return Deferred.succeed(reopenedGithubAdded, undefined).pipe(Effect.asVoid);
+              }
+              if (!path.endsWith(linear)) return Effect.void;
+              linearCalls += 1;
+              if (linearCalls === 1) return Deferred.await(releaseOldLinear);
+              if (linearCalls === 2) {
+                return Deferred.succeed(staleRemovalStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseStaleRemoval)),
+                );
+              }
+              return Effect.void;
+            },
+          });
+
+          const terminal1 = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+          const started1 = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
+          yield* TestClock.adjust("5 seconds");
+          yield* TestClock.adjust("250 millis");
+          yield* Fiber.join(started1);
+          assert.equal((yield* Fiber.join(terminal1))?.status, "completed");
+          yield* runtime.unloadThread!({ providerThread: thread });
+
+          // The stale add resolves while no generation owns the thread, so its removal starts
+          // and stays in flight while the thread reopens and begins registering linear again.
+          yield* Deferred.succeed(releaseOldLinear, undefined);
+          yield* Deferred.await(staleRemovalStarted);
           const reopened = yield* runtime.resumeThread({
             providerThread: thread,
             threadId,
@@ -4556,24 +4681,20 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           });
           const terminal2 = yield* terminalOf(runtime).pipe(Effect.forkScoped);
           const started2 = yield* runtime.startTurn(turnInput(reopened)).pipe(Effect.forkScoped);
+          // Generation 2's connector fibers are running; linear waits behind the stale removal.
+          yield* Deferred.await(reopenedGithubAdded);
+          assert.equal(linearCalls, 2);
+          yield* Deferred.succeed(releaseStaleRemoval, undefined);
+          yield* Deferred.await(allRegistered);
           yield* TestClock.adjust("250 millis");
           yield* Fiber.join(started2);
           assert.equal((yield* Fiber.join(terminal2))?.status, "completed");
+          // The script order proves the stale removal finished before generation 2's add.
+          assert.equal(linearCalls, 3);
           assert.deepEqual(yield* receipt.current, {
             delivered: ["github", "linear"],
             skipped: [],
           });
-
-          // Generation 1's old add(linear) finally resolves AFTER Generation 2 succeeded.
-          yield* Deferred.succeed(releaseOldLinear, undefined);
-          yield* Deferred.await(oldLinearReleased);
-          yield* Effect.yieldNow;
-          yield* Effect.yieldNow;
-          assert.deepEqual(yield* receipt.current, {
-            delivered: ["github", "linear"],
-            skipped: [],
-          });
-
           yield* runtime.unloadThread!({ providerThread: reopened });
         }).pipe(Effect.scoped),
     );

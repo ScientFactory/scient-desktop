@@ -295,7 +295,7 @@ export const make = Effect.gen(function* () {
         // Check and write as one step, so an older report cannot land after a newer one.
         state.lock.withPermits(1)(
           Effect.suspend(() => {
-            if (sequence <= state.reported) return Effect.void;
+            if (sequence < state.reported) return Effect.void;
             state.reported = sequence;
             state.lastWithheld = outcome.withheld;
             return store.reportRegistration({ ...credential, ...outcome });

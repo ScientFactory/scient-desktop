@@ -4949,44 +4949,40 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
         const connectorFibers = yield* Effect.forEach(
           connectorEntries,
           ({ connector, ownerToken }) =>
-            addMcp(
+            // The remote add, its ownership check and any stale removal share one per-entry
+            // lock, so an older generation's removal can never land after a newer add.
+            withMcpEntryLock(
               connector,
-              connector.url,
-              `Could not add the ${connector.displayName} connector to OpenCode.`,
-              "30 seconds",
-            ).pipe(
-              Effect.flatMap((added) => {
-                if (!added) return Effect.void;
-                return withMcpEntryLock(
+              Effect.gen(function* () {
+                const key = mcpEntryKey(connector);
+                if (mcpEntryOwners.get(key) !== ownerToken) return;
+                const added = yield* addMcp(
                   connector,
-                  Effect.gen(function* () {
-                    const key = mcpEntryKey(connector);
-                    if (mcpEntryOwners.get(key) !== ownerToken) {
-                      return;
-                    }
-                    const active = yield* mcpStateLock.withPermits(1)(
-                      Effect.sync(() => {
-                        if (!isCurrentGeneration()) return false;
-                        hold(connector);
-                        registered.add(connector.name);
-                        return true;
-                      }),
-                    );
-                    if (!active) {
-                      if (!adapterClosed) {
-                        mcpEntryOwners.delete(key);
-                        yield* removeMcp(connector);
-                      }
-                      return;
-                    }
-                    if (startupSettled) {
-                      yield* mcpStateLock.withPermits(1)(settleLocked);
-                    }
+                  connector.url,
+                  `Could not add the ${connector.displayName} connector to OpenCode.`,
+                  "30 seconds",
+                );
+                if (!added || mcpEntryOwners.get(key) !== ownerToken) return;
+                const active = yield* mcpStateLock.withPermits(1)(
+                  Effect.sync(() => {
+                    if (!isCurrentGeneration()) return false;
+                    hold(connector);
+                    registered.add(connector.name);
+                    return true;
                   }),
                 );
+                if (!active) {
+                  if (!adapterClosed) {
+                    mcpEntryOwners.delete(key);
+                    yield* removeMcp(connector);
+                  }
+                  return;
+                }
+                if (startupSettled) {
+                  yield* mcpStateLock.withPermits(1)(settleLocked);
+                }
               }),
-              Effect.forkIn(connectorScope, { startImmediately: true }),
-            ),
+            ).pipe(Effect.forkIn(connectorScope, { startImmediately: true })),
         );
         if (connectorFibers.length > 0) {
           yield* Fiber.awaitAll(connectorFibers).pipe(
