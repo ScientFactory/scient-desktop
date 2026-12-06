@@ -1,7 +1,5 @@
 import { assert, it } from "@effect/vitest";
 import {
-  CheckpointId,
-  CheckpointScopeId,
   EventId,
   MessageId,
   NodeId,
@@ -677,30 +675,7 @@ function claudeFixture() {
     retainedSourceItems: items,
     projection: {
       ...input.projection,
-      // The app checkpoints each turn after its reply; Claude's transcript does not hold it.
-      turnItems: items.flatMap((item): OrchestrationV2TurnItem[] => [
-        item,
-        {
-          id: TurnItemId.make(`checkpoint-${item.id}`),
-          threadId,
-          runId: item.runId,
-          nodeId: item.nodeId,
-          providerThreadId,
-          providerTurnId: item.providerTurnId,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal: item.ordinal + 99,
-          status: "completed",
-          title: null,
-          startedAt: now,
-          completedAt: now,
-          updatedAt: now,
-          type: "checkpoint",
-          checkpointId: CheckpointId.make(`checkpoint-${item.id}`),
-          scopeId: CheckpointScopeId.make("scope"),
-          files: [],
-        },
-      ]),
+      turnItems: items,
       visibleTurnItems: items.map((item, position) => ({
         item,
         position,

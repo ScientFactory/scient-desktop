@@ -6059,6 +6059,8 @@ interface ActiveClaudeTurnContext {
   readonly nativeThreadId: string;
   readonly nativeTurnId: string;
   nativeMessageCursor: string | null;
+  // SCIENT-FORK: the transcript went on past the cursor, so it does not end the turn.
+  nativeCursorFollowed: boolean;
   readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
   readonly providerTurnOrdinal: number;
   readonly startedAt: DateTime.Utc;
@@ -8459,6 +8461,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           },
           ordinal: input.context.providerTurnOrdinal,
           status: input.status,
+          // SCIENT-FORK: Scient's frozen forks clone only up to a cursor that ends its turn.
+          ...(input.context.nativeCursorFollowed ? { nativeCursorFollowed: true as const } : {}),
           ...nativeTurnAcceptance(input.context),
           startedAt: input.context.startedAt,
           completedAt: input.completedAt,
@@ -12807,6 +12811,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             return;
           }
           if (context === (yield* Ref.get(activeTurn))) {
+            // SCIENT-FORK:START — a root entry after the reply cursor, such as the result of a tool
+            // that ends the turn, leaves the cursor short of the turn's end.
+            if (
+              message.type === "user" &&
+              message.parent_tool_use_id == null &&
+              input.replayed !== true &&
+              context.nativeMessageCursor !== null
+            ) {
+              context.nativeCursorFollowed = true;
+            }
+            // SCIENT-FORK:END
             // The next tool round's request carries every notice held so far.
             if (
               message.type === "user" &&
@@ -13154,6 +13169,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 isClaudeNativeMessageUuid(message.uuid)
               ) {
                 context.nativeMessageCursor = message.uuid;
+                context.nativeCursorFollowed = false; // SCIENT-FORK: a new reply ends the turn again.
                 yield* markTurnAccepted(context);
               }
               context.latestAssistantRateLimit =
@@ -16286,6 +16302,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     promptStarted: false,
                     nativeTurnId,
                     nativeMessageCursor: null,
+                    // SCIENT-FORK: the cursor's turn has not gone on past it yet.
+                    nativeCursorFollowed: false,
                     providerTurnId,
                     providerTurnOrdinal,
                     startedAt,

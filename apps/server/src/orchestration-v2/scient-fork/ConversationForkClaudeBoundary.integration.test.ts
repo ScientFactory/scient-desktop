@@ -64,17 +64,33 @@ const waitComplete = Effect.fn("ClaudeBoundary.waitComplete")(function* (threadI
   return result.value;
 });
 
+const toolResult = (session: string, uuid: string, toolUseId: string) =>
+  sdkFrame({
+    type: "user",
+    session_id: session,
+    uuid,
+    parent_tool_use_id: null,
+    message: {
+      role: "user",
+      content: [{ type: "tool_result", tool_use_id: toolUseId, content: "done", is_error: false }],
+    },
+  });
+
 it.live.each([
   {
     caseTitle:
       "native Claude fork cuts at the streamed reply's SDK uuid through real SQL and first provider offer",
-    endsOnTool: false,
+    tool: "none",
+  },
+  {
+    caseTitle: "a Claude turn whose tool ran before its reply forks at that reply",
+    tool: "before-reply",
   },
   {
     caseTitle: "a Claude turn that ends on a tool result after its reply hands off context",
-    endsOnTool: true,
+    tool: "after-reply",
   },
-])("$caseTitle", ({ endsOnTool }) =>
+] as const)("$caseTitle", ({ tool }) =>
   Effect.scoped(
     Effect.gen(function* () {
       const cwd = yield* checkpointWorkspace("claude-root-boundary");
@@ -130,6 +146,38 @@ it.live.each([
                     offers.push(message);
                     yield* Queue.offerAll(messages, [
                       sdkFrame({ ...message, session_id: session, parent_tool_use_id: null }),
+                      ...(tool === "before-reply" && input.threadId === sourceId
+                        ? [
+                            sdkFrame({
+                              type: "assistant",
+                              session_id: session,
+                              uuid: "00000000-0000-4000-8000-000000000948",
+                              parent_tool_use_id: null,
+                              message: {
+                                model: "claude-sonnet-4-6",
+                                id: "msg_tool_round",
+                                type: "message",
+                                role: "assistant",
+                                content: [
+                                  { type: "tool_use", id: "toolu_read", name: "Bash", input: {} },
+                                ],
+                                stop_reason: null,
+                                stop_sequence: null,
+                                usage: {
+                                  input_tokens: 1,
+                                  output_tokens: 1,
+                                  cache_creation_input_tokens: 0,
+                                  cache_read_input_tokens: 0,
+                                },
+                              },
+                            }),
+                            toolResult(
+                              session,
+                              "00000000-0000-4000-8000-000000000949",
+                              "toolu_read",
+                            ),
+                          ]
+                        : []),
                       // The CLI streams the reply under its API message id before the snapshot.
                       ...[
                         { type: "message_start", message: { id: `msg_${uuid}` } },
@@ -165,7 +213,7 @@ it.live.each([
                           role: "assistant",
                           content: [
                             { type: "text", text },
-                            ...(endsOnTool && input.threadId === sourceId
+                            ...(tool === "after-reply" && input.threadId === sourceId
                               ? [
                                   {
                                     type: "tool_use",
@@ -187,25 +235,13 @@ it.live.each([
                         },
                       }),
                       // A tool that ends the turn writes its result after the last reply.
-                      ...(endsOnTool && input.threadId === sourceId
+                      ...(tool === "after-reply" && input.threadId === sourceId
                         ? [
-                            sdkFrame({
-                              type: "user",
-                              session_id: session,
-                              uuid: "00000000-0000-4000-8000-000000000947",
-                              parent_tool_use_id: null,
-                              message: {
-                                role: "user",
-                                content: [
-                                  {
-                                    type: "tool_result",
-                                    tool_use_id: "toolu_finish",
-                                    content: "done",
-                                    is_error: false,
-                                  },
-                                ],
-                              },
-                            }),
+                            toolResult(
+                              session,
+                              "00000000-0000-4000-8000-000000000947",
+                              "toolu_finish",
+                            ),
                           ]
                         : []),
                       sdkFrame({
@@ -324,7 +360,7 @@ it.live.each([
           boundaryRunId: source.runs.at(-1)?.id ?? null,
           sourceKind: "assistant-response",
         });
-        if (endsOnTool) {
+        if (tool === "after-reply") {
           assert.deepStrictEqual(nativeDecision, {
             strategy: "portable_context",
             reason: "The frozen Claude turn ends after its last reply.",
