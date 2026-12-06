@@ -53,7 +53,14 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
 }: {
   approval: PendingApproval;
 }) {
-  const { respondingRequestIds, canOperateThread, onRespondToApproval } = use(TimelineRowCtx);
+  const {
+    respondingRequestIds,
+    canOperateThread,
+    onRespondToApproval,
+    // SCIENT-FORK:START — URL elicitation links open through the thread's environment.
+    activeThreadEnvironmentId,
+    // SCIENT-FORK:END
+  } = use(TimelineRowCtx);
   const m = useMessages();
   const presentation = APPROVAL_PRESENTATION[approval.requestKind];
   // T3 Code's own question reads as the app asking: a plain sentence, then what it names.
@@ -99,6 +106,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
         {approval.requestKind === "mcp-elicitation" && approval.url ? (
           <McpElicitationUrlDetails
             url={approval.url}
+            environmentId={activeThreadEnvironmentId}
             canRespond={canRespond}
             canOperateThread={canOperateThread}
           />

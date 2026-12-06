@@ -1,7 +1,8 @@
+import type { EnvironmentId } from "@t3tools/contracts";
 import { msg, T, useMessages } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 import { useState } from "react";
-import { ensureLocalApi } from "../../localApi";
+import { useOpenInSystemBrowser } from "../../browser/useOpenInSystemBrowser";
 import { Button } from "../../components/ui/button";
 
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/u;
@@ -38,27 +39,33 @@ function parseSafeElicitationUrl(
   return undefined;
 }
 
+/**
+ * Shows a URL-mode elicitation's host and full link. Opening goes through the owning
+ * environment, so a loopback link from a remote server reaches that machine (by port forward or
+ * its reachable address) instead of the viewer's own localhost.
+ */
 export function McpElicitationUrlDetails({
   url,
+  environmentId,
   canRespond,
   canOperateThread,
 }: {
   readonly url: string;
+  readonly environmentId: EnvironmentId;
   readonly canRespond: boolean;
   readonly canOperateThread: boolean;
 }) {
   const m = useMessages();
+  const openInSystemBrowser = useOpenInSystemBrowser(environmentId);
   const [openError, setOpenError] = useState<string | null>(null);
   const parsed = parseSafeElicitationUrl(url);
   if (parsed === undefined) return null;
 
   const handleOpen = () => {
     setOpenError(null);
-    void ensureLocalApi()
-      .shell.openExternal(parsed.url)
-      .catch((error) => {
-        setOpenError(error instanceof Error ? error.message : m(msg("Unable to open link.")));
-      });
+    void openInSystemBrowser(parsed.url).catch((error) => {
+      setOpenError(error instanceof Error ? error.message : m(msg("Unable to open link.")));
+    });
   };
 
   return (

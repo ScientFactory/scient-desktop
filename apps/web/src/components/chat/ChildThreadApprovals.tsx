@@ -52,6 +52,7 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
       {approval.requestKind === "mcp-elicitation" && approval.url ? (
         <McpElicitationUrlDetails
           url={approval.url}
+          environmentId={entry.thread.environmentId}
           canRespond={approval.responseCapability === "live"}
           canOperateThread={canRespond}
         />

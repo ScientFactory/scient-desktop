@@ -1,5 +1,5 @@
 import "~/index.css";
-import { RuntimeRequestId } from "@t3tools/contracts";
+import { EnvironmentId, RuntimeRequestId } from "@t3tools/contracts";
 import type { ContextType } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
@@ -10,11 +10,16 @@ import { TimelineRowCtx } from "../../components/chat/timelineRowContext";
 type TimelineRowContextValue = ContextType<typeof TimelineRowCtx>;
 
 const openExternalMock = vi.fn(async (_url: string) => {});
+const openerEnvironments: Array<EnvironmentId | null> = [];
+const remoteEnvironmentId = EnvironmentId.make("env-remote");
 
-vi.mock("../../localApi", () => ({
-  ensureLocalApi: () => ({
-    shell: { openExternal: openExternalMock },
-  }),
+// Links open through the environment-aware opener, which forwards a remote machine's loopback
+// port or uses its reachable address instead of the viewer's own localhost.
+vi.mock("../../browser/useOpenInSystemBrowser", () => ({
+  useOpenInSystemBrowser: (environmentId: EnvironmentId | null) => {
+    openerEnvironments.push(environmentId);
+    return openExternalMock;
+  },
 }));
 
 async function renderRow(
@@ -22,11 +27,13 @@ async function renderRow(
   overrides: Partial<TimelineRowContextValue> = {},
 ) {
   openExternalMock.mockClear();
+  openerEnvironments.length = 0;
   const onRespondToApproval = vi.fn(async () => {});
   const ctx: TimelineRowContextValue = {
     respondingRequestIds: [],
     canOperateThread: true,
     onRespondToApproval,
+    activeThreadEnvironmentId: remoteEnvironmentId,
     ...overrides,
   } as TimelineRowContextValue;
 
@@ -65,9 +72,31 @@ describe("URL-mode MCP elicitation card (TimelinePendingApprovalRow)", () => {
     await expect.element(openButton).toBeVisible();
     await openButton.click();
     expect(openExternalMock).toHaveBeenCalledWith(url);
+    expect(openerEnvironments).toContain(remoteEnvironmentId);
 
     await screen.getByRole("button", { name: "Approve" }).click();
     expect(onRespondToApproval).toHaveBeenCalledWith(requestId, "accept");
+  });
+
+  it("opens a remote server's loopback link through that thread's environment", async () => {
+    const url = "http://127.0.0.1:4321/authorize?state=abc";
+    const { screen } = await renderRow({
+      requestId: RuntimeRequestId.make("req-url-loopback"),
+      requestKind: "mcp-elicitation",
+      createdAt: "2026-12-06T00:00:00.000Z",
+      detail: "Sign in to the local tool.",
+      appName: "Local tool",
+      url,
+      elicitationId: "elicit-loopback",
+      options: [{ decision: "cancel", label: "Cancel" }],
+      responseCapability: "live",
+    });
+    await using _cleanup = screen;
+
+    await expect.element(screen.getByText("127.0.0.1:4321", { exact: true })).toBeVisible();
+    await screen.getByRole("button", { name: "Open link" }).click();
+    expect(openerEnvironments.every((id) => id === remoteEnvironmentId)).toBe(true);
+    expect(openExternalMock).toHaveBeenCalledWith(url);
   });
 
   it("hides the Open link button when the request is dead/expired", async () => {
