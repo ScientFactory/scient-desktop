@@ -186,6 +186,8 @@ it("keeps the send shortcut without sending while editing the first queued messa
       },
     ],
   };
+  // SCIENT-FORK: Scient's queue commands report their result.
+  state.commandResult = { _tag: "Success", value: undefined };
   const ref = createRef<QueuedRunsControlHandle>();
   await using screen = await renderQueue({ ref, editingRunId: firstRunId });
 
