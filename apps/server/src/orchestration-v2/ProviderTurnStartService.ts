@@ -795,19 +795,23 @@ export const layer: Layer.Layer<
                         message.id === source.userMessageId && isSlashCommandMessage(message),
                     ))),
             )));
-      // SCIENT-FORK:START — rolling back a run removes only the delivery that run made; a later
-      // run's re-delivery of the same handoff stays in its native session.
+      // SCIENT-FORK:START — rolling back a run removes only the delivery that run made: one into a
+      // session it used or, when it recorded none, one recorded before the rollback.
       const deliveryRolledBack = (handoff: OrchestrationV2ContextHandoff) => {
-        const rolledBack = projection.runs.some(
+        const target = projection.runs.find(
           (source) => source.id === handoff.targetRunId && source.status === "rolled_back",
         );
-        if (!rolledBack) return false;
+        if (target === undefined) return false;
         const targetNativeIds = projection.attempts
-          .filter((attempt) => attempt.runId === handoff.targetRunId)
-          .map((attempt) => attempt.nativeThreadId);
+          .filter((attempt) => attempt.runId === target.id)
+          .flatMap((attempt) =>
+            attempt.nativeThreadId === undefined ? [] : [attempt.nativeThreadId],
+          );
+        if (targetNativeIds.length > 0)
+          return targetNativeIds.includes(handoff.delivery?.nativeThreadId ?? "");
         return (
-          targetNativeIds.every((id) => id === undefined) ||
-          targetNativeIds.includes(handoff.delivery?.nativeThreadId)
+          target.completedAt === null ||
+          DateTime.toEpochMillis(handoff.updatedAt) <= DateTime.toEpochMillis(target.completedAt)
         );
       };
       // SCIENT-FORK:END
