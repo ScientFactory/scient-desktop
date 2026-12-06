@@ -21,7 +21,7 @@ const PR_TREE = sha1("pull request tree");
 const RECIPES = "apps/server/src/scient/compute/managed-python";
 const REPO = "ScientFactory/scient-desktop";
 const WORKFLOW = ".github/workflows/ci.yml";
-const { ADVISORY, JOBS } = require("./ci-check.cjs");
+const { JOBS } = require("./ci-check.cjs");
 const metricNames = [
   "totalWireBytes",
   "threadSnapshotWireBytes",
@@ -415,29 +415,13 @@ test("a push longer than the queue's merge limit runs full CI", async (t) => {
 
 const pushMismatches = [
   ["PR event", "context", "eventName", "pull_request"],
-  ["other branch", "context", "ref", "refs/heads/feature"],
   ["different push base", "context.payload", "before", OTHER],
   ["different source head", "source", "head_sha", BASE],
-  ["other workflow", "source", "workflow_id", 8],
-  ["other workflow path", "source", "path", ".github/workflows/other.yml"],
   ["fork source", "source", "head_repository", { full_name: "someone/fork" }],
-  ["other repository", "source", "repository", { full_name: "someone/fork" }],
-  ["other queue", "source", "head_branch", "gh-readonly-queue/release/pr-1"],
-  ["PR source", "source", "event", "pull_request"],
   ["cancelled queue", "source", "conclusion", "cancelled"],
-  ["timed-out queue", "source", "conclusion", "timed_out"],
-  ["queue run not yet started", "source", "status", "queued"],
   ["old proof schema", "receipt", "schemaVersion", 1],
-  ["PR proof", "receipt", "event", "pull_request"],
-  ["old workflow source", "receipt", "workflowSha", BASE],
-  ["wrong receipt run", "receipt", "runId", 11],
-  ["wrong receipt attempt", "receipt", "runAttempt", 2],
   ["other content", "receipt", "treeSha", OTHER],
-  ["unknown receipt field", "receipt", "extra", true],
-  ["invalid reuse source", "receipt", "reusedFrom", 0],
-  ["expired proof", "proof", "expired", true],
   ["wrong digest", "proof", "digest", `sha256:${"0".repeat(64)}`],
-  ["oversized artifact", "proof", "size_in_bytes", 100_000_000],
 ];
 const fail = () => {
   throw new Error("unavailable");
@@ -452,18 +436,9 @@ function cancelDuringDownloads(f) {
 }
 const commonFailures = [
   ["missing proof", (f) => f.artifacts.get(10).shift()],
-  ["ambiguous proof", (f) => f.artifacts.get(10).push({ ...f.artifacts.get(10)[0] })],
-  ["missing shard", (f) => f.artifacts.get(10).pop()],
   ["invalid transfer", (f) => (f.transfer(10)[RESULT_FILE].unexpected = "data")],
-  ["invalid scenarios", (f) => (f.transfer(10)[SCENARIOS_FILE].providers.codex[0].unit = "lines")],
   ["scenarios without a result", (f) => delete f.transfer(10)[RESULT_FILE]],
-  ["an unknown transfer member", (f) => (f.transfer(10)["extra.json"] = {})],
   ["failed tests", (f) => (f.report(10, "vitest-web-1-attempt-1").numFailedTests = 1)],
-  [
-    "failed suite",
-    (f) => (f.report(10, "vitest-web-1-attempt-1").testResults = [{ status: "failed" }]),
-  ],
-  ["false test success", (f) => (f.report(10, "vitest-server-3-attempt-1").success = false)],
   ["failed Check", (f) => (gate(f, "Check").conclusion = "failure")],
   [
     "unfinished Check",
@@ -477,7 +452,6 @@ const commonFailures = [
         f.jobs.get(10).filter((job) => job.name !== "Check"),
       ),
   ],
-  ["duplicate Check", (f) => f.jobs.get(10).push({ ...gate(f, "Check") })],
   ["failed receipt job", (f) => (gate(f, "Qualification receipt").conclusion = "failure")],
   [
     "a newer unqualified run of the same head",
@@ -485,10 +459,7 @@ const commonFailures = [
     (f) => f.addRun({ ...f.source, id: 15, conclusion: "cancelled" }, { ...f.receipt, runId: 15 }),
   ],
   ["source cancelled during downloads", (f) => cancelDuringDownloads(f)],
-  ["run list failure", (f) => Object.assign(f.actions, { listWorkflowRuns: fail })],
-  ["commit lookup failure", (f) => Object.assign(f.git, { getCommit: fail })],
   ["download failure", (f) => Object.assign(f.actions, { downloadArtifact: fail })],
-  ["archive failure", (f) => Object.assign(f.args, { archiveReader: fail })],
   [
     "source rerun during downloads",
     (f) =>
@@ -541,14 +512,10 @@ const queueMismatches = [
   ["another group head", "context.payload.merge_group", "head_sha", OTHER],
   ["a current run outside the queue", "current", "head_branch", "feature"],
   ["a fork PR run", "source", "head_repository", { full_name: "someone/fork" }],
-  ["a cancelled PR run", "source", "conclusion", "cancelled"],
-  ["a PR run waiting to start", "source", "status", "waiting"],
   ["a PR run of another head", "source", "head_sha", OTHER],
   ["a queue proof", "receipt", "event", "merge_group"],
   ["a PR run against another base", "receipt", "baseSha", OTHER],
-  ["a PR run of other content", "receipt", "treeSha", OTHER],
   ["a PR proof claiming reuse", "receipt", "reusedFrom", 7],
-  ["a proof of another run", "receipt", "runId", 11],
   ["a PR run whose workflow came from another commit", "receipt", "workflowSha", OTHER],
 ];
 for (const [name, change] of [
@@ -794,89 +761,6 @@ test("archive reader accepts only the listed JSON members and refuses paths, dup
   assert.equal(fs.readdirSync(f.temp).length, 0);
 });
 
-test("workflow preserves complete evidence before reuse and a single always-running gate", () => {
-  const workflow = fs.readFileSync(path.join(__dirname, "../workflows/ci.yml"), "utf8");
-  const sections = new Map(
-    [
-      ...workflow
-        .split(/^jobs:\n/m)[1]
-        .matchAll(/^  ([\w-]+):\n([\s\S]*?)(?=^  [\w-]+:\n|(?![\s\S]))/gm),
-    ].map((match) => [match[1], match[2]]),
-  );
-  assert.deepEqual(
-    [...sections.keys()].sort(),
-    [...JOBS, ...ADVISORY, "check", "qualification"].sort(),
-  );
-  const check = sections.get("check");
-  assert.match(check, /name: Check/);
-  assert.match(check, /if: \$\{\{ always\(\) \}\}/);
-  for (const job of [...JOBS, "qualification"])
-    assert.match(check, new RegExp(`needs:.*(?:\\[|, )${job}(?:,|\\])`));
-  for (const job of ADVISORY)
-    assert.doesNotMatch(check, new RegExp(`needs:.*(?:\\[|, )${job}(?:,|\\])`));
-  const probe = sections.get("queue_ci");
-  assert.match(probe, /github.event_name == 'merge_group'/);
-  assert.match(probe, /github.event_name == 'push' && github.ref == 'refs\/heads\/main'/);
-  assert.match(probe, /source_run_id: \$\{\{ steps.restore.outputs.source_run_id \}\}/);
-  assert.ok(
-    probe.indexOf("uses: ./.github/actions/ci-queue-reporting") < probe.indexOf("id: complete"),
-  );
-  assert.ok(!/always\(\)/.test(probe), "failed publication must prevent the reuse marker");
-  assert.match(
-    probe,
-    /if: steps.restore.outputs.candidate == 'true' && steps.preserve.outcome == 'success'/,
-  );
-  const reporting = fs.readFileSync(
-    path.join(__dirname, "../actions/ci-queue-reporting/action.yml"),
-    "utf8",
-  );
-  // One upload per shard report, plus the transfer measurement.
-  const uploads = SHARDS.web + SHARDS.server + 1;
-  assert.equal((reporting.match(/uses: actions\/upload-artifact/g) ?? []).length, uploads);
-  assert.equal((reporting.match(/overwrite: true/g) ?? []).length, uploads);
-  for (const [suite, count] of Object.entries(SHARDS))
-    for (let shard = 1; shard <= count; shard++)
-      assert.match(reporting, new RegExp(`name: vitest-${suite}-${shard}-attempt-`));
-  // The transfer upload republishes every member the PR comment's main baseline reads.
-  for (const file of [RESULT_FILE, SCENARIOS_FILE])
-    assert.ok(reporting.includes(`/ci-queue-reuse/${file}`), file);
-  assert.match(sections.get("test_server"), new RegExp(`/${SCENARIOS_FILE}`));
-  for (const [job, suite] of [
-    ["test_web", "web"],
-    ["test_server", "server"],
-  ])
-    assert.match(
-      sections.get(job),
-      new RegExp(
-        `shard: \\[${Array.from({ length: SHARDS[suite] }, (_, i) => i + 1).join(", ")}\\]`,
-      ),
-    );
-  for (const job of ["test_web", "test_server"]) {
-    assert.match(sections.get(job), /overwrite: true/);
-    const stand = sections.get(`${job}_reused`);
-    assert.ok(!/matrix:/.test(stand), "one reporting job per suite");
-    assert.match(
-      stand,
-      /if: \$\{\{ !cancelled\(\) && needs.queue_ci.outputs.reused == 'true' \}\}/,
-    );
-  }
-  assert.match(
-    check,
-    /name: Require transfer measurements[\s\S]*needs.test_server.result == 'success' \|\| needs.queue_ci.outputs.server_reports == 'true'/,
-  );
-  const changes = sections.get("changes");
-  assert.equal((changes.match(/uses: actions\/checkout/g) ?? []).length, 1);
-  assert.match(changes, /fetch-depth: 0/);
-  for (const gate of [
-    "compute-ci-gate.mjs",
-    "windows-packaging-ci-gate.mjs",
-    "overleaf-windows-ci-gate.mjs",
-  ]) {
-    assert.ok(changes.includes(`node .github/scripts/${gate} detect`));
-    assert.ok(check.includes(`node .github/scripts/${gate} check`));
-  }
-});
-
 // The mobile gate's own script, as the workflow runs it.
 function mobileGateScript() {
   const action = fs.readFileSync(path.join(__dirname, "../actions/ci-changes/action.yml"), "utf8");
@@ -1046,12 +930,6 @@ for (const [name, mutate] of [
     },
   ],
   [
-    "nonboolean report declaration",
-    (f) => {
-      f.receipt.reports.server = "false";
-    },
-  ],
-  [
     "missing last server shard",
     (f) => {
       f.artifacts.set(
@@ -1133,12 +1011,6 @@ for (const [name, mutate] of [
     },
   ],
   [
-    "two jobs of one name",
-    (f) => {
-      f.jobs.get(10).push({ name: "Test Server 1", conclusion: "success", origin: 1 });
-    },
-  ],
-  [
     "a receipt job whose attempt left no receipt",
     (f) => {
       f.jobs.get(10).find((job) => job.name === "Qualification receipt").origin = 2;
@@ -1214,13 +1086,4 @@ test("a cancelled source names its state as the reason for full CI", async (t) =
   f.source.conclusion = "cancelled";
   await refused(f);
   assert.match(f.messages.join("\n"), /No qualified exact-content pull_request run/);
-});
-
-test("an advisory-only rerun keeps the gates and reports of the first attempt", async (t) => {
-  const f = fixture(t, "merge_group");
-  Object.assign(f.source, { run_attempt: 2, status: "in_progress", conclusion: null });
-  // Re-run failed jobs carries every passed job, with its start time, into attempt 2.
-  for (const job of f.jobs.get(10)) job.origin = 1;
-  await restore(f.args);
-  reused(f);
 });

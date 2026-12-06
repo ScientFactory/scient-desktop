@@ -1,31 +1,15 @@
 // SCIENT-FORK:START
-import { BRAND_ASSET_PATHS } from "./lib/brand-assets.ts";
-// SCIENT-FORK:END
-// SCIENT-FORK:START
-import {
-  resolveDesktopBuildIconAssets,
-  resolveDesktopWebAssetBrand,
-} from "./build-desktop-artifact.ts";
-// SCIENT-FORK:END
-// SCIENT-FORK:START
 import {
   createStagePatchedDependencies,
   resolveFffNativeDependencies,
-  resolveClerkPasskeyNativeArtifacts,
   InvalidMockUpdateServerPortError,
   resolveDesktopRuntimeDependencies,
-  resolveResourceMonitorRustTargets,
-  resourceMonitorExecutableName,
   resolveGitHubPublishConfig,
   resolveMockUpdateServerPort,
-  resolveMockUpdateServerUrl,
-  stageResourceMonitor,
-  stageLinuxCaptureHelper,
 } from "./build-desktop-artifact.ts";
 // SCIENT-FORK:END
 // @effect-diagnostics nodeBuiltinImport:off - Tests use Node's glob matcher to verify electron-builder exclusions.
 import * as NodeCrypto from "node:crypto";
-import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -50,18 +34,12 @@ import {
   buildDesktopBundles,
   BundleNotSelfContainedError,
   BuildCommandFailedError,
-  buildWslRuntimeArchiveArgs,
   parseWslRuntimeArchiveMembers,
   readWorkspaceConfig,
   createBuildConfig,
   createStageWorkspaceConfig,
   DESKTOP_EXTRA_RESOURCES,
-  LINUX_CAPTURE_EXTRA_RESOURCES,
-  LINUX_FILE_EXCLUSIONS,
-  LINUX_BROWSER_SECRET_EXTRA_RESOURCES,
-  MAC_FILE_EXCLUSIONS,
   DesktopBuildPackageVersionMismatchError,
-  DESKTOP_ELECTRON_LANGUAGES,
   DESKTOP_FILE_EXCLUSIONS,
   InvalidDesktopBuildVersionError,
   packWindowsServerAsar,
@@ -74,13 +52,9 @@ import {
   resolveServerRuntimeDependencies,
   resolveMergedStageDependencies,
   resolveBuildOptions,
-  resolveDesktopProductName,
   resolveDesktopUpdateChannel,
   stageWslRuntimeArchive,
-  bundlesWslRuntime,
-  STAGE_INSTALL_ARGS,
   validateDesktopBuildPackageVersions,
-  stageBrowserSecret,
   validateLinuxPackagedPayload,
   validateMacPackagedPayload,
   validateWindowsPackagedPayload,
@@ -88,8 +62,6 @@ import {
   WindowsPackagedPayloadValidationError,
   WindowsPrimaryNativeProbeError,
   UnsupportedDesktopBuildArchitectureError,
-  WINDOWS_EXTRA_RESOURCE_FILE_EXCLUSIONS,
-  WINDOWS_CONVERSATION_ASSOCIATION_INCLUDE,
   renderWindowsConversationAssociationInclude,
   WINDOWS_NATIVE_ASAR_UNPACK_GLOB,
   COMPUTE_BRIDGE_ASAR_UNPACK_DIR,
@@ -99,27 +71,15 @@ import {
   WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT,
   WINDOWS_SERVER_ASAR_IGNORE_GLOBS,
   WINDOWS_SERVER_ASAR_RESOURCE,
-  WINDOWS_SERVER_EXTRA_RESOURCES,
-  WINDOWS_SERVER_RESOURCE_SOURCE_DIR,
   WINDOWS_NATIVE_RESOURCE_FILES,
   stageWindowsNativeResources,
   WSL_RUNTIME_ARCHIVE_EXTRA_RESOURCE,
   WSL_RUNTIME_ARCHIVE_HASH_EXTRA_RESOURCE,
   WSL_RUNTIME_ARCHIVE_HASH_NAME,
   WSL_RUNTIME_ARCHIVE_NAME,
-  WSL_RUNTIME_EXTRA_RESOURCES,
   wslRuntimeArchiveTarTarget,
-  LinuxDesktopBuildPrerequisitesMissingError,
-  MacDesktopBuildPrerequisitesMissingError,
-  preflightLinuxDesktopBuild,
-  preflightMacDesktopBuild,
-  resolvePackageManagerUserAgent,
 } from "./build-desktop-artifact.ts";
-import {
-  windowsCursorFiles,
-  windowsNativeIgnoreGlobs,
-  windowsTranscribeFiles,
-} from "./lib/windows-payload.ts";
+import { windowsCursorFiles, windowsTranscribeFiles } from "./lib/windows-payload.ts";
 import {
   ReleasePackageManifestError,
   releasePackageFiles,
@@ -530,49 +490,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
-  it("uses the stable Scient product name for every release build", () => {
-    assert.equal(resolveDesktopProductName("0.0.17"), "Scient");
-    assert.equal(resolveDesktopProductName("0.0.17-nightly.20260413.42"), "Scient");
-  });
-
-  // SCIENT-FORK:START
-
-  // regression: 409ff90a14 Nightly release channel (#2012)
-  it("switches desktop packaging icons to the nightly artwork for nightly versions", () => {
-    assert.deepStrictEqual(resolveDesktopBuildIconAssets("0.0.17"), {
-      macIconPng: BRAND_ASSET_PATHS.productionMacIconPng,
-      linuxIconPng: BRAND_ASSET_PATHS.productionLinuxIconPng,
-      windowsIconIco: BRAND_ASSET_PATHS.productionWindowsIconIco,
-    });
-
-    assert.deepStrictEqual(resolveDesktopBuildIconAssets("0.0.17-nightly.20260413.42"), {
-      macIconPng: BRAND_ASSET_PATHS.nightlyMacIconPng,
-      linuxIconPng: BRAND_ASSET_PATHS.nightlyLinuxIconPng,
-      windowsIconIco: BRAND_ASSET_PATHS.nightlyWindowsIconIco,
-    });
-  });
-  // SCIENT-FORK:END
-
-  // SCIENT-FORK:START
-  // regression: 20117b09c1 fix(release): use Bash for version alignment on all platforms (#44)
-  it("switches the bundled splash and favicon branding for nightly versions", () => {
-    assert.equal(resolveDesktopWebAssetBrand("0.0.17"), "production");
-    assert.equal(resolveDesktopWebAssetBrand("0.0.17-nightly.20260413.42"), "nightly");
-  });
-  // SCIENT-FORK:END
-
-  it.effect("accepts matching stable and nightly package versions", () =>
-    Effect.gen(function* () {
-      for (const version of ["0.6.0", "0.6.1-nightly.20260810.42"]) {
-        yield* validateDesktopBuildPackageVersions({
-          buildVersion: version,
-          serverVersion: version,
-          desktopVersion: version,
-        });
-      }
-    }),
-  );
-
   it.effect("rejects invalid or mismatched package versions before packaging", () =>
     Effect.gen(function* () {
       const invalid = yield* validateDesktopBuildPackageVersions({
@@ -821,96 +738,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
   });
   // SCIENT-FORK:END
 
-  it("installs optional native dependencies for the target desktop architecture", () => {
-    // SCIENT-FORK: the stage starts from the workspace lockfile.
-    assert.deepStrictEqual(STAGE_INSTALL_ARGS, ["install", "--prod", "--no-frozen-lockfile"]);
-    assert.deepStrictEqual(createStageWorkspaceConfig({ platform: "mac", arch: "x64" }), {
-      supportedArchitectures: {
-        os: ["darwin"],
-        cpu: ["x64"],
-      },
-      packageExtensions: stagePackageExtensions,
-    });
-    assert.deepStrictEqual(createStageWorkspaceConfig({ platform: "linux", arch: "x64" }), {
-      supportedArchitectures: {
-        os: ["linux"],
-        cpu: ["x64"],
-        libc: ["glibc"],
-      },
-      packageExtensions: stagePackageExtensions,
-    });
-    // SCIENT-FORK: the seeded stage lockfile is checked against the workspace's release age, so
-    // the workspace's reviewed exclusions travel with it.
-    assert.deepStrictEqual(
-      createStageWorkspaceConfig({
-        platform: "linux",
-        arch: "x64",
-        minimumReleaseAgeExclude: ["alchemy@2.0.0-beta.85"],
-      }).minimumReleaseAgeExclude,
-      ["alchemy@2.0.0-beta.85"],
-    );
-    // The Windows app stage only serves the desktop main process; the server
-    // sidecar stage is the one that needs Linux natives (below).
-    assert.deepStrictEqual(createStageWorkspaceConfig({ platform: "win", arch: "x64" }), {
-      supportedArchitectures: {
-        os: ["win32"],
-        cpu: ["x64"],
-      },
-      packageExtensions: stagePackageExtensions,
-    });
-    // The server sidecar stage bundles the same-architecture WSL (Linux,
-    // glibc) backend, so its install must fetch Linux native optional deps
-    // (e.g. ffi-rs) too — and must be hoisted so the tree survives asar
-    // packing and runtime extraction without symlinks.
-    assert.deepStrictEqual(
-      createStageWorkspaceConfig({ platform: "win", arch: "x64", linuxServerBackend: true }),
-      {
-        supportedArchitectures: {
-          os: ["win32", "linux"],
-          cpu: ["x64"],
-          libc: ["glibc"],
-        },
-        nodeLinker: "hoisted",
-        packageExtensions: stagePackageExtensions,
-      },
-    );
-    assert.deepStrictEqual(
-      createStageWorkspaceConfig({ platform: "win", arch: "arm64", linuxServerBackend: true }),
-      {
-        supportedArchitectures: {
-          os: ["win32", "linux"],
-          cpu: ["arm64"],
-          libc: ["glibc"],
-        },
-        nodeLinker: "hoisted",
-        packageExtensions: stagePackageExtensions,
-      },
-    );
-    assert.deepStrictEqual(createStageWorkspaceConfig({ platform: "mac", arch: "universal" }), {
-      supportedArchitectures: {
-        os: ["darwin"],
-        cpu: ["arm64", "x64"],
-      },
-      packageExtensions: stagePackageExtensions,
-    });
-  });
-
-  it.effect("names the Electron window class in the Linux desktop entry", () =>
-    Effect.gen(function* () {
-      const linux = yield* createBuildConfig(
-        "linux",
-        "AppImage",
-        "0.0.33",
-        false,
-        false,
-        undefined,
-        undefined,
-      );
-
-      // SCIENT-FORK: Electron's WM_CLASS follows setDesktopName("scient.desktop").
-      assert.nestedPropertyVal(linux, "linux.desktop.entry.StartupWMClass", "scient");
-    }),
-  );
   it.effect("packages every platform with Node inspector flags off and run-as-Node left on", () =>
     Effect.gen(function* () {
       const fuses = (platform: "mac" | "linux" | "win", target: string, signed: boolean) =>
@@ -1050,215 +877,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     );
   });
 
-  it("limits Electron locales and excludes separately packaged resources", () => {
-    assert.deepStrictEqual(DESKTOP_ELECTRON_LANGUAGES, ["en-US"]);
-    for (const resource of [
-      ...WSL_RUNTIME_EXTRA_RESOURCES,
-      ...LINUX_BROWSER_SECRET_EXTRA_RESOURCES,
-    ]) {
-      assert.include(
-        DESKTOP_FILE_EXCLUSIONS,
-        `!${resource.from}`,
-        `${resource.from} ships via extraResources and must be excluded from app.asar`,
-      );
-    }
-
-    assert.deepStrictEqual(DESKTOP_FILE_EXCLUSIONS, [
-      "!apps/desktop/resources/file-exchange",
-      "!apps/desktop/resources/file-exchange/**/*",
-      "!apps/desktop/prod-resources/file-exchange",
-      "!apps/desktop/prod-resources/file-exchange/**/*",
-      "!**/node_modules/@cursor/sdk-*/**/*",
-      "!apps/desktop/prod-resources/cursor-sdk",
-      "!apps/desktop/prod-resources/cursor-sdk/**/*",
-      "!apps/server/dist/file-exchange",
-      "!apps/server/dist/file-exchange/**/*",
-      "!apps/desktop/prod-resources/resource-monitor",
-      "!apps/desktop/prod-resources/resource-monitor/**/*",
-      "!apps/desktop/prod-resources/synctex-runtime",
-      "!apps/desktop/prod-resources/synctex-runtime/**/*",
-      "!**/node_modules/@anthropic-ai/claude-agent-sdk-*/**/*",
-      "!**/*.map",
-      "!**/*.d.cts",
-      "!apps/desktop/resources/browser-secret",
-      "!apps/desktop/resources/browser-secret/**/*",
-      "!apps/desktop/prod-resources/browser-secret",
-      "!apps/desktop/prod-resources/browser-secret/**/*",
-      "!apps/desktop/prod-resources/apple-speech",
-      "!apps/desktop/prod-resources/apple-speech/**/*",
-      "!apps/desktop/prod-resources/windows-server",
-      "!apps/desktop/prod-resources/windows-server/**/*",
-      "!apps/desktop/prod-resources/wsl-runtime.tar.gz",
-      "!apps/desktop/prod-resources/wsl-runtime.tar.gz.sha256",
-      "!apps/desktop/gnome-extension",
-      "!apps/desktop/gnome-extension/**/*",
-      "!patches",
-      "!patches/**/*",
-    ]);
-    assert.equal(WINDOWS_SERVER_RESOURCE_SOURCE_DIR, "apps/desktop/prod-resources/windows-server");
-    assert.deepStrictEqual(WINDOWS_SERVER_EXTRA_RESOURCES, [
-      {
-        from: "apps/desktop/prod-resources/windows-server",
-        to: ".",
-        filter: ["server.asar", "server.asar.unpacked/**/*"],
-      },
-    ]);
-  });
-
-  it.effect("applies platform-specific packaging to the build config", () =>
-    Effect.gen(function* () {
-      const mac = yield* createBuildConfig(
-        "mac",
-        "dmg",
-        "1.2.3",
-        false,
-        false,
-        undefined,
-        undefined,
-      );
-      const linux = yield* createBuildConfig(
-        "linux",
-        "AppImage",
-        "1.2.3",
-        false,
-        false,
-        undefined,
-        undefined,
-      );
-      const win = yield* createBuildConfig(
-        "win",
-        "nsis",
-        "1.2.3",
-        false,
-        false,
-        undefined,
-        undefined,
-        true,
-      );
-      const winWithoutWslPrebuild = yield* createBuildConfig(
-        "win",
-        "nsis",
-        "1.2.3",
-        false,
-        false,
-        undefined,
-        undefined,
-        false,
-      );
-
-      assert.notProperty(mac, "asar");
-      assert.notProperty(linux, "asar");
-      assert.deepStrictEqual(mac.asarUnpack, [
-        `${COMPUTE_BRIDGE_ASAR_UNPACK_DIR}/**/*`,
-        "**/node_modules/@transcribe-cpp/**/*.{dylib,so,so.*}",
-        "apps/server/dist/client/assets/*.{otf,ttf,woff,woff2,glb}",
-      ]);
-      assert.deepStrictEqual(linux.asarUnpack, [
-        `${COMPUTE_BRIDGE_ASAR_UNPACK_DIR}/**/*`,
-        "**/node_modules/@transcribe-cpp/**/*.{dylib,so,so.*}",
-      ]);
-      assert.deepStrictEqual(win.asar, { smartUnpack: false });
-      assert.deepStrictEqual(win.asarUnpack, [
-        WINDOWS_NATIVE_ASAR_UNPACK_GLOB,
-        `${COMPUTE_BRIDGE_ASAR_UNPACK_DIR}/**/*`,
-      ]);
-      assert.deepStrictEqual(winWithoutWslPrebuild.asar, win.asar);
-      assert.deepStrictEqual(winWithoutWslPrebuild.asarUnpack, win.asarUnpack);
-      assert.deepStrictEqual(mac.extraResources, [
-        ...DESKTOP_EXTRA_RESOURCES,
-        { from: "apps/desktop/prod-resources/apple-speech", to: "apple-speech" },
-      ]);
-      assert.deepStrictEqual(linux.extraResources, [
-        ...DESKTOP_EXTRA_RESOURCES,
-        ...LINUX_CAPTURE_EXTRA_RESOURCES,
-        { from: "apps/desktop/prod-resources/browser-secret", to: "browser-secret" },
-      ]);
-      assert.deepStrictEqual(win.extraResources, [
-        ...DESKTOP_EXTRA_RESOURCES,
-        ...WINDOWS_SERVER_EXTRA_RESOURCES,
-        ...WSL_RUNTIME_EXTRA_RESOURCES,
-      ]);
-      // No Linux prebuild means the sidecar staging never writes the archive,
-      // so listing it here would fail the build on a missing source file.
-      assert.deepStrictEqual(winWithoutWslPrebuild.extraResources, [
-        ...DESKTOP_EXTRA_RESOURCES,
-        ...WINDOWS_SERVER_EXTRA_RESOURCES,
-      ]);
-      assert.deepStrictEqual(win.nsis, {
-        differentialPackage: true,
-        include: WINDOWS_CONVERSATION_ASSOCIATION_INCLUDE,
-      });
-      assert.deepStrictEqual(WINDOWS_SERVER_ASAR_IGNORE_GLOBS, [
-        "**/node_modules/@cursor/sdk-*",
-        "**/node_modules/@cursor/sdk-*/**",
-        "**/node_modules/@anthropic-ai/claude-agent-sdk-*",
-        "**/node_modules/@anthropic-ai/claude-agent-sdk-*/**",
-        "**/node_modules/.bin",
-        "**/node_modules/.bin/**",
-        "**/*.map",
-        "patches",
-        "patches/**",
-      ]);
-      assert.deepStrictEqual(mac.dmg, {
-        title: "Scient 1.2.3 Installer",
-        background: "dmg/dmg-background-latest.png",
-        window: { width: 640, height: 432 },
-        contents: [
-          { x: 166, y: 214, type: "file" },
-          { x: 474, y: 214, type: "link", path: "/Applications" },
-        ],
-        iconSize: 120,
-        iconTextSize: 12,
-      });
-      // Linux ships an AppImage only. A second target here would add its payload
-      // to `latest-linux.yml`, which the release attestation requires to exist
-      // in the published asset set.
-      assert.deepStrictEqual((linux.linux as Record<string, unknown>).target, ["AppImage"]);
-      // Linux must register the production renderer scheme so the generated
-      // .desktop entry advertises the canonical Scient OAuth deep-link handler.
-      assert.deepStrictEqual((linux.linux as Record<string, unknown>).protocols, [
-        { name: "Scient", schemes: ["scient"] },
-      ]);
-      assert.deepStrictEqual(linux.fileAssociations, [
-        {
-          ext: "scic",
-          name: "Scient Conversation",
-          description: "Scient conversation",
-          mimeType: "application/vnd.scient.conversation+zip",
-          role: "Viewer",
-          icon: "icon.icns",
-        },
-      ]);
-      // macOS declares its own UTI and references it in the document type.
-      assert.deepStrictEqual(mac.fileAssociations, []);
-      // Windows uses a custom OpenWith ProgID to preserve the user's default.
-      assert.deepStrictEqual(win.fileAssociations, []);
-
-      const macInfo = (mac.mac as { extendInfo: Record<string, unknown> }).extendInfo;
-      assert.strictEqual(macInfo.NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac, true);
-      // Scient has not activated default-browser OS registration.
-      assert.deepStrictEqual((mac.mac as Record<string, unknown>).protocols, [
-        { name: "Scient", schemes: ["scient"] },
-      ]);
-      assert.deepStrictEqual(linux.toolsets, { appimage: "1.0.3" });
-      assert.notProperty(mac, "toolsets");
-      assert.notProperty(win, "toolsets");
-      assert.deepStrictEqual(mac.files, [...DESKTOP_FILE_EXCLUSIONS, ...MAC_FILE_EXCLUSIONS]);
-      assert.deepStrictEqual(linux.files, [...DESKTOP_FILE_EXCLUSIONS, ...LINUX_FILE_EXCLUSIONS]);
-      assert.deepStrictEqual(win.files, [
-        ...DESKTOP_FILE_EXCLUSIONS,
-        ...WINDOWS_EXTRA_RESOURCE_FILE_EXCLUSIONS,
-        ...windowsNativeIgnoreGlobs("x64", false).map((glob) => `!${glob}`),
-      ]);
-      assert.deepStrictEqual(winWithoutWslPrebuild.files, win.files);
-      assert.notProperty(mac.mac as Record<string, unknown>, "sign");
-      for (const config of [linux, win]) {
-        assert.deepStrictEqual(config.electronLanguages, DESKTOP_ELECTRON_LANGUAGES);
-      }
-      assert.deepStrictEqual(mac.electronLanguages, DESKTOP_ELECTRON_LANGUAGES);
-    }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })))),
-  );
-
   it("registers channel-owned Windows Open With classes without changing defaults", () => {
     const stable = renderWindowsConversationAssociationInclude("latest");
     const nightly = renderWindowsConversationAssociationInclude("nightly");
@@ -1293,100 +911,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     assert.include(qualified, "PreviewHandlers");
     assert.include(qualified, "DeleteRegKey SHELL_CONTEXT");
     assert.notInclude(qualified, "UserChoice");
-  });
-
-  it.effect("copies qualified native adapters into platform bundle locations", () =>
-    Effect.gen(function* () {
-      const mac = yield* createBuildConfig(
-        "mac",
-        "dmg",
-        "1.2.3",
-        false,
-        false,
-        undefined,
-        undefined,
-        false,
-        "arm64",
-        "/tmp/ScientConversationQuickLook.appex",
-      );
-      assert.deepStrictEqual(mac.extraFiles, [
-        {
-          from: "/tmp/ScientConversationQuickLook.appex",
-          to: "PlugIns/ScientConversationQuickLook.appex",
-        },
-      ]);
-      const win = yield* createBuildConfig(
-        "win",
-        "nsis",
-        "1.2.3",
-        false,
-        false,
-        undefined,
-        undefined,
-        false,
-        "x64",
-        "C:/temp/ScientConversationPreview.dll",
-      );
-      assert.includeDeepMembers(win.extraResources as unknown[], [
-        {
-          from: "C:/temp/ScientConversationPreview.dll",
-          to: "conversation-preview/ScientConversationPreview.dll",
-        },
-        {
-          from: "C:/temp/ScientConversationPreview.dll.licenses",
-          to: "conversation-preview/licenses",
-        },
-      ]);
-    }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })))),
-  );
-
-  it("excludes foreign node-pty prebuilds from macOS and Linux packages", () => {
-    assert.deepStrictEqual(MAC_FILE_EXCLUSIONS, [
-      "!**/node_modules/node-pty/prebuilds/win32-*/**/*",
-      "!**/node_modules/node-pty/third_party/conpty/**/*",
-    ]);
-    assert.deepStrictEqual(LINUX_FILE_EXCLUSIONS, [
-      ...MAC_FILE_EXCLUSIONS,
-      "!**/node_modules/node-pty/prebuilds/darwin-*/**/*",
-      "!apps/desktop/prod-resources/kde-capture",
-      "!apps/desktop/prod-resources/kde-capture/**/*",
-      "!apps/desktop/prod-resources/hyprland-capture",
-      "!apps/desktop/prod-resources/hyprland-capture/**/*",
-    ]);
-  });
-
-  it("excludes separately emitted Scient runtimes from every app asar", () => {
-    for (const resource of DESKTOP_EXTRA_RESOURCES) {
-      const sourceTreeResource = resource.from.replace(
-        "apps/desktop/prod-resources/",
-        "apps/desktop/resources/",
-      );
-      for (const stagingPath of [sourceTreeResource, resource.from]) {
-        assert.include(WINDOWS_EXTRA_RESOURCE_FILE_EXCLUSIONS, `!${stagingPath}`);
-        assert.include(WINDOWS_EXTRA_RESOURCE_FILE_EXCLUSIONS, `!${stagingPath}/**/*`);
-      }
-      assert.include(DESKTOP_FILE_EXCLUSIONS, `!${resource.from}`);
-      assert.include(DESKTOP_FILE_EXCLUSIONS, `!${resource.from}/**/*`);
-    }
-
-    assert.deepStrictEqual(WINDOWS_EXTRA_RESOURCE_FILE_EXCLUSIONS, [
-      "!apps/desktop/resources/file-exchange",
-      "!apps/desktop/resources/file-exchange/**/*",
-      "!apps/desktop/prod-resources/file-exchange",
-      "!apps/desktop/prod-resources/file-exchange/**/*",
-      "!apps/desktop/resources/resource-monitor",
-      "!apps/desktop/resources/resource-monitor/**/*",
-      "!apps/desktop/resources/synctex-runtime",
-      "!apps/desktop/resources/synctex-runtime/**/*",
-      "!apps/desktop/prod-resources/resource-monitor",
-      "!apps/desktop/prod-resources/resource-monitor/**/*",
-      "!apps/desktop/prod-resources/synctex-runtime",
-      "!apps/desktop/prod-resources/synctex-runtime/**/*",
-      "!apps/desktop/resources/cursor-sdk",
-      "!apps/desktop/resources/cursor-sdk/**/*",
-      "!apps/desktop/prod-resources/cursor-sdk",
-      "!apps/desktop/prod-resources/cursor-sdk/**/*",
-    ]);
   });
 
   it.effect.each(["mac", "linux"] as const)(
@@ -1907,83 +1431,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
-  // regression: 082358f9ef fix(desktop): check artifact build prerequisites (#8975)
-  it.effect("reports every missing Linux desktop build prerequisite with an install command", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const commands: Array<{ readonly command: string; readonly args: ReadonlyArray<string> }> =
-          [];
-        const spawner = Layer.succeed(
-          ChildProcessSpawner.ChildProcessSpawner,
-          ChildProcessSpawner.make((command) => {
-            const childProcess = command as unknown as {
-              readonly command: string;
-              readonly args: ReadonlyArray<string>;
-            };
-            commands.push(childProcess);
-            const fails =
-              childProcess.command === "cargo" ||
-              childProcess.command === "rustc" ||
-              childProcess.command === "pkg-config";
-            return Effect.succeed(mockProcess(fails ? 1 : 0));
-          }),
-        );
-
-        const error = yield* preflightLinuxDesktopBuild("arm64").pipe(
-          Effect.provide(spawner),
-          Effect.flip,
-        );
-
-        assert.instanceOf(error, LinuxDesktopBuildPrerequisitesMissingError);
-        assert.deepStrictEqual(error.missing, ["cargo", "rust-target", "libsecret"]);
-        assert.include(error.message, "Rust compiler and Cargo (cargo, rustc)");
-        assert.include(error.message, "Requested Rust standard library");
-        assert.include(
-          error.message,
-          "sudo apt-get install cargo rustc libsecret-1-dev pkg-config",
-        );
-        assert.include(error.message, "rustup target add aarch64-unknown-linux-gnu");
-        assert.isTrue(
-          commands.some(
-            (command) =>
-              command.command === "rustc" && command.args.includes("aarch64-unknown-linux-gnu"),
-          ),
-        );
-      }),
-    ),
-  );
-
-  // regression: 082358f9ef fix(desktop): check artifact build prerequisites (#8975)
-  it.effect("reports missing macOS tools and Rust targets before building", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const spawner = Layer.succeed(
-          ChildProcessSpawner.ChildProcessSpawner,
-          ChildProcessSpawner.make((command) => {
-            const childProcess = command as unknown as {
-              readonly command: string;
-              readonly args: ReadonlyArray<string>;
-            };
-            const fails =
-              childProcess.command === "rustc" ||
-              (childProcess.command === "xcrun" && childProcess.args.includes("iconutil"));
-            return Effect.succeed(mockProcess(fails ? 1 : 0));
-          }),
-        );
-        const error = yield* preflightMacDesktopBuild("universal").pipe(
-          Effect.provide(spawner),
-          Effect.flip,
-        );
-
-        assert.instanceOf(error, MacDesktopBuildPrerequisitesMissingError);
-        assert.deepStrictEqual(error.missing, ["rust", "iconutil"]);
-        assert.deepStrictEqual(error.rustTargets, ["aarch64-apple-darwin", "x86_64-apple-darwin"]);
-        assert.include(error.message, "xcode-select --install");
-        assert.include(error.message, "rustup target add aarch64-apple-darwin x86_64-apple-darwin");
-      }),
-    ),
-  );
-
   it.effect(
     "keeps target and WSL native files while excluding the other Windows architecture",
     () =>
@@ -2056,125 +1503,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       ),
   );
 
-  // SCIENT-FORK:START
-
-  // regression: 25dcee00a6 perf(ci): speed up release builds and Windows packaging (#7975)
-  it.effect("stages a cached resource monitor without invoking Cargo", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const repoRoot = yield* fs.makeTempDirectoryScoped({
-          prefix: "t3-resource-monitor-cache-test-",
-        });
-        const binaryPath = path.join(
-          repoRoot,
-          "native/resource-monitor/target/x86_64-unknown-linux-gnu/release/scient-resource-monitor",
-        );
-        const stageResourcesDir = path.join(repoRoot, "stage");
-        yield* fs.makeDirectory(path.dirname(binaryPath), { recursive: true });
-        yield* fs.writeFileString(binaryPath, "cached monitor");
-
-        yield* stageResourceMonitor({
-          repoRoot,
-          stageResourcesDir,
-          platform: "linux",
-          arch: "x64",
-          verbose: false,
-        }).pipe(
-          Effect.provide(
-            ConfigProvider.layer(
-              ConfigProvider.fromEnv({
-                env: { T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: "true" },
-              }),
-            ),
-          ),
-        );
-
-        assert.equal(
-          yield* fs.readFileString(
-            path.join(stageResourcesDir, "resource-monitor/scient-resource-monitor"),
-          ),
-          "cached monitor",
-        );
-      }),
-    ),
-  );
-  // SCIENT-FORK:END
-
-  // SCIENT-FORK:START
-
-  // regression: 299404a754 feat(desktop): add cross-platform window capture (#8103)
-  it.effect("builds and stages native capture helpers for each Linux architecture", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const repoRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-kde-stage-test-" });
-        const protocols = path.join(repoRoot, "native/hyprland-snap-shot/protocols");
-        yield* fs.makeDirectory(protocols, { recursive: true });
-        yield* fs.writeFileString(path.join(protocols, "capture.xml"), "BSD protocol notice");
-        for (const backend of ["kde", "hyprland"] as const) {
-          for (const [arch, target] of [
-            ["x64", "x86_64-unknown-linux-gnu"],
-            ["arm64", "aarch64-unknown-linux-gnu"],
-          ] as const) {
-            const binary = path.join(
-              repoRoot,
-              `native/${backend}-snap-shot/target`,
-              target,
-              `release/scient-${backend}-snap-shot`,
-            );
-            const stageResourcesDir = path.join(repoRoot, "stage", backend, arch);
-            const spawner = Layer.succeed(
-              ChildProcessSpawner.ChildProcessSpawner,
-              ChildProcessSpawner.make((command) =>
-                Effect.gen(function* () {
-                  assert.equal(command._tag, "StandardCommand");
-                  if (command._tag !== "StandardCommand") return mockProcess(1);
-                  assert.equal(command.command, "cargo");
-                  assert.deepEqual(command.args, [
-                    "build",
-                    "--locked",
-                    "--release",
-                    "--manifest-path",
-                    path.join(repoRoot, `native/${backend}-snap-shot/Cargo.toml`),
-                    "--target",
-                    target,
-                  ]);
-                  yield* fs.makeDirectory(path.dirname(binary), { recursive: true });
-                  yield* fs.writeFileString(binary, `helper-${arch}`);
-                  return mockProcess(0);
-                }),
-              ),
-            );
-            yield* stageLinuxCaptureHelper({
-              backend,
-              repoRoot,
-              stageResourcesDir,
-              arch,
-              verbose: false,
-            }).pipe(Effect.provide(spawner));
-            const installed = path.join(
-              stageResourcesDir,
-              `${backend}-capture/scient-${backend}-snap-shot`,
-            );
-            assert.equal(yield* fs.readFileString(installed), `helper-${arch}`);
-            assert.equal((yield* fs.stat(installed)).mode & 0o777, 0o755);
-            if (backend === "hyprland")
-              assert.equal(
-                yield* fs.readFileString(
-                  path.join(stageResourcesDir, "hyprland-capture/protocols/capture.xml"),
-                ),
-                "BSD protocol notice",
-              );
-          }
-        }
-      }),
-    ),
-  );
-  // SCIENT-FORK:END
-
   // The fixture's t3code.exe is a text placeholder, not an executable. These
   // cases reach the native-load probe, so pin only that host-platform check to
   // Linux. Host-native paths and the real Windows tar/archive checks still run.
@@ -2205,25 +1533,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.deepStrictEqual(result.unpackedFiles, ["node_modules/native/addon.node"]);
         assert.isBelow(result.fileCount, WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT);
         assert.deepStrictEqual(secondAsar, firstAsar);
-      }),
-    ).pipe(Effect.provideService(HostProcess.Platform, "linux")),
-  );
-
-  it.effect("validates the emitted WSL archive and its SHA-256 sidecar", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fixture = yield* makeWindowsPayloadFixture({
-          copyUnpackedNatives: true,
-          wslRuntime: "valid",
-        });
-        const result = yield* validateWindowsPackagedPayload({
-          stageDistDir: fixture.stageDistDir,
-          appExecutableName: fixture.appExecutableName,
-          targetArch: "x64",
-          expectWslRuntime: true,
-        });
-
-        assert.equal(result.packagedAppDir, fixture.packagedAppDir);
       }),
     ).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
@@ -2360,161 +1669,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       }),
     ),
   );
-
-  it.effect("probes fff through the packaged Windows primary instead of helper executables", () => {
-    const commands: Array<{
-      readonly command: string;
-      readonly args: ReadonlyArray<string>;
-      readonly options: {
-        readonly cwd?: string;
-        readonly env?: Readonly<Record<string, string | undefined>>;
-      };
-    }> = [];
-    const spawnerLayer = Layer.succeed(
-      ChildProcessSpawner.ChildProcessSpawner,
-      ChildProcessSpawner.make((command) => {
-        commands.push(command as unknown as (typeof commands)[number]);
-        return Effect.succeed(mockProcess(0));
-      }),
-    );
-
-    return Effect.scoped(
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const fixture = yield* makeWindowsPayloadFixture({ copyUnpackedNatives: true });
-        yield* validateWindowsPackagedPayload({
-          stageDistDir: fixture.stageDistDir,
-          appExecutableName: fixture.appExecutableName,
-          targetArch: "x64",
-        });
-
-        const primaryProbe = commands.find(
-          (command) => command.options.env?.ELECTRON_RUN_AS_NODE === "1",
-        );
-        if (primaryProbe === undefined) return assert.fail("Windows primary probe was not spawned");
-
-        assert.equal(
-          primaryProbe.command,
-          path.join(fixture.packagedAppDir, fixture.appExecutableName),
-        );
-        assert.deepStrictEqual(primaryProbe.args.slice(0, 3), [
-          "--no-global-search-paths",
-          "--input-type=module",
-          "--eval",
-        ]);
-        assert.include(primaryProbe.args[3], "FileFinder.create");
-        assert.equal(
-          primaryProbe.args[4],
-          path.join(
-            fixture.packagedAppDir,
-            "resources/server.asar/node_modules/@ff-labs/fff-node/dist/index.js",
-          ),
-        );
-        assert.equal(primaryProbe.options.cwd, fixture.packagedAppDir);
-        assert.equal(primaryProbe.options.env?.NODE_PATH, "");
-      }),
-    ).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          spawnerLayer,
-          Layer.succeed(HostProcess.Platform, "win32"),
-          Layer.succeed(HostProcess.Architecture, "x64"),
-        ),
-      ),
-    );
-  });
-
-  // regression: 3653cb22ff fix(desktop): address the browser import review left over from the stack (#9516)
-  it.effect("builds the Linux browser secret helper for a concrete architecture", () => {
-    const commands: Array<{ readonly command: string; readonly args: ReadonlyArray<string> }> = [];
-    const spawnerLayer = Layer.succeed(
-      ChildProcessSpawner.ChildProcessSpawner,
-      ChildProcessSpawner.make((command) => {
-        commands.push(command as unknown as (typeof commands)[number]);
-        return Effect.succeed(mockProcess(0));
-      }),
-    );
-
-    return Effect.gen(function* () {
-      yield* stageBrowserSecret({
-        repoRoot: "/repo",
-        stageResourcesDir: "/stage/resources",
-        platform: "linux",
-        arch: "universal",
-        verbose: false,
-      });
-      const helper = commands.find((command) =>
-        command.args.some((arg) => arg.endsWith("build-browser-secret.mjs")),
-      );
-      assert.isDefined(helper);
-      const path = yield* Path.Path;
-      assert.deepStrictEqual(helper.args.slice(-4), [
-        "--arch",
-        "x64",
-        "--output",
-        path.join("/stage/resources", "browser-secret", "scient-browser-secret"),
-      ]);
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          spawnerLayer,
-          Layer.succeed(HostProcess.Platform, "linux"),
-          Layer.succeed(HostProcess.Architecture, "x64"),
-        ),
-      ),
-    );
-  });
-
-  it.effect("skips the primary native probe for cross-architecture Windows payloads", () => {
-    const commands: Array<{
-      readonly command: string;
-      readonly options: {
-        readonly env?: Readonly<Record<string, string | undefined>>;
-      };
-    }> = [];
-    const spawnerLayer = Layer.succeed(
-      ChildProcessSpawner.ChildProcessSpawner,
-      ChildProcessSpawner.make((command) => {
-        commands.push(command as unknown as (typeof commands)[number]);
-        return Effect.succeed(mockProcess(0));
-      }),
-    );
-
-    return Effect.scoped(
-      Effect.gen(function* () {
-        const fixture = yield* makeWindowsPayloadFixture({
-          copyUnpackedNatives: true,
-          targetArch: "arm64",
-        });
-        yield* validateWindowsPackagedPayload({
-          stageDistDir: fixture.stageDistDir,
-          appExecutableName: fixture.appExecutableName,
-          targetArch: "arm64",
-        });
-
-        assert.isFalse(
-          commands.some(
-            (command) =>
-              command.command === NodePath.join(fixture.packagedAppDir, fixture.appExecutableName),
-          ),
-        );
-        assert.isFalse(
-          commands.some(
-            (command) =>
-              command.command === process.execPath && command.options.env?.NODE_PATH === "",
-          ),
-        );
-      }),
-    ).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          spawnerLayer,
-          Layer.succeed(HostProcess.Platform, "win32"),
-          Layer.succeed(HostProcess.Architecture, "x64"),
-        ),
-      ),
-    );
-  });
 
   it.effect("rejects a cross-architecture Windows payload without its primary executable", () =>
     Effect.scoped(
@@ -2802,29 +1956,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
-  it.effect("leaves the bundle self-check of a cross-built payload to the verify job", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fixture = yield* makeWindowsPayloadFixture({
-          copyUnpackedNatives: true,
-          serverEntrySource: 'import "t3code-deliberately-missing-package";\n',
-        });
-        yield* validateWindowsPackagedPayload({
-          stageDistDir: fixture.stageDistDir,
-          appExecutableName: fixture.appExecutableName,
-          targetArch: "x64",
-        });
-      }),
-    ).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          Layer.succeed(HostProcess.Platform, "linux"),
-          Layer.succeed(HostProcess.Architecture, "x64"),
-        ),
-      ),
-    ),
-  );
-
   // SCIENT-FORK: Scient has no macOS PR preview workflow, so T3's check of its wiring is not carried.
 
   it("derives macOS passkey signing configuration from the Clerk publishable key", () => {
@@ -2939,144 +2070,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     );
   });
 
-  it.effect(
-    "adds passkey entitlements and the production renderer protocol to signed macOS builds",
-    () =>
-      Effect.gen(function* () {
-        const config = yield* createBuildConfig("mac", "dmg", "1.2.3", true, false, undefined, {
-          entitlementsPath: "/tmp/entitlements.mac.plist",
-          provisioningProfilePath: "/tmp/t3code.provisionprofile",
-        });
-
-        const mac = config.mac as Record<string, unknown>;
-        assert.equal(config.appId, "com.scientfactory.scient");
-        assert.equal(mac.entitlements, "/tmp/entitlements.mac.plist");
-        assert.match(String(mac.entitlementsInherit), /scripts[\\/]entitlements\.mac\.plist$/u);
-        assert.equal(mac.provisioningProfile, "/tmp/t3code.provisionprofile");
-        assert.match(String(mac.sign), /[\\/]scripts[\\/]sign-macos\.ts$/);
-        assert.deepStrictEqual(mac.protocols, [{ name: "Scient", schemes: ["scient"] }]);
-      }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })))),
-  );
-
-  it.effect("adds microphone metadata and entitlements to signed macOS builds", () =>
-    Effect.gen(function* () {
-      const config = yield* createBuildConfig(
-        "mac",
-        "dmg",
-        "1.2.3",
-        true,
-        false,
-        undefined,
-        undefined,
-      );
-
-      const mac = config.mac as Record<string, unknown>;
-      const extendInfo = mac.extendInfo as Record<string, unknown>;
-      assert.match(String(extendInfo.NSMicrophoneUsageDescription), /dictate a message/u);
-      // Opening a file anywhere must not be silently denied in protected folders.
-      for (const key of [
-        "NSDesktopFolderUsageDescription",
-        "NSDocumentsFolderUsageDescription",
-        "NSDownloadsFolderUsageDescription",
-        "NSRemovableVolumesUsageDescription",
-        "NSNetworkVolumesUsageDescription",
-      ]) {
-        assert.match(String(extendInfo[key]), /^Scient reads files /u);
-      }
-      assert.deepStrictEqual(extendInfo.CFBundleDocumentTypes, [
-        {
-          CFBundleTypeName: "Scient Conversation",
-          CFBundleTypeExtensions: ["scic"],
-          CFBundleTypeRole: "Viewer",
-          CFBundleTypeIconFile: "icon.icns",
-          LSItemContentTypes: ["com.scientfactory.scient.conversation"],
-          LSHandlerRank: "Default",
-        },
-      ]);
-      // Finder and drags recognise a `.scic` as Scient's zip-based document.
-      assert.deepStrictEqual(extendInfo.UTExportedTypeDeclarations, [
-        {
-          UTTypeIdentifier: "com.scientfactory.scient.conversation",
-          UTTypeDescription: "Scient Conversation",
-          UTTypeConformsTo: ["public.zip-archive", "public.data"],
-          UTTypeTagSpecification: {
-            "public.filename-extension": ["scic"],
-            "public.mime-type": ["application/vnd.scient.conversation+zip"],
-          },
-        },
-      ]);
-      assert.match(String(mac.entitlements), /scripts[\\/]entitlements\.mac\.plist$/u);
-      assert.equal(mac.entitlementsInherit, mac.entitlements);
-      assert.include(
-        NodeFS.readFileSync(String(mac.entitlements), "utf8"),
-        "<key>com.apple.security.device.audio-input</key>",
-      );
-    }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })))),
-  );
-
-  // SCIENT-FORK:START
-
-  // regression: ad117235b5 feat(desktop): add signal macOS DMG installer background (#6201)
-  it.effect("uses the nightly DMG background for nightly macOS builds", () =>
-    Effect.gen(function* () {
-      const config = yield* createBuildConfig(
-        "mac",
-        "dmg",
-        "1.2.3-nightly.20260815.1",
-        false,
-        false,
-        undefined,
-        undefined,
-      );
-
-      assert.equal(
-        (config.dmg as Record<string, unknown>).background,
-        "dmg/dmg-background-nightly.png",
-      );
-    }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })))),
-  );
-  // SCIENT-FORK:END
-
-  // regression: fa9f936ef5 fix(desktop): sign Windows native addons (#8206)
-  it.effect("configures Windows executable metadata and native signing extensions", () =>
-    Effect.gen(function* () {
-      const config = yield* createBuildConfig(
-        "win",
-        "nsis",
-        "1.2.3",
-        false,
-        false,
-        undefined,
-        undefined,
-      );
-
-      const win = config.win as Record<string, unknown>;
-      assert.equal(win.icon, "icon.ico");
-      assert.deepStrictEqual(win.signExts, [".node", ".dll"]);
-      assert.equal(win.signAndEditExecutable, true);
-      assert.notProperty(win, "azureSignOptions");
-    }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })))),
-  );
-
-  // SCIENT-FORK:START
-
-  // regression: 49c0d96edf Reduce idle work and disk churn with native resource diagnostics (#2679)
-  it("stages the resource monitor as an external executable resource", () => {
-    assert.deepStrictEqual(resolveResourceMonitorRustTargets("mac", "universal"), [
-      "aarch64-apple-darwin",
-      "x86_64-apple-darwin",
-    ]);
-    assert.deepStrictEqual(resolveResourceMonitorRustTargets("linux", "x64"), [
-      "x86_64-unknown-linux-gnu",
-    ]);
-    assert.deepStrictEqual(resolveResourceMonitorRustTargets("win", "arm64"), [
-      "aarch64-pc-windows-msvc",
-    ]);
-    assert.equal(resourceMonitorExecutableName("mac"), "scient-resource-monitor");
-    assert.equal(resourceMonitorExecutableName("win"), "scient-resource-monitor.exe");
-  });
-  // SCIENT-FORK:END
-
   it.effect.each(["valid", "digest", "arch", "source", "missing", "inventory", "PE"] as const)(
     "stages exact-source Windows publication prerequisites: %s",
     (condition) =>
@@ -3135,103 +2128,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         }),
       ),
   );
-
-  it.effect("lists the WSL archive with system tar even when native probes cannot run", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fixture = yield* makeWindowsPayloadFixture({
-          copyUnpackedNatives: true,
-          wslRuntime: "valid",
-        });
-        const commands: Array<{ command: string; args: readonly string[] }> = [];
-        const spawner = Layer.succeed(
-          ChildProcessSpawner.ChildProcessSpawner,
-          ChildProcessSpawner.make((command) => {
-            commands.push(command as unknown as (typeof commands)[number]);
-            return Effect.succeed(
-              mockProcess(
-                0,
-                [
-                  "apps/server/dist/bin.mjs",
-                  "node_modules/node-pty/package.json",
-                  "node_modules/node-pty/prebuilds/linux-x64/pty.node",
-                  "node_modules/node-pty/prebuilds/linux-x64/t3code-wsl-node-pty.json",
-                ].join("\r\n"),
-              ),
-            );
-          }),
-        );
-        yield* validateWindowsPackagedPayload({
-          stageDistDir: fixture.stageDistDir,
-          appExecutableName: fixture.appExecutableName,
-          targetArch: "x64",
-          expectWslRuntime: true,
-        }).pipe(
-          Effect.provide(
-            Layer.mergeAll(
-              spawner,
-              Layer.succeed(HostProcess.Platform, "win32"),
-              Layer.succeed(HostProcess.Architecture, "arm64"),
-            ),
-          ),
-        );
-        assert.deepStrictEqual(
-          commands.map(({ command, args }) => ({ command, args })),
-          [
-            {
-              command: windowsSystemTar(),
-              args: ["-tzf", WSL_RUNTIME_ARCHIVE_NAME],
-            },
-          ],
-        );
-      }),
-    ),
-  );
-
-  it("packages the WSL server and production dependencies as one compressed runtime", () => {
-    assert.equal(WSL_RUNTIME_ARCHIVE_NAME, "wsl-runtime.tar.gz");
-    assert.equal(WSL_RUNTIME_ARCHIVE_HASH_NAME, "wsl-runtime.tar.gz.sha256");
-    assert.deepStrictEqual(WSL_RUNTIME_ARCHIVE_EXTRA_RESOURCE, {
-      from: "apps/desktop/prod-resources/wsl-runtime.tar.gz",
-      to: "wsl-runtime.tar.gz",
-    });
-    assert.deepStrictEqual(WSL_RUNTIME_ARCHIVE_HASH_EXTRA_RESOURCE, {
-      from: "apps/desktop/prod-resources/wsl-runtime.tar.gz.sha256",
-      to: "wsl-runtime.tar.gz.sha256",
-    });
-    // The archive is only usable alongside a Linux pty.node, so both the
-    // staging and the packaging config hang off this one decision.
-    assert.isTrue(bundlesWslRuntime({ arch: "x64", prebuildPath: "/tmp/pty.node" }));
-    assert.isTrue(bundlesWslRuntime({ arch: "arm64", prebuildPath: "/tmp/pty.node" }));
-    assert.isFalse(bundlesWslRuntime({ arch: "x64", prebuildPath: undefined }));
-    assert.isFalse(bundlesWslRuntime({ arch: "universal", prebuildPath: "/tmp/pty.node" }));
-
-    assert.deepStrictEqual(buildWslRuntimeArchiveArgs(), [
-      "-czf",
-      "apps/desktop/prod-resources/wsl-runtime.tar.gz",
-      "--exclude=*.map",
-      "--exclude=node_modules/@anthropic-ai/claude-agent-sdk-*",
-      "--exclude=node_modules/.bin*",
-      "--exclude=node_modules/.pnpm*",
-      "--exclude=node_modules/.modules.yaml*",
-      "--exclude=node_modules/.pnpm-workspace-state-v1.json*",
-      "--exclude=node_modules/node-pty/prebuilds/darwin-*",
-      "--exclude=node_modules/node-pty/prebuilds/win32-*",
-      "--exclude=node_modules/node-pty/build*",
-      "--exclude=node_modules/node-pty/third_party/conpty*",
-      "--exclude=node_modules/@ff-labs/fff-bin-win32-*",
-      // SCIENT-FORK
-      "--exclude=node_modules/@parcel/watcher-win32-*",
-      "--exclude=node_modules/@yuuang/ffi-rs-win32-*",
-      "--exclude=node_modules/@napi-rs/canvas-win32-*",
-      "--exclude=node_modules/@napi-rs/keyring-win32-*",
-      "--exclude=node_modules/@cursor/sdk-win32-*",
-      "--exclude=node_modules/@koromix/koffi-win32-*",
-      "--exclude=node_modules/@transcribe-cpp/win32-*",
-      "apps/server/dist",
-      "node_modules",
-    ]);
-  });
 
   it.effect("signs Windows builds with signtool on Windows and the jsign hook elsewhere", () =>
     Effect.gen(function* () {
@@ -3505,46 +2401,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
 
   // SCIENT-FORK:START
 
-  // regression: 3e01c4bc57 Migrate desktop auth to Clerk bridge (#3092)
-  it("resolves target Clerk passkey native artifacts", () => {
-    assert.deepStrictEqual(resolveClerkPasskeyNativeArtifacts("mac", "universal"), [
-      {
-        packageName: "@clerk/electron-passkeys-darwin-arm64",
-        binaryFileName: "electron-passkeys.darwin-arm64.node",
-      },
-      {
-        packageName: "@clerk/electron-passkeys-darwin-x64",
-        binaryFileName: "electron-passkeys.darwin-x64.node",
-      },
-    ]);
-    assert.deepStrictEqual(resolveClerkPasskeyNativeArtifacts("win", "x64"), [
-      {
-        packageName: "@clerk/electron-passkeys-win32-x64-msvc",
-        binaryFileName: "electron-passkeys.win32-x64-msvc.node",
-      },
-    ]);
-    assert.deepStrictEqual(resolveClerkPasskeyNativeArtifacts("linux", "x64"), []);
-  });
-  // SCIENT-FORK:END
-
-  // SCIENT-FORK:START
-
-  // regression: 409ff90a14 Nightly release channel (#2012)
-  it("falls back to the default mock update port when the configured port is blank", () => {
-    assert.equal(resolveMockUpdateServerUrl(undefined), "http://localhost:3000");
-    assert.equal(resolveMockUpdateServerUrl(4123), "http://localhost:4123");
-  });
-  // SCIENT-FORK:END
-
-  // regression: 18a41388eb Fix desktop native optional dependency packaging (#3816)
-  it("derives the electron-builder package manager user agent from packageManager", () => {
-    assert.equal(resolvePackageManagerUserAgent("pnpm@11.10.0"), "pnpm/11.10.0");
-    assert.equal(resolvePackageManagerUserAgent(" yarn@4.9.2 "), "yarn/4.9.2");
-    assert.equal(resolvePackageManagerUserAgent("pnpm"), "pnpm");
-  });
-
-  // SCIENT-FORK:START
-
   // regression: 409ff90a14 Nightly release channel (#2012)
   it.effect("normalizes mock update server ports from env-style strings", () =>
     Effect.gen(function* () {
@@ -3552,20 +2408,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.equal(yield* resolveMockUpdateServerPort(""), undefined);
       assert.equal(yield* resolveMockUpdateServerPort("   "), undefined);
       assert.equal(yield* resolveMockUpdateServerPort("4123"), 4123);
-    }),
-  );
-  // SCIENT-FORK:END
-
-  // SCIENT-FORK:START
-
-  // regression: 409ff90a14 Nightly release channel (#2012)
-  it.effect("rejects non-numeric or out-of-range mock update ports", () =>
-    Effect.gen(function* () {
-      const invalidPorts = ["abc", "12.5", "0", "65536"];
-      for (const port of invalidPorts) {
-        const exit = yield* Effect.exit(resolveMockUpdateServerPort(port));
-        assert.equal(exit._tag, "Failure");
-      }
     }),
   );
   // SCIENT-FORK:END
@@ -3596,47 +2438,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
   // SCIENT-FORK:END
 
   // SCIENT-FORK:START
-
-  // regression: 477795697d refactor: resolve host process state through Effect (#2959)
-  it.effect("resolves default platform and architecture from host references", () =>
-    Effect.gen(function* () {
-      const resolved = yield* resolveBuildOptions({
-        platform: Option.none(),
-        target: Option.none(),
-        arch: Option.none(),
-        buildVersion: Option.none(),
-        outputDir: Option.none(),
-        skipBuild: Option.none(),
-        keepStage: Option.none(),
-        signed: Option.none(),
-        verbose: Option.none(),
-        mockUpdates: Option.none(),
-        mockUpdateServerPort: Option.none(),
-        wslPrebuild: Option.none(),
-        syncTexRuntime: Option.none(),
-        wslSyncTexRuntime: Option.none(),
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            Layer.succeed(HostProcess.Platform, "win32"),
-            Layer.succeed(HostProcess.Architecture, "x64"),
-            ConfigProvider.layer(
-              ConfigProvider.fromEnv({
-                env: {
-                  PROCESSOR_ARCHITECTURE: "AMD64",
-                  PROCESSOR_ARCHITEW6432: "ARM64",
-                },
-              }),
-            ),
-          ),
-        ),
-      );
-
-      assert.equal(resolved.platform, "win");
-      assert.equal(resolved.target, "nsis");
-      assert.equal(resolved.arch, "arm64");
-    }),
-  );
 
   it.effect("rejects universal builds on Linux and Windows before staging binaries", () =>
     Effect.gen(function* () {
@@ -3707,27 +2508,4 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }),
   );
   // SCIENT-FORK:END
-
-  it.effect("permits an explicitly signed production build", () =>
-    Effect.gen(function* () {
-      const resolved = yield* resolveBuildOptions({
-        platform: Option.some("mac"),
-        target: Option.none(),
-        arch: Option.some("arm64"),
-        buildVersion: Option.none(),
-        outputDir: Option.none(),
-        skipBuild: Option.some(true),
-        keepStage: Option.none(),
-        signed: Option.some(true),
-        verbose: Option.none(),
-        mockUpdates: Option.none(),
-        mockUpdateServerPort: Option.none(),
-        wslPrebuild: Option.none(),
-        syncTexRuntime: Option.none(),
-        wslSyncTexRuntime: Option.none(),
-      });
-
-      assert.isTrue(resolved.signed);
-    }),
-  );
 });

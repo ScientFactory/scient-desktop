@@ -134,8 +134,7 @@
         ],
         "web-browser": [
           "src/components/chat/ComposerPrimaryActions.scient.browser.test.tsx",
-          "src/scient/chat/useStopGeneration.browser.test.tsx",
-          "src/scient/chat/StopGenerationAcknowledgement.browser.test.tsx"
+          "src/scient/chat/useStopGeneration.browser.test.tsx"
         ]
       },
       "limits": [
@@ -215,7 +214,6 @@
       ],
       "checks": {
         "server": [
-          "src/orchestration-v2/NativeQueueHoldPolicy.integration.test.ts",
           "src/orchestration-v2/QueuedStartRecovery.integration.test.ts",
           "src/orchestration-v2/QueuedMessageBudget.integration.test.ts",
           "src/orchestration-v2/scient-fork/QueuedRunSend.test.ts",

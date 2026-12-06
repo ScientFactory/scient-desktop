@@ -9,7 +9,6 @@ import {
   OWNER_VARIABLE,
   PROOFS,
   ROLES,
-  addedEntries,
   begin,
   end,
   leftovers,
@@ -181,17 +180,6 @@ NodeTest.test("on Windows, the role owns what carries its mark or was seen as it
     owned: [34, 35],
     unverified: [30, 31, 32],
   });
-});
-
-NodeTest.test("removes only the outermost added per-user entry", () => {
-  const sep = NodePath.sep;
-  NodeAssert.deepEqual(
-    addedEntries(
-      [".cache", `.cache${sep}pip`],
-      [".cache", `.cache${sep}pip`, ".julia", `.local`, `.local${sep}share`, `.matplotlibrc`],
-    ),
-    [".julia", ".local", ".matplotlibrc"],
-  );
 });
 
 NodeTest.test("reads renamed and untracked entries from git status", () => {

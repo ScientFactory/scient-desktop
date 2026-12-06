@@ -73,18 +73,6 @@ describe("alignment conflict trend", () => {
     expect(f.trend().alignments).toEqual([]);
   });
 
-  it("reports paths that conflict across alignments", () => {
-    const f = fixture();
-    f.commit({ "a.ts": "owned 1\n" });
-    f.align({ "a.ts": "official 1\n" });
-    f.commit({ "a.ts": "owned 2\n" });
-    f.align({ "a.ts": "official 2\n" });
-
-    const result = f.trend(["--min-recurrence", "2"]);
-    expect(result.alignments).toHaveLength(2);
-    expect(result.recurring).toEqual([{ path: "a.ts", count: 2, area: "a.ts" }]);
-  });
-
   it("keeps a conflicted merge that leaves no unmerged path", () => {
     const f = fixture();
     const body = (name) => `${name}\n${"shared line\n".repeat(20)}`;

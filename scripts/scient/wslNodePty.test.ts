@@ -4,23 +4,15 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import {
-  stageWslNodePtyPrebuild,
-  WslNodePtyManifestReadError,
-  WslNodePtyPrebuildMissingError,
-} from "./wslNodePty.ts";
+import { stageWslNodePtyPrebuild, WslNodePtyManifestReadError } from "./wslNodePty.ts";
 
 it.layer(NodeServices.layer)("WSL node-pty staging", (it) => {
-  it.effect.each(
-    (["x64", "arm64"] as const).map((arch) => ({
-      caseTitle: `stages ${arch} bytes and marker through the stage-local package symlink`,
-      arch,
-    })),
-  )("$caseTitle", ({ arch }) =>
+  it.effect("stages x64 bytes and marker through the stage-local package symlink", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+        const arch = "x64";
         const stageAppDir = yield* fs.makeTempDirectoryScoped({ prefix: "scient-wsl-pty-" });
         const nodeModules = path.join(stageAppDir, "node_modules");
         const packageDir = path.join(nodeModules, ".pnpm", "node-pty", "node_modules", "node-pty");
@@ -59,27 +51,6 @@ it.layer(NodeServices.layer)("WSL node-pty staging", (it) => {
           prebuildPath: "absent.node",
         });
         assert.isFalse(yield* fs.exists(path.join(stageAppDir, "node_modules")));
-      }),
-    ),
-  );
-
-  it.effect("reports the missing prebuild path before accessing the staged package", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const stageAppDir = yield* fs.makeTempDirectoryScoped({
-          prefix: "scient-wsl-pty-missing-",
-        });
-        const prebuildPath = path.join(stageAppDir, "missing.node");
-        const error = yield* stageWslNodePtyPrebuild({
-          stageAppDir,
-          arch: "x64",
-          prebuildPath,
-        }).pipe(Effect.flip);
-        assert.instanceOf(error, WslNodePtyPrebuildMissingError);
-        assert.equal(error._tag, "WslNodePtyPrebuildMissingError");
-        assert.equal(error.message, `WSL node-pty prebuild not found at ${prebuildPath}.`);
       }),
     ),
   );

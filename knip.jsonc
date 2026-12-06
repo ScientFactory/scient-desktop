@@ -83,6 +83,8 @@
         "src/analytics-worker.ts!",
         "src/pdf-validation-worker.ts!",
         "src/tool-discovery-worker.ts!",
+        // Emits dist/pdf.worker.mjs, which pdfjs loads by path beside the validation chunk.
+        "src/pdf.worker.ts!",
         "src/claudeHistoryWorker.ts!",
         "src/claude-history-worker.ts!",
         "scripts/cli.ts",
@@ -102,6 +104,9 @@
         "scripts/update-test-shard-weights.ts",
         "scripts/verify-background-live.ts",
         "src/provider/testFixtures/*.mjs",
+        // Typecheck-only Library parity table (docs/internals/scient-sources.md): its exhaustive
+        // records fail typecheck when a Library command or read endpoint lacks an agent entry.
+        "src/mcp/toolkits/sources/libraryParity.ts",
         // graphqlgen reads its config.
         "graphql.config.ts",
         // Retained donor `feedback` command: Scient holds agent feedback and does not register it.
@@ -214,6 +219,9 @@
         // them so upstream changes merge.
         "src/components/sidebar/updateEverything.logic.ts": ["exports"],
         "src/components/sidebar/SidebarUpdatePill.tsx": ["exports"],
+        // Upstream's restart wait (UPSTREAM.md, "Update everything") stays as upstream ships it,
+        // unused by Scient's run, so upstream changes merge.
+        "src/components/sidebar/updateEverythingRun.tsx": ["exports"],
         // Retained donor UI for the explicitly disabled subscription-sharing mode.
         // Keep file auditing active everywhere else; remove these exact exceptions
         // when that mode has approved native-client activation.

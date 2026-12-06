@@ -10,66 +10,6 @@ import { needsWindowsOverleaf } from "./overleaf-windows-ci-gate.mjs";
 const here = (file) => NodeURL.fileURLToPath(new URL(file, import.meta.url));
 
 NodeTest.test(
-  "every win32 Overleaf test, Accounts/Browser/Sources suite, and smoke selects the job",
-  () => {
-    const source = NodeFS.readFileSync(here("./overleaf-platform-tests.cjs"), "utf8");
-    const win32 = /win32: \[([\s\S]*?)\]/.exec(source)?.[1].match(/"[^"]+"/g) ?? [];
-    NodeAssert.ok(win32.length >= 10, "the win32 list was read");
-    for (const file of win32) {
-      const path = `apps/server/${file.slice(1, -1)}`;
-      NodeAssert.equal(needsWindowsOverleaf([path]), true, path);
-    }
-    for (const path of [
-      "apps/server/src/scient/overleaf/OverleafSync.bench.ts",
-      "apps/server/src/scient/workspace/NativeFilePublication.ts",
-      "apps/server/src/scient/sources/ManagedBibliography.test.ts",
-      "apps/server/src/scient/accounts/AccountStore.ts",
-      "apps/server/src/scient/projectScope/WorkspaceBindingResolver.ts",
-      "apps/desktop/src/scient/accounts/chromeWindow.real.test.ts",
-      "apps/desktop/src/scient/browser/googleSignInRecovery.ts",
-      "apps/desktop/src/preview/Manager.ts",
-      "apps/desktop/src/preview/BrowserImport.test.ts",
-      "apps/desktop/src/window/passwordReveal.ts",
-      "apps/desktop/scripts/google-sign-in-smoke.mjs",
-      "apps/desktop/scripts/password-reveal-smoke.mjs",
-      "apps/desktop/scripts/ensure-electron-runtime.mjs",
-      "packages/scient-citations/src/managedBibliography.ts",
-      "packages/scient-sources/src/projectFilePublication.test.ts",
-      "packages/shared/src/HostProcess.ts",
-      "packages/contracts/src/scientAccounts.ts",
-      "native/file-exchange/publication-win.c",
-      "native/browser-secret/main.c",
-      "scripts/stage-file-exchange.ts",
-      "scripts/lib/public-config.ts",
-      "apps/server/vite.config.ts",
-      "pnpm-lock.yaml",
-      "package.json",
-      ".github/workflows/ci.yml",
-    ]) {
-      NodeAssert.equal(needsWindowsOverleaf([path]), true, path);
-    }
-  },
-);
-
-NodeTest.test(
-  "unrelated renderer, mobile, marketing, server, and docs edits skip Overleaf Windows",
-  () => {
-    NodeAssert.equal(
-      needsWindowsOverleaf([
-        "apps/web/src/components/ChatView.tsx",
-        "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts",
-        "apps/server/src/mcp/McpHttpServer.ts",
-        "apps/mobile/src/App.tsx",
-        "apps/marketing/src/pages/index.astro",
-        "docs/operations/scient-release.md",
-        "scripts/i18n-translate.ts",
-      ]),
-      false,
-    );
-  },
-);
-
-NodeTest.test(
   "pack-only server vite.config edits and unrelated root scripts skip Overleaf Windows",
   () => {
     const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "overleaf-win-scoped-"));

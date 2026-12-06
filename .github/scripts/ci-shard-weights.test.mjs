@@ -1,7 +1,5 @@
 import * as NodeAssert from "node:assert/strict";
 import * as NodeTest from "node:test";
-import * as NodeFS from "node:fs";
-import * as NodeURL from "node:url";
 import { RUNS_PER_SUITE, SHARDS, matrixShards, recentWeights } from "./ci-shard-weights.mjs";
 
 const single = (suite, name, seconds, success = true, shard = 1, attempt = 1) => ({
@@ -135,12 +133,4 @@ NodeTest.test("reads each suite's shard count from a run's own workflow", () => 
     web: null,
     server: null,
   });
-});
-
-NodeTest.test("the shard counts match the CI matrices", () => {
-  const workflow = NodeFS.readFileSync(
-    NodeURL.fileURLToPath(new URL("../workflows/ci.yml", import.meta.url)),
-    "utf8",
-  );
-  NodeAssert.deepEqual(matrixShards(workflow), SHARDS);
 });

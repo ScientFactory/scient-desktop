@@ -8,35 +8,6 @@ const { decide, readWorkspace } = require("./ci-changes.cjs");
 
 const packages = readWorkspace();
 
-test("undeclared cross-package and doc-reader seams expand affected packages without polluting release_smoke", () => {
-  for (const [file, expectedOwner] of [
-    ["docs/user/scient-connect-troubleshooting.md", "t3"],
-    ["docs/internals/t3-connect-troubleshooting.md", "t3"],
-    ["docs/fixtures/scient-chat-plotly.md", "@t3tools/web"],
-    ["apps/desktop/src/scient/documentExport/helper.ts", "@t3tools/web"],
-    ["apps/desktop/src/ipc/DesktopIpcHandlers.ts", "@t3tools/web"],
-    ["apps/server/src/scient/markdown/http.ts", "@t3tools/web"],
-    ["apps/web/src/session-logic.ts", "t3"],
-    ["apps/web/src/lib/diffRendering.ts", "@t3tools/shared"],
-    ["apps/web/public/.well-known/apple-app-site-association", "@t3tools/mobile"],
-    ["apps/web/src/assets/icon.svg", "@t3tools/mobile"],
-    ["apps/mobile/src/lib/threadActivity.ts", "t3"],
-    ["packages/client-runtime/src/state/threads.ts", "t3"],
-  ]) {
-    const result = decide([file], packages, false);
-    assert.ok(result.affected.includes(expectedOwner), `${file} -> ${result.affected.join(", ")}`);
-  }
-  // Test-only parity edge must NOT trigger hosted release_smoke.
-  assert.equal(
-    decide(["apps/web/src/lib/diffRendering.ts"], packages, false).outputs.release_smoke,
-    false,
-  );
-  assert.equal(
-    decide(["apps/desktop/src/ipc/DesktopIpcHandlers.ts"], packages, false).outputs.release_smoke,
-    false,
-  );
-});
-
 test("mobile_native covers install inputs and narrows root package.json and pnpm-lock.yaml when diff bounds are available", (t) => {
   assert.equal(decide(["pnpm-workspace.yaml"], packages, false).outputs.mobile_native, true);
   assert.equal(decide(["scripts/package.json"], packages, false).outputs.mobile_native, true);

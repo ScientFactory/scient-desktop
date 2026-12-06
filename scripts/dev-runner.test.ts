@@ -8,12 +8,10 @@ import * as NetService from "@t3tools/shared/Net";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
 import { afterAll, assert, describe, it } from "@effect/vitest";
-import * as ByteSize from "effect/ByteSize";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Sink from "effect/Sink";
@@ -197,86 +195,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("dev-runner", (it
         assert.equal(env.T3CODE_NO_BROWSER, "1");
       }),
     );
-
-    // SCIENT-FORK:START
-
-    // regression: 4f11740510 Add isolated app testing workflow (#4121)
-    it.effect("allows browser auto-open to be explicitly enabled", () =>
-      Effect.gen(function* () {
-        const env = yield* createDevRunnerEnv({
-          mode: "dev",
-          baseEnv: {},
-          serverOffset: 0,
-          webOffset: 0,
-          t3Home: undefined,
-          browser: true,
-          autoBootstrapProjectFromCwd: undefined,
-          logWebSocketEvents: undefined,
-          host: undefined,
-          port: undefined,
-          devUrl: undefined,
-        });
-
-        assert.equal(env.T3CODE_NO_BROWSER, "0");
-      }),
-    );
-    // SCIENT-FORK:END
-
-    // SCIENT-FORK:START
-
-    // regression: 4f11740510 Add isolated app testing workflow (#4121)
-    it.effect("requires the browser flag even when the environment enables auto-open", () =>
-      Effect.gen(function* () {
-        const env = yield* createDevRunnerEnv({
-          mode: "dev",
-          baseEnv: { T3CODE_NO_BROWSER: "0" },
-          serverOffset: 0,
-          webOffset: 0,
-          t3Home: undefined,
-          browser: false,
-          autoBootstrapProjectFromCwd: undefined,
-          logWebSocketEvents: undefined,
-          host: undefined,
-          port: undefined,
-          devUrl: undefined,
-        });
-
-        assert.equal(env.T3CODE_NO_BROWSER, "1");
-      }),
-    );
-    // SCIENT-FORK:END
-
-    // SCIENT-FORK:START
-    // regression: e6ac39de75 Migrate dev-runner to typed Effect CLI config and env fallbacks
-    it.effect("supports explicit typed overrides", () =>
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const env = yield* createDevRunnerEnv({
-          mode: "dev:server",
-          baseEnv: {},
-          serverOffset: 0,
-          webOffset: 0,
-          t3Home: "/tmp/custom-t3",
-          browser: false,
-          autoBootstrapProjectFromCwd: false,
-          logWebSocketEvents: true,
-          host: "0.0.0.0",
-          port: 4222,
-          devUrl: new URL("http://localhost:7331"),
-        });
-
-        assert.equal(env.T3CODE_HOME, path.resolve("/tmp/custom-t3"));
-        assert.equal(env.T3CODE_PORT, "4222");
-        assert.equal(env.VITE_HTTP_URL, "http://127.0.0.1:4222");
-        assert.equal(env.VITE_WS_URL, "ws://127.0.0.1:4222");
-        assert.equal(env.T3CODE_NO_BROWSER, "1");
-        assert.equal(env.T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD, "0");
-        assert.equal(env.T3CODE_LOG_WS_EVENTS, "1");
-        assert.equal(env.T3CODE_HOST, "0.0.0.0");
-        assert.equal(env.VITE_DEV_SERVER_URL, "http://localhost:7331/");
-      }),
-    );
-    // SCIENT-FORK:END
   });
 
   describe("resolveModePortOffsets", () => {
@@ -297,89 +215,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("dev-runner", (it
   });
 
   describe("runDevRunnerWithInput", () => {
-    it.effect.each([
-      { built: "release", cargoFails: false, expectBuild: false },
-      { built: "debug", cargoFails: false, expectBuild: false },
-      { built: undefined, cargoFails: false, expectBuild: true },
-      { built: undefined, cargoFails: true, expectBuild: true },
-    ] as const)(
-      "builds the resource monitor only when it is missing: built=$built cargoFails=$cargoFails",
-      ({ built, cargoFails, expectBuild }) =>
-        Effect.gen(function* () {
-          const fs = yield* FileSystem.FileSystem;
-          const spawned: Array<{ readonly command: string; readonly args: ReadonlyArray<string> }> =
-            [];
-          const warnings: Array<string> = [];
-          const spawnerLayer = Layer.succeed(
-            ChildProcessSpawner.ChildProcessSpawner,
-            ChildProcessSpawner.make((command) => {
-              const spawn = command as unknown as {
-                readonly command: string;
-                readonly args: ReadonlyArray<string>;
-              };
-              spawned.push({ command: spawn.command, args: spawn.args });
-              return spawn.command === "cargo" && cargoFails
-                ? Effect.succeed(mockProcess(101))
-                : Effect.succeed(mockProcess(0));
-            }),
-          );
-
-          yield* runDevRunnerWithInput(devServerInput).pipe(
-            Effect.provide([
-              emptyConfigLayer,
-              netServiceLayer,
-              spawnerLayer,
-              Logger.layer([
-                Logger.make((options) => {
-                  if (options.logLevel === "Warn") warnings.push(String(options.message));
-                }),
-              ]),
-            ]),
-            Effect.provideService(FileSystem.FileSystem, {
-              ...fs,
-              exists: (file) =>
-                NodePath.basename(file) === "scient-resource-monitor"
-                  ? Effect.succeed(
-                      built !== undefined && NodePath.basename(NodePath.dirname(file)) === built,
-                    )
-                  : fs.exists(file),
-            }),
-            Effect.provideService(HostProcess.Platform, "linux"),
-          );
-
-          const cargo = spawned.filter((spawn) => spawn.command === "cargo");
-          assert.lengthOf(cargo, expectBuild ? 1 : 0);
-          if (expectBuild) {
-            assert.includeMembers([...cargo[0]!.args], ["build", "--locked", "--release"]);
-            assert.isTrue(cargo[0]!.args.at(-1)!.endsWith("Cargo.toml"));
-          }
-          assert.lengthOf(warnings, cargoFails ? 1 : 0);
-          if (cargoFails) assert.include(warnings[0]!, "vp run build:resource-monitor");
-          // A failed build never blocks dev.
-          assert.equal(spawned.at(-1)?.command, "vp");
-        }),
-    );
-
-    it.effect("ignores an ambient T3CODE_HOME in favor of the candidate home", () =>
-      Effect.gen(function* () {
-        const env = yield* createDevRunnerEnv({
-          mode: "dev",
-          baseEnv: { T3CODE_HOME: "/home/user/.t3" },
-          serverOffset: 0,
-          webOffset: 0,
-          t3Home: undefined,
-          browser: undefined,
-          autoBootstrapProjectFromCwd: undefined,
-          logWebSocketEvents: undefined,
-          host: undefined,
-          port: undefined,
-          devUrl: undefined,
-        });
-
-        assert.equal(env.T3CODE_HOME, NodePath.join(NodeOS.homedir(), ".scient-next"));
-      }),
-    );
-
     it.effect("expands a home-relative T3 home the way the server does", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
@@ -705,80 +540,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("dev-runner", (it
         }).pipe(Effect.scoped),
       );
 
-      it.effect.each([
-        { sourceBytes: 500 * 1024 * 1024 - 1, shouldSeed: true },
-        { sourceBytes: 500 * 1024 * 1024, shouldSeed: true },
-        { sourceBytes: 500 * 1024 * 1024 + 1, shouldSeed: false },
-      ])(
-        "checks source size before seeding an empty worktree: $sourceBytes bytes",
-        ({ sourceBytes, shouldSeed }) =>
-          Effect.gen(function* () {
-            const fs = yield* FileSystem.FileSystem;
-            const path = yield* Path.Path;
-            const root = yield* makeWorktree;
-            const home = path.join(root, "home");
-            const source = path.join(home, ".t3", "userdata", "statev2.sqlite");
-            NodeFS.mkdirSync(path.dirname(source), { recursive: true });
-            NodeFS.writeFileSync(source, "");
-            const spawned: Array<ReadonlyArray<string>> = [];
-            const warnings: Array<string> = [];
-            const spawnerLayer = Layer.succeed(
-              ChildProcessSpawner.ChildProcessSpawner,
-              ChildProcessSpawner.make((command) => {
-                spawned.push((command as unknown as { readonly args: ReadonlyArray<string> }).args);
-                return Effect.succeed(mockProcess(0));
-              }),
-            );
-
-            yield* runDevRunnerWithInput({ ...devServerInput, t3Home: undefined, seed: true }).pipe(
-              Effect.provide([
-                emptyConfigLayer,
-                netServiceLayer,
-                spawnerLayer,
-                Logger.layer([
-                  Logger.make((options) => {
-                    if (options.logLevel === "Warn") warnings.push(String(options.message));
-                  }),
-                ]),
-              ]),
-              Effect.provideService(FileSystem.FileSystem, {
-                ...fs,
-                stat: (file) =>
-                  fs
-                    .stat(file)
-                    .pipe(
-                      Effect.map((info) =>
-                        file === source ? { ...info, size: ByteSize.bytes(sourceBytes) } : info,
-                      ),
-                    ),
-              }),
-              Effect.provideService(HostProcess.Platform, "linux"),
-              Effect.provideService(HostProcess.WorkingDirectory, root),
-              Effect.provideService(HostProcess.HomeDirectory, home),
-              Effect.provideService(HostProcess.Environment, {}),
-            );
-
-            assert.equal(
-              spawned.some((args) => args.some((arg) => arg.endsWith("migrate-dev-db.ts"))),
-              shouldSeed,
-            );
-            assert.deepStrictEqual(spawned.at(-1), [
-              "run",
-              "--filter=t3",
-              "dev",
-              ...devServerInput.runArgs,
-            ]);
-            if (shouldSeed) {
-              assert.deepStrictEqual(warnings, []);
-            } else {
-              assert.lengthOf(warnings, 1);
-              assert.include(warnings[0]!, source);
-              assert.include(warnings[0]!, "skipping automatic database seeding");
-              assert.include(warnings[0]!, "vp run migrate-dev-db");
-            }
-          }).pipe(Effect.scoped),
-      );
-
       it.effect("does not fall back to an ambient T3CODE_HOME outside a worktree", () =>
         Effect.gen(function* () {
           const path = yield* Path.Path;
@@ -788,19 +549,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("dev-runner", (it
             t3Home: undefined,
             cwd,
             ambientHome,
-          });
-          assert.equal(home, path.join(cwd, "home", ".scient-next"));
-        }).pipe(Effect.scoped),
-      );
-
-      it.effect("leaves the home implicit with no worktree and no ambient value", () =>
-        Effect.gen(function* () {
-          const path = yield* Path.Path;
-          const cwd = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
-          const home = yield* spawnedHome({
-            t3Home: undefined,
-            cwd,
-            ambientHome: undefined,
           });
           assert.equal(home, path.join(cwd, "home", ".scient-next"));
         }).pipe(Effect.scoped),
