@@ -2857,6 +2857,28 @@ These stricter checks in code T3 also has stay for now, each for a concrete reas
 `SessionAuthority.withProviderWorkAdmission` is not an agent limit. It keeps work that a provider
 starts by itself out of the wrong session.
 
+## MCP tool facts and gateway policy
+
+- **Single source of truth for MCP tool facts:** `apps/server/src/mcp/ScientToolFacts.ts` owns tool
+  effects, approvals, loading tier, blocking flags, and open-world/destructive metadata. Every
+  registered and catalog tool's resolved facts are pinned in
+  `apps/server/src/mcp/scientToolFacts.snapshot.json` and enforced by `ScientToolFacts.test.ts`
+  alongside the Codex Auto approval set and Claude read-only allowlist. New upstream tools fail the
+  guard until their facts are reviewed and declared; new upstream `t3_*` tool presentation keys in
+  `t3McpToolPresentation.ts` (for example `t3_mcp_servers_read` and `t3_mcp_server_update`) must be
+  rebranded to match Scient's registered names.
+- **ConnectorRuntime stays Scient's one relay and OAuth broker (Decision A):** When upstream's Labs
+  MCP gateway (#47943) and Settings → Tools (#47948) arrive at alignment, force gateway routing off
+  at both the server command/RPC boundary and session routing even if a saved setting reads `true`,
+  and add a regression test proving it. Keep their UI entry points (Labs toggle,
+  `_chat.settings.tools.tsx`, settings navigation, settings search) hidden so Extensions remains the
+  single surface. T3's gateway includes a destination guard, instance binding, and settings
+  re-checks, but lacks Scient's public-address egress policy, per-agent grants, delivery receipts,
+  empty-server fallback, local stdio transport, and support for Muse, Pi, and Scient Agent. Pure
+  upstream trust helpers may be reused; never instantiate a second token store or OAuth broker.
+  RFC 9207 `iss` callback validation is a separate follow-up for `ConnectorOAuth` (upstream does not
+  check `iss` in callback either).
+
 ## Security policy
 
 `.github/SECURITY.md` is Scient's: reports go to Scient's address or a private advisory on

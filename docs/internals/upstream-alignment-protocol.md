@@ -235,6 +235,18 @@ Every alignment explicitly reviews:
 - provider inventory, model selection, agent awareness, system-installed and Scient-managed runtime
   paths, assisted sign-in/install/repair/update/remove/sign-out capabilities, and passive-probe safety;
 - browser/preview authorization, file and attachment schemas, asset access, and old-client replay;
+- MCP tool facts, presentation keys, and connector relay policy:
+  - every new or changed MCP tool must declare its facts in `apps/server/src/mcp/ScientToolFacts.ts`
+    and update the reviewed snapshot `apps/server/src/mcp/scientToolFacts.snapshot.json` (checked by
+    `ScientToolFacts.test.ts`, alongside the pinned Codex approval and Claude read/thread-post sets);
+  - any new upstream `t3_*` tool keys in `t3McpToolPresentation.ts` (such as `t3_mcp_servers_read`
+    and `t3_mcp_server_update`) must be rebranded to Scient's registered names;
+  - `ConnectorRuntime` stays Scient's single relay and OAuth broker. When upstream's Labs MCP
+    gateway (#47943) or Settings → Tools (#47948) arrives, keep gateway routing **forced off** at
+    both server command/RPC boundaries and runtime routing even if a saved setting is `true` (with a
+    regression test), and keep their UI entry points (Labs toggle, `_chat.settings.tools.tsx` route,
+    settings nav, settings search) hidden per principle 5. Reuse pure upstream trust helpers only;
+    never instantiate a second token store or OAuth broker;
 - agent limits (principle 9): compare Scient's access checks, tool grants, approval prompts and agent
   instructions with T3's, including any the range loosens. Check Scient-only tools the range touches
   for limits people don't have. List each stricter limit in the receipt, with the owner's decision.
