@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
+import { waitForTestReceipt } from "../../../test/receipt";
 import { render } from "../../../test/render";
 import { MarkdownCodeBlock } from "./MarkdownCodeBlock";
 import { MarkdownTable } from "./MarkdownTable";
@@ -45,7 +46,7 @@ describe("markdown copy without the async clipboard", () => {
     expect(clipboard.execCommand).toHaveBeenCalledWith("copy");
   });
 
-  it("copies a table through the execCommand fallback", async () => {
+  it("copies a table through the execCommand fallback", async ({ signal }) => {
     await using screen = await render(
       <MarkdownTable>
         <thead>
@@ -64,9 +65,33 @@ describe("markdown copy without the async clipboard", () => {
     );
     using clipboard = withoutAsyncClipboard();
 
-    await userEvent.click(screen.getByRole("button", { name: "Copy table" }));
-    await userEvent.click(page.getByRole("menuitem", { name: "Copy as Markdown" }));
-    await expect.element(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument();
+    // SCIENT-FORK:START
+    const copyButton = screen.getByRole("button", { name: "Copy table" });
+    const trigger = copyButton.element();
+    await userEvent.click(copyButton);
+    const copied = Promise.withResolvers<void>();
+    // The confirmation can clear before the browser runner returns from the click.
+    const observer = new MutationObserver((records) => {
+      if (
+        trigger.isConnected &&
+        (trigger.getAttribute("aria-label") === "Copied" ||
+          records.some((record) => record.oldValue === "Copied"))
+      ) {
+        copied.resolve();
+      }
+    });
+    observer.observe(trigger, {
+      attributes: true,
+      attributeFilter: ["aria-label"],
+      attributeOldValue: true,
+    });
+    try {
+      await userEvent.click(page.getByRole("menuitem", { name: "Copy as Markdown" }));
+      await waitForTestReceipt(signal, copied.promise);
+    } finally {
+      observer.disconnect();
+    }
+    // SCIENT-FORK:END
     expect(clipboard.execCommand).toHaveBeenCalledWith("copy");
   });
 });
