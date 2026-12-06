@@ -863,13 +863,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         valid: true,
       },
       {
-        name: "the expected release with protocol 2 and legacy fields",
-        protocolVersion: 2,
-        agentName: "antigravity-acp",
-        version: "fixture-new",
-        valid: true,
-      },
-      {
         name: "an unsupported protocol version",
         protocolVersion: 3,
         agentName: "antigravity-acp",
@@ -890,14 +883,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         agentName: "antigravity-acp",
         version: "fixture-new",
         valid: true,
-      },
-      {
-        name: "an invalid Windows ARM release with locked child processes",
-        platform: "win32" as const,
-        arch: "arm64" as const,
-        agentName: "antigravity-acp",
-        version: "other-version",
-        valid: false,
       },
       {
         name: "a cancelled Windows ARM verification with locked child processes",

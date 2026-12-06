@@ -79,7 +79,7 @@ function directoryNames(path: string): ReadonlyArray<string> {
   }
 }
 
-export function matlabReleaseFromExecutablePath(executable: string): string | null {
+function matlabReleaseFromExecutablePath(executable: string): string | null {
   const match = /(?:^|[^a-z0-9])(R\d{4}[ab])(?:[^a-z0-9]|$)/iu.exec(executable);
   return match?.[1] ?? null;
 }

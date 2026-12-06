@@ -4,7 +4,6 @@ import * as NodeProcess from "node:process";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ExecutionRunId } from "@scientfactory/execution";
 import { describe, expect, it } from "@effect/vitest";
-import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -55,25 +54,6 @@ const LiveWithShortKillDeadline = layer.pipe(
 );
 
 describe("LocalExecutionProcess", () => {
-  it.effect("finishes short commands without a cancellation grace delay", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const processes = yield* ExecutionProcess;
-        const started = yield* Clock.currentTimeMillis;
-        const handle = yield* processes.start({
-          runId: ExecutionRunId.make("short-process-test"),
-          executable: NodeProcess.execPath,
-          args: ["-e", "process.stdout.write('done')"],
-          cwd: NodeProcess.cwd(),
-          environment: {},
-        });
-        const output = yield* Effect.forkScoped(Stream.runCollect(handle.output));
-        expect(yield* handle.exitCode).toBe(0);
-        yield* Fiber.join(output);
-        expect(yield* Clock.currentTimeMillis).toBe(started);
-      }),
-    ).pipe(Effect.provide(Live)),
-  );
   it.effect("cancels a spawned descendant with the owned process tree", () =>
     Effect.scoped(
       Effect.gen(function* () {

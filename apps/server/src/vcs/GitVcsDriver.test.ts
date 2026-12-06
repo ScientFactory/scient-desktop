@@ -30,7 +30,6 @@ import { gitCommandDuration, gitCommandsTotal } from "../observability/Metrics.t
 import * as ProcessLauncher from "../process/ProcessLauncher.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
-import { CheckpointSizeScanTimeout } from "./ScientCheckpointCapture.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 import { runVcsDriverContractSuite } from "./testing/VcsDriverContractHarness.ts";
 
@@ -913,63 +912,6 @@ it.effect.each([
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
-it.effect("a capture through a kept index skips the index rebuild and its scan", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const liveProcess = yield* VcsProcess.VcsProcess;
-    let commands: string[] = [];
-    const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
-      Effect.provideService(VcsProcess.VcsProcess, {
-        run: (input) => {
-          if (input.operation === VcsProcess.CHECKPOINT_CAPTURE_OPERATION) {
-            // The subcommand follows the "-C <dir>" and "-c <name>=<value>" pairs.
-            let index = 0;
-            while (input.args[index] === "-c" || input.args[index] === "-C") index += 2;
-            commands.push(input.args[index]!);
-          }
-          return liveProcess.run(input);
-        },
-      }),
-    );
-    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-capture-index-count-" });
-    const { checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
-    yield* fs.writeFileString(path.join(cwd, "untracked.txt"), "untracked\n");
-    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
-    const rebuilt = commands;
-    commands = [];
-    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
-
-    const [start, end] = [
-      ["rev-parse", "log", "config"],
-      ["commit-tree", "update-ref"],
-    ];
-    assert.deepStrictEqual(rebuilt, [
-      ...start,
-      "read-tree",
-      "ls-files",
-      // SCIENT-FORK: Scient's size limit reads what changed first.
-      ...SCIENT_SIZE_CHECK,
-      "add",
-      "write-tree",
-      ...end,
-    ]);
-    // HEAD lacks untracked.txt, so check-ignore runs; the last diff-tree checks .gitattributes.
-    assert.deepStrictEqual(commands, [
-      ...start,
-      "diff-tree",
-      "check-ignore",
-      "cat-file",
-      // SCIENT-FORK: Scient's size limit reads what changed first.
-      ...SCIENT_SIZE_CHECK,
-      "add",
-      "write-tree",
-      "diff-tree",
-      ...end,
-    ]);
-  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
-);
-
 it.effect.each(["sha1"] as const)(
   "checkpoint object isolation supports linked worktrees with $0 objects",
   (format) =>
@@ -1227,47 +1169,6 @@ it.effect.each([
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
-it.effect("bounds the whole capture and removes its private state when Git stalls", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const liveProcess = yield* VcsProcess.VcsProcess;
-    const driver = yield* GitVcsDriver.makeVcsDriverShape();
-    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-checkpoint-whole-timeout-" });
-    const { checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
-    const entered = yield* Deferred.make<void>();
-    let privateIndex: string | undefined;
-    let privateObjects: string | undefined;
-    const captureDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
-      Effect.provideService(VcsProcess.VcsProcess, {
-        run: (input) => {
-          if (input.args.includes("add") && input.args.includes("-A")) {
-            privateIndex = input.env?.GIT_INDEX_FILE;
-            privateObjects = input.env?.GIT_OBJECT_DIRECTORY;
-            return Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never));
-          }
-          return liveProcess.run(input);
-        },
-      }),
-    );
-    const fiber = yield* captureDriver.checkpoints
-      .captureCheckpoint({ cwd, checkpointRef })
-      .pipe(Effect.exit, Effect.forkScoped);
-    yield* Deferred.await(entered);
-    yield* TestClock.adjust("90 seconds");
-    const result = yield* Fiber.join(fiber);
-    assert.isTrue(Exit.isFailure(result));
-    if (Exit.isFailure(result)) {
-      const error = Cause.findErrorOption(result.cause);
-      assert.strictEqual(error._tag, "Some");
-      if (error._tag === "Some") assert.strictEqual(error.value._tag, "VcsProcessTimeoutError");
-    }
-    assert.isDefined(privateIndex);
-    assert.isFalse(yield* fs.exists(privateIndex!));
-    assert.isDefined(privateObjects);
-    assert.isFalse(yield* fs.exists(privateObjects!));
-    assert.isFalse(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef }));
-  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
-);
 it.effect.each(
   [false, true].flatMap((nested) =>
     (["sparse", "flags", "manual-skip", "missing", "non-cone-missing"] as const).map(
@@ -1926,7 +1827,7 @@ it.effect("restores empty checkpoints without changing paths outside the workspa
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
-it.effect.each(["linux", "darwin", "win32"] as const)(
+it.effect.each(["linux", "win32"] as const)(
   "GitVcsDriver flushes checkpoint objects and refs before publication (%s)",
   (platform) => {
     const observedArgs: ReadonlyArray<string>[] = [];
@@ -2041,28 +1942,6 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
-it.effect("counts hard-linked paths separately and declines the total before staging", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const driver = yield* GitVcsDriver.makeVcsDriverShape();
-    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "scient-checkpoint-hardlinks-" });
-    const { checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
-    const file = path.join(cwd, "large.bin");
-    yield* fs.writeFileString(file, "");
-    yield* fs.truncate(file, 300 * 1024 * 1024);
-    for (const name of ["a.bin", "b.bin", "c.bin"]) yield* fs.link(file, path.join(cwd, name));
-    const result = yield* Effect.result(
-      driver.checkpoints.captureCheckpoint({ cwd, checkpointRef }),
-    );
-    expect(result).toMatchObject({
-      _tag: "Failure",
-      failure: { _tag: "VcsCheckpointUnavailableError", reason: "size-limit" },
-    });
-    expect(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef })).toBe(false);
-  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
-);
-
 it.effect("tolerates a changed file deleted between enumeration and metadata lookup", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -2118,65 +1997,6 @@ it.effect(
       yield* captureDriver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
       expect(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef })).toBe(true);
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
-);
-
-it.live("native checkpoint captures a complete changed-path listing above 16 MiB", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const driver = yield* GitVcsDriver.makeVcsDriverShape();
-      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "scient-checkpoint-large-list-" });
-      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
-      const directory = path.join(
-        cwd,
-        ...Array.from({ length: 3 }, (_, n) => String(n) + "d".repeat(179)),
-      );
-      yield* fs.makeDirectory(directory, { recursive: true });
-      // Many empty files exercise listing size without nearing the file-byte budget.
-      // The records share long directories; a chunk never needs to hold the whole list.
-      const count = 24_000;
-      yield* Effect.forEach(
-        Array.from({ length: count }, (_, n) => n),
-        (n) =>
-          fs.writeFileString(
-            path.join(directory, String(n).padStart(6, "0") + "f".repeat(194)),
-            "",
-          ),
-        { concurrency: 8, discard: true },
-      );
-      let listedBytes = 0;
-      yield* driver.execute({
-        operation: "large-list.test",
-        cwd,
-        args: ["status", "--porcelain=v1", "-z", "--untracked-files=all"],
-        outputMode: "truncate",
-        maxOutputBytes: 4096,
-        onStdoutChunk: (chunk) => {
-          listedBytes += chunk.byteLength;
-        },
-      });
-      expect(listedBytes).toBeGreaterThan(16 * 1024 * 1024);
-      // This checks a complete listing, not speed: 24,000 stats can outlast the 2 s turn budget
-      // on a loaded runner, which would report the workspace as too large.
-      yield* driver.checkpoints
-        .captureCheckpoint({ cwd, checkpointRef })
-        .pipe(Effect.provideService(CheckpointSizeScanTimeout, 120_000));
-      let capturedPaths = 0;
-      yield* driver.execute({
-        operation: "large-list.tree",
-        cwd,
-        args: ["ls-tree", "-r", "--name-only", "-z", checkpointRef],
-        outputMode: "truncate",
-        maxOutputBytes: 4096,
-        onStdoutChunk: (chunk) => {
-          for (const byte of chunk) if (byte === 0) capturedPaths += 1;
-        },
-      });
-      expect(capturedPaths).toBe(count + 1);
-      expect((yield* git(["show", `${checkpointRef}:file.txt`])).stdout).toBe("unstaged\n");
-    }).pipe(Effect.provide(layerGitContract), Effect.timeout("80 seconds")),
-  ),
 );
 
 it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(

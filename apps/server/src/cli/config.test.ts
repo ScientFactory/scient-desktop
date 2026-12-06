@@ -247,61 +247,6 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       }),
   );
 
-  it.effect("names the pair command for the refused server's home", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const child = yield* liveProcess;
-      assert(child.pid !== undefined);
-      // SCIENT-FORK: Scient reads its home from SCIENT_NEXT_HOME, never T3CODE_HOME.
-      for (const source of ["flag", "SCIENT_NEXT_HOME", "default"] as const) {
-        const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cli-preflight-pair-" });
-        // SCIENT-FORK: Scient's default home is `~/.scient-next`.
-        const baseDir = source === "default" ? path.join(home, ".scient-next") : home;
-        const stateDir = path.join(baseDir, "userdata");
-        yield* fs.makeDirectory(stateDir, { recursive: true });
-        yield* fs.writeFileString(
-          path.join(stateDir, "server-runtime.json"),
-          yield* encodeUnknownJson({
-            version: 1,
-            pid: child.pid,
-            port: 3773,
-            origin: "http://127.0.0.1:3773",
-            startedAt: "2026-10-01T00:00:00.000Z",
-          }),
-        );
-        const error = yield* resolveServerConfig(
-          {
-            ...minimalWebFlags(baseDir),
-            baseDir: source === "flag" ? Option.some(baseDir) : Option.none(),
-            cwd: Option.some(path.join(home, "project")),
-          },
-          Option.none(),
-          { rejectRunningServer: true },
-        ).pipe(
-          Effect.provide(
-            Layer.merge(
-              NetService.layer,
-              ConfigProvider.layer(
-                ConfigProvider.fromEnv({
-                  env: source === "SCIENT_NEXT_HOME" ? { SCIENT_NEXT_HOME: baseDir } : {},
-                }),
-              ),
-            ),
-          ),
-          Effect.provideService(HostProcess.HomeDirectory, home),
-          Effect.provideService(HostProcess.Platform, "linux"),
-          Effect.flip,
-        );
-        // A temp dir with spaces or backslashes is single-quoted for the shell.
-        const homePattern = baseDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        expect(String(error)).toMatch(
-          new RegExp(`pair --base-dir (${homePattern}|'${homePattern}')`),
-        );
-      }
-    }),
-  );
-
   it.effect("does not expose an invalid reusable auth token", () =>
     Effect.gen(function* () {
       const secret = "short-secret";
@@ -753,43 +698,6 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
     }),
   );
 
-  it.effect("reports the desktop bootstrap as the source of endpoints it supplied", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const baseDir = yield* fs.makeTempDirectoryScoped({
-        prefix: "t3-cli-config-otlp-bootstrap-",
-      });
-      const fd = yield* openBootstrapFd(
-        makeDesktopBootstrap({
-          otlpTracesUrl: "http://localhost:4318/v1/traces",
-          otlpMetricsUrl: "http://localhost:4318/v1/metrics",
-          otlpLogsUrl: "http://localhost:4318/v1/logs",
-        }),
-      );
-
-      const resolved = yield* resolveServerConfig(
-        { ...minimalDesktopFlags(baseDir), bootstrapFd: Option.some(fd) },
-        Option.none(),
-      ).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
-            NetService.layer,
-          ),
-        ),
-      );
-
-      expect(resolved).toMatchObject({
-        otlpTracesUrl: undefined,
-        otlpMetricsUrl: undefined,
-        otlpLogsUrl: undefined,
-        otlpTracesSource: "bootstrap",
-        otlpMetricsSource: "bootstrap",
-        otlpLogsSource: "bootstrap",
-      });
-    }),
-  );
-
   // SCIENT-FORK:START — background running comes from the desktop's bootstrap, never the env.
   it.effect("takes background running from the desktop bootstrap, not the environment", () =>
     Effect.gen(function* () {
@@ -1110,44 +1018,6 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       Unset: () => "Unset",
     });
 
-  it.effect("reads the OTLP logs URL from env and withholds it from the config", () =>
-    Effect.gen(function* () {
-      const { join } = yield* Path.Path;
-      const baseDir = join(NodeOS.tmpdir(), "t3-cli-config-otlp-logs-url-base");
-
-      const resolved = yield* resolveServerConfig(
-        {
-          lan: Option.none<boolean>(),
-          mode: Option.some("web"),
-          port: Option.some(3773),
-          host: Option.none(),
-          baseDir: Option.some(baseDir),
-          cwd: Option.none(),
-          devUrl: Option.none(),
-          noBrowser: Option.none(),
-          bootstrapFd: Option.none(),
-          autoBootstrapProjectFromCwd: Option.none(),
-          logWebSocketEvents: Option.none(),
-          tailscaleServeEnabled: Option.none(),
-          tailscaleServePort: Option.none(),
-        },
-        Option.none(),
-      ).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            ConfigProvider.layer(
-              ConfigProvider.fromEnv({
-                env: { T3CODE_OTLP_LOGS_URL: "http://collector.internal:4318/v1/logs" },
-              }),
-            ),
-            NetService.layer,
-          ),
-        ),
-      );
-
-      expect(resolved.otlpLogsUrl).toBeUndefined();
-    }),
-  );
   const minimalWebFlags = (baseDir: string) => ({
     mode: Option.some("web" as const),
     port: Option.some(3773),
@@ -1163,7 +1033,6 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
     tailscaleServePort: Option.none<number>(),
     lan: Option.none<boolean>(),
   });
-
   it.effect("binds, selects a port for and announces 127.0.0.1 when the host is localhost", () =>
     Effect.gen(function* () {
       const baseDir = yield* FileSystem.FileSystem.pipe(

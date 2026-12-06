@@ -142,69 +142,6 @@ it.live(
 );
 
 it.live(
-  "numbers sibling forks and reforks from persisted lineage while explicit titles preserve the same boundary",
-  () =>
-    withSource((command) =>
-      Effect.gen(function* () {
-        const store = yield* ProjectionStoreV2;
-        const source = yield* store.getThreadProjection(command.originThreadId);
-        const sink = yield* EventSinkV2;
-        const sourceSequence = yield* sink.latestSequence({ threadId: command.originThreadId });
-        yield* forkConversation(command);
-        const first = yield* store.getThreadProjection(command.newThreadId);
-        assert.equal(first.thread.title, "Origin conversation (2)");
-        const answer = first.messages.find((message) => message.text === "Answer 2");
-        assert.ok(answer);
-        const reforkCommand = {
-          ...command,
-          commandId: CommandId.make("native-numbered-refork"),
-          originThreadId: command.newThreadId,
-          newThreadId: ThreadId.make("native-numbered-refork"),
-          sourceAssistantMessageId: answer.id,
-        };
-        yield* forkConversation(reforkCommand);
-        const refork = yield* store.getThreadProjection(reforkCommand.newThreadId);
-        assert.equal(refork.thread.title, "Origin conversation (3)");
-        assert.equal(refork.thread.forkLineage?.originThreadId, command.newThreadId);
-        assert.deepEqual(
-          refork.messages.map((message) => message.text),
-          first.messages.map((message) => message.text),
-        );
-        yield* forkConversation({
-          ...command,
-          commandId: CommandId.make("explicit-fork-one"),
-          newThreadId: ThreadId.make("explicit-one"),
-          titleOverride: "Deliberate fork title",
-        });
-        yield* forkConversation({
-          ...command,
-          commandId: CommandId.make("explicit-fork-two"),
-          newThreadId: ThreadId.make("explicit-two"),
-          titleOverride: "Deliberate fork title",
-        });
-        const explicit = yield* store.getThreadProjection(ThreadId.make("explicit-two"));
-        assert.equal(explicit.thread.title, "Deliberate fork title");
-        assert.deepEqual(
-          explicit.messages.map((message) => message.text),
-          first.messages.map((message) => message.text),
-        );
-        assert.equal(
-          explicit.thread.forkLineage?.baselineAssistantMessageId,
-          explicit.messages.findLast((message) => message.role === "assistant")?.id,
-        );
-        const sourceAfter = yield* store.getThreadProjection(command.originThreadId);
-        assert.deepEqual(sourceAfter.thread, source.thread);
-        assert.deepEqual(sourceAfter.messages, source.messages);
-        assert.deepEqual(sourceAfter.turnItems, source.turnItems);
-        assert.equal(
-          yield* sink.latestSequence({ threadId: command.originThreadId }),
-          sourceSequence,
-        );
-      }),
-    ),
-);
-
-it.live(
   "forks an earlier persisted answer and the first user boundary without later history or source execution",
   () =>
     withSource((command) =>

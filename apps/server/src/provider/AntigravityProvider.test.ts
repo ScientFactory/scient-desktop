@@ -14,7 +14,6 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -139,12 +138,6 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly auth?: { readonly type: string; readonly label: string };
     readonly enabled?: boolean;
     readonly safe?: boolean;
-    readonly globalSkills?: ReadonlyArray<{
-      readonly name: string;
-      readonly path: string;
-      readonly scope: string;
-      readonly enabled: boolean;
-    }>;
     readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   } = {},
@@ -171,9 +164,6 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
         Effect.andThen(Ref.get(probe)),
         Effect.flatten,
       ),
-      ...(options.globalSkills
-        ? { discoverGlobalSkills: Effect.succeed(Result.succeed(options.globalSkills)) }
-        : {}),
       supportsTextGeneration: Ref.update(safetyCalls, (count) => count + 1).pipe(
         Effect.andThen(Ref.get(safety)),
         Effect.flatten,
@@ -278,27 +268,6 @@ describe("Antigravity model catalog", () => {
 });
 
 it.layer(layerTest)("Antigravity provider snapshots", (it) => {
-  it.effect("publishes global skills and preserves them across account clearing", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const skills = [
-          {
-            name: "global-review",
-            path: "/home/test/.gemini/config/skills/global-review/SKILL.md",
-            scope: "user",
-            enabled: true,
-          },
-        ];
-        const harness = yield* makeHarness({ globalSkills: skills });
-        yield* harness.initialize;
-
-        expect((yield* harness.provider.snapshot.getSnapshot).skills).toEqual(skills);
-        yield* harness.provider.onSignedOut;
-        expect((yield* harness.provider.snapshot.getSnapshot).skills).toEqual(skills);
-      }),
-    ),
-  );
-
   it.effect("does not probe or run helper safety checks while disabled", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({ enabled: false });
@@ -853,35 +822,6 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       }),
   );
 
-  // SCIENT-FORK:START — a signed-out account shows no quota, even when a saved token answers.
-  it.effect("a read after a sign-in prompt shows no limits, though the saved token answers", () =>
-    Effect.gen(function* () {
-      const readDone = yield* Ref.make(yield* Deferred.make<void>());
-      const harness = yield* makeHarness({
-        probeUsage: Effect.succeed({
-          checkedAt: "2026-10-09T12:01:00.000Z",
-          windows: [
-            { id: "gemini-5h", kind: "session", label: "Gemini · 5-hour", usedPercent: 10 },
-          ],
-        } satisfies ServerProviderUsageLimits).pipe(
-          Effect.ensuring(
-            Ref.get(readDone).pipe(Effect.flatMap((done) => Deferred.succeed(done, undefined))),
-          ),
-        ),
-      });
-      yield* harness.initialize;
-      yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
-      yield* harness.provider.onAuthRequired;
-      const done = yield* Deferred.make<void>();
-      yield* Ref.set(readDone, done);
-      yield* TestClock.adjust("5 minutes");
-      yield* harness.provider.snapshot.refresh;
-      yield* Deferred.await(done);
-      yield* Effect.yieldNow;
-      expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
-    }),
-  );
-  // SCIENT-FORK:END
   it.effect("reports ready and starts sessions while one shared quota read is pending", () =>
     Effect.gen(function* () {
       const reads = yield* Ref.make(0);

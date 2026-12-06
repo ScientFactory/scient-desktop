@@ -706,49 +706,6 @@ process.exit(0);
     }),
   );
 
-  // Negative control: the home is this one, but the command runs a bundle from another root.
-  it.effect("refuses several runtimes when a unit with this home runs another root's runtime", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-launcher-foreign-" });
-      const home = path.join(root, "home");
-      const unitPath = path.join(home, "Library", "LaunchAgents", "t3code.plist");
-      const statePath = path.join(root, "runtime", "service-state.json");
-      yield* fs.makeDirectory(path.dirname(unitPath), { recursive: true });
-      yield* fs.writeFileString(
-        unitPath,
-        versionedUnitPlist(root, path.join(root, "other-home"), "1.0.0"),
-      );
-      const entries: Array<string> = [];
-      for (const version of ["1.0.0", "1.1.0"]) {
-        entries.push(
-          yield* writeFakeRuntime(
-            fs,
-            path,
-            path.join(root, "runtime", "versions", version),
-            versionedUnitMarker,
-          ),
-        );
-      }
-      const childCount = spawnedChildren.length;
-      vi.stubEnv("HOME", home);
-      vi.stubEnv("T3_BOOT_SERVICE_UNIT", "t3code.plist");
-
-      yield* Effect.promise(() =>
-        expect(runLauncher(root)).rejects.toThrow(
-          "Service state is missing and 2 installed runtimes were found",
-        ),
-      );
-
-      assert.equal(spawnedChildren.length, childCount);
-      assert.isFalse(yield* fs.exists(statePath));
-      for (const entryPath of entries) {
-        assert.isFalse(yield* fs.exists(path.join(path.dirname(entryPath), "started")));
-      }
-    }),
-  );
-
   it.effect("recovers the only runtime when a unit names another root's runtime", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

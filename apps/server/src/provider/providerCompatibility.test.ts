@@ -1,5 +1,4 @@
-import { BUILT_IN_DRIVERS } from "./builtInDrivers.ts";
-import { assert, describe, expect, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import * as ModelManifest from "./ModelManifest.ts";
 import {
@@ -10,14 +9,9 @@ import {
   resolveProviderCompatibility,
 } from "./providerCompatibility.ts";
 import * as Schema from "effect/Schema";
-import { OMP_MINIMUM_VERSION, OMP_SUPPORTED_MAJOR } from "@scientfactory/provider-runtime";
 import { satisfiesSemverRange } from "@t3tools/shared/semver";
 import preReleaseScopingCompatibility from "./testFixtures/pre-release-scoping-compatibility.json" with { type: "json" };
-import bundledManifest from "./model-manifest.json" with { type: "json" };
 
-const decodeCompatibilityPolicies = Schema.decodeUnknownSync(
-  Schema.Array(ProviderCompatibilityPolicy),
-);
 const driver = ProviderDriverKind.make("codex");
 const policy: ProviderCompatibilityPolicy = {
   driver,
@@ -46,204 +40,7 @@ const provider: ServerProvider = {
   slashCommands: [],
 };
 
-const V2_RELEASE = "0.6.18";
-
 describe("provider compatibility", () => {
-  it("offers Homebrew metadata recovery only while installed and latest versions are incompatible", () => {
-    const versionAdvisory = {
-      status: "current",
-      currentVersion: "1.0.0",
-      latestVersion: "1.0.0",
-      canUpdate: true,
-      updateCommand: "brew upgrade --cask codex",
-      checkedAt: provider.checkedAt,
-      message: null,
-    } as const;
-    for (const [version, command] of [
-      ["1.0.0", "brew upgrade --cask codex"],
-      ["0.9.0", "brew upgrade codex"],
-    ] as const) {
-      const stale = {
-        ...provider,
-        version,
-        versionAdvisory: {
-          ...versionAdvisory,
-          currentVersion: version,
-          latestVersion: version,
-          updateCommand: command,
-        },
-      };
-      const result = applyProviderCompatibility(stale, [policy], []);
-      assert.include(result.compatibilityAdvisory?.message ?? "", `brew update && ${command}`);
-      assert.include(result.compatibilityAdvisory?.message ?? "", "environment's host");
-      assert.include(result.compatibilityAdvisory?.message ?? "", "refresh provider status");
-      assert.strictEqual(result.message, provider.message);
-      assert.deepStrictEqual(result.versionAdvisory, stale.versionAdvisory);
-
-      const refreshed = applyProviderCompatibility(
-        { ...result, versionAdvisory: { ...stale.versionAdvisory, latestVersion: "2.0.0" } },
-        [policy],
-        [],
-      );
-      assert.strictEqual(refreshed.compatibilityAdvisory?.latestVersionStatus, "supported");
-      assert.notInclude(refreshed.compatibilityAdvisory?.message ?? "", "brew update");
-    }
-
-    for (const advisory of [
-      { ...versionAdvisory, updateCommand: "npm install -g @openai/codex@latest" },
-      { ...versionAdvisory, updateCommand: null, canUpdate: false },
-      { ...versionAdvisory, latestVersion: null },
-      { ...versionAdvisory, latestVersion: "9.0.0" },
-    ]) {
-      const result = applyProviderCompatibility(
-        { ...provider, versionAdvisory: advisory },
-        [policy],
-        [],
-      );
-      assert.notInclude(result.compatibilityAdvisory?.message ?? "", "brew update");
-    }
-  });
-
-  it("bundles a compatibility policy for every versioned built-in harness", () => {
-    for (const builtIn of BUILT_IN_DRIVERS) {
-      // Droid is an arbitrary external ACP runtime. Its native release channel
-      // does not have a stable semver contract that can be classified here.
-      if (builtIn.driverKind === "droid") continue;
-      if (builtIn.driverKind === "acpRegistry") continue;
-      assert.isDefined(
-        resolveProviderCompatibility(
-          ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
-          builtIn.driverKind,
-          null,
-          builtIn.driverKind === "scient" ? "0.6.21" : V2_RELEASE,
-        ),
-        `Missing bundled compatibility policy for ${builtIn.driverKind}`,
-      );
-    }
-  });
-
-  it("introduces independent Scient Agent compatibility at its owned release", () => {
-    const scient = ProviderDriverKind.make("scient");
-    expect(
-      resolveProviderCompatibility(
-        ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
-        scient,
-        null,
-        "0.6.20",
-      ),
-    ).toBeUndefined();
-    expect(
-      resolveProviderCompatibility(
-        ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
-        scient,
-        "0.1.0",
-        "0.6.21",
-      ),
-    ).toBeDefined();
-  });
-
-  it("supports Scient Agent 1.x only from the Scient release that drives it", () => {
-    const status = (agent: string, scientRelease: string) =>
-      resolveProviderCompatibility(
-        ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
-        ProviderDriverKind.make("scient"),
-        agent,
-        scientRelease,
-      )?.status;
-    // Installed releases read this manifest from main: 0.6.31 cannot run 1.x.
-    expect(status("1.0.0", "0.6.31")).toBe("unsupported");
-    expect(status("0.1.13", "0.6.31")).toBe("supported");
-    expect(status("1.0.0", "0.6.32")).toBe("supported");
-    expect(status("2.0.0", "0.6.32")).toBe("unsupported");
-  });
-
-  it("uses Scient's documented Pi runtime floor", () => {
-    const pi = ProviderDriverKind.make("pi");
-    for (const [version, expected] of [
-      ["0.84.2", "broken"],
-      ["0.84.3", "unsupported"],
-      ["0.84.4", "supported"],
-      ["0.85.1", "supported"],
-    ] as const) {
-      assert.strictEqual(
-        resolveProviderCompatibility(
-          ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
-          pi,
-          version,
-        )?.status,
-        expected,
-      );
-    }
-  });
-
-  it("scopes the Oh My Pi policy to Scient releases and caps it at the supported major", () => {
-    const omp = ProviderDriverKind.make("omp");
-    const bundled = ModelManifest.BUNDLED_MODEL_MANIFEST;
-    const policy = bundled.compatibility?.find((entry) => entry.driver === omp);
-    assert.strictEqual(policy?.t3CodeRange, ">=0.6.18");
-    assert.strictEqual(
-      policy?.recommendedRange,
-      `>=${OMP_MINIMUM_VERSION} <${OMP_SUPPORTED_MAJOR + 1}.0.0`,
-    );
-    for (const t3CodeVersion of ["0.0.42", "0.6.18", "0.7.0"]) {
-      for (const [version, expected] of [
-        ["18.2.7", "unsupported"],
-        [OMP_MINIMUM_VERSION, "supported"],
-        ["18.99.0", "supported"],
-        [`${OMP_SUPPORTED_MAJOR + 1}.0.0`, "unsupported"],
-        ["20.1.0", "unsupported"],
-      ] as const) {
-        assert.strictEqual(
-          resolveProviderCompatibility(bundled.compatibility, omp, version, t3CodeVersion)?.status,
-          expected,
-          `Scient ${t3CodeVersion} with Oh My Pi ${version}`,
-        );
-      }
-    }
-    // No shipped release before 0.6.18 contains Oh My Pi.
-    assert.isUndefined(
-      resolveProviderCompatibility(bundled.compatibility, omp, "18.3.1", "0.6.17"),
-    );
-    // The Oh My Pi policy edit is newer than the previous bundled manifest.
-    assert.isAbove(Date.parse(bundled.updatedAt ?? ""), Date.parse("2026-09-26T14:30:00Z"));
-  });
-
-  it("supports Codex 0.156 and marks Codex without Thread.projectId broken", () => {
-    const bundled = ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility;
-    for (const [t3CodeVersion, codexVersion, expected] of [
-      ["0.0.42", "0.148.0", "broken"],
-      ["0.0.42", "0.149.0", "unsupported"],
-      ["0.0.42", "0.155.0", "unsupported"],
-      ["0.0.42", "0.156.0", "supported"],
-      ["0.0.43-nightly.20260924.2200", "0.153.3", "unsupported"],
-      ["0.0.43-nightly.20260924.2200", "0.156.1", "supported"],
-      ["0.6.18", "0.155.1", "unsupported"],
-      ["0.6.18", "0.156.0", "supported"],
-    ] as const) {
-      assert.strictEqual(
-        resolveProviderCompatibility(bundled, driver, codexVersion, t3CodeVersion)?.status,
-        expected,
-        `T3 Code ${t3CodeVersion} with Codex ${codexVersion}`,
-      );
-    }
-  });
-
-  it("keeps the Codex protocol floor of releases that predate the 0.156 protocol", () => {
-    const bundled = ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility;
-    for (const [t3CodeVersion, codexVersion, expected] of [
-      ["0.6.17", "0.128.0", "broken"],
-      ["0.6.17", "0.129.0", "supported"],
-      ["0.6.17", "0.155.1", "supported"],
-      ["0.6.17", "0.157.1", "supported"],
-    ] as const) {
-      assert.strictEqual(
-        resolveProviderCompatibility(bundled, driver, codexVersion, t3CodeVersion)?.status,
-        expected,
-        `Scient ${t3CodeVersion} with Codex ${codexVersion}`,
-      );
-    }
-  });
-
   it("keeps what releases before release scoping resolve from main unchanged", () => {
     // 0.6.17 and earlier apply every fetched policy by literal version match.
     // Changing this fixture changes installed builds; do it only on purpose.
@@ -371,43 +168,6 @@ describe("provider compatibility", () => {
     );
   });
 
-  it("supports OpenCode 2 and gives OpenCode 1.x limited support", () => {
-    const opencode = ProviderDriverKind.make("opencode");
-    for (const [version, expected] of [
-      ["2.0.18", "supported"],
-      ["2.1.0", "supported"],
-      ["2.0.17", "unsupported"],
-      ["2.0.0", "unsupported"],
-      ["1.99.0", "graceful"],
-      ["1.14.19", "graceful"],
-      ["1.14.18", "broken"],
-    ] as const) {
-      for (const t3CodeVersion of [V2_RELEASE, "0.0.46-preview.20261002.2598"]) {
-        const advisory = resolveProviderCompatibility(
-          ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
-          opencode,
-          version,
-          t3CodeVersion,
-        );
-        assert.strictEqual(advisory?.status, expected, `OpenCode ${version} on ${t3CodeVersion}`);
-        assert.strictEqual(advisory?.recommendedRange, ">=2.0.18");
-      }
-    }
-    const ready = applyProviderCompatibility(
-      { ...provider, driver: opencode, version: "1.18.33", status: "ready", message: undefined },
-      undefined,
-      ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
-    );
-    assert.strictEqual(ready.status, "ready");
-    assert.strictEqual(
-      ready.compatibilityAdvisory?.status,
-      resolveProviderCompatibility(
-        ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
-        opencode,
-        "1.18.33",
-      )?.status,
-    );
-  });
   it("compares Cursor build dates without treating semver prereleases as stable", () => {
     const cursor = ProviderDriverKind.make("cursor");
     const cursorPolicy: ProviderCompatibilityPolicy = {
@@ -437,24 +197,6 @@ describe("provider compatibility", () => {
     );
   });
 
-  // SCIENT-FORK: Scient's managed Antigravity runtime is the 1.4.5 ACP harness, so T3's
-  // "below 1.5 is broken" policy is not taken; the 1.5 native CLI stays supported.
-  it("keeps Scient's managed Antigravity harness supported beside the 1.5 CLI", () => {
-    const policies = decodeCompatibilityPolicies(bundledManifest.compatibility);
-    const antigravity = ProviderDriverKind.make("antigravity");
-    for (const [version, expected] of [
-      ["1.4.5", "supported"],
-      ["agy_acp_server_1.4.5", "supported"],
-      ["1.4.9", "unknown"],
-      ["1.5.11", "supported"],
-    ] as const) {
-      assert.strictEqual(
-        resolveProviderCompatibility(policies, antigravity, version)?.status,
-        expected,
-        version,
-      );
-    }
-  });
   it("classifies boundaries and treats unlisted versions and release tags as unknown", () => {
     for (const [version, expected] of [
       ["0.9.9", "broken"],

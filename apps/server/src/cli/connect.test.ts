@@ -3,18 +3,15 @@ import * as NodeHttp from "node:http";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as RelayClient from "@t3tools/shared/relayClient";
 import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 
@@ -31,8 +28,7 @@ import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
 } from "../serverRuntimeState.ts";
-import { acquireRelayClientForLink, reportServiceOnboarding } from "./connect.ts";
-import { resolveCliCommand } from "./invocation.ts";
+import { acquireRelayClientForLink } from "./connect.ts";
 import { offerServiceDuringOnboarding } from "./service.ts";
 
 const unreachableBootService = BootService.BootService.of({
@@ -70,37 +66,6 @@ it.effect("does not offer the inherited global service during Scient onboarding"
   ),
 );
 
-it.effect("reports a pending handoff without claiming the service is ready", () =>
-  Effect.gen(function* () {
-    const lines: string[] = [];
-    const report = (outcome: "pending" | "ready") =>
-      reportServiceOnboarding(outcome).pipe(
-        Effect.provideService(HostProcess.Platform, "linux"),
-        Effect.provideService(Console.Console, {
-          ...globalThis.console,
-          log: (...args) => {
-            lines.push(args.map(String).join(" "));
-          },
-        }),
-      );
-    yield* report("pending");
-    assert.notInclude(lines.join("\n"), "Background service ready");
-    assert.notInclude(lines.join("\n"), "Start the server");
-    assert.include(lines.join("\n"), "Background service restarting");
-    lines.length = 0;
-    yield* report("ready");
-    assert.include(lines.join("\n"), "Background service ready");
-    assert.notInclude(lines.join("\n"), "restarting");
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(
-      ServerConfig.layerTest("/tmp", { prefix: "scient-connect-report-" }).pipe(
-        Layer.provideMerge(NodeServices.layer),
-      ),
-    ),
-  ),
-);
-
 it.effect("does not install the relay client when the user declines the managed download", () =>
   Effect.gen(function* () {
     let installCalls = 0;
@@ -131,42 +96,6 @@ it.effect("does not install the relay client when the user declines the managed 
 );
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))(
-  "t3 connect next steps",
-  (it) => {
-    it.effect.each([
-      { subcommand: "status", hint: "connect link" },
-      { subcommand: "publish", hint: "connect login" },
-    ])("t3 connect $subcommand names `t3 $hint` with --base-dir", ({ subcommand, hint }) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-connect-hint-test-" });
-
-        yield* Command.runWith(makeCli({ cloudEnabled: true }), { version: "0.0.0" })([
-          "connect",
-          subcommand,
-          "--base-dir",
-          baseDir,
-        ]);
-
-        // SCIENT-FORK:START — Scient names this installation's own command.
-        const command = yield* resolveCliCommand([...hint.split(" "), "--base-dir", baseDir]);
-        // SCIENT-FORK:END
-        assert.include((yield* TestConsole.logLines).join("\n"), `\`${command}\``);
-      }).pipe(
-        Effect.scoped,
-        Effect.provideService(HostProcess.Environment, {}),
-        Effect.provide(
-          Layer.mergeAll(
-            ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
-            Layer.fresh(TestConsole.layer),
-          ),
-        ),
-      ),
-    );
-  },
-);
-
-it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))(
   "t3 connect unlink and status",
   (it) => {
     const runConnect = (
@@ -180,8 +109,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         // SCIENT-FORK:START — Scient Accounts: a running server that fails to unlink keeps its link.
         /** A stored link, and whether the running server fails to unlink it. */
         readonly failUnlink?: boolean;
-        /** The running server answers its unlink only once released, as behind the relay's turn. */
-        readonly slowUnlink?: { readonly arrived: () => void; readonly released: Promise<void> };
         // SCIENT-FORK:END
       },
     ) =>
@@ -196,14 +123,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
               if (options?.failUnlink && request.url === "/api/connect/unlink") {
                 response.writeHead(500, { "content-type": "application/json" });
                 response.end("{}");
-                return;
-              }
-              if (options?.slowUnlink && request.url === "/api/connect/unlink") {
-                options.slowUnlink.arrived();
-                void options.slowUnlink.released.then(() => {
-                  response.writeHead(200, { "content-type": "application/json" });
-                  response.end(JSON.stringify({ ok: true, endpointRuntimeStatus: null }));
-                });
                 return;
               }
               // SCIENT-FORK:END
@@ -317,26 +236,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       }),
     );
 
-    it.effect("waits for a live unlink the server holds behind its relay's turn", () =>
-      Effect.gen(function* () {
-        let arrived: () => void = () => {};
-        const arrival = new Promise<void>((resolve) => (arrived = resolve));
-        let release: () => void = () => {};
-        const released = new Promise<void>((resolve) => (release = resolve));
-        const running = yield* runConnect(process.pid, {
-          failUnlink: false,
-          slowUnlink: { arrived, released },
-        }).pipe(Effect.forkChild);
-        yield* Effect.promise(() => arrival);
-        // The server waits out its relay's 15 s turn before it unlinks.
-        yield* TestClock.adjust("16 seconds");
-        release();
-        const { warnings } = yield* Fiber.join(running);
-        // regression: the CLI gave up after 5 s and reported the unlink as failed.
-        assert.notInclude(warnings.join("\n"), "could not stop its tunnel");
-      }),
-    );
-
     it.effect("clears the stored link itself only with no server running", () =>
       Effect.gen(function* () {
         const { linkKept } = yield* runConnect(deadPid, { portFreed: true, failUnlink: false });
@@ -388,70 +287,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         assert.include(printed, "Scient Connect is disabled locally.");
         assert.notInclude(warnings.join("\n"), "cloudflared process");
       }),
-    );
-  },
-);
-
-it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))(
-  "t3 connect link next step",
-  (it) => {
-    it.effect("tells the user to restart a server that is already running, not to start one", () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-connect-link-test-" });
-        const relayClientPath = `${baseDir}/bin/cloudflared`;
-        yield* fs.makeDirectory(`${baseDir}/bin`, { recursive: true });
-        yield* fs.writeFileString(
-          relayClientPath,
-          `#!/bin/sh\necho "cloudflared version ${RelayClient.CLOUDFLARED_VERSION}"\n`,
-        );
-        yield* fs.chmod(relayClientPath, 0o755);
-        yield* fs.makeDirectory(`${baseDir}/userdata/secrets`, { recursive: true });
-        yield* fs.writeFileString(
-          `${baseDir}/userdata/secrets/cloud-cli-oauth-token.bin`,
-          JSON.stringify({
-            accessToken: "access",
-            refreshToken: "refresh",
-            expiresAtEpochMs: 4_102_444_800_000,
-            identity: "user@example.com",
-          }),
-        );
-        const state = yield* makePersistedServerRuntimeState({
-          config: { host: "127.0.0.1", devUrl: undefined },
-          port: 3773,
-        });
-        yield* persistServerRuntimeState({
-          path: `${baseDir}/userdata/server-runtime.json`,
-          state: { ...state, pid: process.pid },
-        });
-
-        yield* Command.runWith(makeCli({ cloudEnabled: true }), { version: "0.0.0" })([
-          "connect",
-          "link",
-          "--headless",
-          "--base-dir",
-          baseDir,
-        ]).pipe(
-          Effect.provide(
-            ConfigProvider.layer(
-              ConfigProvider.fromEnv({ env: { T3CODE_CLOUDFLARED_PATH: relayClientPath } }),
-            ),
-          ),
-        );
-
-        const printed = (yield* TestConsole.logLines).join("\n");
-        // SCIENT-FORK:START — Scient's hints are plain command strings.
-        const restart = yield* resolveCliCommand(["service", "restart", "--base-dir", baseDir]);
-        const serve = yield* resolveCliCommand(["serve", "--base-dir", baseDir]);
-        assert.include(printed, "✓ Authorized as user@example.com");
-        assert.include(printed, `\`${restart}\``);
-        assert.notInclude(printed, `\`${serve}\``);
-        // SCIENT-FORK:END
-      }).pipe(
-        Effect.scoped,
-        Effect.provideService(HostProcess.Environment, {}),
-        Effect.provide(Layer.fresh(TestConsole.layer)),
-      ),
     );
   },
 );

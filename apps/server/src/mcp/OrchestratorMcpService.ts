@@ -699,7 +699,7 @@ function taskStatusForRun(
 }
 
 // SCIENT-FORK: native/legacy task-ownership acceptance consumes this selection seam.
-export function delegatedTaskRun(
+function delegatedTaskRun(
   childProjection: Pick<OrchestrationV2ThreadProjection, "runs" | "contextTransfers">,
   task: OrchestrationV2Subagent,
 ): OrchestrationV2Run | undefined {
@@ -720,7 +720,7 @@ export function delegatedTaskRun(
 }
 
 // SCIENT-FORK: retained task acknowledgement tests exercise held-queue isolation.
-export function hasPendingChildRuns(
+function hasPendingChildRuns(
   childProjection: Pick<OrchestrationV2ThreadProjection, "runs">,
   delegatedRun: OrchestrationV2Run | undefined,
 ): boolean {

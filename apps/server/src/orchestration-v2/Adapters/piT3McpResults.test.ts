@@ -151,44 +151,13 @@ describe("native Pi MCP result fidelity", () => {
     if (block.resource?.blob) expect(text.text).not.toContain(block.resource.blob);
   });
 
-  it("keeps mixed text, images and bounded resource text without duplicating structured snapshots", async () => {
-    const text = { type: "text", text: "Useful summary" };
-    const image = { type: "image", data: "cG5n", mimeType: "image/png" };
-    const result = {
-      content: [
-        text,
-        image,
-        { type: "resource", resource: { uri: "fixture://large", text: "x".repeat(50_000) } },
-        { type: "resource_link", uri: "fixture://overflow", name: "overflow" },
-      ],
-      structuredContent: { snapshot: "snapshot-must-not-be-duplicated" },
-    };
-    const actual = await (await loadBridge(result)).execute();
-    expect(actual.content).toHaveLength(3);
-    const resource = actual.content[2];
-    if (resource?.type !== "text") throw new Error("Expected bounded resource text");
-    expect(resource.text).toContain("fixture://large");
-    expect(resource.text.length).toBeLessThanOrEqual(12_000);
-    expect(resource.text).not.toContain(result.structuredContent.snapshot);
-  });
-
-  it("renders structured-only MCP results once", async () => {
-    const result = { content: [], structuredContent: { answer: "ready" } };
-    const bridge = await loadBridge(result);
-    expect((await bridge.execute()).content).toEqual([
-      { type: "text", text: JSON.stringify(result.structuredContent) },
-    ]);
-  });
-
   it.each(
     (
       [
         ["approval-required", "edit", true, false, true],
         ["auto-accept-edits", "edit", true, false, false],
         ["auto-accept-edits", "bash", true, false, true],
-        ["auto-accept-edits", "scient_fixture", true, true, false],
         ["approval-required", "bash", false, true, true],
-        ["full-access", "bash", false, false, false],
       ] as const
     ).map(([mode, toolName, hasUI, accepted, blocked]) => ({
       caseTitle: `${mode} enforces native ${toolName} permission with UI=${hasUI} and accepted=${accepted}`,

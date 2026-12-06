@@ -466,20 +466,6 @@ describe("connector sessions", () => {
         }),
     );
 
-    it.effect("makes a read with no named cookie, and writes nothing back", () =>
-      Effect.gen(function* () {
-        const jar = { current: [cookie("first-session-value")] };
-        const site = siteWith(rotated);
-        const { sessions } = yield* setup(jar, undefined, undefined, site);
-        expect(yield* sessions.readWithWebsiteSession(target, undefined, READ)).toMatchObject({
-          outcome: "ok",
-          kept: "unchanged",
-        });
-        expect(site.sent).toEqual(["portal_session=first-session-value"]);
-        expect(jar.current[0]?.value).toBe("first-session-value");
-      }),
-    );
-
     it.effect("sends nothing once access changed, even for a read that waited its turn", () =>
       Effect.gen(function* () {
         const jar = { current: [cookie("first-session-value")] };

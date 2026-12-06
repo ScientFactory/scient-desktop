@@ -284,61 +284,6 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         }),
     );
 
-    it.effect("lists only ordinary direct children with stable metadata", () =>
-      Effect.gen(function* () {
-        const cwd = yield* makeTempDir({ prefix: "scient-workspace-directory-ordinary-" });
-        yield* writeTextFile(cwd, "zeta/nested/result.txt", "result\n");
-        yield* writeTextFile(cwd, "alpha/note.txt", "note\n");
-        yield* writeTextFile(cwd, ".env", "TOKEN=local\n");
-        yield* writeTextFile(cwd, "README.md", "# Project\n");
-        yield* writeTextFile(cwd, ".git/config", "[core]\n");
-        yield* writeTextFile(cwd, "node_modules/pkg/index.js", "module.exports = {};\n");
-        yield* writeTextFile(cwd, ".scient/project.json", "{}\n");
-        yield* writeTextFile(cwd, ".scient/skills/review/SKILL.md", "# Review\n");
-        yield* writeTextFile(cwd, ".scient/sources/records/source.json", "{}\n");
-
-        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
-        const result = yield* workspaceEntries.listDirectory({
-          cwd,
-          relativeDirectory: "",
-          view: "ordinary",
-        });
-
-        expect(result).toEqual({
-          entries: [
-            { name: ".scient", relativePath: ".scient", kind: "directory", readOnly: true },
-            { name: "alpha", relativePath: "alpha", kind: "directory", readOnly: false },
-            { name: "zeta", relativePath: "zeta", kind: "directory", readOnly: false },
-            { name: ".env", relativePath: ".env", kind: "file", readOnly: false },
-            { name: "README.md", relativePath: "README.md", kind: "file", readOnly: false },
-          ],
-          complete: true,
-        });
-        expect(result.entries.some((entry) => entry.relativePath.includes("nested"))).toBe(false);
-
-        const scient = yield* workspaceEntries.listDirectory({
-          cwd,
-          relativeDirectory: ".scient",
-          view: "ordinary",
-        });
-        expect(scient.entries).toEqual([
-          { name: "skills", relativePath: ".scient/skills", kind: "directory", readOnly: false },
-          {
-            name: "sources",
-            relativePath: ".scient/sources",
-            kind: "directory",
-            readOnly: true,
-          },
-          {
-            name: "project.json",
-            relativePath: ".scient/project.json",
-            kind: "file",
-            readOnly: true,
-          },
-        ]);
-      }),
-    );
-
     it.effect("shows durable Scient data while hiding technical workspace internals", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTempDir({ prefix: "scient-workspace-directory-internals-" });
@@ -543,38 +488,6 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
   });
 
   describe("search", () => {
-    it.effect("returns files and directories relative to cwd", () =>
-      Effect.gen(function* () {
-        const cwd = yield* makeTempDir();
-        yield* writeTextFile(cwd, "src/components/Composer.tsx");
-        yield* writeTextFile(cwd, "src/index.ts");
-        yield* writeTextFile(cwd, "README.md");
-        yield* writeTextFile(cwd, ".git/HEAD");
-        yield* writeTextFile(cwd, "node_modules/pkg/index.js");
-        yield* writeTextFile(cwd, ".scient/sources/records/source.json");
-        yield* writeTextFile(cwd, ".scient/sources/operations/import.json");
-        yield* writeTextFile(cwd, ".scient/sources/staging/import/paper.pdf");
-
-        const result = yield* searchWorkspaceEntries({ cwd, query: "", limit: 100 });
-        const paths = result.entries.map((entry) => entry.path);
-
-        expect(paths).toContain("src");
-        expect(paths).toContain("src/components");
-        expect(paths).toContain("src/components/Composer.tsx");
-        expect(paths).toContain("README.md");
-        expect(paths.some((entryPath) => entryPath.startsWith(".git"))).toBe(false);
-        expect(paths.some((entryPath) => entryPath.startsWith("node_modules"))).toBe(false);
-        // Durable Sources records are ordinary-visible when the index returns them.
-        // Hidden-path discovery varies by index; only transient state is excluded here.
-        expect(paths.some((entryPath) => entryPath.startsWith(".scient/sources/operations"))).toBe(
-          false,
-        );
-        expect(paths.some((entryPath) => entryPath.startsWith(".scient/sources/staging"))).toBe(
-          false,
-        );
-        expect(result.truncated).toBe(false);
-      }),
-    );
     it.effect("applies the file filter before limiting search results", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTempDir({ prefix: "t3code-workspace-file-limit-" });

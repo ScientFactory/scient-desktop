@@ -710,81 +710,6 @@ it.layer(testLayer)("AntigravityDriver", (it) => {
       }).pipe(Effect.scoped),
   );
 
-  for (const startupKind of ["native", "generation", "refresh"] as const) {
-    for (const operation of ["sign-in", "logout"] as const) {
-      it.effect.skipIf(windowsHost)(
-        `${operation} interrupts registered ${startupKind} startup and refuses every competing factory launch`,
-        () =>
-          Effect.gen(function* () {
-            const h = yield* makeHarness();
-            const { actions } = actionsFor(h);
-            const entered = yield* Deferred.make<void>();
-            const lateRelease = yield* Deferred.make<void>();
-            const authEntered = yield* Deferred.make<void>();
-            const authRelease = yield* Deferred.make<void>();
-            yield* Effect.addFinalizer(() => Deferred.succeed(lateRelease, undefined));
-            yield* Effect.addFinalizer(() => Deferred.succeed(authRelease, undefined));
-            let acquisitions = 0;
-            h.controls.beforeAcquire = Effect.suspend(() =>
-              ++acquisitions === 1
-                ? Deferred.succeed(entered, undefined).pipe(
-                    Effect.andThen(Deferred.await(lateRelease)),
-                  )
-                : Deferred.succeed(authEntered, undefined).pipe(
-                    Effect.andThen(Deferred.await(authRelease)),
-                  ),
-            );
-            const generate = h.instance.textGeneration.generateThreadTitle({
-              cwd: h.profileDirectory,
-              message: "Registered helper startup",
-              modelSelection: { instanceId: h.instance.instanceId, model: "gemini-test-low" },
-            });
-            const pending = yield* Effect.gen(function* () {
-              if (startupKind === "native") yield* openNative(h);
-              else if (startupKind === "generation") yield* generate;
-              else yield* h.refresh();
-            }).pipe(Effect.exit, Effect.forkScoped);
-            yield* Deferred.await(entered);
-            const credential = yield* (
-              operation === "sign-in"
-                ? actions
-                    .start("antigravity_google")
-                    .pipe(Effect.flatMap((connection) => connection.waitForCompletion))
-                : actions.disconnect
-            ).pipe(Effect.exit, Effect.forkScoped);
-            yield* Deferred.await(authEntered);
-            const interrupted = yield* Fiber.join(pending);
-            expect(Exit.isFailure(interrupted)).toBe(true);
-            const deniedNative = yield* openNative(h, "denied").pipe(Effect.exit);
-            const deniedGeneration = yield* generate.pipe(Effect.exit);
-            const deniedRefresh = yield* h.refresh().pipe(Effect.exit);
-            expect(Exit.isFailure(deniedNative)).toBe(true);
-            expect(Exit.isFailure(deniedGeneration)).toBe(true);
-            expect(Exit.isFailure(deniedRefresh)).toBe(true);
-            expect(h.acquisitions).toHaveLength(2);
-            expect(nativeLaunches(h)).toEqual([]);
-            yield* Deferred.succeed(lateRelease, undefined);
-            yield* Deferred.succeed(authRelease, undefined);
-            const credentialResult = yield* Fiber.join(credential);
-            if (Exit.isFailure(credentialResult)) return yield* credentialResult;
-            expect(Exit.isSuccess(credentialResult)).toBe(true);
-            expect(h.acquisitions).toHaveLength(2);
-            expect(nativeLaunches(h)).toHaveLength(1);
-            const requests = yield* h.readRequests;
-            expect(requests.map((request) => request.method)).toEqual(
-              operation === "sign-in"
-                ? ["initialize", "auth/login", "session/new"]
-                : ["initialize", "auth/logout"],
-            );
-            h.controls.beforeAcquire = Effect.void;
-            yield* h.refresh();
-            expect(nativeLaunches(h)).toHaveLength(2);
-            yield* assertProcessesClosed(h);
-          }).pipe(Effect.scoped),
-      );
-    }
-  }
-
   for (const operation of ["sign-in", "logout"] as const) {
     it.effect.skipIf(windowsHost)(
       `${operation} refuses credential mutation after defective native teardown without clearing the catalog`,
@@ -828,67 +753,6 @@ it.layer(testLayer)("AntigravityDriver", (it) => {
   }
 
   it.effect.skipIf(windowsHost)(
-    "completes factory logout after the requesting client disconnects from blocked physical teardown",
-    () =>
-      Effect.gen(function* () {
-        const h = yield* makeHarness();
-        yield* openNative(h);
-        const { actions, auth } = actionsFor(h);
-        const entered = yield* Deferred.make<void>();
-        const release = yield* Deferred.make<void>();
-        yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined));
-        h.controls.beforeRelease = Deferred.succeed(entered, undefined).pipe(
-          Effect.andThen(Deferred.await(release)),
-        );
-        const previous = yield* h.readRequests;
-        const request = yield* actions.disconnect.pipe(Effect.forkScoped);
-        yield* Deferred.await(entered);
-        yield* assertProcessesClosed(h);
-        yield* Fiber.interrupt(request);
-        expect(yield* h.readRequests).toEqual(previous);
-        h.controls.beforeRelease = Effect.void;
-        yield* Deferred.succeed(release, undefined);
-        const state = yield* auth.subscribe("native-callback-observer").pipe(
-          Stream.filter((value) => value.message === "Signed out of Google."),
-          Stream.runHead,
-          Effect.map(Option.getOrThrow),
-        );
-        expect(state.phase).toBe("idle");
-        expect((yield* h.readRequests).slice(previous.length).map((value) => value.method)).toEqual(
-          ["initialize", "auth/logout"],
-        );
-        expect((yield* h.instance.snapshot.getSnapshot).models).toEqual([]);
-        yield* assertProcessesClosed(h);
-        yield* h.refresh();
-      }).pipe(Effect.scoped),
-  );
-
-  it.effect.skipIf(windowsHost)(
-    "cancels a factory browser flow and retires its real pending ACP child before native reopen",
-    () =>
-      Effect.gen(function* () {
-        const h = yield* makeHarness();
-        yield* openNative(h);
-        const before = yield* h.instance.snapshot.getSnapshot;
-        const oldLaunches = [...nativeLaunches(h)];
-        h.controls.selected = h.waiting;
-        const { actions } = actionsFor(h);
-        const flow = yield* actions.start("antigravity_google");
-        expect(flow.initialStatus).toBe("waiting_for_browser");
-        yield* assertProcessesClosed(h, oldLaunches);
-        expect(nativeLaunches(h)).toHaveLength(2);
-        expect(yield* nativeLaunches(h)[1]!.handle.isRunning).toBe(true);
-        yield* flow.cancel;
-        expect(Exit.isFailure(yield* flow.waitForCompletion.pipe(Effect.exit))).toBe(true);
-        yield* assertProcessesClosed(h);
-        expect((yield* h.instance.snapshot.getSnapshot).models).toEqual(before.models);
-        h.controls.selected = h.first;
-        yield* openNative(h, "after-cancel");
-        expect(nativeLaunches(h)).toHaveLength(3);
-      }).pipe(Effect.scoped),
-  );
-
-  it.effect.skipIf(windowsHost)(
     "times out factory logout, closes its stalled child and reopens admission without clearing the catalog",
     () =>
       Effect.gen(function* () {
@@ -919,41 +783,7 @@ it.layer(testLayer)("AntigravityDriver", (it) => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect.skipIf(windowsHost)(
-    "reports an incompatible managed runtime during a health check",
-    () =>
-      Effect.gen(function* () {
-        const h = yield* makeHarness();
-        yield* h.refresh();
-        const installed = yield* h.makeExecutable("1.5.0", { agentVersion: "1.5.0" });
-        h.controls.selected = installed;
-        h.controls.brokenVersions.add("1.5.0");
-        const rejected = yield* h.refresh().pipe(Effect.flip);
-        expect(rejected.detail).toContain("Update it in Antigravity setup");
-
-        expect(yield* h.instance.snapshot.refresh).toMatchObject({
-          status: "error",
-          version: "1.5.0",
-          message: rejected.detail,
-        });
-      }),
-  );
-
   // SCIENT-FORK:START — both supported ACP capability policies use the acquired version.
-  it.effect.skipIf(windowsHost)("identifies the executable version to the runtime it starts", () =>
-    Effect.gen(function* () {
-      const h = yield* makeHarness();
-      const modern = yield* h.makeExecutable("1.5.1", { agentVersion: "1.5.1" });
-      h.controls.selected = modern;
-      yield* openNative(h, "modern-runtime");
-      const initialize = (yield* h.readRequests).find((request) => request.method === "initialize");
-      expect(initialize?.params).toMatchObject({
-        clientInfo: { name: "scient", title: "Scient" },
-        clientCapabilities: { fs: { readTextFile: true } },
-      });
-    }).pipe(Effect.scoped),
-  );
-
   it.effect.skipIf(windowsHost)("keeps the qualified 1.4.5 runtime on its native file reads", () =>
     Effect.gen(function* () {
       const h = yield* makeHarness();

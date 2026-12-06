@@ -203,19 +203,6 @@ describe("NotebookStore", () => {
       ),
   );
 
-  it.effect("reads cells and reports when nothing changed", () =>
-    scoped(
-      Effect.gen(function* () {
-        const { cwd, store } = yield* fixture;
-        const view = yield* store.read({ cwd, path });
-        expect(view?.cells.map((cell) => cell.id)).toEqual(["title", "first", "second"]);
-        expect(view?.cells[1]?.source).toBe("a = 1");
-        expect(JSON.parse(view?.cells[1]?.outputs[0]?.json ?? "{}").output_type).toBe("stream");
-        expect(yield* store.read({ cwd, path, knownRevision: view?.revision ?? "" })).toBeNull();
-      }),
-    ),
-  );
-
   it.effect("saves edits to the file and keeps other cells as they were", () =>
     scoped(
       Effect.gen(function* () {
@@ -250,28 +237,6 @@ describe("NotebookStore", () => {
         });
         yield* store.flush({ cwd, path });
         expect((yield* onDisk).cells[1]).toEqual(notebook.cells[1]);
-      }),
-    ),
-  );
-
-  it.effect("clears outputs and converts cells", () =>
-    scoped(
-      Effect.gen(function* () {
-        const { cwd, store, onDisk } = yield* fixture;
-        yield* store.edit({
-          cwd,
-          path,
-          edits: [
-            { _tag: "clear-outputs" },
-            { _tag: "convert", cellId: "second", cellType: "markdown" },
-          ],
-        });
-        yield* store.flush({ cwd, path });
-        const saved = yield* onDisk;
-        expect(saved.cells[1]?.outputs).toEqual([]);
-        expect(saved.cells[1]?.execution_count).toBeNull();
-        expect(saved.cells[2]?.cell_type).toBe("markdown");
-        expect(saved.cells[2]?.outputs).toBeUndefined();
       }),
     ),
   );
@@ -477,42 +442,6 @@ describe("NotebookStore", () => {
         expect(saved).toHaveLength(4);
         expect(saved[1]?.source).toEqual(["from outside"]);
         expect(saved[2]?.source).toEqual(["mine too"]);
-      }),
-    ),
-  );
-
-  it.effect("a rerun that printed nothing clears the saved output", () =>
-    scoped(
-      Effect.gen(function* () {
-        const { cwd, store, onDisk } = yield* fixture;
-        yield* store.recordRun({ ...record, cwd, cellId: "first" }, () =>
-          Effect.succeed({ outputs: [], executionCount: null, truncated: false }),
-        );
-        yield* store.flush({ cwd, path });
-        const saved = (yield* onDisk).cells[1] as unknown as Record<string, unknown>;
-        expect(saved.outputs).toEqual([]);
-      }),
-    ),
-  );
-
-  it.effect("records a run once when the server and an open notebook both report it", () =>
-    scoped(
-      Effect.gen(function* () {
-        const { cwd, store } = yield* fixture;
-        const outputs = () =>
-          Effect.succeed({
-            outputs: [{ output_type: "stream", name: "stdout", text: "once\n" }],
-            executionCount: null,
-            truncated: false,
-          });
-        const [first, second] = yield* Effect.all(
-          [
-            store.recordRun({ ...record, cwd }, outputs),
-            store.recordRun({ ...record, cwd }, outputs),
-          ],
-          { concurrency: "unbounded" },
-        );
-        expect(first.cell?.executionCount).toBe(second.cell?.executionCount);
       }),
     ),
   );

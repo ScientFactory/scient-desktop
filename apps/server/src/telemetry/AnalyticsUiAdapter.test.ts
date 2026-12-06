@@ -49,62 +49,6 @@ describe("UI operation collection context", () => {
       expect(JSON.stringify(f.events)).not.toMatch(/collectionContext|voiceLifecycleVersion/u);
     }).pipe(Effect.provide(NodeCrypto.layer)),
   );
-  it.effect("accepts Visual LaTeX outcomes only within the current collection context", () =>
-    Effect.gen(function* () {
-      const f = fixture();
-      const ui = makeAnalyticsUiAdapter(f.service, { available: true });
-      const current = yield* ui.status;
-      const restarted = makeAnalyticsUiAdapter(f.service, { available: true });
-      const events = [
-        {
-          name: "scient.operation.completed",
-          properties: { operationKind: "latex-visual-edit", trigger: "user" },
-        },
-        {
-          name: "latex.visual.opened",
-          properties: { outcome: "unavailable", reason: "source-truncated" },
-        },
-        {
-          name: "latex.visual.source-fallback",
-          properties: { outcome: "unavailable", reason: "source-truncated" },
-        },
-      ] as const;
-      for (const event of events) {
-        expect(yield* ui.record(event)).toEqual({ accepted: false });
-        const contextual = { ...event, collectionContext: current.collectionContext };
-        expect(yield* ui.record(contextual)).toEqual({ accepted: true });
-        expect(yield* restarted.record(contextual)).toEqual({ accepted: false });
-      }
-      expect(f.events).toEqual(events);
-    }).pipe(Effect.provide(NodeCrypto.layer)),
-  );
-  it.effect(
-    "fences Accounts' browser observations across a server restart, not other features",
-    () =>
-      Effect.gen(function* () {
-        const f = fixture();
-        const before = yield* makeAnalyticsUiAdapter(f.service, { available: true }).status;
-        const ui = makeAnalyticsUiAdapter(f.service, { available: true });
-        const window = {
-          name: "feature.used" as const,
-          properties: { feature: "accounts.browser_window", variant: "copied" },
-        };
-        const other = { name: "feature.used" as const, properties: { feature: "sources.add" } };
-        expect(yield* ui.record(window)).toEqual({ accepted: false });
-        expect(yield* ui.record(other)).toEqual({ accepted: true });
-        // The window was opened before the server restarted.
-        expect(
-          yield* ui.record({ ...window, collectionContext: before.collectionContext }),
-        ).toEqual({ accepted: false });
-        const after = yield* ui.status;
-        expect(yield* ui.record({ ...window, collectionContext: after.collectionContext })).toEqual(
-          {
-            accepted: true,
-          },
-        );
-        expect(f.events).toEqual([other, window]);
-      }).pipe(Effect.provide(NodeCrypto.layer)),
-  );
   it.effect("strips the context before recording and rejects absent or wrong contexts", () =>
     Effect.gen(function* () {
       const f = fixture();

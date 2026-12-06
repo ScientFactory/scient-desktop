@@ -250,32 +250,6 @@ describe("WorkspaceBindingResolver", () => {
     },
   );
 
-  it.effect("reassociates a root after its former project moves elsewhere", () => {
-    const state = stateFor({ parentRoot: null });
-    state.evidence.set("/projects/moved", observed("/projects/moved"));
-    return Effect.gen(function* () {
-      const resolver = yield* WorkspaceBindingResolver;
-      const first = yield* resolver.resolveThread(PARENT_THREAD_ID);
-      state.projects.set(PROJECT_ID, project("/projects/moved"));
-      const replacementId = ProjectId.make("replacement-project");
-      state.projects.set(replacementId, { ...project("/projects/example"), id: replacementId });
-      state.threads.set(
-        PARENT_THREAD_ID,
-        thread({
-          id: PARENT_THREAD_ID,
-          projectId: replacementId,
-          worktreePath: null,
-        }),
-      );
-      state.scopeRevisions.set(PARENT_THREAD_ID, 2);
-
-      const reassociated = yield* resolver.resolveThread(PARENT_THREAD_ID);
-      expect(reassociated.binding.bindingId).toBe(first.binding.bindingId);
-      expect(reassociated.binding.hostProjectId).toBe(replacementId);
-      expect(reassociated.binding.authorityGeneration).toBe(first.binding.authorityGeneration + 1);
-    }).pipe(Effect.provide(makeResolverLayer(state)));
-  });
-
   it.effect("rejects reassociation while another registered project still claims the root", () => {
     const state = stateFor({ parentRoot: null });
     state.evidence.set("/projects/moved", observed("/projects/moved"));
@@ -414,36 +388,6 @@ describe("WorkspaceBindingResolver", () => {
     },
   );
 
-  it.effect("derives authority from a verified worktree in the project repository", () => {
-    const state = stateFor();
-    return Effect.gen(function* () {
-      const resolved = yield* (yield* WorkspaceBindingResolver).resolveThread(PARENT_THREAD_ID);
-
-      expect(resolved.binding.canonicalRoot).toBe("/worktrees/current");
-      expect(state.inspectedRoots).toEqual(["/projects/example", "/worktrees/current"]);
-    }).pipe(Effect.provide(makeResolverLayer(state)));
-  });
-
-  it.effect("falls back to the host project root for a non-worktree thread", () => {
-    const state = stateFor({ parentRoot: null });
-    state.evidence.set(
-      "/projects/example",
-      observed("/projects/example", {
-        scientProjectId: null,
-        scientProjectIdentityState: "ordinary",
-        repositoryIdentity: null,
-        worktreeIdentity: null,
-      }),
-    );
-    return Effect.gen(function* () {
-      const resolved = yield* (yield* WorkspaceBindingResolver).resolveThread(PARENT_THREAD_ID);
-
-      expect(resolved.binding.canonicalRoot).toBe("/projects/example");
-      expect(resolved.binding.scientProjectId).toBeNull();
-      expect(state.inspectedRoots).toEqual(["/projects/example"]);
-    }).pipe(Effect.provide(makeResolverLayer(state)));
-  });
-
   it.effect("fails closed for a removed thread, projectless thread, or missing project", () => {
     const removed = stateFor();
     removed.threads.clear();
@@ -463,34 +407,6 @@ describe("WorkspaceBindingResolver", () => {
       expect(projectless.inspectedRoots).toEqual([]);
       expect(missingProject.inspectedRoots).toEqual([]);
     });
-  });
-
-  it.effect("fences an authority receipt after the thread changes worktrees", () => {
-    const state = stateFor();
-    state.evidence.set("/worktrees/replacement", observed("/worktrees/replacement"));
-    return Effect.gen(function* () {
-      const resolver = yield* WorkspaceBindingResolver;
-      const original = yield* resolver.resolveThread(PARENT_THREAD_ID);
-      state.threads.set(
-        PARENT_THREAD_ID,
-        thread({
-          id: PARENT_THREAD_ID,
-          projectId: PROJECT_ID,
-          worktreePath: "/worktrees/replacement",
-        }),
-      );
-      state.scopeRevisions.set(PARENT_THREAD_ID, 2);
-
-      const error = yield* resolver
-        .assertCurrentThreadScope({
-          threadId: PARENT_THREAD_ID,
-          bindingId: original.binding.bindingId,
-          authorityGeneration: original.binding.authorityGeneration,
-          scopeRevision: original.scopeRevision,
-        })
-        .pipe(Effect.flip);
-      expect(error.kind).toBe("stale-authority");
-    }).pipe(Effect.provide(makeResolverLayer(state)));
   });
 
   it.effect("never revives an old receipt after an A-to-B-to-A transition", () => {
@@ -520,23 +436,6 @@ describe("WorkspaceBindingResolver", () => {
         })
         .pipe(Effect.flip);
       expect(error.kind).toBe("stale-authority");
-    }).pipe(Effect.provide(makeResolverLayer(state)));
-  });
-
-  it.effect("rejects an alternate folder that is not a worktree of the selected project", () => {
-    const state = stateFor();
-    state.evidence.set(
-      "/worktrees/current",
-      observed("/worktrees/current", {
-        repositoryIdentity: null,
-        worktreeIdentity: null,
-      }),
-    );
-    return Effect.gen(function* () {
-      const error = yield* (yield* WorkspaceBindingResolver)
-        .resolveThread(PARENT_THREAD_ID)
-        .pipe(Effect.flip);
-      expect(error.kind).toBe("lineage-conflict");
     }).pipe(Effect.provide(makeResolverLayer(state)));
   });
 

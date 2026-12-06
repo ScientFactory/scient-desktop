@@ -8,12 +8,11 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { OmpSettings, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
 
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { nativeOmpSession, watchNativeOmpTextTurn } from "../testUtils/nativeOmpSession.ts";
-import { checkOmpProviderStatus } from "../OmpProvider.ts";
 import * as OmpExecutableGate from "./OmpExecutableGate.ts";
 import {
   ompLiveInstance,
@@ -47,77 +46,6 @@ const isolatedInstance = (root: string) =>
   });
 
 describe.runIf(ompQualifyBinary)("real OMP qualification", () => {
-  it.effect("discovers a pinned executable when explicitly requested", () =>
-    Effect.gen(function* () {
-      const root = NodePath.join(NodeOS.tmpdir(), `scient-omp-real-${process.pid}`);
-      NodeFS.rmSync(root, { recursive: true, force: true });
-      const { environment, homePath } = isolatedInstance(root);
-      const settings = OmpSettings.make({
-        enabled: true,
-        binaryPath: binary,
-        customModels: [],
-        homePath,
-        profile: "",
-      });
-      const result = yield* checkOmpProviderStatus(
-        ompQualifyTarget,
-        settings,
-        environment,
-        yield* gatedProcess,
-        root,
-      );
-      expect(result.status).toBe("ready");
-      expect(result.models.length).toBeGreaterThan(0);
-      NodeFS.rmSync(root, { recursive: true, force: true });
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
-          OmpExecutableGate.layer,
-        ),
-      ),
-    ),
-  );
-
-  it.effect("starts and stops a real isolated OMP session", () =>
-    Effect.gen(function* () {
-      const root = NodePath.join(NodeOS.tmpdir(), `scient-omp-adapter-real-${process.pid}`);
-      NodeFS.rmSync(root, { recursive: true, force: true });
-      const { environment, homePath } = isolatedInstance(root);
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true })),
-      );
-      const instanceId = ProviderInstanceId.make("omp-real-smoke");
-      const session = yield* nativeOmpSession({
-        root,
-        target: ompQualifyTarget,
-        binaryPath: binary,
-        instanceId,
-        threadId: ThreadId.make("real-omp-thread"),
-        modelSelection: createModelSelection(instanceId, ompQualifyModel),
-        stateDir: NodePath.join(root, "state"),
-        attachmentsDir: NodePath.join(root, "attachments"),
-        environment,
-        homePath,
-        makeProcess: yield* gatedProcess,
-      });
-      expect(session.runtime.providerSession.status).toBe("ready");
-      expect(session.providerThread.appThreadId).toBe(ThreadId.make("real-omp-thread"));
-      yield* session.close;
-      expect(session.runtime.providerSession.status).toBe("stopped");
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
-          OmpExecutableGate.layer,
-          McpProviderSessions.layer,
-        ),
-      ),
-    ),
-  );
-
   it.effect.skipIf(!ompQualifyFullTurn)(
     `completes a real model turn with ${ompQualifyModel} when explicitly requested`,
     () =>

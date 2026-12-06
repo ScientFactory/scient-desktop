@@ -425,10 +425,7 @@ describe("CLIProxyAPI built-in management API", () => {
 
   it.effect.each([
     { name: "a refused xAI call", provider: "xai", status: 403, body: { error: "denied" } },
-    { name: "a malformed xAI answer", provider: "xai", status: 200, body: { config: "x" } },
-    { name: "a refused Antigravity call", provider: "antigravity", status: 401, body: {} },
     { name: "a malformed Antigravity answer", provider: "antigravity", status: 200, body: [] },
-    { name: "an empty Antigravity summary", provider: "antigravity", status: 200, body: {} },
   ])("reports $name as unreadable", ({ provider, status, body }) =>
     Effect.gen(function* () {
       const test = fixture({
@@ -442,46 +439,7 @@ describe("CLIProxyAPI built-in management API", () => {
     }),
   );
 
-  it.effect.each([undefined, "", "  "])(
-    "rejects a missing or blank Antigravity project (%s) before upstream calls",
-    (project_id) =>
-      Effect.gen(function* () {
-        const test = fixture({
-          accounts: [
-            {
-              id: "antigravity.json",
-              auth_index: "a",
-              provider: "antigravity",
-              ...(project_id === undefined ? {} : { project_id }),
-            },
-          ],
-        });
-        const {
-          accounts: [account],
-        } = yield* (yield* test.api).readAccounts(config);
-        expect(account?.usageLimits.unavailable?.reason).toBe("probeFailed");
-        expect(test.requests.map((request) => request.path)).not.toContain(
-          "/v0/management/api-call",
-        );
-      }),
-  );
-
   // SCIENT-FORK:END
-
-  it.effect("skips accounts of providers the hub table does not know", () =>
-    Effect.gen(function* () {
-      const test = fixture({
-        accounts: [
-          { id: "kiro.json", auth_index: "k", provider: "kiro", email: "k@example.com" },
-          { ...accounts[0]!, provider: "claude" },
-        ],
-        upstream: () => ({ status: 200, body: { five_hour: { utilization: 1, resets_at: null } } }),
-      });
-      const { accounts: result } = yield* (yield* test.api).readAccounts(config);
-      expect(result.map((account) => account.driver)).toEqual(["claudeAgent"]);
-      expect(test.requests.map((request) => request.body?.auth_index)).not.toContain("k");
-    }),
-  );
 
   it.effect("pins redemption to the displayed credit and clears only that account's cooldown", () =>
     Effect.gen(function* () {

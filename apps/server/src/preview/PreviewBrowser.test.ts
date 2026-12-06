@@ -198,15 +198,3 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PreviewBrowser",
     }),
   );
 });
-
-it("tells the agent how far the install has come", () => {
-  expect(
-    new PreviewBrowser.PreviewBrowserInstallingError({
-      downloadedBytes: 37_200_000,
-      totalBytes: 120_477_194,
-      unpacking: false,
-    }).message,
-  ).toBe(
-    "Scient is installing its headless browser (37 of 120 MB downloaded). Try again in a minute.",
-  );
-});

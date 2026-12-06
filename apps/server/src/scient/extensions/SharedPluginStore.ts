@@ -137,7 +137,7 @@ export function sharedPluginDisplayName(slug: string): string {
     )
     .join(" ");
 }
-export function sharedPluginIcon(
+function sharedPluginIcon(
   name: string,
   logo: string | undefined,
   marketplace: string,
@@ -152,7 +152,7 @@ export function sharedPluginIcon(
   );
 }
 
-export function sharedPluginShelfRank(
+function sharedPluginShelfRank(
   name: string,
   review?: { readonly state: string; readonly by?: { readonly type: string } | undefined },
 ): number {

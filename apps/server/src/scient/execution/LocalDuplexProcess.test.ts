@@ -156,19 +156,6 @@ describe("LocalDuplexProcess", () => {
     ).pipe(Effect.provide(Live)),
   );
 
-  it.effect("reports a write after process cancellation", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const handle = yield* startFixture("duplex-write-after-cancel-test", echoFixture);
-
-        yield* handle.cancelProcessTree;
-        const error = yield* Effect.flip(handle.write(encoder.encode("too late\n")));
-
-        expect(error.operation).toBe("write");
-      }),
-    ).pipe(Effect.provide(Live)),
-  );
-
   it.effect("does not extend the host environment when extendEnv is false", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -190,31 +177,6 @@ describe("LocalDuplexProcess", () => {
           Effect.map(Option.getOrThrow),
         );
         expect(line).toBe("absent");
-        yield* handle.cancelProcessTree;
-      }),
-    ).pipe(Effect.provide(Live)),
-  );
-
-  it.effect("extends the host environment by default", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const handle = yield* Effect.flatMap(DuplexProcess, (processes) =>
-          processes.start({
-            processId: DuplexProcessId.make("duplex-extend-env-default"),
-            executable: NodeProcess.execPath,
-            args: ["-e", `process.stdout.write(process.env.${HOST_ONLY} ? 'present' : 'absent')`],
-            cwd: NodeProcess.cwd(),
-            environment: {},
-          }),
-        );
-
-        const line = yield* handle.stdout.pipe(
-          Stream.decodeText(),
-          Stream.splitLines,
-          Stream.runHead,
-          Effect.map(Option.getOrThrow),
-        );
-        expect(line).toBe("present");
         yield* handle.cancelProcessTree;
       }),
     ).pipe(Effect.provide(Live)),

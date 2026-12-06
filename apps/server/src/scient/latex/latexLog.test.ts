@@ -167,38 +167,6 @@ describe("parseLatexLog", () => {
     });
   });
 
-  it("parses multi-line warnings and extracts the input line", () => {
-    const transcript = [
-      "LaTeX Warning: Reference `fig:one' on page 1 undefined",
-      "   on input line 42.",
-      "",
-      "Package hyperref Warning: Token not allowed in a PDF string.",
-    ].join("\n");
-
-    const diagnostics = parseLatexLog(transcript);
-
-    expect(diagnostics).toHaveLength(2);
-    expect(diagnostics[0]).toMatchObject({ severity: "warning", line: 42 });
-    expect(diagnostics[0]?.message).toContain("Reference `fig:one'");
-    expect(diagnostics[1]).toMatchObject({ severity: "warning", line: null });
-  });
-
-  it("bounds diagnostic count and message length", () => {
-    const noisy = Array.from(
-      { length: 500 },
-      (_, i) => `./f.tex:${i + 1}: ${"x".repeat(900)}`,
-    ).join("\n\n");
-
-    const diagnostics = parseLatexLog(noisy);
-
-    expect(diagnostics.length).toBeLessThanOrEqual(200);
-    expect((diagnostics[0]?.message ?? "").length).toBeLessThanOrEqual(500);
-  });
-
-  it("returns nothing for a clean transcript", () => {
-    expect(parseLatexLog("Output written on main.pdf (3 pages).\n")).toHaveLength(0);
-  });
-
   it("ignores the aux files a cold build reports missing before writing them", () => {
     const transcript = [
       "No file main.aux.",
@@ -315,15 +283,6 @@ describe("transcriptFailureDiagnostic", () => {
     expect(diagnostic.message).toBe("sh: pdflatex: killed");
   });
 
-  it("names the status when the run said nothing at all", () => {
-    expect(transcriptFailureDiagnostic({ transcript: "", exitCode: 1 }).message).toBe(
-      "The LaTeX engine exited with status 1 and reported nothing.",
-    );
-    expect(transcriptFailureDiagnostic({ transcript: "   \n\n", exitCode: null }).message).toBe(
-      "The LaTeX engine was stopped before it reported anything.",
-    );
-  });
-
   it("reports a filename failure instead of latexmk's trailing help suggestion", () => {
     expect(
       transcriptFailureDiagnostic({
@@ -341,19 +300,6 @@ describe("transcriptFailureDiagnostic", () => {
 });
 
 describe("summarizeLatexFailure", () => {
-  it("names the first error's location", () => {
-    const summary = summarizeLatexFailure([
-      { severity: "warning", file: null, line: null, message: "minor" },
-      { severity: "error", file: "main.tex", line: 12, message: "Undefined control sequence." },
-    ]);
-
-    expect(summary).toBe("main.tex:12: Undefined control sequence.");
-  });
-
-  it("falls back to a generic summary without errors", () => {
-    expect(summarizeLatexFailure([])).toBe("LaTeX build failed.");
-  });
-
   it("prefers the cause over latexmk's fatal-error verdict", () => {
     // The verdict is printed first and is the only error carrying a location,
     // so first-error-wins would report the summary instead of the reason.

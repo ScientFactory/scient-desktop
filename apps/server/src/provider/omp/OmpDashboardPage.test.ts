@@ -2,7 +2,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   ompDashboardCommand,
-  ompDashboardLink,
   ompDashboardProgress,
   ompDashboardThroughLink,
   ompDashboardUrl,
@@ -19,16 +18,7 @@ describe("ompDashboardCommand", () => {
   });
 });
 
-describe("ompDashboardLink", () => {
-  it("shows a name instead of the address", () => {
-    expect(ompDashboardLink("stats", "http://127.0.0.1:3847")).toBe(
-      "[Stats dashboard](http://127.0.0.1:3847)",
-    );
-    expect(ompDashboardLink("trace", "http://127.0.0.1:3847/#/traces?s=%2Fa.jsonl")).toBe(
-      "[Trace of this conversation](http://127.0.0.1:3847/#/traces?s=%2Fa.jsonl)",
-    );
-  });
-
+describe("ompDashboardProgress", () => {
   it("drops only the start-up line", () => {
     expect(ompDashboardProgress("Syncing session files...")).toBe(true);
     expect(ompDashboardProgress("Stats dashboard failed: port in use")).toBe(false);

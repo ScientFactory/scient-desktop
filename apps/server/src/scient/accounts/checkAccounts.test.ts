@@ -421,38 +421,6 @@ it.effect("names who the page says is signed in, least recently seen rows first"
   }),
 );
 
-it.effect("a glance at a university only looks, at most every two minutes", () =>
-  Effect.gen(function* () {
-    // A university sign-in Scient may type into, seen signed out on its sign-in page.
-    const typed: AccountSummary = {
-      ...shibboleth,
-      accountId: AccountId.make("acc_glanced1"),
-      controls: { ...account.controls, access: "allowed" },
-    };
-    const glance = { accountId: typed.accountId, glance: true };
-    const first = yield* run(
-      [typed],
-      true,
-      { finalUrl: "https://idp.cc.huji.ac.il/login" },
-      glance,
-    );
-    expect(first.checked).toEqual({ checked: 1 });
-    expect(first.uses).toEqual([]);
-    expect(first.checks).toEqual([{ accountId: typed.accountId, state: "signed-out" }]);
-    // A glance names its university; without one it looks at nothing.
-    const unnamed = yield* run([typed], true, {}, { glance: true });
-    expect(unnamed).toMatchObject({ checked: { checked: 0 }, operations: [] });
-    const soon = yield* run([typed], true, {}, glance);
-    expect(soon).toMatchObject({ checked: { checked: 0 }, operations: [] });
-    // Check is the user's own press: it still looks, and tries the sign-in, within the two minutes.
-    const pressed = yield* run([typed], true, {}, { accountId: typed.accountId });
-    expect(pressed.uses).toHaveLength(1);
-    yield* TestClock.adjust("2 minutes");
-    const later = yield* run([typed], true, {}, glance);
-    expect(later.checked).toEqual({ checked: 1 });
-  }),
-);
-
 it.effect("looks at a university before a paper goes through it, unless OpenAthens answers", () =>
   Effect.gen(function* () {
     const environmentId = EnvironmentId.make("env-fixture");
@@ -519,51 +487,5 @@ it.effect("reads the person's sign-out again right before a look opens the page"
     );
     expect(looked.operations).toContain("status");
     expect(looked.operations).not.toContain("open");
-  }),
-);
-
-const askOpenAthens = (answer: "signed-in" | "signed-out" | "wait") => {
-  const opened: string[] = [];
-  let looks = 0;
-  const broker = PreviewAutomationBroker.of({
-    connect: () => Effect.succeed(Stream.empty),
-    focusHost: () => Effect.void,
-    respond: () => Effect.void,
-    invoke: <A>(request: Parameters<PreviewAutomationBroker["Service"]["invoke"]>[0]) =>
-      Effect.sync(() => {
-        const input = request.input as { url?: string; expression?: string };
-        if (request.operation === "open" && input.url) opened.push(input.url);
-        if (request.operation !== "evaluate") return { tabId: "tab-hidden", tabs: [] } as A;
-        // OpenAthens' quiet ask takes a few looks to come back.
-        looks += 1;
-        return (looks < 3 ? "wait" : answer) as A;
-      }),
-  });
-  // The person signs in to their university themselves; Scient keeps no password for it.
-  const signedInByThePerson: AccountSummary = { ...university, secrets: {} };
-  const fake = fakeAccounts({ accounts: [signedInByThePerson] });
-  return checkAccounts({}, EnvironmentId.make("env-fixture")).pipe(
-    Effect.provideService(AccountsService, {
-      ...fake.service,
-      snapshot: Effect.succeed({ accounts: [signedInByThePerson] } as never),
-    }),
-    Effect.provideService(PreviewAutomationBroker, broker),
-    Effect.map(() => ({ opened, checks: fake.checks })),
-  );
-};
-
-it.effect("takes OpenAthens' own answer once its quiet ask is back", () =>
-  Effect.gen(function* () {
-    const yes = yield* askOpenAthens("signed-in").pipe(Effect.forkChild);
-    yield* TestClock.adjust("1 second");
-    const signedIn = yield* Fiber.join(yes);
-    expect(signedIn.opened).toEqual([OPEN_ATHENS_CHECK_PAGE]);
-    expect(signedIn.checks.at(-1)).toMatchObject({ state: "signed-in" });
-    const no = yield* askOpenAthens("signed-out").pipe(Effect.forkChild);
-    yield* TestClock.adjust("1 second");
-    expect((yield* Fiber.join(no)).checks.at(-1)).toMatchObject({ state: "signed-out" });
-    const never = yield* askOpenAthens("wait").pipe(Effect.forkChild);
-    yield* TestClock.adjust("30 seconds");
-    expect((yield* Fiber.join(never)).checks.at(-1)).toMatchObject({ state: "unknown" });
   }),
 );

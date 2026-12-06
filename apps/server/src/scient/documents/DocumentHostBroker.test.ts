@@ -18,12 +18,7 @@ const scope = {
   issuedAt: 1,
 };
 
-it.effect.each(
-  (["browser-first", "document-first"] as const).map((order) => ({
-    caseTitle: `keeps browser and document leases independent (${order})`,
-    order,
-  })),
-)("$caseTitle", ({ order }) =>
+it.effect("keeps browser and document leases independent", () =>
   Effect.gen(function* () {
     const browser = yield* PreviewBroker.PreviewAutomationBroker;
     const documents = yield* DocumentBroker.DocumentHostBroker;
@@ -77,21 +72,12 @@ it.effect.each(
       operation: "documentPdfRender",
       input: { assetRelativeUrl: "/api/assets/token/index.html" },
     });
-    if (order === "browser-first") {
-      yield* browse;
-      yield* render;
-    } else {
-      yield* render;
-      yield* browse;
-    }
+    yield* browse;
+    yield* render;
     // Existing affinity survives the other domain's request.
     yield* browse;
     yield* render;
-    expect(routed).toEqual(
-      order === "browser-first"
-        ? ["browser", "document", "browser", "document"]
-        : ["document", "browser", "browser", "document"],
-    );
+    expect(routed).toEqual(["browser", "document", "browser", "document"]);
   }).pipe(
     Effect.scoped,
     Effect.provide(

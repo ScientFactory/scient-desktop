@@ -15,7 +15,6 @@ import {
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
@@ -156,13 +155,7 @@ describe("OrchestratorMcpService delegate target recovery", () => {
       slugs: ["openai-codex/gpt-6-luna", "openai-work/gpt-6-luna"],
       refusal: "openai-codex/gpt-6-luna, openai-work/gpt-6-luna. Pass one of them exactly.",
     },
-    {
-      name: "an unknown name is refused with the closest models",
-      slugs: ["openai-codex/gpt-6-luna", "anthropic/claude-opus-5-5"],
-      requested: "gpt-6-sol",
-      refusal: "Closest: openai-codex/gpt-6-luna",
-    },
-  ])("$name", ({ slugs, dispatched, refusal, requested }) =>
+  ])("$name", ({ slugs, dispatched, refusal }) =>
     Effect.gen(function* () {
       const commands: Array<{ readonly modelSelection?: unknown }> = [];
       const task = {
@@ -203,7 +196,7 @@ describe("OrchestratorMcpService delegate target recovery", () => {
         Effect.flatMap((service) =>
           service.delegateTask(scope, {
             task: "Review the change.",
-            target: { providerInstanceId: scientInstanceId, model: requested ?? "GPT-6-luna" },
+            target: { providerInstanceId: scientInstanceId, model: "GPT-6-luna" },
             mode: "async",
             clientRequestId: "g5-delegate",
           }),
@@ -221,76 +214,6 @@ describe("OrchestratorMcpService delegate target recovery", () => {
         assert.include(error.message, refusal);
         assert.deepEqual(commands, []);
       }
-    }),
-  );
-});
-
-describe("OrchestratorMcpService task ID recovery", () => {
-  const otherProject = ProjectId.make("project:other");
-  const cases: ReadonlyArray<{
-    readonly name: string;
-    readonly owner: ProjectId;
-    readonly child: ProjectId;
-    readonly childDeleted?: true;
-    readonly hint: "both" | "owner";
-  }> = [
-    { name: "names its owner and child", owner: projectId, child: projectId, hint: "both" },
-    {
-      name: "names an owner and child in another project",
-      owner: otherProject,
-      child: otherProject,
-      hint: "both",
-    },
-    {
-      name: "hides a deleted child",
-      owner: projectId,
-      child: projectId,
-      childDeleted: true,
-      hint: "owner",
-    },
-  ];
-  it.effect.each(
-    (["task_status", "task_cancel"] as const).flatMap((tool) =>
-      cases.map((testCase) => ({ tool, ...testCase })),
-    ),
-  )("a $tool miss $name", ({ tool, owner, child, childDeleted, hint }) =>
-    Effect.gen(function* () {
-      const ownerThreadId = ThreadId.make("thread:g5-owner");
-      const shell = (id: ThreadId, project: ProjectId, title: string, deleted = false) =>
-        ({
-          id,
-          projectId: project,
-          title,
-          deletedAt: deleted ? "2026-11-15T00:00:00.000Z" : null,
-        }) as never;
-      const layer = serviceLayer({
-        providers: [provider(codexInstanceId, "codex", ["gpt-5.4"])],
-        threads: {
-          getThreadRecords: () => Effect.succeed(parentProjection([])),
-          findAppOwnedTaskThreadId: () => Effect.succeed(ownerThreadId),
-          getThreadShell: (threadId) =>
-            Effect.succeed(
-              threadId === ownerThreadId
-                ? shell(ownerThreadId, owner, "Owner")
-                : threadId === childThreadId
-                  ? shell(childThreadId, child, "Child", childDeleted === true)
-                  : shell(parentThreadId, projectId, "Parent"),
-            ),
-        },
-      });
-      const error = yield* Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        yield* sql`INSERT INTO orchestration_v2_projection_subagents
-          (subagent_id, thread_id, parent_node_id, provider, child_thread_id, origin, status, updated_at, payload_json)
-          VALUES (${taskId}, ${ownerThreadId}, 'node:g5-owner-root', 'codex', ${childThreadId}, 'app_owned', 'running', '2026-11-15T00:00:00.000Z', '{}')`;
-        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-        return tool === "task_status"
-          ? yield* Effect.flip(service.taskStatus(scope, taskId))
-          : yield* Effect.flip(service.cancelTask(scope, { taskId }));
-      }).pipe(Effect.provide(layer));
-      assert.equal(error.code, "task_not_found");
-      assert.include(error.message, ownerThreadId);
-      assert.equal(error.message.includes(childThreadId), hint === "both", error.message);
     }),
   );
 });

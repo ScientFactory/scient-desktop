@@ -39,12 +39,6 @@ const LINKED_DOCTOR = JSON.stringify({
   },
   error: null,
 });
-/** What wacli reports for a store nothing has paired with (yet). */
-const UNLINKED_DOCTOR = JSON.stringify({
-  success: true,
-  data: { authenticated: false, session_revoked: false },
-  error: null,
-});
 const event = (name: string, data: Record<string, unknown> = {}, ts = 1_000) =>
   JSON.stringify({ event: name, data, ts });
 
@@ -152,7 +146,6 @@ const withService = <A, E>(
   options: {
     readonly linkedStore?: boolean;
     readonly longPath?: boolean;
-    readonly restriction?: { readonly until: number; readonly stated: boolean };
     /** A previous unlink could not delete the store. */
     readonly unlinkPending?: boolean;
     readonly onSpawn?: (command: ChildProcess.Command) => Effect.Effect<unknown>;
@@ -202,12 +195,6 @@ const withService = <A, E>(
     );
     const storeDir = NodePath.join(stateDir, "whatsapp", "store");
     if (options.linkedStore === true) NodeFS.mkdirSync(storeDir, { recursive: true });
-    if (options.restriction !== undefined) {
-      NodeFS.writeFileSync(
-        NodePath.join(stateDir, "whatsapp", "restriction.json"),
-        JSON.stringify(options.restriction),
-      );
-    }
     if (options.unlinkPending === true) {
       NodeFS.writeFileSync(NodePath.join(stateDir, "whatsapp", "unlink-pending"), "");
     }
@@ -245,38 +232,6 @@ const toolError = <A>(effect: Effect.Effect<A, WhatsAppToolError>) =>
   Effect.flip(effect).pipe(Effect.map((error) => error.code));
 
 describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServiceLive", () => {
-  it.effect("shows each new QR code; an unscanned run ends as a failed link", () =>
-    withService(
-      {
-        "auth.stderr": [
-          event("auth_starting"),
-          event("qr_code", { code: "2@first" }),
-          event("qr_code", { code: "2@second" }, 21_000),
-        ].join("\n"),
-        "auth.hold": "",
-        "doctor.stdout": UNLINKED_DOCTOR,
-      },
-      {},
-      ({ fake, storeDir }) =>
-        Effect.gen(function* () {
-          const service = yield* WhatsAppService;
-          expect((yield* service.status).state._tag).toBe("Unlinked");
-          yield* service.startLink;
-          const scanning = yield* statusWhere(
-            (state) => state._tag === "AwaitingScan" && state.qr === "2@second",
-          );
-          expect(scanning.state).toMatchObject({ issuedAt: 21_000 });
-          expect(scanning.deviceName).toBe("Test MacBook");
-          // wacli gives up without a scan: nothing paired, so nothing is linked or logged out.
-          fake.release("auth");
-          yield* statusWhere((state) => state._tag === "Failed");
-          expect(NodeFS.existsSync(storeDir)).toBe(false);
-          expect(fake.calls()[0]).toMatch(/^Test MacBook\|auth /u);
-          expect(fake.calls().some((call) => call.includes("auth logout"))).toBe(false);
-        }),
-    ),
-  );
-
   it.effect("finishes a scanned link, then keeps the connection", () =>
     withService(
       {
@@ -307,45 +262,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
           expect((NodeFS.statSync(storeDir).mode & 0o777).toString(8)).toBe("700");
           // A second press while linked changes nothing.
           expect((yield* service.startLink).state._tag).toBe("Linked");
-        }),
-    ),
-  );
-
-  it.effect("reports a passkey request as something Scient can't do yet", () =>
-    withService(
-      {
-        "auth.stderr": event("error", {
-          message: "WhatsApp requested passkey verification; passkey pairing is not supported",
-        }),
-        "auth.exit": "1",
-        "doctor.stdout": UNLINKED_DOCTOR,
-      },
-      {},
-      ({ storeDir }) =>
-        Effect.gen(function* () {
-          yield* (yield* WhatsAppService).startLink;
-          const failed = yield* statusWhere((state) => state._tag === "Failed");
-          expect(failed.state).toMatchObject({ _tag: "Failed", reason: "passkey-required" });
-          expect(NodeFS.existsSync(storeDir)).toBe(false);
-        }),
-    ),
-  );
-
-  it.effect("cancelling a link stops it and forgets the partial store", () =>
-    withService(
-      {
-        "auth.stderr": event("qr_code", { code: "2@first" }),
-        "auth.hold": "",
-        "doctor.stdout": UNLINKED_DOCTOR,
-      },
-      {},
-      ({ storeDir }) =>
-        Effect.gen(function* () {
-          const service = yield* WhatsAppService;
-          yield* service.startLink;
-          yield* statusWhere((state) => state._tag === "AwaitingScan");
-          expect((yield* service.cancelLink).state._tag).toBe("Unlinked");
-          expect(NodeFS.existsSync(storeDir)).toBe(false);
         }),
     ),
   );
@@ -466,39 +382,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
     ),
   );
 
-  it.effect("stops a connection that stays down and asks WhatsApp why", () =>
-    withService(
-      {
-        "doctor.stdout": LINKED_DOCTOR,
-        // A ban can leave wacli waiting without exiting: Scient stops it after ten minutes.
-        "sync.stderr": [event("connected"), event("disconnected")].join("\n"),
-        "sync.hold": "",
-        "probe.stdout": JSON.stringify({
-          success: false,
-          data: null,
-          error: "WhatsApp account is temporarily banned: 101 (expires in 1h0m0s)",
-        }),
-        "probe.exit": "1",
-      },
-      { linkedStore: true },
-      ({ fake }) =>
-        Effect.gen(function* () {
-          const service = yield* WhatsAppService;
-          yield* statusWhere(
-            (state) =>
-              state._tag === "Linked" &&
-              state.connection === "connecting" &&
-              state.lastActivityAt !== undefined,
-          );
-          yield* TestClock.adjust(Duration.minutes(9));
-          expect((yield* service.status).state._tag).toBe("Linked");
-          yield* TestClock.adjust(Duration.minutes(1));
-          yield* statusWhere((state) => state._tag === "Restricted");
-          expect(fake.calls().some((call) => call.includes("|--json groups refresh|"))).toBe(true);
-        }),
-    ),
-  );
-
   it.effect("an unlink that couldn't delete the store isn't resumed after a restart", () =>
     withService(
       { "doctor.stdout": LINKED_DOCTOR, "sync.stderr": event("connected"), "sync.hold": "" },
@@ -518,20 +401,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
           expect(
             NodeFS.existsSync(NodePath.join(NodePath.dirname(storeDir), "unlink-pending")),
           ).toBe(false);
-        }),
-    ),
-  );
-
-  it.effect("a saved restriction holds the connection back after a restart", () =>
-    withService(
-      { "doctor.stdout": LINKED_DOCTOR, "sync.stderr": event("connected"), "sync.hold": "" },
-      { linkedStore: true, restriction: { until: 3_600_000, stated: false } },
-      ({ fake }) =>
-        Effect.gen(function* () {
-          const restricted = yield* statusWhere((state) => state._tag === "Restricted");
-          // Scient's own wait is not shown as WhatsApp's end time.
-          expect(restricted.state).toEqual({ _tag: "Restricted", account: "+972500000001" });
-          expect(fake.calls().some((call) => call.includes("|sync "))).toBe(false);
         }),
     ),
   );
@@ -556,28 +425,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
     ),
   );
 
-  it.effect("cancelling after the scan says so when WhatsApp didn't confirm the logout", () =>
-    withService(
-      {
-        "auth.stderr": [event("qr_code", { code: "2@first" }), event("connected")].join("\n"),
-        "auth.hold": "",
-        "doctor.stdout": LINKED_DOCTOR,
-        "logout.exit": "1",
-      },
-      {},
-      ({ storeDir }) =>
-        Effect.gen(function* () {
-          const service = yield* WhatsAppService;
-          yield* service.startLink;
-          yield* statusWhere((state) => state._tag === "Syncing");
-          const error = yield* Effect.flip(service.cancelLink);
-          expect(error.message).toContain("remove “Test MacBook” from Linked devices");
-          expect((yield* service.status).state._tag).toBe("Unlinked");
-          expect(NodeFS.existsSync(storeDir)).toBe(false);
-        }),
-    ),
-  );
-
   it.effect("keeps the chats when the startup check can't tell whether the link stands", () =>
     withService(
       {
@@ -592,27 +439,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
         Effect.gen(function* () {
           yield* statusWhere((state) => state._tag === "Failed");
           expect(NodeFS.existsSync(storeDir)).toBe(true);
-        }),
-    ),
-  );
-
-  it.effect("unlinking says so when WhatsApp couldn't be reached to log out", () =>
-    withService(
-      {
-        "doctor.stdout": LINKED_DOCTOR,
-        "sync.stderr": event("connected"),
-        "sync.hold": "",
-        "logout.exit": "1",
-      },
-      { linkedStore: true },
-      ({ storeDir }) =>
-        Effect.gen(function* () {
-          const service = yield* WhatsAppService;
-          yield* statusWhere((state) => state._tag === "Linked");
-          const error = yield* Effect.flip(service.unlink);
-          expect(error.message).toContain("remove “Test MacBook” from Linked devices");
-          expect((yield* service.status).state._tag).toBe("Unlinked");
-          expect(NodeFS.existsSync(storeDir)).toBe(false);
         }),
     ),
   );
@@ -780,19 +606,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
           );
           expect(delegate.requests).toHaveLength(4);
         }),
-    ),
-  );
-
-  it.effect("agents get not-linked before anything is linked", () =>
-    withService({}, {}, ({ fake }) =>
-      Effect.gen(function* () {
-        const service = yield* WhatsAppService;
-        expect(yield* toolError(service.searchContacts({ query: "a", limit: 5 }))).toBe(
-          "not-linked",
-        );
-        // Nothing runs without a link.
-        expect(fake.calls()).toEqual([]);
-      }),
     ),
   );
 

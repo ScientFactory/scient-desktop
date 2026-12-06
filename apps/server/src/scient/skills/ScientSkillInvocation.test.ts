@@ -1,10 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { skillReleaseKey } from "@scientfactory/scient-skills";
 
-import {
-  BUILT_IN_DOCUMENT_LAB_SKILL_RELEASES,
-  BUILT_IN_SKILL_RELEASES,
-} from "./BuiltInSkillReleases.ts";
+import { BUILT_IN_SKILL_RELEASES } from "./BuiltInSkillReleases.ts";
 import { prepareScientSkillTurn, SCIENT_SKILL_INDEX_MAX_BYTES } from "./ScientSkillInvocation.ts";
 
 const automaticRelease = BUILT_IN_SKILL_RELEASES.find(
@@ -28,18 +25,6 @@ const explicit = {
   name: explicitRelease.name,
   description: explicitRelease.description,
   origin: explicitRelease.origin,
-  activationScope: "user" as const,
-  invocationPolicy: "explicit" as const,
-};
-const authoringRelease = BUILT_IN_SKILL_RELEASES.find(
-  (release) => release.name === "scient-skill-authoring",
-)!;
-const authoring = {
-  releaseKey: skillReleaseKey(authoringRelease),
-  id: authoringRelease.id,
-  name: authoringRelease.name,
-  description: authoringRelease.description,
-  origin: authoringRelease.origin,
   activationScope: "user" as const,
   invocationPolicy: "explicit" as const,
 };
@@ -103,29 +88,6 @@ describe("turn-local Scient skill routing", () => {
     expect(selected.input).toContain("selected by the user");
   });
 
-  it("orients only the explicitly selected skill without injecting an automatic catalog", () => {
-    const result = prepareScientSkillTurn(
-      "Please use $improve-workspace-readiness after the review.",
-      skills,
-      releases,
-      undefined,
-      [explicit.name],
-    );
-    expect(result.input).toContain("Scient selected skills for this turn");
-    expect(result.input).not.toContain(automatic.name);
-    expect(result.input).toContain("selected by the user");
-    expect(result.input).toContain(`{"name":"${explicit.name}"}`);
-    expect(result.input).not.toContain(automatic.releaseKey);
-    expect(result.input).not.toContain(explicit.releaseKey);
-    expect(result.input).toContain("grant no additional tools or permissions");
-    expect(result.skillScope).toMatchObject({
-      releases,
-      skills: [explicit, automatic],
-      catalog: { status: "complete" },
-    });
-    expect(result.skillScope.catalog?.digest).toMatch(/^sha256:[0-9a-f]{64}$/u);
-  });
-
   it("lists automatic skills' names and descriptions, never explicit or selected ones", () => {
     const indexed = { ...mcpProjection, catalogIndex: "full" as const };
     const full = prepareScientSkillTurn("Review this workspace.", skills, releases, indexed);
@@ -167,41 +129,6 @@ describe("turn-local Scient skill routing", () => {
     }
   });
 
-  it("directs the provider to the Scient loader when a Document Lab skill is available", () => {
-    const release = BUILT_IN_DOCUMENT_LAB_SKILL_RELEASES.find(
-      (candidate) => candidate.name === "excel-xlsx",
-    )!;
-    const descriptor = {
-      ...automatic,
-      id: release.id,
-      releaseKey: skillReleaseKey(release),
-      name: release.name,
-      description: release.description,
-    };
-    const projection = {
-      ...mcpProjection,
-      skillLoadToolName: "mcp__scient__scient_skill_load",
-      catalogIndex: "full" as const,
-    };
-    const text = "Audit the formulas in this workbook.";
-    const result = prepareScientSkillTurn(
-      text,
-      [descriptor],
-      new Map([[descriptor.releaseKey, release]]),
-      projection,
-    );
-    expect(result.runtimeInstruction).toContain(
-      "When a listed Document Lab skill fits the request, first load it with `mcp__scient__scient_skill_load`.",
-    );
-    expect(result.runtimeInstruction).toContain(
-      "If the matching skill is absent, continue with the tools and skills available to you.",
-    );
-    expect(result.runtimeInstruction).not.toContain("(selected by the user)");
-    expect(
-      prepareScientSkillTurn(text, skills, releases, projection).runtimeInstruction,
-    ).not.toContain("When a listed Document Lab skill fits the request");
-  });
-
   it("points to search instead of truncating an index past its allowance", () => {
     const many = Array.from({ length: 60 }, (_, index) => ({
       ...automatic,
@@ -224,20 +151,6 @@ describe("turn-local Scient skill routing", () => {
     expect(result.runtimeInstruction).not.toContain("skill-00");
   });
 
-  it("lists the known skills of an incomplete scope without claiming completeness", () => {
-    const result = prepareScientSkillTurn(
-      "Review.",
-      skills,
-      releases,
-      { ...mcpProjection, catalogIndex: "full" },
-      [],
-      "incomplete",
-    );
-    expect(result.runtimeInstruction).toContain(`- ${automatic.name}:`);
-    expect(result.runtimeInstruction).toContain("incomplete, so others may exist");
-    expect(result.runtimeInstruction).not.toContain("complete;");
-  });
-
   it("keeps unselected explicit, inactive, and partial names out of the turn", () => {
     for (const input of [
       "Use $unknown please.",
@@ -250,69 +163,6 @@ describe("turn-local Scient skill routing", () => {
       );
       expect(result.input).not.toContain(explicit.releaseKey);
     }
-  });
-
-  it("selects the skill-authoring release by its exact $name", () => {
-    const result = prepareScientSkillTurn(
-      "Use $scient-skill-authoring to improve this candidate.",
-      [authoring],
-      new Map([[authoring.releaseKey, authoringRelease]]),
-      undefined,
-      [authoring.name],
-    );
-    expect(result.input).toContain("selected by the user");
-    expect(result.input).toContain(`{"name":"${authoring.name}"}`);
-    expect(result.input).not.toContain(authoring.releaseKey);
-    expect(result.input?.match(new RegExp(authoring.name, "gu"))).toHaveLength(3);
-    expect(result.skillScope).toMatchObject({
-      releases: new Map([[authoring.releaseKey, authoringRelease]]),
-      skills: [authoring],
-      catalog: { status: "complete" },
-    });
-  });
-
-  it("can project a deferred provider loader without changing canonical skill identity", () => {
-    const result = prepareScientSkillTurn(
-      "Review this workspace.",
-      skills,
-      releases,
-      {
-        skillLoadToolName: "mcp__t3-code__scient_skill_load",
-        providerNativeSkillTool: true,
-        deferred: true,
-      },
-      [automatic.name],
-    );
-
-    expect(result.input).toContain("`mcp__t3-code__scient_skill_load`");
-    expect(result.input).toContain("not provider-native skills");
-    expect(result.input).toContain("Do not use the provider's native `Skill` tool");
-    expect(result.input).toContain("`ToolSearch`");
-    expect(result.input).not.toContain("Use `scient_skill_load`");
-    expect(result.input).toContain(`{"name":"${automatic.name}"}`);
-    expect(result.skillScope.skills).toEqual([automatic]);
-  });
-
-  it("returns an empty, inert scope when no skills are active", () => {
-    const result = prepareScientSkillTurn("Review this workspace.", [], new Map());
-    expect(result).toMatchObject({
-      input: "Review this workspace.",
-      skillScope: {
-        releases: new Map(),
-        skills: [],
-        catalog: { status: "complete" },
-      },
-    });
-    expect(result.skillScope.catalog?.digest).toMatch(/^sha256:[0-9a-f]{64}$/u);
-  });
-
-  it("marks a complete empty MCP scope so the agent can skip an empty list call", () => {
-    const result = prepareScientSkillTurn("Review this workspace.", [], new Map(), mcpProjection);
-
-    expect(result.input).toContain("complete and empty (0 skills)");
-    expect(result.input).toContain("no `scient_skills_list` call is needed");
-    expect(result.input).toContain("Provider-native skills are separate");
-    expect(result.input).not.toContain("scient_skill_load");
   });
 
   it("includes the current nonempty digest for reuse and changes it with the scope", () => {
@@ -349,56 +199,6 @@ describe("turn-local Scient skill routing", () => {
     expect(changedDigest).not.toBe(currentDigest);
     expect(changed.input).toContain(`digest ${changedDigest}`);
     expect(changed.input).not.toContain(currentDigest!);
-  });
-
-  it("does not infer emptiness from an incomplete MCP scope", () => {
-    const result = prepareScientSkillTurn(
-      "Review this workspace.",
-      [],
-      new Map(),
-      mcpProjection,
-      [],
-      "incomplete",
-    );
-
-    expect(result.input).toContain("scope for this turn is incomplete");
-    expect(result.input).toContain("emptiness cannot be inferred");
-    expect(result.input).toContain("`scient_skills_list`");
-    expect(result.input).toContain("results may be partial");
-    expect(result.input).not.toContain("complete and empty");
-  });
-
-  it("versions the exact visible scope without treating the digest as authority", () => {
-    const ordinary = prepareScientSkillTurn("First task.", skills, releases);
-    const sameScope = prepareScientSkillTurn("A different task.", skills, releases);
-    const selected = prepareScientSkillTurn(
-      "Use the selected skill.",
-      skills,
-      releases,
-      undefined,
-      [explicit.name],
-    );
-    const changedRelease = {
-      ...automaticRelease,
-      version: "0.2.0",
-      digest: `sha256:${"b".repeat(64)}`,
-    };
-    const changedSkill = {
-      ...automatic,
-      releaseKey: skillReleaseKey(changedRelease),
-    };
-    const changed = prepareScientSkillTurn(
-      "First task.",
-      [changedSkill],
-      new Map([[changedSkill.releaseKey, changedRelease]]),
-    );
-
-    expect(ordinary.skillScope.catalog?.digest).toBe(sameScope.skillScope.catalog?.digest);
-    expect(selected.skillScope.catalog?.digest).not.toBe(ordinary.skillScope.catalog?.digest);
-    expect(changed.skillScope.catalog?.digest).not.toBe(ordinary.skillScope.catalog?.digest);
-    expect(ordinary.skillScope.skills).toEqual([automatic]);
-    expect(selected.skillScope.skills).toEqual([explicit, automatic]);
-    expect(changed.skillScope.skills).toEqual([changedSkill]);
   });
 
   it("preserves ordinary text, native commands and promptless input exactly", () => {

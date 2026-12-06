@@ -55,7 +55,7 @@ export function accountConnectorOptions(
   };
 }
 
-export const pollClaudeAccountServers = Effect.fn("pollClaudeAccountServers")(function* <E>(
+const pollClaudeAccountServers = Effect.fn("pollClaudeAccountServers")(function* <E>(
   sample: () => Effect.Effect<ReadonlyArray<ClaudeMcpServerReport>, E>,
 ) {
   let previous: string | undefined;

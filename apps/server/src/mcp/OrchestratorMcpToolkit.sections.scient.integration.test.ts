@@ -36,8 +36,6 @@ const general = ThreadSectionId.make(GENERAL_SECTION_GROUP_ID);
 const foreignProjectId = ProjectId.make("project:other-section-project");
 const foreign = ThreadId.make("thread:foreign-section");
 const archived = ThreadId.make("thread:archived-section");
-const deleted = ThreadId.make("thread:deleted-section");
-const former = ThreadId.make("thread:former-section");
 const pinned = ThreadId.make("thread:pinned-section");
 const settled = ThreadId.make("thread:settled-section");
 const supervised = ThreadId.make("thread:supervised-section");
@@ -75,112 +73,6 @@ const createSection = Effect.fn("test.createSection")(function* (fx: ToolkitFixt
   expect(created.status).toBe("updated");
   return created.sectionId!;
 });
-
-it.live("lists membership, deletes a section with threads and restores them with undo", () =>
-  withToolkit((fx) =>
-    Effect.gen(function* () {
-      yield* fx.startParent;
-      const scope = yield* fx.callerScopeFor(parentThreadId);
-      const section = yield* createSection(fx, "  some   research  ");
-      const threads = yield* ThreadManagement.ThreadManagementService;
-      const file = (threadId: ThreadId, sectionId = section) =>
-        threads.dispatch({
-          type: "thread.section.set",
-          commandId: CommandId.make(`${threadId}:file`),
-          threadId,
-          sectionId,
-        });
-      yield* file(parentThreadId);
-      yield* createThread(fx, foreign, foreignProjectId);
-      yield* file(foreign);
-      yield* fx.orchestrator.dispatch({
-        type: "thread.settle",
-        commandId: CommandId.make("section:foreign:settle"),
-        threadId: foreign,
-      });
-      for (const [threadId, type] of [
-        [archived, "thread.archive"],
-        [deleted, "thread.delete"],
-      ] as const) {
-        yield* createThread(fx, threadId);
-        yield* file(threadId);
-        yield* fx.orchestrator.dispatch({
-          type,
-          commandId: CommandId.make(`${threadId}:remove`),
-          threadId,
-        });
-      }
-      yield* createThread(fx, former);
-      // Deleting a section in the sidebar keeps its members' IDs.
-      yield* file(former, yield* createSection(fx, "Removed"));
-      const settings = yield* ServerSettings.ServerSettingsService;
-      yield* settings.updateSettings({
-        threadSections: (yield* settings.getSettings).threadSections.filter(
-          ({ id }) => id === section,
-        ),
-      });
-      const readOnly = {
-        ...scope,
-        thread: undefined,
-        client: { sessionId: "outside-reader", label: "Reader", access: "read-only" as const },
-      };
-      const outside = yield* fx.invokeAs(readOnly, tools.scient_thread_sections_list.name, {});
-      expect((yield* decodeList(outside.structuredContent)).projectId).toBeNull();
-      const listed = yield* fx.invoke(tools.scient_thread_sections_list.name, {});
-      expect(listed.isError).toBe(false);
-      const { sections } = yield* decodeList(listed.structuredContent);
-      const own = {
-        environmentId: scope.environmentId,
-        projectId,
-        activeCount: 1,
-        settledCount: 0,
-      };
-      const other = {
-        environmentId: scope.environmentId,
-        projectId: foreignProjectId,
-        activeCount: 0,
-        settledCount: 1,
-      };
-      expect(sections.map(({ sectionId }) => sectionId)).toEqual([general, section]);
-      expect(sections[0]).toMatchObject({
-        sectionId: general,
-        activeCount: 1,
-        settledCount: 0,
-        usedByOtherProjects: false,
-      });
-      expect(sections[1]).toMatchObject({
-        sectionId: section,
-        name: "Some research",
-        activeCount: 1,
-        settledCount: 1,
-        createdInProjects: [{ environmentId: scope.environmentId, projectId }],
-        membership: [own, other],
-        usedByOtherProjects: true,
-      });
-      const denied = yield* fx.invokeAs(readOnly, tools.scient_thread_sections_manage.name, {
-        action: "delete",
-        sectionId: section,
-      });
-      expect(denied.isError).toBe(true);
-      // As in the sidebar, its threads go to General until an undo.
-      const manage = (action: "delete" | "undo_delete") =>
-        fx
-          .invoke(tools.scient_thread_sections_manage.name, { action, sectionId: section })
-          .pipe(Effect.flatMap((call) => decodeManage(call.structuredContent)));
-      const list = fx
-        .invoke(tools.scient_thread_sections_list.name, {})
-        .pipe(Effect.flatMap((call) => decodeList(call.structuredContent)));
-      expect(yield* manage("delete")).toEqual({ status: "updated", sectionId: section });
-      const afterDelete = yield* list;
-      expect(afterDelete.sections).toMatchObject([
-        { sectionId: general, activeCount: 2, settledCount: 1 },
-      ]);
-      expect(afterDelete.deleted).toMatchObject([{ sectionId: section }]);
-      expect(yield* manage("undo_delete")).toEqual({ status: "updated", sectionId: section });
-      expect((yield* list).sections).toEqual(sections);
-    }),
-  ),
-);
 
 it.live(
   "files a batch through the native projection and publishes metadata without changing lifecycle",

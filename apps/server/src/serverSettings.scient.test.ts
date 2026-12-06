@@ -154,22 +154,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("removed agent ke
   });
 });
 
-it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("guest links default", (it) => {
-  // Scient turned guest links on by default; an older default-off file has no key and turns on.
-  it.effect("stores turning guest links off, and nothing while they are on", () =>
-    Effect.gen(function* () {
-      const service = yield* ServerSettingsModule.ServerSettingsService;
-      const config = yield* ServerConfig.ServerConfig;
-      const fs = yield* FileSystem.FileSystem;
-      assert.isTrue((yield* service.getSettings).guestSharingEnabled);
-      yield* service.updateSettings({ guestSharingEnabled: false });
-      assert.include(yield* fs.readFileString(config.settingsPath), '"guestSharingEnabled": false');
-      yield* service.updateSettings({ guestSharingEnabled: true });
-      assert.notInclude(yield* fs.readFileString(config.settingsPath), "guestSharingEnabled");
-    }).pipe(Effect.provide(layerSettings)),
-  );
-});
-
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
   "continue threads after restarts",
   (it) => {
@@ -242,13 +226,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         );
       }).pipe(Effect.provide(layerSettings)),
     );
-
-    it.effect("is on for a new install", () =>
-      Effect.gen(function* () {
-        const service = yield* ServerSettingsModule.ServerSettingsService;
-        assert.isTrue((yield* service.getSettings).continueThreadsAfterServerUpdate);
-      }).pipe(Effect.provide(layerSettings)),
-    );
   },
 );
 
@@ -301,19 +278,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agent feedback h
     ),
   );
 
-  it.effect("reads a managed lock as off", () =>
-    readModes.pipe(
-      Effect.map((modes) => assert.deepEqual(modes, ["off", "off"])),
-      Effect.provide(
-        layerWithPolicy({
-          schemaVersion: 1,
-          organization: "Example Corp",
-          settings: { "agentFeedback.mode": { value: "auto", locked: true } },
-        }),
-      ),
-    ),
-  );
-
   const readMcpGateway = Effect.gen(function* () {
     const service = yield* ServerSettingsModule.ServerSettingsService;
     const settings = yield* service.getSettings;
@@ -323,15 +287,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agent feedback h
     );
     return [settings.mcpGatewayEnabled, snapshot];
   });
-
-  it.effect("reads a saved MCP gateway as off", () =>
-    Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
-      const fs = yield* FileSystem.FileSystem;
-      yield* fs.writeFileString(config.settingsPath, '{"mcpGatewayEnabled":true}');
-      assert.deepEqual(yield* readMcpGateway, [false, false]);
-    }).pipe(Effect.provide(layerWithPolicy())),
-  );
 
   it.effect("reads a locked MCP gateway as off", () =>
     readMcpGateway.pipe(

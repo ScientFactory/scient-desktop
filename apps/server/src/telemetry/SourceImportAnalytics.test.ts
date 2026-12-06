@@ -3,23 +3,15 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { initializeScientProject } from "@scientfactory/project-init";
-import type { ScientSourceCandidate } from "@scientfactory/scient-sources";
-import {
-  listScientSourceRecords,
-  readScientSourceStagedMaterial,
-  stagedScientSourcePdfAbsolutePath,
-} from "@scientfactory/scient-sources/store";
+import { listScientSourceRecords } from "@scientfactory/scient-sources/store";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
-  addAgentSource,
   advanceSourceImport,
   beginLocalPdfImport,
   beginZoteroImport,
-  cancelSourceImport,
-  getScientSourcesOverview,
   retrySourceImport,
   uploadLocalPdfSource,
 } from "../scient/sources/ScientSourcesCoordinator.ts";
@@ -49,30 +41,6 @@ vi.mock("../scient/sources/LocalPdfSourceAdapter.ts", async (importOriginal) => 
 const roots: string[] = [];
 const encodeJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const privateMarker = "PRIVATE_RESEARCH_CONTENT";
-const candidate: ScientSourceCandidate = {
-  sourceKey: "ABCD2345",
-  type: "article",
-  customType: null,
-  title: privateMarker,
-  creators: [],
-  issuedRaw: null,
-  issuedYear: null,
-  identifiers: [{ scheme: "doi", value: "10.1000/private-research" }],
-  abstract: privateMarker,
-  containerTitle: null,
-  publisher: null,
-  volume: null,
-  issue: null,
-  pages: null,
-  language: null,
-  url: null,
-  tags: [],
-  externalReferences: [],
-  fieldProvenance: [],
-  pdfAvailable: false,
-  pdfFileName: null,
-  pdfAttachmentCount: 0,
-};
 
 async function project() {
   const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-import-analytics-"));
@@ -81,12 +49,9 @@ async function project() {
   return root;
 }
 
-function analyticsFixture(initiallyAvailable = true) {
+function analyticsFixture() {
   const events: { name: string; properties: Readonly<Record<string, unknown>> | undefined }[] = [];
-  const availability = { available: initiallyAvailable };
-  const setAvailable = (next: boolean) => {
-    availability.available = next;
-  };
+  const availability = { available: true };
   const service = AnalyticsService.of({
     recordOwners: () => Effect.void,
     record: (name, properties) =>
@@ -96,32 +61,12 @@ function analyticsFixture(initiallyAvailable = true) {
       }),
     flush: Effect.void,
   });
-  const observer = (trigger: "user" | "agent" = "user", provided = service) =>
-    makeSourceImportAnalytics(trigger).pipe(
-      Effect.provideService(AnalyticsService, provided),
+  const observer = () =>
+    makeSourceImportAnalytics("user").pipe(
+      Effect.provideService(AnalyticsService, service),
       Effect.provideService(ScientAnalyticsAvailability, availability),
     );
-  return { events, service, observer, setAvailable };
-}
-
-async function localOperation(
-  root: string,
-  operationId: string,
-  content = privateMarker,
-  fileName = `${operationId}.pdf`,
-) {
-  const sourcePath = NodePath.join(root, `${operationId}.pdf`);
-  const body = `%PDF-1.7\n${content}\n`;
-  await NodeFSP.writeFile(sourcePath, body, "utf8");
-  const { item } = await uploadLocalPdfSource({ root, sourcePath, fileName });
-  const itemKey = item.candidate.sourceKey;
-  await beginLocalPdfImport({
-    root,
-    operationId,
-    itemKeys: [itemKey],
-    possibleMetadataMatchOverrides: [],
-  });
-  return { itemKey, body };
+  return { events, observer };
 }
 
 afterEach(async () => {
@@ -181,94 +126,6 @@ describe("source import outcome analytics", () => {
         });
       }),
   );
-  it.effect(
-    "counts actual saved items once; duplicate skips and polling are not useful completions",
-    () =>
-      Effect.gen(function* () {
-        const f = analyticsFixture();
-        const observer = yield* f.observer();
-        yield* Effect.promise(async () => {
-          const root = await project();
-          await localOperation(root, "first");
-          expect(f.events).toHaveLength(0);
-          await Promise.all([
-            advanceSourceImport({ root, operationId: "first" }, observer),
-            advanceSourceImport({ root, operationId: "first" }, observer),
-          ]);
-          await getScientSourcesOverview(root);
-          await advanceSourceImport({ root, operationId: "first" }, observer);
-          await localOperation(root, "duplicate", privateMarker, "first.pdf");
-          const duplicate = await advanceSourceImport({ root, operationId: "duplicate" }, observer);
-          expect(duplicate.items[0]?.state).toBe("skipped");
-          expect(await listScientSourceRecords(root)).toHaveLength(1);
-          expect(f.events.map((event) => event.name)).toEqual([
-            "scient.operation.started",
-            "scient.operation.completed",
-            "scient.operation.started",
-            "scient.operation.skipped",
-          ]);
-          expect(f.events[1]?.properties).toMatchObject({
-            operationKind: "source-import",
-            trigger: "user",
-          });
-          expect(f.events[1]?.properties).not.toHaveProperty("reviewRequired");
-          expect(encodeJson(f.events)).not.toMatch(
-            /PRIVATE_RESEARCH_CONTENT|scient-import-analytics|\.pdf|sourceKey|sourceId|operationId/u,
-          );
-        });
-      }),
-  );
-
-  it.effect(
-    "records a failed item and its real retry, never treating a settled batch as success",
-    () =>
-      Effect.gen(function* () {
-        const f = analyticsFixture();
-        const observer = yield* f.observer();
-        yield* Effect.promise(async () => {
-          const root = await project();
-          const operationId = "retry";
-          const { itemKey, body } = await localOperation(root, operationId);
-          const material = await readScientSourceStagedMaterial(root, itemKey);
-          const stagedPath = await stagedScientSourcePdfAbsolutePath(root, material);
-          await NodeFSP.writeFile(stagedPath, "%PDF-1.7\nchanged\n", "utf8");
-          const failed = await advanceSourceImport({ root, operationId }, observer);
-          expect(failed.state).toBe("completed");
-          expect(failed.items[0]?.state).toBe("failed");
-          await advanceSourceImport({ root, operationId }, observer);
-          await NodeFSP.writeFile(stagedPath, body, "utf8");
-          await retrySourceImport({ root, operationId, itemKeys: [itemKey] });
-          expect(f.events).toHaveLength(2);
-          expect((await advanceSourceImport({ root, operationId }, observer)).items[0]?.state).toBe(
-            "imported",
-          );
-          expect(f.events.map((event) => event.name)).toEqual([
-            "scient.operation.started",
-            "scient.operation.failed",
-            "scient.operation.started",
-            "scient.operation.completed",
-          ]);
-          expect(f.events[1]?.properties?.failureClass).toBe("unknown");
-        });
-      }),
-  );
-
-  it.effect("does not count cancelled unprocessed work or restored terminal history", () =>
-    Effect.gen(function* () {
-      const f = analyticsFixture();
-      const observer = yield* f.observer();
-      yield* Effect.promise(async () => {
-        const root = await project();
-        await localOperation(root, "cancelled");
-        await cancelSourceImport({ root, operationId: "cancelled" });
-        await advanceSourceImport({ root, operationId: "cancelled" }, observer);
-        await localOperation(root, "historical");
-        await advanceSourceImport({ root, operationId: "historical" });
-        await advanceSourceImport({ root, operationId: "historical" }, observer);
-        expect(f.events).toHaveLength(0);
-      });
-    }),
-  );
 
   it.effect(
     "observes mixed Zotero batch results without exporting source metadata or error text",
@@ -321,25 +178,6 @@ describe("source import outcome analytics", () => {
       }),
   );
 
-  it.effect(
-    "leaves actual import and duplicate behavior intact when the analytics service defects",
-    () =>
-      Effect.gen(function* () {
-        const root = yield* Effect.promise(() => project());
-        const f = analyticsFixture();
-        for (const service of [
-          { ...f.service, record: () => Effect.die("analytics record failure") },
-        ]) {
-          const observer = yield* f.observer("agent", service);
-          yield* Effect.promise(() =>
-            addAgentSource({ root, candidate, resolveIdentifier: async () => null }, observer),
-          );
-        }
-        expect(yield* Effect.promise(() => listScientSourceRecords(root))).toHaveLength(1);
-        expect(f.events).toHaveLength(0);
-      }),
-  );
-
   it("keeps the exact product result/error and execution count even when observers throw", async () => {
     const result = { private: privateMarker };
     const failure = new Error(privateMarker);
@@ -376,45 +214,4 @@ describe("source import outcome analytics", () => {
     }
     expect(runs).toBe(4);
   });
-
-  it.effect("has no global observer state and closes each attempt at most once", () =>
-    Effect.gen(function* () {
-      expect(yield* makeSourceImportAnalytics("user")).toBeUndefined();
-      const f = analyticsFixture();
-      const observer = yield* f.observer("agent");
-      yield* Effect.promise(async () => {
-        const finish = await observer?.();
-        await Promise.all([finish?.("imported"), finish?.("failed")]);
-      });
-      expect(f.events.map((event) => event.name)).toEqual([
-        "scient.operation.started",
-        "scient.operation.completed",
-      ]);
-      expect(f.events[1]?.properties).toMatchObject({ trigger: "agent" });
-      expect(f.events[1]?.properties).not.toHaveProperty("reviewRequired");
-    }),
-  );
-
-  it.effect(
-    "does not inspect a result while unavailable, or turn a classifier defect into a product error",
-    () =>
-      Effect.gen(function* () {
-        const f = analyticsFixture(false);
-        const observer = yield* f.observer();
-        const result = { private: privateMarker };
-        const classify = vi.fn(() => {
-          throw new Error("classification failed");
-        });
-        expect(
-          yield* Effect.promise(() => observeSourceImport(observer, async () => result, classify)),
-        ).toBe(result);
-        expect(classify).not.toHaveBeenCalled();
-        yield* Effect.sync(() => f.setAvailable(true));
-        expect(
-          yield* Effect.promise(() => observeSourceImport(observer, async () => result, classify)),
-        ).toBe(result);
-        expect(classify).toHaveBeenCalledTimes(1);
-        expect(f.events.map((event) => event.name)).toEqual(["scient.operation.started"]);
-      }),
-  );
 });

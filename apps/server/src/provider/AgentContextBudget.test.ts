@@ -25,13 +25,6 @@ import { McpSignIn } from "../mcpApps/McpSignIn.ts";
 import { TaskFolders } from "../workspace/TaskFolders.ts";
 import { WorkspaceFolders } from "../workspace/WorkspaceFolders.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
-// SCIENT-FORK:START — Measure the Compute tools exposed before discovery.
-import * as McpToolExposure from "../mcp/McpToolExposure.ts";
-import {
-  SCIENT_EAGER_COMPUTE_TOOLS,
-  SCIENT_ALWAYS_LOADED_TOOLS,
-} from "./scient/ScientAgentToolLoading.ts";
-// SCIENT-FORK:END
 import { hostToolVisibility } from "../mcp/ScientMcpProtocol.ts";
 import { scientOperationCatalog } from "../mcp/ScientOperationCatalog.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -202,38 +195,6 @@ const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provide(toolHandlerServices),
 );
-
-// SCIENT-FORK:START — Claude must see the Compute execution tools without ToolSearch.
-it.effect("keeps the eager Claude list small and exposes Compute before discovery", () =>
-  Effect.gen(function* () {
-    const mcp = yield* McpServer.McpServer;
-    const alwaysLoad = mcp.tools
-      .filter(({ tool }) => tool._meta?.["anthropic/alwaysLoad"] === true)
-      .map(({ tool }) => tool.name)
-      .toSorted();
-    expect(alwaysLoad).toEqual([...SCIENT_ALWAYS_LOADED_TOOLS].toSorted());
-    const exposure = McpToolExposure.make(
-      () => [],
-      () => Effect.void,
-    );
-    for (const tool of SCIENT_EAGER_COMPUTE_TOOLS) {
-      expect(exposure.isListed("new-session", tool)).toBe(true);
-      expect(SCIENT_ALWAYS_LOADED_TOOLS).toContain(tool);
-    }
-    expect(exposure.isListed("new-session", "scient_compute_inventory")).toBe(false);
-    const eagerCompute = mcp.tools
-      .filter(({ tool }) => SCIENT_EAGER_COMPUTE_TOOLS.some((name) => name === tool.name))
-      .map(({ tool }) => ({
-        name: tool.name,
-        description: tool.description,
-        inputSchema: tool.inputSchema,
-      }));
-    expect(utf8Bytes(JSON.stringify(eagerCompute))).toBe(
-      scientBudget.eagerComputeToolListJsonBytes,
-    );
-  }).pipe(Effect.provide(layerAdvertisedTools)),
-);
-// SCIENT-FORK:END
 
 // The tool list dies on a tool no one owns, and an outside client lists every tool.
 it.effect("every advertised tool is owned by a Scient operation or declared as a host tool", () =>

@@ -193,7 +193,7 @@ import Migration0136 from "./Migrations/136_WorkflowRunResultPreviews.ts";
 import { validateScientMigrationLedger } from "./scientMigrationLedger.ts";
 // SCIENT-FORK:END
 
-export const migrationEntries = [
+const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
   [2, "OrchestrationCommandReceipts", Migration0002],
   [3, "CheckpointDiffBlobs", Migration0003],

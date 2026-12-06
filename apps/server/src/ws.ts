@@ -471,11 +471,11 @@ const resolveDiscoveryForConfig = <A, E, R>(
   );
 
 // SCIENT-FORK: retained config discovery acceptance checks the real bounded wait.
-export const resolveAvailableEditorsForConfig = <A, E, R>(
+const resolveAvailableEditorsForConfig = <A, E, R>(
   discovery: Effect.Effect<ReadonlyArray<A>, E, R>,
 ) => resolveDiscoveryForConfig(discovery, () => []);
 
-export const resolveFileManagerRevealKindForConfig = <E, R>(
+const resolveFileManagerRevealKindForConfig = <E, R>(
   discovery: Effect.Effect<FileManagerRevealKind | undefined, E, R>,
 ) => resolveDiscoveryForConfig(discovery, () => undefined);
 
@@ -977,7 +977,6 @@ function projectFileFailureContext(
 }
 
 // Middleware added later wraps middleware added earlier, so instrumentation wraps authorization.
-export { coalesceProviderStatusUpdates };
 const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation);
 
 function toAuthAccessStreamEvent(

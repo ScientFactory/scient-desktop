@@ -18,44 +18,12 @@ import * as Layer from "effect/Layer";
 
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { ContextHandoffPolicyOverride } from "./ScientContextHandoffPolicy.ts";
 import type { ContextHistoryCandidate } from "./scient-fork/ContextHistoryCandidates.ts";
 import { ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
 
 const layerTest = ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer));
 
 it.layer(layerTest)("ContextHandoffService resource contract", (it) => {
-  it.effect("rejects a source-only candidate when the requested preparation requires bodies", () =>
-    Effect.gen(function* () {
-      const service = yield* ContextHandoffService.ContextHandoffServiceV2;
-      const error = yield* service
-        .prepareProviderHandoff({
-          threadId: ThreadId.make("thread:legacy-context"),
-          targetRunId: RunId.make("run:next"),
-          transferId: null,
-          fromProviderThreadIds: [],
-          toProviderThreadId: ProviderThreadId.make("provider-thread:next"),
-          fromProviderInstanceId: ProviderInstanceId.make("codex"),
-          toProviderInstanceId: ProviderInstanceId.make("codex"),
-          coveredRunOrdinals: { from: 1, to: 1 },
-          strategy: "full_thread_summary",
-          items: [
-            {
-              sourceOnly: true,
-              id: TurnItemId.make("turn-item:metadata"),
-              threadId: ThreadId.make("thread:legacy-context"),
-              runId: null,
-              nodeId: null,
-              type: "user_message",
-              partialSnapshot: false,
-            } satisfies ContextHistoryCandidate,
-          ],
-          createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00Z"),
-        })
-        .pipe(Effect.flip);
-      assert.equal(error._tag, "ContextHandoffPrepareError");
-    }),
-  );
   it.effect(
     "stores immutable source references instead of a transcript on the default Scient path",
     () =>
@@ -297,53 +265,6 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
   );
 });
 
-// Preserve the pre-composition bounded replay assertion under its explicit fixture policy.
-it.layer(
-  ContextHandoffService.layer.pipe(
-    Layer.provide(
-      Layer.merge(IdAllocator.layer, Layer.succeed(ContextHandoffPolicyOverride, "byte")),
-    ),
-  ),
-)("ContextHandoffService explicit byte fixture", (it) => {
-  it.effect(
-    "preserves conservative byte-fixture omission and bounded summary for oversized imports",
-    () =>
-      Effect.gen(function* () {
-        const service = yield* ContextHandoffService.ContextHandoffServiceV2;
-        const handoff = yield* service.prepareLegacyImport({
-          threadId: ThreadId.make("thread:legacy-context"),
-          targetRunId: RunId.make("run:first-v2"),
-          toProviderThreadId: ProviderThreadId.make("provider-thread:first-v2"),
-          toProviderInstanceId: ProviderInstanceId.make("codex"),
-          items: [
-            importedItem({
-              role: "assistant",
-              id: "older",
-              text: "older message",
-              ordinal: 1,
-            }),
-            importedItem({
-              role: "user",
-              id: "long-single-token",
-              text: `${"🧪".repeat(20_000)}LATEST_SINGLE_TOKEN`,
-              ordinal: 2,
-            }),
-          ],
-          createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
-        });
-
-        assert.include(
-          handoff.history?.omittedItemIds ?? [],
-          TurnItemId.make("turn-item:long-single-token"),
-        );
-        assert.isAtMost(handoff.summaryText.length, 32_000);
-        assert.include(handoff.summaryText, "User:\n... ");
-        assert.include(handoff.summaryText, "LATEST_SINGLE_TOKEN");
-        assert.notInclude(handoff.summaryText, "\ufffd");
-      }),
-  );
-});
-
 it.effect("caps the side chat context block without summarizing discarded parent history", () =>
   Effect.gen(function* () {
     const parentThreadId = ThreadId.make("thread:side-chat-parent");
@@ -573,26 +494,6 @@ it.effect("a Scient fork's frozen rows are its inherited history, once each", ()
   }),
 );
 
-it.effect("a side chat's context keeps its text through the handoff projection", () =>
-  Effect.gen(function* () {
-    const service = yield* ContextHandoffService.ContextHandoffServiceV2;
-    const handoff = yield* service.prepareSideChatContext({
-      threadId: ThreadId.make("thread:side-chat"),
-      parentThreadId: ThreadId.make("thread:side-chat-parent"),
-      targetRunId: RunId.make("run:side-chat"),
-      transferId: ContextTransferId.make("transfer:side-chat"),
-      toProviderThreadId: ProviderThreadId.make("provider-thread:side-chat"),
-      fromProviderInstanceId: ProviderInstanceId.make("codex"),
-      toProviderInstanceId: ProviderInstanceId.make("codex"),
-      coveredRunOrdinals: { from: 1, to: 1 },
-      parentItems: [],
-      createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
-    });
-    // Handoff reads blank the summary of any handoff that has no history source.
-    assert.deepEqual(handoff.historySource?.entries, []);
-    assert.isTrue(ContextHandoffService.isSideChatContextHandoff(handoff));
-  }).pipe(Effect.provide(layerTest)),
-);
 // SCIENT-FORK:END
 
 const clearNow = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");

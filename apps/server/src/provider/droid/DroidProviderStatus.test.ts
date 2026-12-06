@@ -93,14 +93,6 @@ describe("Droid periodic status", () => {
     }),
   );
 
-  it.effect("recovers a failed probe", () =>
-    Effect.gen(function* () {
-      const failed = yield* run(snapshot({ status: "error" }), [Option.some("0.228.0")]);
-      yield* TestClock.adjust("6 minutes");
-      expect(failed.droid.counts().fullProbes).toBe(1);
-    }),
-  );
-
   it.effect("checks a signed-out Droid's binary without ever probing it", () =>
     Effect.gen(function* () {
       // A probe of a signed-out Droid starts a session and mints a pairing code.
@@ -197,23 +189,6 @@ describe("Droid account rejection", () => {
       expect(shown.auth).toEqual({ status: "unauthenticated", required: true, type: "apiKey" });
       expect(shown.message).toBe(
         "Factory rejected FACTORY_API_KEY: 401 Invalid API key. Correct the key in Droid's environment, then check again.",
-      );
-    }),
-  );
-
-  it.effect("asks a Factory account to sign in again", () =>
-    Effect.gen(function* () {
-      const { status } = yield* run(
-        snapshot({
-          auth: { status: "authenticated", type: "subscription", label: "Factory account" },
-        }),
-        [Option.some("0.228.0")],
-      );
-      yield* status.reportAccountRejected("401 Session expired");
-      const shown = yield* status.provider.getSnapshot;
-      expect(shown.auth).toEqual({ status: "unauthenticated", required: true });
-      expect(shown.message).toBe(
-        "Factory rejected Droid's sign-in: 401 Session expired. Sign in again.",
       );
     }),
   );

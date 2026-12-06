@@ -267,7 +267,7 @@ export const make = Effect.fn("ScientAgentBackgroundRuntime.make")(function* () 
 });
 
 /** How ready a provider was when the user first picked it. */
-export function firstPickState(provider: ServerProvider): {
+function firstPickState(provider: ServerProvider): {
   readonly state: "ready" | "in_progress" | "failed" | "not_started";
   readonly percent?: number;
 } {

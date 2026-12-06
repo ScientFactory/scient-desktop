@@ -314,7 +314,7 @@ type ExecutionSourceMap = NonNullable<ComputeDiagnosticContext["executionSources
 type ExecutionSourceEntry =
   ExecutionSourceMap extends ReadonlyMap<string, infer Value> ? Value : never;
 
-export function recordExecutionSource(
+function recordExecutionSource(
   previous: ExecutionSourceMap,
   executionId: ComputeExecutionId,
   entry: ExecutionSourceEntry,

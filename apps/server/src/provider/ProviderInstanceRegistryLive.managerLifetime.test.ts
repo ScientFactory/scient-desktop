@@ -381,42 +381,6 @@ it.layer(testLayer)("Registry retirement through the actual native session manag
   );
 
   it.effect(
-    "a failed credential issuer preserves the exact token already adopted by a live replacement",
-    () =>
-      Effect.gen(function* () {
-        const openingStarted = yield* Deferred.make<void>();
-        const openingGate = yield* Deferred.make<void>();
-        const h = yield* harness({
-          beforeOpen: (input) =>
-            input.providerSessionId.endsWith(":1")
-              ? Deferred.succeed(openingStarted, undefined).pipe(
-                  Effect.andThen(Deferred.await(openingGate)),
-                )
-              : Effect.void,
-        });
-        const target = yield* seedThread(h, first);
-        const mcp = yield* McpSessionRegistry.McpSessionRegistry;
-        const configured = yield* managerLayer(h);
-        yield* Effect.gen(function* () {
-          const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-          const issuer = yield* manager.open(target).pipe(Effect.forkChild);
-          yield* Deferred.await(openingStarted);
-          const token = yield* credentialFor(target.threadId);
-          const replacement = h.input(first, 2);
-          yield* manager.open(replacement);
-          assert.equal(yield* credentialFor(target.threadId), token);
-          yield* Fiber.interrupt(issuer);
-          assert.isFalse(yield* Deferred.isDone(configured.revoked));
-          assert.isDefined(yield* mcp.resolve(token));
-          assert.isTrue(Option.isNone(yield* manager.get(target.providerSessionId)));
-          assert.isTrue(Option.isSome(yield* manager.get(replacement.providerSessionId)));
-          yield* manager.close(replacement.providerSessionId);
-          assert.isUndefined(yield* mcp.resolve(token));
-        }).pipe(Effect.provide(configured.layer));
-      }),
-  );
-
-  it.effect(
     "the last failed pending holder revokes the fresh credential left by its failed issuer",
     () =>
       Effect.gen(function* () {

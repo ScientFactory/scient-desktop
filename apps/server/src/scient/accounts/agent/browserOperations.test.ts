@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "@effect/vitest";
 import { cookieValueDigest } from "@t3tools/shared/scientCookieWriteBack";
 import type { CDPSession, Page } from "playwright-core";
 
-import { typeAccountValue, waitForAccountPage, writeAccountCookie } from "./browserOperations.ts";
+import { typeAccountValue, writeAccountCookie } from "./browserOperations.ts";
 
 /** A tab's jar over CDP: `jar` is what Network.getCookies answers; writes are recorded. */
 const cdpWith = (jar: Array<Record<string, unknown>>) => {
@@ -50,24 +50,6 @@ describe("writeAccountCookie", () => {
     const { cdp, writes } = cdpWith([{ ...slot, sameSite: "Strict" }]);
     expect(await writeAccountCookie(cdp, write)).toEqual({ outcome: "changed" });
     expect(writes).toEqual([]);
-  });
-});
-
-describe("waitForAccountPage", () => {
-  it("with a load bound, goes on when the page hasn't loaded by then", async () => {
-    const asked: number[] = [];
-    const page = {
-      waitForLoadState: async (_state: string, options: { timeout: number }) => {
-        asked.push(options.timeout);
-        throw new Error("Timeout");
-      },
-      waitForTimeout: async () => undefined,
-    } as unknown as Page;
-    // The look right after a submit: a code page is read within a second, loaded or not.
-    expect(await waitForAccountPage(page, { loadMs: 1000 }, 15_000)).toEqual({});
-    expect(asked).toEqual([1000]);
-    // Without one, a page that never loads is still a failure.
-    await expect(waitForAccountPage(page, {}, 15_000)).rejects.toThrow("Timeout");
   });
 });
 

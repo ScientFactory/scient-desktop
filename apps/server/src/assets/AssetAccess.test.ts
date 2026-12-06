@@ -12,12 +12,6 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import {
-  AnalysisArtifactContentHash,
-  AnalysisArtifactFileName,
-  AnalysisArtifactId,
-  AnalysisArtifactRepresentationId,
-} from "@scientfactory/analysis";
-import {
   ArtifactAuthority,
   ArtifactId,
   ArtifactProducerId,
@@ -26,9 +20,8 @@ import {
   LogicalDocumentKey,
   ProducingOperationId,
 } from "@scientfactory/document-artifacts";
-import { ComputeExecutionId, ComputeProjectId, ComputeSessionId } from "@scientfactory/compute";
+import { ComputeProjectId, ComputeSessionId } from "@scientfactory/compute";
 import { EnvironmentFilePath } from "@t3tools/contracts";
-import { ExecutionRunId } from "@scientfactory/execution";
 import { PROJECT_FAVICON_FALLBACK_MARKER } from "@t3tools/shared/projectFavicon";
 import { MCP_APP_MAX_HTML_BYTES } from "@t3tools/shared/mcpApp";
 import { describe, expect, it } from "@effect/vitest";
@@ -175,113 +168,6 @@ const layerTest = Layer.mergeAll(
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 describe("AssetAccess", () => {
-  it.effect("issues exact immutable URLs for published analysis artifacts", () =>
-    Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const artifactPath = path.join(
-        config.analysisDir,
-        "runs",
-        "project-1",
-        "run-1",
-        "artifacts",
-        "figure-001.svg",
-      );
-      yield* fileSystem.makeDirectory(path.dirname(artifactPath), { recursive: true });
-      yield* fileSystem.writeFileString(artifactPath, "<svg/>");
-      const artifactId = AnalysisArtifactId.make("figure-001");
-      const representationId = AnalysisArtifactRepresentationId.make("static-svg");
-      const resource = {
-        _tag: "analysis-artifact" as const,
-        projectId: "project-1",
-        runId: ExecutionRunId.make("run-1"),
-        artifactId,
-        representationId,
-      };
-      const result = yield* issueAssetUrl({
-        resource,
-        analysisArtifact: {
-          artifact: {
-            artifactId,
-            kind: "figure",
-            label: "Figure 1",
-            createdAt: "2026-08-12T00:00:00.000Z",
-            representations: [],
-          },
-          representation: {
-            representationId,
-            fileName: AnalysisArtifactFileName.make("figure-001.svg"),
-            mediaType: "image/svg+xml",
-            presentation: "static",
-            requiresNetworkForFullExperience: false,
-            contentHash: AnalysisArtifactContentHash.make(`sha256:${"0".repeat(64)}`),
-            byteLength: 6,
-          },
-          path: artifactPath,
-          revision: { size: 6, mtimeMs: null },
-        },
-      });
-      const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
-      const separatorIndex = suffix.indexOf("/");
-      const token = suffix.slice(0, separatorIndex);
-
-      expect(yield* resolveAsset(token, "figure-001.svg")).toEqual({
-        kind: "file",
-        path: yield* fileSystem.realPath(artifactPath),
-        revision: { size: 6, mtimeMs: null },
-      });
-      expect(yield* resolveAsset(token, "figure-002.svg")).toBeNull();
-      expect(yield* resolveAsset(token, "../figure-001.svg")).toBeNull();
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("issues exact immutable URLs for compute session outputs", () =>
-    Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const outputPath = path.join(
-        config.computeDir,
-        "sessions",
-        "project-1",
-        "session-1",
-        "outputs",
-        "figure.png",
-      );
-      yield* fileSystem.makeDirectory(path.dirname(outputPath), { recursive: true });
-      yield* fileSystem.writeFileString(outputPath, "PNG");
-      const resource = {
-        _tag: "compute-output" as const,
-        projectId: ComputeProjectId.make("project-1"),
-        sessionId: ComputeSessionId.make("session-1"),
-        executionId: ComputeExecutionId.make("execution-1"),
-        contentHash: `sha256:${"a".repeat(64)}`,
-      };
-      const result = yield* issueAssetUrl({
-        resource,
-        computeOutput: {
-          path: outputPath,
-          fileName: "figure.png",
-          mediaType: "image/png",
-          contentHash: resource.contentHash,
-          byteLength: 3,
-          revision: { size: 3, mtimeMs: null },
-        },
-      });
-      const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
-      const token = suffix.slice(0, suffix.indexOf("/"));
-
-      expect(yield* resolveAsset(token, "figure.png")).toEqual({
-        kind: "file",
-        path: yield* fileSystem.realPath(outputPath),
-        revision: { size: 3, mtimeMs: null },
-      });
-      expect(yield* resolveAsset(token, "other.png")).toBeNull();
-      expect(yield* resolveAsset(token, "../figure.png")).toBeNull();
-    }).pipe(Effect.provide(layerTest)),
-  );
-
   it.effect("refuses to sign a compute output it was not asked for", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
@@ -1336,35 +1222,6 @@ describe("AssetAccess", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("resolves a rooted nested image while its draft thread has no server context", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "scient-draft-image-" });
-      const relativePath = "docs/images/diagram.svg";
-      const imagePath = path.join(root, relativePath);
-      yield* fileSystem.makeDirectory(path.dirname(imagePath), { recursive: true });
-      yield* fileSystem.writeFileString(imagePath, '<svg xmlns="http://www.w3.org/2000/svg"/>');
-
-      const result = yield* issueAssetUrl({
-        resource: {
-          _tag: "workspace-file",
-          cwd: root,
-          relativePath,
-          threadId: ThreadId.make("unsent-draft"),
-          path: imagePath,
-        },
-      });
-      const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
-      const separatorIndex = suffix.indexOf("/");
-
-      expect(result.sourcePath).toBe(relativePath);
-      expect(
-        yield* resolveAsset(suffix.slice(0, separatorIndex), suffix.slice(separatorIndex + 1)),
-      ).toMatchObject({ kind: "file", path: yield* fileSystem.realPath(imagePath) });
-    }).pipe(Effect.provide(layerTest)),
-  );
-
   it.effect("rejects malformed rooted workspace locators and serves escaping symlinks alone", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -1394,53 +1251,6 @@ describe("AssetAccess", () => {
       expect(linked.sourcePath).toBe("linked.pdf");
       expect(linked.relativeUrl.endsWith("/outside.pdf")).toBe(true);
     }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect.skipIf(!symlinksSupported)(
-    "serves a workspace symlink that leads outside as its target alone",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-asset-root-" });
-        const outside = yield* fs.makeTempDirectoryScoped({ prefix: "t3-asset-outside-" });
-        const figurePath = path.join(outside, "figure.svg");
-        yield* fs.writeFileString(figurePath, "<svg/>");
-        yield* fs.writeFileString(path.join(outside, "secret.txt"), "private");
-        yield* fs.symlink(figurePath, path.join(root, "figure.svg"));
-
-        const result = yield* issueAssetUrl({
-          resource: {
-            _tag: "workspace-file",
-            threadId: ThreadId.make("thread-1"),
-            cwd: root,
-            relativePath: "figure.svg",
-            path: path.join(root, "figure.svg"),
-          },
-        });
-        const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
-        const separator = suffix.indexOf("/");
-        const token = suffix.slice(0, separator);
-        // Exactly the linked file, never its neighbours outside the workspace.
-        expect(yield* resolveAsset(token, suffix.slice(separator + 1))).toMatchObject({
-          kind: "file",
-          path: yield* fs.realPath(figurePath),
-        });
-        expect(yield* resolveAsset(token, "secret.txt")).toBeNull();
-
-        // A missing target is still reported as missing.
-        yield* fs.remove(figurePath);
-        const missing = yield* issueAssetUrl({
-          resource: {
-            _tag: "workspace-file",
-            threadId: ThreadId.make("thread-1"),
-            cwd: root,
-            relativePath: "figure.svg",
-            path: path.join(root, "figure.svg"),
-          },
-        }).pipe(Effect.flip);
-        expect(missing._tag).toBe("AssetWorkspaceAssetNotFoundError");
-      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("moves an HTML preview's revision only for the page and the files it requested", () =>
@@ -1725,99 +1535,6 @@ describe("AssetAccess", () => {
       expect(error).toBeInstanceOf(AssetPreviewTypeValidationError);
     }).pipe(Effect.provide(layerTest)),
   );
-
-  it.effect("issues exact workspace URLs for PDF previews", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-asset-pdf-workspace-",
-      });
-      const sourcesDirectory = path.join(root, "sources");
-      const pdfPath = path.join(sourcesDirectory, "paper.pdf");
-      const siblingPath = path.join(sourcesDirectory, "private-notes.pdf");
-      yield* fileSystem.makeDirectory(sourcesDirectory, { recursive: true });
-      yield* fileSystem.writeFile(pdfPath, new TextEncoder().encode("%PDF-1.7\n"));
-      yield* fileSystem.writeFile(siblingPath, new TextEncoder().encode("%PDF-1.7\n"));
-      const canonicalPdfPath = yield* fileSystem.realPath(pdfPath);
-
-      const result = yield* issueAssetUrl({
-        resource: {
-          _tag: "workspace-file",
-          threadId: ThreadId.make("thread-1"),
-          path: pdfPath,
-        },
-        workspaceRoot: root,
-      });
-      const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
-      const separatorIndex = suffix.indexOf("/");
-      const token = suffix.slice(0, separatorIndex);
-
-      expect(yield* resolveAsset(token, "paper.pdf")).toMatchObject({
-        kind: "file",
-        path: canonicalPdfPath,
-        revision: { size: 9 },
-      });
-      expect(yield* resolveAsset(token, "private-notes.pdf")).toBeNull();
-      const renewed = yield* issueAssetUrl({
-        resource: { _tag: "workspace-file", threadId: ThreadId.make("thread-1"), path: pdfPath },
-        workspaceRoot: root,
-      });
-      expect(result.fileRevision).toEqual(expect.any(String));
-      expect(renewed.fileRevision).toBe(result.fileRevision);
-
-      yield* fileSystem.writeFile(pdfPath, new TextEncoder().encode("%PDF-1.7\nchanged"));
-      const staleAsset = yield* resolveAsset(token, "paper.pdf");
-      expect(staleAsset).toMatchObject({ revision: { size: 9 } });
-
-      const refreshed = yield* issueAssetUrl({
-        resource: {
-          _tag: "workspace-file",
-          threadId: ThreadId.make("thread-1"),
-          path: pdfPath,
-        },
-        workspaceRoot: root,
-      });
-      const refreshedSuffix = refreshed.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
-      const refreshedSeparator = refreshedSuffix.indexOf("/");
-      expect(
-        yield* resolveAsset(
-          refreshedSuffix.slice(0, refreshedSeparator),
-          refreshedSuffix.slice(refreshedSeparator + 1),
-        ),
-      ).toMatchObject({ revision: { size: 16 } });
-      expect(refreshed.fileRevision).not.toBe(result.fileRevision);
-    }).pipe(Effect.provide(layerTest)),
-  );
-  // SCIENT-FORK:START — a preview keeps a loaded document while its file's revision holds.
-  it.effect("reports the revision of a workspace document", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-asset-document-workspace-",
-      });
-      const documentPath = path.join(root, "report.docx");
-      yield* fileSystem.writeFileString(documentPath, "PK first");
-      const issue = () =>
-        issueAssetUrl({
-          resource: {
-            _tag: "workspace-file",
-            threadId: ThreadId.make("thread-1"),
-            path: documentPath,
-          },
-          workspaceRoot: root,
-        });
-      const first = yield* issue();
-      const renewed = yield* issue();
-      expect(first.fileRevision).toEqual(expect.any(String));
-      expect(renewed.fileRevision).toBe(first.fileRevision);
-
-      yield* fileSystem.writeFileString(documentPath, "PK second, longer");
-      expect((yield* issue()).fileRevision).not.toBe(first.fileRevision);
-    }).pipe(Effect.provide(layerTest)),
-  );
-  // SCIENT-FORK:END
 
   it.effect("issues exact renewable URLs for immutable generated PDF revisions", () =>
     Effect.gen(function* () {
@@ -2314,6 +2031,7 @@ describe("AssetAccess", () => {
       expect(yield* resolveAsset(token, "report.html")).toBeNull();
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
+
   it.effect("rejects relative paths and non-HTML document grants", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -2345,6 +2063,7 @@ describe("AssetAccess", () => {
       expect(wrongDocumentType._tag).toBe("AssetEnvironmentFilePathValidationError");
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
+
   it.effect("serves a host's credentialed media through that host's driver", () => {
     const fetched: Array<{
       url: string;

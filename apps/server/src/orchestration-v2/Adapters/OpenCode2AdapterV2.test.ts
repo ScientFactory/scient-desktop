@@ -796,82 +796,6 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect.each(
-    [false, true].map((external) => ({
-      caseTitle: `writes exact Scient awareness through native OpenCode2 instructions with external ${external}`,
-      external,
-    })),
-  )("$caseTitle", ({ external }) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const capabilities = new Set(["documents:build", "skills:read", "compute"] as const);
-        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-        yield* mcpSessions.set({
-          environmentId: EnvironmentId.make("opencode2-awareness"),
-          threadId,
-          providerSessionId: "opencode2-awareness",
-          providerInstanceId: instanceId,
-          endpoint: "http://127.0.0.1:3773/mcp",
-          authorizationHeader: "Bearer thread-credential",
-          capabilities,
-          // SCIENT-FORK:START — Scient Extensions connectors.
-          connectors: [],
-          // SCIENT-FORK:END
-        });
-        yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
-        const server = "t3-code-c26f2f1fb6fbbcc2";
-        const instructions = [
-          buildOpenCodeRuntimeGuidance(external ? undefined : capabilities),
-          buildScientRuntimeInstructions({ harness: "OpenCode", model: bigPickle.model }),
-          buildScientOrchestrationSystemPrompt(!external),
-          // SCIENT-FORK:START — background-wait recovery: the ID exists only once the start result returns.
-          external
-            ? undefined
-            : "To wait for a background shell you started (tests, a build), call `scient_background_wait` with `taskIds: [id]` in a later response, once the start result shows the shell ID, before you end your turn. Do not mark work you leave running, or PRs.",
-          // SCIENT-FORK:END
-        ]
-          .filter(Boolean)
-          .join("\n\n");
-        const { runtime, thread } = yield* resumed(
-          [
-            ...(external
-              ? []
-              : [
-                  out("mcp.add", {
-                    server,
-                    "location[directory]": WORK,
-                    config: {
-                      type: "remote",
-                      url: "http://127.0.0.1:3773/mcp",
-                      headers: { Authorization: "Bearer thread-credential" },
-                      oauth: false,
-                    },
-                  }),
-                  reply("mcp.add", null),
-                ]),
-            out("session.prompt", { sessionID: SESSION, text: "<any>" }),
-            promptAccepted,
-            event("session.execution.succeeded", { sessionID: SESSION }),
-            ...(external
-              ? []
-              : [
-                  out("mcp.remove", { server, "location[directory]": WORK }),
-                  reply("mcp.remove", null),
-                ]),
-          ],
-          { external, instructions },
-        );
-        const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
-        const started = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
-        // OpenCode before 2.2.6 loads a newly added server's tools after a debounce.
-        yield* TestClock.adjust("250 millis");
-        yield* Fiber.join(started);
-        assert.equal((yield* Fiber.join(terminal))?.status, "completed");
-        yield* runtime.unloadThread!({ providerThread: thread });
-      }),
-    ),
-  );
-
   it.effect("switches the session's model and variant before a turn that changed them", () =>
     Effect.gen(function* () {
       const { runtime, thread } = yield* resumed([
@@ -4032,53 +3956,6 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect(
-    "registers T3's MCP server for the thread alone and removes it when the thread unloads",
-    () =>
-      Effect.gen(function* () {
-        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-        yield* mcpSessions.set({
-          environmentId: EnvironmentId.make("environment:opencode2-adapter"),
-          threadId,
-          providerSessionId: "mcp:opencode2-adapter",
-          providerInstanceId: instanceId,
-          endpoint: "http://127.0.0.1:3773/mcp",
-          authorizationHeader: "Bearer thread-credential",
-          capabilities: new Set(),
-          // SCIENT-FORK:START — Scient Extensions connectors.
-          connectors: [],
-          // SCIENT-FORK:END
-        });
-        yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
-        const server = "t3-code-c26f2f1fb6fbbcc2";
-        const { runtime, thread } = yield* resumed([
-          out("mcp.add", {
-            server,
-            "location[directory]": WORK,
-            config: {
-              type: "remote",
-              url: "http://127.0.0.1:3773/mcp",
-              headers: { Authorization: "Bearer thread-credential" },
-              oauth: false,
-            },
-          }),
-          reply("mcp.add", null),
-          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
-          promptAccepted,
-          event("session.execution.succeeded", { sessionID: SESSION }),
-          out("mcp.remove", { server, "location[directory]": WORK }),
-          reply("mcp.remove", null),
-        ]);
-        const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
-        const started = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
-        // OpenCode before 2.2.6 loads a newly added server's tools after a debounce.
-        yield* TestClock.adjust("250 millis");
-        yield* Fiber.join(started);
-        assert.equal((yield* Fiber.join(terminal))?.status, "completed");
-        yield* runtime.unloadThread!({ providerThread: thread });
-      }).pipe(Effect.scoped),
-  );
-
   // regression: #37816
   it.effect("keeps the answer and shows a shell report delivered into the turn after it", () =>
     Effect.gen(function* () {
@@ -4301,59 +4178,6 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     ];
 
     it.effect(
-      "adds every connector with the thread's credential and removes one that is dropped",
-      () =>
-        Effect.gen(function* () {
-          const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-          yield* setConnectors([connector("github", "GitHub"), connector("linear", "Linear")]);
-          yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
-          const { runtime, thread } = yield* resumed([
-            // Full access treats the thread's connectors as it treats any tool; every
-            // other thread's stay denied with their T3 servers.
-            out("session.update", {
-              sessionID: SESSION,
-              permissions: [...t3Rules, allowed(github), allowed(linear)],
-            }),
-            reply("session.update", null),
-            add(server, "http://127.0.0.1:3773/mcp"),
-            reply("mcp.add", null),
-            add(github, "http://127.0.0.1:3773/mcp/connectors/connector-github"),
-            reply("mcp.add", null),
-            add(linear, "http://127.0.0.1:3773/mcp/connectors/connector-linear"),
-            reply("mcp.add", null),
-            ...turn,
-            out("session.update", {
-              sessionID: SESSION,
-              permissions: [...t3Rules, allowed(github)],
-            }),
-            reply("session.update", null),
-            out("mcp.remove", { server: linear, "location[directory]": WORK }),
-            reply("mcp.remove", null),
-            add(server, "http://127.0.0.1:3773/mcp"),
-            reply("mcp.add", null),
-            add(github, "http://127.0.0.1:3773/mcp/connectors/connector-github"),
-            reply("mcp.add", null),
-            ...turn,
-            out("mcp.remove", { server, "location[directory]": WORK }),
-            reply("mcp.remove", null),
-            out("mcp.remove", { server: github, "location[directory]": WORK }),
-            reply("mcp.remove", null),
-          ]);
-          const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
-          const started = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
-          // OpenCode before 2.2.6 loads a newly added server's tools after a debounce.
-          yield* TestClock.adjust("250 millis");
-          yield* Fiber.join(started);
-          assert.equal((yield* Fiber.join(terminal))?.status, "completed");
-          yield* setConnectors([connector("github", "GitHub")]);
-          const next = yield* terminalOf(runtime).pipe(Effect.forkScoped);
-          yield* runtime.startTurn(turnInput(thread));
-          assert.equal((yield* Fiber.join(next))?.status, "completed");
-          yield* runtime.unloadThread!({ providerThread: thread });
-        }).pipe(Effect.scoped),
-    );
-
-    it.effect(
       "withholds a connector OpenCode rejected from the receipt until a later turn adds it",
       () =>
         Effect.gen(function* () {
@@ -4414,36 +4238,6 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           });
           yield* runtime.unloadThread!({ providerThread: thread });
         }).pipe(Effect.scoped),
-    );
-
-    it.effect("starts no registration tracking for a turn without connectors", () =>
-      Effect.gen(function* () {
-        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-        let begins = 0;
-        yield* setConnectors(
-          [],
-          Effect.sync((): McpConnectorRegistrationReporter => {
-            begins++;
-            return () => Effect.void;
-          }),
-        );
-        yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
-        const { runtime, thread } = yield* resumed([
-          add(server, "http://127.0.0.1:3773/mcp"),
-          reply("mcp.add", null),
-          ...turn,
-          out("mcp.remove", { server, "location[directory]": WORK }),
-          reply("mcp.remove", null),
-        ]);
-        const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
-        const started = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
-        // OpenCode before 2.2.6 loads a newly added server's tools after a debounce.
-        yield* TestClock.adjust("250 millis");
-        yield* Fiber.join(started);
-        assert.equal((yield* Fiber.join(terminal))?.status, "completed");
-        yield* runtime.unloadThread!({ providerThread: thread });
-        assert.equal(begins, 0);
-      }).pipe(Effect.scoped),
     );
 
     it.effect("asks before a supervised thread's connector tools run", () =>

@@ -46,8 +46,8 @@ export const MANAGED_PYTHON_VERSION = bundledRecipe.pythonVersion;
 export const MANAGED_PYTHON_UV_VERSION = bundledRecipe.uvVersion;
 export const MANAGED_PYTHON_PROVISIONER_VERSION = `uv-${MANAGED_PYTHON_UV_VERSION}-shared-python-v1`;
 export const MANAGED_PYTHON_TOOLKIT_REVISION = bundledRecipe.toolkitRevision;
-export const MANAGED_PYTHON_LOCK_SHA256 = bundledRecipe.lockSha256;
-export const MANAGED_PYTHON_PROJECT_SHA256 = bundledRecipe.projectSha256;
+const MANAGED_PYTHON_LOCK_SHA256 = bundledRecipe.lockSha256;
+const MANAGED_PYTHON_PROJECT_SHA256 = bundledRecipe.projectSha256;
 const STAGED_MANAGED_PYTHON_DIRECTORY = "scient-managed-python";
 
 const PROCESS_TIMEOUT = Duration.minutes(30);
@@ -115,7 +115,7 @@ export interface ManagedPythonUvArtifact {
 }
 
 /** Resolve only server-reviewed Toolkit identities to locked uv extras. */
-export function managedPythonExtrasForToolkits(
+function managedPythonExtrasForToolkits(
   toolkitIds: ReadonlyArray<ComputeToolkitId>,
 ): ReadonlyArray<string> {
   return toolkitIds.flatMap((toolkitId) => {

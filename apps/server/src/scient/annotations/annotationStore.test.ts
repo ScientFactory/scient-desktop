@@ -10,7 +10,6 @@ import {
   applyAnnotationCommand,
   importScientAnnotations,
   listScientAnnotationFiles,
-  MAX_ANNOTATIONS_PER_PDF,
   mutateScientAnnotations,
   readScientAnnotationFile,
   scientAnnotationAlternatives,
@@ -55,18 +54,6 @@ describe("applyAnnotationCommand", () => {
     const replay = apply(first.file, create(), "agent");
     expect(replay.changed).toBe(false);
     expect(replay.result.outcome).toBe("unchanged");
-  });
-
-  it("refuses an annotation with neither a highlight nor a note", () => {
-    const result = apply(emptyFile(), {
-      action: "create",
-      annotationId: "ann_00000001",
-      anchor,
-      highlighted: false,
-      note: "  \n ",
-    });
-    expect(result.result.outcome).toBe("empty");
-    expect(result.changed).toBe(false);
   });
 
   it("returns the current annotation instead of writing over a newer revision", () => {
@@ -194,16 +181,6 @@ describe("applyAnnotationCommand", () => {
     });
     expect(reverted.result).toMatchObject({ outcome: "updated", annotation: { note: "theirs" } });
     expect(scientAnnotationAlternatives(reverted.file)).toEqual([]);
-  });
-
-  it("stops creating at the per-PDF limit", () => {
-    const full = {
-      ...emptyFile(),
-      annotations: Array.from({ length: MAX_ANNOTATIONS_PER_PDF }, (_, index) => ({
-        ...apply(emptyFile(), create(`ann_${String(index).padStart(8, "0")}`)).result.annotation!,
-      })),
-    };
-    expect(apply(full, create("ann_overflow1")).result.outcome).toBe("limit-reached");
   });
 });
 

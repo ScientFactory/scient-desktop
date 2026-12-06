@@ -93,7 +93,7 @@ export function collectDocumentPdfWarnings(
 }
 
 /** The warnings a published PDF returns, within the contract's limit. */
-export function documentPdfWarnings(
+function documentPdfWarnings(
   record: DocumentCaptureRecord,
   render: ScientDocumentPageRenderResult,
 ): ReadonlyArray<DocumentWarning> {

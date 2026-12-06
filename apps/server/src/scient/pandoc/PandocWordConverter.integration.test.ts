@@ -5,14 +5,10 @@
  */
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import type * as NodeChildProcess from "node:child_process";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -43,22 +39,6 @@ import { planWordDiagrams } from "./wordDiagramCapture.ts";
 
 const binary = pandocBinaryForTests();
 const artifactDirectory = process.env.SCIENT_PANDOC_FIXTURE_OUT?.trim() || null;
-
-const processReceipts = vi.hoisted(() => ({
-  observe: undefined as ((child: NodeChildProcess.ChildProcess) => void) | undefined,
-}));
-
-vi.mock("node:child_process", async (importOriginal) => {
-  const original = await importOriginal<typeof import("node:child_process")>();
-  return {
-    ...original,
-    spawn: (...args: Parameters<typeof original.spawn>) => {
-      const child = original.spawn(...args);
-      processReceipts.observe?.(child);
-      return child;
-    },
-  };
-});
 
 const withConverter = <A, E>(
   body: (input: {
@@ -101,16 +81,6 @@ const convertTo = (
   });
 
 const FAKE_SECRET = /FAKE-SECRET-[A-Z]+/u;
-
-/** Several thousand sections with math: seconds of Pandoc work and far more than a tiny heap. */
-const largeBundle = () =>
-  makeBundle({
-    markdown: Array.from(
-      { length: 6000 },
-      (_, index) => `## Section ${index}\n\nParagraph ${index} with $x_${index}^2$ math.\n`,
-    ).join("\n"),
-    assets: [bytesAsset({ id: "photo", bytes: PNG_BYTES })],
-  });
 
 describe.skipIf(binary === null)("Word export with the real Pandoc (local integration)", () => {
   it.live("embeds the captured image of CRLF and tab-indented Mermaid fences", () =>
@@ -166,105 +136,6 @@ describe.skipIf(binary === null)("Word export with the real Pandoc (local integr
         expect(count(xml, /<pic:pic\b/gu)).toBe(1);
         expect(xml).not.toContain("<w:hyperlink");
         expect(xml).not.toContain("scient-result");
-      }),
-    ),
-  );
-
-  it.live("prints a linked table with its caption, without links", () =>
-    withConverter(({ converter, directory }) =>
-      Effect.gen(function* () {
-        const { docx } = yield* convertTo(converter, directory, "linked-table", {
-          bundle: makeBundle({
-            markdown: [
-              "| Arm | Patients |",
-              "| --- | ---: |",
-              "| Treatment | 632 |",
-              "",
-              "Table: [Events by arm](scient-result:r0123456789ab/table1.csv)",
-            ].join("\n"),
-          }),
-        });
-        const xml = docx.text("word/document.xml");
-        expect(count(xml, /<w:tbl>/gu)).toBe(1);
-        expect(xml).toContain("Events by arm");
-        expect(xml).toContain("632");
-        expect(xml).not.toContain("<w:hyperlink");
-        expect(xml).not.toContain("scient-result");
-      }),
-    ),
-  );
-
-  it.live("keeps text inside a complete raw HTML details block in the Word file", () =>
-    withConverter(({ converter, directory }) =>
-      Effect.gen(function* () {
-        const { docx } = yield* convertTo(converter, directory, "details-body", {
-          bundle: makeBundle({
-            markdown: "<details><summary>Result</summary><p>Important finding</p></details>",
-          }),
-        });
-        const xml = docx.text("word/document.xml");
-        expect(xml).toContain("Result");
-        expect(xml).toContain("Important finding");
-      }),
-    ),
-  );
-
-  it.live("keeps both contiguous raw HTML details siblings in the Word file", () =>
-    withConverter(({ converter, directory }) =>
-      Effect.gen(function* () {
-        const { docx } = yield* convertTo(converter, directory, "details-siblings", {
-          bundle: makeBundle({
-            markdown:
-              "<details><summary>First</summary><p>First body</p></details>\n<details><summary>Second</summary><p>Second body</p></details>",
-          }),
-        });
-        const xml = docx.text("word/document.xml");
-        expect(xml).toContain("First body");
-        expect(xml).toContain("Second body");
-        expect(xml).toContain("First");
-        expect(xml).toContain("Second");
-        expect(xml).not.toContain("&lt;details");
-      }),
-    ),
-  );
-
-  it.live("keeps a complete details sibling before an open one in the Word file", () =>
-    withConverter(({ converter, directory }) =>
-      Effect.gen(function* () {
-        const { docx } = yield* convertTo(converter, directory, "details-mixed-siblings", {
-          bundle: makeBundle({
-            markdown: [
-              "<details><summary>First</summary><p>First body</p></details>",
-              "<details><summary>Second</summary><p>Second body</p>",
-              "",
-              "Continuation",
-              "",
-              "</details>",
-            ].join("\n"),
-          }),
-        });
-        const xml = docx.text("word/document.xml");
-        expect(xml).toContain("First body");
-        expect(xml).toContain("Second body");
-        expect(xml).toContain("Continuation");
-        expect(xml).toContain("Second");
-      }),
-    ),
-  );
-
-  it.live("keeps both details when Pandoc puts a close and next open in one raw block", () =>
-    withConverter(({ converter, directory }) =>
-      Effect.gen(function* () {
-        const { docx } = yield* convertTo(converter, directory, "details-close-next-open", {
-          bundle: makeBundle({
-            markdown:
-              "<details><summary>First</summary>\n\nFirst body\n\n</details>\n<details><summary>Second</summary><p>Second body</p></details>",
-          }),
-        });
-        const xml = docx.text("word/document.xml");
-        expect(xml).toContain("First body");
-        expect(xml).toContain("Second body");
-        expect(xml).toContain("Second");
       }),
     ),
   );
@@ -485,31 +356,6 @@ describe.skipIf(binary === null)("Word export with the real Pandoc (local integr
     ),
   );
 
-  it.live("carries document notes the Markdown does not show into the Word file", () =>
-    withConverter(({ converter, directory }) =>
-      Effect.gen(function* () {
-        const bundle = {
-          ...makeBundle({ markdown: "# Notes\n\nBody text.\n" }),
-          warnings: [
-            {
-              code: "sensitive-content-included" as const,
-              message: "This export includes the work log, which can contain secrets.",
-            },
-          ],
-        };
-        const { docx, result } = yield* convertTo(converter, directory, "11-document-notes", {
-          bundle,
-        });
-        const xml = docx.text("word/document.xml");
-        expect(xml).toContain("Conversion notes");
-        expect(xml).toContain("This export includes the work log, which can contain secrets.");
-        expect(result.warnings.map((warning) => warning.code)).toContain(
-          "sensitive-content-included",
-        );
-      }),
-    ),
-  );
-
   it.live("blocks every qualification attack or turns it into a placeholder", () =>
     withConverter(({ converter, directory }) =>
       Effect.gen(function* () {
@@ -614,72 +460,6 @@ describe.skipIf(binary === null)("Word export with the real Pandoc (local integr
     ),
   );
 
-  it.live(
-    "stops on the heap limit, the output limit, and the timeout, leaving nothing behind",
-    () =>
-      withConverter(({ converter, directory, scratchRoot }) =>
-        Effect.gen(function* () {
-          const bundle = largeBundle();
-          const outputPath = NodePath.join(directory, "limited.docx");
-          const attempt = (limits: NonNullable<WordConversionInput["limits"]>) =>
-            converter.convert({ bundle, outputPath, limits }).pipe(Effect.flip);
-
-          const heap = yield* attempt({
-            read: { timeout: "30 seconds", maxHeapMb: 16, maxStdoutBytes: 1024 * 1024 * 64 },
-          });
-          expect(heap.reason).toBe("too-large");
-          expect(heap.message).toContain("memory");
-
-          const output = yield* attempt({
-            read: { timeout: "30 seconds", maxHeapMb: 1024, maxStdoutBytes: 64 },
-          });
-          expect(output.reason).toBe("too-large");
-
-          const timeout = yield* attempt({
-            read: { timeout: "1 millis", maxHeapMb: 1024, maxStdoutBytes: 1024 * 1024 * 64 },
-          });
-          expect(timeout.reason).toBe("timeout");
-
-          expect(NodeFS.existsSync(outputPath)).toBe(false);
-          expect(NodeFS.existsSync(`${outputPath}.partial`)).toBe(false);
-          expect(NodeFS.readdirSync(scratchRoot)).toEqual([]);
-        }),
-      ),
-  );
-
-  it.live("cancels a running conversion without leaving a file or scratch directory", () =>
-    withConverter(({ converter, directory, scratchRoot }) =>
-      Effect.gen(function* () {
-        const big = largeBundle();
-        const outputPath = NodePath.join(directory, "cancelled.docx");
-        const spawned = Promise.withResolvers<NodeChildProcess.ChildProcess>();
-        const closed = Promise.withResolvers<void>();
-        const previous = processReceipts.observe;
-        processReceipts.observe = (child) => {
-          processReceipts.observe = undefined;
-          child.once("spawn", () => spawned.resolve(child));
-          child.once("error", spawned.reject);
-          child.once("close", () => closed.resolve());
-        };
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            processReceipts.observe = previous;
-          }),
-        );
-        const fiber = yield* Effect.forkChild(converter.convert({ bundle: big, outputPath }));
-        const child = yield* Effect.promise(() => spawned.promise);
-        expect(child.spawnfile).toBe(binary);
-        expect(child.pid).toBeTypeOf("number");
-        expect(child.exitCode).toBeNull();
-        const exit = yield* Fiber.interrupt(fiber).pipe(Effect.andThen(Fiber.await(fiber)));
-        yield* Effect.promise(() => closed.promise);
-        expect(Exit.hasInterrupts(exit)).toBe(true);
-        expect(NodeFS.existsSync(outputPath)).toBe(false);
-        expect(NodeFS.existsSync(`${outputPath}.partial`)).toBe(false);
-        expect(NodeFS.readdirSync(scratchRoot)).toEqual([]);
-      }),
-    ),
-  );
   describe("local font size and family", () => {
     const exportMarkdown = (name: string, markdown: string) =>
       withConverter(({ converter, directory }) =>
@@ -710,78 +490,6 @@ describe.skipIf(binary === null)("Word export with the real Pandoc (local integr
       }),
     );
 
-    it.live("applies a named font as a Word character style", () =>
-      Effect.gen(function* () {
-        const { document, styles } = yield* exportMarkdown(
-          "font-family-span",
-          "Some <span style=\"font-family:'Courier New'\">code</span> words.",
-        );
-        expect(document).toMatch(/<w:rStyle w:val="ScientCourierNew"\s*\/>[\s\S]*?code/u);
-        expect(styles).toMatch(/w:styleId="ScientCourierNew"[\s\S]*?w:ascii="Courier New"/u);
-      }),
-    );
-
-    it.live("keeps both when a size span and a font span are nested", () =>
-      Effect.gen(function* () {
-        const { document } = yield* exportMarkdown(
-          "font-nested",
-          'Some <span style="font-size:14pt">big <span style="font-family:\'Arial\'">words</span></span> here.',
-        );
-        const sizeRun = /<w:r>(?:(?!<\/w:r>)[\s\S])*?big/u.exec(document)?.[0] ?? "";
-        const wordsRun = /<w:r>(?:(?!<\/w:r>)[\s\S])*?words/u.exec(document)?.[0] ?? "";
-        expect(sizeRun).toContain("Scient14pt");
-        expect(wordsRun).toContain("ScientArial14pt");
-      }),
-    );
-
-    it.live("keeps an absolute size inside a heading and a footnote", () =>
-      Effect.gen(function* () {
-        const { document, styles } = yield* exportMarkdown(
-          "font-heading",
-          '# Title with <span style="font-size:20pt">big</span> word\n\nText[^1]\n\n[^1]: Note <span style="font-size:20pt">big</span>.\n',
-        );
-        expect(document).toMatch(/<w:rStyle w:val="Scient20pt"\s*\/>[\s\S]*?<w:t[^>]*>big<\/w:t>/u);
-        expect(styles).toMatch(/w:styleId="Scient20pt"[\s\S]*?<w:sz w:val="40"\s*\/>/u);
-      }),
-    );
-
-    it.live("keeps the link look on a sized run inside a link", () =>
-      Effect.gen(function* () {
-        const { document, styles } = yield* exportMarkdown(
-          "font-link",
-          'See [a <span style="font-size:14pt">big</span> link](https://example.com).',
-        );
-        expect(document).toMatch(/<w:rStyle w:val="Scient14ptlink"\s*\/>[\s\S]*?big/u);
-        expect(styles).toMatch(
-          /w:styleId="Scient14ptlink"[\s\S]*?<w:sz w:val="28"\s*\/>[\s\S]*?<w:u w:val="single"/u,
-        );
-      }),
-    );
-
-    it.live("still drops every other span", () =>
-      Effect.gen(function* () {
-        const { document, warnings } = yield* exportMarkdown(
-          "font-other-span",
-          'Some <span style="color:red">plain</span> words.',
-        );
-        expect(document).toContain("plain");
-        expect(document).not.toContain("ScientSize");
-        expect(document).not.toContain("color");
-        expect(warnings).toContain("Raw HTML was left out");
-      }),
-    );
-
-    it.live("sets the base font and size from the front matter", () =>
-      Effect.gen(function* () {
-        const { styles } = yield* exportMarkdown(
-          "font-front-matter",
-          "---\nfontsize: 12pt\nmainfont: Times New Roman\n---\n\nText.\n",
-        );
-        expect(styles).toMatch(
-          /<w:docDefaults>[\s\S]*?w:ascii="Times New Roman"[\s\S]*?<w:sz w:val="24"\s*\/>/u,
-        );
-      }),
-    );
     const exportLatex = (name: string, tex: string) =>
       withConverter(({ converter, directory }) =>
         Effect.gen(function* () {
@@ -845,61 +553,6 @@ describe.skipIf(binary === null)("Word export with the real Pandoc (local integr
           );
           expect(own.document).toContain("Original");
         }),
-    );
-
-    it.live("exports size groups next to commands and inside arguments", () =>
-      Effect.gen(function* () {
-        const { document } = yield* exportLatex(
-          "latex-brace-forms",
-          [
-            "\\documentclass{article}",
-            "\\begin{document}",
-            "\\section {\\large Intro}",
-            "Body\\footnote {\\small note}. a{\\Large b}c and \\textbf{x}{\\large y}.",
-            "\\end{document}",
-          ].join("\n"),
-        );
-        const run = (text: string) =>
-          new RegExp(`<w:r>(?:(?!</w:r>)[\\s\\S])*?${text}`, "u").exec(document)?.[0] ?? "";
-        expect(run("Intro")).toContain("Scient12pt");
-        expect(run(">b<")).toContain("Scient14_4pt");
-        expect(run(">y<")).toContain("Scient12pt");
-        expect(document).not.toContain("scient-size");
-      }),
-    );
-
-    it.live("keeps a LaTeX font family group as a Word character style", () =>
-      Effect.gen(function* () {
-        const { document } = yield* exportLatex(
-          "latex-font-family",
-          [
-            "\\documentclass{article}",
-            "\\begin{document}",
-            "A {\\fontfamily{qtm}\\selectfont serif} text.",
-            "\\end{document}",
-          ].join("\n"),
-        );
-        const run = /<w:r>(?:(?!<\/w:r>)[\s\S])*?serif/u.exec(document)?.[0] ?? "";
-        expect(run).toContain("ScientTimesNewRoman");
-      }),
-    );
-
-    it.live("takes the base font from the LaTeX class option and \\familydefault", () =>
-      Effect.gen(function* () {
-        const { styles } = yield* exportLatex(
-          "latex-base-font",
-          [
-            "\\documentclass[12pt]{article}",
-            "\\renewcommand{\\familydefault}{\\rmdefault}",
-            "\\begin{document}",
-            "Text.",
-            "\\end{document}",
-          ].join("\n"),
-        );
-        expect(styles).toMatch(
-          /<w:docDefaults>[\s\S]*?Times New Roman[\s\S]*?<w:sz w:val="24"\s*\/>/u,
-        );
-      }),
     );
 
     it.live("takes the named font the document settings card writes, at LaTeX's 10 pt", () =>

@@ -270,7 +270,7 @@ const ANTIGRAVITY_CATEGORIES: Readonly<Record<string, ReadonlyArray<ListedExtens
  * Discover categories for a catalog plugin: the reviewed list, else the catalog's own categories,
  * else its keywords. Most used stays Scient's picks.
  */
-export function antigravityCategories(
+function antigravityCategories(
   name: string,
   categories: ReadonlyArray<string>,
   keywords: ReadonlyArray<string>,

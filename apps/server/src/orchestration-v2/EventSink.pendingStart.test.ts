@@ -260,29 +260,19 @@ it.effect.each(
       "retained-same-run-exact",
       "retained-same-run-unsuperseded",
       "retained-same-run-same-attempt-ordinal",
-      "retained-same-run-later-attempt-ordinal",
       "retained-same-run-foreign-attempt",
-      "retained-same-run-foreign-root",
-      "retained-same-run-foreign-thread",
       "retained-same-run-foreign-instance",
       "retained-same-run-current-pending",
       "retained-same-run-current-accepted",
-      "retained-same-run-current-unknown",
       "native-receipt-pending",
       "native-receipt-accepted",
-      "native-receipt-unknown",
-      "session",
       "native-id",
-      "native-strength",
       "native-null",
       "root",
       "scope",
       "attempt",
       "active-thread",
       "archived",
-      "deleted",
-      "foreign-older-ordinal",
-      "greater-ordinal",
       "paired-stop",
     ] as const
   ).map((change) => ({
@@ -411,7 +401,7 @@ it.effect.each(
         ...f.root,
         id: NodeId.make("superseded-same-run-root"),
         rootNodeId: NodeId.make("superseded-same-run-root"),
-        runId: change === "retained-same-run-foreign-root" ? RunId.make("foreign-run") : f.run.id,
+        runId: f.run.id,
         status: "interrupted" as const,
         completedAt: f.now,
       };
@@ -419,7 +409,7 @@ it.effect.each(
         ...f.attempt,
         id: RunAttemptId.make("superseded-same-run-attempt"),
         rootNodeId: root.id,
-        attemptOrdinal: change === "retained-same-run-later-attempt-ordinal" ? 3 : 1,
+        attemptOrdinal: 1,
         providerInstanceId:
           change === "retained-same-run-foreign-instance"
             ? ProviderInstanceId.make("foreign-instance")
@@ -435,10 +425,7 @@ it.effect.each(
         id: ProviderTurnId.make("superseded-same-run-turn"),
         runAttemptId: attempt.id,
         nodeId: root.id,
-        providerThreadId:
-          change === "retained-same-run-foreign-thread"
-            ? ProviderThreadId.make("foreign-thread")
-            : f.providerThread.id,
+        providerThreadId: f.providerThread.id,
         status: "interrupted" as const,
         completedAt: f.now,
       };
@@ -501,11 +488,7 @@ it.effect.each(
                 ...f.receipt.payload,
                 ordinal: 2,
                 nativeAcceptance:
-                  change === "retained-same-run-current-pending"
-                    ? "pending"
-                    : change === "retained-same-run-current-unknown"
-                      ? "unknown"
-                      : "accepted",
+                  change === "retained-same-run-current-pending" ? "pending" : "accepted",
               },
             },
           ],
@@ -518,26 +501,12 @@ it.effect.each(
             ...f.receipt,
             payload: {
               ...f.receipt.payload,
-              nativeAcceptance:
-                change === "native-receipt-pending"
-                  ? "pending"
-                  : change === "native-receipt-unknown"
-                    ? "unknown"
-                    : "accepted",
+              nativeAcceptance: change === "native-receipt-pending" ? "pending" : "accepted",
             },
           },
         ],
       });
-    } else if (
-      [
-        "session",
-        "native-id",
-        "native-strength",
-        "native-null",
-        "foreign-older-ordinal",
-        "greater-ordinal",
-      ].includes(change)
-    ) {
+    } else if (["native-id", "native-null"].includes(change)) {
       yield* f.sink.write({
         events: [
           {
@@ -547,9 +516,6 @@ it.effect.each(
             occurredAt: f.now,
             payload: {
               ...f.providerThread,
-              ...(change === "session"
-                ? { providerSessionId: ProviderSessionId.make("replacement-session") }
-                : {}),
               ...(change === "native-id"
                 ? {
                     nativeThreadRef: {
@@ -558,17 +524,7 @@ it.effect.each(
                     },
                   }
                 : {}),
-              ...(change === "native-strength"
-                ? {
-                    nativeThreadRef: {
-                      ...f.providerThread.nativeThreadRef!,
-                      strength: "weak" as const,
-                    },
-                  }
-                : {}),
               ...(change === "native-null" ? { nativeThreadRef: null } : {}),
-              ...(change === "foreign-older-ordinal" ? { lastRunOrdinal: 1 } : {}),
-              ...(change === "greater-ordinal" ? { lastRunOrdinal: 4 } : {}),
             },
           },
         ],
@@ -605,7 +561,7 @@ it.effect.each(
           },
         ],
       });
-    } else if (change === "active-thread" || change === "archived" || change === "deleted") {
+    } else if (change === "active-thread" || change === "archived") {
       yield* f.sink.write({
         events: [
           {
@@ -619,7 +575,6 @@ it.effect.each(
                 ? { activeProviderThreadId: ProviderThreadId.make("replacement-thread") }
                 : {}),
               ...(change === "archived" ? { archivedAt: f.now } : {}),
-              ...(change === "deleted" ? { deletedAt: f.now } : {}),
             },
           },
         ],

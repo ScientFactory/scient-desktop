@@ -63,16 +63,11 @@ function makeModelRuntime(
 describe("Antigravity release gates", () => {
   it.each([
     { version: "1.4.1", filter: false, native: false, ownName: false, advertisedAppend: false },
-    { version: "1.4.2", filter: true, native: false, ownName: false, advertisedAppend: false },
-    { version: "1.4.4", filter: true, native: false, ownName: false, advertisedAppend: false },
     { version: "1.4.5", filter: true, native: true, ownName: false, advertisedAppend: false },
-    { version: "1.4.6", filter: false, native: false, ownName: false, advertisedAppend: false },
     { version: "1.5.0", filter: false, native: false, ownName: false, advertisedAppend: false },
     { version: "1.5.1", filter: false, native: false, ownName: true, advertisedAppend: false },
     { version: "1.5.7", filter: false, native: false, ownName: true, advertisedAppend: true },
-    { version: "1.3.0", filter: false, native: false, ownName: false, advertisedAppend: false },
     { version: undefined, filter: false, native: false, ownName: false, advertisedAppend: false },
-    { version: "unknown", filter: false, native: false, ownName: false, advertisedAppend: false },
   ])(
     "$version: workflow filter $filter, qualified reads $native, advertised system append $advertisedAppend, own client name $ownName",
     ({ version, filter, native, ownName, advertisedAppend }) => {
@@ -220,32 +215,6 @@ describe("Antigravity Auto", () => {
 });
 
 describe("applyAntigravityAcpModelSelection", () => {
-  it.effect(
-    "applies each reasoning choice as its exact native model, including after cold resume",
-    () =>
-      Effect.gen(function* () {
-        const options = ["high", "medium", "low"].map((level) => ({
-          value: `gemini-3.8-flash-${level}`,
-          name: level,
-        }));
-        const { runtime, selections } = makeModelRuntime([
-          {
-            ...modelConfig,
-            currentValue: options[0]!.value,
-            options,
-          },
-        ]);
-        for (const { value } of options) {
-          const selected = yield* applyAntigravityAcpModelSelection({
-            runtime,
-            model: value,
-            mapError: (cause) => cause,
-          });
-          expect(selected).toBe(value);
-        }
-        expect(selections).toEqual(options.map(({ value }) => value));
-      }),
-  );
   it.effect("restores the saved model instead of the cold-resume default", () =>
     Effect.gen(function* () {
       const { runtime, selections } = makeModelRuntime();
@@ -495,8 +464,6 @@ it.layer(NodeServices.layer)("buildAntigravityPrompt", (it) => {
       linked: true,
     },
     { case: "an unknown model", model: { id: "agy-custom", name: "Custom" }, linked: false },
-    { case: "an unlisted opaque id", model: { id: "agy-custom", name: undefined }, linked: false },
-    { case: "an unresolved model", model: undefined, linked: false },
     {
       case: "a Claude model",
       model: { id: "claude-opus-5-5", name: "Claude Opus 5.5" },

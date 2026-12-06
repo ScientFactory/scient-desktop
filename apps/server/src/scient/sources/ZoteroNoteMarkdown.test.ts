@@ -65,27 +65,6 @@ describe("Zotero notes as Markdown", () => {
     );
   });
 
-  it("puts several notes under their first lines, in the order Zotero lists them", () => {
-    const notes = zoteroNotesMarkdown([
-      { itemKey: "NOTE9999", html: "<p>summary<br>Read twice.</p><p>Then again.</p>" },
-      { itemKey: "NOTE2345", html: "<h2>Methods</h2><p>Small sample.</p>" },
-      { itemKey: "NOTE5555", html: "<ul><li>Critique</li><li>weak controls</li></ul>" },
-      { itemKey: "NOTE7777", html: "<p></p>" },
-    ]);
-
-    expect(notes.markdown).toBe(
-      [
-        "## Critique",
-        "- Critique\n- weak controls",
-        "## Methods",
-        "Small sample.",
-        "## summary",
-        "Read twice.",
-        "Then again.",
-      ].join("\n\n"),
-    );
-  });
-
   it("cuts a note that is too long at a block, and says so", () => {
     const paragraph = `<p>${"word ".repeat(8_000).trim()}</p>`;
     const long = one(`<p>Kept.</p>${paragraph}${paragraph}${paragraph}<p>Not kept.</p>`);

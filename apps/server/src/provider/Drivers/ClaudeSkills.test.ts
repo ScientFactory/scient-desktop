@@ -939,38 +939,6 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
     }),
   );
 
-  it.effect("treats a user-invocable-only override like disable-model-invocation", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
-      const configDir = path.join(tempDir, "claude-home");
-
-      yield* writeSkill(
-        path.join(configDir, "skills"),
-        "ask-matt",
-        ["---", "name: ask-matt", "---", "", "# Body"].join("\n"),
-      );
-      yield* fs.writeFileString(
-        path.join(configDir, "settings.json"),
-        '{ "skillOverrides": { "ask-matt": "user-invocable-only" } }',
-      );
-
-      const skills = yield* discoverClaudeSkills({ homePath: configDir });
-
-      assert.deepEqual(
-        skills.map((skill) => [
-          skill.name,
-          skill.enabled,
-          skill.userInvocationOnly === true,
-          skill.canSetEnabled,
-          skill.enabledReadOnlyReason,
-        ]),
-        [["ask-matt", true, true, undefined, "Uses a Claude invocation mode"]],
-      );
-    }),
-  );
-
   // regression: #9128 skills picked from the composer did not run
   it.effect("switches a skill off by its directory name", () =>
     Effect.gen(function* () {

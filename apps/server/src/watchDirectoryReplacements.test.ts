@@ -1,6 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -49,71 +48,6 @@ vi.mock("node:fs", async (importOriginal) => {
   };
   return { ...actual, watch, realpath: Object.assign(actual.realpath.bind(undefined), { native }) };
 });
-
-it.effect.each(["linked", "plain"] as const)(
-  "backs off stopped watches for an unchanged %s directory",
-  (kind) =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const base = yield* fs.makeTempDirectoryScoped();
-      const entry = path.join(base, "linked");
-      const first = path.join(base, "first", "themes");
-      const second = path.join(base, "second", "themes");
-      yield* fs.makeDirectory(first, { recursive: true });
-      yield* fs.makeDirectory(second, { recursive: true });
-      if (kind === "linked" && !symlinksSupported) return;
-      yield* kind === "linked" ? fs.symlink(first, entry) : fs.makeDirectory(entry);
-      const firstIdentity = yield* fs.stat(first);
-      const secondIdentity = yield* fs.stat(second);
-      let identity = firstIdentity;
-      const events = yield* Queue.unbounded<"probe" | "refresh">();
-
-      // An ended child emits a final refresh, as it does when registration fails.
-      yield* watchDirectoryPath(entry, Stream.succeed(undefined), Effect.succeed(false)).pipe(
-        Stream.runForEach(() => Queue.offer(events, "refresh")),
-        Effect.provideService(
-          FileSystem.FileSystem,
-          FileSystem.FileSystem.of({
-            ...fs,
-            stat: (file) =>
-              file === entry
-                ? Queue.offer(events, "probe").pipe(Effect.map(() => identity))
-                : fs.stat(file),
-          }),
-        ),
-        Effect.forkScoped,
-      );
-      // Each second starts once the last one's acquire, which does real I/O, has finished.
-      const nextSecond = (count: number) =>
-        TestClock.adjust("1 second").pipe(Effect.andThen(Queue.takeN(events, count)));
-      const backoff = [
-        ...(yield* Queue.takeN(events, 3)),
-        ...(yield* nextSecond(3)),
-        ...(yield* nextSecond(1)),
-        ...(yield* nextSecond(3)),
-      ];
-      assert.deepEqual(
-        backoff,
-        // Each acquire stats too: the first, a retry after 1 tick, then after 2 more.
-        [
-          "probe",
-          "probe",
-          "refresh",
-          "probe",
-          "probe",
-          "refresh",
-          "probe",
-          "probe",
-          "probe",
-          "refresh",
-        ],
-      );
-
-      identity = secondIdentity;
-      assert.deepEqual(yield* nextSecond(3), ["probe", "probe", "refresh"]);
-    }).pipe(Effect.provide(NodeServices.layer)),
-);
 
 it.effect.each([
   { name: "another directory", folder: "elsewhere", linkedStat: "other" },

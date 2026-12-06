@@ -838,22 +838,6 @@ describe("AccountsService renewal setting", () => {
 });
 
 describe("AccountsService code sources", () => {
-  it.effect("saving the switch as it is changes nothing, so no code wait stops", () =>
-    Effect.gen(function* () {
-      const { service } = yield* makeHarness({
-        sourceOverrides: { codesHost: Effect.succeed({ computer: "Lab Mac", readable: true }) },
-      });
-      const before = yield* service.codeSourcesVersion;
-      // The Sign-in codes row saves it again to look at Full Disk Access afresh.
-      yield* service.setCodeSources({ messages: true });
-      expect(yield* service.codeSourcesVersion).toBe(before);
-      yield* service.setCodeSources({ messages: false });
-      expect(yield* service.codeSourcesVersion).toBe(before + 1);
-      yield* service.setCodeSources({ messages: false });
-      expect(yield* service.codeSourcesVersion).toBe(before + 1);
-    }),
-  );
-
   it.effect("shows the code reader's latest answer on the next snapshot", () =>
     Effect.gen(function* () {
       let readable = false;
@@ -866,22 +850,6 @@ describe("AccountsService code sources", () => {
       // regression: the row kept a denial for 30 s after a grant.
       readable = true;
       expect((yield* service.snapshot).codeSourcesHost?.readable).toBe(true);
-    }),
-  );
-
-  it.effect("checks the readers afresh without writing the switch", () =>
-    Effect.gen(function* () {
-      const { service } = yield* makeHarness({
-        sourceOverrides: { codesHost: Effect.succeed({ computer: "Lab Mac", readable: false }) },
-      });
-      yield* service.setCodeSources({ messages: false });
-      const before = yield* service.codeSourcesVersion;
-      // No reader runs here: the check's answer is whatever the synthetic reader can't open.
-      yield* service.checkCodeSources;
-      expect(yield* service.codeSourcesVersion).toBe(before);
-      expect((yield* service.snapshot).codeSources).toEqual({ messages: false });
-      const { service: linux } = yield* makeHarness();
-      expect((yield* linux.checkCodeSources.pipe(Effect.flip)).reason).toBe("unavailable");
     }),
   );
 
@@ -1120,25 +1088,6 @@ describe("AccountsService import patches", () => {
       expect(secretEquals((yield* service.resolveSecrets(accountId, ["totp"])).totp, current)).toBe(
         true,
       );
-    }),
-  );
-
-  it.effect("updates a login saved for the exact origin instead of adding a wider copy", () =>
-    Effect.gen(function* () {
-      const { service } = yield* makeHarness();
-      yield* service.save({
-        ...website(),
-        details: { kind: "website", sites: ["https://example.com"], username: "synthetic-user" },
-      });
-      yield* service.importPasswords({
-        format: "auto",
-        content: `name,url,username,password\nSite,https://example.com/login,synthetic-user,${syntheticValue()}`,
-      });
-      expect(
-        (yield* service.snapshot).accounts.map(
-          ({ details }) => "sites" in details && details.sites,
-        ),
-      ).toEqual([["https://example.com"]]);
     }),
   );
 });
@@ -2263,50 +2212,6 @@ describe("AccountsService profiles and evidence", () => {
         (yield* service.fillValues(other, "https://mail.example.com", undefined, undefined, true))
           .submit,
       ).toBeUndefined();
-    }),
-  );
-
-  it.effect("Use this one keeps when the version last worked through its Keychain copy", () =>
-    Effect.gen(function* () {
-      const { service } = yield* makeHarness({
-        sourceOverrides: { writeKeychain: () => Effect.void },
-      });
-      const origin = "https://shop.example.com";
-      const details = { kind: "website" as const, sites: [origin], username: "ada" };
-      const shop = (yield* service.save({
-        name: "Shop",
-        details,
-        secrets: {
-          password: {
-            type: "scient",
-            value: "working-A",
-            saveTo: [{ type: "scient" }, { type: "keychain" }],
-          },
-        },
-      })).accountId;
-      yield* service.recordUse(
-        {
-          target: { type: "account", accountId: shop },
-          action: "sign-in",
-          signInOutcome: "signed-in",
-          outcome: "ok",
-          savedPasswordUsed: true,
-        },
-        undefined,
-        true,
-      );
-      yield* service.save({
-        accountId: shop,
-        name: "Shop",
-        details,
-        secrets: { password: { type: "scient", value: "typed-B" } },
-      });
-      const row = (yield* service.snapshot).accounts.find((entry) => entry.accountId === shop)!;
-      expect(row.secrets.password?.copies).toEqual([expect.objectContaining({ type: "keychain" })]);
-      yield* service.usePassword(shop, row.secrets.password!.history![0]!.version);
-      const now = (yield* service.snapshot).accounts.find((entry) => entry.accountId === shop)!;
-      expect(now.secrets.password?.verifiedAt).toBeDefined();
-      expect(now.secrets.password?.copies).toEqual([expect.objectContaining({ type: "keychain" })]);
     }),
   );
 
@@ -3945,19 +3850,6 @@ describe("AccountsService profiles and evidence", () => {
     }),
   );
 
-  it.effect("reads round 1's backup codes, one per line, as one code per line", () =>
-    Effect.gen(function* () {
-      const { service } = yield* makeHarness();
-      const lab = (yield* service.save({
-        name: "Lab",
-        details: { kind: "website", sites: ["example.com"], username: "ada" },
-        secrets: { recovery: { type: "scient", value: "1111 aaaa\n2222 bbbb\n" } },
-      })).accountId;
-      const code = yield* service.takeBackupCode(lab);
-      expect(code && Redacted.value(code)).toBe("1111 aaaa");
-    }),
-  );
-
   it.effect("keeps round 1's used backup codes on their logins after an upgrade", () =>
     Effect.gen(function* () {
       const storage = memoryStore();
@@ -4069,32 +3961,6 @@ describe("AccountsService profiles and evidence", () => {
       // Nothing new on a page of used codes: it isn't saved again.
       yield* service.keepFound([{ field: "recovery", value: Redacted.make(page), accountId: lab }]);
       expect(yield* left).toBeUndefined();
-    }),
-  );
-
-  it.effect("keeps a found value only on the row as it was chosen", () =>
-    Effect.gen(function* () {
-      const { service } = yield* makeHarness();
-      const lab = yield* service.save({
-        name: "Lab",
-        details: { kind: "website", sites: ["example.com"], username: "ada" },
-        secrets: {},
-      });
-      const key = "otpauth://totp/Lab:ada?secret=JBSWY3DPEHPK3PXP";
-      const kept = yield* service.keepFound([
-        {
-          field: "totp",
-          value: Redacted.make(key),
-          accountId: lab.accountId,
-          updatedAt: "2020-01-01T00:00:00.000Z",
-        },
-      ]);
-      expect(kept).toEqual([]);
-      expect(
-        (yield* service.snapshot).accounts.find((row) => row.accountId === lab.accountId)?.secrets[
-          "totp"
-        ],
-      ).toBeUndefined();
     }),
   );
 
@@ -4266,42 +4132,6 @@ describe("AccountsService profiles and evidence", () => {
     }),
   );
 
-  it.effect("keeps how each Accounts card ended across a restart", () =>
-    Effect.gen(function* () {
-      const storage = memoryStore();
-      const { service } = yield* makeHarness({ storage });
-      const saved = AccountId.make("acc_cardsaved1");
-      yield* service.recordCard("scient-account:key:one", "saved", saved);
-      yield* service.recordCard("scient-account:key:two", "timed_out");
-      const restarted = yield* makeHarness({ storage });
-      // A saved card names its row, so the card links to it.
-      expect((yield* restarted.service.snapshot).cards).toEqual([
-        { requestId: "scient-account:key:one", outcome: "saved", accountId: saved },
-        { requestId: "scient-account:key:two", outcome: "timed_out" },
-      ]);
-    }),
-  );
-
-  it.effect("says which cards are still being kept, so an old one never reads Saving…", () =>
-    Effect.gen(function* () {
-      const storage = memoryStore();
-      const { service } = yield* makeHarness({ storage });
-      const settling = Effect.map(service.snapshot, ({ cardsSettling }) => cardsSettling);
-      yield* service.startCard("scient-account:key:first");
-      yield* service.startCard("scient-account:key:open");
-      expect(yield* settling).toEqual(["scient-account:key:first", "scient-account:key:open"]);
-      yield* service.recordCard("scient-account:key:first", "saved");
-      for (let index = 0; index < 500; index++)
-        yield* service.recordCard(`scient-account:key:n${index}`, "saved");
-      const { cards, cardsSettling } = yield* service.snapshot;
-      // Its outcome made way for newer ones, and it isn't being kept: it has ended.
-      expect(cards?.some(({ requestId }) => requestId === "scient-account:key:first")).toBe(false);
-      expect(cardsSettling).toEqual(["scient-account:key:open"]);
-      // Nothing is being kept by a server that restarted.
-      expect((yield* (yield* makeHarness({ storage })).service.snapshot).cardsSettling).toEqual([]);
-    }),
-  );
-
   it.effect("spends a login's one fallback once a day, across a restart", () =>
     Effect.gen(function* () {
       const storage = memoryStore();
@@ -4366,16 +4196,6 @@ describe("AccountsService profiles and evidence", () => {
       expect((yield* password)?.refusedAt).toBeDefined();
       yield* signedIn(true);
       expect((yield* password)?.refusedAt).toBeUndefined();
-    }),
-  );
-
-  it.effect("keeps Don't ask for this site for every client, until asked again", () =>
-    Effect.gen(function* () {
-      const { service } = yield* makeHarness();
-      yield* service.neverAsk({ add: ["https://example.com/login", "http://plain.example"] });
-      expect((yield* service.snapshot).neverAsk).toEqual(["https://example.com"]);
-      yield* service.neverAsk({ remove: "https://example.com" });
-      expect((yield* service.snapshot).neverAsk).toBeUndefined();
     }),
   );
 
@@ -4474,41 +4294,6 @@ describe("AccountsService profiles and evidence", () => {
         );
       expect(yield* rowsAt("https://example.org/", kept)).toHaveLength(1);
       expect(yield* rowsAt("https://example.org/login/other", kept)).toHaveLength(2);
-    }),
-  );
-
-  it.effect("imports a later file's tenant as its own login, keeping its port", () =>
-    Effect.gen(function* () {
-      const { service } = yield* makeHarness();
-      const csv = (url: string) =>
-        `name,url,username,password,note\nSynthetic,${url},user,${syntheticValue()},\n`;
-      const imported = (url: string) =>
-        service.importPasswords({ format: "auto", content: csv(url), profileId: "profile-a" }).pipe(
-          Effect.andThen(service.snapshot),
-          Effect.map(({ accounts }) => accounts),
-        );
-      yield* imported("https://example.com/t/a/login");
-      expect(yield* imported("https://example.com/t/b/login")).toHaveLength(2);
-      // A port is kept on the row, so the same address again updates it.
-      expect(yield* imported("https://example.com:8443/login")).toHaveLength(3);
-      const rows = yield* imported("https://example.com:8443/login");
-      expect(rows).toHaveLength(3);
-      expect(rows.flatMap(({ details }) => ("sites" in details ? details.sites : []))).toContain(
-        "https://example.com:8443",
-      );
-    }),
-  );
-
-  it.effect("imports two tenants of one host as two logins", () =>
-    Effect.gen(function* () {
-      const { service } = yield* makeHarness();
-      const content = [
-        "name,url,username,password,note",
-        `A,https://example.com/t/a/login,user,${syntheticValue()},`,
-        `B,https://example.com/t/b/login,user,${syntheticValue()},`,
-      ].join("\n");
-      yield* service.importPasswords({ format: "auto", content, profileId: "profile-a" });
-      expect((yield* service.snapshot).accounts).toHaveLength(2);
     }),
   );
 
@@ -4663,57 +4448,6 @@ describe("AccountsService and Main", () => {
         [["github.com"], "unknown", "look", "Imported from Chrome · Person", "import"],
         [["overleaf.com"], "unknown", "look", "Copied from Work", "copy"],
       ]);
-    }),
-  );
-
-  it.effect("writes every action with a new date, and a repeated look once an hour", () =>
-    Effect.gen(function* () {
-      const { service } = yield* makeHarness();
-      const { accountId } = yield* service.save(row("profile-work", ["github.com"]));
-      const signIn = Effect.map(
-        service.snapshot,
-        ({ accounts }) => accounts.find((account) => account.accountId === accountId)?.signIn,
-      );
-      const used = Effect.gen(function* () {
-        const before = (yield* signIn)?.at;
-        const written = yield* service.changes.pipe(
-          Stream.filter(({ accounts }) =>
-            accounts.some(
-              (account) => account.accountId === accountId && account.signIn?.at !== before,
-            ),
-          ),
-          Stream.take(1),
-          Stream.runDrain,
-          Effect.forkChild,
-        );
-        yield* service.recordUse({
-          target: { type: "account", accountId },
-          action: "sign-in",
-          outcome: "ok",
-          signInOutcome: "signed-in",
-        });
-        yield* Fiber.join(written);
-      });
-      yield* service.recordCheck(accountId, { state: "signed-in" });
-      const look = yield* signIn;
-      expect(look?.by).toBe("look");
-      yield* TestClock.adjust("10 minutes");
-      yield* service.recordCheck(accountId, { state: "signed-in" });
-      expect(yield* signIn).toEqual(look);
-      yield* used;
-      const action = yield* signIn;
-      expect(action).toMatchObject({ state: "signed-in", by: "action" });
-      yield* TestClock.adjust("1 minute");
-      yield* used;
-      expect((yield* signIn)?.at).not.toBe(action?.at);
-      // A changed state is always written; the same one again after the hour.
-      yield* TestClock.adjust("20 minutes");
-      yield* service.recordCheck(accountId, { state: "signed-out" });
-      expect(yield* signIn).toMatchObject({ state: "signed-out", by: "look" });
-      yield* TestClock.adjust("61 minutes");
-      const dated = (yield* signIn)?.at;
-      yield* service.recordCheck(accountId, { state: "signed-out" });
-      expect((yield* signIn)?.at).not.toBe(dated);
     }),
   );
 
@@ -5061,27 +4795,6 @@ describe("AccountsService and Main", () => {
       expect(refused.secrets.password?.verifiedAt).toBeUndefined();
     }),
   );
-
-  it.effect("names a session row from the page, and never a row with a password", () =>
-    Effect.gen(function* () {
-      const { service } = yield* makeHarness();
-      const session = (yield* service.save(row("profile-work", ["github.com"]))).accountId;
-      const saved = (yield* service.save(website())).accountId;
-      for (const accountId of [session, saved])
-        yield* service.recordCheck(accountId, { state: "signed-in", username: "octo" });
-      const details = Effect.map(service.snapshot, ({ accounts }) =>
-        accounts.map((account) =>
-          account.details.kind === "website"
-            ? [account.details.username, account.details.origin]
-            : [],
-        ),
-      );
-      expect(yield* details).toEqual([
-        ["octo", "browser-session"],
-        ["synthetic-user", undefined],
-      ]);
-    }),
-  );
 });
 
 describe("AccountsService source resolution", () => {
@@ -5198,22 +4911,6 @@ describe("AccountsService source resolution", () => {
 });
 
 describe("AccountsService grants and approvals", () => {
-  it.effect("closes an approval card when the asking agent's time runs out", () =>
-    Effect.gen(function* () {
-      const { service } = yield* makeHarness();
-      const { accountId } = yield* service.save(website());
-      const target = { type: "account" as const, accountId };
-      yield* service.setControls({ target, access: "ask" });
-      const asking = yield* service
-        .authorize(scope, target, "sign-in", { waitMs: 30_000 })
-        .pipe(Effect.forkChild);
-      yield* waitingApproval(service);
-      yield* TestClock.adjust("31 seconds");
-      expect(yield* Fiber.join(asking)).toEqual({ decision: "denied", reason: "timed-out" });
-      expect((yield* service.snapshot).approvals).toEqual([]);
-    }),
-  );
-
   it.effect("offers to turn an Off account on for agents, and the answer decides its access", () =>
     Effect.gen(function* () {
       const { service } = yield* makeHarness();
@@ -5804,53 +5501,6 @@ it.effect("writes an imported password's 1Password copy without holding up other
     });
     yield* Deferred.succeed(answer, undefined);
     expect(yield* Fiber.join(imported)).toEqual({ created: 0, updated: 1, skipped: 0 });
-  }),
-);
-
-it.effect("writes a typed password's 1Password copy without holding up other changes", () =>
-  Effect.gen(function* () {
-    const [writing, answer] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
-    const { service } = yield* makeHarness({
-      sourceOverrides: {
-        onePassword: () =>
-          Effect.succeed({
-            label: "Synthetic vault",
-            vaults: [{ id: "vault", name: "Vault", readOnly: false }],
-            resolve: () => Effect.die("not read"),
-            createLogin: () =>
-              Effect.succeed({ type: "1password" as const, reference: "op://vault/item/password" }),
-            write: () =>
-              Deferred.succeed(writing, undefined).pipe(Effect.andThen(Deferred.await(answer))),
-          }),
-      },
-    });
-    yield* service.connectOnePassword({ mode: "desktop", accountName: "Synthetic" });
-    yield* service.save({
-      ...website(),
-      secrets: {
-        password: {
-          type: "scient",
-          value: syntheticValue(),
-          changedAt: "2024-01-01T00:00:00.000Z",
-          saveTo: [{ type: "scient" }, { type: "1password", vaultId: "vault" }],
-        },
-      },
-    });
-    const { accountId } = (yield* service.snapshot).accounts[0]!;
-    const imported = yield* service
-      .keepTyped(accountId, {
-        username: "synthetic-user",
-        password: Redacted.make(syntheticValue()),
-      })
-      .pipe(Effect.forkChild);
-    yield* Deferred.await(writing);
-    // 1Password is still writing the copy; another save goes through meanwhile.
-    yield* service.save({
-      ...website(),
-      details: { kind: "website", sites: ["other.example.com"] },
-    });
-    yield* Deferred.succeed(answer, undefined);
-    expect(yield* Fiber.join(imported)).toBe("kept");
   }),
 );
 

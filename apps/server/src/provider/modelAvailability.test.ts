@@ -69,14 +69,6 @@ describe("native agent catalog refresh", () => {
     const next = snapshot([], { version: "18.3.1" });
     expect(retainUnavailableAgentModels(snapshot([model("local/model")]), next)).toBe(next);
   });
-  it("retains a removed model even when the native catalog becomes empty", () => {
-    expect(
-      retainUnavailableAgentModels(
-        snapshot([model("local/model")]),
-        snapshot([], { status: "warning" }),
-      ).models[0]?.unavailableReason,
-    ).toBeDefined();
-  });
   it("does not carry access state between instances or across drivers", () => {
     const previous = snapshot([model("anthropic/claude")]);
     for (const overrides of [

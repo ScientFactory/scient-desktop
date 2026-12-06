@@ -72,7 +72,7 @@ const isNodeError = (error: unknown, code: string): boolean =>
   error instanceof Error && "code" in error && error.code === code;
 
 /** Same length-prefixed scheme as skill releases: sorted paths, then contents. */
-export function digestBundleFiles(files: ReadonlyArray<BundleFile>): string {
+function digestBundleFiles(files: ReadonlyArray<BundleFile>): string {
   const hash = NodeCrypto.createHash("sha256");
   for (const file of files) {
     const pathBytes = Buffer.from(file.relativePath, "utf8");

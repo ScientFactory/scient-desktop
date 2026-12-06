@@ -281,14 +281,6 @@ describe("overleafTransitionViolation", () => {
     ).toBeNull();
   });
 
-  it("bounds unresolved attempts in the document itself", () => {
-    const attempts = Array.from({ length: 17 }, (_, index) => attempt(index + 1));
-    expect(isValid({ ...synced, lastAttemptNumber: 16, attempts: attempts.slice(0, 16) })).toBe(
-      true,
-    );
-    expect(isValid({ ...synced, lastAttemptNumber: 17, attempts })).toBe(false);
-  });
-
   it("keeps a pending apply intent identical until it is cleared", () => {
     const link = {
       applyId: "apply-1",

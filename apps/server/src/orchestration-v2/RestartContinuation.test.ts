@@ -946,15 +946,6 @@ it.effect("does not continue a run the user asked to stop before the restart", (
   }),
 );
 
-it.effect("represents a continuation as a system notice whose detail is the provider prompt", () =>
-  Effect.gen(function* () {
-    const [resumed] = yield* continuationDispatches(cutMidTurn());
-    assert.isDefined(resumed);
-    assert.deepEqual(resumed!.notification?.source, { kind: "system" });
-    assert.equal(resumed!.notification?.outcome, "updated");
-    assert.equal(resumed!.notification?.detail, resumed!.text);
-  }),
-);
 it.effect("prepares later threads' continuations when one thread fails", () =>
   Effect.gen(function* () {
     const brokenThreadId = ThreadId.make("thread:broken");

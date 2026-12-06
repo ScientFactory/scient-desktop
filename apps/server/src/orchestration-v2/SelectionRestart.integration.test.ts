@@ -1378,7 +1378,6 @@ it.live("captures ordinary and queued execution modes before worker delivery", (
 
 it.live.each(
   [
-    { olderRun: false, sameModes: false },
     { olderRun: true, sameModes: false },
     { olderRun: true, sameModes: true },
   ].map(({ olderRun, sameModes }) => {

@@ -75,11 +75,6 @@ it.live(
           bounded.projection.visibleTurnItems.map((r) => r.sourceItemId),
           expected.slice(-1),
         );
-        yield* Effect.sync(() =>
-          process.stdout.write(
-            `STRESS_WINDOW_PAYLOADS ${JSON.stringify({ rawRows: before.projection.visibleTurnItems.length, rawInheritedRows: before.projection.visibleTurnItems.filter((r) => r.visibility === "inherited").length, boundedRows: bounded.projection.visibleTurnItems.length })}\n`,
-          ),
-        );
         // A decoding tripwire proves that the window fetches an older payload.
         // It is installed only after admission/full reads; no production state is used.
         const outside = source.turnItems.findLast((i) => i.type === "dynamic_tool")!;

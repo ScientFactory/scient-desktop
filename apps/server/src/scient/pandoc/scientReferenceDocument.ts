@@ -72,7 +72,7 @@ function headingStyles(): Array<StyleSpec> {
 const TABLE_BORDER = (edge: string) =>
   `<w:${edge} w:val="single" w:sz="4" w:space="0" w:color="D0D7DE"/>`;
 
-export const SCIENT_REFERENCE_STYLES: ReadonlyArray<StyleSpec> = [
+const SCIENT_REFERENCE_STYLES: ReadonlyArray<StyleSpec> = [
   {
     type: "paragraph",
     id: "Normal",

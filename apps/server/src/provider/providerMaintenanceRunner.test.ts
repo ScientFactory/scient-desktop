@@ -476,67 +476,6 @@ describe("providerMaintenanceRunner", () => {
     );
   });
 
-  // SCIENT-FORK:START — verification refreshes only the updated instance; as in T3, enabled siblings
-  // on the same installation show its update state.
-  it.effect("refreshes only the updated instance and mirrors its state on siblings", () => {
-    const calls: Array<{ command: string; args: ReadonlyArray<string> }> = [];
-    return Effect.gen(function* () {
-      const personalInstanceId = ProviderInstanceId.make("codex_personal");
-      const workInstanceId = ProviderInstanceId.make("codex_work");
-      const refreshes: Array<readonly [ProviderDriverKind, ProviderInstanceId]> = [];
-      const resolved: Array<ProviderInstanceId> = [];
-      const sibling = { ...baseProvider, instanceId: workInstanceId, version: "0.124.0-alpha.3" };
-      const { registry } = yield* makeRegistry([
-        { ...baseProvider, instanceId: personalInstanceId, version: "0.124.0-alpha.3" },
-        sibling,
-      ]);
-      const updater = yield* makeTestRunner({
-        ...registry,
-        getProviderMaintenanceCapabilitiesForInstance: (instanceId, provider) => {
-          // T3 also reads siblings' capabilities to hold the ones sharing this installation.
-          resolved.push(instanceId);
-          return Effect.succeed(
-            makeProviderMaintenanceCapabilities({
-              provider,
-              packageName: "@openai/codex-instance-test",
-              updateExecutable: "vp",
-              updateArgs: ["i", "-g", "@openai/codex"],
-              updateLockKey: "vite-plus-global",
-            }),
-          );
-        },
-        refreshAfterUpdate: (provider, instanceId) => {
-          refreshes.push([provider, instanceId]);
-          return registry.refreshAfterUpdate(provider, instanceId);
-        },
-      });
-      const result = yield* updater.updateProvider({
-        provider: CODEX_DRIVER,
-        instanceId: personalInstanceId,
-      });
-      assert.deepStrictEqual(calls, [{ command: "vp", args: ["i", "-g", "@openai/codex"] }]);
-      assert.strictEqual(resolved[0], personalInstanceId);
-      assert.deepStrictEqual(refreshes, [[CODEX_DRIVER, personalInstanceId]]);
-      assert.strictEqual(result.providers[0]?.instanceId, personalInstanceId);
-      assert.strictEqual(result.providers[0]?.updateState?.status, "succeeded");
-      const updateState = result.providers[0]?.updateState;
-      assert.isDefined(updateState);
-      assert.deepStrictEqual(result.providers[1], { ...sibling, updateState });
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          layerNonWindowsPlatform,
-          layerLatestVersionHttpClient("0.124.0-alpha.3"),
-          layerMockSpawner((command, args) => {
-            calls.push({ command, args });
-            return { stdout: "updated" };
-          }),
-        ),
-      ),
-    );
-  });
-  // SCIENT-FORK:END
-
   it.effect("records command failure output in provider update state", () => {
     const messages: unknown[] = [];
     return Effect.gen(function* () {

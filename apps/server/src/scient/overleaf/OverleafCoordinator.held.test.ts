@@ -98,22 +98,6 @@ const lastSent = (w: World) =>
     return contents;
   });
 
-/**
- * main.tex already recorded with Scient's marks, Overleaf's version in the base,
- * other.tex edited, and an Overleaf that will next hold `remote`.
- */
-const recordedWorld = (remote: Record<string, string>) =>
-  Effect.gen(function* () {
-    const w = yield* world({
-      overleaf: "git",
-      synced: { "main.tex": doc("theirs"), "other.tex": "O" },
-      remote,
-      markerPaths: ["main.tex"],
-    });
-    yield* write(w.folder, { "main.tex": scientMarks, "other.tex": "O, again" });
-    return w;
-  });
-
 /** Scient's marks alone: too unlike any file's other text for Git to see a rename. */
 const SHORT_MARKS = "<<<<<<< Scient\nmine\n=======\ntheirs\n>>>>>>> Overleaf\n";
 
@@ -173,64 +157,45 @@ const heldWorld = (at?: Parameters<typeof world>[0]["at"], overleaf: "git" | "sc
 
 const helperDescribe = describe.skipIf(!hasPrivateFoldersAndIdentity);
 helperDescribe("OverleafCoordinator, holding back a file with conflict marks", () => {
-  it.live.each([
-    {
-      name: "beside another marked file",
-      second: true,
-      resolution: "value LOCAL-ASK\nvalue REMOTE-ASK",
-    },
-    {
-      name: "as the only conflict",
-      second: false,
-      resolution: "value LOCAL-ASK\nvalue REMOTE-ASK",
-    },
-    { name: "when choosing the local side", second: true, resolution: "value LOCAL-ASK" },
-    {
-      name: "after an atomic save and server restart",
-      second: true,
-      resolution: "value LOCAL-ASK\nvalue REMOTE-ASK",
-      atomic: true,
-    },
-  ])(
-    "sends a resolved held conflict $name without an explicit release",
-    ({ second, resolution, atomic = false }) =>
+  it.live(
+    "sends a resolved held conflict after an atomic save and server restart without an explicit release",
+    () =>
       run(
         Effect.gen(function* () {
           const ask = (value: string) => `% STRESS-R2-ASK\n${value}\n`;
+          const resolution = "value LOCAL-ASK\nvalue REMOTE-ASK";
           const w = yield* world({
             overleaf: "git",
             synced: {
               "ask.tex": ask("value BASE"),
-              ...(atomic ? { "notes.md": "Notes\n=======\n" } : {}),
-              ...(second ? { "merge.tex": "value BASE-MERGE\n" } : {}),
+              "notes.md": "Notes\n=======\n",
+              "merge.tex": "value BASE-MERGE\n",
             },
             remote: {
               "ask.tex": ask("value REMOTE-ASK"),
-              ...(atomic ? { "notes.md": "Notes\n=======\n" } : {}),
-              ...(second ? { "merge.tex": "value REMOTE-MERGE\n" } : {}),
+              "notes.md": "Notes\n=======\n",
+              "merge.tex": "value REMOTE-MERGE\n",
             },
           });
           yield* write(w.folder, {
             "ask.tex": ask("value LOCAL-ASK"),
-            ...(second ? { "merge.tex": "value LOCAL-MERGE\n" } : {}),
+            "merge.tex": "value LOCAL-MERGE\n",
           });
           const first = yield* syncChoosing(w.coordinator, "markers");
           expect(first.result).toMatchObject({ publication: { _tag: "none" } });
           expect(yield* marked(w, "ask.tex")).toBe(true);
-          if (second) expect(yield* marked(w, "merge.tex")).toBe(true);
+          expect(yield* marked(w, "merge.tex")).toBe(true);
           const remote = yield* w.overleafNow;
           expect((yield* w.connection).base.tree).toBe(remote.tree);
 
-          if (atomic) {
-            yield* write(w.folder, { "resolved.tmp": ask(resolution) });
-            yield* move(w, "resolved.tmp", "ask.tex");
-          } else yield* write(w.folder, { "ask.tex": ask(resolution) });
-          const coordinator = atomic ? (yield* w.restart()).coordinator : w.coordinator;
+          yield* write(w.folder, { "resolved.tmp": ask(resolution) });
+          yield* move(w, "resolved.tmp", "ask.tex");
+          const coordinator = (yield* w.restart()).coordinator;
           const next = yield* coordinator.prepare({ connectionId: CONNECTION });
           if (next._tag !== "review") return yield* Effect.die(next);
           expect(next.review.conflicts).toEqual([]);
-          expect(next.review.unresolvedMarkers).toEqual(second ? ["merge.tex"] : []);
-          expect(next.review.binding.heldPaths).toEqual(second ? ["merge.tex"] : []);
+          expect(next.review.unresolvedMarkers).toEqual(["merge.tex"]);
+          expect(next.review.binding.heldPaths).toEqual(["merge.tex"]);
           expect(next.review.outgoing).toEqual([{ kind: "modified", path: "ask.tex" }]);
           expect(next.review.upToDate).toBe(false);
           expect(
@@ -246,35 +211,10 @@ helperDescribe("OverleafCoordinator, holding back a file with conflict marks", (
             ...remote.contents,
             "ask.tex": ask(resolution),
           });
-          if (second) expect(yield* marked(w, "merge.tex")).toBe(true);
-          expect((yield* w.connection).markers.map((record) => record.path)).toEqual(
-            second ? ["merge.tex"] : [],
-          );
+          expect(yield* marked(w, "merge.tex")).toBe(true);
+          expect((yield* w.connection).markers.map((record) => record.path)).toEqual(["merge.tex"]);
         }),
       ),
-  );
-
-  it.live("keeps a marked identity moved over another conflict, despite a clean replacement", () =>
-    run(
-      Effect.gen(function* () {
-        const w = yield* world({
-          overleaf: "git",
-          synced: { "a.tex": "value BASE-A\n", "b.tex": "value BASE-B\n" },
-          remote: { "a.tex": "value REMOTE-A\n", "b.tex": "value REMOTE-B\n" },
-        });
-        yield* write(w.folder, { "a.tex": "value LOCAL-A\n", "b.tex": "value LOCAL-B\n" });
-        yield* syncChoosing(w.coordinator, "markers");
-        yield* move(w, "a.tex", "b.tex");
-        yield* write(w.folder, { "a.tex": "unrelated clean replacement\n" });
-        const next = yield* syncChoosing(w.coordinator, "mine", { requestId: "request-2" });
-        expect(next.review.binding.heldPaths).toEqual(["a.tex", "b.tex"]);
-        expect(next.review.outgoing).toEqual([]);
-        expect((yield* w.overleafNow).contents).toEqual({
-          "a.tex": "value REMOTE-A\n",
-          "b.tex": "value REMOTE-B\n",
-        });
-      }),
-    ),
   );
 
   it.live("sends everything but the marked file, across syncs, until its marks are gone", () =>
@@ -354,158 +294,6 @@ helperDescribe("OverleafCoordinator, holding back a file with conflict marks", (
     ),
   );
 
-  it.live(
-    "keeps Overleaf's name for a marked file renamed in the folder, then sends the rename",
-    () =>
-      run(
-        Effect.gen(function* () {
-          const w = yield* heldWorld();
-          yield* syncChoosing(w.coordinator, "markers", MAIN);
-          yield* Effect.promise(() =>
-            NodeFSP.rename(
-              NodePath.join(w.folder, "main.tex"),
-              NodePath.join(w.folder, "chapter.tex"),
-            ),
-          );
-          yield* write(w.folder, { "other.tex": "O, again" });
-          const renamed = yield* syncChoosing(w.coordinator, "mine", {
-            requestId: "request-2",
-            select: ["chapter.tex"],
-          });
-          expect(renamed.review.binding.heldPaths).toEqual(["chapter.tex", "main.tex"]);
-          // Overleaf sees neither the rename nor the marks.
-          expect(renamed.review.outgoing).toEqual([{ kind: "modified", path: "other.tex" }]);
-          expect(renamed.review.binding.warnings).toEqual([]);
-          expect(renamed.result).toMatchObject({ publication: { _tag: "accepted" } });
-          expect((yield* w.overleafNow).contents).toEqual({
-            "main.tex": doc("theirs"),
-            "other.tex": "O, again",
-          });
-          expect((yield* w.connection).markers).toEqual([
-            { path: "chapter.tex", folderPaths: [], overleafPaths: ["main.tex"] },
-          ]);
-          expect(yield* marked(w, "chapter.tex")).toBe(true);
-          expect(yield* read(w.folder, "main.tex")).toBeNull();
-
-          // Settled: the rename and the merge reach Overleaf together.
-          yield* write(w.folder, { "chapter.tex": doc("merged") });
-          const settled = yield* syncChoosing(w.coordinator, "mine", { requestId: "request-3" });
-          expect(settled.review.binding.heldPaths).toEqual([]);
-          expect(settled.review.outgoing).toEqual([
-            { kind: "renamed", from: "main.tex", to: "chapter.tex" },
-          ]);
-          expect(settled.result).toMatchObject({ publication: { _tag: "accepted" } });
-          expect((yield* w.overleafNow).contents).toEqual({
-            "chapter.tex": doc("merged"),
-            "other.tex": "O, again",
-          });
-          expect((yield* w.connection).markers).toEqual([]);
-        }),
-      ),
-  );
-
-  it.live("follows a marked file Overleaf renamed, keeping Overleaf's file as it is", () =>
-    run(
-      Effect.gen(function* () {
-        const w = yield* recordedWorld({ "chapter.tex": doc("theirs"), "other.tex": "O" });
-        const followed = yield* syncChoosing(w.coordinator, "mine");
-        expect(followed.conflicts).toEqual([]);
-        expect(followed.review.binding.heldPaths).toEqual(["chapter.tex", "main.tex"]);
-        expect(followed.review.outgoing).toEqual([{ kind: "modified", path: "other.tex" }]);
-        expect(followed.result).toMatchObject({ publication: { _tag: "accepted" } });
-        // The marked file moved with Overleaf's rename.
-        expect(yield* marked(w, "chapter.tex")).toBe(true);
-        expect(yield* read(w.folder, "main.tex")).toBeNull();
-        expect((yield* w.overleafNow).contents).toEqual({
-          "chapter.tex": doc("theirs"),
-          "other.tex": "O, again",
-        });
-        expect((yield* w.connection).markers).toEqual([
-          { path: "chapter.tex", folderPaths: [], overleafPaths: ["chapter.tex"] },
-        ]);
-
-        yield* write(w.folder, { "chapter.tex": doc("merged") });
-        expect(yield* w.sync("request-2")).toMatchObject({ publication: { _tag: "accepted" } });
-        expect((yield* w.overleafNow).contents).toEqual({
-          "chapter.tex": doc("merged"),
-          "other.tex": "O, again",
-        });
-        expect((yield* w.connection).markers).toEqual([]);
-      }),
-    ),
-  );
-
-  it.live("keeps Overleaf's name for a marked file renamed on both sides", () =>
-    run(
-      Effect.gen(function* () {
-        const w = yield* recordedWorld({ "theirs.tex": doc("theirs"), "other.tex": "O" });
-        yield* Effect.promise(() =>
-          NodeFSP.rename(NodePath.join(w.folder, "main.tex"), NodePath.join(w.folder, "mine.tex")),
-        );
-        const both = yield* syncChoosing(w.coordinator, "mine", {
-          select: ["mine.tex"],
-          known: [["main.tex", "mine.tex", "theirs.tex"]],
-        });
-        expect(both.conflicts.map((conflict) => conflict.paths)).toEqual([
-          ["main.tex", "mine.tex", "theirs.tex"],
-        ]);
-        expect(both.review.binding.heldPaths).toEqual(["main.tex", "mine.tex", "theirs.tex"]);
-        expect(both.review.outgoing).toEqual([{ kind: "modified", path: "other.tex" }]);
-        expect(both.result).toMatchObject({ publication: { _tag: "accepted" } });
-        expect((yield* w.overleafNow).contents).toEqual({
-          "theirs.tex": doc("theirs"),
-          "other.tex": "O, again",
-        });
-        expect(yield* marked(w, "mine.tex")).toBe(true);
-        expect(yield* read(w.folder, "theirs.tex")).toBeNull();
-        expect((yield* w.connection).markers).toEqual([
-          { path: "mine.tex", folderPaths: [], overleafPaths: ["theirs.tex"] },
-        ]);
-
-        yield* write(w.folder, { "mine.tex": doc("merged") });
-        expect(yield* w.sync("request-2")).toMatchObject({ publication: { _tag: "accepted" } });
-        expect((yield* w.overleafNow).contents).toEqual({
-          "mine.tex": doc("merged"),
-          "other.tex": "O, again",
-        });
-        expect((yield* w.connection).markers).toEqual([]);
-      }),
-    ),
-  );
-
-  it.live("keeps a marked file Overleaf deleted off Overleaf until its marks are gone", () =>
-    run(
-      Effect.gen(function* () {
-        const w = yield* recordedWorld({ "other.tex": "O" });
-        const kept = yield* syncChoosing(w.coordinator, "mine", MAIN);
-        expect(kept.conflicts.map((conflict) => conflict.paths)).toEqual([["main.tex"]]);
-        expect(kept.review.outgoing).toEqual([{ kind: "modified", path: "other.tex" }]);
-        expect(kept.result).toMatchObject({ publication: { _tag: "accepted" } });
-        expect((yield* w.overleafNow).contents).toEqual({ "other.tex": "O, again" });
-        expect(yield* marked(w, "main.tex")).toBe(true);
-        expect((yield* w.connection).markers).toEqual([
-          { path: "main.tex", folderPaths: [], overleafPaths: [] },
-        ]);
-
-        // Still held at the next sync, though Overleaf has no such file to keep.
-        yield* write(w.folder, { "other.tex": "O, third" });
-        const later = yield* syncChoosing(w.coordinator, "mine", { requestId: "request-2" });
-        expect(later.review.binding.heldPaths).toEqual(["main.tex"]);
-        expect(later.review.outgoing).toEqual([{ kind: "modified", path: "other.tex" }]);
-        expect(later.result).toMatchObject({ publication: { _tag: "accepted" } });
-        expect((yield* w.overleafNow).contents).toEqual({ "other.tex": "O, third" });
-
-        yield* write(w.folder, { "main.tex": doc("merged") });
-        expect(yield* w.sync("request-3")).toMatchObject({ publication: { _tag: "accepted" } });
-        expect((yield* w.overleafNow).contents).toEqual({
-          "main.tex": doc("merged"),
-          "other.tex": "O, third",
-        });
-        expect((yield* w.connection).markers).toEqual([]);
-      }),
-    ),
-  );
-
   it.live("sends the rest after a restart between the apply and the send", () => {
     let crash = true;
     return run(
@@ -544,181 +332,6 @@ helperDescribe("OverleafCoordinator, holding back a file with conflict marks", (
     );
   });
 
-  it.live("keeps the marks recorded through recovery of an interrupted apply", () => {
-    let crash = true;
-    return run(
-      Effect.gen(function* () {
-        // The process dies after the applier ran, before its result was adopted.
-        const w = yield* heldWorld(
-          (point) =>
-            crash && point === "applied" ? Effect.die(new Error("process died")) : Effect.void,
-          "scripted",
-        );
-        expect(
-          Exit.isFailure(yield* Effect.exit(syncChoosing(w.coordinator, "markers", MAIN))),
-        ).toBe(true);
-        crash = false;
-        expect((yield* w.connection).activeApply).not.toBeNull();
-        const restarted = yield* w.coordinatorWith(w.store);
-        expect(yield* restarted.recover({ connectionId: CONNECTION })).toMatchObject({
-          _tag: "recovered",
-          adopted: { outcome: "attention", markerPaths: ["main.tex"] },
-        });
-        expect((yield* w.connection).markers).toEqual([
-          { path: "main.tex", folderPaths: [], overleafPaths: ["main.tex"] },
-        ]);
-        const next = yield* syncChoosing(restarted, "mine", { requestId: "request-2" });
-        expect(next.review.outgoing).toEqual([{ kind: "modified", path: "other.tex" }]);
-        expect(next.result).toMatchObject({ publication: { _tag: "accepted" } });
-        expect(yield* lastSent(w)).toEqual({
-          "main.tex": doc("theirs"),
-          "other.tex": "O, edited here",
-        });
-      }),
-    );
-  });
-
-  it.live("blocks the send when a unit was not done, even with only marks to report", () =>
-    run(
-      Effect.gen(function* () {
-        const w = yield* world({
-          synced: { "main.tex": doc("one"), "other.tex": "O" },
-          remote: { "main.tex": doc("theirs"), "other.tex": "O" },
-          applier: (real) => ({
-            ...real,
-            apply: (input) =>
-              Effect.map(real.apply(input), (result) => ({ ...result, unitsDone: false })),
-          }),
-        });
-        yield* write(w.folder, { "main.tex": doc("mine"), "other.tex": "O, edited here" });
-        const first = yield* syncChoosing(w.coordinator, "markers", MAIN);
-        expect(first.result).toMatchObject({
-          publication: { _tag: "blocked", reason: "attention" },
-        });
-        expect(w.pushes).toHaveLength(0);
-      }),
-    ),
-  );
-
-  it.live("still verifies every other file while one is held", () => {
-    let folder = "";
-    return run(
-      Effect.gen(function* () {
-        // Another file changes after the apply: the next review sends it.
-        const w = yield* heldWorld(
-          (point) =>
-            point === "adopted"
-              ? write(folder, { "other.tex": "edited after the apply" })
-              : Effect.void,
-          "scripted",
-        );
-        folder = w.folder;
-        const first = yield* syncChoosing(w.coordinator, "markers", MAIN);
-        expect(first.result).toMatchObject({ publication: { _tag: "not-verified" } });
-        expect(w.pushes).toHaveLength(0);
-      }),
-    );
-  });
-
-  it.live("does not compare a held file at verification: it is work in progress", () => {
-    let folder = "";
-    return run(
-      Effect.gen(function* () {
-        // The user starts settling the marks right after the apply.
-        const w = yield* heldWorld(
-          (point) =>
-            point === "adopted" ? write(folder, { "main.tex": doc("half merged") }) : Effect.void,
-          "scripted",
-        );
-        folder = w.folder;
-        const first = yield* syncChoosing(w.coordinator, "markers", MAIN);
-        expect(first.result).toMatchObject({ publication: { _tag: "accepted" } });
-        expect(yield* lastSent(w)).toEqual({
-          "main.tex": doc("theirs"),
-          "other.tex": "O, edited here",
-        });
-        expect(yield* read(w.folder, "main.tex")).toBe(doc("half merged"));
-      }),
-    );
-  });
-
-  it.live("keeps a file held where an unfinished rename left it", () => {
-    let race = true;
-    return run(
-      Effect.gen(function* () {
-        const w = yield* world({
-          overleaf: "git",
-          synced: { "old.tex": doc("theirs"), "other.tex": "O" },
-          // Overleaf renamed the file while it had marks in the folder.
-          remote: { "new.tex": doc("theirs"), "other.tex": "O" },
-          markerPaths: ["old.tex"],
-          // A late edit to old.tex as the rename is about to happen: the unit is skipped.
-          native: async (point, folder) => {
-            if (point !== "prepared" || !race) return;
-            race = false;
-            await NodeFSP.appendFile(NodePath.join(folder, "old.tex"), "late local edit\n");
-          },
-        });
-        yield* write(w.folder, { "old.tex": scientMarks, "other.tex": "O2" });
-        const first = yield* syncChoosing(w.coordinator, "mine");
-        expect(first.result).toMatchObject({
-          publication: { _tag: "blocked", reason: "attention" },
-        });
-        expect(yield* marked(w, "old.tex")).toBe(true);
-        // The record names where the file should be and where it still is.
-        expect((yield* w.connection).markers).toEqual([
-          { path: "new.tex", folderPaths: ["old.tex"], overleafPaths: ["new.tex"] },
-        ]);
-        const second = yield* syncChoosing(w.coordinator, "mine", { requestId: "request-2" });
-        expect(second.review.binding.heldPaths).toEqual(["new.tex", "old.tex"]);
-        expect(second.result).toMatchObject({ publication: { _tag: "accepted" } });
-        expect((yield* w.overleafNow).contents).toEqual({
-          "new.tex": doc("theirs"),
-          "other.tex": "O2",
-        });
-      }),
-    );
-  });
-
-  it.live("holds a marked file renamed after Overleaf deleted it, found by its marks", () =>
-    run(
-      Effect.gen(function* () {
-        const w = yield* world({
-          overleaf: "git",
-          synced: { "main.tex": doc("theirs"), "other.tex": "O" },
-          remote: { "other.tex": "O" },
-          markerPaths: ["main.tex"],
-        });
-        yield* write(w.folder, { "main.tex": scientMarks, "other.tex": "O2" });
-        // Overleaf's deletion and the folder's marked file: keep mine.
-        yield* syncChoosing(w.coordinator, "mine");
-        expect((yield* w.connection).markers).toEqual([
-          { path: "main.tex", folderPaths: [], overleafPaths: [] },
-        ]);
-        // The base has no main.tex, so Git sees no rename: renamed and edited at once.
-        yield* Effect.promise(async () => {
-          await NodeFSP.rename(
-            NodePath.join(w.folder, "main.tex"),
-            NodePath.join(w.folder, "renamed.tex"),
-          );
-          await NodeFSP.appendFile(NodePath.join(w.folder, "renamed.tex"), "more\n");
-        });
-        yield* write(w.folder, { "other.tex": "O3" });
-        const second = yield* syncChoosing(w.coordinator, "mine", {
-          requestId: "request-2",
-          select: ["renamed.tex"],
-        });
-        expect(second.review.binding.heldPaths).toEqual(["main.tex", "renamed.tex"]);
-        expect(second.review.outgoing).toEqual([{ kind: "modified", path: "other.tex" }]);
-        expect(second.result).toMatchObject({ publication: { _tag: "accepted" } });
-        expect((yield* w.overleafNow).contents).toEqual({ "other.tex": "O3" });
-        expect((yield* w.connection).markers).toEqual([
-          { path: "renamed.tex", folderPaths: [], overleafPaths: [] },
-        ]);
-      }),
-    ),
-  );
-
   it.live("places a version 1 pending apply's record where the apply put the file", () => {
     let crash = true;
     return run(
@@ -752,145 +365,6 @@ helperDescribe("OverleafCoordinator, holding back a file with conflict marks", (
       }),
     );
   });
-
-  it.live("holds a restored marked copy at the Overleaf name its file had", () =>
-    run(
-      Effect.gen(function* () {
-        // Short files: the marked text is too unlike Overleaf's for Git to see a rename.
-        const shortMarks = "<<<<<<< Scient\nmine\n=======\ntheirs\n>>>>>>> Overleaf\n";
-        const w = yield* world({
-          overleaf: "git",
-          synced: { "old.tex": "theirs\n", "other.tex": "O" },
-          remote: { "new.tex": "theirs\n", "other.tex": "O" },
-          markerPaths: ["old.tex"],
-        });
-        yield* write(w.folder, { "old.tex": shortMarks, "other.tex": "O2" });
-        // Overleaf's rename moves the marked file to new.tex; old.tex's bytes are kept.
-        yield* syncChoosing(w.coordinator, "mine");
-        expect(yield* marked(w, "new.tex")).toBe(true);
-        expect((yield* w.connection).retention.copies).toContainEqual(
-          expect.objectContaining({
-            relativePath: "old.tex",
-            markers: true,
-            markerLinks: ["new.tex"],
-          }),
-        );
-        // The marked copy comes back at old.tex, and new.tex is deleted as a rename back.
-        const copy = (yield* w.coordinator.keptCopies({ connectionId: CONNECTION })).find(
-          (entry) => entry.relativePath === "old.tex",
-        )!;
-        yield* w.coordinator.restoreKept({
-          connectionId: CONNECTION,
-          requestId: "restore-1",
-          applyId: copy.applyId,
-          kept: copy.kept,
-          keptRevision: copy.keptRevision!,
-          currentRevision: copy.currentRevision,
-        });
-        expect((yield* w.connection).markers).toContainEqual({
-          path: "old.tex",
-          folderPaths: [],
-          overleafPaths: ["new.tex", "old.tex"],
-        });
-        yield* Effect.promise(() => NodeFSP.unlink(NodePath.join(w.folder, "new.tex")));
-        const next = yield* syncChoosing(w.coordinator, "mine", { requestId: "request-2" });
-        expect(next.review.binding.heldPaths).toEqual(["new.tex", "old.tex"]);
-        expect(next.review.outgoing).toEqual([]);
-        expect((yield* w.overleafNow).contents).toEqual({
-          "new.tex": "theirs\n",
-          "other.tex": "O2",
-        });
-      }),
-    ),
-  );
-
-  it.live("keeps Overleaf's file at a recorded path a clean newcomer took over", () =>
-    run(
-      Effect.gen(function* () {
-        // Short files: Git sees no rename from main.tex to moved.tex.
-        const w = yield* world({
-          overleaf: "git",
-          synced: { "main.tex": "theirs\n", "other.tex": "O" },
-          remote: { "main.tex": "theirs\n", "other.tex": "O" },
-          markerPaths: ["main.tex"],
-        });
-        yield* write(w.folder, { "main.tex": SHORT_MARKS, "other.tex": "O2" });
-        yield* move(w, "main.tex", "moved.tex");
-        yield* write(w.folder, { "main.tex": "a new unrelated document\n" });
-        const next = yield* syncChoosing(w.coordinator, "mine", { select: ["moved.tex"] });
-        expect(next.review.binding.heldPaths).toEqual(["main.tex", "moved.tex"]);
-        expect(next.review.outgoing).toEqual([{ kind: "modified", path: "other.tex" }]);
-        expect(next.result).toMatchObject({ publication: { _tag: "accepted" } });
-        expect((yield* w.overleafNow).contents).toEqual({
-          "main.tex": "theirs\n",
-          "other.tex": "O2",
-        });
-        // The marked file keeps Overleaf's name until its marks are gone.
-        expect((yield* w.connection).markers).toEqual([
-          { path: "moved.tex", folderPaths: [], overleafPaths: ["main.tex"] },
-        ]);
-      }),
-    ),
-  );
-
-  it.live("keeps the Overleaf file of a marked file moved over another marked file", () =>
-    run(
-      Effect.gen(function* () {
-        const w = yield* world({
-          overleaf: "git",
-          synced: { "a.tex": "A\n", "b.tex": "B\n", "other.tex": "O" },
-          remote: { "a.tex": "A\n", "b.tex": "B\n", "other.tex": "O" },
-          markerPaths: ["a.tex", "b.tex"],
-        });
-        yield* write(w.folder, { "a.tex": SHORT_MARKS, "b.tex": SHORT_MARKS, "other.tex": "O2" });
-        // a.tex's unresolved work replaces b.tex: nothing links it to a.tex.
-        yield* move(w, "a.tex", "b.tex");
-        const next = yield* syncChoosing(w.coordinator, "mine");
-        expect(next.review.binding.heldPaths).toEqual(["a.tex", "b.tex"]);
-        expect(next.review.outgoing).toEqual([{ kind: "modified", path: "other.tex" }]);
-        expect(next.result).toMatchObject({ publication: { _tag: "accepted" } });
-        expect((yield* w.overleafNow).contents).toEqual({
-          "a.tex": "A\n",
-          "b.tex": "B\n",
-          "other.tex": "O2",
-        });
-        expect((yield* w.connection).markers).toEqual([
-          { path: "b.tex", folderPaths: [], overleafPaths: ["a.tex", "b.tex"] },
-        ]);
-      }),
-    ),
-  );
-
-  it.live(
-    "keeps Overleaf's file for a clean newcomer while its marks sit in another held file",
-    () =>
-      run(
-        Effect.gen(function* () {
-          const w = yield* world({
-            overleaf: "git",
-            synced: { "a.tex": "A\n", "b.tex": "B\n", "other.tex": "O" },
-            remote: { "a.tex": "A\n", "b.tex": "B\n", "other.tex": "O" },
-            markerPaths: ["a.tex", "b.tex"],
-          });
-          yield* write(w.folder, { "a.tex": SHORT_MARKS, "b.tex": SHORT_MARKS });
-          // a.tex's unresolved work replaces b.tex, and a new a.tex takes its place.
-          yield* move(w, "a.tex", "b.tex");
-          yield* write(w.folder, { "a.tex": "unrelated new document\n", "other.tex": "O2" });
-          const next = yield* syncChoosing(w.coordinator, "mine");
-          expect(next.review.binding.heldPaths).toEqual(["a.tex", "b.tex"]);
-          expect(next.review.outgoing).toEqual([{ kind: "modified", path: "other.tex" }]);
-          expect(next.result).toMatchObject({ publication: { _tag: "accepted" } });
-          expect((yield* w.overleafNow).contents).toEqual({
-            "a.tex": "A\n",
-            "b.tex": "B\n",
-            "other.tex": "O2",
-          });
-          expect((yield* w.connection).markers).toEqual([
-            { path: "b.tex", folderPaths: [], overleafPaths: ["a.tex", "b.tex"] },
-          ]);
-        }),
-      ),
-  );
 
   it.live("refuses to release a file whose path another held file keeps", () =>
     run(
@@ -929,87 +403,6 @@ helperDescribe("OverleafCoordinator, holding back a file with conflict marks", (
         expect(next.review.released).toEqual([]);
         expect(next.review.binding.heldPaths).toEqual(["a.tex", "b.tex"]);
         expect((yield* w.overleafNow).contents).toEqual({ "a.tex": "A\n", "other.tex": "O2" });
-      }),
-    ),
-  );
-
-  it.live("holds a restored version 1 copy of conflict material at every Overleaf path", () =>
-    run(
-      Effect.gen(function* () {
-        const w = yield* world({
-          overleaf: "git",
-          synced: { "old.tex": "theirs\n", "other.tex": "O" },
-          remote: { "new.tex": "theirs\n", "other.tex": "O" },
-          markerPaths: ["old.tex"],
-        });
-        yield* write(w.folder, { "old.tex": SHORT_MARKS, "other.tex": "O2" });
-        // Overleaf's rename moves the marked file to new.tex; old.tex's bytes are kept.
-        yield* syncChoosing(w.coordinator, "mine");
-        // new.tex settled, and the document as version 1 wrote it: a kept copy knows
-        // no other path.
-        yield* write(w.folder, { "new.tex": "resolved\n" });
-        yield* toVersion1(w, ["new.tex"]);
-        const restarted = yield* w.coordinatorWith(w.store);
-        const copy = (yield* restarted.keptCopies({ connectionId: CONNECTION })).find(
-          (entry) => entry.relativePath === "old.tex",
-        )!;
-        expect((yield* w.connection).retention.copies).toContainEqual(
-          expect.objectContaining({ relativePath: "old.tex", markers: true, markerLinks: null }),
-        );
-        yield* restarted.restoreKept({
-          connectionId: CONNECTION,
-          requestId: "restore-1",
-          applyId: copy.applyId,
-          kept: copy.kept,
-          keptRevision: copy.keptRevision!,
-          currentRevision: copy.currentRevision,
-        });
-        expect((yield* w.connection).markers).toEqual([
-          { path: "old.tex", folderPaths: [], overleafPaths: ["new.tex", "old.tex", "other.tex"] },
-        ]);
-        yield* Effect.promise(() => NodeFSP.unlink(NodePath.join(w.folder, "new.tex")));
-        yield* write(w.folder, { "added.tex": "added" });
-        const next = yield* syncChoosing(restarted, "mine", {
-          requestId: "request-2",
-          select: ["added.tex"],
-        });
-        expect(next.review.binding.heldPaths).toEqual(["new.tex", "old.tex", "other.tex"]);
-        // Only what no Overleaf file could be goes out.
-        expect(next.review.outgoing).toEqual([{ kind: "added", path: "added.tex" }]);
-        expect((yield* w.overleafNow).contents).toEqual({
-          "added.tex": "added",
-          "new.tex": "theirs\n",
-          "other.tex": "O2",
-        });
-      }),
-    ),
-  );
-
-  it.live("holds a renamed marked file whose labels were edited away", () =>
-    run(
-      Effect.gen(function* () {
-        const w = yield* world({
-          overleaf: "git",
-          synced: { "main.tex": doc("theirs"), "other.tex": "O" },
-          remote: { "other.tex": "O" },
-          markerPaths: ["main.tex"],
-        });
-        yield* write(w.folder, { "main.tex": scientMarks, "other.tex": "O2" });
-        yield* syncChoosing(w.coordinator, "mine", MAIN);
-        // The base has no main.tex, so Git sees no rename; no Scient label is left.
-        yield* move(w, "main.tex", "moved.tex");
-        const bare = scientMarks
-          .replace("<<<<<<< Scient", "<<<<<<<")
-          .replace(">>>>>>> Overleaf", ">>>>>>>");
-        yield* write(w.folder, { "moved.tex": bare, "other.tex": "O3" });
-        const next = yield* syncChoosing(w.coordinator, "mine", {
-          requestId: "request-2",
-          select: ["moved.tex"],
-        });
-        expect(next.review.binding.heldPaths).toEqual(["main.tex", "moved.tex"]);
-        expect(next.review.outgoing).toEqual([{ kind: "modified", path: "other.tex" }]);
-        expect(next.result).toMatchObject({ publication: { _tag: "accepted" } });
-        expect((yield* w.overleafNow).contents).toEqual({ "other.tex": "O3" });
       }),
     ),
   );

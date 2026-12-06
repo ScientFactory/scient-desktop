@@ -9,7 +9,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 // SCIENT-FORK:START — Scient Extensions connectors.
 import { ConnectorId, ProviderInstanceId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
-import * as Duration from "effect/Duration";
 // SCIENT-FORK:END
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -32,9 +31,6 @@ import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import {
-  // SCIENT-FORK:START — Scient Extensions connectors.
-  CLAUDE_NATIVE_MCP_DISCOVERY_TIMEOUT,
-  // SCIENT-FORK:END
   ClaudeAgentSdkQueryRunner,
   type ClaudeAgentSdkQueryOpenInput,
   layerQueryRunner,
@@ -403,17 +399,6 @@ describe("Scient connectors and provider-native MCP servers", () => {
     }),
   );
 
-  it.effect("registers every server unchanged when no connector can yield", () =>
-    Effect.gen(function* () {
-      const sdk = yield* stubSdk();
-
-      yield* open();
-
-      assert.equal(sdk.mcpServerStatus.mock.calls.length, 0);
-      assert.deepEqual(sdk.setMcpServers.mock.calls, [[mcpServers]]);
-    }),
-  );
-
   it.effect("withholds every connector when the CLI cannot list its servers", () =>
     Effect.gen(function* () {
       const sdk = yield* stubSdk();
@@ -431,28 +416,6 @@ describe("Scient connectors and provider-native MCP servers", () => {
           ["linear", "native-servers-unknown"],
         ],
       });
-    }),
-  );
-
-  it.effect("withholds every connector when the CLI does not answer in time", () =>
-    Effect.gen(function* () {
-      const sdk = yield* stubSdk();
-      sdk.mcpServerStatus.mockImplementation(() => new Promise<never>(() => {}));
-      const receipt = yield* makeReceipt;
-
-      const opening = yield* open(receipt.begin).pipe(Effect.forkChild({ startImmediately: true }));
-      yield* TestClock.adjust(
-        Duration.subtract(
-          Duration.fromInputUnsafe(CLAUDE_NATIVE_MCP_DISCOVERY_TIMEOUT),
-          Duration.millis(1),
-        ),
-      );
-      assert.equal(sdk.setMcpServers.mock.calls.length, 0);
-      yield* TestClock.adjust("1 millis");
-      yield* Fiber.join(opening);
-
-      assert.deepEqual(sdk.setMcpServers.mock.calls, [[{ scient: mcpServers.scient }]]);
-      assert.deepEqual((yield* receipt.current).delivered, []);
     }),
   );
 

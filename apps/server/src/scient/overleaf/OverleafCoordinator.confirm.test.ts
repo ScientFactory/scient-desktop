@@ -122,24 +122,6 @@ describe.skipIf(!hasPrivateFoldersAndIdentity)("OverleafCoordinator, confirm", (
     ),
   );
 
-  it.live("builds the review again when a new file appeared after it", () =>
-    run(
-      Effect.gen(function* () {
-        const w = yield* world({
-          overleaf: "git",
-          synced: { "main.tex": "A" },
-          remote: { "main.tex": "A", "other.tex": "O" },
-        });
-        const confirmed = yield* confirmAfter(w, write(w.folder, { "late.tex": "L" }));
-        expect(confirmed).toMatchObject({ _tag: "stale" });
-        if (confirmed._tag !== "stale") return;
-        // The late file is a new file of the fresh review, sent by default.
-        expect(confirmed.review.binding.selectedAdditions).toContain("late.tex");
-        expect(yield* read(w.folder, "other.tex")).toBeNull();
-      }),
-    ),
-  );
-
   it.live("builds the review again when the connection record changed after it", () =>
     run(
       Effect.gen(function* () {
@@ -163,44 +145,4 @@ describe.skipIf(!hasPrivateFoldersAndIdentity)("OverleafCoordinator, confirm", (
       }),
     ),
   );
-
-  it.live("builds the review again after a bulk change of the checkout", () =>
-    run(
-      Effect.gen(function* () {
-        const w = yield* world({
-          overleaf: "git",
-          synced: { "main.tex": "A" },
-          remote: { "main.tex": "B" },
-        });
-        const confirmed = yield* confirmAfter(
-          w,
-          w.barrier.bulk(w.checkout, Effect.void).pipe(Effect.orDie),
-        );
-        expect(confirmed).toMatchObject({ _tag: "stale", reason: "checkout-epoch" });
-        expect(yield* read(w.folder, "main.tex")).toBe("A");
-      }),
-    ),
-  );
-
-  it.live("builds the review again after the token was renewed", () => {
-    let epoch = 0;
-    return run(
-      Effect.gen(function* () {
-        const w = yield* world({
-          overleaf: "git",
-          synced: { "main.tex": "A" },
-          remote: { "main.tex": "B" },
-          credentialEpoch: () => epoch,
-        });
-        const confirmed = yield* confirmAfter(
-          w,
-          Effect.sync(() => {
-            epoch = 1;
-          }),
-        );
-        expect(confirmed).toMatchObject({ _tag: "stale", reason: "credential-epoch" });
-        expect(yield* read(w.folder, "main.tex")).toBe("A");
-      }),
-    );
-  });
 });

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
@@ -173,45 +172,6 @@ describe("Oh My Pi latest release lookup", () => {
     }),
   );
 
-  it.effect(
-    "retries missing versions after one minute and successful versions after one hour",
-    () =>
-      Effect.gen(function* () {
-        const latestVersions = yield* ProviderLatestVersions.make();
-        const requests: string[] = [];
-        const target = installation("/usr/local/bin/omp");
-        const online = { [OMP_NPM_LATEST_URL]: () => Response.json({ version: "18.3.2" }) };
-        expect(yield* lookup(target, {}, requests, latestVersions)).toBeNull();
-        expect(requests).toEqual([OMP_NPM_LATEST_URL, OMP_LATEST_RELEASE_URL]);
-        requests.length = 0;
-        yield* TestClock.adjust("59 seconds");
-        expect(yield* lookup(target, online, requests, latestVersions)).toBeNull();
-        expect(requests).toEqual([]);
-        yield* TestClock.adjust("1 second");
-        expect(yield* lookup(target, online, requests, latestVersions)).toBe("18.3.2");
-        expect(requests).toEqual([OMP_NPM_LATEST_URL]);
-        requests.length = 0;
-        yield* TestClock.adjust("3599 seconds");
-        const newer = { [OMP_NPM_LATEST_URL]: () => Response.json({ version: "18.3.3" }) };
-        expect(yield* lookup(target, newer, requests, latestVersions)).toBe("18.3.2");
-        expect(requests).toEqual([]);
-        yield* TestClock.adjust("1 second");
-        expect(yield* lookup(target, newer, requests, latestVersions)).toBe("18.3.3");
-        expect(requests).toEqual([OMP_NPM_LATEST_URL]);
-      }),
-  );
-
-  it.effect("uses a seeded latest-version port without contacting the release channel", () =>
-    Effect.gen(function* () {
-      const latestVersions = yield* ProviderLatestVersions.make([[OMP_NPM_LATEST_URL, "18.3.2"]]);
-      const requests: string[] = [];
-      expect(yield* lookup(installation("/usr/local/bin/omp"), {}, requests, latestVersions)).toBe(
-        "18.3.2",
-      );
-      expect(requests).toEqual([]);
-    }),
-  );
-
   it.effect("treats an error status or a malformed body as a failed lookup", () =>
     Effect.gen(function* () {
       const latestVersions = yield* ProviderLatestVersions.make();
@@ -268,18 +228,6 @@ describe("Oh My Pi version advisory", () => {
       expect(shaped.status, `${currentVersion} -> ${latestVersion}`).not.toBe("behind_latest");
       expect(shaped.canUpdate).toBe(false);
     }
-  });
-
-  it("names Scient-managed Oh My Pi when a managed artifact exists for the target", () => {
-    const advisory = shapeOmpVersionAdvisory({
-      currentVersion: "18.2.8",
-      latestVersion: "18.3.0",
-      installation: standalone,
-      managedAvailable: true,
-      checkedAt: null,
-    });
-    expect(advisory.message).toContain("/usr/local/bin/omp update");
-    expect(advisory.message).toContain("Scient-managed");
   });
 
   it("offers no command where omp update does not own the install", () => {

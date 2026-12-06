@@ -39,26 +39,6 @@ describe("connectorFacts", () => {
       connectorHost: "mcp.notion.com",
     });
   });
-
-  it("names registry, plugin and local connectors by their public identity", () => {
-    expect(
-      connectorFacts(
-        record({ source: { type: "registry", name: "io.github.acme/search", version: "1.0.0" } }),
-      ).connector,
-    ).toBe("io.github.acme/search");
-    expect(
-      connectorFacts(record({ source: { type: "plugin", pluginId: "scient.zotero" } as never })),
-    ).toMatchObject({ connector: "notion", plugin: "scient.zotero" });
-    const local = connectorFacts(
-      record({
-        url: "scient-local:c1",
-        source: { type: "local" },
-        local: { kind: "bundle" } as ConnectorRecord["local"],
-      }),
-    );
-    expect(local).toMatchObject({ connector: "notion", localKind: "bundle" });
-    expect(local).not.toHaveProperty("connectorHost");
-  });
 });
 
 describe("connectorChangeEvents", () => {

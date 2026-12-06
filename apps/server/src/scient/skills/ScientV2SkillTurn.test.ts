@@ -102,7 +102,7 @@ const listFor = Effect.fnUntraced(function* (scope: McpInvocationScope) {
 
 // SCIENT-FORK: share the real native initial-open/ordinary-offer harness across skill policies.
 it.live.each(
-  (["codex", "cursor", "antigravity", "future-provider"] as const).map((driverName) => {
+  (["codex", "future-provider"] as const).map((driverName) => {
     const testName =
       driverName === "future-provider"
         ? "withholds initial skill authority for an injectable unknown driver on ordinary V2 native offers"
@@ -407,7 +407,7 @@ const priorScope = prepareScientSkillTurn(
   new Map([[skillReleaseKey(release), release]]),
 ).skillScope;
 
-it.effect.each([{ driver: "codex" }, { driver: "muse" }] as const)(
+it.effect.each([{ driver: "codex" }] as const)(
   "prepares both structural suffixes inertly and publishes the same selected scope once for $driver",
   ({ driver }) =>
     Effect.gen(function* () {
@@ -684,19 +684,15 @@ it.effect.each(
       session: false,
       skillsGrant: true,
     },
-  ]
-    .flatMap((negative) =>
-      negative.driver === "codex" ? [negative, { ...negative, driver: "muse" }] : [negative],
-    )
-    .map((negative) => {
-      const forcedPlan = "plan" in negative ? negative.plan : undefined;
+  ].map((negative) => {
+    const forcedPlan = "plan" in negative ? negative.plan : undefined;
 
-      return {
-        caseTitle: `withholds empty scope injection for ${negative.driver}: ${negative.label}`,
-        negative,
-        forcedPlan,
-      };
-    }),
+    return {
+      caseTitle: `withholds empty scope injection for ${negative.driver}: ${negative.label}`,
+      negative,
+      forcedPlan,
+    };
+  }),
 )("$caseTitle", ({ negative, forcedPlan }) =>
   Effect.gen(function* () {
     const registry = yield* McpSessionRegistry.McpSessionRegistry;

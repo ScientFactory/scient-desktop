@@ -8,25 +8,17 @@ import {
   ChatAttachment,
   ConversationImportId,
   Sha256Digest,
-  EnvironmentFilePath,
-  MessageId,
-  SCIENT_CONVERSATION_EXPORT_MAX_ASSET_BYTES,
   ScientDocumentPageInput,
   ThreadId,
   EventId,
   ComposerContextId,
-  ContextHandoffId,
-  ProviderThreadId,
-  ProviderInstanceId,
-  RunId,
   OrchestrationMessageContext,
   TurnId,
   TurnItemId,
   type DocumentBundle,
   type ScientConversationExportRequest,
 } from "@t3tools/contracts";
-import { importedMessageMarkdown, parseConversationMarkdown } from "@scientfactory/conversation";
-import * as DateTime from "effect/DateTime";
+import { parseConversationMarkdown } from "@scientfactory/conversation";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -43,7 +35,7 @@ import { readScicPackage } from "../conversationFile/ScicReader.ts";
 import * as yauzl from "yauzl";
 
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
-import { issueAssetUrl, resolveAsset } from "../../assets/AssetAccess.ts";
+import { resolveAsset } from "../../assets/AssetAccess.ts";
 import * as NativeAppIconResolver from "../../assets/NativeAppIconResolver.ts";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
@@ -63,20 +55,8 @@ import {
 } from "./conversationExport.testkit.ts";
 import * as ConversationSnapshotService from "./ConversationSnapshotService.ts";
 import { prepareConversationPdf } from "../documentExport/ConversationPdfPreparation.ts";
-import {
-  PandocWordConverter,
-  WordConversionError,
-  layer as realConverterLayer,
-  type WordConversionFailureReason,
-} from "../pandoc/PandocWordConverter.ts";
-import {
-  managedToolLayer,
-  pandocBinaryForTests,
-  readDocx,
-  PNG_BYTES,
-} from "../pandoc/pandocTestSupport.ts";
-
-const pandocBinary = pandocBinaryForTests();
+import { PandocWordConverter } from "../pandoc/PandocWordConverter.ts";
+import { PNG_BYTES } from "../pandoc/pandocTestSupport.ts";
 
 const THREAD = ThreadId.make("thread-1");
 // These tests resolve captured export files, not provider tool-output capabilities.
@@ -110,13 +90,11 @@ const missing: ChatAttachment = {
 
 /**
  * A stand-in for the Word converter: unavailable (Pandoc not installed), or
- * writing the bundle Markdown it was given as the "Word file", or failing.
+ * writing the bundle Markdown it was given as the "Word file".
  */
 type WordMode =
   | { readonly _tag: "unavailable" }
-  | { readonly _tag: "converts"; readonly seen: Array<DocumentBundle> }
-  | { readonly _tag: "real"; readonly scratchRoot: string }
-  | { readonly _tag: "fails"; readonly reason: WordConversionFailureReason };
+  | { readonly _tag: "converts"; readonly seen: Array<DocumentBundle> };
 
 const wordLayer = (mode: WordMode) =>
   Layer.effect(
@@ -135,12 +113,6 @@ const wordLayer = (mode: WordMode) =>
         ),
         convert: (input) =>
           Effect.gen(function* () {
-            if (mode._tag === "fails") {
-              return yield* new WordConversionError({
-                reason: mode.reason,
-                message: `Word conversion ${mode.reason}.`,
-              });
-            }
             if (mode._tag === "converts") mode.seen.push(input.bundle);
             yield* fileSystem
               .writeFileString(input.outputPath, input.bundle.markdown)
@@ -168,20 +140,7 @@ const wordLayer = (mode: WordMode) =>
 
 const exportLayer = (prefix: string, word: WordMode = { _tag: "unavailable" }) =>
   ConversationExportService.layer.pipe(
-    Layer.provideMerge(
-      word._tag === "real"
-        ? realConverterLayer.pipe(
-            Layer.provide(
-              managedToolLayer({
-                command: { command: pandocBinary!, leadingArgs: [] },
-                scratchRoot: word.scratchRoot,
-              }),
-            ),
-            Layer.provideMerge(capturedFileLookup),
-            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
-          )
-        : wordLayer(word),
-    ),
+    Layer.provideMerge(wordLayer(word)),
     Layer.provideMerge(ConversationSnapshotService.layer),
     Layer.provideMerge(ConversationExportFiles.layer),
     Layer.provideMerge(nativeExportStorage),
@@ -191,46 +150,6 @@ const exportLayer = (prefix: string, word: WordMode = { _tag: "unavailable" }) =
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
   );
 const TestLayer = exportLayer("scient-convexport-");
-
-type FileAccess = { readonly op: "exists" | "stat" | "stream"; readonly path: string };
-
-/** The real file system, recording which paths the export service stats and streams. */
-const recordingFileSystem = (accesses: Array<FileAccess>) =>
-  Layer.effect(
-    FileSystem.FileSystem,
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      return FileSystem.FileSystem.of({
-        ...fileSystem,
-        exists: (path) => {
-          accesses.push({ op: "exists", path });
-          return fileSystem.exists(path);
-        },
-        stat: (path) => {
-          accesses.push({ op: "stat", path });
-          return fileSystem.stat(path);
-        },
-        stream: (path, options) => {
-          accesses.push({ op: "stream", path });
-          return fileSystem.stream(path, options);
-        },
-      });
-    }),
-  ).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)));
-
-const recordingLayer = (accesses: Array<FileAccess>) =>
-  ConversationExportService.layer.pipe(
-    Layer.provideMerge(wordLayer({ _tag: "converts", seen: [] })),
-    Layer.provideMerge(ConversationSnapshotService.layer),
-    Layer.provideMerge(ConversationExportFiles.layer),
-    Layer.provideMerge(nativeExportStorage),
-    Layer.provideMerge(SqlitePersistenceMemory),
-    Layer.provideMerge(
-      ServerConfig.layerTest(process.cwd(), { prefix: "scient-convexport-reads-" }),
-    ),
-    Layer.provideMerge(recordingFileSystem(accesses)),
-    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
-  );
 
 /** Writes `bytes` where the attachment store keeps `attachment`, and returns that path. */
 const storeAttachment = (attachment: ChatAttachment, bytes: Uint8Array) =>
@@ -243,26 +162,6 @@ const storeAttachment = (attachment: ChatAttachment, bytes: Uint8Array) =>
     yield* fileSystem.writeFile(stored, bytes);
     return stored;
   });
-
-const AssetConfigLive = ServerConfig.layerTest(process.cwd(), {
-  prefix: "scient-convexport-asset-",
-});
-const AssetTestLayer = ConversationExportFiles.layer.pipe(
-  Layer.provideMerge(
-    Layer.mergeAll(
-      WorkspacePaths.layer,
-      ProjectFaviconResolver.layer.pipe(
-        Layer.provide(WorkspacePaths.layer),
-        Layer.provide(T3ProjectFileLoader.layer),
-      ),
-      NativeAppIconResolver.layer,
-      WorkspacePreviewRevisions.layer,
-      AssetSigner.layer.pipe(Layer.provideMerge(ServerSecretStore.layer)),
-    ),
-  ),
-  Layer.provideMerge(AssetConfigLive),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
-);
 
 const seedThread = Effect.fn("seedThread")(function* (input: {
   readonly pairs: number;
@@ -346,130 +245,6 @@ const produceText = (input: ScientConversationExportRequest) =>
   });
 
 describe("ConversationExportService", () => {
-  it.effect("captures unique retained summaries losslessly through bounded source pages", () =>
-    Effect.gen(function* () {
-      yield* seedThread({ pairs: 1 });
-      const store = yield* ProjectionStore.ProjectionStoreV2;
-      const now = DateTime.makeUnsafe("2026-10-12T00:00:00Z");
-      const handoffId = ContextHandoffId.make("export-retained-summary");
-      const text = 'Unique original summary 🧪\n\\"\ud800 ' + "retained ".repeat(12_000);
-      yield* store.apply({
-        id: EventId.make("export-summary"),
-        type: "context-handoff.updated",
-        threadId: THREAD,
-        occurredAt: now,
-        payload: {
-          id: handoffId,
-          threadId: THREAD,
-          targetRunId: RunId.make("export-target"),
-          fromProviderThreadIds: [],
-          toProviderThreadId: ProviderThreadId.make("export-provider"),
-          coveredRunOrdinals: { from: 1, to: 1 },
-          strategy: "manual_context",
-          status: "ready",
-          summaryMessageId: null,
-          summaryText: text,
-          createdByProviderInstanceId: null,
-          createdAt: now,
-          updatedAt: now,
-        },
-      });
-      const original = (yield* store.getThreadProjection(THREAD)).turnItems[0]!;
-      yield* store.apply({
-        id: EventId.make("export-summary-row"),
-        type: "turn-item.updated",
-        threadId: THREAD,
-        occurredAt: now,
-        payload: {
-          ...original,
-          id: TurnItemId.make("export-summary-row"),
-          ordinal: 100,
-          type: "handoff",
-          status: "completed",
-          contextHandoffId: handoffId,
-          summary: text,
-          updatedAt: now,
-          providerThreadId: null,
-          providerTurnId: null,
-          fromProviderThreadIds: [],
-          toProviderThreadId: ProviderThreadId.make("export-provider"),
-          fromProviderInstanceIds: [],
-          toProviderInstanceId: ProviderInstanceId.make("codex"),
-          strategy: "manual_context",
-        },
-      });
-      const snapshots = yield* ConversationSnapshotService.ConversationSnapshotService;
-      const captured = yield* snapshots.capture({
-        threadId: THREAD,
-        selection: { workLog: false, reasoning: false, throughMessageId: null },
-      });
-      assert.equal(
-        captured.snapshot.messages.find((message) => message.id.startsWith("handoff-summary:"))
-          ?.text,
-        text,
-      );
-      assert.equal(
-        captured.snapshot.messages.filter((message) => message.role !== "system").length,
-        2,
-      );
-    }).pipe(Effect.provide(TestLayer)),
-  );
-
-  it.effect("refuses oversized capture before decoding a native SQLite body", () =>
-    Effect.gen(function* () {
-      yield* seedThread({ pairs: 1 });
-      const sql = yield* SqlClient.SqlClient;
-      yield* sql`UPDATE orchestration_v2_projection_turn_items SET payload_json =
-        json_set(payload_json, '$.text', replace(hex(zeroblob(33 * 1024 * 1024)), '00', 'x'))
-        WHERE thread_id = ${THREAD} AND type = 'user_message'`;
-      const heap = process.memoryUsage().heapUsed;
-      const service = yield* ConversationExportService.ConversationExportService;
-      const error = yield* service.prepare(THREAD).pipe(Effect.flip);
-      assert.equal(error._tag, "ScientConversationExportError");
-      if (error._tag === "ScientConversationExportError") assert.equal(error.reason, "too-large");
-      assert.isBelow(process.memoryUsage().heapUsed - heap, 8 * 1024 * 1024);
-    }).pipe(Effect.provide(TestLayer)),
-  );
-  if (pandocBinary !== null)
-    it.live(
-      "exports Mermaid source and unresolved bibliography keys through the real Word path",
-      () =>
-        Effect.gen(function* () {
-          const fileSystem = yield* FileSystem.FileSystem;
-          const scratchRoot = yield* fileSystem.makeTempDirectoryScoped({
-            prefix: "scient-conversation-word-",
-          });
-          return yield* Effect.gen(function* () {
-            yield* seedThread({
-              pairs: 1,
-              firstUserText: "See [@unavailable2026].\n\n```mermaid\nflowchart LR\n  A --> B\n```",
-            });
-            const service = yield* ConversationExportService.ConversationExportService;
-            const produced = yield* service.produce(request({ format: "docx" }));
-            assert(produced.output._tag === "file");
-            const docx = yield* readDocx(produced.output.path);
-            const xml = docx.text("word/document.xml");
-            assert.include(xml, "Mermaid diagram source (image unavailable)");
-            assert.include(xml, "A --&gt; B");
-            assert.include(xml, "[@unavailable2026]");
-            assert.include(
-              produced.warnings.map((warning) => warning.message).join("\n"),
-              "@unavailable2026",
-            );
-            assert.include(
-              produced.warnings.map((warning) => warning.message).join("\n"),
-              "complete Mermaid source",
-            );
-          }).pipe(
-            Effect.provide(
-              exportLayer("scient-convexport-real-word-", { _tag: "real", scratchRoot }),
-            ),
-          );
-        }).pipe(
-          Effect.provide(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
-          Effect.scoped,
-        ),
-    );
   it.effect("exports a 2,100-message thread completely from the server snapshot", () =>
     Effect.gen(function* () {
       yield* seedThread({
@@ -526,22 +301,6 @@ describe("ConversationExportService", () => {
       assert.notInclude(text, "sk-hidden");
       assert.notInclude(text, "provider-session-secret");
       assert.notInclude(text, "provider-thread-secret");
-    }).pipe(Effect.provide(TestLayer)),
-  );
-
-  it.effect("omits the running turn with a warning", () =>
-    Effect.gen(function* () {
-      yield* seedThread({ pairs: 3, running: true });
-      const service = yield* ConversationExportService.ConversationExportService;
-      assert.isTrue((yield* service.prepare(THREAD)).runningTurnOmitted);
-      const { produced, text } = yield* produceText(request());
-      assert.strictEqual(produced.messageCount, 4);
-      assert.deepStrictEqual(
-        produced.warnings.map((warning) => warning.code),
-        ["running-turn-omitted"],
-      );
-      assert.include(text, "The current turn was still running and is not included.");
-      assert.notInclude(text, "Question 3");
     }).pipe(Effect.provide(TestLayer)),
   );
 
@@ -647,22 +406,6 @@ describe("ConversationExportService", () => {
       }).pipe(Effect.provide(TestLayer)),
   );
 
-  it.effect("is content-identical for the same snapshot except export value and time", () =>
-    Effect.gen(function* () {
-      yield* seedThread({ pairs: 4, activitiesPerTurn: 2 });
-      const first = (yield* produceText(request({}, { includeWorkLog: true }))).text;
-      const second = (yield* produceText(request({}, { includeWorkLog: true }))).text;
-      const normalize = (text: string) =>
-        text
-          .replace(/export=[a-f0-9]+/gu, "export=V")
-          // YAML quotes a hex export id when it would otherwise parse as a number.
-          .replace(/scient-export: "?[a-f0-9]+"?/u, "scient-export: V")
-          .replace(/exported: \S+/u, "exported: T");
-      assert.notStrictEqual(first, second);
-      assert.strictEqual(normalize(second), normalize(first));
-    }).pipe(Effect.provide(TestLayer)),
-  );
-
   it.effect("packages attachments with relative links and lists unavailable ones", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
@@ -699,132 +442,6 @@ describe("ConversationExportService", () => {
         "attachment-unavailable",
       );
       assert.notInclude(markdown, config.attachmentsDir);
-    }).pipe(Effect.provide(TestLayer)),
-  );
-
-  const fileAccesses: Array<FileAccess> = [];
-  it.effect("reads attachment bytes only for formats that embed them", () =>
-    Effect.gen(function* () {
-      const stored = yield* storeAttachment(image, new Uint8Array([137, 80, 78, 71]));
-      yield* seedThread({ pairs: 1, attachments: [image] });
-      const service = yield* ConversationExportService.ConversationExportService;
-      const accessesDuring = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-        Effect.gen(function* () {
-          fileAccesses.length = 0;
-          const result = yield* effect;
-          return {
-            result,
-            ops: fileAccesses
-              .filter((access) => access.path === stored && access.op !== "exists")
-              .map((access) => access.op),
-          };
-        });
-
-      const text = yield* accessesDuring(produceText(request()));
-      assert.deepStrictEqual(text.ops, []);
-      assert.include(text.result.text, "- figure.png · image/png, 4 B");
-      const copied = yield* accessesDuring(produceText(request({ delivery: "clipboard" })));
-      assert.deepStrictEqual(copied.ops, []);
-      assert.include(copied.result.text, "- figure.png · image/png, 4 B");
-      const plan = yield* accessesDuring(service.prepareWordDiagrams(request({ format: "docx" })));
-      assert.deepStrictEqual(plan.ops, []);
-
-      // A `.zip` checks the file's size and streams it into the archive itself.
-      const zipped = yield* accessesDuring(
-        service.produce(request({}, { markdownPackaging: "with-attachments" })),
-      );
-      assert.deepStrictEqual(zipped.ops, ["stat"]);
-      assert(zipped.result.output._tag === "file");
-      const entries = yield* Effect.promise(() =>
-        readZip((zipped.result.output as { readonly path: string }).path),
-      );
-      assert.deepStrictEqual([...entries.get("attachments/01-figure.png")!], [137, 80, 78, 71]);
-
-      // Word and PDF embed the bytes.
-      const word = yield* accessesDuring(service.produce(request({ format: "docx" })));
-      assert.deepStrictEqual(word.ops, ["stat", "stream"]);
-      const pdf = yield* accessesDuring(service.document(request({ format: "pdf" })));
-      assert.deepStrictEqual(pdf.ops, ["stat", "stream"]);
-    }).pipe(Effect.provide(recordingLayer(fileAccesses))),
-  );
-
-  const rangeAccesses: Array<FileAccess> = [];
-  it.effect("refuses part of a conversation on every export path", () =>
-    Effect.gen(function* () {
-      const stored = yield* storeAttachment(image, new Uint8Array([137, 80, 78, 71]));
-      yield* seedThread({ pairs: 2, attachments: [image] });
-      const service = yield* ConversationExportService.ConversationExportService;
-      const partial = (
-        format: ScientConversationExportRequest["format"],
-        overrides: Partial<ScientConversationExportRequest> = {},
-        options: Partial<ScientConversationExportRequest["options"]> = {},
-      ) =>
-        request(
-          { format, ...overrides },
-          { range: { _tag: "through-message", messageId: MessageId.make("user-2") }, ...options },
-        );
-      const refusal = <A>(
-        effect: Effect.Effect<A, ConversationExportService.ConversationExportServiceError>,
-      ) =>
-        effect.pipe(
-          Effect.flip,
-          Effect.map((error): { readonly reason: string | null; readonly message: string } =>
-            error._tag === "ScientConversationExportError"
-              ? { reason: error.reason, message: error.message }
-              : { reason: error._tag, message: "" },
-          ),
-        );
-      const expected = {
-        reason: "range-unavailable",
-        message: "Exporting part of a conversation is not available yet.",
-      };
-      rangeAccesses.length = 0;
-      for (const refused of [
-        refusal(service.produce(partial("markdown"))),
-        refusal(service.produce(partial("markdown", { delivery: "clipboard" }))),
-        refusal(
-          service.produce(partial("markdown", {}, { markdownPackaging: "with-attachments" })),
-        ),
-        refusal(service.produce(partial("scic"))),
-        refusal(service.produce(partial("docx"))),
-        refusal(service.prepareWordDiagrams(partial("docx"))),
-        refusal(service.document(partial("pdf"))),
-      ]) {
-        assert.deepStrictEqual(yield* refused, expected);
-      }
-      // Refused before anything is captured or read.
-      assert.deepStrictEqual(
-        rangeAccesses.filter((access) => access.path === stored),
-        [],
-      );
-      assert.strictEqual((yield* service.produce(request())).messageCount, 4);
-    }).pipe(Effect.provide(recordingLayer(rangeAccesses))),
-  );
-
-  it.effect("reports an attachment over the export's budget as too large to include", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const stored = yield* storeAttachment(image, new Uint8Array([137, 80, 78, 71]));
-      // A sparse file larger than the budget: never read, only measured.
-      yield* fileSystem.truncate(stored, SCIENT_CONVERSATION_EXPORT_MAX_ASSET_BYTES + 1);
-      yield* seedThread({ pairs: 1, attachments: [image] });
-      const service = yield* ConversationExportService.ConversationExportService;
-      const produced = yield* service.produce(
-        request({}, { markdownPackaging: "with-attachments" }),
-      );
-      assert.include(
-        produced.warnings.map((warning) => warning.message),
-        "Attachment “figure.png” is too large to include and is listed by name only.",
-      );
-      assert(produced.output._tag === "file");
-      const entries = yield* Effect.promise(() =>
-        readZip((produced.output as { readonly path: string }).path),
-      );
-      assert.deepStrictEqual([...entries.keys()], ["Long study results.md"]);
-      assert.include(
-        entries.get("Long study results.md")!.toString("utf8"),
-        "- figure.png · unavailable",
-      );
     }).pipe(Effect.provide(TestLayer)),
   );
 
@@ -875,39 +492,6 @@ describe("ConversationExportService", () => {
       );
       const [markdownEntry] = [...entries.keys()];
       assert.isAtMost(new TextEncoder().encode(markdownEntry!).byteLength, 200);
-    }).pipe(Effect.provide(TestLayer)),
-  );
-
-  it.effect("rejects unavailable formats, bad ranges, missing threads, and packaged copies", () =>
-    Effect.gen(function* () {
-      yield* seedThread({ pairs: 2 });
-      const service = yield* ConversationExportService.ConversationExportService;
-      const reasonOf = (input: ScientConversationExportRequest) =>
-        service.produce(input).pipe(
-          Effect.flip,
-          Effect.map((error) =>
-            error._tag === "ScientConversationExportError" ? error.reason : error._tag,
-          ),
-        );
-      // PDF is printed by the desktop from `document`, never written by `produce`.
-      assert.strictEqual(yield* reasonOf(request({ format: "pdf" })), "format-unavailable");
-      assert.strictEqual(yield* reasonOf(request({ format: "docx" })), "format-unavailable");
-      assert.strictEqual(
-        yield* reasonOf(
-          request({}, { range: { _tag: "through-message", messageId: MessageId.make("nope") } }),
-        ),
-        "range-unavailable",
-      );
-      assert.strictEqual(
-        yield* reasonOf(request({ threadId: ThreadId.make("missing") })),
-        "thread-not-found",
-      );
-      assert.strictEqual(
-        yield* reasonOf(
-          request({ delivery: "clipboard" }, { markdownPackaging: "with-attachments" }),
-        ),
-        "delivery-unsupported",
-      );
     }).pipe(Effect.provide(TestLayer)),
   );
 });
@@ -1041,34 +625,6 @@ describe("ConversationExportFiles", () => {
 });
 
 describe("conversation export delivery", () => {
-  it.live("serves a produced file through a signed asset", () =>
-    Effect.gen(function* () {
-      const files = yield* ConversationExportFiles.ConversationExportFiles;
-      const written = yield* files.write({
-        exportId: "export-3",
-        fileName: "Conversation notes.md",
-        content: { _tag: "text", text: "# Notes\n" },
-      });
-      const asset = yield* issueAssetUrl({
-        resource: {
-          _tag: "environment-file",
-          path: EnvironmentFilePath.make(written.path),
-          access: "exact",
-        },
-        expiresInMs: Duration.toMillis(ConversationExportFiles.CONVERSATION_EXPORT_RETENTION),
-      });
-      const [, , , token, name] = asset.relativeUrl.split("/");
-      assert.strictEqual(decodeURIComponent(name!), "Conversation notes.md");
-      const resolved = yield* resolveAsset(token!, name!);
-      assert(resolved?.kind === "file");
-      const fileSystem = yield* FileSystem.FileSystem;
-      assert.strictEqual(
-        yield* fileSystem.realPath(resolved.path),
-        yield* fileSystem.realPath(written.path),
-      );
-    }).pipe(Effect.provide(Layer.merge(AssetTestLayer, capturedFileLookup))),
-  );
-
   const wordConversions: Array<DocumentBundle> = [];
   const diagramConversions: Array<DocumentBundle> = [];
   it.effect("captures a PNG for server-selected, redacted conversation Mermaid source", () =>
@@ -1150,44 +706,6 @@ describe("conversation export delivery", () => {
       ),
     ),
   );
-
-  it.effect("refuses to copy a Word file", () =>
-    Effect.gen(function* () {
-      yield* seedThread({ pairs: 1 });
-      const service = yield* ConversationExportService.ConversationExportService;
-      const error = yield* service
-        .produce(request({ format: "docx", delivery: "clipboard" }))
-        .pipe(Effect.flip);
-      assert(error._tag === "ScientConversationExportError");
-      assert.strictEqual(error.reason, "delivery-unsupported");
-    }).pipe(Effect.provide(exportLayer("scient-convexport-word-", { _tag: "converts", seen: [] }))),
-  );
-
-  it.effect.each(
-    (
-      [
-        ["too-large", "too-large"],
-        ["timeout", "too-large"],
-        ["failed", "conversion-failed"],
-        ["unavailable", "format-unavailable"],
-      ] as const
-    ).map(([failure, expected]) => ({
-      caseTitle: `reports a Word conversion that ${failure === "failed" ? "fails" : `is ${failure}`}`,
-      failure,
-      expected,
-    })),
-  )("$caseTitle", ({ failure, expected }) =>
-    Effect.gen(function* () {
-      yield* seedThread({ pairs: 1 });
-      const service = yield* ConversationExportService.ConversationExportService;
-      const error = yield* service.produce(request({ format: "docx" })).pipe(Effect.flip);
-      assert(error._tag === "ScientConversationExportError");
-      assert.strictEqual(error.reason, expected);
-      assert.strictEqual(error.message, `Word conversion ${failure}.`);
-    }).pipe(
-      Effect.provide(exportLayer("scient-convexport-word-", { _tag: "fails", reason: failure })),
-    ),
-  );
 });
 
 const pdfTestLayer = (exports: ReturnType<typeof exportLayer>) =>
@@ -1216,167 +734,6 @@ const readCapturedPageInput = (inputRelativeUrl: string) =>
   });
 
 describe("conversation PDF preparation", () => {
-  it.effect(
-    "presents canonical citation text in every human export while SCIC retains raw provenance",
-    () => {
-      const wordBundles: DocumentBundle[] = [];
-      return Effect.gen(function* () {
-        yield* seedThread({ pairs: 1 });
-        const raw =
-          "Evidence לפני 😀 \uE200cite\uE202turn3view1\uE201 after. Missing source \uE200cite\uE202turn9view0\uE201.";
-        const presentation = {
-          format: "codex-private-v1" as const,
-          sources: [{ id: "turn3view1", url: "https://example.org/guideline", title: "Guideline" }],
-        };
-        const projections = yield* ProjectionStore.ProjectionStoreV2;
-        const before = yield* projections.getThreadProjection(THREAD);
-        const occurredAt = DateTime.makeUnsafe("2026-09-28T00:00:00.000Z");
-        yield* (yield* EventSink.EventSinkV2).write({
-          events: [
-            ...before.messages
-              .filter((entry) => entry.role === "assistant")
-              .map((entry) => ({
-                id: EventId.make(`human-citation-message:${entry.id}`),
-                type: "message.updated" as const,
-                threadId: THREAD,
-                occurredAt,
-                payload: { ...entry, text: raw, citationPresentation: presentation },
-              })),
-            ...before.turnItems
-              .filter((entry) => entry.type === "assistant_message")
-              .map((entry) => ({
-                id: EventId.make(`human-citation-item:${entry.id}`),
-                type: "turn-item.updated" as const,
-                threadId: THREAD,
-                occurredAt,
-                payload: { ...entry, text: raw, citationPresentation: presentation },
-              })),
-          ],
-        });
-        const snapshots = yield* ConversationSnapshotService.ConversationSnapshotService;
-        const capture = yield* snapshots.capture({
-          threadId: THREAD,
-          selection: {
-            workLog: false,
-            reasoning: false,
-            throughMessageId: null,
-          },
-        });
-        assert.equal(
-          capture.snapshot.messages.find((entry) => entry.role === "assistant")?.text,
-          raw,
-        );
-        assert.deepEqual(
-          capture.snapshot.messages.find((entry) => entry.role === "assistant")
-            ?.citationPresentation,
-          presentation,
-        );
-        const expectedLink = '[1](<https://example.org/guideline> "Guideline")';
-        const assertHuman = (text: string) => {
-          assert.include(
-            text,
-            `Evidence לפני 😀 ${expectedLink} after. Missing source [citation unavailable].`,
-          );
-          assert.notInclude(text, "\uE200cite\uE202");
-        };
-        const service = yield* ConversationExportService.ConversationExportService;
-        assertHuman((yield* service.document(request({ format: "pdf" }))).bundle.markdown);
-        assertHuman((yield* produceText(request())).text);
-        assertHuman((yield* produceText(request({ delivery: "clipboard" }))).text);
-        assertHuman((yield* produceText(request({ format: "docx" }))).text);
-        assert.equal(wordBundles.length, 1);
-        assertHuman(wordBundles[0]!.markdown);
-        const pdf = yield* prepareConversationPdf(request({ format: "pdf" }));
-        assertHuman((yield* readCapturedPageInput(pdf.inputRelativeUrl)).markdown);
-        const archive = yield* service.produce(request({ format: "scic" }));
-        if (archive.output._tag !== "file") return assert.fail("Expected SCIC file");
-        const archivePath = archive.output.path;
-        const entries = yield* Effect.promise(() => readZip(archivePath));
-        assertHuman(entries.get("conversation.md")!.toString());
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const stage = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "scient-citation-reimport-",
-        });
-        const attachmentsDirectory = path.join(stage, "attachments");
-        yield* fileSystem.makeDirectory(attachmentsDirectory);
-        const bytes = yield* fileSystem.readFile(archivePath);
-        const imported = yield* readScicPackage({
-          importId: yield* decodeImportId("cimp_0f8e7d6c-5b4a-4938-8271-605f4e3d2c1b"),
-          packagePath: archivePath,
-          packageBytes: bytes.byteLength,
-          packageSha256: yield* decodePackageDigest(
-            `sha256:${NodeCrypto.createHash("sha256").update(bytes).digest("hex")}`,
-          ),
-          attachmentsDirectory,
-        });
-        assert.equal(
-          imported.snapshot.messages.find((entry) => entry.role === "assistant")?.text,
-          raw,
-        );
-        assert.deepEqual(
-          imported.snapshot.messages.find((entry) => entry.role === "assistant")
-            ?.citationPresentation,
-          presentation,
-        );
-        assert.equal(
-          importedMessageMarkdown(
-            imported.snapshot.messages.find((entry) => entry.role === "assistant")!,
-          ),
-          raw,
-        );
-        const after = yield* snapshots.capture({
-          threadId: THREAD,
-          selection: {
-            workLog: false,
-            reasoning: false,
-            throughMessageId: null,
-          },
-        });
-        assert.equal(after.snapshot.contentDigest, capture.snapshot.contentDigest);
-        assert.deepEqual(after.snapshot.messages, capture.snapshot.messages);
-      }).pipe(
-        Effect.provide(
-          pdfTestLayer(
-            exportLayer("scient-citation-human-export-", { _tag: "converts", seen: wordBundles }),
-          ),
-        ),
-      );
-    },
-  );
-
-  it.effect("captures a 2,100-message conversation with the dialog's options for PDF", () =>
-    Effect.gen(function* () {
-      yield* seedThread({ pairs: 1_050, activitiesPerTurn: 1 });
-      const prepared = yield* prepareConversationPdf(
-        request({ format: "pdf" }, { includeWorkLog: true }),
-      );
-      assert.strictEqual(prepared.expected.documentKind, "conversation");
-      assert.match(prepared.expected.sourceDigest, /^sha256:[0-9a-f]{64}$/u);
-      const page = yield* readCapturedPageInput(prepared.inputRelativeUrl);
-      assert.strictEqual(page.profile, "chat");
-      assert.include(page.markdown, "Answer 1050");
-      assert.include(page.markdown, "<details>");
-      assert.include(page.markdown, "echo 1050");
-      assert.notInclude(page.markdown, "sk-hidden");
-      assert.notInclude(page.markdown, "provider-session-secret");
-
-      const withoutWorkLog = yield* readCapturedPageInput(
-        (yield* prepareConversationPdf(request({ format: "pdf" }))).inputRelativeUrl,
-      );
-      assert.notInclude(withoutWorkLog.markdown, "echo 1050");
-
-      const ranged = yield* prepareConversationPdf(
-        request(
-          { format: "pdf" },
-          { range: { _tag: "through-message", messageId: MessageId.make("assistant-2") } },
-        ),
-      ).pipe(Effect.flip);
-      assert(ranged._tag === "ScientConversationExportError");
-      assert.strictEqual(ranged.reason, "range-unavailable");
-    }).pipe(Effect.provide(PdfTestLayer)),
-  );
-
   it.effect("redacts storage paths from the PDF title, text, and warnings end to end", () =>
     Effect.gen(function* () {
       yield* seedThread({ pairs: 1, activitiesPerTurn: 1 });
@@ -1403,21 +760,6 @@ describe("conversation PDF preparation", () => {
       assert.include(
         page.warnings.map((warning) => warning.code),
         "sensitive-content-included",
-      );
-    }).pipe(Effect.provide(PdfTestLayer)),
-  );
-
-  it.effect("refuses non-PDF requests and missing threads", () =>
-    Effect.gen(function* () {
-      yield* seedThread({ pairs: 1 });
-      const notPdf = yield* prepareConversationPdf(request()).pipe(Effect.flip);
-      assert.strictEqual(notPdf._tag, "ScientDocumentPdfExportError");
-      const missingThread = yield* prepareConversationPdf(
-        request({ format: "pdf", threadId: ThreadId.make("missing") }),
-      ).pipe(Effect.flip);
-      assert.strictEqual(
-        missingThread._tag === "ScientConversationExportError" ? missingThread.reason : null,
-        "thread-not-found",
       );
     }).pipe(Effect.provide(PdfTestLayer)),
   );

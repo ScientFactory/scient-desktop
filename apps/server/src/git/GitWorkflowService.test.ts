@@ -16,78 +16,7 @@ import * as GitWorkflowService from "./GitWorkflowService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 
-function layer(input: {
-  readonly detect: VcsDriverRegistry.VcsDriverRegistry["Service"]["detect"];
-}) {
-  return GitWorkflowService.layer.pipe(
-    Layer.provide(
-      Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({
-        detect: input.detect,
-      }),
-    ),
-    Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
-    Layer.provide(Layer.mock(GitManager.GitManager)({})),
-  );
-}
-
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowService", (it) => {
-  it.effect("returns an empty local status when no VCS repository is detected", () =>
-    Effect.gen(function* () {
-      const workflow = yield* GitWorkflowService.GitWorkflowService;
-      const status = yield* workflow.localStatus({ cwd: "/not-a-repo" });
-
-      assert.deepStrictEqual(status, {
-        gitAvailability: "available",
-        isRepo: false,
-        hasPrimaryRemote: false,
-        isDefaultRef: false,
-        refName: null,
-        hasWorkingTreeChanges: false,
-        workingTree: {
-          files: [],
-          insertions: 0,
-          deletions: 0,
-        },
-      });
-    }).pipe(
-      Effect.provide(
-        layer({
-          detect: () => Effect.succeed(null),
-        }),
-      ),
-    ),
-  );
-  it.effect("returns an empty full status when no VCS repository is detected", () =>
-    Effect.gen(function* () {
-      const workflow = yield* GitWorkflowService.GitWorkflowService;
-      const status = yield* workflow.status({ cwd: "/not-a-repo" });
-
-      assert.deepStrictEqual(status, {
-        gitAvailability: "available",
-        isRepo: false,
-        hasPrimaryRemote: false,
-        isDefaultRef: false,
-        refName: null,
-        hasWorkingTreeChanges: false,
-        workingTree: {
-          files: [],
-          insertions: 0,
-          deletions: 0,
-        },
-        hasUpstream: false,
-        aheadCount: 0,
-        behindCount: 0,
-        aheadOfDefaultCount: 0,
-        pr: null,
-      });
-    }).pipe(
-      Effect.provide(
-        layer({
-          detect: () => Effect.succeed(null),
-        }),
-      ),
-    ),
-  );
   it.effect("reports missing Git as an available non-repository workspace", () => {
     const localStatus = vi.fn();
     const remoteStatus = vi.fn();

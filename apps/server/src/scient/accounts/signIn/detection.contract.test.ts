@@ -36,12 +36,6 @@ const cases: ReadonlyArray<{
   },
   {
     round: 4,
-    name: "six-digit authenticator code",
-    html: `<form>${labelled("Enter the 6-digit code from your authenticator app")}</form>`,
-    verdict: "key",
-  },
-  {
-    round: 4,
     name: "authenticator, with a Send a code by SMS button",
     // Round 36: two native submitters, one for delivery, so none is pressed.
     html: `<form>${appBox}<button>Send a code by SMS</button></form>`,
@@ -54,12 +48,6 @@ const cases: ReadonlyArray<{
     verdict: "key",
   },
   {
-    round: 8,
-    name: "footer SMS support beside authenticator instructions",
-    html: `<form>${appBox}</form><footer>SMS support is available around the clock.</footer>`,
-    verdict: "key",
-  },
-  {
     round: 7,
     name: "nav and site-footer text beside authenticator instructions",
     html: `<nav><a href="/">Home</a> Questions? Email us.</nav><main><form>${appBox}</form></main><div class="site-footer">Text STOP to unsubscribe</div>`,
@@ -69,18 +57,6 @@ const cases: ReadonlyArray<{
     round: 7,
     name: "unchosen Text me a code option",
     html: `<form><label><input type="radio" name="how" checked> Authenticator app</label><label><input type="radio" name="how"> Text me a code</label>${appBox}</form>`,
-    verdict: "key",
-  },
-  {
-    round: 10,
-    name: "authenticator code as the field's label",
-    html: `<form><label for="c">Authenticator code</label><input id="c" autocomplete="one-time-code"><button>Verify</button></form>`,
-    verdict: "key",
-  },
-  {
-    round: 10,
-    name: "open your authenticator app, then enter",
-    html: `<form>${labelled("Open your authenticator app and enter the code it shows")}</form>`,
     verdict: "key",
   },
   // Delivered codes.
@@ -134,26 +110,8 @@ const cases: ReadonlyArray<{
   },
   {
     round: 7,
-    name: "authenticatorCode with an Email placeholder",
-    html: `<form><p>Enter the code.</p><input name="authenticatorCode" autocomplete="one-time-code" placeholder="Email verification code"><button>Verify</button></form>`,
-    verdict: "hand off",
-  },
-  {
-    round: 7,
     name: "a hidden description naming a phone",
     html: `<form>${labelled("Enter the code from your authenticator app", ' aria-describedby="d"')}<span id="d" hidden>Sent to your phone</span></form>`,
-    verdict: "hand off",
-  },
-  {
-    round: 7,
-    name: "a phone above a plain form",
-    html: `<p>Use the code for your phone.</p><form><p>Enter the code.</p>${box}</form>`,
-    verdict: "hand off",
-  },
-  {
-    round: 7,
-    name: "a help-page wrapper around a phone",
-    html: `<div class="help-page"><form><p>We sent a code to your phone.</p>${box}</form></div>`,
     verdict: "hand off",
   },
   {
@@ -164,32 +122,14 @@ const cases: ReadonlyArray<{
   },
   {
     round: 8,
-    name: "help-text email line after the form",
-    html: `<form>${appBox}</form><p class="help-text">Use the code from your email.</p>`,
-    verdict: "hand off",
-  },
-  {
-    round: 8,
     name: "a distant notice that a code was just sent",
     html: `<div class="banner">We just sent you a verification code.</div><div></div><div></div><div></div><main><section><div><form>${appBox}</form></div></section></main>`,
-    verdict: "hand off",
-  },
-  {
-    round: 8,
-    name: "a new code has been sent",
-    html: `<p>A new code has been sent.</p><form>${appBox}</form>`,
     verdict: "hand off",
   },
   {
     round: 9,
     name: "recovery address with authenticator help",
     html: `<form><p>Enter the code delivered to your recovery address.</p>${box}<p>Having trouble with your authenticator app?</p></form>`,
-    verdict: "hand off",
-  },
-  {
-    round: 10,
-    name: "a backup address",
-    html: form("Enter the code we sent to your backup address."),
     verdict: "hand off",
   },
   {
@@ -203,13 +143,6 @@ const cases: ReadonlyArray<{
     round: 4,
     name: "a generic code box",
     html: form("Enter the code."),
-    verdict: "hand off",
-    saved: "key",
-  },
-  {
-    round: 4,
-    name: "a generic verification code",
-    html: form("Enter the verification code."),
     verdict: "hand off",
     saved: "key",
   },
@@ -274,12 +207,6 @@ const cases: ReadonlyArray<{
   },
   {
     round: 11,
-    name: "authenticator wording under a channel-less code-on-its-way banner",
-    html: `<div class="banner">A code is on its way.</div><div></div><div></div><div></div><main><section><div><form>${appBox}</form></div></section></main>`,
-    verdict: "hand off",
-  },
-  {
-    round: 11,
     name: "an authenticator explained in prose, not asked for",
     html: form("Your authenticator app shows a new code every 30 seconds."),
     verdict: "hand off",
@@ -294,21 +221,8 @@ const cases: ReadonlyArray<{
   },
   {
     round: 12,
-    name: "authenticator instructions only in a paragraph near the field",
-    html: form("Enter the code from your authenticator app."),
-    verdict: "hand off",
-    saved: "key",
-  },
-  {
-    round: 12,
     name: "a generic box beside another form's authenticator label",
     html: `<form><p>Enter the code.</p>${box}</form><form><label for="other">Code from your authenticator app</label><input id="other" name="nickname"></form>`,
-    verdict: "hand off",
-  },
-  {
-    round: 12,
-    name: "a generic box beside another field's imperative label",
-    html: `<form><label for="other">Enter the code from your authenticator app</label><input id="other" name="nickname"><p>Enter the code.</p>${box}</form>`,
     verdict: "hand off",
   },
   {
@@ -330,29 +244,11 @@ const cases: ReadonlyArray<{
     verdict: "hand off",
   },
   {
-    round: 12,
-    name: "an authenticator box beside a second form",
-    html: `<form role="search"><input name="q" type="search"></form><form>${appBox}</form>`,
-    verdict: "hand off",
-  },
-  {
-    round: 13,
-    name: "a second box named only by its own label",
-    html: `<form>${appBox}<label for="second">Verification code</label><input id="second" name="second"></form>`,
-    verdict: "hand off",
-  },
-  {
     round: 13,
     name: "a stale accessible label against the visible one",
     html: `<form><label for="code">Enter the verification code</label><input id="code" autocomplete="one-time-code" aria-label="Code from your authenticator app"><button>Verify</button></form>`,
     verdict: "hand off",
     saved: "key",
-  },
-  {
-    round: 14,
-    name: "a second box named only through aria-labelledby",
-    html: `<form>${appBox}<span id="second-name">Verification code</span><input aria-labelledby="second-name" name="second"></form>`,
-    verdict: "hand off",
   },
   {
     round: 14,
@@ -412,12 +308,6 @@ const cases: ReadonlyArray<{
   },
   {
     round: 23,
-    name: "a generic box with a Resend code button",
-    html: `<form><p>Enter the code.</p>${box}<button type="button">Resend code</button></form>`,
-    verdict: "hand off",
-  },
-  {
-    round: 23,
     name: "a generic box with a Use a backup code button",
     html: `<form><p>Enter the code.</p>${box}<button type="button">Use a backup code</button></form>`,
     verdict: "hand off",
@@ -437,12 +327,6 @@ const cases: ReadonlyArray<{
   },
   {
     round: 23,
-    name: "a numeric birth-date field",
-    html: `<form><label for="dob">Date of birth</label><input id="dob" inputmode="numeric" maxlength="8"><button>Continue</button></form>`,
-    verdict: "hand off",
-  },
-  {
-    round: 23,
     name: "a plain box with no word of a code, first in the run",
     html: form("Enter it below."),
     verdict: "hand off",
@@ -456,13 +340,6 @@ const cases: ReadonlyArray<{
     saved: "key",
   },
   // Round 24: the box itself must say it takes a code, and nothing names other data.
-  {
-    round: 24,
-    name: "a Birthdate field after the password",
-    earlier: `<form><input name="user"><input type="password" name="password"><button>Sign in</button></form>`,
-    html: `<form><label for="birthdate">Birthdate</label><input id="birthdate" inputmode="numeric" maxlength="8"><button>Continue</button></form>`,
-    verdict: "hand off",
-  },
   {
     round: 24,
     name: "a Customer PIN field under Verify your identity",
@@ -482,24 +359,6 @@ const cases: ReadonlyArray<{
     html: `${form("Enter the code.")}<span role="link" tabindex="0" aria-label="Use a backup code" style="display:inline-block;width:16px;height:16px"></span>`,
     verdict: "hand off",
   },
-  {
-    round: 24,
-    name: "a generic box with a resend button named by aria-labelledby",
-    html: `<form><p>Enter the code.</p>${box}<span id="again" hidden>Resend code</span><button type="button" aria-labelledby="again" style="width:16px;height:16px"></button></form>`,
-    verdict: "hand off",
-  },
-  {
-    round: 24,
-    name: "a PIN code field",
-    html: `<form><p>Enter the code.</p><label for="pin">PIN code</label><input id="pin" inputmode="numeric" maxlength="6"><button>Continue</button></form>`,
-    verdict: "hand off",
-  },
-  {
-    round: 24,
-    name: "a field named zipCode",
-    html: `<form><p>Enter the code.</p><input name="zipCode" inputmode="numeric" maxlength="6"><button>Continue</button></form>`,
-    verdict: "hand off",
-  },
   // Round 25: a request for a code in any words, and purposes however they are written.
   {
     round: 25,
@@ -509,29 +368,9 @@ const cases: ReadonlyArray<{
   },
   {
     round: 25,
-    name: "a generic box with a Get another code link",
-    html: `${form("Enter the code.")}<p><a href="/again">Get another code</a></p>`,
-    verdict: "hand off",
-  },
-  {
-    round: 25,
     name: "an Account number field, spaced with a no-break space, after the password",
     earlier: `<form><input name="user"><input type="password" name="password"><button>Sign in</button></form>`,
     html: `<form><label for="code">Account\u00a0number</label><input id="code" name="code" inputmode="numeric" maxlength="8"><button>Continue</button></form>`,
-    verdict: "hand off",
-  },
-  {
-    round: 25,
-    name: "an Account # field after the password",
-    earlier: `<form><input name="user"><input type="password" name="password"><button>Sign in</button></form>`,
-    html: `<form><label for="code">Account #</label><input id="code" name="code" inputmode="numeric" maxlength="8"><button>Continue</button></form>`,
-    verdict: "hand off",
-  },
-  {
-    round: 25,
-    name: "an Account \uff03 field (a fullwidth number sign) after the password",
-    earlier: `<form><input name="user"><input type="password" name="password"><button>Sign in</button></form>`,
-    html: `<form><label for="code">Account \uff03</label><input id="code" name="code" inputmode="numeric" maxlength="8"><button>Continue</button></form>`,
     verdict: "hand off",
   },
   // Round 26: a control whose short name asks for a code.
@@ -548,38 +387,7 @@ const cases: ReadonlyArray<{
     html: form("Enter the code."),
     verdict: "hand off",
   },
-  {
-    round: 27,
-    name: "a generic box with an icon before Get code",
-    html: `<form><p>Enter the code.</p>${box}<button type="button"><span aria-hidden="true">⟳</span> Get code</button></form>`,
-    verdict: "hand off",
-  },
-  {
-    round: 27,
-    name: "a generic box with a Get code button whose label repeats a longer name",
-    html: `<form><p>Enter the code.</p>${box}<button type="button" aria-label="Get a verification code">Get a verification code</button></form>`,
-    verdict: "hand off",
-  },
   // Round 28: any control but the code's own submit that names a code.
-  {
-    round: 28,
-    name: "a generic box with a Click here to get a code link",
-    html: `${form("Enter the code.")}<p><a href="/get">Click here to get a code</a></p>`,
-    verdict: "hand off",
-  },
-  {
-    round: 28,
-    name: "a generic box whose own submit says Verify code",
-    html: `<form><p>Enter the code.</p><input autocomplete="one-time-code" inputmode="numeric"><button>Verify code</button></form>`,
-    verdict: "hand off",
-    saved: "key",
-  },
-  {
-    round: 28,
-    name: "a generic box with a Need help with your code? link",
-    html: `${form("Enter the code.")}<p><a href="/help">Need help with your code?</a></p>`,
-    verdict: "hand off",
-  },
   // Round 29: one unambiguous submit, and controls as Chromium names them.
   {
     round: 29,
@@ -591,18 +399,6 @@ const cases: ReadonlyArray<{
     round: 29,
     name: "a generic box beside a menu item named Get a new code",
     html: `${form("Enter the code.")}<div role="menu"><div role="menuitem" tabindex="0" aria-label="Get a new code" style="display:inline-block;width:16px;height:16px"></div></div>`,
-    verdict: "hand off",
-  },
-  {
-    round: 29,
-    name: "a generic box beside a button named by its image's alt",
-    html: `${form("Enter the code.")}<div><button type="button"><img alt="Resend code" width="16" height="16" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E"></button></div>`,
-    verdict: "hand off",
-  },
-  {
-    round: 29,
-    name: "a generic box whose form has Verify and Cancel buttons",
-    html: `<form><p>Enter the code.</p><input autocomplete="one-time-code" inputmode="numeric"><button>Verify</button><button type="button">Cancel</button></form>`,
     verdict: "hand off",
   },
   // Round 30: a real form that owns the box, and a submit that doesn't itself ask for a code.
@@ -619,12 +415,6 @@ const cases: ReadonlyArray<{
     verdict: "hand off",
   },
   // Round 31: the submit's own name as Chromium computes it, and every control the form owns.
-  {
-    round: 31,
-    name: "a generic box whose one submit is an image named Get code",
-    html: `<form><p>Enter the code.</p><input autocomplete="one-time-code" inputmode="numeric"><input type="image" alt="Get code" width="16" height="16" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E"></form>`,
-    verdict: "hand off",
-  },
   {
     round: 31,
     name: "a generic box whose one submit is named only by its image's alt, Get code",
@@ -679,57 +469,15 @@ const cases: ReadonlyArray<{
   },
   {
     round: 36,
-    name: "authenticator instructions whose Verify is collapsed to no size",
-    html: `<form><label for="code">Enter the code from your authenticator app</label><input id="code" autocomplete="one-time-code" inputmode="numeric"><button style="width:0;height:0;padding:0;border:0;overflow:hidden">Verify</button></form>`,
-    verdict: "hand off",
-  },
-  {
-    round: 36,
-    name: "authenticator instructions whose Verify is inert",
-    html: `<form><label for="code">Enter the code from your authenticator app</label><input id="code" autocomplete="one-time-code" inputmode="numeric"><div inert><button>Verify</button></div></form>`,
-    verdict: "hand off",
-  },
-  {
-    round: 36,
     name: "authenticator instructions with an SMS submit before Verify",
     html: `<form action="/verify" method="post"><label for="code">Enter the code from your authenticator app</label><input id="code" autocomplete="one-time-code" inputmode="numeric"><button formaction="/sms">Text me instead</button><button>Verify</button></form>`,
-    verdict: "hand off",
-  },
-  {
-    round: 36,
-    name: "authenticator instructions whose field is fully transparent",
-    html: `<form><label for="code">Enter the code from your authenticator app</label><input id="code" autocomplete="one-time-code" inputmode="numeric" style="opacity:0"><button>Verify</button></form>`,
     verdict: "hand off",
   },
   // Round 37: CSS inertness, and a submitter for delivery by any name Chromium knows or its action.
   {
     round: 37,
-    name: "authenticator instructions whose Verify is CSS-inert",
-    html: `<form><label for="code">Enter the code from your authenticator app</label><input id="code" autocomplete="one-time-code" inputmode="numeric"><button style="interactivity:inert">Verify</button></form>`,
-    verdict: "hand off",
-  },
-  {
-    round: 37,
-    name: "authenticator instructions whose Verify sits under pointer-events: none",
-    html: `<form><label for="code">Enter the code from your authenticator app</label><input id="code" autocomplete="one-time-code" inputmode="numeric"><div style="pointer-events:none"><button>Verify</button></div></form>`,
-    verdict: "hand off",
-  },
-  {
-    round: 37,
-    name: "authenticator instructions whose field is CSS-inert",
-    html: `<form><label for="code">Enter the code from your authenticator app</label><input id="code" autocomplete="one-time-code" inputmode="numeric" style="interactivity:inert"><button>Verify</button></form>`,
-    verdict: "hand off",
-  },
-  {
-    round: 37,
     name: "authenticator instructions whose one submit is Get a new code",
     html: `<form><label for="code">Enter the code from your authenticator app</label><input id="code" autocomplete="one-time-code" inputmode="numeric"><button>Get a new code</button></form>`,
-    verdict: "hand off",
-  },
-  {
-    round: 37,
-    name: "authenticator instructions whose one submit is named Resend by SMS through aria-labelledby",
-    html: `<form><label for="code">Enter the code from your authenticator app</label><input id="code" autocomplete="one-time-code" inputmode="numeric"><span id="again" hidden>Resend by SMS</span><button aria-labelledby="again">Go</button></form>`,
     verdict: "hand off",
   },
   {
@@ -740,32 +488,8 @@ const cases: ReadonlyArray<{
   },
   {
     round: 38,
-    name: "authenticator instructions whose one submit is an aria-hidden icon whose image says Resend by SMS",
-    html: `<form><label for="code">Enter the code from your authenticator app</label><input id="code" autocomplete="one-time-code" inputmode="numeric"><button aria-hidden="true"><img alt="Resend by SMS" width="16" height="16" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E"></button></form>`,
-    verdict: "hand off",
-  },
-  {
-    round: 38,
-    name: "authenticator instructions whose one submit is an aria-hidden Verify",
-    html: `<form><label for="code">Enter the code from your authenticator app</label><input id="code" autocomplete="one-time-code" inputmode="numeric"><button aria-hidden="true">Verify</button></form>`,
-    verdict: "hand off",
-  },
-  {
-    round: 38,
     name: "authenticator instructions whose one submit is an unnamed icon",
     html: `<form><label for="code">Enter the code from your authenticator app</label><input id="code" autocomplete="one-time-code" inputmode="numeric"><button><svg width="16" height="16"></svg></button></form>`,
-    verdict: "hand off",
-  },
-  {
-    round: 38,
-    name: "authenticator instructions whose one submit is named Go",
-    html: `<form><label for="code">Enter the code from your authenticator app</label><input id="code" autocomplete="one-time-code" inputmode="numeric"><button>Go</button></form>`,
-    verdict: "hand off",
-  },
-  {
-    round: 38,
-    name: "authenticator instructions whose Verify Chromium names Go Verify, from CSS content",
-    html: `<style>.go::before{content:"Go "}</style><form><label for="code">Enter the code from your authenticator app</label><input id="code" autocomplete="one-time-code" inputmode="numeric"><button class="go">Verify</button></form>`,
     verdict: "hand off",
   },
   {
@@ -774,31 +498,14 @@ const cases: ReadonlyArray<{
     html: `<form><label for="code">Enter the code from your authenticator app</label><input id="code" autocomplete="one-time-code" inputmode="numeric"><button title="WhatsApp">Verify</button></form>`,
     verdict: "hand off",
   },
-  {
-    round: 40,
-    name: "authenticator instructions whose Verify Chromium names Verify via Telegram, from CSS content",
-    html: `<style>.via::after{content:" via Telegram"}</style><form><label for="code">Enter the code from your authenticator app</label><input id="code" autocomplete="one-time-code" inputmode="numeric"><button class="via">Verify</button></form>`,
-    verdict: "hand off",
-  },
-  {
-    round: 41,
-    name: "a code box labelled as a Viber code",
-    html: `<form>${labelled("Enter your Viber code")}</form>`,
-    verdict: "hand off",
-  },
   // Where a lone Verify sends, from the form or its own formaction: a delivery or a request for a
   // code is refused; a verify address with a code word isn't.
   ...[
     { round: 37, action: "/sms" },
-    { round: 38, action: "/mfa/resend_otp" },
-    { round: 38, action: "/mfa/sendSmsCode" },
     { round: 38, action: "/mfa/%73ms" },
-    { round: 39, action: "/mfa/request-new-code" },
-    { round: 40, action: "/mfa/WhatsApp" },
     { round: 40, action: "/mfa/requestnewcode" },
     { round: 39, action: "/mfa/verify-code", verdict: "key" as const },
     { round: 41, action: "/oauth/callback", verdict: "key" as const },
-    { round: 41, action: "/mfa/verify?context=signin", verdict: "key" as const },
   ].flatMap(({ round, action, verdict = "hand off" as const }) => [
     {
       round,

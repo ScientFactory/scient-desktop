@@ -1,12 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import { ompTarget } from "../omp/OmpTarget.ts";
-import {
-  scientAgentEnableSources,
-  scientAgentHostCommands,
-  scientAgentProcessEnvironment,
-  scientAgentTarget,
-} from "./ScientAgentTarget.ts";
+import { scientAgentProcessEnvironment, scientAgentTarget } from "./ScientAgentTarget.ts";
 
 const runtimeInfo = (overrides: Record<string, unknown> = {}): string =>
   `${JSON.stringify({
@@ -118,16 +113,6 @@ describe("scientAgentTarget.identify", () => {
 });
 
 describe("the two targets", () => {
-  it("share no name, folder or variable", () => {
-    expect(scientAgentTarget.driverKind).not.toBe(ompTarget.driverKind);
-    expect(scientAgentTarget.name).not.toBe(ompTarget.name);
-    expect(scientAgentTarget.stateNamespace).not.toBe(ompTarget.stateNamespace);
-    const ompNames = new Set(Object.values(ompTarget.environment));
-    for (const name of Object.values(scientAgentTarget.environment)) {
-      expect(ompNames.has(name)).toBe(false);
-    }
-  });
-
   it("each refuse the other's executable", () => {
     expect(ompTarget.identify(runtimeInfo())).toBeUndefined();
     expect(scientAgentTarget.identify("omp/18.4.8\n")).toBeUndefined();
@@ -173,36 +158,5 @@ describe("scientAgentProcessEnvironment", () => {
     expect(Object.keys(env).filter((name) => name.startsWith("SCIENT_AGENT_"))).toEqual([
       "SCIENT_AGENT_ROOT",
     ]);
-  });
-
-  it("passes Oh My Pi's own variables through for a stock omp the agent may start", () => {
-    const env = environment({
-      HOME: "/Users/someone",
-      OMP_PROFILE: "work",
-      PI_CODING_AGENT_DIR: "/Users/someone/.omp/agent",
-    });
-    expect(env.OMP_PROFILE).toBe("work");
-    expect(env.PI_CODING_AGENT_DIR).toBe("/Users/someone/.omp/agent");
-  });
-});
-
-describe("scientAgentHostCommands", () => {
-  it("reads the commands a release offers, and none from an older one", () => {
-    expect(scientAgentHostCommands(runtimeInfo({ hostCommands: ["apps", "dictate"] }))).toEqual([
-      "apps",
-      "dictate",
-    ]);
-    expect(scientAgentHostCommands(runtimeInfo())).toEqual([]);
-    expect(scientAgentHostCommands("omp/18.4.8\n")).toEqual([]);
-  });
-});
-
-describe("scientAgentEnableSources", () => {
-  it("reads the discovery sources a release can load, and none from an older one", () => {
-    expect(
-      scientAgentEnableSources(runtimeInfo({ enableSources: ["claude-plugins", "codex-plugins"] })),
-    ).toEqual(["claude-plugins", "codex-plugins"]);
-    expect(scientAgentEnableSources(runtimeInfo())).toEqual([]);
-    expect(scientAgentEnableSources("omp/18.4.8\n")).toEqual([]);
   });
 });

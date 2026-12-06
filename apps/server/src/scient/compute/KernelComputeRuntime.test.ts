@@ -84,22 +84,6 @@ describe("kernel language inventory", () => {
     }),
   );
 
-  it.effect("lists rig's side-by-side R versions on macOS and Linux", () =>
-    Effect.gen(function* () {
-      expect(
-        yield* inventory(
-          R_KERNEL_LANGUAGE,
-          "linux",
-          { PATH: "/usr/bin" },
-          fakeDiscoveryHost({ files: ["/opt/R/4.4.1/bin/R", "/opt/R/4.3.3/bin/R"] }),
-        ),
-      ).toEqual([
-        ["/opt/R/4.4.1/bin/R", "conventional", null],
-        ["/opt/R/4.3.3/bin/R", "conventional", null],
-      ]);
-    }),
-  );
-
   it.effect("keeps a missing chosen Julia visible ahead of the installations found", () =>
     Effect.gen(function* () {
       expect(

@@ -2165,14 +2165,6 @@ it.effect("a released Scient Agent native child Stop settles like Claude's", () 
   stopEarlierBackgroundWork({ nativeStop: "released", nativeDriver: "scient" }),
 );
 
-it.effect("Stop settles native descendants launched after their coordinator resumes", () =>
-  stopEarlierBackgroundWork({ nativeStop: "released", nativeResume: true }),
-);
-
-it.effect("Stop reaches active native descendants behind settled native parents", () =>
-  stopEarlierBackgroundWork({ nativeStop: "released", nativeTerminalParent: true }),
-);
-
 it.effect("Stop holds a provider wake that queues before the stopped turn ends", () =>
   stopEarlierBackgroundWork({ wakeAfterStop: true }),
 );

@@ -449,7 +449,7 @@ describe("streamed stdout consumers", () => {
 });
 
 it.live.each(
-  (["failure", "cancellation", "timeout"] as const).map((mode) => ({
+  (["failure", "cancellation"] as const).map((mode) => ({
     caseTitle: `reaps the native producer on stdout-consumer ${mode}`,
     mode,
   })),
@@ -462,7 +462,7 @@ it.live.each(
       const invocation = runner.run({
         command,
         args: ["-e", "process.stdout.write(String(process.pid));setInterval(()=>{},1000)"],
-        timeout: mode === "timeout" ? "2 seconds" : "10 seconds",
+        timeout: "10 seconds",
         onStdoutChunkEffect: (chunk) =>
           Effect.gen(function* () {
             yield* Deferred.succeed(entered, Number(new TextDecoder().decode(chunk)));

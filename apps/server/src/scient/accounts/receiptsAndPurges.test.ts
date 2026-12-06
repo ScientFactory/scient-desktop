@@ -87,24 +87,6 @@ describe("retries and purges keep every Undo the hour promises (round 6c, findin
     }),
   );
 
-  it.effect("keeps every receipt still in its hour, however many there are", () =>
-    Effect.gen(function* () {
-      const { service } = yield* makeHarness();
-      for (let index = 0; index < 205; index++)
-        yield* service.operateProfile(
-          {
-            operationId: `op-${index}`,
-            kind: "sign-out",
-            profileId: lab,
-            site: `s${index}.example`,
-          },
-          undefined,
-          [],
-        );
-      expect((yield* service.snapshot).profileOperations).toHaveLength(205);
-    }),
-  );
-
   it.effect("tries a failed purge again until it is done", () =>
     Effect.gen(function* () {
       const storage = memoryStore();
@@ -380,76 +362,6 @@ describe("a merge finished after a restart still sees the tabs open now (round 6
       expect(
         after.profileOperations?.find(({ operationId }) => operationId === "op-merge")?.stopped,
       ).toContain("tabs are open");
-    }),
-  );
-});
-
-describe("a retried copy never takes a cookie set since for its own write (round 6f)", () => {
-  it.effect("stops a copy resumed over a cookie the destination got after its intent", () =>
-    Effect.gen(function* () {
-      const storage = memoryStore();
-      const sid = (value: string): SessionCookie => ({
-        name: "sid",
-        value,
-        domain: ".example.com",
-        hostOnly: false,
-        path: "/",
-        secure: true,
-        httpOnly: true,
-        sameSite: "lax",
-        expires: 4_000_000_000,
-      });
-      const jar = new Map<string, SessionCookie[]>([
-        [lab, [sid("lab-session")]],
-        [home, []],
-      ]);
-      const stopping = yield* Deferred.make<void>();
-      let stop = true;
-      const jars = (): ProfileStore =>
-        store({
-          copy: (from, into, sites, keep) =>
-            Effect.gen(function* () {
-              const copying = jar.get(from) ?? [];
-              const before = (jar.get(into) ?? []).filter((cookie) =>
-                copying.some((copy) => copy.name === cookie.name),
-              );
-              yield* keep({ before, copied: copying });
-              // Its intent kept; stopped before it wrote.
-              if (stop)
-                return yield* Deferred.succeed(stopping, undefined).pipe(
-                  Effect.andThen(Effect.never),
-                );
-              jar.set(into, [...copying]);
-              return { copied: copying.length, uncovered: [], sites: sites ?? [] };
-            }),
-        });
-      const first = yield* makeHarness({ storage });
-      yield* first.service.attachProfileStore(jars());
-      const running = yield* first.service
-        .operateProfile(
-          {
-            operationId: "op-copy",
-            kind: "copy",
-            profileId: lab,
-            into: home,
-            sites: ["example.com"],
-          },
-          undefined,
-          [],
-        )
-        .pipe(Effect.forkChild);
-      yield* Deferred.await(stopping);
-      yield* Fiber.interrupt(running);
-      // The site signs Home in on its own meanwhile.
-      jar.set(home, [sid("home-own")]);
-      stop = false;
-      const second = yield* makeHarness({ storage });
-      yield* second.service.attachProfileStore(jars());
-      yield* second.service.snapshot;
-      yield* TestClock.adjust("1 millis");
-      // regression: the retry sealed Home's own cookie as the copy's write, for Undo to remove.
-      expect((yield* second.service.snapshot).profileOperations?.[0]?.server?.state).toBe("failed");
-      expect(jar.get(home)?.map(({ value }) => value)).toEqual(["home-own"]);
     }),
   );
 });

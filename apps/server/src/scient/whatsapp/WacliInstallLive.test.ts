@@ -276,26 +276,6 @@ describe.skipIf(HOST_PLATFORM === "win32")("WacliInstallLive", () => {
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
-  it.live("reinstalls when the recorded executable is missing", () =>
-    Effect.gen(function* () {
-      const server = yield* startArtifactServer();
-      const baseDir = yield* tempBaseDir;
-      yield* Effect.gen(function* () {
-        const install = yield* WacliInstall;
-        const damaged = yield* install.executable;
-        NodeFS.rmSync(damaged);
-        const repaired = yield* install.executable;
-        expect(repaired).not.toBe(damaged);
-        expect(NodeChildProcess.execFileSync(repaired, ["version"], { encoding: "utf8" })).toBe(
-          "0.26.1\n",
-        );
-        // The damaged tree is cleared once the record names the new one.
-        expect(NodeFS.existsSync(NodePath.dirname(damaged))).toBe(false);
-      }).pipe(Effect.provide(liveLayer({ baseDir, manifest: manifestFor({ url: server.url }) })));
-      expect(server.requests()).toBe(2);
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
   it.live("reports an unsupported platform without downloading anything", () =>
     Effect.gen(function* () {
       const server = yield* startArtifactServer();

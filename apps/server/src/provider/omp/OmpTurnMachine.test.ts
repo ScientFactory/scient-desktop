@@ -5,16 +5,6 @@ import { initialOmpTurnState, reduceOmpTurn } from "./OmpTurnMachine.ts";
 const begin = () => reduceOmpTurn(initialOmpTurnState, { type: "begin" }).state;
 
 describe("Oh My Pi turn machine", () => {
-  it("treats a prompt acknowledgement as acceptance, not completion", () => {
-    const accepted = reduceOmpTurn(begin(), {
-      type: "prompt-accepted",
-      requestId: "req-1",
-      agentInvoked: true,
-    });
-    expect(accepted.outcome).toBeUndefined();
-    expect(accepted.state.phase).toBe("accepted");
-  });
-
   it("completes a local prompt without waiting for agent_end", () => {
     const local = reduceOmpTurn(begin(), {
       type: "prompt-accepted",

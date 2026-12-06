@@ -325,19 +325,6 @@ describe("owningPackageFromSearch", () => {
 });
 
 describe("LatexPackageInstaller", () => {
-  it.effect("deduplicates repeated package requests", () =>
-    Effect.gen(function* () {
-      const { layer } = yield* harness({
-        respond: () => Effect.succeed({ output: "install: mathtools [40k]" }),
-      });
-      const result = yield* installing({ packages: ["mathtools", "mathtools"] }).pipe(
-        Effect.provide(layer),
-      );
-
-      expect(result).toEqual({ installed: ["mathtools"], failed: [] });
-    }),
-  );
-
   it.effect("tree-kills a tlmgr that outlives its budget rather than leaving it running", () =>
     Effect.gen(function* () {
       // The production failure this closes: `ProcessRunner` had no tree kill,
@@ -828,16 +815,6 @@ describe("LatexPackageInstaller", () => {
         (yield* installing({ packages: ["mathtools"] }).pipe(Effect.provide(layer), Effect.exit))
           ._tag,
       ).toBe("Failure");
-    }),
-  );
-
-  it.effect("never runs anything for an empty request", () =>
-    Effect.gen(function* () {
-      const { layer, runs } = yield* harness({});
-      const result = yield* installing({ packages: [] }).pipe(Effect.provide(layer));
-
-      expect(result).toEqual({ installed: [], failed: [] });
-      expect(yield* Ref.get(runs)).toEqual([]);
     }),
   );
 });

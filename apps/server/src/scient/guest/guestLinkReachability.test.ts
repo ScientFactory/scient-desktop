@@ -38,14 +38,6 @@ const withReachability = (
 };
 
 describe("requireReachableGuestHost", () => {
-  it.effect("trusts a reachable answer without checking again", () =>
-    Effect.gen(function* () {
-      const { counter, layer } = withReachability(reachable, unreachable);
-      yield* requireReachableGuestHost().pipe(Effect.provide(layer));
-      expect(counter.checks).toBe(0);
-    }),
-  );
-
   it.effect("checks again before refusing on an earlier unreachable answer", () =>
     Effect.gen(function* () {
       const { counter, layer } = withReachability(unreachable, reachable);

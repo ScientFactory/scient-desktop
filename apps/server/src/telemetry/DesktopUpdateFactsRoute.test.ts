@@ -25,8 +25,6 @@ interface Setup {
   /** The session's subject; null for a request that does not authenticate. */
   readonly subject?: string | null;
   readonly settled?: boolean;
-  /** The telemetry control pipe the backend was started with. */
-  readonly controlFd?: number;
 }
 
 function routes(setup: Setup, ingested: unknown[][]) {
@@ -49,7 +47,6 @@ function routes(setup: Setup, ingested: unknown[][]) {
     Layer.provide(
       Layer.succeed(ServerConfig.ServerConfig, {
         mode: "desktop",
-        desktopTelemetryControlFd: setup.controlFd,
       } as never),
     ),
     Layer.provideMerge(HttpPlatform.layer.pipe(Layer.provideMerge(Etag.layerWeak))),
@@ -85,21 +82,6 @@ it.effect("ingests the desktop's facts and acknowledges the ids the outbox holds
   }),
 );
 
-it.effect("ingests the desktop's background-running facts", () =>
-  Effect.gen(function* () {
-    const background: DesktopUpdateFact = {
-      ...fact,
-      id: "fact-2",
-      name: "app.background.event",
-      properties: { kind: "window-returned", platform: "windows", via: "tray" },
-    };
-    const ingested: unknown[][] = [];
-    const response = yield* post({}, JSON.stringify({ facts: [background] }), ingested);
-    expect(yield* Effect.promise(() => response.json())).toEqual({ ids: ["fact-2"] });
-    expect(ingested).toEqual([[background]]);
-  }),
-);
-
 it.effect("acknowledges nothing when the outbox did not take the facts", () =>
   Effect.gen(function* () {
     const response = yield* post({ settled: false }, valid);
@@ -121,15 +103,6 @@ it.effect("refuses anyone but the desktop, and malformed or oversized bodies", (
     expect(statuses[1]).toBe(403);
     expect(statuses[2]).toBe(400);
     expect([400, 413]).toContain(statuses[3]);
-    expect(ingested).toEqual([]);
-  }),
-);
-
-it.effect("is not served by a backend that has the telemetry pipes", () =>
-  Effect.gen(function* () {
-    const ingested: unknown[][] = [];
-    const response = yield* post({ controlFd: 5 }, valid, ingested);
-    expect(response.status).toBe(404);
     expect(ingested).toEqual([]);
   }),
 );

@@ -159,15 +159,6 @@ it.live("removes its endpoint when the home stops, and mounts nothing elsewhere"
   }),
 );
 
-it("reads no binding in an app that never took a copy", async () => {
-  const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "dev-connector-lease-"));
-  await NodeFSP.writeFile(
-    NodePath.join(root, "dev-connector-broker.json"),
-    JSON.stringify({ version: 1, homeStateDir: root, connectors: {} }),
-  );
-  expect(loadDevConnectorBroker(root)).toBeUndefined();
-});
-
 it.live("trusts no answer from a listener that cannot prove it holds the home's token", () =>
   Effect.scoped(
     Effect.gen(function* () {

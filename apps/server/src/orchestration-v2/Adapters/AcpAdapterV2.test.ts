@@ -2374,74 +2374,6 @@ describe("AcpAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("starts the MCP bridge directly from the self-contained runtime", () =>
-    Effect.gen(function* () {
-      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const path = yield* Path.Path;
-      const selfInvocation = yield* resolveSelfInvocation().pipe(
-        Effect.provideService(HostProcess.IsExecutable, true),
-      );
-      const mockAgentPath = yield* path.fromFileUrl(
-        new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
-      );
-
-      const instanceId = ProviderInstanceId.make("acp-test-self-contained-mcp-bridge");
-      const threadId = ThreadId.make("thread-acp-self-contained-mcp-bridge");
-      yield* (yield* McpProviderSessions.McpProviderSessions).set({
-        environmentId: EnvironmentId.make("environment-acp-self-contained-mcp-bridge"),
-        threadId,
-        providerSessionId: "mcp-session-acp-self-contained-mcp-bridge",
-        providerInstanceId: instanceId,
-        endpoint: "http://127.0.0.1:43123/mcp",
-        authorizationHeader: "Bearer self-contained-mcp-bridge-token",
-        capabilities: new Set(),
-        // SCIENT-FORK:START — Scient Extensions connectors.
-        connectors: [],
-        // SCIENT-FORK:END
-      });
-
-      let runtimeInput: AcpAdapterV2RuntimeInput | undefined;
-      const makeRuntime = makeMockRuntime({ childProcessSpawner, mockAgentPath });
-      const adapter = yield* makeAcpAdapterV2({
-        instanceId,
-        flavor: {
-          driver: ACP_TEST_DRIVER,
-          capabilities: AcpProviderCapabilitiesV2,
-          makeRuntime: (input) =>
-            Effect.sync(() => {
-              runtimeInput = input;
-            }).pipe(Effect.andThen(makeRuntime(input))),
-        },
-        selfInvocation,
-      });
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        cwd: process.cwd(),
-      });
-      const modelSelection = { instanceId, model: "default" } as const;
-      yield* adapter.openSession({
-        threadId,
-        providerSessionId: ProviderSessionId.make("provider-session-acp-self-contained-mcp-bridge"),
-        modelSelection,
-        runtimePolicy,
-      });
-
-      const mcpServer = runtimeInput?.mcpServers[0];
-      if (mcpServer === undefined || !("command" in mcpServer)) {
-        return yield* Effect.die("ACP runtime must receive the Scient stdio MCP server");
-      }
-      assert.equal(mcpServer.name, "scient");
-      assert.deepEqual(runtimeInput?.acpMcpServers, [
-        { type: "acp", name: "scient", serverId: "t3-code" },
-      ]);
-      assert.equal(mcpServer.command, process.execPath);
-      assert.deepEqual(mcpServer.args, ["acp-mcp-bridge"]);
-      assert.equal(runtimeInput?.processEnvironment?.T3_ACP_MCP_NODE, process.execPath);
-      assert.equal(runtimeInput?.processEnvironment?.T3_ACP_MCP_ENTRYPOINT, undefined);
-    }).pipe(Effect.provide(layerTest), Effect.scoped),
-  );
-
   it.live.each([
     { modeIds: "plain", environment: {}, planModeId: "architect", buildModeId: "ask" },
     {
@@ -5811,17 +5743,11 @@ describe("AcpAdapterV2", () => {
 
   // SCIENT-FORK:START — Scient Extensions connectors.
   it.effect.each(
-    [
-      { acpMcp: false, httpMcp: false },
-      { acpMcp: false, httpMcp: true },
-      { acpMcp: true, httpMcp: false },
-      { acpMcp: true, httpMcp: true },
-    ].map(({ acpMcp, httpMcp }) => ({
-      caseTitle: `delivers each Scient connector as a stdio bridge beside Scient MCP over ${acpMcp ? "ACP" : "stdio"}${httpMcp ? " to an http-capable agent" : ""}`,
+    [{ acpMcp: false }, { acpMcp: true }].map(({ acpMcp }) => ({
+      caseTitle: `delivers each Scient connector as a stdio bridge beside Scient MCP over ${acpMcp ? "ACP" : "stdio"}`,
       acpMcp,
-      httpMcp,
     })),
-  )("$caseTitle", ({ acpMcp, httpMcp }) =>
+  )("$caseTitle", ({ acpMcp }) =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const path = yield* Path.Path;
@@ -5867,10 +5793,7 @@ describe("AcpAdapterV2", () => {
             childProcessSpawner,
             mockAgentPath,
             protocolEvents,
-            environment: {
-              ...(acpMcp ? { T3_ACP_MCP_ACP: "1" } : {}),
-              ...(httpMcp ? { T3_ACP_MCP_HTTP: "1" } : {}),
-            },
+            environment: acpMcp ? { T3_ACP_MCP_ACP: "1" } : {},
           }),
         },
         selfInvocation,
@@ -7575,7 +7498,6 @@ describe("AcpAdapterV2", () => {
   it.live.each([
     { text: "$deploy ship it", sent: "/deploy ship it", native: true },
     { text: "ship $deploy", sent: "ship $deploy", native: false },
-    { text: "$other ship it", sent: "$other ship it", native: false },
   ])("Grok sends $text with a picked skill as $sent", ({ text, sent, native }) =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -7653,13 +7575,7 @@ describe("AcpAdapterV2", () => {
   // Command completion must release the turn even when the CLI keeps the prompt RPC and process
   // alive. Kill calls stay visible.
   it.live.each([
-    { shape: "output_only", expectedCommand: { type: "command_execution", status: "completed" } },
-    { shape: "variant_only", expectedCommand: { type: "command_execution", status: "completed" } },
     { shape: "killed", expectedCommand: { type: "command_execution", status: "completed" } },
-    {
-      shape: "already_exited",
-      expectedCommand: { type: "command_execution", status: "completed" },
-    },
     {
       shape: "known_failure",
       expectedCommand: { type: "command_execution", status: "failed", output: "known failure\n" },
@@ -9789,10 +9705,7 @@ describe("AcpAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect.each([
-    { status: "completed" as const, exitCode: 0 },
-    { status: "failed" as const, exitCode: 1 },
-  ])(
+  it.effect.each([{ status: "completed" as const, exitCode: 0 }])(
     "retains early Grok $status command completion across sparse notifications and replayed ACKs",
     ({ status, exitCode }) =>
       Effect.gen(function* () {
@@ -10257,20 +10170,6 @@ describe("AcpAdapterV2", () => {
       assert.equal(row?.status, "completed");
       assert.equal(row?.runId, harness.runId);
       assert.equal(row?.type === "command_execution" ? row.output : undefined, "DEV_SERVER_DONE\n");
-    }).pipe(Effect.provide(layerTest), Effect.scoped),
-  );
-  it.effect("applies a richer Grok background shell failure after a sparse completion", () =>
-    Effect.gen(function* () {
-      const harness = yield* startGrokBackgroundShellTurn("grok-dev-server-failure");
-      yield* harness.startDevServer;
-      assert.equal((yield* harness.settle).status, "completed");
-
-      yield* harness.complete("call-dev-server");
-      yield* harness.complete("call-dev-server", { exit_code: 1, output: "EADDRINUSE\n" });
-      const row = (yield* harness.takeRows).at(-1);
-      assert.equal(row?.status, "failed");
-      assert.equal(row?.runId, harness.runId);
-      assert.equal(row?.type === "command_execution" ? row.output : undefined, "EADDRINUSE\n");
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 

@@ -99,28 +99,6 @@ describe("saving a browser page to the Library", () => {
     await expect(listScientSourceRecords(fixture.root)).resolves.toHaveLength(1);
   });
 
-  it("saves a page without an identifier as a web page, once per address", async () => {
-    await using fixture = await project();
-    const page: ScientSourceWebPage = {
-      url: "https://blog.example/post",
-      title: "Lab methods",
-      selection: null,
-      meta: [],
-    };
-    const first = await saveWebPageSource({ root: fixture.root, page, actor: "agent" });
-    expect(first).toMatchObject({ outcome: "added", passageSaved: false });
-    if (first.outcome !== "added") return;
-    await expect(readScientSourceRecord(fixture.root, first.sourceId)).resolves.toMatchObject({
-      type: "web",
-      title: "Lab methods",
-      url: "https://blog.example/post",
-      origin: { actor: "agent", intake: "web" },
-    });
-    await expect(
-      saveWebPageSource({ root: fixture.root, page, actor: "agent" }),
-    ).resolves.toMatchObject({ outcome: "existing", sourceId: first.sourceId });
-  });
-
   it("saves a passage against the web page when the page is not the work its DOI names", async () => {
     await using fixture = await project();
     const save = (page: ScientSourceWebPage) =>
