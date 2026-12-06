@@ -191,6 +191,13 @@ export const prepareScientV2SkillScope = Effect.fnUntraced(function* (input: {
   const text = skillTurn.input ?? input.text;
   const withoutCatalog = variants.render({ includeCatalogMarker: false });
   const withoutCatalogMarker = withoutCatalog.input ?? input.text;
+  const normalizedDisabled = new Set(
+    disabledSkills.map((name) => name.trim().toLowerCase()).filter((name) => name.length > 0),
+  );
+  const publishedSkillScope =
+    normalizedDisabled.size === 0
+      ? variants.skillScope
+      : { ...variants.skillScope, disabledSkillNames: normalizedDisabled };
   return {
     baseText: input.text,
     runtimeInstruction: skillTurn.runtimeInstruction,
@@ -200,7 +207,7 @@ export const prepareScientV2SkillScope = Effect.fnUntraced(function* (input: {
     // Preparation is inert: shared context validation owns when this scope
     // becomes visible to the provider's already-issued bearer credential.
     publish: deliverable
-      ? McpSessionRegistry.replaceActiveMcpSkillScope(input.threadId, variants.skillScope)
+      ? McpSessionRegistry.replaceActiveMcpSkillScope(input.threadId, publishedSkillScope)
       : Effect.void,
     /**
      * Run after the provider accepted a turn that carried this text with its catalog note

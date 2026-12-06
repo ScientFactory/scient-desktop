@@ -875,6 +875,7 @@ it.effect(
 
       const deniedDisabled = yield* loadFor(scope, "grill-me").pipe(Effect.flip);
       assert.equal(deniedDisabled._tag, "ScientSkillToolError");
+      assert.equal(deniedDisabled.message, "grill-me is turned off for this project.");
       const loadedExplicit = yield* loadFor(scope, "teach");
       assert.equal(loadedExplicit.skill.name, "teach");
 
