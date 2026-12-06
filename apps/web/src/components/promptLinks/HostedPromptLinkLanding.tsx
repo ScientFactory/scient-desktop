@@ -1,8 +1,8 @@
+import { parseNewThreadLink } from "@t3tools/client-runtime/prompt-links";
 import { SCIENT_DESKTOP_RELEASE_REPOSITORY } from "@t3tools/shared/scientRelease";
-import { type LinkedPrompt } from "@t3tools/shared/promptLinks";
+import { type LinkedPrompt, promptLinkRepositoryName } from "@t3tools/shared/promptLinks";
 // SCIENT-FORK:START — registered app identity and local draft-link policy.
 import {
-  parseScientNewThreadLink as parseNewThreadLink,
   parseScientThreadLinkPrompt as parseThreadLinkPrompt,
   scientPromptLinkAppPath as promptLinkAppPath,
   scientPromptLinkDeepLink as promptLinkDeepLink,
@@ -70,13 +70,17 @@ function summarize(
   const link = parseNewThreadLink(url.search, resolve);
   if (!link.ok) return link;
   if (link.value.kind === "pull-request") {
-    const { owner, name, number } = link.value.pullRequest;
+    const { repository, number } = link.value.pullRequest;
     return {
       ok: true,
       value: {
         ...PROMPT_HEADER,
         prompt: link.value.prompt,
-        details: [resolve(msg`Pull request ${{ pullRequest: `${owner}/${name}#${number}` }}`)],
+        details: [
+          resolve(
+            msg`Pull request ${{ pullRequest: `${promptLinkRepositoryName(repository)}#${number}` }}`,
+          ),
+        ],
       },
     };
   }
@@ -88,7 +92,7 @@ function summarize(
       prompt: link.value.prompt,
       details: [
         repository
-          ? resolve(msg`Repository ${{ repository: `${repository.owner}/${repository.name}` }}`)
+          ? resolve(msg`Repository ${{ repository: promptLinkRepositoryName(repository) }}`)
           : resolve(msg("No project")),
         ...(provider
           ? [resolve(msg`Model ${{ model: model ? `${provider} ${model}` : provider }}`)]

@@ -732,7 +732,7 @@ export const make = Effect.gen(function* () {
           return {
             relativePath: target.relativePath,
             contents,
-            byteLength: stat.size,
+            byteLength: truncated ? stat.size : offset,
             truncated,
             // SCIENT-FORK:START — raw-byte revisions and viewer authority.
             revision: revisionForBytes(fileBytes),

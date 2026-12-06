@@ -26,7 +26,10 @@ export function installHttp1FetchDispatcher(): void {
   );
 }
 
-/** Avoids uncaught idle-timeout errors on h2 streams (https://github.com/nodejs/undici/issues/5936). */
+/**
+ * Avoids uncaught idle-timeout errors on h2 streams (https://github.com/nodejs/undici/issues/5936).
+ * @public SCIENT-FORK: upstream's binCli imports it; Scient's calls prepareOutboundNetworking.
+ */
 export function keepOutboundFetchOnHttp1(): void {
   if (builtinFetchUsesHttp2(process.versions.undici)) installHttp1FetchDispatcher();
 }

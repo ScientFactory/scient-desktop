@@ -520,8 +520,8 @@ export function formatConnectReachable(
 }
 
 /**
- * Sections of docs/user/t3-connect-troubleshooting.md. Each is the GitHub anchor of a
- * heading there; the test fails when a heading is renamed without updating this list.
+ * Sections of docs/user/t3-connect-troubleshooting.md (GitHub heading anchors).
+ * SCIENT-FORK: exported so a test fails when a guide heading is renamed without this list.
  */
 export const T3_CONNECT_TROUBLESHOOTING_SECTIONS = [
   "the-hosts-tunnel-is-offline",

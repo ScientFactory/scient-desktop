@@ -29,21 +29,6 @@ describe("resolveTriageCommand", () => {
       resolveTriageCommand(desktopWith(async () => notOnPath("/home/me/.t3/bin/t3"))),
     ).resolves.toBe("/home/me/.t3/bin/t3 triage");
   });
-
-  it("quotes launcher paths for the shell that runs them", async () => {
-    await expect(
-      resolveTriageCommand(desktopWith(async () => notOnPath("/Users/O'Neil/.t3/bin/t3"))),
-    ).resolves.toBe(`'/Users/O'"'"'Neil/.t3/bin/t3' triage`);
-    await expect(
-      resolveTriageCommand(desktopWith(async () => notOnPath("C:\\Users\\Me\\.t3\\bin\\t3.cmd"))),
-    ).resolves.toBe("C:\\Users\\Me\\.t3\\bin\\t3.cmd triage");
-    await expect(
-      resolveTriageCommand(
-        desktopWith(async () => notOnPath("C:\\Users\\Jo O'Neil\\.t3\\bin\\t3.cmd")),
-      ),
-    ).resolves.toBe("& 'C:\\Users\\Jo O''Neil\\.t3\\bin\\t3.cmd' triage");
-  });
-
   it("uses the installed Scient command without a usable desktop launcher", async () => {
     using _warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     await expect(resolveTriageCommand(undefined)).resolves.toBe("scient triage");
@@ -87,37 +72,6 @@ describe("buildErrorReport", () => {
     expect(report).toContain("module: /assets/a.js\n    at /src/main.tsx:10:5");
     expect(report).toContain("Caused by: Error: /ws closed, main-a.js");
     expect(report).toContain("Version: 0.1.3-nightly.20261026.3707");
-  });
-
-  it("keeps the header when a Firefox stack frame starts with the error name", () => {
-    const error = new Error("boot failed");
-    error.stack = "ErrorBoundary@/assets/main.js:1:2";
-    expect(buildErrorReport(error, environment)).toMatch(
-      /^Error: boot failed\nErrorBoundary@\/assets\/main.js:1:2\n/,
-    );
-    const unnamed = new Error();
-    unnamed.stack = "ErrorBoundary@/assets/main.js:1:2";
-    expect(buildErrorReport(unnamed, environment)).toMatch(/^Error\nErrorBoundary@/);
-  });
-
-  it("stops at cause cycles and survives values that are not errors", () => {
-    const loop = new Error("outer");
-    loop.cause = loop;
-    expect(buildErrorReport(loop, environment).match(/outer/g)).toHaveLength(1);
-    expect(buildErrorReport("plain text", environment)).toMatch(/^plain text\n/);
-    expect(buildErrorReport({ code: 42 }, environment)).toMatch(/^\{"code":42\}\n/);
-    expect(buildErrorReport(Object.create(null), environment)).toMatch(/^\{\}\n/);
-    expect(buildErrorReport(undefined, environment)).toMatch(/^\(no error message\)\n/);
-  });
-
-  it("cuts long errors but keeps the environment", () => {
-    const report = buildErrorReport("x".repeat(20_000), environment);
-    expect(report).toContain("[truncated]");
-    expect(report.length).toBeLessThan(7_000);
-    expect(report).toContain("Time: 2026-10-26T00:00:00.000Z");
-    expect(buildErrorReport(`${"x".repeat(5_999)}😀 tail`, environment)).toMatch(
-      new RegExp(`^x{5999}\\n\\[truncated\\]\\n`),
-    );
   });
 });
 

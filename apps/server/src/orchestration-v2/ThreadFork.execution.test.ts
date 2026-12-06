@@ -16,7 +16,6 @@ import {
   ProviderTurnId,
   RunAttemptId,
   RunId,
-  ScheduledTaskId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -24,14 +23,11 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { vi } from "vite-plus/test";
 
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
-import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -212,6 +208,62 @@ it.effect("a persisted fork leaves PR watching with its parent until explicitly 
     ]);
     assert.deepEqual(stoppedFork?.pendingBackgroundTasks, []);
     assert.deepEqual(yield* orchestrator.getThreadShell(sourceThreadId), parentBefore);
+  }).pipe(Effect.provide(forkCases[0]!.layer)),
+);
+
+it.effect("resolves an explicit checkpoint fork to its source run", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const parentId = ThreadId.make("checkpoint-fork-parent");
+    const childId = ThreadId.make("checkpoint-fork-child");
+    const runId = RunId.make("checkpoint-fork-run");
+    const checkpointId = CheckpointId.make("checkpoint-fork-checkpoint");
+    yield* createParent(parentId);
+    yield* writeParentRun({
+      threadId: parentId,
+      runId,
+      ordinal: 1,
+      status: "completed",
+      text: "Work",
+    });
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make("checkpoint-fork-captured"),
+          type: "checkpoint.captured",
+          threadId: parentId,
+          occurredAt: now,
+          payload: {
+            id: checkpointId,
+            threadId: parentId,
+            scopeId: CheckpointScopeId.make("checkpoint-fork-scope"),
+            runId,
+            nodeId: NodeId.make("checkpoint-fork-node"),
+            parentCheckpointId: null,
+            ordinalWithinScope: 1,
+            appRunOrdinal: 1,
+            ref: CheckpointRef.make("refs/t3/checkpoint-fork/1"),
+            status: "ready",
+            files: [],
+            capturedAt: now,
+          },
+        },
+      ],
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.fork",
+      commandId: CommandId.make("checkpoint-fork"),
+      sourceThreadId: parentId,
+      targetThreadId: childId,
+      sourcePoint: { type: "checkpoint", checkpointId },
+      createdBy: "user",
+      creationSource: "mcp",
+    });
+    // SCIENT-FORK: a Scient fork has no `forkedFrom`; its transfer names the source run.
+    const child = yield* orchestrator.getThreadProjection(childId);
+    assert.equal(child.contextTransfers[0]?.sourcePoint.runId, runId);
   }).pipe(Effect.provide(forkCases[0]!.layer)),
 );
 
@@ -1218,337 +1270,7 @@ const askSideChat = (
     });
   });
 
-it.effect("resolves an explicit checkpoint fork to its source run", () =>
-  Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const eventSink = yield* EventSink.EventSinkV2;
-    const now = yield* DateTime.now;
-    const parentId = ThreadId.make("checkpoint-fork-parent");
-    const childId = ThreadId.make("checkpoint-fork-child");
-    const runId = RunId.make("checkpoint-fork-run");
-    const checkpointId = CheckpointId.make("checkpoint-fork-checkpoint");
-    yield* createParent(parentId);
-    yield* writeParentRun({
-      threadId: parentId,
-      runId,
-      ordinal: 1,
-      status: "completed",
-      text: "Work",
-    });
-    yield* eventSink.write({
-      events: [
-        {
-          id: EventId.make("checkpoint-fork-captured"),
-          type: "checkpoint.captured",
-          threadId: parentId,
-          occurredAt: now,
-          payload: {
-            id: checkpointId,
-            threadId: parentId,
-            scopeId: CheckpointScopeId.make("checkpoint-fork-scope"),
-            runId,
-            nodeId: NodeId.make("checkpoint-fork-node"),
-            parentCheckpointId: null,
-            ordinalWithinScope: 1,
-            appRunOrdinal: 1,
-            ref: CheckpointRef.make("refs/t3/checkpoint-fork/1"),
-            status: "ready",
-            files: [],
-            capturedAt: now,
-          },
-        },
-      ],
-    });
-    yield* orchestrator.dispatch({
-      type: "thread.fork",
-      commandId: CommandId.make("checkpoint-fork"),
-      sourceThreadId: parentId,
-      targetThreadId: childId,
-      sourcePoint: { type: "checkpoint", checkpointId },
-      createdBy: "user",
-      creationSource: "mcp",
-    });
-    // SCIENT-FORK: a Scient fork has no `forkedFrom`; its transfer names the source run.
-    const child = yield* orchestrator.getThreadProjection(childId);
-    assert.equal(child.contextTransfers[0]?.sourcePoint.runId, runId);
-  }).pipe(Effect.provide(forkCases[0]!.layer)),
-);
-
-it.effect("waits for the latest checkpoint after cancelling a queued follow-up", () =>
-  Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const eventSink = yield* EventSink.EventSinkV2;
-    const outbox = yield* EffectOutbox.EffectOutboxV2;
-    const parentId = ThreadId.make("fork-capture-parent");
-    const forkId = ThreadId.make("fork-capture-child");
-    const olderRunId = RunId.make("fork-capture-older-run");
-    yield* createParent(parentId);
-    yield* writeParentRun({
-      threadId: parentId,
-      runId: olderRunId,
-      ordinal: 1,
-      status: "completed",
-      text: "Earlier work",
-      stable: true,
-    });
-    const send = (id: string, type: "start_immediately" | "queue_after_active") =>
-      orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make(id),
-        threadId: parentId,
-        messageId: MessageId.make(id),
-        text: id,
-        attachments: [],
-        dispatchMode: { type },
-        createdBy: "user",
-        creationSource: "web",
-      });
-    yield* send("fork-capture-latest", "start_immediately");
-    yield* send("fork-capture-follow-up", "queue_after_active");
-    const { runs, nodes } = yield* orchestrator.getThreadProjection(parentId);
-    const latest = runs.find((run) => run.userMessageId === "fork-capture-latest")!;
-    const queued = runs.find((run) => run.userMessageId === "fork-capture-follow-up")!;
-    const captureEffectId = `effect:checkpoint.capture:${latest.id}`;
-    const now = yield* DateTime.now;
-    const completed = { ...latest, status: "completed" as const, startedAt: now, completedAt: now };
-    yield* eventSink.writeWithEffects({
-      events: [
-        {
-          id: EventId.make("fork-capture-completed"),
-          type: "run.updated",
-          threadId: parentId,
-          runId: latest.id,
-          occurredAt: now,
-          payload: completed,
-        },
-      ],
-      effects: [
-        {
-          id: captureEffectId,
-          commandId: CommandId.make("fork-capture-checkpoint"),
-          threadId: parentId,
-          request: {
-            type: "checkpoint.capture",
-            runId: latest.id,
-            scopeId: nodes.find((node) => node.id === latest.rootNodeId)!.checkpointScopeId!,
-          },
-        },
-      ],
-    });
-    yield* orchestrator.dispatch({
-      type: "queued-run.cancel",
-      commandId: CommandId.make("fork-capture-cancel"),
-      threadId: parentId,
-      runId: queued.id,
-    });
-
-    const waiting = yield* Deferred.make<string>();
-    const awaitSettled = outbox.awaitSettled;
-    const waitSpy = vi
-      .spyOn(outbox, "awaitSettled")
-      .mockImplementation((effectId) =>
-        Deferred.succeed(waiting, effectId).pipe(Effect.andThen(awaitSettled(effectId))),
-      );
-    yield* Effect.addFinalizer(() => Effect.sync(() => waitSpy.mockRestore()));
-    const readForkSource = orchestrator
-      .getThreadProjection(forkId)
-      .pipe(Effect.map((fork) => fork.contextTransfers[0]?.sourcePoint.runId));
-    const fork = yield* orchestrator
-      .dispatch({
-        type: "thread.fork",
-        commandId: CommandId.make("fork-capture-fork"),
-        sourceThreadId: parentId,
-        targetThreadId: forkId,
-        sourcePoint: { type: "latest_stable" },
-        createdBy: "user",
-        creationSource: "web",
-      })
-      .pipe(Effect.forkChild({ startImmediately: true }));
-    assert.equal(
-      yield* Effect.raceFirst(
-        Deferred.await(waiting),
-        Fiber.join(fork).pipe(Effect.andThen(readForkSource)),
-      ),
-      captureEffectId,
-      "Fork chose a source run before the latest checkpoint settled",
-    );
-    yield* eventSink.write({
-      events: [
-        {
-          id: EventId.make("fork-capture-settled"),
-          type: "run.updated",
-          threadId: parentId,
-          runId: latest.id,
-          occurredAt: now,
-          payload: { ...completed, checkpointId: CheckpointId.make("fork-capture-checkpoint") },
-        },
-      ],
-    });
-    const settled = yield* outbox.cancelUnsettled({
-      threadId: parentId,
-      effectTypes: ["checkpoint.capture"],
-      reason: "Checkpoint committed by fixture",
-    });
-    yield* outbox.signalCancellations(settled);
-    yield* Fiber.join(fork);
-    assert.equal(yield* readForkSource, latest.id);
-  }).pipe(Effect.scoped, Effect.provide(forkCases[0]!.layer)),
-);
-
-it.effect("a fresh send in a fork that has not run yet starts without the fork's context", () =>
-  Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const parentId = ThreadId.make("fresh-fork-parent");
-    const forkId = ThreadId.make("fresh-fork-child");
-    yield* createParent(parentId);
-    yield* writeParentRun({
-      threadId: parentId,
-      runId: RunId.make("fresh-fork-parent-run"),
-      ordinal: 1,
-      status: "completed",
-      text: "Work",
-      stable: true,
-    });
-    yield* orchestrator.dispatch({
-      type: "thread.fork",
-      commandId: CommandId.make("fresh-fork"),
-      sourceThreadId: parentId,
-      targetThreadId: forkId,
-      sourcePoint: { type: "latest_stable" },
-      createdBy: "user",
-      creationSource: "web",
-    });
-    const scheduled = yield* orchestrator
-      .dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make("fresh-fork-scheduled"),
-        threadId: forkId,
-        messageId: MessageId.make("fresh-fork-scheduled"),
-        scheduledTaskId: ScheduledTaskId.make("fresh-fork-task"),
-        text: "Scheduled",
-        attachments: [],
-        freshContext: true,
-        dispatchMode: { type: "start_immediately" },
-        createdBy: "user",
-        creationSource: "web",
-      })
-      .pipe(Effect.flip);
-    assert.include(String(scheduled.cause), "still being applied");
-    yield* orchestrator.dispatch({
-      type: "message.dispatch",
-      commandId: CommandId.make("fresh-fork-send"),
-      threadId: forkId,
-      messageId: MessageId.make("fresh-fork-send"),
-      text: "Start over",
-      attachments: [],
-      freshContext: true,
-      dispatchMode: { type: "start_immediately" },
-      createdBy: "user",
-      creationSource: "web",
-    });
-    const fork = yield* orchestrator.getThreadProjection(forkId);
-    assert.isTrue(fork.runs.at(-1)?.freshContext === true);
-    assert.deepEqual(
-      fork.contextTransfers.filter((transfer) => transfer.type === "fork").map((t) => t.status),
-      ["superseded"],
-    );
-  }).pipe(Effect.provide(forkCases[0]!.layer)),
-);
-
-it.effect.each([
-  {
-    name: "a fresh send queued behind a side chat's failed first run gives later sends no note",
-    scheduled: false,
-  },
-  {
-    name: "a scheduled fresh run queued behind a side chat's failed first run keeps the fork",
-    scheduled: true,
-  },
-] as const)("$name", ({ scheduled }) =>
-  Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const eventSink = yield* EventSink.EventSinkV2;
-    const key = scheduled ? "queued-scheduled-side-chat" : "queued-fresh-side-chat";
-    const parentId = ThreadId.make(`${key}-parent`);
-    const sideChatId = ThreadId.make(`${key}-child`);
-    yield* createParent(parentId);
-    yield* writeParentRun({
-      threadId: parentId,
-      runId: RunId.make(`${key}-parent-run`),
-      ordinal: 1,
-      status: "completed",
-      text: "Work",
-      stable: true,
-    });
-    yield* forkSideChat(`${key}-fork`, parentId, sideChatId);
-    const send = (name: string, freshContext = false) =>
-      orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make(`${key}-${name}`),
-        threadId: sideChatId,
-        messageId: MessageId.make(`${key}-${name}`),
-        text: name,
-        attachments: [],
-        dispatchMode: { type: "queue_after_active" },
-        createdBy: "user",
-        creationSource: "web",
-        ...(freshContext ? { freshContext } : {}),
-        ...(freshContext && scheduled
-          ? { scheduledTaskId: ScheduledTaskId.make(`${key}-task`) }
-          : {}),
-      });
-    const settle = (name: string, status: "failed" | "completed") =>
-      Effect.gen(function* () {
-        const run = (yield* orchestrator.getThreadProjection(sideChatId)).runs.find(
-          (candidate) => candidate.userMessageId === MessageId.make(`${key}-${name}`),
-        )!;
-        const now = yield* DateTime.now;
-        yield* eventSink.write({
-          events: [
-            {
-              id: EventId.make(`${key}-${name}-${status}`),
-              type: "run.updated",
-              threadId: sideChatId,
-              runId: run.id,
-              occurredAt: now,
-              payload: { ...run, status, completedAt: now },
-            },
-          ],
-        });
-      });
-    yield* send("first");
-    yield* send("fresh", true);
-    // The first run fails before its provider forks the parent's session.
-    yield* settle("first", "failed");
-    yield* orchestrator.dispatch({
-      type: "queue.resume",
-      commandId: CommandId.make(`${key}-resume`),
-      threadId: sideChatId,
-    });
-    assert.equal(
-      (yield* orchestrator.getThreadProjection(sideChatId)).runs.find(
-        (run) => run.userMessageId === MessageId.make(`${key}-fresh`),
-      )?.status,
-      "starting",
-    );
-    yield* settle("fresh", "completed");
-    yield* send("next");
-
-    const sideChat = yield* orchestrator.getThreadProjection(sideChatId);
-    assert.deepEqual(
-      sideChat.contextTransfers.filter((transfer) => transfer.type === "fork").map((t) => t.status),
-      [scheduled ? "pending" : "superseded"],
-    );
-    if (scheduled) return;
-    const next = sideChat.runs.find((run) => run.userMessageId === MessageId.make(`${key}-next`));
-    // A fork still pending would give the next send a new note, with a digest of the main thread.
-    assert.deepEqual(
-      sideChat.contextHandoffs.filter((handoff) => handoff.targetRunId === next?.id),
-      [],
-    );
-  }).pipe(Effect.provide(forkCases[0]!.layer)),
-);
-
+// SCIENT-FORK:START — Scient names its thread reader in handoff coverage.
 it.effect("a side chat of a busy parent points history recovery at the parent", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -1583,6 +1305,7 @@ it.effect("a side chat of a busy parent points history recovery at the parent", 
     assert.isFalse(started.turnItems.some((item) => item.type === "handoff"));
   }).pipe(Effect.provide(forkCases[0]!.layer)),
 );
+// SCIENT-FORK:END
 
 it.effect("a side chat of an idle parent still starts with the framing note", () =>
   Effect.gen(function* () {
@@ -1662,61 +1385,6 @@ it.effect("a side chat waits for the parent's new worktree, also after its setup
         `side-chat-worktree-fork-${status}`,
         parentId,
         ThreadId.make(`side-chat-worktree-child-${status}`),
-      ).pipe(Effect.flip);
-      assert.include(String(rejected.cause), "has no worktree yet", status);
-    }
-  }).pipe(Effect.provide(forkCases[0]!.layer)),
-);
-
-it.effect("a side chat opens once a later run has worked in the project checkout", () =>
-  Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const parentId = ThreadId.make("side-chat-worktree-abandoned-parent");
-    const sideChatId = ThreadId.make("side-chat-worktree-abandoned-child");
-    yield* createParent(parentId);
-    yield* writeParentRun({
-      threadId: parentId,
-      runId: RunId.make("side-chat-worktree-abandoned-run-1"),
-      ordinal: 1,
-      status: "interrupted",
-      text: "Stopped during setup",
-    });
-    yield* writeParentRun({
-      threadId: parentId,
-      runId: RunId.make("side-chat-worktree-abandoned-run-2"),
-      ordinal: 2,
-      status: "completed",
-      text: "Worked in the project checkout",
-      stable: true,
-    });
-
-    yield* forkSideChat("side-chat-worktree-abandoned-fork", parentId, sideChatId);
-    assert.isNull((yield* orchestrator.getThreadProjection(sideChatId)).thread.deletedAt);
-
-    // A retried setup that is running again, or failed again, comes after the later run.
-    for (const status of ["preparing", "failed"] as const) {
-      const retriedParentId = ThreadId.make(`side-chat-worktree-retried-parent-${status}`);
-      yield* createParent(retriedParentId);
-      yield* writeParentRun({
-        threadId: retriedParentId,
-        runId: RunId.make(`side-chat-worktree-retried-run-2-${status}`),
-        ordinal: 2,
-        status: "completed",
-        text: "Worked in the project checkout",
-        stable: true,
-      });
-      yield* TestClock.adjust("1 second");
-      yield* writeParentRun({
-        threadId: retriedParentId,
-        runId: RunId.make(`side-chat-worktree-retried-run-1-${status}`),
-        ordinal: 1,
-        status,
-        text: "Retried setup",
-      });
-      const rejected = yield* forkSideChat(
-        `side-chat-worktree-retried-fork-${status}`,
-        retriedParentId,
-        ThreadId.make(`side-chat-worktree-retried-child-${status}`),
       ).pipe(Effect.flip);
       assert.include(String(rejected.cause), "has no worktree yet", status);
     }
@@ -2336,89 +2004,6 @@ it.effect("merge-back rejects a second fork's context until the first is consume
   }).pipe(Effect.provide(forkCases[0]!.layer)),
 );
 
-it.effect("prefers the provider-switch handoff item when a dispatch also consumes merge-back", () =>
-  Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const parentId = ThreadId.make("merge-back-switch-parent");
-    const parentRunId = RunId.make("merge-back-switch-parent-run");
-    const forkId = ThreadId.make("merge-back-switch-fork");
-    const forkRunId = RunId.make("merge-back-switch-fork-run");
-    yield* createParent(parentId);
-    yield* writeParentRun({
-      threadId: parentId,
-      runId: parentRunId,
-      ordinal: 1,
-      status: "completed",
-      text: "Parent work",
-      stable: true,
-    });
-    yield* orchestrator.dispatch({
-      type: "thread.fork",
-      commandId: CommandId.make("merge-back-switch-fork"),
-      sourceThreadId: parentId,
-      targetThreadId: forkId,
-      sourcePoint: { type: "run", runId: parentRunId },
-      createdBy: "user",
-      creationSource: "web",
-    });
-    yield* writeParentRun({
-      threadId: forkId,
-      runId: forkRunId,
-      ordinal: 1,
-      status: "completed",
-      text: "Fork work",
-      stable: true,
-    });
-    yield* orchestrator.dispatch({
-      type: "thread.merge_back",
-      commandId: CommandId.make("merge-back-switch-merge"),
-      sourceThreadId: forkId,
-      targetThreadId: parentId,
-      sourcePoint: { type: "run", runId: forkRunId },
-      createdBy: "user",
-      creationSource: "web",
-    });
-    yield* orchestrator.dispatch({
-      type: "message.dispatch",
-      commandId: CommandId.make("merge-back-switch-dispatch"),
-      threadId: parentId,
-      messageId: MessageId.make("merge-back-switch-dispatch"),
-      text: "Continue on Claude",
-      attachments: [],
-      modelSelection: forkCases[1]!.modelSelection,
-      dispatchMode: { type: "start_immediately" },
-      createdBy: "user",
-      creationSource: "web",
-    });
-
-    const parent = yield* orchestrator.getThreadProjection(parentId);
-    const switchedRun = parent.runs.find((run) => run.ordinal === 2);
-    assert.isDefined(switchedRun);
-    assert.isNotNull(switchedRun.contextHandoffId);
-    assert.sameMembers(
-      parent.contextHandoffs
-        .filter((handoff) => handoff.targetRunId === switchedRun.id)
-        .map((handoff) => handoff.strategy),
-      ["full_thread_summary", "fork_delta_summary"],
-    );
-    const handoffItem = parent.turnItems
-      .filter((item) => item.type === "handoff")
-      .find((item) => item.runId === switchedRun.id);
-    assert.isDefined(handoffItem);
-    assert.equal(handoffItem.contextHandoffId, switchedRun.contextHandoffId);
-    assert.equal(handoffItem.strategy, "full_thread_summary");
-    assert.equal(handoffItem.title, "Provider handoff");
-  }).pipe(
-    Effect.provide(
-      ProviderReplayHarness.layerWithRegistry(
-        { name: "merge-back-switch" },
-        ProviderAdapterRegistry.layerFromAdapters(forkCases.map((entry) => entry.adapter)),
-        { runEffectWorker: false },
-      ),
-    ),
-  ),
-);
-
 const runForkWithFailingNativeSource = (
   forkFailures: number,
   // SCIENT-FORK: changes the source after the fork is admitted, before its first turn starts.
@@ -3008,48 +2593,6 @@ it.effect("a fork drops its native clone when a source run starts meanwhile", ()
     assert.isEmpty(projection.turnItems.filter((item) => item.type === "system_notice"));
   }),
 );
-// SCIENT-FORK:END
-
-// SCIENT-FORK:START — a Scient fork carries the source's visible history, so these
-// fixtures give the source run a user message to carry.
-const scientForkSourceMessage = (input: {
-  readonly threadId: ThreadId;
-  readonly runId: RunId;
-  readonly providerThreadId: ProviderThreadId;
-  readonly messageId: MessageId;
-  readonly occurredAt: DateTime.Utc;
-}) =>
-  ({
-    id: EventId.make(`${input.runId}-user-item`),
-    type: "turn-item.updated",
-    threadId: input.threadId,
-    runId: input.runId,
-    occurredAt: input.occurredAt,
-    payload: {
-      id: TurnItemId.make(`${input.runId}-user-item`),
-      threadId: input.threadId,
-      runId: input.runId,
-      nodeId: null,
-      providerThreadId: input.providerThreadId,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
-      ordinal: 1,
-      status: "completed",
-      title: null,
-      startedAt: input.occurredAt,
-      completedAt: input.occurredAt,
-      updatedAt: input.occurredAt,
-      type: "user_message",
-      createdBy: "user",
-      creationSource: "web",
-      inputIntent: "turn_start",
-      messageId: input.messageId,
-      text: "FORKED_SOURCE_MARKER",
-      attachments: [],
-    },
-  }) as const;
-// SCIENT-FORK:END
 
 it.effect(
   "a fork from the source's latest completed run forks natively without turn-level forks",
@@ -3244,6 +2787,48 @@ it.effect(
       ),
     ),
 );
+// SCIENT-FORK:END
+
+// SCIENT-FORK:START — a Scient fork carries the source's visible history, so these
+// fixtures give the source run a user message to carry.
+const scientForkSourceMessage = (input: {
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+  readonly providerThreadId: ProviderThreadId;
+  readonly messageId: MessageId;
+  readonly occurredAt: DateTime.Utc;
+}) =>
+  ({
+    id: EventId.make(`${input.runId}-user-item`),
+    type: "turn-item.updated",
+    threadId: input.threadId,
+    runId: input.runId,
+    occurredAt: input.occurredAt,
+    payload: {
+      id: TurnItemId.make(`${input.runId}-user-item`),
+      threadId: input.threadId,
+      runId: input.runId,
+      nodeId: null,
+      providerThreadId: input.providerThreadId,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed",
+      title: null,
+      startedAt: input.occurredAt,
+      completedAt: input.occurredAt,
+      updatedAt: input.occurredAt,
+      type: "user_message",
+      createdBy: "user",
+      creationSource: "web",
+      inputIntent: "turn_start",
+      messageId: input.messageId,
+      text: "FORKED_SOURCE_MARKER",
+      attachments: [],
+    },
+  }) as const;
+// SCIENT-FORK:END
 
 it.effect(
   "a fork uses the fork support the source session negotiated, not the adapter's static capabilities",

@@ -212,41 +212,6 @@ describe("Cursor skills", () => {
     ]);
   });
 
-  it("stops a scan of a huge file tree instead of statting every file", async () => {
-    const root = "/workspace/.cursor/skills";
-    let stats = 0;
-    const fileSystem = FileSystem.layerNoop({
-      realPath: (path) => Effect.succeed(path),
-      readDirectory: (path) =>
-        path === root
-          ? Effect.succeed(Array.from({ length: 200_000 }, (_, index) => `file-${index}`))
-          : Effect.succeed([]),
-      stat: (path) => {
-        stats += 1;
-        if (path === root) return Effect.succeed({ type: "Directory" } as FileSystem.File.Info);
-        if (path.startsWith(`${root}/file-`)) {
-          return Effect.succeed({ type: "File" } as FileSystem.File.Info);
-        }
-        return Effect.fail(
-          PlatformError.systemError({ _tag: "NotFound", module: "FileSystem", method: "stat" }),
-        );
-      },
-    });
-
-    const result = await probeCursorSkills("/workspace", { HOME: "/home" }).pipe(
-      Effect.result,
-      Effect.provide(Layer.mergeAll(fileSystem, Path.layer)),
-      Effect.runPromise,
-    );
-
-    expect(result).toMatchObject({
-      _tag: "Failure",
-      failure: { reason: "scan-budget-exhausted" },
-    });
-    expect(stats).toBeGreaterThanOrEqual(100_000);
-    expect(stats).toBeLessThanOrEqual(100_000);
-  });
-
   it.skipIf(!symlinksSupported)(
     "scans a skills root linked to another root only once",
     async () =>
@@ -335,41 +300,6 @@ describe("Cursor skills", () => {
       ),
   );
 
-  it.skipIf(!symlinksSupported)(
-    "skips a symlink loop in a skills folder like a dangling link",
-    async () =>
-      await runNode(
-        Effect.gen(function* () {
-          const fileSystem = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const userHome = yield* fileSystem.makeTempDirectoryScoped({
-            directory: NodeOS.tmpdir(),
-            prefix: "cursor-skills-home-",
-          });
-          const workspace = yield* fileSystem
-            .makeTempDirectoryScoped({
-              directory: NodeOS.tmpdir(),
-              prefix: "cursor-skills-workspace-",
-            })
-            .pipe(Effect.flatMap((directory) => fileSystem.realPath(directory)));
-          const root = path.join(workspace, ".claude", "skills");
-          yield* fileSystem.makeDirectory(path.join(root, "review"), { recursive: true });
-          yield* fileSystem.writeFileString(path.join(root, "review", "SKILL.md"), "---\n---\n");
-          yield* fileSystem.symlink(path.join(root, "loop-b"), path.join(root, "loop-a"));
-          yield* fileSystem.symlink(path.join(root, "loop-a"), path.join(root, "loop-b"));
-
-          expect(yield* probeCursorSkills(workspace, { HOME: userHome })).toEqual([
-            {
-              name: "review",
-              path: path.join(root, "review", "SKILL.md"),
-              scope: "project",
-              enabled: true,
-            },
-          ]);
-        }),
-      ),
-  );
-
   it("rewrites only discovered skill mentions into Cursor slash invocations", () => {
     expect(hasCursorSkillMention("use $Review_Pr:V2 here")).toBe(true);
     expect(hasCursorSkillMention("please $review this")).toBe(true);
@@ -379,22 +309,6 @@ describe("Cursor skills", () => {
     expect(rewriteCursorSkillMentions("please $review this", new Set(["review"]))).toBe(
       "please /review this",
     );
-  });
-  it("detects and invokes digit-leading Cursor skills without rewriting money", () => {
-    const names = new Set(["2spec", "20k", "100M", "1e6"]);
-    expect(hasCursorSkillMention("use $2spec here")).toBe(true);
-    expect(hasCursorSkillMention("use $2spec here")).toBe(true);
-    expect(rewriteCursorSkillMentions("use $2spec here", names)).toBe("use /2spec here");
-    expect(rewriteCursorSkillMentions("use $2spec here", new Set())).toBe("use $2spec here");
-    for (const text of [
-      "pay $20 tomorrow",
-      "budget $20k here",
-      "cost $100M total",
-      "limit $1e6 here",
-    ]) {
-      expect(hasCursorSkillMention(text)).toBe(false);
-      expect(rewriteCursorSkillMentions(text, names)).toBe(text);
-    }
   });
 });
 

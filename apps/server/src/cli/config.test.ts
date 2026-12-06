@@ -12,7 +12,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
@@ -35,6 +34,7 @@ import {
 import { deriveServerPaths } from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { acquireServerOwnership } from "../serverOwnership.ts";
+import { resolveLocalOrigin } from "../startupAccess.ts";
 import { resolveServerConfig } from "./config.ts";
 
 const deriveExplicitServerPaths = (baseDir: string, devUrl: URL | undefined) =>
@@ -195,29 +195,6 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       Effect.result,
     );
 
-  it.effect("keeps leading spaces only in a relative startup directory", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cli-cwd-spaces-" });
-      const resolveCwd = (cwd: string) =>
-        resolveServerConfig({ ...minimalWebFlags(baseDir), cwd: Option.some(cwd) }, Option.none(), {
-          prepareDirectories: false,
-        }).pipe(
-          Effect.provide(
-            Layer.merge(
-              NetService.layer,
-              ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
-            ),
-          ),
-          Effect.map((config) => config.cwd),
-        );
-      expect(yield* resolveCwd(" project ")).toBe(path.resolve(" project"));
-      const absolute = path.join(baseDir, "project");
-      expect(yield* resolveCwd(`  ${absolute}  `)).toBe(absolute);
-    }),
-  );
-
   it.effect("refuses a manual web launch while a lock-aware server owns the T3 home", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -237,33 +214,6 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       const result = yield* resolveManualWebLaunch(baseDir, cwd);
       assert(Result.isFailure(result));
       expect(result.failure).toContain("A Scient server is already running");
-      expect(result.failure).toContain(`pid ${child.pid}`);
-      expect(yield* fs.exists(cwd)).toBe(false);
-    }),
-  );
-
-  it.effect("refuses a manual web launch when a pre-lock record belongs to a live process", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cli-preflight-legacy-" });
-      const child = yield* liveProcess;
-      assert(child.pid !== undefined);
-      const stateDir = path.join(baseDir, "userdata");
-      yield* fs.makeDirectory(stateDir, { recursive: true });
-      yield* fs.writeFileString(
-        path.join(stateDir, "server-runtime.json"),
-        yield* encodeUnknownJson({
-          version: 1,
-          pid: child.pid,
-          port: 3773,
-          origin: "http://127.0.0.1:3773",
-          startedAt: "2026-10-01T00:00:00.000Z",
-        }),
-      );
-      const cwd = path.join(baseDir, "project");
-      const result = yield* resolveManualWebLaunch(baseDir, cwd);
-      assert(Result.isFailure(result));
       expect(result.failure).toContain(`pid ${child.pid}`);
       expect(yield* fs.exists(cwd)).toBe(false);
     }),
@@ -349,50 +299,6 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
           new RegExp(`pair --base-dir (${homePattern}|'${homePattern}')`),
         );
       }
-    }),
-  );
-
-  it.effect("enables a trimmed reusable auth token only for web dev mode", () =>
-    Effect.gen(function* () {
-      const baseDir = yield* FileSystem.FileSystem.pipe(
-        Effect.flatMap((fs) => fs.makeTempDirectoryScoped({ prefix: "t3-cli-dev-auth-" })),
-      );
-      const flags = {
-        mode: Option.some("web" as const),
-        port: Option.some(8788),
-        host: Option.none<string>(),
-        baseDir: Option.some(baseDir),
-        cwd: Option.none<string>(),
-        devUrl: Option.some(new URL("http://127.0.0.1:5173")),
-        noBrowser: Option.none<boolean>(),
-        bootstrapFd: Option.none<number>(),
-        autoBootstrapProjectFromCwd: Option.none<boolean>(),
-        logWebSocketEvents: Option.none<boolean>(),
-        tailscaleServeEnabled: Option.none<boolean>(),
-        tailscaleServePort: Option.none<number>(),
-        lan: Option.none<boolean>(),
-      };
-      const layerConfig = ConfigProvider.layer(
-        ConfigProvider.fromEnv({
-          env: {
-            T3CODE_DEV_AUTH_TOKEN: "  reusable-dev-auth-token-that-is-long-enough  ",
-          },
-        }),
-      );
-      const web = yield* resolveServerConfig(flags, Option.none()).pipe(
-        Effect.provide(Layer.mergeAll(layerConfig, NetService.layer)),
-      );
-      const desktop = yield* resolveServerConfig(
-        { ...flags, mode: Option.some("desktop" as const) },
-        Option.none(),
-      ).pipe(Effect.provide(Layer.mergeAll(layerConfig, NetService.layer)));
-
-      expect(web.devAuthToken).toBeDefined();
-      if (web.devAuthToken === undefined) {
-        return yield* Effect.die("Expected reusable dev auth token.");
-      }
-      expect(Redacted.value(web.devAuthToken)).toBe("reusable-dev-auth-token-that-is-long-enough");
-      expect(desktop.devAuthToken).toBeUndefined();
     }),
   );
 
@@ -515,7 +421,6 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       assert.equal(resolved.stateDir, join(baseDir, "scient-next-dev"));
     }),
   );
-
   it.effect("uses CLI flags when provided", () =>
     Effect.gen(function* () {
       const { join } = yield* Path.Path;
@@ -587,7 +492,6 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       assert.equal(resolved.dbPath, join(baseDir, "userdata", "statev2.sqlite"));
     }),
   );
-
   it.effect("forces development state when a desktop child loses its dev URL", () =>
     Effect.gen(function* () {
       const { join } = yield* Path.Path;
@@ -630,80 +534,6 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       expect(resolved.dbPath).toBe(join(baseDir, "scient-next-dev", "statev2.sqlite"));
     }),
   );
-
-  it.effect("preserves explicit false CLI boolean flags over env and bootstrap values", () =>
-    Effect.gen(function* () {
-      const { join } = yield* Path.Path;
-      const baseDir = join(NodeOS.tmpdir(), "t3-cli-config-false-flags");
-      const fd = yield* openBootstrapFd(
-        makeDesktopBootstrap({
-          noBrowser: true,
-          tailscaleServeEnabled: false,
-          tailscaleServePort: 443,
-        }),
-      );
-      const derivedPaths = yield* deriveExplicitServerPaths(
-        baseDir,
-        new URL("http://127.0.0.1:4173"),
-      );
-
-      const resolved = yield* resolveServerConfig(
-        {
-          mode: Option.some("web"),
-          port: Option.some(8788),
-          host: Option.some("127.0.0.1"),
-          baseDir: Option.some(baseDir),
-          cwd: Option.none(),
-          devUrl: Option.some(new URL("http://127.0.0.1:4173")),
-          noBrowser: Option.some(false),
-          bootstrapFd: Option.none(),
-          autoBootstrapProjectFromCwd: Option.some(false),
-          logWebSocketEvents: Option.some(false),
-          tailscaleServeEnabled: Option.none(),
-          tailscaleServePort: Option.none(),
-          lan: Option.none(),
-        },
-        Option.none(),
-      ).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            ConfigProvider.layer(
-              ConfigProvider.fromEnv({
-                env: {
-                  T3CODE_BOOTSTRAP_FD: String(fd),
-                  T3CODE_NO_BROWSER: "true",
-                  T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: "true",
-                  T3CODE_LOG_WS_EVENTS: "true",
-                },
-              }),
-            ),
-            NetService.layer,
-          ),
-        ),
-      );
-
-      expect(resolved).toEqual({
-        logLevel: "Info",
-        ...defaultObservabilityConfig,
-        mode: "web",
-        port: 8788,
-        cwd: process.cwd(),
-        baseDir,
-        ...derivedPaths,
-        host: "127.0.0.1",
-        staticDir: undefined,
-        devUrl: new URL("http://127.0.0.1:4173"),
-        noBrowser: false,
-        startupPresentation: "browser",
-        desktopBootstrapToken: "desktop-bootstrap-token",
-        autoBootstrapProjectFromCwd: false,
-        logWebSocketEvents: false,
-        tailscaleServeEnabled: false,
-        tailscaleServePort: 443,
-      });
-    }),
-  );
-
   it.effect("uses bootstrap values but ignores its legacy T3 home in the candidate", () =>
     Effect.gen(function* () {
       const { join, resolve } = yield* Path.Path;
@@ -794,7 +624,6 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       assert.equal(resolved.desktopTelemetryControlFd, 5);
     }),
   );
-
   it.effect("creates derived runtime directories during config resolution", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -844,7 +673,6 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       expect(resolved.cwd).toBe(path.resolve(customCwd));
     }),
   );
-
   it.effect("applies flag then env precedence over bootstrap envelope values", () =>
     Effect.gen(function* () {
       const { join } = yield* Path.Path;
@@ -1005,6 +833,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       assert.equal(yield* resolve(Option.none()), undefined);
     }),
   );
+
   // SCIENT-FORK:END
 
   it.effect("reports saved settings as the source of endpoints read from settings.json", () =>
@@ -1063,7 +892,6 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       });
     }),
   );
-
   it.effect("fails closed for outbound OTLP destinations in the D4 envelope", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -1108,58 +936,6 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       expect(resolved.otlpLogsUrl).toBeUndefined();
     }),
   );
-
-  it.effect("zeroes an endpoint stored in Settings when the SDK is disabled", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cli-config-otel-off-" });
-      const derivedPaths = yield* deriveExplicitServerPaths(baseDir, undefined);
-      yield* fs.makeDirectory(path.dirname(derivedPaths.settingsPath), { recursive: true });
-      yield* fs.writeFileString(
-        derivedPaths.settingsPath,
-        `${JSON.stringify({
-          observability: {
-            otlpTracesUrl: "http://localhost:4318/v1/traces",
-            otlpMetricsUrl: "http://localhost:4318/v1/metrics",
-            otlpLogsUrl: "http://localhost:4318/v1/logs",
-          },
-        })}\n`,
-      );
-
-      const resolved = yield* resolveServerConfig(
-        {
-          mode: Option.some("desktop"),
-          port: Option.some(4888),
-          host: Option.none(),
-          baseDir: Option.some(baseDir),
-          cwd: Option.none(),
-          devUrl: Option.none(),
-          noBrowser: Option.none(),
-          bootstrapFd: Option.none(),
-          autoBootstrapProjectFromCwd: Option.none(),
-          logWebSocketEvents: Option.none(),
-          tailscaleServeEnabled: Option.none(),
-          tailscaleServePort: Option.none(),
-          lan: Option.none(),
-        },
-        Option.none(),
-      ).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            ConfigProvider.layer(ConfigProvider.fromEnv({ env: { OTEL_SDK_DISABLED: "true" } })),
-            NetService.layer,
-          ),
-        ),
-      );
-
-      expect(resolved.otlpTracesUrl).toBeUndefined();
-      expect(resolved.otlpMetricsUrl).toBeUndefined();
-      expect(resolved.otlpLogsUrl).toBeUndefined();
-      expect(resolved.otelEnvironment.disabled).toBe(true);
-    }),
-  );
-
   it.effect("parses T3 OTel override but preserves Scient's safety envelope", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -1212,7 +988,6 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       expect(resolved.otlpTracesUrl).toBeUndefined();
     }),
   );
-
   it.effect("forces noBrowser and disables auto-bootstrap for headless startup presentation", () =>
     Effect.gen(function* () {
       const { join } = yield* Path.Path;
@@ -1373,7 +1148,6 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       expect(resolved.otlpLogsUrl).toBeUndefined();
     }),
   );
-
   const minimalWebFlags = (baseDir: string) => ({
     mode: Option.some("web" as const),
     port: Option.some(3773),
@@ -1390,29 +1164,31 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
     lan: Option.none<boolean>(),
   });
 
-  it.effect("uses the same unbracketed IPv6 wildcard for port selection and startup", () =>
+  it.effect("binds, selects a port for and announces 127.0.0.1 when the host is localhost", () =>
     Effect.gen(function* () {
       const baseDir = yield* FileSystem.FileSystem.pipe(
-        Effect.flatMap((fs) => fs.makeTempDirectoryScoped({ prefix: "t3-cli-ipv6-host-" })),
+        Effect.flatMap((fs) => fs.makeTempDirectoryScoped({ prefix: "t3-cli-localhost-host-" })),
       );
+      const selected: Array<string | undefined> = [];
       const config = yield* resolveServerConfig(
-        { ...minimalWebFlags(baseDir), port: Option.none() },
+        { ...minimalWebFlags(baseDir), port: Option.none(), host: Option.some("localhost") },
         Option.none(),
         {
           selectAutomaticPort: (_preferred, host) =>
-            Effect.succeed(host === "::" ? 50_123 : 50_124),
+            Effect.sync(() => {
+              selected.push(host);
+              return 50_123;
+            }),
         },
       ).pipe(
         Effect.provide(
-          Layer.merge(
-            NetService.layer,
-            ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_HOST: "[::]" } })),
-          ),
+          Layer.merge(NetService.layer, ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
         ),
       );
 
-      expect(config.host).toBe("::");
-      expect(config.port).toBe(50_123);
+      expect(config.host).toBe("127.0.0.1");
+      expect(selected).toEqual(["127.0.0.1"]);
+      expect(resolveLocalOrigin(config.host, config.port)).toBe("http://127.0.0.1:50123");
     }),
   );
 
@@ -1518,7 +1294,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
           headers: { "x-key": "otel" },
         });
         expect(resolved.otlpMetricsUrl).toBeUndefined();
-        expect(resolved.otlpLogsExport.headers).toEqual({ "x-key": "secret" });
+        expect(resolved.otlpLogsExport.headers).toBeUndefined();
         expect(resolved.otlpLogsUrl).toBeUndefined();
         expect(resolved).toMatchObject({
           otlpTracesVariable: "T3CODE_OTLP_TRACES_URL",

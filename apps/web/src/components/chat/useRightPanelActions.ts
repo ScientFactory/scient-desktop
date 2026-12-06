@@ -27,6 +27,7 @@ import {
   selectThreadPanelOpen,
   type RightPanelSurface,
   useRightPanelStore,
+  withPullRequestUrlHost,
 } from "../../rightPanelStore";
 import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { setActivePreviewTab } from "../../previewStateStore";
@@ -313,7 +314,9 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     if (!supportsPullRequests || activeThreadRef === null || pullRequestPanelTarget === null)
       return;
     runAfterPendingFileSave("pull-request", () => {
-      useRightPanelStore.getState().openPullRequest(activeThreadRef, pullRequestPanelTarget);
+      useRightPanelStore
+        .getState()
+        .openPullRequest(activeThreadRef, withPullRequestUrlHost(pullRequestPanelTarget));
     });
   };
   const addPullRequestSurfaceStable = useStableCallback(addPullRequestSurface);

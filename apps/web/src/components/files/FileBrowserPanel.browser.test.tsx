@@ -16,10 +16,10 @@ import { dismissContextMenu, showContextMenuFallback } from "~/contextMenuFallba
 import { isMacPlatform } from "~/lib/utils";
 import { act, render } from "../../../test/render";
 
-import FileBrowserPanel from "./FileBrowserPanel";
 import { dispatchPreviewAction } from "../preview/previewActionBus";
-import { refreshProjectFiles } from "./projectFilesQueryState";
+import FileBrowserPanel from "./FileBrowserPanel";
 import { writeExpandedDirectories } from "./fileTreeExpansion";
+import { refreshProjectFiles } from "./projectFilesQueryState";
 // SCIENT-FORK:START
 import { resetOverleafStoreForTests } from "~/scient/overleaf/overleafStore";
 // SCIENT-FORK:END
@@ -679,6 +679,7 @@ describe("Files panel search", () => {
       .toContain("Link the project's top folder");
     overleaf.folders = [];
   });
+
   // SCIENT-FORK:END
 
   it("mod+f from a tree row, or the panel find command, focuses the file search", async () => {
@@ -775,6 +776,7 @@ describe("Files panel search", () => {
     await vi.waitFor(() => expect(findTreeRow("src/")).not.toBeNull());
     await vi.waitFor(() => expect(findTreeRow("src/")!.getAttribute("aria-expanded")).toBe("true"));
   });
+
   describe("revealing a folder while folders above it are still loading", () => {
     // SCIENT-FORK:START — Scient's lazy tree lists each folder through the mocked command.
     const roots = Array.from({ length: 12 }, (_, index) =>
@@ -856,4 +858,5 @@ describe("Files panel search", () => {
       expect(scroller.scrollTop).toBe(0);
     });
   });
+  // SCIENT-FORK:END
 });

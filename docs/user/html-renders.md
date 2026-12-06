@@ -4,7 +4,7 @@ Agents can answer with a page instead of only text: a chart, table, diagram, ima
 
 Pages use your current theme, including custom themes, and follow light and dark mode as you switch. Scripts run inside the page, but it is sandboxed away from Scient and your session. Links you click in a page open in your browser. Shortcuts that change what you see, such as the command palette or switching threads, keep working after you click into a page. Use the expand button to open a page full screen; on web and desktop, use the zoom controls there to see more detail. On web and desktop, **Open in panel** beside it opens the page in the right panel, where you can view its source or save it.
 
-Agents can place local images in a page by file path. Scient embeds them when the page is published, so the page keeps working after the original files move or are deleted. Deleting the thread deletes its pages.
+Agents can place local images in a page by file path in threads with Full access; in other threads they embed the image in the page as a `data:` URI. Scient embeds local images when the page is published, so the page keeps working after the original files move or are deleted. Deleting the thread deletes its pages.
 
 Before publishing, agents check their work with screenshots from a small headless browser that Scient keeps for itself; it never uses a browser you installed. The first preview on a machine downloads it once (about 120 MB) into Scient's data folder, so that preview can take a minute. Browser tabs on a remote environment use the same browser, so whichever comes first downloads it. Some Linux hosts need [setup](remote-access.md#browser-host-setup) before it can start. Pages publish without it.
 

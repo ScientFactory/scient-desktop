@@ -142,6 +142,8 @@ function shellSingleQuote(value) {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
+/** @public SCIENT-FORK: upstream's writeDevelopmentEnvironmentScript calls it; Scient's launcher
+ * reads SCIENT_DEV_APP_ENV_FILE instead. */
 export function makeDevelopmentEnvironmentScript(environment) {
   const envEntries = [
     ["VITE_DEV_SERVER_URL", environment.VITE_DEV_SERVER_URL],
@@ -167,6 +169,7 @@ export function makeDevelopmentEnvironmentScript(environment) {
   ].join("\n");
 }
 
+// SCIENT-FORK: exported for Scient's launcher tests.
 export function makeDevelopmentLauncherScript({
   electronBinaryPath,
   mainEntryPath,
@@ -631,6 +634,7 @@ function readJson(path) {
   }
 }
 
+// SCIENT-FORK: exported for Scient's launcher tests.
 export function resolveMacLauncherPaths(appBundlePath, displayName = APP_DISPLAY_NAME) {
   const executableDir = NodePath.posix.join(appBundlePath, "Contents", "MacOS");
   const launcherExecutableName = `${displayName} Launcher`;
@@ -762,7 +766,7 @@ export function resolveElectronLaunchCommand(args = []) {
   };
 }
 
-export function resolveElectronBinaryPath({
+function resolveElectronBinaryPath({
   ensureRuntime = ensureElectronRuntime,
   createRequire = NodeModule.createRequire,
   moduleUrl = import.meta.url,

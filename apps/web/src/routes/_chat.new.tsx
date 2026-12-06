@@ -1,6 +1,4 @@
-// SCIENT-FORK:START — registered app identity and local draft-link policy.
-import { parseScientNewThreadLink as parseNewThreadLink } from "@t3tools/shared/scientPromptLinks";
-// SCIENT-FORK:END
+import { parseNewThreadLink } from "@t3tools/client-runtime/prompt-links";
 import { createFileRoute, useLocation } from "@tanstack/react-router";
 import { T, useMessages } from "gt-react";
 import { NewThreadLinkView } from "../components/promptLinks/NewThreadLinkView";

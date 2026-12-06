@@ -43,8 +43,10 @@ export async function resolveTriageCommand(bridge: DesktopBridge | undefined) {
   return FALLBACK_TRIAGE_COMMAND;
 }
 
+// SCIENT-FORK: exported for Scient's boot error update action tests.
 /** The update button only appears when the desktop updater has a newer build to offer. */
 export function updateActionFor(state: DesktopUpdateState | null | undefined) {
+  // SCIENT-FORK: a disabled updater (dev builds) offers no update action.
   if (!state?.enabled) return null;
   switch (state.status) {
     case "available":

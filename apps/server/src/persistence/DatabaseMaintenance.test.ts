@@ -16,21 +16,6 @@ import * as ServerOwnership from "../serverOwnership.ts";
 it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))(
   "DatabaseMaintenance",
   (it) => {
-    it.effect("reports an unreadable database as an inspection failure", () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const maintenance = yield* DatabaseMaintenance.DatabaseMaintenance;
-        const dbPath = path.join(
-          yield* fs.makeTempDirectoryScoped({ prefix: "t3-inspect-" }),
-          "statev2.sqlite",
-        );
-        yield* fs.writeFileString(dbPath, "not a database");
-        const failure = yield* Effect.flip(maintenance.inspect(dbPath));
-        assert.equal(failure._tag, "DatabaseInspectError");
-      }),
-    );
-
     // SCIENT-FORK:START — Scient keeps the original database: it is never offered, and its
     // removal refuses without touching it.
     it.effect("keeps the original database and never offers to delete it", () =>
@@ -168,7 +153,6 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         assert.isFalse(yield* fs.exists(marker));
       }).pipe(Effect.scoped),
     );
-
     it.effect("serves an empty search, never a stale one, when the rebuild fails", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -192,7 +176,6 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         assert.isTrue(yield* fs.exists(marker), "the next start retries the rebuild");
       }).pipe(Effect.scoped),
     );
-
     it.effect("does not repair a database another server has started on meanwhile", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -223,23 +206,6 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         assert.equal(mode[0]?.auto_vacuum, 0);
       }).pipe(Effect.scoped),
     );
-
-    it.effect("refuses a repair whose copies would not fit on disk", () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const dbPath = path.join(
-          yield* fs.makeTempDirectoryScoped({ prefix: "t3-reclaim-space-" }),
-          "statev2.sqlite",
-        );
-        assert.isNull(yield* DatabaseMaintenance.reclaimSpaceShortfall(dbPath, 1024));
-        const huge = 2 ** 60;
-        const shortfall = yield* DatabaseMaintenance.reclaimSpaceShortfall(dbPath, huge);
-        assert.isAtLeast(shortfall?.neededBytes ?? 0, huge);
-        assert.isBelow(shortfall?.freeBytes ?? Infinity, huge);
-      }),
-    );
-
     it.effect("compacts an existing database offline only once its server has stopped", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;

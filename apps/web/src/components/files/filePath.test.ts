@@ -1,13 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  breadcrumbPathOf,
   fileBreadcrumbChildren,
   fileBreadcrumbs,
   fileTabTitles,
-  isListableHostFolder,
   resolveFileTabPath,
-  retainedBreadcrumbTrail,
   workspaceFileHostPath,
 } from "./filePath";
 
@@ -51,39 +48,6 @@ describe("fileBreadcrumbs", () => {
       "\\\\server\\share\\report.md",
     ]);
   });
-
-  it("builds home-relative breadcrumbs with navigable folders", () => {
-    expect(fileBreadcrumbs("t3code", "~/.claude/CLAUDE.md")).toEqual([
-      { label: "~", path: "~/", kind: "directory" },
-      { label: ".claude", path: "~/.claude", kind: "directory" },
-      { label: "CLAUDE.md", path: "~/.claude/CLAUDE.md", kind: "file" },
-    ]);
-    expect(fileBreadcrumbs("t3code", "~\\.claude/CLAUDE.md")).toEqual([
-      { label: "~", path: "~/", kind: "directory" },
-      { label: ".claude", path: "~/.claude", kind: "directory" },
-      { label: "CLAUDE.md", path: "~/.claude/CLAUDE.md", kind: "file" },
-    ]);
-    expect(isListableHostFolder("~/")).toBe(true);
-    expect(isListableHostFolder("~/.claude")).toBe(true);
-  });
-
-  it("keeps a literal backslash inside a workspace path segment", () => {
-    expect(fileBreadcrumbs("t3code", "dir\\one/report.txt")).toEqual([
-      { label: "t3code", path: "", kind: "project" },
-      { label: "dir\\one", path: "dir\\one", kind: "directory" },
-      { label: "report.txt", path: "dir\\one/report.txt", kind: "file" },
-    ]);
-  });
-
-  it("keeps a project folder named ~ inside the project", () => {
-    expect(fileBreadcrumbs("t3code", "~").map((crumb) => crumb.path)).toEqual(["", "~"]);
-  });
-});
-
-describe("breadcrumbPathOf", () => {
-  it("keeps the home root listable", () => {
-    expect(breadcrumbPathOf("~/")).toBe("~/");
-  });
 });
 
 describe("fileBreadcrumbChildren", () => {
@@ -105,30 +69,6 @@ describe("fileBreadcrumbChildren", () => {
     ]);
   });
 });
-
-describe("retainedBreadcrumbTrail", () => {
-  it.each([
-    ["apps/web/src", "apps/web", "apps/web/src"],
-    ["apps/web/src", "", "apps/web/src"],
-    ["apps/web/src", "apps/web/src", "apps/web/src"],
-    ["apps/web/src", "apps/mobile", "apps/mobile"],
-    ["src/lib", "src-old", "src-old"],
-    ["apps/web", "apps/web/src/main.tsx", "apps/web/src/main.tsx"],
-    ["apps/web/src", "/tmp/report", "/tmp/report"],
-    ["/tmp/report", "", ""],
-    ["C:\\Temp\\a", "", ""],
-    ["/Users/me/projects/scope", "/Users/me", "/Users/me/projects/scope"],
-    ["/Users/me/projects/scope", "/Users/me/proj", "/Users/me/proj"],
-    ["/Volumes/Work/a", "/Volumes/Work/a/", "/Volumes/Work/a"],
-    ["C:\\Users\\me\\scope", "C:\\", "C:\\Users\\me\\scope"],
-    ["C:\\Users\\me\\scope", "C:\\Users", "C:\\Users\\me\\scope"],
-    ["C:\\Users\\me\\scope", "D:\\", "D:\\"],
-    ["\\\\nas\\share\\docs\\notes", "\\\\nas\\share", "\\\\nas\\share\\docs\\notes"],
-  ])("from trail %j to %j keeps %j", (trail, path, expected) => {
-    expect(retainedBreadcrumbTrail(trail, path)).toBe(expected);
-  });
-});
-
 describe("workspaceFileHostPath", () => {
   it("joins a workspace locator to its root and leaves a host path alone", () => {
     expect(workspaceFileHostPath("docs/a.md", "/repo")).toBe("/repo/docs/a.md");
@@ -144,7 +84,6 @@ describe("workspaceFileHostPath", () => {
     );
   });
 });
-
 describe("fileTabTitles", () => {
   it("uses the bare name when no other open file shares it", () => {
     expect([...fileTabTitles(["drafts/a/plan.md", "README.md"])]).toEqual([

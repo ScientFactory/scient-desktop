@@ -16,6 +16,8 @@ const SINGLE_ENVIRONMENT_SETTINGS_PATHS: Readonly<Record<string, true>> = {
   "/settings/scientific-computing": true,
   // Upstream: secret providers are configured on one server.
   "/settings/secrets": true,
+  // Upstream: MCP servers are configured on one server.
+  "/settings/tools": true,
 };
 
 const SERVER_ONLY_SETTINGS_PATHS: Readonly<Record<string, true>> = {

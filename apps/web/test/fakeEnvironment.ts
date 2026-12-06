@@ -2,7 +2,6 @@
 // session that answers the shell, thread and config subscriptions from fixtures. Other RPCs
 // stay pending so nothing retries on timers. Everything above the wire is the app's own.
 import {
-  type AssetCreateUrlResult,
   AuthStandardClientScopes,
   EnvironmentId,
   EventId,
@@ -115,6 +114,7 @@ const makeServerConfig = (
   providers: ReadonlyArray<unknown>,
   supportsIssues = false,
   settings: Record<string, unknown> = {},
+  scratchWorkspaceRoot?: string,
 ): ServerConfig => ({
   ...decodeServerConfig({
     environment: {
@@ -123,6 +123,7 @@ const makeServerConfig = (
     },
     auth,
     cwd: "/workspace/render",
+    ...(scratchWorkspaceRoot !== undefined ? { scratchWorkspaceRoot } : {}),
     keybindingsConfigPath: "/workspace/.t3/keybindings.json",
     keybindings: [],
     issues: [],
@@ -284,6 +285,7 @@ export function threadWithHistory(
   return { id, title: `Thread ${name}`, modelSelection, runs, items };
 }
 
+// SCIENT-FORK: kept for Scient's model-setup tests.
 /** A one-turn thread whose agent waits on an answer to one question. */
 export function threadWithQuestion(name: string, question: string): FakeThread {
   const thread = threadWithHistory(name, 1);
@@ -450,20 +452,18 @@ let pendingDispatches: Array<{
   readonly command: OrchestrationV2Command;
   readonly reply: Deferred.Deferred<never, OrchestrationV2DispatchCommandError>;
 }> = [];
-let pendingAssetUrls: Array<Deferred.Deferred<AssetCreateUrlResult>> = [];
 let sequence = 1;
-let configGate: Deferred.Deferred<void> | null = null;
-const awaitConfig = Effect.suspend(() =>
-  configGate === null ? Effect.void : Deferred.await(configGate),
-);
+const configSnapshot = (): ServerConfigStreamEvent => ({
+  version: 1,
+  type: "snapshot",
+  config: serverConfig(),
+});
+// SCIENT-FORK: every subscriber, so updateProviders reaches each one.
 const subscribeConfig = () =>
-  Stream.unwrap(
-    awaitConfig.pipe(
-      Effect.as(
-        subscribe([{ version: 1 as const, type: "snapshot" as const, config: serverConfig() }]),
-      ),
-    ),
-  );
+  subscribe<ServerConfigStreamEvent>([configSnapshot()], (queue) => {
+    serverConfigSubscribers.add(queue);
+    return () => serverConfigSubscribers.delete(queue);
+  });
 let vcsStatusSubscriber: Queue.Queue<VcsStatusStreamEvent> | null = null;
 
 const subscribe = <A>(first: ReadonlyArray<A>, register?: (queue: Queue.Queue<A>) => () => void) =>
@@ -506,13 +506,6 @@ const handlers: Record<string, (input: never) => unknown> = {
       }
       const reply = Deferred.makeUnsafe<never, OrchestrationV2DispatchCommandError>();
       pendingDispatches.push({ command, reply });
-      return Deferred.await(reply);
-    }),
-  // Held like any other unanswered call, until `answerAssetUrls`.
-  [WS_METHODS.assetsCreateUrl]: () =>
-    Effect.suspend(() => {
-      const reply = Deferred.makeUnsafe<AssetCreateUrlResult>();
-      pendingAssetUrls.push(reply);
       return Deferred.await(reply);
     }),
   [WS_METHODS.subscribeTerminalMetadata]: () =>
@@ -595,24 +588,9 @@ const client = new Proxy(handlers, {
 
 const session: EnvironmentConnectionLease["session"] = {
   client: client as unknown as WsRpcProtocolClient,
-  initialConfig: awaitConfig.pipe(Effect.map(serverConfig)),
-  // SCIENT-FORK:START — kept, so a test can push provider updates.
-  subscribeServerConfig: () =>
-    Stream.unwrap(
-      awaitConfig.pipe(
-        Effect.as(
-          subscribe<ServerConfigStreamEvent>(
-            [{ version: 1, type: "snapshot", config: serverConfig() }],
-            (queue) => {
-              serverConfigSubscribers.add(queue);
-              return () => serverConfigSubscribers.delete(queue);
-            },
-          ),
-        ),
-      ),
-    ),
-  // SCIENT-FORK:END
-  ready: awaitConfig,
+  initialConfig: Effect.sync(serverConfig),
+  subscribeServerConfig: subscribeConfig,
+  ready: Effect.void,
   probe: Effect.void,
   inboundFrames: Effect.succeed(0),
   awaitingReply: Effect.succeed(false),
@@ -669,19 +647,22 @@ export function installFakeEnvironment(
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
     readonly settings?: Record<string, unknown>;
-    readonly holdConfig?: boolean;
+    readonly scratchWorkspaceRoot?: string;
   },
 ): Disposable {
   threads = fixtures;
-  configGate = options?.holdConfig === true ? Deferred.makeUnsafe<void>() : null;
   baseServerConfig = {
     ...makeServerConfig(
       options?.providers ?? [CODEX_PROVIDER],
       fixtures.some((thread) => (thread.issues?.length ?? 0) > 0),
       options?.settings,
+      options?.scratchWorkspaceRoot,
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
   };
+  for (const queue of serverConfigSubscribers) {
+    Effect.runSync(Queue.offer(queue, configSnapshot()));
+  }
   dispatched = [];
   requestedThreadIds = []; // SCIENT-FORK: record thread loads.
   acceptCommands = options?.acceptCommands === true;
@@ -722,18 +703,9 @@ export function installFakeEnvironment(
       acceptCommands = false;
       projects = [project];
       holdCommand = () => false;
-      configGate = null;
       pendingDispatches = [];
-      pendingAssetUrls = [];
     },
   };
-}
-
-export async function releaseConfig(): Promise<void> {
-  const gate = configGate;
-  if (gate === null) throw new Error("No held config");
-  configGate = null;
-  await Effect.runPromise(Deferred.succeed(gate, undefined));
 }
 
 /** Answers the oldest unanswered command with the server's rejection. */
@@ -750,21 +722,6 @@ export async function rejectPendingCommand(message: string): Promise<void> {
       }),
     ),
   );
-}
-
-export function hasPendingAssetUrl(): boolean {
-  return pendingAssetUrls.length > 0;
-}
-
-/** Answers every held asset URL request, as a server that still has the file. */
-export async function answerAssetUrls(): Promise<void> {
-  const replies = pendingAssetUrls;
-  pendingAssetUrls = [];
-  for (const reply of replies) {
-    await Effect.runPromise(
-      Deferred.succeed(reply, { relativeUrl: "/api/assets/fake", expiresAt: 4_102_444_800_000 }),
-    );
-  }
 }
 
 /** Commands the app dispatched to the environment, oldest first. */

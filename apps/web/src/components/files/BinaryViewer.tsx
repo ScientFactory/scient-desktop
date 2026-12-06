@@ -25,6 +25,7 @@ import {
   selectRenderedContentOnSelectAll,
 } from "./fileSurfaceChrome";
 import {
+  BINARY_PREVIEW_MAX_BYTES,
   compareArchiveRows,
   formatArchiveModifiedDate,
   SQLITE_PAGE_SIZE,
@@ -33,7 +34,8 @@ import {
 } from "./binaryPreviewProtocol";
 import { archiveImageUrl } from "./archiveImageUrl";
 import { PreviewImage } from "./PreviewImage";
-import { readBinaryPreview } from "./readBinaryPreview";
+import { readBoundedDocument } from "./readBoundedDocument";
+import { previewDownloadFailure, type PreviewFailure } from "./previewFailure";
 import { previewErrorText, previewFailureText } from "./previewFailureMessages";
 
 const SourcePreview = lazy(() => import("./ReadOnlySourcePreview"));
@@ -114,6 +116,8 @@ export default function BinaryViewer(props: {
   readonly name: string;
   readonly kind: "archive" | "sqlite";
   readonly onRetry?: () => void;
+  readonly allowLargeFile?: boolean;
+  readonly onLoadAnyway?: () => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -130,6 +134,7 @@ export default function BinaryViewer(props: {
   const [busy, setBusy] = useState(true);
   const [incorrectPassword, setIncorrectPassword] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [downloadTooLarge, setDownloadTooLarge] = useState<PreviewFailure | null>(null);
   const workerRef = useRef<Worker | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // The worker answers entry requests in order; replies to members the user left are dropped.
@@ -164,10 +169,13 @@ export default function BinaryViewer(props: {
       workerRef.current = null;
       if (timerRef.current) clearTimeout(timerRef.current);
     };
-    timerRef.current = setTimeout(
-      () => fail(m(msg("This file took too long to preview. Close it and try again."))),
-      30_000,
-    );
+    const startTimeout = () =>
+      setTimeout(
+        () => fail(m(msg("This file took too long to preview. Close it and try again."))),
+        30_000,
+      );
+    const diskImage = props.kind === "archive" && /\.dmg$/i.test(props.name);
+    if (!props.allowLargeFile || diskImage) timerRef.current = startTimeout();
     worker.addEventListener("error", () =>
       fail(m(msg("Could not load the file viewer. Close it and try again."))),
     );
@@ -185,8 +193,10 @@ export default function BinaryViewer(props: {
       if (timerRef.current) clearTimeout(timerRef.current);
       setBusy(false);
       if (result.type === "password") setIncorrectPassword(result.incorrect);
-      else if (result.type === "error") setError(previewFailureText(result));
-      else if (result.type === "archive") {
+      else if (result.type === "error") {
+        setDownloadTooLarge(result.code === "document-too-large" ? result : null);
+        setError(previewFailureText(result));
+      } else if (result.type === "archive") {
         setArchive(result);
         if (result.sizeBytes !== undefined) setSizeBytes(result.sizeBytes);
       } else if (result.type === "entry") setEntry(result);
@@ -200,21 +210,34 @@ export default function BinaryViewer(props: {
         }
       }
     });
-    if (props.kind === "archive" && /\.dmg$/i.test(props.name)) {
-      worker.postMessage({ type: "open", name: props.name, kind: "archive", src: props.src }, []);
+    const limit = props.allowLargeFile ? Infinity : BINARY_PREVIEW_MAX_BYTES;
+    if (diskImage) {
+      worker.postMessage(
+        {
+          type: "open",
+          name: props.name,
+          kind: "archive",
+          src: props.src,
+          fullDownloadLimit: limit,
+        },
+        [],
+      );
     } else
-      void readBinaryPreview(props.src, controller.signal)
+      void readBoundedDocument(props.src, controller.signal, limit)
         .then((bytes) => {
           if (!controller.signal.aborted) {
+            if (props.allowLargeFile) timerRef.current = startTimeout();
             setSizeBytes(bytes.byteLength);
             worker.postMessage({ type: "open", name: props.name, kind: props.kind, bytes }, [
               bytes,
             ]);
           }
         })
-        .catch((cause: unknown) =>
-          fail(previewErrorText(cause, m(msg("Could not read this file.")))),
-        );
+        .catch((cause: unknown) => {
+          if (controller.signal.aborted) return;
+          setDownloadTooLarge(previewDownloadFailure(cause));
+          fail(previewErrorText(cause, m(msg("Could not read this file."))));
+        });
     return () => {
       controller.abort();
       worker.terminate();
@@ -222,7 +245,7 @@ export default function BinaryViewer(props: {
       if (timerRef.current) clearTimeout(timerRef.current);
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- One worker owns this keyed file and its message stream.
-  }, [props.src, props.kind, props.name]);
+  }, [props.src, props.kind, props.name, props.allowLargeFile]);
   const numberFormat = new Intl.NumberFormat(locale);
   const table = database?.tables.find((item) => item.name === selectedTable);
   const selectPage = (next: number, name = selectedTable) => {
@@ -391,9 +414,11 @@ export default function BinaryViewer(props: {
       ) : error ? (
         <FileSurfaceFailure
           title={gt`Couldn't open this file`}
-          description={gt`Scient couldn't load this file.`}
-          details={error}
-          {...(props.onRetry ? { onRetry: props.onRetry } : {})}
+          description={downloadTooLarge ? error : gt`Scient couldn't load this file.`}
+          details={downloadTooLarge ? null : error}
+          onRetry={downloadTooLarge ? undefined : props.onRetry}
+          downloadSize={{ src: props.src, sizeBytes: downloadTooLarge?.sizeBytes }}
+          onLoadAnyway={downloadTooLarge && !props.allowLargeFile ? props.onLoadAnyway : undefined}
         />
       ) : busy ? (
         <FileSurfaceLoading />

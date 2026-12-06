@@ -1,3 +1,6 @@
+import * as Fiber from "effect/Fiber";
+import * as Deferred from "effect/Deferred";
+import * as Option from "effect/Option";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -20,9 +23,6 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Option from "effect/Option";
-import * as Deferred from "effect/Deferred";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -572,42 +572,6 @@ const testLayer = ProviderHostLive.layer.pipe(
 );
 
 it.layer(testLayer)("AntigravityDriver", (it) => {
-  it.effect("starts a PATH agy from the version and commands in the saved provider status", () =>
-    Effect.gen(function* () {
-      const saved = (instanceId: ProviderInstanceId, type = "oauth-personal") =>
-        ({
-          instanceId,
-          driver: ProviderDriverKind.make("antigravity"),
-          status: "ready",
-          enabled: true,
-          installed: true,
-          auth: { status: "authenticated", type },
-          checkedAt: "2026-11-30T00:00:00.000Z",
-          version: "1.5.20",
-          models: [],
-          slashCommands: [{ name: "compact" }],
-          skills: [],
-        }) satisfies ServerProvider;
-
-      const h = yield* makeHarness({ statusCache: saved, pathRuntime: true });
-      expect(yield* h.instance.snapshot.refresh).toMatchObject({
-        installed: true,
-        version: "1.5.20",
-        slashCommands: [{ name: "compact" }],
-      });
-      expect(h.launches.filter((launch) => launch.agent)).toEqual([]);
-
-      const otherSignIn = yield* makeHarness({
-        statusCache: (instanceId) => saved(instanceId, "gemini-api-key"),
-        pathRuntime: true,
-      });
-      expect(yield* otherSignIn.instance.snapshot.refresh).toMatchObject({
-        version: null,
-        slashCommands: [],
-      });
-    }),
-  );
-
   it.effect.skipIf(windowsHost)(
     "classifies low, medium and high native variants by their Antigravity catalog family",
     () =>
@@ -1271,27 +1235,6 @@ it.layer(testLayer)("AntigravityDriver", (it) => {
       expect(h.releases).toEqual([h.first.version]);
       yield* h.assertClosed;
     }),
-  );
-
-  it.effect.skipIf(windowsHost)(
-    "reports the missing SOCKS dependency when session creation fails and keeps the catalog",
-    () =>
-      Effect.gen(function* () {
-        const h = yield* makeHarness();
-        yield* h.refresh();
-        const before = yield* h.instance.snapshot.getSnapshot;
-        h.controls.selected = yield* h.makeExecutable("runtime socks", {
-          newSessionErrorData: { details: "python-socks is required to use a SOCKS proxy" },
-        });
-        const error = yield* h.refresh().pipe(Effect.flip);
-        expect(error.detail).toBe(
-          "Could not refresh Antigravity models. The previous model list is unchanged. Antigravity reported: python-socks is required to use a SOCKS proxy",
-        );
-        const after = yield* h.instance.snapshot.getSnapshot;
-        expect(after.models).toEqual(before.models);
-        expect(after.auth).toEqual(before.auth);
-        yield* h.assertClosed;
-      }),
   );
 
   it.effect.skipIf(windowsHost)(

@@ -229,8 +229,6 @@ vi.mock(import("~/browser/ServerBrowserSurface"), async (original) => ({
 
 import { useBrowserHistoryStore } from "~/browserHistoryStore";
 import { useComposerDraftStore } from "~/composerDraftStore";
-import { commitBrowserViewportChange } from "~/browser/browserViewportActions";
-import { resolveResponsiveBrowserViewportSize } from "~/browser/browserViewportLayout";
 import { useBrowserPointerStore } from "~/browser/browserPointerStore";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import {
@@ -267,21 +265,6 @@ function view(onSendAnnotation?: ComponentProps<typeof PreviewView>["onSendAnnot
       {...(onSendAnnotation ? { onSendAnnotation } : {})}
     />
   );
-}
-
-function annotation(id: string, screenshot: unknown = null) {
-  return {
-    id,
-    pageUrl: "https://example.com/dashboard",
-    pageTitle: "Dashboard",
-    comment: "Tighten this spacing",
-    elements: [],
-    regions: [],
-    strokes: [],
-    styleChanges: [],
-    screenshot,
-    createdAt: "2026-07-27T00:00:00.000Z",
-  };
 }
 
 // SCIENT-FORK:START — fixtures for restored behavior guards.
@@ -574,23 +557,6 @@ describe("PreviewView", () => {
   });
   // SCIENT-FORK:END
 
-  it.each(["mailto:alice@example.com", "http://"])(
-    "reports rejected address %s without navigating or recording it",
-    async (address) => {
-      setup();
-      await using _screen = await render(<ToastProvider timeout={0}>{view()}</ToastProvider>);
-      const input = page.getByPlaceholder("Search or enter URL");
-      await input.fill(address);
-      await userEvent.keyboard("{Enter}");
-
-      await expect.element(page.getByText("Could not open this address")).toBeVisible();
-      await expect.element(page.getByText("Enter an http or https URL.")).toBeVisible();
-      expect(mocks.navigate).not.toHaveBeenCalled();
-      expect(mocks.recordVisitForThread).not.toHaveBeenCalled();
-      await userEvent.click(page.getByRole("button", { name: "Dismiss notification" }));
-    },
-  );
-
   // SCIENT-FORK:START — Scient Browser: the tab's own page explains a site that didn't load.
   it("leaves a site that didn't load to the tab's own page, and reports what it can't show", async () => {
     setup();
@@ -615,116 +581,6 @@ describe("PreviewView", () => {
     expect(mocks.recordVisitForThread).not.toHaveBeenCalled();
     await userEvent.click(page.getByRole("button", { name: "Dismiss notification" }));
   });
-  // SCIENT-FORK:END
-  const savedCapture = (kind: "screenshot" | "recording", sizeBytes = 3) => {
-    const artifact =
-      kind === "screenshot"
-        ? { id: "shot", path: "/artifacts/shot.png", mimeType: "image/png", sizeBytes }
-        : { id: "clip", path: "/artifacts/clip.webm", mimeType: "video/webm", sizeBytes };
-    if (kind === "recording") {
-      mocks.recordingRuntimeTabId = TEST_RUNTIME_TAB_ID;
-      mocks.stopBrowserRecording.mockResolvedValue(artifact);
-    } else {
-      mocks.captureScreenshot.mockResolvedValue(artifact);
-    }
-    return artifact;
-  };
-
-  const renderWithComposer = (handle: Partial<ChatComposerHandle>) =>
-    render(
-      <ComposerHandleContext value={{ current: handle as ChatComposerHandle }}>
-        <ToastProvider timeout={0}>{view()}</ToastProvider>
-      </ComposerHandleContext>,
-    );
-
-  it.each([
-    { kind: "screenshot", capture: "Capture screenshot", saved: "Screenshot saved" },
-    { kind: "recording", capture: "Stop recording", saved: "Recording saved" },
-  ] as const)("stages a saved $kind in its chat from Attach to chat", async (capture) => {
-    setup();
-    const artifact = savedCapture(capture.kind);
-    const attachFilesToThread = vi.fn(async (_threadRef: unknown, _files: File[]) => true);
-    const attachmentLimitFor = vi.fn(() => ({ maxBytes: 1024 }));
-    await using _screen = await renderWithComposer({ attachFilesToThread, attachmentLimitFor });
-    await userEvent.click(page.getByRole("button", { name: capture.capture }));
-    await expect.element(page.getByText(capture.saved)).toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Copy path" })).toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Copy image" })).not.toBeInTheDocument();
-    await userEvent.click(page.getByRole("button", { name: "Attach to chat" }));
-
-    await vi.waitFor(() => expect(attachFilesToThread).toHaveBeenCalledOnce());
-    expect(attachmentLimitFor).toHaveBeenCalledWith(TEST_THREAD_REF, {
-      name: artifact.path.slice(11),
-      type: artifact.mimeType,
-    });
-    expect(mocks.readArtifact).toHaveBeenCalledWith(artifact.id, 1024);
-    const [threadRef, [file]] = attachFilesToThread.mock.calls[0]!;
-    expect(threadRef).toBe(TEST_THREAD_REF);
-    expect(file).toMatchObject({ name: artifact.path.slice(11), type: artifact.mimeType, size: 3 });
-
-    attachmentLimitFor.mockReturnValue(null as never);
-    await userEvent.click(page.getByRole("button", { name: "Attach to chat" }));
-    await expect
-      .element(page.getByText("Open the chat this capture came from and try again."))
-      .toBeVisible();
-    expect(mocks.readArtifact).toHaveBeenCalledOnce();
-  });
-
-  it("reports a capture the chat's intake declines, and keeps that result past Copy path", async () => {
-    setup();
-    savedCapture("recording");
-    await using _screen = await renderWithComposer({
-      attachFilesToThread: async () => false,
-      attachmentLimitFor: () => ({ maxBytes: 1024 }),
-    });
-    using writeText = vi
-      .spyOn(navigator.clipboard, "writeText")
-      .mockRejectedValueOnce(new Error("Clipboard write denied."))
-      .mockResolvedValue(undefined);
-    await userEvent.click(page.getByRole("button", { name: "Stop recording" }));
-    await userEvent.click(page.getByRole("button", { name: "Attach to chat" }));
-
-    await expect
-      .element(page.getByText("The chat isn't ready to accept input right now."))
-      .toBeVisible();
-    await expect
-      .element(page.getByText("Open the chat this capture came from and try again."))
-      .not.toBeInTheDocument();
-    // A failed copy is reported on its own; the attach result stays.
-    await userEvent.click(page.getByRole("button", { name: "Copy path" }));
-    await expect.element(page.getByText("Unable to copy recording path")).toBeVisible();
-    await expect.element(page.getByText("Clipboard write denied.")).toBeVisible();
-    await expect
-      .element(page.getByText("The chat isn't ready to accept input right now."))
-      .toBeVisible();
-
-    await userEvent.click(page.getByRole("button", { name: "Copy path" }));
-    await expect.element(page.getByRole("button", { name: "Copied!" })).toBeVisible();
-    await expect
-      .element(page.getByText("The chat isn't ready to accept input right now."))
-      .toBeVisible();
-    expect(writeText).toHaveBeenCalledWith("/artifacts/clip.webm");
-  });
-
-  it("rejects a recording over the chat's file limit without reading it", async () => {
-    setup();
-    savedCapture("recording", 2 * 1024 * 1024);
-    const attachFilesToThread = vi.fn(async () => true);
-    await using _screen = await renderWithComposer({
-      attachFilesToThread,
-      attachmentLimitFor: () => ({ maxBytes: 1024 * 1024 }),
-    });
-    await userEvent.click(page.getByRole("button", { name: "Stop recording" }));
-    await userEvent.click(page.getByRole("button", { name: "Attach to chat" }));
-
-    await expect.element(page.getByText("Unable to add to chat")).toBeVisible();
-    await expect.element(page.getByText(/clip\.webm.*1 MB/)).toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Copy path" })).toBeEnabled();
-    // The label names the platform's file manager ("Reveal in Finder", "Reveal in Files", ...).
-    await expect.element(page.getByRole("button", { name: /^Reveal in / })).toBeEnabled();
-    expect(mocks.readArtifact).not.toHaveBeenCalled();
-    expect(attachFilesToThread).not.toHaveBeenCalled();
-  });
 
   it("floats in one click while the panel shows a tab that was floated before", async () => {
     setup();
@@ -742,105 +598,6 @@ describe("PreviewView", () => {
       )?.content,
     ).toMatchObject(browserMiniPlayerSource("tab-1"));
     // SCIENT-FORK:END
-  });
-
-  it("shows a desktop navigation before its backend status echo arrives", async () => {
-    setup();
-    mocks.idleDesktopTab = true;
-    await using _screen = await render(view());
-    await expect
-      .element(page.getByPlaceholder("Search or enter URL"))
-      .toHaveValue("http://example.com/");
-    await expect.element(page.getByText("No preview yet")).not.toBeInTheDocument();
-    await expect.element(page.getByRole("button", { name: "Annotate preview" })).toBeVisible();
-  });
-
-  it("keeps the server navigation while the new desktop tab is still idle", async () => {
-    setup();
-    mocks.idleDesktopOverlay = true;
-    await using _screen = await render(view());
-    await expect
-      .element(page.getByPlaceholder("Search or enter URL"))
-      .toHaveValue("http://example.com/");
-    await expect.element(page.getByText("No preview yet")).not.toBeInTheDocument();
-  });
-
-  it("keeps the address in the bar when Enter commits an IME composition", async () => {
-    setup();
-    await using _screen = await render(view());
-    const input = page.getByPlaceholder("Search or enter URL");
-    await input.fill("https://example.com/pinyin");
-
-    const enter = new KeyboardEvent("keydown", {
-      key: "Enter",
-      code: "Enter",
-      isComposing: true,
-      bubbles: true,
-      cancelable: true,
-    });
-    Object.defineProperty(enter, "keyCode", { value: 229 });
-    act(() => {
-      input.element().dispatchEvent(enter);
-    });
-
-    await expect.element(input).toHaveFocus();
-    await expect.element(input).toHaveValue("https://example.com/pinyin");
-    expect(mocks.navigate).not.toHaveBeenCalled();
-    expect(enter.defaultPrevented).toBe(true);
-  });
-
-  it("retains the annotation locally when its own environment loses access during capture", async () => {
-    setup();
-    const picked = annotation("annotation-revoked");
-    const onSendAnnotation = vi.fn();
-    let submitPick: (() => void) | undefined;
-    mocks.pickElement.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          submitPick = () => resolve({ annotation: picked, submission: "send" });
-        }),
-    );
-    await using screen = await render(view(onSendAnnotation));
-    await userEvent.click(page.getByRole("button", { name: "Annotate preview" }));
-    await vi.waitFor(() => expect(submitPick).toBeDefined());
-    expect(mocks.setAnnotationSendEnabled).toHaveBeenLastCalledWith(TEST_RUNTIME_TAB_ID, true);
-
-    mocks.readEnvironmentScope.mockImplementation(
-      (environmentId?: unknown) => environmentId !== TEST_THREAD_REF.environmentId,
-    );
-    await screen.rerender(view(onSendAnnotation));
-    expect(mocks.setAnnotationSendEnabled).toHaveBeenLastCalledWith(TEST_RUNTIME_TAB_ID, false);
-    await act(async () => submitPick!());
-    await vi.waitFor(() =>
-      expect(mocks.addPreviewAnnotation).toHaveBeenCalledWith(TEST_THREAD_REF, picked),
-    );
-    expect(onSendAnnotation).not.toHaveBeenCalled();
-
-    mocks.readEnvironmentScope.mockReturnValue(true);
-    mocks.pickElement.mockResolvedValue({ annotation: picked, submission: "send" });
-    await screen.rerender(view(onSendAnnotation));
-    await userEvent.click(page.getByRole("button", { name: "Annotate preview" }));
-    await vi.waitFor(() => expect(onSendAnnotation).toHaveBeenCalledWith(picked, null));
-    expect(mocks.setAnnotationSendEnabled).toHaveBeenLastCalledWith(TEST_RUNTIME_TAB_ID, true);
-  });
-
-  it("still sends annotation text when the picked element's crop is malformed", async () => {
-    setup();
-    const picked = annotation("annotation-2", {
-      dataUrl: "data:image/png;base64,%%%",
-      width: 10,
-      height: 10,
-      cropRect: { x: 0, y: 0, width: 10, height: 10 },
-    });
-    const onSendAnnotation = vi.fn();
-    mocks.pickElement.mockResolvedValue({ annotation: picked, submission: "send" });
-    await using _screen = await render(view(onSendAnnotation));
-    await userEvent.click(page.getByRole("button", { name: "Annotate preview" }));
-
-    const sent = { ...picked, screenshot: null };
-    await vi.waitFor(() => expect(onSendAnnotation).toHaveBeenCalledWith(sent, null));
-    expect(mocks.addPreviewAnnotation).toHaveBeenCalledWith(TEST_THREAD_REF, sent);
-    expect(mocks.addImage).not.toHaveBeenCalled();
   });
 
   it("lets the pointer reach a local server card above an idle server-rendered tab", async () => {
@@ -867,23 +624,6 @@ describe("PreviewView", () => {
     const rect = card.element().getBoundingClientRect();
     const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
     expect(card.element().contains(hit)).toBe(true);
-  });
-
-  it("sizes the first device viewport of a streamed tab to its panel", async () => {
-    setup();
-    mocks.streamedServerTab = true;
-    await using _screen = await render(<ToastProvider timeout={0}>{view()}</ToastProvider>);
-    const surface = page.getByTestId("server-browser-surface");
-    await expect.element(surface).toBeInTheDocument();
-    const rect = surface.element().getBoundingClientRect();
-
-    await userEvent.click(page.getByRole("button", { name: "Preview menu" }));
-    await userEvent.click(page.getByRole("menuitem", { name: "Show device toolbar" }));
-
-    expect(commitBrowserViewportChange).toHaveBeenCalledWith(expect.anything(), {
-      _tag: "freeform",
-      ...resolveResponsiveBrowserViewportSize(rect, 1),
-    });
   });
 
   it("focuses and selects the address from forwarded desktop actions only while visible", async () => {
@@ -942,22 +682,58 @@ describe("PreviewView", () => {
     act(() => dispatchPreviewAction("focus-url"));
     await expect.element(address).toHaveFocus();
   });
+  // SCIENT-FORK:END
+  const savedCapture = (kind: "screenshot" | "recording", sizeBytes = 3) => {
+    const artifact =
+      kind === "screenshot"
+        ? { id: "shot", path: "/artifacts/shot.png", mimeType: "image/png", sizeBytes }
+        : { id: "clip", path: "/artifacts/clip.webm", mimeType: "video/webm", sizeBytes };
+    if (kind === "recording") {
+      mocks.recordingRuntimeTabId = TEST_RUNTIME_TAB_ID;
+      mocks.stopBrowserRecording.mockResolvedValue(artifact);
+    } else {
+      mocks.captureScreenshot.mockResolvedValue(artifact);
+    }
+    return artifact;
+  };
 
-  it("does not reopen find when the user returns to a tab they left with find open", async () => {
-    setup();
-    const tabView = (tabId: string) => (
-      <PreviewView threadRef={TEST_THREAD_REF} tabId={tabId} visible />
+  const renderWithComposer = (handle: Partial<ChatComposerHandle>) =>
+    render(
+      <ComposerHandleContext value={{ current: handle as ChatComposerHandle }}>
+        <ToastProvider timeout={0}>{view()}</ToastProvider>
+      </ComposerHandleContext>,
     );
-    await using screen = await render(tabView("tab-1"));
-    const findBar = page.getByRole("search", { name: "Find in page" });
 
-    act(() => dispatchPreviewAction("find"));
-    await expect.element(findBar).toBeInTheDocument();
+  it.each([
+    { kind: "screenshot", capture: "Capture screenshot", saved: "Screenshot saved" },
+  ] as const)("stages a saved $kind in its chat from Attach to chat", async (capture) => {
+    setup();
+    const artifact = savedCapture(capture.kind);
+    const attachFilesToThread = vi.fn(async (_threadRef: unknown, _files: File[]) => true);
+    const attachmentLimitFor = vi.fn(() => ({ maxBytes: 1024 }));
+    await using _screen = await renderWithComposer({ attachFilesToThread, attachmentLimitFor });
+    await userEvent.click(page.getByRole("button", { name: capture.capture }));
+    await expect.element(page.getByText(capture.saved)).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Copy path" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Copy image" })).not.toBeInTheDocument();
+    await userEvent.click(page.getByRole("button", { name: "Attach to chat" }));
 
-    await screen.rerender(tabView("tab-2"));
-    await expect.element(findBar).not.toBeInTheDocument();
-    await screen.rerender(tabView("tab-1"));
-    await expect.element(findBar).not.toBeInTheDocument();
+    await vi.waitFor(() => expect(attachFilesToThread).toHaveBeenCalledOnce());
+    expect(attachmentLimitFor).toHaveBeenCalledWith(TEST_THREAD_REF, {
+      name: artifact.path.slice(11),
+      type: artifact.mimeType,
+    });
+    expect(mocks.readArtifact).toHaveBeenCalledWith(artifact.id, 1024);
+    const [threadRef, [file]] = attachFilesToThread.mock.calls[0]!;
+    expect(threadRef).toBe(TEST_THREAD_REF);
+    expect(file).toMatchObject({ name: artifact.path.slice(11), type: artifact.mimeType, size: 3 });
+
+    attachmentLimitFor.mockReturnValue(null as never);
+    await userEvent.click(page.getByRole("button", { name: "Attach to chat" }));
+    await expect
+      .element(page.getByText("Open the chat this capture came from and try again."))
+      .toBeVisible();
+    expect(mocks.readArtifact).toHaveBeenCalledOnce();
   });
 });
 

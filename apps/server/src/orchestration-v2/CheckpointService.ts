@@ -35,6 +35,7 @@ import { isGitImport, parseTurnDiffFilesFromNumstat } from "../checkpointing/Dif
 import type { CheckpointStoreError } from "../checkpointing/Errors.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { CHECKPOINT_REFS_PREFIX } from "../vcs/VcsDriver.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 // SCIENT-FORK:START overleaf-checkout-barrier
 import { CheckoutBarrier } from "../scient/workspace/CheckoutBarrier.ts";
@@ -43,7 +44,6 @@ import { CheckoutBarrier } from "../scient/workspace/CheckoutBarrier.ts";
 import { withChangesKnown } from "./scient-fork/CheckpointChangeEvidence.ts";
 // SCIENT-FORK:END edit-from-here-evidence
 
-const CHECKPOINT_REFS_PREFIX = "refs/t3/orchestration-v2/checkpoints";
 const ROOT_WORKSPACE_SCOPE_NAME_PREFIX = "root-workspace-v1-";
 
 const rootWorkspaceScopeName = (cwd: string) =>

@@ -78,10 +78,7 @@ export { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 export { PROVIDER_OPTIONS, type ProviderPickerKind } from "./scient/sessionLogic/providerOptions";
 // SCIENT-FORK:END
 
-export {
-  workEntryDisplayIndicatesToolFailure,
-  workEntryIndicatesToolFailure,
-} from "@t3tools/client-runtime/work-log/presentation";
+export { workEntryDisplayIndicatesToolFailure } from "@t3tools/client-runtime/work-log/presentation";
 
 export type WorkLogToolLifecycleStatus =
   | "idle"
@@ -360,6 +357,7 @@ function projectedWorkEntryTone(item: OrchestrationV2TurnItem): WorkLogEntry["to
   }
 }
 
+// SCIENT-FORK: exported for Scient's custom endpoint failure note tests.
 export function providerErrorPresentation(
   item: Extract<OrchestrationV2TurnItem, { readonly type: "error" }>,
   resolve: MessageResolver = m,

@@ -31,7 +31,7 @@ const WINDOWS_HOLD_SCRIPT = `$t = Add-Type -Name Power -Namespace Scient -PassTh
  * Each command writes a line to stdout once it holds its inhibitor, holds it until it exits, and
  * exits on its own if the server dies.
  */
-export function inhibitorCommand(
+function inhibitorCommand(
   platform: NodeJS.Platform,
   serverPid: number,
   isWsl: boolean,

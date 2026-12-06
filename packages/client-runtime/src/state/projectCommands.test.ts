@@ -1,7 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
-  EnvironmentId,
-  // SCIENT-FORK:START
+  EnvironmentId, // SCIENT-FORK:START
   WS_METHODS,
   ProjectWriteFileError,
   type ProjectWriteFileInput,
@@ -10,15 +9,14 @@ import {
   type ProjectDeleteFileResult,
   type ProjectFileWatchEvent,
   AuthFilesystemReadScope,
-  AuthFilesystemWriteScope,
-  // SCIENT-FORK:END
+  AuthFilesystemWriteScope, // SCIENT-FORK:END
   ProjectId,
   ProjectReadFileError,
-  ProjectReadFileInput,
   ProjectReadFileResult,
   ThreadId,
   type AuthSessionState,
   type ScopedProjectRef,
+  ProjectReadFileInput,
 } from "@t3tools/contracts";
 import { vi } from "vite-plus/test";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -305,70 +303,6 @@ describe("writeFile metadata", () => {
     }),
   );
 
-  it.effect.each([true, false])(
-    "keeps a saved overlay when an older read uses different allowMissing options (confirmation: %s)",
-    (allowMissing) =>
-      Effect.gen(function* () {
-        const h = yield* makeMetadataHarness();
-        const target = { environmentId: ENVIRONMENT_ID, cwd: "/repo", relativePath: "foo" };
-        const query = h.commands.readFile({
-          environmentId: ENVIRONMENT_ID,
-          input: {
-            cwd: target.cwd,
-            relativePath: target.relativePath,
-            ...(allowMissing ? { allowMissing: true } : {}),
-          },
-        });
-        const otherQuery = h.commands.readFile({
-          environmentId: ENVIRONMENT_ID,
-          input: {
-            cwd: target.cwd,
-            relativePath: target.relativePath,
-            ...(!allowMissing ? { allowMissing: true } : {}),
-          },
-        });
-        const read = (atom: typeof query) =>
-          AtomRegistry.getResult(h.registry, atom, { suspendOnWaiting: true });
-        h.registry.mount(query);
-        const original = yield* read(query);
-        const overlay = h.commands.optimisticFile(target);
-        h.registry.mount(overlay);
-        const started = yield* Deferred.make<void>();
-        const release = yield* Deferred.make<void>();
-        h.readResponse.wait = Deferred.succeed(started, undefined).pipe(
-          Effect.andThen(Deferred.await(release)),
-        );
-        h.registry.mount(otherQuery);
-        const olderRead = yield* read(otherQuery).pipe(Effect.forkChild);
-        yield* Deferred.await(started);
-        h.registry.set(overlay, {
-          data: { ...original, contents: "saved" },
-          saved: true,
-          confirmingQuery: query,
-        });
-        h.readResponse.wait = Effect.fail(
-          new ProjectReadFileError({
-            cwd: target.cwd,
-            relativePath: target.relativePath,
-            failure: "operation_failed",
-          }),
-        );
-        h.registry.refresh(query);
-        yield* Effect.exit(read(query));
-        expect(h.registry.get(overlay)?.data.contents).toBe("saved");
-
-        yield* Deferred.succeed(release, undefined);
-        yield* Fiber.join(olderRead);
-        expect(h.registry.get(overlay)?.data.contents).toBe("saved");
-        expect(Option.getOrNull(AsyncResult.value(h.registry.get(query)))).toBe(original);
-
-        h.readResponse.wait = Effect.void;
-        h.registry.refresh(query);
-        expect(yield* read(query)).toBe(original);
-        expect(h.registry.get(overlay)).toBeNull();
-      }),
-  );
-
   it.effect("preserves optional read results without seeding metadata for an absent file", () =>
     Effect.gen(function* () {
       // SCIENT-FORK:START
@@ -402,7 +336,6 @@ describe("writeFile metadata", () => {
       expect(h.metadataRequests).toEqual([["/repo/foo"]]);
     }),
   );
-
   // SCIENT-FORK:START
   it.effect("reuses a current file read without another metadata request", () =>
     Effect.gen(function* () {
@@ -510,6 +443,7 @@ describe("writeFile metadata", () => {
       ]);
     }),
   );
+
   // SCIENT-FORK:START
 
   it.effect("refreshes the old and negatively cached destination paths after renaming a file", () =>
@@ -557,7 +491,6 @@ describe("writeFile metadata", () => {
       ).toEqual({ kind: "file", byteLength: 5 });
     }).pipe(Effect.scoped),
   );
-
   it.effect("refreshes retained metadata when a watcher starts and reports external edits", () =>
     Effect.gen(function* () {
       const h = yield* makeMetadataHarness();

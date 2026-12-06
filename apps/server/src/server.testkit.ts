@@ -142,6 +142,9 @@ import { AcpRegistryCatalog } from "@t3tools/provider-acp-registry/server/AcpReg
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as ProviderLifecycleCoordinator from "./scient/providerLifecycle/ProviderLifecycleCoordinator.ts";
 import * as McpSessionRegistryTestkit from "./mcp/McpSessionRegistry.testkit.ts";
+import * as McpClientOAuth from "./mcp/McpClientOAuth.ts";
+import * as McpGateway from "./mcp/McpGateway.ts";
+import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import * as OrchestrationRuntime from "./orchestration-v2/runtimeLayer.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
@@ -1528,6 +1531,15 @@ export const buildAppUnderTest = (options?: {
             ),
           };
         }),
+        // The gateway and agent MCP server owners the routes serve, composed as in server.ts.
+        Layer.provideMerge(
+          Layer.mergeAll(
+            McpGateway.layer.pipe(
+              Layer.provideMerge(McpClientOAuth.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+            ),
+            AgentMcpServers.layer,
+          ),
+        ),
         Layer.provideMerge(makeAuthTestLayer()),
         Layer.provideMerge(
           Layer.mergeAll(AssetSigner.layer, EnvironmentKeys.layer, WorkspacePreviewRevisions.layer),

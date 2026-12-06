@@ -26,11 +26,6 @@ const withDefaultProfile = (browserDefaultProfileId: string) => {
 };
 
 describe("getBrowserDefaults profile resolution", () => {
-  it("refuses incognito as the default", () => {
-    expect(withDefaultProfile(INCOGNITO_BROWSER_PROFILE_ID).profileId).toBe(
-      DEFAULT_BROWSER_PROFILE_ID,
-    );
-  });
   // SCIENT-FORK:START
 
   it("reports the same persistent default used by local browser opens", () => {

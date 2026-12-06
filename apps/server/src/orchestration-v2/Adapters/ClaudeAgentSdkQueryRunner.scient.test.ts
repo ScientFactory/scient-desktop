@@ -56,7 +56,7 @@ it.effect(
     return Effect.gen(function* () {
       const left = yield* cleanup.leftovers;
       assert.deepStrictEqual(
-        left.map((row) => row.pid),
+        left.tracked.map((row) => row.pid),
         [1100],
       );
       assert.strictEqual(cleanup.reads(), 3);
@@ -69,7 +69,7 @@ it.effect("reports cleanup it could not verify when the process table stays unre
   const cleanup = exitCleanup([running]);
   return Effect.gen(function* () {
     const left = yield* cleanup.leftovers;
-    assert.deepStrictEqual(left, []);
+    assert.deepStrictEqual(left, { tracked: [], startedSince: [] });
     // One read while running, then the exit read and its two retries.
     assert.strictEqual(cleanup.reads(), 4);
     assert.strictEqual(cleanup.warnings.length, 1);
@@ -96,7 +96,7 @@ it.effect("a refresh waiting behind the CLI's exit records nothing from a reused
     yield* Deferred.succeed(releaseRead, [reusedCli, reusedChild]);
     yield* Fiber.join(pending);
     read = Effect.succeed([reusedCli, reusedChild]);
-    assert.deepStrictEqual(yield* Fiber.join(exit), []);
+    assert.deepStrictEqual(yield* Fiber.join(exit), { tracked: [], startedSince: [] });
   });
 });
 

@@ -68,7 +68,7 @@ import {
   ProviderInteractionMode,
   RuntimeMode,
 } from "@t3tools/contracts";
-import { wasBootstrapThreadDeleted } from "@t3tools/client-runtime/errors";
+import { wasBootstrapThreadDeleted, wasLaunchThreadIdTaken } from "@t3tools/client-runtime/errors";
 import { sendApprovalFeedback } from "@t3tools/client-runtime/state/thread-requests";
 import {
   parseCodexFeedbackCommand,
@@ -2153,7 +2153,8 @@ export function useComposerSend(input: ComposerSendInput) {
               restoreFailedDraftThread(
                 draftId,
                 draftThread,
-                wasBootstrapThreadDeleted(squashAtomCommandFailure(failure))
+                wasBootstrapThreadDeleted(squashAtomCommandFailure(failure)) ||
+                  wasLaunchThreadIdTaken(squashAtomCommandFailure(failure))
                   ? newThreadId()
                   : threadIdForSend,
               );
@@ -2173,7 +2174,7 @@ export function useComposerSend(input: ComposerSendInput) {
                 resolvedSubmissionIntent !== "background" &&
                 isLocalDraftThread &&
                 draftId &&
-                wasBootstrapThreadDeleted(error)
+                (wasBootstrapThreadDeleted(error) || wasLaunchThreadIdTaken(error))
               ) {
                 const failedDraftSession = getDraftSession(draftId);
                 if (failedDraftSession?.threadId === threadIdForSend) {

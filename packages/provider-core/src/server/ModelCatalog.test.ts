@@ -86,7 +86,6 @@ describe("classifyCatalogModels", () => {
       [native, custom],
     );
   });
-
   it("honors legacy current-model families without overriding explicit catalog entries", () => {
     const models = [
       model({ slug: "vendor.current", isLegacy: true }),

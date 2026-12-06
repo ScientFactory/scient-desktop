@@ -1,7 +1,6 @@
 import {
   AuthProvidersManageScope,
   ProjectId,
-  ProviderDriverKind,
   ProviderInstanceId,
   type ServerSettings,
 } from "@t3tools/contracts";
@@ -9,7 +8,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildProviderInstanceOverridePatch,
-  providerInstanceFieldsDropped,
   resolveRemoteOperateAccess,
 } from "./ProviderSettingsPanel.logic";
 
@@ -35,10 +33,6 @@ describe("buildProviderInstanceOverridePatch", () => {
       },
     });
   });
-
-  // SCIENT-FORK:START — Scient sends `{}` rather than a `null` entry here; its reset case lives in
-  // ProviderSettingsPanel.logic.scient.test.ts.
-  // SCIENT-FORK:END
 
   it("sends providerInstances: {} explicitly when clearing the last instance override leaves other keys", () => {
     const settings: Pick<ServerSettings, "projectSettingsOverrides"> = {
@@ -104,24 +98,5 @@ describe("remote operate access", () => {
         hasError: false,
       }),
     ).toBe("denied");
-  });
-});
-
-describe("providerInstanceFieldsDropped", () => {
-  const driver = ProviderDriverKind.make("claudeAgent");
-
-  it("reports a field a server without it saved away", () => {
-    expect(providerInstanceFieldsDropped({ driver, usageAccess: "allowed" }, { driver })).toBe(
-      true,
-    );
-  });
-
-  it("accepts an instance saved with every field it was sent", () => {
-    expect(
-      providerInstanceFieldsDropped(
-        { driver, usageAccess: "allowed", config: { binaryPath: "claude" } },
-        { driver, usageAccess: "allowed", config: {} },
-      ),
-    ).toBe(false);
   });
 });

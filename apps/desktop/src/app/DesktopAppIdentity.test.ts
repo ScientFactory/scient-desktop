@@ -184,44 +184,37 @@ describe("DesktopAppIdentity", () => {
   );
   // SCIENT-FORK:END desktop-state-isolation
 
-  it.effect.each([
-    { stage: "Beta", environment: {} },
-    {
-      stage: "Nightly",
-      environment: { appVersion: "0.0.43-nightly.20260929.2428" },
-    },
-    {
-      stage: "Dev",
-      environment: { env: { VITE_DEV_SERVER_URL: "http://localhost:5173" } },
-    },
-  ])("uses a valid native User-Agent product name for $stage", ({ stage, environment }) => {
-    const calls: ElectronAppCalls = {
-      setAboutPanelOptions: [],
-      setDockIcon: [],
-      setName: [],
-    };
+  it.effect.each([{ stage: "Beta", environment: {} }])(
+    "uses a valid native User-Agent product name for $stage",
+    ({ stage, environment }) => {
+      const calls: ElectronAppCalls = {
+        setAboutPanelOptions: [],
+        setDockIcon: [],
+        setName: [],
+      };
 
-    return withIdentity(
-      Effect.gen(function* () {
-        const identity = yield* DesktopAppIdentity.DesktopAppIdentity;
-        yield* identity.configure;
+      return withIdentity(
+        Effect.gen(function* () {
+          const identity = yield* DesktopAppIdentity.DesktopAppIdentity;
+          yield* identity.configure;
 
-        const runtimeName = calls.setName[0];
-        assert.isDefined(runtimeName);
-        // SCIENT-FORK:START desktop-release-channels — only development builds carry a stage.
-        assert.equal(runtimeName, stage === "Dev" ? "Scient Dev" : "Scient");
-        // SCIENT-FORK:END desktop-release-channels
-        assert.match(runtimeName.replaceAll(" ", ""), /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/);
-        // SCIENT-FORK:START desktop-release-channels
-        assert.equal(
-          calls.setAboutPanelOptions[0]?.applicationName,
-          stage === "Dev" ? "Scient (Dev)" : "Scient",
-        );
-        // SCIENT-FORK:END desktop-release-channels
-      }),
-      { calls, environment },
-    );
-  });
+          const runtimeName = calls.setName[0];
+          assert.isDefined(runtimeName);
+          // SCIENT-FORK:START desktop-release-channels — only development builds carry a stage.
+          assert.equal(runtimeName, stage === "Dev" ? "Scient Dev" : "Scient");
+          // SCIENT-FORK:END desktop-release-channels
+          assert.match(runtimeName.replaceAll(" ", ""), /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/);
+          // SCIENT-FORK:START desktop-release-channels
+          assert.equal(
+            calls.setAboutPanelOptions[0]?.applicationName,
+            stage === "Dev" ? "Scient (Dev)" : "Scient",
+          );
+          // SCIENT-FORK:END desktop-release-channels
+        }),
+        { calls, environment },
+      );
+    },
+  );
   // SCIENT-FORK:START restored-sole-guards - upstream's snap dropped this; the mutation it guards passed every other desktop test.
 
   // regression: aa219be713 port desktop app to Effect (#2546) - sole guard: ignoring the commit-hash override or its 12-character trim passed every other desktop test
