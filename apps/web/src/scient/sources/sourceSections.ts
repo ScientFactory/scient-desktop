@@ -29,10 +29,10 @@ const ADDED_SECTION_LABELS = {
 } as const;
 
 /** Local-calendar bounds; the week starts on Monday. A bucket never repeats an earlier one. */
-function addedSectionLabel(
+export function collectionDateHeading(
   now: number,
   resolve: MessageResolver,
-): (source: SourceSummary) => string {
+): (time: number | null) => string {
   const today = new Date(now);
   const startOfDay = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
   const startOfWeek = new Date(
@@ -41,8 +41,7 @@ function addedSectionLabel(
     today.getDate() - ((today.getDay() + 6) % 7),
   ).getTime();
   const startOfMonth = new Date(today.getFullYear(), today.getMonth(), 1).getTime();
-  return (source) => {
-    const time = scientSourceAddedTime(source);
+  return (time) => {
     if (time === null) return resolve(ADDED_SECTION_LABELS.unknown);
     if (time >= startOfDay) return resolve(ADDED_SECTION_LABELS.today);
     if (time >= startOfWeek) return resolve(ADDED_SECTION_LABELS.week);
@@ -68,9 +67,11 @@ export function scientSourceSections(
     case "title":
     case "author":
       return [];
-    case "last-added":
-      headingOf = addedSectionLabel(now, resolve);
+    case "last-added": {
+      const label = collectionDateHeading(now, resolve);
+      headingOf = (source) => label(scientSourceAddedTime(source));
       break;
+    }
     case "publication-year":
       headingOf = (source) =>
         source.issuedYear === null ? resolve(msg("No year")) : String(source.issuedYear);

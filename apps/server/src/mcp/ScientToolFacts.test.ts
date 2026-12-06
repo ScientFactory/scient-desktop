@@ -69,6 +69,7 @@ import { ServerSettingsService } from "../serverSettings.ts";
 import { SourceControlRepositoryService } from "../sourceControl/SourceControlRepositoryService.ts";
 import { AnalyticsService } from "../telemetry/AnalyticsService.ts";
 import { TranscriptionJobs } from "../transcription/TranscriptionJobs.ts";
+import { PodcastJobs } from "../scient/podcast/PodcastJobs.ts";
 import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
 import { VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
 import { Workflows } from "../workflows/Workflows.ts";
@@ -97,6 +98,7 @@ import { ToolSearchToolkit } from "./toolkits/toolSearch/tools.ts";
 const toolHandlerServices = Layer.mergeAll(
   Layer.mock(AnalyticsService)({}),
   Layer.mock(TranscriptionJobs)({}),
+  Layer.mock(PodcastJobs)({}),
   Layer.mock(AssetSigner)({}),
   Layer.mock(WorkspacePreviewRevisions)({}),
   Layer.mock(DeviceService)({}),
@@ -300,7 +302,14 @@ const BASELINE_CODEX_AUTO_PROMPT_TOOLS: ReadonlyArray<string> = [
  *   because they mark child completion delivered).
  */
 const REVIEWED_CODEX_AUTO_PROMPT_DIFF = {
-  added: [] as ReadonlyArray<string>,
+  // SCIENT-FORK: project podcasts. These write the project's episode files or send a script to a
+  // cloud voice, and ask like the transcription and other project-writing tools.
+  added: [
+    "scient_podcast_cancel",
+    "scient_podcast_create",
+    "scient_podcast_edit",
+    "scient_podcast_start",
+  ] as ReadonlyArray<string>,
   removed: ["scient_thread_inspect", "task_status"] as ReadonlyArray<string>,
 };
 

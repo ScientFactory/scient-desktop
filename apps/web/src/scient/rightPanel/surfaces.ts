@@ -23,12 +23,19 @@ type GeneratedPdfSourceDescriptor = Extract<
 const isPdfSourceDescriptor = Schema.is(PdfSourceDescriptor);
 
 export type ScientRightPanelSurface =
+  | {
+      readonly id: "scient:podcast";
+      readonly kind: "scient";
+      readonly module: "podcast";
+      readonly collection?: "project" | "all";
+    }
   | { readonly id: "scient:sources"; readonly kind: "scient"; readonly module: "sources" }
   | {
       readonly id: "scient:recordings";
       readonly kind: "scient";
       readonly module: "recordings";
-      readonly projectId: string;
+      /** Absent for every project's sessions. */
+      readonly projectId?: string;
     }
   | {
       readonly id: `scient:recording:${string}`;
@@ -95,9 +102,14 @@ export type ScientRightPanelSurface =
     };
 
 export function scientRecordingsSurface(
-  projectId: string,
+  projectId?: string,
 ): Extract<ScientRightPanelSurface, { module: "recordings" }> {
-  return { id: "scient:recordings", kind: "scient", module: "recordings", projectId };
+  return {
+    id: "scient:recordings",
+    kind: "scient",
+    module: "recordings",
+    ...(projectId ? { projectId } : {}),
+  };
 }
 
 export function scientRecordingSurface(
@@ -237,17 +249,25 @@ export function scientOverleafReviewSurface(input: {
   };
 }
 
+export const scientPodcastSurface = {
+  id: "scient:podcast",
+  kind: "scient",
+  module: "podcast",
+} as const;
+
 export function normalizeScientRightPanelSurface(value: unknown): ScientRightPanelSurface | null {
   if (typeof value !== "object" || value === null) return null;
   const surface = value as Record<string, unknown>;
   if (surface.kind !== "scient") return null;
-  if (
-    surface.id === "scient:recordings" &&
-    surface.module === "recordings" &&
-    typeof surface.projectId === "string" &&
-    surface.projectId.length > 0
-  ) {
-    return scientRecordingsSurface(surface.projectId);
+  if (surface.id === "scient:podcast" && surface.module === "podcast") {
+    return surface.collection === "all" || surface.collection === "project"
+      ? { ...scientPodcastSurface, collection: surface.collection }
+      : scientPodcastSurface;
+  }
+  if (surface.id === "scient:recordings" && surface.module === "recordings") {
+    if (surface.projectId === undefined) return scientRecordingsSurface();
+    if (typeof surface.projectId === "string" && surface.projectId.length > 0)
+      return scientRecordingsSurface(surface.projectId);
   }
   if (
     surface.module === "recording" &&
@@ -383,6 +403,8 @@ export function scientRightPanelSurfaceTitle(
   resolve: MessageResolver = m,
 ): string {
   switch (surface.module) {
+    case "podcast":
+      return surface.collection ? resolve(msg("Podcasts")) : resolve(msg("Podcast"));
     case "recording":
       return surface.title;
     case "recordings":

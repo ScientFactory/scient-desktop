@@ -3,6 +3,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Struct from "effect/Struct";
 import { RepositoryIdentity, ThreadEnvMode } from "./environment.ts";
 import { ModelSelection } from "./modelSelection.ts";
+import { PhononPodcastVoice, PODCAST_LANGUAGES } from "./scient/chatGptDictation.ts";
 import {
   DirectoryPathString,
   FilePathString,
@@ -360,6 +361,7 @@ export const ProjectDirectoryEntry = Schema.Struct({
   name: FilePathString,
   relativePath: FilePathString,
   kind: ProjectDirectoryEntryKind,
+  createdAtMs: Schema.optionalKey(Schema.Number),
   readOnly: Schema.Boolean,
 });
 export type ProjectDirectoryEntry = typeof ProjectDirectoryEntry.Type;
@@ -368,6 +370,7 @@ export const ProjectListDirectoryInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
   relativeDirectory: DirectoryPathString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),
   view: ProjectDirectoryView,
+  includeFileDates: Schema.optionalKey(Schema.Boolean),
 });
 export type ProjectListDirectoryInput = typeof ProjectListDirectoryInput.Type;
 
@@ -748,6 +751,95 @@ export const ProjectWriteFileResult = Schema.Struct({
   mutationId: Schema.optional(TrimmedNonEmptyString),
 });
 export type ProjectWriteFileResult = typeof ProjectWriteFileResult.Type;
+
+export const MAX_PODCAST_AUDIO_BYTES = 48 * 1024 * 1024;
+export const MAX_PODCAST_SCRIPT_CHARACTERS = 80_000;
+// Allow for podcast metadata while keeping even UTF-8 Markdown within the workspace read limit.
+export const MAX_PODCAST_TRANSCRIPT_CHARACTERS = 300_000;
+
+export const ProjectSavePodcastInput = Schema.Struct({
+  cwd: TrimmedNonEmptyString,
+  stem: Schema.String.check(
+    Schema.isPattern(
+      /^(?:[a-z0-9][a-z0-9_-]{0,179}|[\p{L}\p{N}][\p{L}\p{M}\p{N} '\u2019,-]{0,47}__[a-f0-9]{8})$/u,
+    ),
+  ),
+  audio: Schema.Uint8ArrayFromBase64.check(
+    Schema.makeFilter(
+      (audio: Uint8Array) => audio.byteLength > 0 && audio.byteLength <= MAX_PODCAST_AUDIO_BYTES,
+    ),
+  ),
+  transcript: Schema.String.check(Schema.isMaxLength(MAX_PODCAST_TRANSCRIPT_CHARACTERS)),
+});
+export type ProjectSavePodcastInput = typeof ProjectSavePodcastInput.Type;
+
+export const ProjectPodcastTextInput = Schema.Struct({
+  projectId: ProjectId,
+  modelSelection: ModelSelection,
+  prompt: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200_000)),
+});
+export type ProjectPodcastTextInput = typeof ProjectPodcastTextInput.Type;
+
+export const ProjectSavePodcastResult = Schema.Struct({
+  audioPath: FilePathString,
+  transcriptPath: FilePathString,
+});
+
+export const PodcastNarrationEngine = Schema.Struct({
+  provider: Schema.Literals(["phonon", "grok", "openai", "xai", "openrouter"]),
+  engineId: TrimmedNonEmptyString,
+  language: Schema.Literals(PODCAST_LANGUAGES),
+  dual: Schema.Boolean,
+  reverseVoices: Schema.optionalKey(Schema.Literal(true)),
+  phononVoice: Schema.optionalKey(PhononPodcastVoice),
+  secondPhononVoice: Schema.optionalKey(PhononPodcastVoice),
+});
+export type PodcastNarrationEngine = typeof PodcastNarrationEngine.Type;
+
+const podcastJobTarget = {
+  projectId: ProjectId,
+  cwd: TrimmedNonEmptyString,
+  stem: Schema.String.check(
+    Schema.isPattern(/^[^<>:"/\\|?*\p{Cc}]{1,200}$/u),
+    Schema.makeFilter((stem: string) => !/[. ]$/u.test(stem)),
+  ),
+  versionId: Schema.optionalKey(Schema.String.check(Schema.isUUID())),
+};
+export const ProjectPodcastJobInput = Schema.Union([
+  Schema.Struct({
+    ...podcastJobTarget,
+    action: Schema.Literal("start"),
+    transcript: ProjectSavePodcastInput.fields.transcript,
+    narrator: PodcastNarrationEngine,
+  }),
+  Schema.Struct({
+    ...podcastJobTarget,
+    action: Schema.Literal("retry-save"),
+    transcript: ProjectSavePodcastInput.fields.transcript,
+  }),
+  Schema.Struct({ ...podcastJobTarget, action: Schema.Literal("status") }),
+  Schema.Struct({ ...podcastJobTarget, action: Schema.Literal("cancel") }),
+]);
+export type ProjectPodcastJobInput = typeof ProjectPodcastJobInput.Type;
+export const PodcastJobState = Schema.Struct({
+  jobId: Schema.String.check(Schema.isUUID()),
+  phase: Schema.Literals([
+    "queued",
+    "narrating",
+    "saving",
+    "ready",
+    "failed",
+    "stopped",
+    "interrupted",
+  ]),
+  completed: NonNegativeInt,
+  total: NonNegativeInt,
+  audioPath: Schema.optionalKey(FilePathString),
+  message: Schema.optionalKey(Schema.String),
+  invalidScript: Schema.optionalKey(Schema.Boolean),
+  audioStaged: Schema.optionalKey(Schema.Boolean),
+});
+export type PodcastJobState = typeof PodcastJobState.Type;
 
 export const ProjectEnsureScratchResult = Schema.Struct({
   projectId: ProjectId,

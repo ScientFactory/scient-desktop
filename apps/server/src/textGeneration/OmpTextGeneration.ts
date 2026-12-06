@@ -129,6 +129,7 @@ export const makeOmpTextGeneration = Effect.fn("makeOmpTextGeneration")(function
       | "generateCommitMessage"
       | "generatePrContent"
       | "generateBranchName"
+      | "generatePodcastText"
       | "generateThreadTitle";
     readonly cwd: string;
     readonly prompt: string;
@@ -365,6 +366,13 @@ export const makeOmpTextGeneration = Effect.fn("makeOmpTextGeneration")(function
     );
 
   return {
+    generatePodcastText: Effect.fn("OmpTextGeneration.generatePodcastText")(function (input) {
+      return runJson({
+        ...input,
+        operation: "generatePodcastText",
+        outputSchema: Schema.Struct({ reply: Schema.String }),
+      });
+    }),
     generateCommitMessage: (input) => {
       const built = buildCommitMessagePrompt({
         branch: input.branch,

@@ -56,6 +56,7 @@ type TextGenerationOp =
   | "generateBranchName"
   | "generateThreadTitle"
   | "generateReviewGuide"
+  | "generatePodcastText"
   | "generateTranscriptionPostProcessing";
 
 const resolveGeneration = Effect.fn("TextGeneration.resolveGeneration")(function* (
@@ -132,6 +133,8 @@ export const make = Effect.gen(function* () {
       service: ProviderTextGeneration,
       modelSelection: ModelSelection,
     ) => Effect.Effect<A, TextGenerationError>,
+    // SCIENT-FORK: podcast scripts stay with the writer the person chose, which gets their excerpts.
+    fallback = true,
   ) {
     const textGenerator = yield* textGenerators.runner(selection.instanceId);
     // A review guide reaches a text generator only through a fallback; it needs an agent instead.
@@ -163,6 +166,13 @@ export const make = Effect.gen(function* () {
           (selected.status === "error" &&
             (!selected.installed || selected.auth.status === "unauthenticated"))));
     if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
+      if (!fallback) {
+        return yield* new TextGenerationError({
+          operation,
+          detail:
+            "The selected writing model can't be used right now. It may be signed out, disabled or out of usage. Choose another writing model.",
+        });
+      }
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(
           (cause) =>
@@ -224,6 +234,22 @@ export const make = Effect.gen(function* () {
     );
   });
   return TextGeneration.of({
+    generatePodcastText: Effect.fn("TextGeneration.generatePodcastText")(function (input) {
+      return generate(
+        "generatePodcastText",
+        input.modelSelection,
+        input.projectId,
+        (service, modelSelection) =>
+          service.generatePodcastText?.({ ...input, modelSelection }) ??
+          Effect.fail(
+            new TextGenerationError({
+              operation: "generatePodcastText",
+              detail: "The selected model does not support standalone podcast conversations.",
+            }),
+          ),
+        false,
+      );
+    }),
     generateCommitMessage: Effect.fn("TextGeneration.generateCommitMessage")(function (input) {
       return generate(
         "generateCommitMessage",

@@ -29,6 +29,23 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "./WorkspaceFileSystem.ts";
+// SCIENT-FORK:START — exercise podcast publication with this suite's real workspace.
+import { saveWorkspacePodcast } from "../scient/podcast/saveWorkspacePodcast.ts";
+import { PodcastJobs, layer as podcastJobsLayer } from "../scient/podcast/PodcastJobs.ts";
+import { PodcastMedia } from "../scient/podcast/PodcastMedia.ts";
+import { ProjectStoreV2, type ProjectRow } from "../orchestration-v2/ProjectStore.ts";
+import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
+import type { ScientProviderInstance } from "../provider/ScientProviderInstance.ts";
+import { CloudEngines } from "../transcription/CloudEngines.ts";
+import {
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+  type ProjectPodcastJobInput,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Scope from "effect/Scope";
+// SCIENT-FORK:END
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import { filePublicationTestHelper } from "../scient/workspace/fileExchange.testkit.ts";
@@ -180,6 +197,530 @@ const makeWslHost = Effect.gen(function* () {
 });
 
 it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (it) => {
+  // SCIENT-FORK:START — retry a podcast save after losing its success response.
+  const podcastJobFixture = Effect.fn("podcastJobFixture")(function* (
+    instances: ReadonlyArray<ScientProviderInstance> = [],
+    audio = new TextEncoder().encode("synthetic test MP3"),
+  ) {
+    const cwd = yield* makeTempDir;
+    const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const entered = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const failed = yield* Deferred.make<void>();
+    const ready = yield* Deferred.make<void>();
+    const projectId = ProjectId.make("test-podcast-project");
+    const command = {
+      action: "start",
+      cwd,
+      projectId,
+      stem: "test-podcast",
+      transcript: "---\npodcast: 1\n---\n\n# Script\n\nScript for this recording.",
+      narrator: { provider: "openai", engineId: "test", language: "en", dual: false },
+    } satisfies ProjectPodcastJobInput;
+    const passages: Array<Parameters<NonNullable<CloudEngines["Service"]["narrate"]>>[0]> = [];
+    const agents: Array<Parameters<NonNullable<CloudEngines["Service"]["narrate"]>>[1]> = [];
+    const jobLayer = podcastJobsLayer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.mock(ProjectStoreV2)({
+            get: (id) =>
+              Effect.succeed(
+                id === projectId
+                  ? Option.some({ projectId, workspaceRoot: cwd } as ProjectRow)
+                  : Option.none(),
+              ),
+          }),
+          Layer.mock(ProviderInstanceRegistry)({
+            listInstances: Effect.succeed(instances),
+            getInstance: (id) =>
+              Effect.succeed(instances.find((instance) => instance.instanceId === id)),
+          }),
+          Layer.mock(CloudEngines)({
+            narrate: (input, agent) =>
+              Effect.gen(function* () {
+                passages.push(input);
+                agents.push(agent);
+                yield* Deferred.succeed(entered, undefined);
+                yield* Deferred.await(release);
+                return { audio };
+              }),
+          }),
+          Layer.succeed(PodcastMedia, {
+            encode: (source) => source(() => Effect.void).pipe(Effect.as(audio)),
+          }),
+          Layer.succeed(WorkspaceFileSystem.WorkspaceFileSystem, {
+            ...files,
+            writeBinaryFile: (input) =>
+              files.writeBinaryFile(input).pipe(
+                Effect.tap(() => {
+                  const record = new TextDecoder().decode(input.bytes);
+                  return record.includes('"phase":"ready"')
+                    ? Deferred.succeed(ready, undefined)
+                    : record.includes('"phase":"failed"')
+                      ? Deferred.succeed(failed, undefined)
+                      : Effect.void;
+                }),
+              ),
+          }),
+        ),
+      ),
+    );
+    const open = Effect.fn("openPodcastJobService")(function* () {
+      const scope = yield* Scope.fork(yield* Scope.Scope);
+      const context = yield* Layer.buildWithScope(jobLayer, scope);
+      return { jobs: Context.get(context, PodcastJobs), close: Scope.close(scope, Exit.void) };
+    });
+    return {
+      open,
+      entered,
+      release,
+      failed,
+      ready,
+      command,
+      files,
+      transcriptPath: path.join(cwd, "Podcasts", "test-podcast.md"),
+      audioPath: path.join(cwd, "Podcasts", "test-podcast.mp3"),
+      fs,
+      audio,
+      calls: () => passages.length,
+      passages,
+      agents,
+    };
+  });
+
+  it.effect("shares one job, observes a server restart and retries from its saved script", () =>
+    Effect.gen(function* () {
+      const test = yield* podcastJobFixture();
+      const first = yield* test.open();
+      const start = yield* first.jobs.execute(test.command);
+      yield* Deferred.await(test.entered);
+      const duplicate = yield* first.jobs.execute(test.command);
+      expect(duplicate).toMatchObject({ jobId: start?.jobId, phase: "narrating" });
+      const changed = yield* first.jobs
+        .execute({
+          ...test.command,
+          transcript: test.command.transcript + " Changed after the first start.",
+        })
+        .pipe(Effect.flip);
+      expect(changed.message).toMatch(/different revision/iu);
+      expect(test.calls()).toBe(1);
+      expect(yield* test.fs.readFileString(test.transcriptPath)).toBe(test.command.transcript);
+      yield* first.close;
+      const restarted = yield* test.open();
+      expect(yield* restarted.jobs.execute({ ...test.command, action: "status" })).toMatchObject({
+        phase: "interrupted",
+        jobId: start?.jobId,
+      });
+      const retry = yield* restarted.jobs.execute(test.command);
+      expect(retry?.jobId).not.toBe(start?.jobId);
+      yield* Deferred.succeed(test.release, undefined);
+      yield* Deferred.await(test.ready);
+      expect(yield* restarted.jobs.execute({ ...test.command, action: "status" })).toMatchObject({
+        phase: "ready",
+        jobId: retry?.jobId,
+      });
+      expect(Uint8Array.from(yield* test.fs.readFile(test.audioPath))).toEqual(test.audio);
+      yield* restarted.close;
+      const observer = yield* test.open();
+      expect(yield* observer.jobs.execute({ ...test.command, action: "status" })).toMatchObject({
+        phase: "ready",
+        jobId: retry?.jobId,
+      });
+      expect(yield* observer.jobs.execute({ ...test.command, action: "cancel" })).toMatchObject({
+        phase: "ready",
+        jobId: retry?.jobId,
+      });
+      yield* test.fs.remove(test.transcriptPath);
+      expect(yield* observer.jobs.execute({ ...test.command, action: "retry-save" })).toMatchObject(
+        {
+          phase: "ready",
+          jobId: retry?.jobId,
+        },
+      );
+      expect(yield* test.fs.readFileString(test.transcriptPath)).toBe(test.command.transcript);
+      expect(test.calls()).toBe(2);
+      yield* test.fs.writeFileString(test.audioPath, "unrelated audio");
+      expect(yield* observer.jobs.execute({ ...test.command, action: "status" })).toMatchObject({
+        phase: "interrupted",
+        jobId: retry?.jobId,
+      });
+    }),
+  );
+
+  it.effect("removes the staged copy of a full-length recording once it is saved", () =>
+    Effect.gen(function* () {
+      // Larger than the 1 MiB the workspace delete accepts.
+      const path = yield* Path.Path;
+      const test = yield* podcastJobFixture([], new Uint8Array(2 * 1024 * 1024).fill(7));
+      const jobs = yield* test.open();
+      yield* jobs.jobs.execute(test.command);
+      yield* Deferred.succeed(test.release, undefined);
+      yield* Deferred.await(test.ready);
+      // Saving finishes before the job's scope closes.
+      yield* jobs.close;
+      expect(Uint8Array.from(yield* test.fs.readFile(test.audioPath))).toEqual(test.audio);
+      const records = path.join(path.dirname(path.dirname(test.audioPath)), ".scient", "podcasts");
+      expect(
+        (yield* test.fs.readDirectory(records)).filter((name) => name.endsWith(".mp3")),
+      ).toEqual([]);
+    }),
+  );
+
+  it.effect("keeps the staged audio after a save conflict and retries the same pair", () =>
+    Effect.gen(function* () {
+      const test = yield* podcastJobFixture();
+      const first = yield* test.open();
+      const start = yield* first.jobs.execute(test.command);
+      yield* Deferred.await(test.entered);
+      yield* test.fs.writeFileString(test.audioPath, "preexisting MP3 bytes");
+      yield* Deferred.succeed(test.release, undefined);
+      yield* Deferred.await(test.failed);
+      expect(yield* test.fs.readFileString(test.audioPath)).toBe("preexisting MP3 bytes");
+      expect(yield* test.fs.readFileString(test.transcriptPath)).toBe(test.command.transcript);
+      yield* first.close;
+      const second = yield* test.open();
+      yield* test.fs.remove(test.audioPath);
+      const retry = yield* second.jobs.execute({ ...test.command, action: "retry-save" });
+      expect(retry?.jobId).toBe(start?.jobId);
+      yield* Deferred.await(test.ready);
+      expect(test.calls()).toBe(1);
+      expect(Uint8Array.from(yield* test.fs.readFile(test.audioPath))).toEqual(test.audio);
+    }),
+  );
+
+  it.effect("creates, lists and revises the panel’s podcast files and shares their jobs", () =>
+    Effect.gen(function* () {
+      const test = yield* podcastJobFixture();
+      const first = yield* test.open();
+      const { jobs } = first;
+      const { cwd, projectId } = test.command;
+      const project = { cwd, projectId };
+      yield* writeTextFile(cwd, "notes.md", "Synthetic source");
+      const episode = yield* jobs.create(project, {
+        title: "Soil moisture",
+        script: "The first episode.",
+        sources: ["notes.md"],
+      });
+      expect(episode.episodeId).toBe(episode.scriptVersionId);
+      expect(yield* jobs.list(project, {})).toEqual({
+        episodes: [{ title: "Soil moisture", scriptPath: episode.scriptPath }],
+      });
+      expect(yield* jobs.read(project, episode)).toEqual(episode);
+      const input = {
+        ...episode,
+        provider: "openai",
+        engineId: "test",
+      } as const;
+      const actor = {
+        threadId: ThreadId.make("podcast-agent"),
+        projectId,
+        unattended: false,
+        scheduledTaskId: "podcast-task",
+      };
+      const started = yield* jobs.startSaved(project, input, actor);
+      yield* Deferred.await(test.entered);
+      const stem = episode.scriptPath.slice("Podcasts/".length, -3);
+      const panelTarget = { ...project, stem, versionId: episode.scriptVersionId! };
+      expect(yield* jobs.execute({ ...panelTarget, action: "status" })).toMatchObject({
+        jobId: started?.jobId,
+        phase: "narrating",
+      });
+      expect(test.agents).toEqual([{ ...actor, unattended: true }]);
+      yield* first.close;
+      const second = yield* test.open();
+      expect(yield* second.jobs.execute({ ...panelTarget, action: "status" })).toMatchObject({
+        jobId: started?.jobId,
+        phase: "interrupted",
+      });
+      expect(
+        yield* second.jobs
+          .startSaved(project, { ...episode, retrySave: true }, actor)
+          .pipe(Effect.flip),
+      ).toMatchObject({
+        detail: "The staged MP3 is missing or belongs to a different script.",
+      });
+      expect(test.calls()).toBe(1);
+      const retry = yield* second.jobs.startSaved(project, input, actor);
+      expect(retry?.jobId).not.toBe(started?.jobId);
+      const path = yield* Path.Path;
+      const audioPath = path.join(cwd, "Podcasts", `${stem}.mp3`);
+      yield* test.fs.writeFileString(audioPath, "unrelated recording");
+      yield* Deferred.succeed(test.release, undefined);
+      yield* Deferred.await(test.failed);
+      expect(test.agents).toEqual([
+        { ...actor, unattended: true },
+        { ...actor, unattended: true },
+      ]);
+      yield* second.close;
+      yield* test.fs.remove(audioPath);
+      const third = yield* test.open();
+      const transcript = yield* test.fs.readFileString(path.join(cwd, episode.scriptPath));
+      const recovered = yield* third.jobs.execute({
+        ...panelTarget,
+        action: "retry-save",
+        transcript,
+      });
+      expect(recovered?.jobId).toBe(retry?.jobId);
+      yield* Deferred.await(test.ready);
+      expect(test.calls()).toBe(2);
+      const edited = yield* third.jobs.edit(project, {
+        scriptPath: episode.scriptPath,
+        revision: episode.revision,
+        script: "The revised script.",
+      });
+      expect(edited.episodeId).toBe(episode.episodeId);
+      expect(edited.scriptVersionId).not.toBe(episode.scriptVersionId);
+      expect(yield* third.jobs.read(project, episode)).toEqual(episode);
+      expect(yield* third.jobs.savedJob(project, "status", edited)).toBeNull();
+      expect(yield* third.jobs.savedJob(project, "status", episode)).toMatchObject({
+        phase: "ready",
+        audioPath: `Podcasts/${stem}.mp3`,
+      });
+      expect(
+        yield* third.jobs
+          .edit(project, {
+            ...episode,
+            revision: edited.revision,
+            script: "A stale edit.",
+          })
+          .pipe(Effect.flip),
+      ).toBeInstanceOf(Error);
+      expect(
+        yield* third.jobs.read({ ...project, cwd: cwd + "-other" }, episode).pipe(Effect.flip),
+      ).toBeInstanceOf(Error);
+      expect(
+        yield* third.jobs.read(project, { scriptPath: "Podcasts/../notes.md" }).pipe(Effect.flip),
+      ).toBeInstanceOf(Error);
+    }),
+  );
+
+  it.effect("starts an agent's Grok podcast on the Scient Agent signed in to Grok", () =>
+    Effect.gen(function* () {
+      const spoken: string[] = [];
+      const agent = (id: string, signedIn: boolean) =>
+        ({
+          instanceId: ProviderInstanceId.make(id),
+          enabled: true,
+          snapshot: {
+            getSnapshot: Effect.succeed({
+              enabled: true,
+              driver: "scient",
+              installed: true,
+              version: "0.2.0",
+              connection: { accounts: [{ id: "xai-oauth", connected: signedIn }] },
+            }),
+          },
+          narrateGrok: (text: string, speaker: "first" | "second") =>
+            Effect.sync(() => {
+              spoken.push(`${id}:${speaker}:${text}`);
+              return new TextEncoder().encode("synthetic Grok MP3");
+            }),
+        }) as unknown as ScientProviderInstance;
+      const actor = {
+        threadId: ThreadId.make("podcast-agent"),
+        projectId: ProjectId.make("test-podcast-project"),
+        unattended: false,
+        scheduledTaskId: "podcast-task",
+      };
+      const signedOutOnly = yield* podcastJobFixture([agent("signed-out", false)]);
+      const lone = yield* signedOutOnly.open();
+      const loneProject = {
+        cwd: signedOutOnly.command.cwd,
+        projectId: signedOutOnly.command.projectId,
+      };
+      const unsigned = yield* lone.jobs.create(loneProject, { title: "Rivers", script: "Hello." });
+      expect(
+        yield* lone.jobs
+          .startSaved(loneProject, { ...unsigned, provider: "grok" }, actor)
+          .pipe(Effect.flip),
+      ).toMatchObject({
+        detail:
+          "Grok narration needs Scient Agent 0.2.0 or later on this project environment, signed in to Grok. Sign in under Settings.",
+      });
+      yield* lone.close;
+
+      const test = yield* podcastJobFixture([agent("signed-out", false), agent("grok", true)]);
+      const { jobs, close } = yield* test.open();
+      const project = { cwd: test.command.cwd, projectId: test.command.projectId };
+      const episode = yield* jobs.create(project, { title: "Soil", script: "Welcome." });
+      yield* jobs.startSaved(project, { ...episode, provider: "grok" }, actor);
+      yield* Deferred.await(test.ready);
+      expect(spoken).toEqual(["grok:first:Welcome."]);
+      expect(test.calls()).toBe(0);
+      yield* close;
+    }),
+  );
+
+  it.effect("saves the Hebrew script and routes both passages with swapped cloud voices", () =>
+    Effect.gen(function* () {
+      const test = yield* podcastJobFixture();
+      const { jobs } = yield* test.open();
+      const first = "מדדנו 12 דגימות.";
+      const second = "נכון, והשווינו את התוצאות.";
+      const transcript = `---\npodcast: 1\nlanguage: "he"\n---\n\n# Script\n\nHost 1: ${first}\nHost 2: ${second}`;
+      const narrator = {
+        ...test.command.narrator,
+        language: "he",
+        dual: true,
+        reverseVoices: true,
+      } as const;
+      const command = { ...test.command, transcript, narrator };
+      expect(
+        yield* jobs
+          .execute({ ...command, narrator: { ...narrator, provider: "xai" } })
+          .pipe(Effect.flip),
+      ).toMatchObject({
+        detail: "This engine cannot narrate the episode language.",
+      });
+      expect(test.passages).toEqual([]);
+      const started = yield* jobs.execute(command);
+      yield* Deferred.await(test.entered);
+      yield* Deferred.succeed(test.release, undefined);
+      yield* Deferred.await(test.ready);
+      const { projectId, stem, cwd } = command;
+      expect(yield* jobs.execute({ projectId, stem, cwd, action: "status" })).toMatchObject({
+        jobId: started?.jobId,
+        phase: "ready",
+        completed: 2,
+      });
+      const binding = { projectId, engineId: "test", provider: "openai", language: "he" };
+      expect(test.passages).toEqual([
+        { ...binding, text: first, speaker: "second" },
+        { ...binding, text: second, speaker: "first" },
+      ]);
+      expect(yield* test.fs.readFileString(test.transcriptPath)).toBe(transcript);
+    }),
+  );
+
+  it.effect(
+    "cancels narration and keeps its script and stopped state across a server restart",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* podcastJobFixture();
+        const first = yield* test.open();
+        yield* first.jobs.execute(test.command);
+        yield* Deferred.await(test.entered);
+        expect(yield* first.jobs.execute({ ...test.command, action: "cancel" })).toMatchObject({
+          phase: "stopped",
+        });
+        expect(yield* test.fs.exists(test.audioPath)).toBe(false);
+        yield* first.close;
+        const second = yield* test.open();
+        expect(yield* second.jobs.execute({ ...test.command, action: "status" })).toMatchObject({
+          phase: "stopped",
+        });
+        expect(yield* test.fs.readFileString(test.transcriptPath)).toBe(test.command.transcript);
+      }),
+  );
+  it.effect("saves and reopens a podcast with an hour-sized payload and long Markdown", () =>
+    Effect.gen(function* () {
+      const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* makeTempDir;
+      const transcript =
+        '---\npodcast: 1\nlength: "60"\n---\n# Script\n\n' + "Words. ".repeat(10_000);
+      const audio = new Uint8Array((96_000 / 8) * 60 * 60);
+      const saved = yield* saveWorkspacePodcast(files, {
+        cwd,
+        stem: "hour-long",
+        transcript,
+        audio,
+      });
+      expect(Number((yield* fs.stat(path.join(cwd, saved.audioPath))).size)).toBe(audio.byteLength);
+      const reopened = yield* files.readFile({ cwd, relativePath: saved.transcriptPath });
+      expect(reopened.truncated).toBe(false);
+      expect(reopened.contents).toBe(transcript);
+    }),
+  );
+  it.effect("replays a podcast save without replacing either file", () =>
+    Effect.gen(function* () {
+      const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* makeTempDir;
+      const input = {
+        cwd,
+        stem: "episode",
+        transcript: "Episode script",
+        audio: Uint8Array.of(1, 2, 3),
+      };
+      const saved = yield* saveWorkspacePodcast(files, input);
+      expect(yield* saveWorkspacePodcast(files, input)).toEqual(saved);
+      expect(
+        yield* Effect.isFailure(
+          saveWorkspacePodcast(files, { ...input, transcript: "Other script" }),
+        ),
+      ).toBe(true);
+      expect(yield* fs.readFileString(path.join(cwd, "Podcasts", "episode.md"))).toBe(
+        input.transcript,
+      );
+      expect(Array.from(yield* fs.readFile(path.join(cwd, "Podcasts", "episode.mp3")))).toEqual([
+        1, 2, 3,
+      ]);
+    }),
+  );
+  it.effect("repairs a podcast with either saved file missing", () =>
+    Effect.gen(function* () {
+      const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* makeTempDir;
+      const transcript = "Episode script";
+      const audio = Uint8Array.of(1, 2, 3);
+      const transcriptOnly = { cwd, stem: "transcript-only", transcript, audio };
+      const audioOnly = { ...transcriptOnly, stem: "audio-only" };
+      yield* writeTextFile(cwd, "Podcasts/transcript-only.md", transcript);
+      yield* fs.writeFile(path.join(cwd, "Podcasts", "audio-only.mp3"), audio);
+
+      for (const input of [transcriptOnly, audioOnly]) {
+        const saved = yield* saveWorkspacePodcast(files, input);
+        expect(yield* fs.readFileString(path.join(cwd, saved.transcriptPath))).toBe(transcript);
+        expect(Array.from(yield* fs.readFile(path.join(cwd, saved.audioPath)))).toEqual([1, 2, 3]);
+        expect(yield* saveWorkspacePodcast(files, input)).toEqual(saved);
+      }
+      expect((yield* fs.readDirectory(path.join(cwd, "Podcasts"))).sort()).toEqual([
+        "audio-only.md",
+        "audio-only.mp3",
+        "transcript-only.md",
+        "transcript-only.mp3",
+      ]);
+    }),
+  );
+  it.effect("leaves a conflicting partial podcast alone", () =>
+    Effect.gen(function* () {
+      const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* makeTempDir;
+      const transcriptOnly = {
+        cwd,
+        stem: "script-conflict",
+        transcript: "New text",
+        audio: Uint8Array.of(1, 2, 3),
+      };
+      const audioOnly = { ...transcriptOnly, stem: "audio-conflict" };
+      const originalAudio = Uint8Array.of(4, 5, 6);
+      yield* writeTextFile(cwd, "Podcasts/script-conflict.md", "Old text");
+      yield* fs.writeFile(path.join(cwd, "Podcasts", "audio-conflict.mp3"), originalAudio);
+
+      for (const input of [transcriptOnly, audioOnly]) {
+        const result = yield* Effect.result(saveWorkspacePodcast(files, input));
+        expect(result).toMatchObject({ _tag: "Failure", failure: { failure: "path_exists" } });
+      }
+      expect(yield* fs.readFileString(path.join(cwd, "Podcasts", "script-conflict.md"))).toBe(
+        "Old text",
+      );
+      expect(
+        Array.from(yield* fs.readFile(path.join(cwd, "Podcasts", "audio-conflict.mp3"))),
+      ).toEqual([4, 5, 6]);
+      expect(yield* fs.exists(path.join(cwd, "Podcasts", "script-conflict.mp3"))).toBe(false);
+      expect(yield* fs.exists(path.join(cwd, "Podcasts", "audio-conflict.md"))).toBe(false);
+    }),
+  );
+  // SCIENT-FORK:END
   describe("readFile", () => {
     // Windows cannot hold a file name that ends in a space.
     it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(

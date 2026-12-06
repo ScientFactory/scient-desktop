@@ -205,7 +205,17 @@ export const makeListDirectory = (deps: {
         continue;
       }
 
+      const createdAtMs =
+        input.includeFileDates && kind === "file"
+          ? yield* Effect.promise(() =>
+              NodeFSP.lstat(path.join(realTargetPath, dirent.name)).then(
+                (stat) => (stat.isFile() && stat.birthtimeMs > 0 ? stat.birthtimeMs : undefined),
+                () => undefined,
+              ),
+            )
+          : undefined;
       entries.push({
+        ...(createdAtMs !== undefined ? { createdAtMs } : {}),
         name: dirent.name,
         relativePath,
         kind,

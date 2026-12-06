@@ -1,8 +1,10 @@
 import type { EnvironmentId, ProjectDirectoryEntry } from "@t3tools/contracts";
 import { useLayoutEffect } from "react";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { OpenPodcastContext } from "~/scient/podcast/podcastEntryPoint";
+import type { PodcastStart } from "~/scient/podcast/threadPodcastDraft";
 import { render } from "../../../test/render";
 
 const createNewDocument = vi.hoisted(() => vi.fn());
@@ -31,6 +33,7 @@ const based = () => createNewDocument.mock.calls.map(([input]) => [input.format,
 async function folderActions(options: {
   readonly hostFolder?: boolean;
   readonly selectedPath?: string | null;
+  readonly onPodcast?: (start?: PodcastStart) => void;
 }) {
   createNewDocument.mockClear();
   const onOpenFileSource = vi.fn();
@@ -49,7 +52,12 @@ async function folderActions(options: {
     });
     return <div>{result.toolbarButtons}</div>;
   }
-  const screen = await render(<Probe />, { router: false });
+  const screen = await render(
+    <OpenPodcastContext value={options.onPodcast ?? null}>
+      <Probe />
+    </OpenPodcastContext>,
+    { router: false },
+  );
   return { screen, actions: () => actions, onOpenFileSource };
 }
 
@@ -57,8 +65,8 @@ async function chooseNew(
   screen: Awaited<ReturnType<typeof folderActions>>["screen"],
   format: string,
 ) {
-  await userEvent.click(screen.getByRole("button", { name: "New document" }));
-  await userEvent.click(screen.getByRole("menuitem", { name: new RegExp(format) }));
+  await userEvent.click(screen.getByRole("button", { name: "New", exact: true }));
+  await userEvent.click(page.getByRole("menuitem", { name: new RegExp(format) }));
 }
 
 describe("useScientFolderActions", () => {
@@ -113,6 +121,16 @@ describe("useScientFolderActions", () => {
       ["latex", "paper/"],
       ["markdown", ""],
     ]);
+  });
+
+  it("uses the selected file or folder when starting a podcast from New", async () => {
+    const onPodcast = vi.fn();
+    const probe = await folderActions({ selectedPath: "paper/main.tex", onPodcast });
+    await using screen = probe.screen;
+    await chooseNew(screen, "^Podcast$");
+    probe.actions().rememberSelection("paper");
+    await chooseNew(screen, "^Podcast$");
+    expect(onPodcast.mock.calls).toEqual([[{ files: ["paper/main.tex"] }], ["paper"]]);
   });
 
   it("offers nothing in a read-only host folder", async () => {

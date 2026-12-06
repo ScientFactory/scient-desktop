@@ -13,20 +13,68 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import { beforeEach, vi } from "vite-plus/test";
 
-const { handleMock, netFetchMock, unhandleMock } = vi.hoisted(() => ({
+const { handleMock, netFetchMock, unhandleMock, getPathMock } = vi.hoisted(() => ({
   handleMock: vi.fn(),
   netFetchMock: vi.fn(),
   unhandleMock: vi.fn(),
+  getPathMock: vi.fn(),
 }));
 
 vi.mock("electron", () => ({
+  app: { getPath: getPathMock },
   net: { fetch: netFetchMock },
   protocol: { handle: handleMock, unhandle: unhandleMock },
 }));
 
 import * as ElectronProtocol from "./ElectronProtocol.ts";
+import * as Path from "effect/Path";
+import { makePodcastModelAssetHandler } from "./PodcastModelAssets.ts";
 
 const layerProtocol = ElectronProtocol.layer.pipe(Layer.provide(NodeServices.layer));
+
+// SCIENT-FORK:START — verify the podcast cache with disposable model files.
+it.effect(
+  "rejects same-size Kokoro corruption and reuses verified project-independent storage",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      getPathMock.mockReturnValue(directory);
+      netFetchMock.mockReset();
+      const revision = "1939ad2a8e416c0acfeecc08a694d14ef25f2231";
+      const cache = path.join(directory, "speech-models", "kokoro", revision);
+      const config = path.join(cache, "config.json");
+      yield* fs.makeDirectory(cache, { recursive: true });
+      const valid = '{\n  "model_type": "style_text_to_speech_2"\n}';
+      const corrupt = valid.replace("style", "other");
+      yield* fs.writeFileString(config, corrupt);
+      const handler = makePodcastModelAssetHandler(fs, path);
+      const request = (asset: string, init?: RequestInit) =>
+        Effect.promise(() => {
+          const url = new URL("t3code://app/_scient/podcast-assets/" + asset);
+          return handler(new Request(url, init), url);
+        });
+      const install = { method: "POST", headers: { "X-Scient-Podcast-Download": "1" } };
+      assert.equal((yield* request("config.json")).status, 404);
+      netFetchMock.mockResolvedValueOnce(new Response(corrupt));
+      const wrong = yield* request("models/q8", install);
+      assert.equal(wrong.status, 502);
+      assert.equal(yield* fs.readFileString(config), corrupt);
+      netFetchMock
+        .mockResolvedValueOnce(new Response(valid))
+        .mockResolvedValueOnce(new Response("", { status: 503 }));
+      yield* request("models/q8", install);
+      const served = yield* request("config.json");
+      assert.equal(served.headers.get("cache-control"), "no-store");
+      assert.equal(yield* Effect.promise(() => served.text()), valid);
+      assert.include(netFetchMock.mock.calls[1]![0], "/resolve/" + revision + "/config.json");
+      yield* fs.writeFileString(config, corrupt);
+      assert.equal((yield* request("config.json", { method: "HEAD" })).status, 404);
+      assert.equal(netFetchMock.mock.calls.length, 3);
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+// SCIENT-FORK:END
 
 describe("ElectronProtocol", () => {
   beforeEach(() => {

@@ -6,7 +6,7 @@ import {
   FileText,
   Globe,
   Ellipsis,
-  Library,
+  LayoutGrid,
   Plus,
   Sigma,
   Smartphone,
@@ -15,7 +15,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { T, useGT, Var } from "gt-react";
-import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useId, useState, type ReactNode } from "react";
 
 import { useBrowserDefaults } from "~/browser/browserDefaults";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
@@ -33,6 +33,7 @@ import {
 } from "~/scient/documents/NewDocumentMenuItems";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 
+import { CollectionMenuItems } from "../sidebar/CollectionMenuItems";
 import { ScientFilesIcon } from "./ScientRightPanelSurfaceIcon";
 
 /** What the side panel can open, and whether each is possible in this thread. */
@@ -47,6 +48,7 @@ export interface ScientSurfaceLauncherProps {
   readonly onAddBrowserInProfile: (profileId: string) => void;
   readonly onAddDocuments?: ((format: NewDocumentChoice) => void) | undefined;
   readonly onAddSources: () => void;
+  readonly onAddPodcast?: (() => void) | undefined;
   readonly onAddCompute: () => void;
   readonly onAddTerminal: () => void;
   readonly onAddDiff: () => void;
@@ -156,6 +158,7 @@ function targetsTypingContext(target: Element) {
 export function ScientSurfaceLauncher(props: ScientSurfaceLauncherProps) {
   const gt = useGT();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const collectionsTriggerId = useId();
   const [moreOpen, setMoreOpen] = useState(false);
   const pick =
     <Args extends unknown[]>(open: (...args: Args) => void) =>
@@ -185,7 +188,7 @@ export function ScientSurfaceLauncher(props: ScientSurfaceLauncherProps) {
             id: "side-chat",
             label: gt`Side chat`,
             icon: MessagesSquareIcon,
-            // Upstream's S is Sources here.
+            // S opens Collections here.
             shortcut: "A",
             available: props.sideChatAvailable !== false,
             unavailableHint: props.sideChatDisabledReason ?? gt`Available in a server thread.`,
@@ -246,13 +249,13 @@ export function ScientSurfaceLauncher(props: ScientSurfaceLauncherProps) {
       ),
     },
     {
-      id: "sources",
-      label: gt({ context: "side panel tool: reference library" })`Library`,
-      icon: Library,
+      id: "collections",
+      label: gt`Collections`,
+      icon: LayoutGrid,
       shortcut: "S",
-      available: props.sourcesAvailable,
+      available: props.sourcesAvailable || Boolean(props.onAddPodcast),
       unavailableHint: gt`Available inside a project.`,
-      onClick: pick(props.onAddSources),
+      onClick: () => document.getElementById(collectionsTriggerId)?.click(),
     },
     {
       id: "compute",
@@ -334,6 +337,14 @@ export function ScientSurfaceLauncher(props: ScientSurfaceLauncherProps) {
     const globalShortcut = entry.command
       ? shortcutLabelForCommand(keybindings, entry.command)
       : null;
+    const cardButton = (
+      <button
+        type="button"
+        aria-label={entry.label}
+        className="absolute inset-0 cursor-pointer rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        onClick={entry.id === "collections" ? undefined : entry.onClick}
+      />
+    );
     // The card's own button lies under its content, so the small controls on
     // it stay separate buttons rather than buttons inside a button.
     return (
@@ -345,12 +356,19 @@ export function ScientSurfaceLauncher(props: ScientSurfaceLauncherProps) {
         )}
       >
         {entry.available ? (
-          <button
-            type="button"
-            aria-label={entry.label}
-            onClick={entry.onClick}
-            className="absolute inset-0 cursor-pointer rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-          />
+          entry.id === "collections" ? (
+            <Menu>
+              <MenuTrigger id={collectionsTriggerId} render={cardButton} />
+              <MenuPopup align="start" side="bottom" sideOffset={4} className="min-w-40">
+                <CollectionMenuItems
+                  onLibrary={props.sourcesAvailable ? pick(props.onAddSources) : undefined}
+                  onPodcasts={props.onAddPodcast ? pick(props.onAddPodcast) : undefined}
+                />
+              </MenuPopup>
+            </Menu>
+          ) : (
+            cardButton
+          )
         ) : (
           <Tooltip>
             <TooltipTrigger
@@ -371,7 +389,15 @@ export function ScientSurfaceLauncher(props: ScientSurfaceLauncherProps) {
           <entry.icon className="size-4" />
         </span>
         <span className="pointer-events-none min-w-0 flex-1 truncate">{entry.label}</span>
-        <div className="relative flex shrink-0 items-center gap-2">
+        <div
+          className={cn(
+            "relative flex shrink-0 items-center gap-2",
+            entry.id === "collections" && "pointer-events-none",
+          )}
+        >
+          {entry.id === "collections" && (
+            <ChevronDown aria-hidden className="pointer-events-none size-4 text-muted-foreground" />
+          )}
           {entry.available ? entry.choice : null}
           {entry.available && globalShortcut ? (
             <Tooltip>

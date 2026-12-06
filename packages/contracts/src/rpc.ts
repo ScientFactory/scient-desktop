@@ -58,6 +58,7 @@ import {
   ChatGptHandoffState,
 } from "./providerSetup.ts";
 import * as Schema from "effect/Schema";
+import { TextGenerationError } from "./git.ts";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import {
@@ -373,6 +374,11 @@ import {
   ProjectSearchEntriesResult,
   ProjectWriteFileError,
   ProjectWriteFileInput,
+  ProjectSavePodcastInput,
+  ProjectPodcastTextInput,
+  ProjectPodcastJobInput,
+  PodcastJobState,
+  ProjectSavePodcastResult,
   ProjectWriteFileResult,
 } from "./project.ts";
 import {
@@ -781,6 +787,8 @@ import {
   WsVoiceDictationWaitRpc,
   WsVoiceCloudChoicesRpc,
   WsVoiceChooseCloudRpc,
+  WsVoiceNarrateRpc,
+  PodcastNarrationError,
   WsVoiceConfigureCloudRpc,
   WsVoiceSavedKeysRpc,
 } from "./scient/chatGptDictation.ts";
@@ -829,6 +837,9 @@ export const WS_METHODS = {
   projectsSearchContents: "projects.searchContents",
   projectsSearchEntries: "projects.searchEntries",
   projectsWriteFile: "projects.writeFile",
+  projectsSavePodcast: "projects.savePodcast",
+  projectsPodcastText: "projects.podcastText",
+  projectsPodcastJob: "projects.podcastJob",
   projectsMutate: "projects.mutate",
   projectsEnsureScratch: "projects.ensureScratch",
   projectsCreateNew: "projects.createNew",
@@ -2185,6 +2196,24 @@ const WsProjectsWriteFileRpc = Rpc.make(WS_METHODS.projectsWriteFile, {
   error: Schema.Union([ProjectWriteFileError, EnvironmentAuthorizationError]),
 });
 
+const WsProjectsSavePodcastRpc = Rpc.make(WS_METHODS.projectsSavePodcast, {
+  payload: ProjectSavePodcastInput,
+  success: ProjectSavePodcastResult,
+  error: Schema.Union([ProjectWriteFileError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectsPodcastTextRpc = Rpc.make(WS_METHODS.projectsPodcastText, {
+  payload: ProjectPodcastTextInput,
+  success: Schema.Struct({ reply: Schema.String }),
+  error: Schema.Union([TextGenerationError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectsPodcastJobRpc = Rpc.make(WS_METHODS.projectsPodcastJob, {
+  payload: ProjectPodcastJobInput,
+  success: Schema.NullOr(PodcastJobState),
+  error: Schema.Union([PodcastNarrationError, EnvironmentAuthorizationError]),
+});
+
 const WsProjectsRenameFileRpc = Rpc.make(WS_METHODS.projectsRenameFile, {
   payload: ProjectRenameFileInput,
   success: ProjectRenameFileResult,
@@ -3345,6 +3374,9 @@ export const WsRepositoryRpcGroup = RpcGroup.make(
   WsProjectsCreateFromThreadRpc,
   WsThreadsMoveWorkspaceRpc,
   WsProjectsWriteFileRpc,
+  WsProjectsSavePodcastRpc,
+  WsProjectsPodcastTextRpc,
+  WsProjectsPodcastJobRpc,
   WsProjectsRenameFileRpc,
   WsProjectsDeleteFileRpc,
   WsProjectsListFileVersionsRpc,
@@ -3386,6 +3418,7 @@ export const WsWorkspaceRpcGroup = RpcGroup.make(
   WsVoiceDictationWaitRpc,
   WsVoiceCloudChoicesRpc,
   WsVoiceChooseCloudRpc,
+  WsVoiceNarrateRpc,
   WsVoiceConfigureCloudRpc,
   WsVoiceSavedKeysRpc,
   // SCIENT-FORK:END

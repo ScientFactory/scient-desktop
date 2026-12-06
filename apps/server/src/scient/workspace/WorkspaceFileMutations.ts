@@ -119,7 +119,11 @@ export interface WorkspaceWriteTargetInspection {
   readonly relativePath: string;
   readonly canonicalRelativePath: string;
   readonly traversesSymlink: boolean;
+  readonly existingContents?: "absent" | "matching" | "different";
 }
+type WorkspaceInspectWriteTargetInput = Pick<ProjectWriteFileInput, "cwd" | "relativePath"> & {
+  readonly expectedBytes?: Uint8Array;
+};
 export interface WorkspaceFileReadSettlement {
   readonly currentMissing: boolean;
 }
@@ -128,6 +132,7 @@ export interface WorkspaceCreateBinaryFileInput {
   readonly relativePath: string;
   readonly bytes: Uint8Array;
   readonly mutationId?: string;
+  readonly rejectSymlinks?: true;
 }
 export interface WorkspaceWriteBinaryFileInput extends WorkspaceCreateBinaryFileInput {
   readonly createOnly?: true;
@@ -168,7 +173,7 @@ export interface WorkspaceRetainedFileMethods {
 }
 export interface WorkspaceFileMutationMethods extends WorkspaceRetainedFileMethods {
   readonly inspectWriteTarget: (
-    input: Pick<ProjectWriteFileInput, "cwd" | "relativePath">,
+    input: WorkspaceInspectWriteTargetInput,
   ) => Effect.Effect<WorkspaceWriteTargetInspection, MutationError>;
   readonly writeFile: (
     input: ProjectWriteFileInput,
@@ -2918,10 +2923,35 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
     "WorkspaceFileSystem.inspectWriteTarget",
   )(function* (input) {
     const resolved = yield* resolveTarget(input);
+    const expected = input.expectedBytes;
+    const existingContents =
+      expected === undefined || resolved.traversesSymlink
+        ? undefined
+        : yield* Effect.tryPromise({
+            try: async () => {
+              const stat = await NodeFSP.lstat(resolved.target).catch((cause: unknown) => {
+                if (isNodeError(cause, "ENOENT")) return null;
+                throw cause;
+              });
+              if (!stat) return "absent" as const;
+              if (!stat.isFile() || stat.size !== expected.byteLength) return "different" as const;
+              const current = await inspectGuardedFile(
+                resolved.target,
+                expected.byteLength,
+                deps.nativePublicationHelper,
+              );
+              return current?.byteLength === expected.byteLength &&
+                current.revision === bytesRevision(expected)
+                ? ("matching" as const)
+                : ("different" as const);
+            },
+            catch: (cause) => errorFor(input, resolved.target, cause),
+          });
     return {
       relativePath: resolved.named.relativePath,
       canonicalRelativePath: resolved.relativePath,
       traversesSymlink: resolved.traversesSymlink,
+      ...(existingContents === undefined ? {} : { existingContents }),
     };
   });
   const writeFile: WorkspaceFileMutationMethods["writeFile"] = Effect.fn(
@@ -2990,6 +3020,12 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
       };
     }
     const resolved = yield* resolveTarget(input);
+    if (input.rejectSymlinks && resolved.traversesSymlink)
+      return yield* errorFor(
+        input,
+        resolved.target,
+        new Error("The save path resolves through a symbolic link."),
+      );
     const result = yield* publish(input, resolved, intent);
     yield* receipt(input, resolved, result);
     yield* workspaceEntries.refresh(input.cwd);
@@ -3965,10 +4001,16 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
         );
     };
     const publishBytes = Effect.fnUntraced(function* (
-      input: { cwd: string; relativePath: string },
+      input: { cwd: string; relativePath: string; rejectSymlinks?: true },
       intent: PlainIntent,
     ) {
       const resolved = yield* resolveTarget(input);
+      if (input.rejectSymlinks && resolved.traversesSymlink)
+        return yield* errorFor(
+          input,
+          resolved.target,
+          new Error("The save path resolves through a symbolic link."),
+        );
       const replacesFile = yield* Effect.promise(() =>
         NodeFSP.lstat(resolved.target).then(
           () => true,
@@ -4597,6 +4639,7 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
           expectedRevision: null,
           kind: "create",
           condition: "absent",
+          ...(input.rejectSymlinks ? { guardMaxBytes: input.bytes.byteLength } : {}),
         });
         return {
           relativePath,

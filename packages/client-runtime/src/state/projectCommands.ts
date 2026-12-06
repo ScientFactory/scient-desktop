@@ -327,6 +327,19 @@ export function createProjectEnvironmentAtoms<R, E>(
             fileMetadata.refreshPath(environmentId, path, registry);
         }),
     }),
+    savePodcast: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:projects:save-podcast",
+      tag: WS_METHODS.projectsSavePodcast,
+    }),
+    podcastText: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:projects:podcast-text",
+      tag: WS_METHODS.projectsPodcastText,
+    }),
+    podcastJob: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:projects:podcast-job",
+      tag: WS_METHODS.projectsPodcastJob,
+      concurrency: { mode: "parallel" },
+    }),
     renameFile: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:projects:rename-file",
       tag: WS_METHODS.projectsRenameFile,

@@ -1,7 +1,9 @@
+import "./sources-list.css";
 import { useGT } from "gt-react";
-import { ChevronLeft, X } from "lucide-react";
+import { ChevronLeft, Search, X } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { Input } from "../../components/ui/input";
 import { Button } from "../../components/ui/button";
 
 export function SourceErrorBanner(props: {
@@ -27,6 +29,28 @@ export function SourceErrorBanner(props: {
 
 /** Every Sources page keeps its content in one column; past 64rem only the side margins grow. */
 export const SOURCES_COLUMN = "mx-auto w-full max-w-[64rem]";
+
+export const COLLECTION_ROW =
+  "group @container/row flex w-full items-center gap-2 rounded-xl px-2 py-1.5 transition-colors hover:bg-foreground/[0.045]";
+export const COLLECTION_ROW_BUTTON =
+  "flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-md px-1 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+
+export function CollectionListRow(props: {
+  divided: boolean;
+  heading?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <div data-sources-item className={`relative ${SOURCES_COLUMN}`}>
+      {props.heading}
+      <div
+        className={`sources-row-tile mx-3 border-t ${props.divided ? "border-border" : "border-transparent"}`}
+      >
+        {props.children}
+      </div>
+    </div>
+  );
+}
 
 /**
  * The top row of a Sources page. The panel's tab already names the Library, so its list leads
@@ -76,6 +100,57 @@ export function CenteredState(props: {
         ) : null}
         {props.action ? <div className="mt-4">{props.action}</div> : null}
       </div>
+    </div>
+  );
+}
+
+export function CollectionSearchBar({
+  label,
+  placeholder,
+  clearLabel,
+  value,
+  onChange,
+  children,
+}: {
+  label: string;
+  placeholder: string;
+  clearLabel: string;
+  value: string;
+  onChange: (value: string) => void;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="@container mx-3 mt-2 mb-1 flex min-h-8 items-center gap-1 rounded-md text-sm text-muted-foreground">
+      <div className="flex min-w-0 flex-1 cursor-text items-center gap-2 rounded-md px-2 transition-colors hover:bg-accent hover:text-accent-foreground focus-within:bg-accent focus-within:text-accent-foreground">
+        <Search
+          className="size-4 shrink-0 text-muted-foreground/80 @max-[20rem]:hidden"
+          aria-hidden="true"
+        />
+        <Input
+          nativeInput
+          unstyled
+          type="search"
+          aria-label={label}
+          placeholder={placeholder}
+          value={value}
+          onChange={(event) => onChange(event.currentTarget.value)}
+          size="inline"
+          className="min-w-0 flex-1"
+        />
+        {value ? (
+          <Button
+            type="button"
+            size="icon-micro"
+            variant="ghost-muted"
+            className="shrink-0"
+            aria-label={clearLabel}
+            onClick={() => onChange("")}
+          >
+            <X />
+          </Button>
+        ) : null}
+      </div>
+      {children}
     </div>
   );
 }

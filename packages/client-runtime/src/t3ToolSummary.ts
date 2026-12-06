@@ -2608,6 +2608,14 @@ function scientToolSummaryLabel(
         : resolve(
             msg`${plural({ count }, { one: part`Tried to use transcription ${{ count }} time`, other: part`Tried to use transcription ${{ count }} times` })}`,
           );
+    case "scient-podcasts":
+      return done
+        ? resolve(
+            msg`${plural({ count }, { one: part`Used podcasts ${{ count }} time`, other: part`Used podcasts ${{ count }} times` })}`,
+          )
+        : resolve(
+            msg`${plural({ count }, { one: part`Tried to use podcasts ${{ count }} time`, other: part`Tried to use podcasts ${{ count }} times` })}`,
+          );
     case "scient-whatsapp":
       return done
         ? resolve(

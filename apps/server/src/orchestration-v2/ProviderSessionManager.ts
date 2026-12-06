@@ -1054,6 +1054,11 @@ export const layerWithOptions = (
               "documents:build",
               "compute",
               "transcription",
+              // SCIENT-FORK:START — project podcasts; narration may use a cloud voice the user set up.
+              "podcasts:read",
+              "podcasts:write",
+              "podcasts:narrate",
+              // SCIENT-FORK:END
               "sources:read",
               "sources:write",
               // SCIENT-FORK:START — every agent can save the user's own skills.

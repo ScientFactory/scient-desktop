@@ -1052,7 +1052,9 @@ export const make = Effect.gen(function* () {
       Effect.flatMap((target) => mutations.deleteFile({ ...input, ...target })),
     );
   const inspectWriteTarget: WorkspaceFileSystem["Service"]["inspectWriteTarget"] = (input) =>
-    assertWritableTarget(input).pipe(Effect.flatMap(mutations.inspectWriteTarget));
+    assertWritableTarget(input).pipe(
+      Effect.flatMap((target) => mutations.inspectWriteTarget({ ...input, ...target })),
+    );
   const renameFile: WorkspaceFileSystem["Service"]["renameFile"] = Effect.fn(
     "WorkspaceFileSystem.renameFile",
   )(function* (input) {

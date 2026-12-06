@@ -30,6 +30,9 @@ import { AuthFilesystemReadScope, AuthFilesystemWriteScope } from "./auth.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
+  [WS_METHODS.projectsSavePodcast]: AuthFilesystemWriteScope,
+  [WS_METHODS.projectsPodcastText]: AuthOrchestrationOperateScope,
+  [WS_METHODS.projectsPodcastJob]: AuthFilesystemWriteScope,
   // SCIENT-FORK:START — transferring a project reads source files and creates a destination.
   [WS_METHODS.projectsFolderCopyRead]: AuthFilesystemReadScope,
   [WS_METHODS.projectsFolderCopyWrite]: AuthFilesystemWriteScope,
@@ -43,6 +46,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.voiceCloudChoices]: AuthSettingsWriteScope,
   [WS_METHODS.voiceSavedKeys]: AuthAccessWriteScope,
   [WS_METHODS.voiceConfigureCloud]: AuthSettingsWriteScope,
+  [WS_METHODS.voiceNarrate]: AuthSettingsWriteScope,
   [WS_METHODS.voiceChooseCloud]: AuthSettingsWriteScope,
   [WS_METHODS.voiceReadWords]: AuthOrchestrationOperateScope,
   [WS_METHODS.computeResultsRerun]: AuthOrchestrationOperateScope,
@@ -278,6 +282,18 @@ export function clientRpcRequiredScopes(
     return [AuthAccessWriteScope, AuthSettingsWriteScope, AuthProvidersManageScope];
   if (method === WS_METHODS.voiceConfigureCloud)
     return [AuthSettingsWriteScope, AuthProvidersManageScope];
+  if (
+    method === WS_METHODS.projectsPodcastJob &&
+    input &&
+    typeof input === "object" &&
+    "action" in input
+  ) {
+    if (input.action === "status") return [AuthFilesystemReadScope];
+    if (input.action === "start")
+      return [AuthFilesystemReadScope, AuthFilesystemWriteScope, AuthSettingsWriteScope];
+    if (input.action === "retry-save") return [AuthFilesystemReadScope, AuthFilesystemWriteScope];
+    return [AuthFilesystemWriteScope];
+  }
   if (method === WS_METHODS.documentsExportServerBrowserPdf)
     return [AuthPreviewOperateScope, AuthOrchestrationOperateScope];
   if (method === WS_METHODS.gitPreparePullRequestThread && input !== undefined) {

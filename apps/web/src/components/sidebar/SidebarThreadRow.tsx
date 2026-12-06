@@ -1,3 +1,5 @@
+import { usePodcastActivity, openPodcastRender } from "~/scient/podcast/podcastActivity";
+import { scientPodcastSurface } from "~/scient/rightPanel/surfaces";
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 // SCIENT-FORK:START — window expensive row bodies without changing sortable ownership.
 import type { ComponentProps } from "react";
@@ -60,6 +62,7 @@ import {
   MessageCircleQuestionIcon,
   PinIcon,
   PinOffIcon,
+  PodcastIcon,
   ShieldQuestionIcon,
   SquarePenIcon,
   TerminalIcon,
@@ -994,6 +997,21 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
                           className: "text-success-foreground",
                         }
                       : null;
+  const render = usePodcastActivity(threadRef).renders.at(-1);
+  const podcastStatus = render && {
+    label:
+      render.status === "ready"
+        ? gt`Audio ready · v${{ number: render.number }}`
+        : render.status === "failed"
+          ? gt`Audio failed · v${{ number: render.number }}`
+          : gt`Rendering v${{ number: render.number }}`,
+    className:
+      render.status === "failed"
+        ? "text-error-foreground"
+        : render.status === "ready"
+          ? "text-success-foreground"
+          : "text-secondary-label",
+  };
   const topStatus =
     status === "connecting" || status === "reconnecting" || status === "offline"
       ? {
@@ -1052,9 +1070,14 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
   const threadPrefetch = useThreadIntentPrefetch(threadRef);
   // A preview's sample thread does not exist on the server, so hovering it fetches nothing.
   const intentPrefetch = props.preview ? NO_INTENT_PREFETCH : threadPrefetch;
-  const handleClick = (event: ReactMouseEvent) => {
-    onThreadClick(event, threadRef);
+  const revealPodcast = (event: ReactMouseEvent) => {
+    event.stopPropagation();
+    if (!render) return;
+    openPodcastRender(threadRef, render);
+    useRightPanelStore.getState().openScient(threadRef, scientPodcastSurface);
+    onThreadActivate(threadRef);
   };
+  const handleClick = (event: ReactMouseEvent) => onThreadClick(event, threadRef);
   const handleAcknowledgeWokeClick = (event: ReactMouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
@@ -1574,6 +1597,26 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
       </span>
     )
   ) : null;
+  const podcastAction = podcastStatus && (
+    <SharedTooltipTrigger
+      side="right"
+      label={podcastStatus.label}
+      render={
+        <button
+          type="button"
+          aria-label={podcastStatus.label}
+          onClick={revealPodcast}
+          onPointerDown={(event) => event.stopPropagation()}
+          className={cn(
+            "inline-flex size-5 shrink-0 items-center justify-center rounded-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+            podcastStatus.className,
+          )}
+        />
+      }
+    >
+      <PodcastIcon aria-hidden className="size-3.5" />
+    </SharedTooltipTrigger>
+  );
   const itemNode = (token: SidebarRowToken): ReactNode => {
     switch (token.id) {
       case "projectIcon":
@@ -1835,6 +1878,7 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
                 <T>Regenerating title</T>
               </span>
             ) : null}
+            {podcastAction}
             {sortable?.isDragging ? (
               dragDestination
             ) : (
@@ -1848,16 +1892,21 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
                 <span
                   className={cn(
                     "inline-flex justify-end tabular-nums text-secondary-label transition-opacity",
-                    !isWoke && "group-any-hover/sidebar-row:opacity-0",
+                    !isWoke && !render && "group-any-hover/sidebar-row:opacity-0",
                     // Snooze and Settle are wider than the time, so they take its place instead of
                     // covering the title. Hidden, it must not take their clicks.
                     variantAction === "settle" &&
                       showSnoozeButton &&
                       !isWoke &&
+                      !render &&
                       "group-any-hover/sidebar-row:pointer-events-none group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0",
                     // The open menu takes the row's hover, so it holds the label where hover put it.
                     // A Woke label stays in the layout, or the buttons slide from under the pointer.
-                    snoozeMenuOpen && !isWoke && "pointer-events-none absolute right-0 opacity-0",
+                    !render &&
+                      snoozeMenuOpen &&
+                      !isWoke &&
+                      "pointer-events-none absolute right-0 opacity-0",
+                    render && "order-last",
                   )}
                 >
                   {pendingSync ? (
@@ -1892,7 +1941,7 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
                         </>
                       }
                     />
-                  ) : inFolder && topStatus ? (
+                  ) : (inFolder || render) && topStatus ? (
                     // Folder rows have no status line, so the status takes the time slot.
                     <span
                       className={cn(
@@ -1924,7 +1973,8 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
                       onPointerDown={handleActionPointerDown}
                       className={cn(
                         "pointer-events-none absolute inset-y-0 right-0 -mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
-                        isWoke && "group-any-hover/sidebar-row:static",
+                        isWoke && !render && "group-any-hover/sidebar-row:static",
+                        render && "right-full mr-1",
                       )}
                     >
                       <AlarmClockOffIcon className="mb-px size-3" />
@@ -1943,7 +1993,8 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
                         onPointerDown={handleActionPointerDown}
                         className={cn(
                           "pointer-events-none absolute inset-y-0 right-0 -mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
-                          isWoke && "group-any-hover/sidebar-row:static",
+                          isWoke && !render && "group-any-hover/sidebar-row:static",
+                          render && "right-full mr-1",
                         )}
                       />
                     }
@@ -1959,7 +2010,8 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
                   <span
                     className={cn(
                       "pointer-events-none absolute inset-y-0 right-0 -mr-2 flex items-stretch self-stretch opacity-0 transition-opacity has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
-                      (isWoke || showSnoozeButton) && "group-any-hover/sidebar-row:static",
+                      (isWoke || render || showSnoozeButton) &&
+                        "group-any-hover/sidebar-row:static",
                       showSnoozeButton && "has-[:focus-visible]:static",
                       snoozeMenuOpen && "pointer-events-auto static opacity-100",
                     )}
@@ -2080,6 +2132,7 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
               {hostPressureIcon}
               {renderLine("top", topTokens.slice(leadingTopTokens))}
             </div>
+            {podcastAction}
             {sortable?.isDragging ? (
               dragDestination
             ) : (
@@ -2094,15 +2147,20 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
               >
                 <span
                   className={cn(
-                    isWokeStatus && statusInSlot && !pendingSync
-                      ? "pointer-events-auto"
-                      : cn(
-                          "pointer-events-none group-has-[:focus-visible]/sidebar-status-slot:absolute group-has-[:focus-visible]/sidebar-status-slot:right-0 group-has-[:focus-visible]/sidebar-status-slot:opacity-0 group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0 group-any-hover/sidebar-row:opacity-0",
-                          // The open menu takes the row's hover, so it holds the label where hover
-                          // put it. A Woke label stays in the layout, or the buttons slide from
-                          // under the pointer.
-                          snoozeMenuOpen && "absolute right-0 opacity-0",
-                        ),
+                    render && statusInSlot && !pendingSync
+                      ? cn(
+                          "pointer-events-auto order-last",
+                          snoozeMenuOpen && "pointer-events-none absolute right-0 opacity-0",
+                        )
+                      : isWokeStatus && statusInSlot && !pendingSync
+                        ? "pointer-events-auto"
+                        : cn(
+                            "pointer-events-none group-has-[:focus-visible]/sidebar-status-slot:absolute group-has-[:focus-visible]/sidebar-status-slot:right-0 group-has-[:focus-visible]/sidebar-status-slot:opacity-0 group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0 group-any-hover/sidebar-row:opacity-0",
+                            // The open menu takes the row's hover, so it holds the label where hover
+                            // put it. A Woke label stays in the layout, or the buttons slide from
+                            // under the pointer.
+                            snoozeMenuOpen && "absolute right-0 opacity-0",
+                          ),
                     "flex items-center self-center justify-self-end tabular-nums text-secondary-label",
                   )}
                 >

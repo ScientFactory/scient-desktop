@@ -8,7 +8,14 @@ import {
   getEnvironmentSpeechModels,
 } from "@t3tools/client-runtime/voice-input";
 import { readPreparedConnection } from "../../state/session";
-import { readPrimaryEnvironmentId, usePrimaryEnvironmentId } from "../../state/environments";
+import { recordingEngineForLanguage } from "./recordingEngineForLanguage";
+import { usePrimarySettings } from "../../hooks/useSettings";
+import { resolveChatGptConnection } from "../voice/chatGptDictation";
+import {
+  readPrimaryEnvironmentId,
+  usePrimaryEnvironmentId,
+  useEnvironmentProviders,
+} from "../../state/environments";
 import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
 import { Link } from "@tanstack/react-router";
 import { Popover, PopoverPopup, PopoverTrigger } from "../../components/ui/popover";
@@ -87,6 +94,12 @@ export function TranscribeDialog({
   };
   const [language, setLanguage] = useState("auto");
   const [engineId, setEngineId] = useState("");
+  const environmentId = usePrimaryEnvironmentId();
+  const defaults = usePrimarySettings((settings) => settings.recordingDefaults);
+  const providers = useEnvironmentProviders();
+  const connections = resolveChatGptConnection(
+    environmentId ? (providers.get(environmentId) ?? []) : [],
+  ).signedIn.filter((entry) => entry.driver === "codex");
   const [moreEngines, setMoreEngines] = useState(false);
   const [correction, setCorrection] = useState<"off" | "quick" | "thorough">("quick");
   const [wordsEnabled, setWordsEnabled] = useState(true);
@@ -105,6 +118,9 @@ export function TranscribeDialog({
   const sampling = !batchSources && !sample.data && !sample.isError;
   const detected = sample.data?.detectedLanguage;
   const effectiveLanguage = language === "auto" && detected ? detected : language;
+  const savedEngine =
+    recordingEngineForLanguage(defaults, effectiveLanguage) ??
+    (effectiveLanguage !== language ? recordingEngineForLanguage(defaults, language) : undefined);
   const inventory = useRecordingRead(
     sampling && language === "auto" ? "" : effectiveLanguage,
     (signal) =>
@@ -124,6 +140,19 @@ export function TranscribeDialog({
   const sidecar = discovery.data?.sidecars[0];
   const subtitles = track ? { stream: track.stream } : sidecar ? { file: sidecar.file } : undefined;
   const recommended = inventory.data?.recommendations[effectiveLanguage];
+  const chatGptChoices =
+    connections.length && inventory.data
+      ? connections.map((provider) => ({
+          id: "chatgpt:" + provider.instanceId,
+          providerInstanceId: provider.instanceId,
+          title:
+            connections.length === 1
+              ? gt`ChatGPT`
+              : gt`ChatGPT (${{ connection: provider.displayName ?? provider.instanceId }})`,
+        }))
+      : inventory.data?.chatgpt.signedIn
+        ? [{ id: "chatgpt", providerInstanceId: undefined, title: gt`ChatGPT` }]
+        : [];
   const engines = [
     ...(inventory.data?.local ?? [])
       .filter(({ installed }) => installed)
@@ -142,17 +171,12 @@ export function TranscribeDialog({
         accuracy: model.accuracy,
         timing: /parakeet/i.test(model.id) ? gt`Tap any word to seek` : gt`Tap a sentence to seek`,
       })),
-    ...(inventory.data?.chatgpt.signedIn
-      ? [
-          {
-            id: "chatgpt",
-            model: "chatgpt",
-            engine: "chatgpt" as const,
-            title: gt`ChatGPT`,
-            destination: gt`Uses your ChatGPT sign-in`,
-          },
-        ]
-      : []),
+    ...chatGptChoices.map((connection) => ({
+      ...connection,
+      model: "chatgpt",
+      engine: "chatgpt" as const,
+      destination: gt`Uses your ChatGPT sign-in`,
+    })),
     ...(inventory.data?.cloud ?? []).map(
       ({ id, provider, model, accountName, origin, audioHourUsd }) => ({
         id,
@@ -178,10 +202,18 @@ export function TranscribeDialog({
       }),
     ),
   ];
-  const engine =
-    engines.find(({ id }) => id === engineId) ??
-    engines.find(({ id }) => id === recommended?.id) ??
-    engines[0];
+  const defaultId =
+    savedEngine?.kind === "local"
+      ? savedEngine.modelId
+      : savedEngine?.kind === "cloud"
+        ? savedEngine.engineId
+        : savedEngine?.kind === "chatgpt"
+          ? "chatgpt:" + savedEngine.instanceId
+          : undefined;
+  const preferredId = engineId || defaultId;
+  const engine = preferredId
+    ? engines.find(({ id }) => id === preferredId)
+    : (engines.find(({ id }) => id === recommended?.id) ?? engines[0]);
   const sampleModel =
     inventory.data?.local.find(
       (model) =>
@@ -239,7 +271,6 @@ export function TranscribeDialog({
         signal,
       ),
   );
-  const environmentId = usePrimaryEnvironmentId();
   const projectId = useProjects().find(({ workspaceRoot }) => workspaceRoot === project)?.id;
   // Words are edited in place; closing the editor counts them again.
   const [wordsRevision, setWordsRevision] = useState(0);
@@ -329,12 +360,18 @@ export function TranscribeDialog({
             await transcriptionCommand("use-subtitles", project, { source, subtitles });
           } else if (engine) {
             if (engine.engine === "cloud") await consentToTranscriptionEngine(engine.id);
+            const engineInput = {
+              language: effectiveLanguage,
+              engine: engine.engine,
+              model: engine.model,
+              ...(engine.engine === "cloud" ? { cloudEngineId: engine.id } : {}),
+              ...(engine.engine === "chatgpt" && engine.providerInstanceId
+                ? { providerInstanceId: engine.providerInstanceId }
+                : {}),
+            };
             if (batchSources) {
               const choices = {
-                language: effectiveLanguage,
-                engine: engine.engine,
-                model: engine.model,
-                ...(engine.engine === "cloud" ? { cloudEngineId: engine.id } : {}),
+                ...engineInput,
                 ...(correction === "off" ? { mode: "off" as const } : {}),
                 ...(wordsEnabled ? {} : { useWords: false as const }),
                 ...(correction !== "off" && correctionModel ? { correctionModel } : {}),
@@ -359,10 +396,7 @@ export function TranscribeDialog({
               await transcriptionCommand("start", project, {
                 source,
                 ...(previousId ? { resume: previousId, revisionMode: "rerun" } : {}),
-                language: effectiveLanguage,
-                engine: engine.engine,
-                model: engine.model,
-                ...(engine.engine === "cloud" ? { cloudEngineId: engine.id } : {}),
+                ...engineInput,
                 ...(correction === "quick" ? {} : { mode: correction }),
                 ...(needsEstimate && estimate.data?.estimateId
                   ? { estimateId: estimate.data.estimateId }
@@ -438,7 +472,7 @@ export function TranscribeDialog({
             </div>
             {recommended &&
               subtitleMode !== "subtitles" &&
-              (!engineId || engineId === recommended.id) && (
+              (!preferredId || preferredId === recommended.id) && (
                 <div className="rounded-lg bg-muted px-3 py-2 text-xs">
                   <Collapsible>
                     <CollapsibleTrigger className="text-start font-medium">
@@ -545,6 +579,11 @@ export function TranscribeDialog({
                 {!inventory.data && !inventory.isError && (
                   <p role="status" className="text-xs text-muted-foreground">
                     {gt`Checking available engines…`}
+                  </p>
+                )}
+                {inventory.data && preferredId && !engine && (
+                  <p role="status" className="text-sm text-muted-foreground">
+                    {gt`The selected recording engine is unavailable. Choose another engine to continue.`}
                   </p>
                 )}
                 <RadioGroup

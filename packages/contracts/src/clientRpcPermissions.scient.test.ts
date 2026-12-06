@@ -12,6 +12,30 @@ import {
 import { clientRpcRequiredScopes } from "./clientRpcPermissions.ts";
 import { WS_METHODS } from "./rpc.ts";
 
+it("requires filesystem write access to save podcast audio and its transcript", () => {
+  expect(clientRpcRequiredScopes(WS_METHODS.projectsSavePodcast, {})).toEqual([
+    AuthFilesystemWriteScope,
+  ]);
+});
+
+it("allows podcast status reads and staged-save retries without the cloud narration grant", () => {
+  expect(clientRpcRequiredScopes(WS_METHODS.projectsPodcastJob, { action: "status" })).toEqual([
+    AuthFilesystemReadScope,
+  ]);
+  expect(clientRpcRequiredScopes(WS_METHODS.projectsPodcastJob, { action: "retry-save" })).toEqual([
+    AuthFilesystemReadScope,
+    AuthFilesystemWriteScope,
+  ]);
+  expect(clientRpcRequiredScopes(WS_METHODS.projectsPodcastJob, { action: "start" })).toEqual([
+    AuthFilesystemReadScope,
+    AuthFilesystemWriteScope,
+    AuthSettingsWriteScope,
+  ]);
+  expect(clientRpcRequiredScopes(WS_METHODS.projectsPodcastJob, { action: "cancel" })).toEqual([
+    AuthFilesystemWriteScope,
+  ]);
+});
+
 describe("Accounts client authorization", () => {
   it("requires a current settings grant for credential mutations and user autofill", () => {
     const reader: AuthSessionState = {

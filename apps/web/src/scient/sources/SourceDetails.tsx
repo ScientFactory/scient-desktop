@@ -14,7 +14,6 @@ import { selectScientSourceMaterial } from "@scientfactory/scient-sources/materi
 import {
   Check,
   ChevronDown,
-  ChevronLeft,
   Copy,
   Download,
   ExternalLink,
@@ -58,7 +57,7 @@ import {
   PopoverPopup,
   PopoverTitle,
 } from "../../components/ui/popover";
-import { ScrollArea } from "../../components/ui/scroll-area";
+import { CollectionDetailBody, CollectionDetailHeader, CollectionStar } from "./CollectionDetail";
 import { toastManager } from "../../components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
 import { namedClipboardTarget, useCopyToClipboard } from "../../hooks/useCopyToClipboard";
@@ -83,7 +82,7 @@ import type { CitationStyleProject } from "./useProjectCitationStyle";
 import { useSourceNoteControls, type SourceNoteSaveContext } from "./SourceNote";
 import type { SourceAnchorPoint } from "./sourceAnchor";
 import { SourceCategories, type SourceCategoryChoice } from "./SourceOrganizeSection";
-import { SOURCES_COLUMN } from "./PanelChrome";
+
 import "./sourceDetails.css";
 
 type SourceRecord = ScientSourceDetailResult;
@@ -747,18 +746,12 @@ function ReadingControls(props: {
       >
         {readingStatus === "unread" ? m(LIBRARY_LABELS.markRead) : m(LIBRARY_LABELS.markUnread)}
       </Button>
-      <ScientTooltip content={starred ? m(LIBRARY_LABELS.removeStar) : m(LIBRARY_LABELS.star)}>
-        <Button
-          size="icon-xs"
-          variant="ghost"
-          disabled={pending}
-          aria-label={starred ? m(LIBRARY_LABELS.removeStar) : m(LIBRARY_LABELS.star)}
-          aria-pressed={starred === true}
-          onClick={() => set({ starred: !starred })}
-        >
-          <Star className={starred ? "fill-current" : undefined} />
-        </Button>
-      </ScientTooltip>
+      <CollectionStar
+        starred={starred === true}
+        disabled={pending}
+        label={starred ? m(LIBRARY_LABELS.removeStar) : m(LIBRARY_LABELS.star)}
+        onClick={() => set({ starred: !starred })}
+      />
     </div>
   );
 }
@@ -935,12 +928,11 @@ export function SourceDetails(props: {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border p-3">
-        <Button variant="ghost" size="xs" onClick={props.onBack} aria-label={gt`Back to Library`}>
-          <ChevronLeft />
-          <T context="the personal Library of sources">Library</T>
-        </Button>
-        <div className="min-w-0 flex-1" />
+      <CollectionDetailHeader
+        title={gt`Back to Library`}
+        label={<T context="the personal Library of sources">Library</T>}
+        onBack={props.onBack}
+      >
         {library && !inProject ? (
           library.onAddToProject ? (
             <Button size="xs" variant="ghost" onClick={() => void library.onAddToProject?.()}>
@@ -1119,187 +1111,184 @@ export function SourceDetails(props: {
             )}
           </MenuPopup>
         </Menu>
-      </div>
+      </CollectionDetailHeader>
+      <CollectionDetailBody>
+        <header className="space-y-2">
+          <Badge variant="secondary">{sourceTypeLabel(record, m)}</Badge>
+          <h2 className="text-lg font-semibold leading-snug">
+            {record.title ?? gt`Untitled source`}
+          </h2>
+          <p className="text-sm text-muted-foreground">{creatorsLabel(record, m)}</p>
+          {missing ? <p className="text-xs text-muted-foreground">{missing}</p> : null}
+          <SourceEditorialStatus status={record.editorialStatus} />
+          <div className="flex flex-wrap items-center gap-1 empty:hidden">
+            {library ? (
+              <ReadingControls record={record} onSetReadingState={library.onSetReadingState} />
+            ) : null}
+            {props.filing ??
+              tags.map((tag) => (
+                <Badge key={tag} variant="outline">
+                  <TagIcon className="text-muted-foreground" aria-hidden />
+                  {tag}
+                </Badge>
+              ))}
+          </div>
+        </header>
 
-      <ScrollArea className="min-h-0 flex-1">
-        <article className={`${SOURCES_COLUMN} space-y-6 p-4`}>
-          <header className="space-y-2">
-            <Badge variant="secondary">{sourceTypeLabel(record, m)}</Badge>
-            <h2 className="text-lg font-semibold leading-snug">
-              {record.title ?? gt`Untitled source`}
-            </h2>
-            <p className="text-sm text-muted-foreground">{creatorsLabel(record, m)}</p>
-            {missing ? <p className="text-xs text-muted-foreground">{missing}</p> : null}
-            <SourceEditorialStatus status={record.editorialStatus} />
-            <div className="flex flex-wrap items-center gap-1 empty:hidden">
-              {library ? (
-                <ReadingControls record={record} onSetReadingState={library.onSetReadingState} />
-              ) : null}
-              {props.filing ??
-                tags.map((tag) => (
-                  <Badge key={tag} variant="outline">
-                    <TagIcon className="text-muted-foreground" aria-hidden />
-                    {tag}
-                  </Badge>
-                ))}
-            </div>
-          </header>
-
-          {/* Wide: the facts run down a rail beside what you read and write. Narrower: they
+        {/* Wide: the facts run down a rail beside what you read and write. Narrower: they
               follow the abstract, two to a row, then one. */}
-          <div className="@container/source-body">
-            <div className="grid gap-x-10 gap-y-6 @[48rem]/source-body:grid-cols-[minmax(0,1fr)_17rem] @[48rem]/source-body:grid-rows-[auto_1fr]">
-              {hasLead ? (
-                <div className="min-w-0 space-y-6 @[48rem]/source-body:col-start-1 @[48rem]/source-body:row-start-1">
-                  {record.abstract ? (
-                    <DetailsSection title={gt({ context: "a source field" })`Abstract`}>
-                      <AbstractPreview text={record.abstract} sections={record.abstractSections} />
-                    </DetailsSection>
-                  ) : null}
-                </div>
+        <div className="@container/source-body">
+          <div className="grid gap-x-10 gap-y-6 @[48rem]/source-body:grid-cols-[minmax(0,1fr)_17rem] @[48rem]/source-body:grid-rows-[auto_1fr]">
+            {hasLead ? (
+              <div className="min-w-0 space-y-6 @[48rem]/source-body:col-start-1 @[48rem]/source-body:row-start-1">
+                {record.abstract ? (
+                  <DetailsSection title={gt({ context: "a source field" })`Abstract`}>
+                    <AbstractPreview text={record.abstract} sections={record.abstractSections} />
+                  </DetailsSection>
+                ) : null}
+              </div>
+            ) : null}
+
+            <aside className="scient-source-facts grid min-w-0 content-start gap-x-10 gap-y-6 empty:hidden @[30rem]/source-body:grid-cols-2 @[48rem]/source-body:col-start-2 @[48rem]/source-body:row-span-2 @[48rem]/source-body:row-start-1 @[48rem]/source-body:grid-cols-1">
+              {hasPublicationDetails ? (
+                <section className="space-y-2">
+                  <h3 className="text-sm font-medium text-foreground">
+                    <T>Publication details</T>
+                  </h3>
+                  <dl className="space-y-2">
+                    {publication ? (
+                      <div className="space-y-0.5 text-sm">
+                        <dt className="text-muted-foreground">
+                          {publicationContainerLabel(record.type, m)}:
+                        </dt>
+                        <dd className="min-w-0 break-words">{publication}</dd>
+                      </div>
+                    ) : null}
+                    {record.publisher ? (
+                      <div className="flex flex-wrap items-baseline gap-x-2 text-sm">
+                        <dt className="text-muted-foreground">
+                          <T context="a source field">Publisher</T>
+                        </dt>
+                        <dd className="min-w-0 break-words">{record.publisher}</dd>
+                      </div>
+                    ) : null}
+                    <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1 text-sm">
+                      {record.issuedRaw || record.issuedYear ? (
+                        <div className="flex items-baseline gap-2">
+                          <dt className="text-muted-foreground">
+                            <T>Date:</T>
+                          </dt>
+                          <dd>{record.issuedRaw ?? record.issuedYear}</dd>
+                        </div>
+                      ) : null}
+                      {record.language ? (
+                        <div className="flex items-baseline gap-2">
+                          <dt className="text-muted-foreground">
+                            <T>Language:</T>
+                          </dt>
+                          <dd>{languageDisplayName(record.language)}</dd>
+                        </div>
+                      ) : null}
+                    </div>
+                  </dl>
+                </section>
               ) : null}
 
-              <aside className="scient-source-facts grid min-w-0 content-start gap-x-10 gap-y-6 empty:hidden @[30rem]/source-body:grid-cols-2 @[48rem]/source-body:col-start-2 @[48rem]/source-body:row-span-2 @[48rem]/source-body:row-start-1 @[48rem]/source-body:grid-cols-1">
-                {hasPublicationDetails ? (
-                  <section className="space-y-2">
-                    <h3 className="text-sm font-medium text-foreground">
-                      <T>Publication details</T>
-                    </h3>
-                    <dl className="space-y-2">
-                      {publication ? (
-                        <div className="space-y-0.5 text-sm">
-                          <dt className="text-muted-foreground">
-                            {publicationContainerLabel(record.type, m)}:
-                          </dt>
-                          <dd className="min-w-0 break-words">{publication}</dd>
-                        </div>
-                      ) : null}
-                      {record.publisher ? (
-                        <div className="flex flex-wrap items-baseline gap-x-2 text-sm">
-                          <dt className="text-muted-foreground">
-                            <T context="a source field">Publisher</T>
-                          </dt>
-                          <dd className="min-w-0 break-words">{record.publisher}</dd>
-                        </div>
-                      ) : null}
-                      <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1 text-sm">
-                        {record.issuedRaw || record.issuedYear ? (
-                          <div className="flex items-baseline gap-2">
-                            <dt className="text-muted-foreground">
-                              <T>Date:</T>
-                            </dt>
-                            <dd>{record.issuedRaw ?? record.issuedYear}</dd>
-                          </div>
-                        ) : null}
-                        {record.language ? (
-                          <div className="flex items-baseline gap-2">
-                            <dt className="text-muted-foreground">
-                              <T>Language:</T>
-                            </dt>
-                            <dd>{languageDisplayName(record.language)}</dd>
-                          </div>
-                        ) : null}
-                      </div>
-                    </dl>
-                  </section>
-                ) : null}
-
-                {moreDetails.length > 0 ? (
-                  <DetailsSection title={gt`More details`}>
-                    <div className="space-y-2">
-                      {moreDetails.map(({ name, label }) => (
-                        <DetailRow key={name} label={label}>
-                          <span className="whitespace-pre-wrap">{record.more?.[name]}</span>
-                        </DetailRow>
-                      ))}
-                    </div>
-                  </DetailsSection>
-                ) : null}
-
-                {identifiers.length > 0 || (externalUrl && !hasDoi) || otherKeys.length > 0 ? (
-                  <DetailsSection title={gt`Identifiers and links`}>
-                    <div className="space-y-2">
-                      {otherKeys.length > 0 && record.citationKey ? (
-                        <>
-                          <DetailRow label={m(LIBRARY_LABELS.citedAs)}>
-                            {record.citationKey}
-                          </DetailRow>
-                          <DetailRow label={m(LIBRARY_LABELS.alsoCitedAs)}>
-                            {otherKeys.join(", ")}
-                          </DetailRow>
-                        </>
-                      ) : null}
-                      {identifiers.map((identifier) => {
-                        return identifier.scheme.toLowerCase() === "doi" ? (
-                          <DoiRow
-                            key={`${identifier.scheme}:${identifier.value}`}
-                            value={identifier.value}
-                          />
-                        ) : (
-                          <DetailRow
-                            key={`${identifier.scheme}:${identifier.value}`}
-                            label={identifier.scheme.toUpperCase()}
-                          >
-                            {identifier.value}
-                          </DetailRow>
-                        );
-                      })}
-                      {externalUrl && !hasDoi ? <SourceUrlRow url={externalUrl} /> : null}
-                    </div>
-                  </DetailsSection>
-                ) : null}
-
-                {props.onShowCategory ? (
-                  <SourceCategories
-                    categories={props.categories}
-                    onShowCategory={props.onShowCategory}
-                  />
-                ) : null}
-              </aside>
-
-              <div
-                className={`min-w-0 space-y-6 @[48rem]/source-body:col-start-1 ${hasLead ? "@[48rem]/source-body:row-start-2" : "@[48rem]/source-body:row-start-1"}`}
-              >
-                {record.libraryMatch ? (
-                  <LibraryCopySection
-                    match={record.libraryMatch}
-                    library={readOnly ? undefined : library}
-                  />
-                ) : null}
-                {record.keptCopies && record.keptCopies.length > 0 ? (
-                  <DetailsSection title={gt`Earlier values kept after merge Undo`}>
-                    <KeptCopies copies={record.keptCopies} />
-                  </DetailsSection>
-                ) : null}
-
-                <SourceReference
-                  record={record}
-                  {...(props.citationProject ? { project: props.citationProject } : {})}
-                />
-
-                {props.annotations}
-
-                {props.uses}
-
-                {showsPersonalNote ? (
-                  <div className="@container/source-notes">
-                    <div className="grid gap-6 @[32rem]/source-notes:grid-cols-2">
-                      {inProject ? projectNoteSection : null}
-                      {personalNote.section}
-                    </div>
+              {moreDetails.length > 0 ? (
+                <DetailsSection title={gt`More details`}>
+                  <div className="space-y-2">
+                    {moreDetails.map(({ name, label }) => (
+                      <DetailRow key={name} label={label}>
+                        <span className="whitespace-pre-wrap">{record.more?.[name]}</span>
+                      </DetailRow>
+                    ))}
                   </div>
-                ) : library && !inProject ? null : (
-                  projectNoteSection
-                )}
-              </div>
+                </DetailsSection>
+              ) : null}
+
+              {identifiers.length > 0 || (externalUrl && !hasDoi) || otherKeys.length > 0 ? (
+                <DetailsSection title={gt`Identifiers and links`}>
+                  <div className="space-y-2">
+                    {otherKeys.length > 0 && record.citationKey ? (
+                      <>
+                        <DetailRow label={m(LIBRARY_LABELS.citedAs)}>
+                          {record.citationKey}
+                        </DetailRow>
+                        <DetailRow label={m(LIBRARY_LABELS.alsoCitedAs)}>
+                          {otherKeys.join(", ")}
+                        </DetailRow>
+                      </>
+                    ) : null}
+                    {identifiers.map((identifier) => {
+                      return identifier.scheme.toLowerCase() === "doi" ? (
+                        <DoiRow
+                          key={`${identifier.scheme}:${identifier.value}`}
+                          value={identifier.value}
+                        />
+                      ) : (
+                        <DetailRow
+                          key={`${identifier.scheme}:${identifier.value}`}
+                          label={identifier.scheme.toUpperCase()}
+                        >
+                          {identifier.value}
+                        </DetailRow>
+                      );
+                    })}
+                    {externalUrl && !hasDoi ? <SourceUrlRow url={externalUrl} /> : null}
+                  </div>
+                </DetailsSection>
+              ) : null}
+
+              {props.onShowCategory ? (
+                <SourceCategories
+                  categories={props.categories}
+                  onShowCategory={props.onShowCategory}
+                />
+              ) : null}
+            </aside>
+
+            <div
+              className={`min-w-0 space-y-6 @[48rem]/source-body:col-start-1 ${hasLead ? "@[48rem]/source-body:row-start-2" : "@[48rem]/source-body:row-start-1"}`}
+            >
+              {record.libraryMatch ? (
+                <LibraryCopySection
+                  match={record.libraryMatch}
+                  library={readOnly ? undefined : library}
+                />
+              ) : null}
+              {record.keptCopies && record.keptCopies.length > 0 ? (
+                <DetailsSection title={gt`Earlier values kept after merge Undo`}>
+                  <KeptCopies copies={record.keptCopies} />
+                </DetailsSection>
+              ) : null}
+
+              <SourceReference
+                record={record}
+                {...(props.citationProject ? { project: props.citationProject } : {})}
+              />
+
+              {props.annotations}
+
+              {props.uses}
+
+              {showsPersonalNote ? (
+                <div className="@container/source-notes">
+                  <div className="grid gap-6 @[32rem]/source-notes:grid-cols-2">
+                    {inProject ? projectNoteSection : null}
+                    {personalNote.section}
+                  </div>
+                </div>
+              ) : library && !inProject ? null : (
+                projectNoteSection
+              )}
             </div>
           </div>
+        </div>
 
-          <p className="border-t border-border pt-3 text-xs text-muted-foreground">
-            {importedLabel(record, m)}
-          </p>
-        </article>
-      </ScrollArea>
+        <p className="border-t border-border pt-3 text-xs text-muted-foreground">
+          {importedLabel(record, m)}
+        </p>
+      </CollectionDetailBody>
 
       {refreshAnchorPoint ? (
         <MetadataRefreshConfirmation

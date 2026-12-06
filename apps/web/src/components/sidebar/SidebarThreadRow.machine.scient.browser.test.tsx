@@ -1,5 +1,9 @@
 import "../../index.css";
 
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { forgetPodcastRender, reportPodcastRender } from "~/scient/podcast/podcastActivity";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
+
 import {
   EnvironmentId,
   IssueTrackerKind,
@@ -48,15 +52,21 @@ type Variant = "card" | "folder-multiline";
 function Card({
   variant = "card",
   issues = [],
+  thread = makeThreadFixture({ title: "Spectra fit" }),
+  onThreadClick = noop,
+  onThreadActivate = noop,
 }: {
   variant?: Variant;
   issues?: ReadonlyArray<ThreadIssueLink>;
+  thread?: ReturnType<typeof makeThreadFixture>;
+  onThreadClick?: () => void;
+  onThreadActivate?: () => void;
 }) {
   return (
     <div data-slot="scroll-area-viewport" style={{ height: 400, width: 320, overflow: "auto" }}>
       <ul>
         <SidebarThreadRow
-          thread={{ ...makeThreadFixture({ title: "Spectra fit" }), issues: [...issues] }}
+          thread={{ ...thread, issues: [...issues] }}
           variant={variant}
           layout={DEFAULT_SIDEBAR_ROW_LAYOUT}
           variantAction="settle"
@@ -81,8 +91,8 @@ function Card({
           projectDisplayName={null}
           providerEntryByInstanceId={new Map()}
           timestampFormat="locale"
-          onThreadClick={noop}
-          onThreadActivate={noop}
+          onThreadClick={onThreadClick}
+          onThreadActivate={onThreadActivate}
           onStartRename={noop}
           onRenameTitleChange={noop}
           onCommitRename={noop}
@@ -158,4 +168,32 @@ it("leaves a card's computer out when there is only one", async () => {
   expect(screen.container.querySelector('[aria-label="Lab server"]')).toBeNull();
   expect(screen.container.textContent).not.toContain("Lab server");
   await expect.element(screen.getByTestId("sidebar-row-card")).not.toHaveAccessibleDescription();
+});
+
+it("keeps chat approval visible and opens a podcast only from its own action", async () => {
+  setup({ computers: 1 });
+  const thread = makeThreadFixture({ title: "Approve analysis", hasPendingApprovals: true });
+  const ref = scopeThreadRef(thread.environmentId, thread.id);
+  const stem = "sidebar-approval-podcast";
+  const onThreadClick = vi.fn();
+  const onThreadActivate = vi.fn();
+  reportPodcastRender(ref, { key: stem, stem, number: 1, status: "ready" });
+  using _cleanup = {
+    [Symbol.dispose]: () => {
+      useRightPanelStore.getState().closeSurface(ref, "scient:podcast");
+      forgetPodcastRender(ref, stem);
+    },
+  };
+  const activeSurface = () =>
+    selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, ref);
+  await using screen = await render(<Card {...{ thread, onThreadClick, onThreadActivate }} />);
+  await expect.element(screen.getByText("Approval", { exact: true })).toBeVisible();
+  await screen.getByText("Approve analysis").click();
+  expect(onThreadClick).toHaveBeenCalledOnce();
+  expect(activeSurface()?.id).not.toBe("scient:podcast");
+
+  await screen.getByRole("button", { name: "Audio ready \u00b7 v1" }).click();
+  expect(onThreadActivate).toHaveBeenCalledOnce();
+  expect(onThreadClick).toHaveBeenCalledOnce();
+  expect(activeSurface()?.id).toBe("scient:podcast");
 });

@@ -4,7 +4,7 @@ import { render } from "../../../test/render";
 import lectureVideoUrl from "../../../test/fixtures/recording-lecture.mp4?url";
 import "../../index.css";
 import { useState } from "react";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef, ServerSettings } from "@t3tools/contracts";
 import { scientRecordingSurface } from "../rightPanel/surfaces";
 import RecordingPanel from "./RecordingPanel";
 import { RecordingsPage } from "./RecordingsPage";
@@ -20,6 +20,7 @@ const fixtures = vi.hoisted(() => {
   };
   return {
     prepared: null as object | null,
+    recordingDefaults: (): ServerSettings["recordingDefaults"] => undefined,
     job,
     projects: [
       { id: "class", environmentId: "test", workspaceRoot: "/class", title: "Quantum course" },
@@ -79,6 +80,9 @@ vi.mock("../../components/chat/composerAttachmentFiles", () => ({
   composerFileAttachmentMimeType: (file: File) => file.type,
 }));
 vi.mock("../../hooks/useSettings", () => ({
+  usePrimarySettings: (
+    select: (settings: { recordingDefaults: ServerSettings["recordingDefaults"] }) => unknown,
+  ) => select({ recordingDefaults: fixtures.recordingDefaults() }),
   useClientSettings: (select: (settings: { contentDirection: string }) => unknown) =>
     select({ contentDirection: "auto" }),
 }));
@@ -115,6 +119,7 @@ vi.mock("../../state/entities", () => ({
   useProjects: () => fixtures.projects,
 }));
 vi.mock("../../state/environments", () => ({
+  useEnvironmentProviders: () => new Map(),
   usePrimaryEnvironmentId: () => "test",
   readPrimaryEnvironmentId: () => "test",
   useEnvironmentHttpBaseUrl: () => window.location.origin,
@@ -1086,6 +1091,54 @@ it("groups independent runs of the same source and opens the newest version with
     createUrl.mockRestore();
     download.mockRestore();
   }
+});
+
+it("starts a recording with the saved language-specific engine selected in Settings", async () => {
+  using _defaults = vi.spyOn(fixtures, "recordingDefaults").mockReturnValue({
+    models: {},
+    engines: { auto: { kind: "cloud", engineId: "saved-cloud" } },
+    correction: "off",
+    notify: true,
+  });
+  fixtures.command.mockImplementation(async (action: string) => {
+    if (action === "inventory")
+      return {
+        local: [
+          {
+            id: "local",
+            name: "Local model",
+            installed: true,
+            secondsPer30s: { accelerated: null },
+          },
+        ],
+        recommendations: { auto: { id: "local", installed: true } },
+        chatgpt: { enabled: false, signedIn: false },
+        cloud: [{ id: "saved-cloud", model: "Saved cloud model", provider: "openrouter" }],
+      };
+    if (action === "sample-language") return { detectedLanguage: null };
+    if (action === "discover-subtitles") return { tracks: [], sidecars: [] };
+    return [];
+  });
+  await using screen = await render(
+    <TranscribeDialog
+      project="/class"
+      source={fixtures.job.source}
+      title="Lecture"
+      onClose={() => {}}
+      onStart={() => {}}
+    />,
+  );
+  await expect.element(screen.getByRole("radio", { name: /Saved cloud model/ })).toBeChecked();
+  await screen.getByRole("button", { name: "Transcribe", exact: true }).click();
+  expect(fixtures.command).toHaveBeenCalledWith(
+    "start",
+    "/class",
+    expect.objectContaining({
+      engine: "cloud",
+      model: "Saved cloud model",
+      cloudEngineId: "saved-cloud",
+    }),
+  );
 });
 
 it("blocks transcription and explains setup when the server has no FFmpeg", async () => {

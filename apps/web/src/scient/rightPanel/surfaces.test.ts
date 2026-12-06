@@ -63,6 +63,13 @@ describe("Scient right-panel surfaces", () => {
     expect(normalizeScientRightPanelSurface({ ...surface, projectId: "" })).toBeNull();
   });
 
+  it("restores the Sessions tab for every project", () => {
+    const surface = scientRecordingsSurface();
+    expect(surface).toEqual({ id: "scient:recordings", kind: "scient", module: "recordings" });
+    expect(normalizeScientRightPanelSurface(JSON.parse(JSON.stringify(surface)))).toEqual(surface);
+    expect(normalizeScientRightPanelSurface({ ...surface, projectId: 7 })).toBeNull();
+  });
+
   it("builds stable Sources and source-PDF descriptors", () => {
     expect(scientSourcesSurface()).toEqual({
       id: "scient:sources",

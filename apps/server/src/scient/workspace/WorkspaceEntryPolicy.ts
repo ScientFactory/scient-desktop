@@ -100,6 +100,8 @@ export function workspaceEntryDisposition(relativePath: string): WorkspaceEntryD
     return ordinary("scient.annotations-durable-data", "owner");
   }
 
+  if (segments[1] === "podcasts") return internal("scient.podcast-jobs");
+
   const scientPath = segments.join("/");
   if (scientPath === ".scient/project.json") {
     return ordinary("scient.project-identity", "owner");

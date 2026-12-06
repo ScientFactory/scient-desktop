@@ -182,7 +182,13 @@ import {
   useRetainedContextPayloads,
 } from "./composerContextUndo";
 import { ComposerBanner } from "./ComposerBanner";
-import { composerMainSurfaceClassName } from "./ComposerSurface";
+import {
+  composerBodySpacingClassName,
+  composerFooterRowClassName,
+  composerFooterActionsClassName,
+  composerFooterPickerGroupClassName,
+  composerMainSurfaceClassName,
+} from "./ComposerSurface";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
 import {
@@ -4676,11 +4682,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 };
               }}
               data-chat-composer-body="true"
-              className={cn(
-                "relative px-4 pb-2",
-                "pt-3.5 sm:pt-4",
-                isComposerCollapsedMobile && "hidden",
-              )}
+              className={cn(composerBodySpacingClassName, isComposerCollapsedMobile && "hidden")}
             >
               {isStashMenuOpen && !composerMenuOpen && (
                 <ComposerCommandMenuLayer anchor={composerMenuAnchor} canOverflowTop>
@@ -4898,7 +4900,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 data-scient-voice-busy={voiceBusy || undefined}
                 // SCIENT-FORK:END
                 className={cn(
-                  "flex min-w-0 flex-nowrap items-center overflow-visible px-2 pb-2",
+                  composerFooterRowClassName,
                   pendingUserInputs.length > 0 && "pt-2",
                   showMobilePendingAnswerActions && !voiceBusy && "hidden sm:flex",
                 )}
@@ -4937,14 +4939,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   data-chat-composer-primary-actions-compact={
                     isComposerPrimaryActionsCompact ? "true" : "false"
                   }
-                  className="flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2"
+                  className={composerFooterActionsClassName}
                 >
                   <div
                     ref={attachExpandedComposerControls}
                     data-chat-composer-controls="footer"
                     data-chat-composer-footer-controls="true"
                     className={cn(
-                      "relative flex min-w-0 flex-1 items-center justify-end gap-0.5",
+                      composerFooterPickerGroupClassName,
                       // SCIENT-FORK:START — the icon-only model picker yields the row to dictation.
                       voiceBusy && "flex-none",
                       // SCIENT-FORK:END

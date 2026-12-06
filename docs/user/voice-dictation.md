@@ -118,18 +118,35 @@ on the computer running the Scient server, including for cloud transcription.
 Put `ffmpeg` and `ffprobe` on that computer's PATH and restart Scient. For a
 remote environment, install them on the remote host and restart its server.
 
-Under **Settings → Voice & Transcription → Recordings**, **Default engine** sets
-the engine an agent uses when it starts a transcription without choosing one.
+Under **Settings → Voice & Transcription → Recordings**, **Recording engine** sets
+the recording engine for each language. The Recordings dialog preselects that
+engine, and agents use it when starting a transcription without an explicit engine.
 Pick the recording language on the left, or choose **Automatic detection** for
 jobs that let the engine detect the language. Choose an engine on the right or
 leave **Recommended engine** selected. When you start a job from the Recordings
-page, choose the engine in the transcription dialog.
+page, you can override the default for that job. If Scient detects the language,
+the dialog prefers its saved engine and otherwise uses the automatic-detection default.
 Thorough correction still requires an estimate before each job.
 
 For a selected project, enter a notes recipe to generate `notes.md` beside the
 completed transcript. An empty recipe leaves automatic notes off. When notes
 are enabled, Scient sends the transcript text to the configured correction
 model. The original audio stays at its source.
+
+## Podcast narration
+
+See [Make and review a podcast](./podcasts.md) for episode setup, script review,
+playback and recovery.
+
+Under **Voice & Transcription → Narration**, choose the engine for **Generate audio**.
+
+- **Automatic** uses Phonon through the local Scient Agent. The agent downloads its English voices on first use. If Phonon is unavailable, Scient uses Kokoro on this device. You can also select either Kokoro model explicitly and download it in Desktop settings.
+- **Phonon** uses Scient Agent directly and reports a rendering failure if it cannot finish.
+- **Grok sign-in** uses the Grok sign-in in Scient Agent 0.2.0 or later, so no API key is needed. It appears once Scient Agent on this environment is signed in to Grok. xAI receives the script. Grok narrates English with the Eve and Rex voices.
+- **OpenAI Realtime**, **xAI Voice**, and **OpenRouter (Voxtral Mini TTS)** use the corresponding API key configured under **Cloud engines** in this environment. The selected provider receives the script and supports two distinct host voices.
+- **Off** disables audio generation. Saved podcasts remain playable.
+
+Choose **Language** when creating an episode. Phonon, Kokoro, the Grok sign-in, and the configured Voxtral voices narrate in English. For Hebrew, select OpenAI Realtime with an API key. ChatGPT sign-in is available for dictation. Podcast narration uses a local engine, the Grok sign-in, or a separately configured API key.
 
 ## Cloud speech engines
 

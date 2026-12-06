@@ -1,4 +1,5 @@
 import { TranscriptionJobs } from "../transcription/TranscriptionJobs.ts";
+import { PodcastJobs } from "./podcast/PodcastJobs.ts";
 /**
  * The server-lifetime Scient services that every WebSocket connection's RPC
  * layer is built with. ws.ts captures them once for the route and provides
@@ -41,6 +42,7 @@ export const captureScientWsServices = Effect.gen(function* () {
   yield* remoteSessions.watch.pipe(Effect.forkScoped);
   // SCIENT-FORK:END
   const transcriptionJobs = yield* TranscriptionJobs;
+  const podcastJobs = yield* PodcastJobs;
   const analysis = yield* AnalysisService.AnalysisService;
   const browserHistory = yield* BrowserHistory;
   const compute = yield* ComputeSessionService.ComputeSessionService;
@@ -70,6 +72,7 @@ export const captureScientWsServices = Effect.gen(function* () {
     Layer.succeed(ScientAgentBackgroundRuntime, scientAgentBackground),
     Layer.succeed(ProviderModelFreshness, providerModelFreshness),
     Layer.succeed(TranscriptionJobs, transcriptionJobs),
+    Layer.succeed(PodcastJobs, podcastJobs),
     Layer.succeed(AnalysisService.AnalysisService, analysis),
     Layer.succeed(BrowserHistory, browserHistory),
     Layer.succeed(ComputeSessionService.ComputeSessionService, compute),

@@ -1,3 +1,4 @@
+import { COLLECTION_ROW, COLLECTION_ROW_BUTTON } from "./PanelChrome";
 import { msg, useGT, useMessages } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
@@ -205,7 +206,7 @@ export function SourceRow(props: {
   const hasPdf = material === "Selected" || material === "SeveralMaterials";
   return (
     <div
-      className={`group @container/row flex w-full items-center gap-2 rounded-xl px-2 py-1.5 transition-colors hover:bg-foreground/[0.045] ${row.selection.has(record.sourceId) ? "bg-accent/35" : ""}`}
+      className={`${COLLECTION_ROW} ${row.selection.has(record.sourceId) ? "bg-accent/35" : ""}`}
       onContextMenu={(event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -226,7 +227,7 @@ export function SourceRow(props: {
           render={
             <button
               type="button"
-              className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-md px-1 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className={COLLECTION_ROW_BUTTON}
               onClick={(event) => activateSource(event, record, row)}
             >
               <SourceJournalIcon record={record} />
