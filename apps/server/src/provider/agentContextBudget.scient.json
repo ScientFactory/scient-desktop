@@ -5,5 +5,6 @@
   "eagerComputeToolListJsonBytes": 2092,
   "codexAdditionalContextAllCapabilitiesBytes": 11836,
   "scientAwarenessAllCapabilitiesBytes": 5810,
+  "scientMcpInstructionsAllCapabilitiesBytes": 257,
   "scientOrchestrationBytes": 4368
 }

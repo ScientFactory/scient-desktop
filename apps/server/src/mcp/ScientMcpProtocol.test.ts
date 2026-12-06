@@ -6,6 +6,7 @@ import { expect, it } from "@effect/vitest";
 import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai";
 import * as Rpc from "effect/rpc/Rpc";
@@ -13,12 +14,17 @@ import { HttpBody, HttpClient, HttpRouter, HttpServerRequest } from "effect/http
 
 import {
   McpInvocationContext,
+  hiddenFromSubagents,
+  hiddenWithoutForge,
   type McpCapability,
   type McpInvocationScope,
 } from "./McpInvocationContext.ts";
 import { WorkspaceBindingResolver } from "../scient/projectScope/WorkspaceBindingResolver.ts";
 import { WorkspaceBindingResolutionError } from "../scient/projectScope/WorkspaceBinding.ts";
-import { workspaceResolverForTest } from "../scient/projectScope/WorkspaceBindingTestUtils.ts";
+import {
+  workspaceResolverForTest,
+  workspaceScopeForTest,
+} from "../scient/projectScope/WorkspaceBindingTestUtils.ts";
 import {
   ScientSkillsToolkitRegistrationLive,
   hostMcpToolGrants,
@@ -31,9 +37,14 @@ import * as PreviewAutomationBroker from "./PreviewAutomationBroker.ts";
 import * as ServerConfig from "../config.ts";
 import {
   ScientMcpProtocol,
+  ScientMcpProtocol2026,
   hostToolVisibility,
+  makeScientToolCopyCache,
   makeScientToolListLayer,
+  scientMcpInstructions,
 } from "./ScientMcpProtocol.ts";
+import * as McpToolExposure from "./McpToolExposure.ts";
+import { McpSchema } from "effect/ai";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import { ScientSourcesToolkit } from "./toolkits/sources/tools.ts";
 import { PreviewToolkit } from "./toolkits/preview/tools.ts";
@@ -203,19 +214,24 @@ const routes = Layer.mergeAll(
 );
 
 it("preserves the selected protocol's wire schemas and existing client middleware", () => {
-  for (const [name, original] of McpProtocol.v2025_06_18.clientRpcs.requests) {
-    const adapted = ScientMcpProtocol.clientRpcs.requests.get(name);
-    if (name !== "tools/list") {
-      expect(adapted).toBe(original);
-      continue;
+  for (const [originalProtocol, adaptedProtocol, wrappedNames] of [
+    [McpProtocol.v2025_06_18, ScientMcpProtocol, new Set(["tools/list", "initialize"])],
+    [McpProtocol.v2026_07_28, ScientMcpProtocol2026, new Set(["tools/list", "server/discover"])],
+  ] as const) {
+    for (const [name, original] of originalProtocol.clientRpcs.requests) {
+      const adapted = adaptedProtocol.clientRpcs.requests.get(name);
+      if (!wrappedNames.has(name)) {
+        expect(adapted).toBe(original);
+        continue;
+      }
+      expect(Rpc.isRpc(original) && Rpc.isRpc(adapted)).toBe(true);
+      if (!Rpc.isRpc(original) || !Rpc.isRpc(adapted)) throw new Error("Expected RPC definitions");
+      expect(adapted.payloadSchema).toBe(original.payloadSchema);
+      expect(adapted.successSchema).toBe(original.successSchema);
+      expect(adapted.errorSchema).toBe(original.errorSchema);
+      for (const middleware of original.middlewares)
+        expect(adapted.middlewares.has(middleware)).toBe(true);
     }
-    expect(Rpc.isRpc(original) && Rpc.isRpc(adapted)).toBe(true);
-    if (!Rpc.isRpc(original) || !Rpc.isRpc(adapted)) throw new Error("Expected RPC definitions");
-    expect(adapted.payloadSchema).toBe(original.payloadSchema);
-    expect(adapted.successSchema).toBe(original.successSchema);
-    expect(adapted.errorSchema).toBe(original.errorSchema);
-    for (const middleware of original.middlewares)
-      expect(adapted.middlewares.has(middleware)).toBe(true);
   }
 });
 
@@ -442,4 +458,400 @@ it("lists each upstream tool only for credentials holding its mandatory grant", 
     expect(oauth).toContain(name);
   for (const name of ["preview_open", "scient_preview_list", "device_list"])
     expect(oauth).not.toContain(name);
+});
+
+it.effect(
+  "returns per-session instructions on both 2025-06-18 initialize and 2026-07-28 server/discover without naming ungranted domains",
+  () =>
+    Effect.gen(function* () {
+      const dualTransport = McpServer.layerHttp({
+        name: "Scient greeting test",
+        version: "1",
+        instructions: scientMcpInstructions(new Set()),
+        path: "/mcp",
+        protocols: [ScientMcpProtocol, ScientMcpProtocol2026],
+      }).pipe(
+        Layer.provide(Auth),
+        Layer.provide(
+          makeScientToolListLayer([HostStatus, HostThreads], { orchestration: [HostThreads] }),
+        ),
+        Layer.provide(Layer.succeed(WorkspaceBindingResolver, workspaceResolverForTest(new Map()))),
+      );
+      const dualRoutes = toolkitRegistration(
+        HostToolkit,
+        McpToolAccess.toLayer(HostToolkit, {
+          host_threads: McpToolAccess.reads(() => Effect.succeed("threads")),
+          host_status: McpToolAccess.reads(() => Effect.succeed("ok")),
+        }),
+      ).pipe(Layer.provideMerge(dualTransport));
+
+      yield* HttpRouter.serve(dualRoutes, {
+        disableListenLog: true,
+        disableLogger: true,
+      }).pipe(Layer.build);
+      const client = yield* HttpClient.HttpClient;
+
+      const post = (actor: string, body: unknown, protocolVersion?: string) =>
+        client.post("/mcp", {
+          headers: {
+            accept: "application/json, text/event-stream",
+            "x-test-actor": actor,
+            ...(protocolVersion === undefined ? {} : { "mcp-protocol-version": protocolVersion }),
+          },
+          body: HttpBody.jsonUnsafe(body),
+        });
+
+      const decodeInstructions = (text: string) =>
+        (JSON.parse(text) as { result?: { instructions?: string } }).result?.instructions;
+
+      // 2025-06-18 initialize: "browser" only has preview, never Overleaf/WhatsApp/devices.
+      const initBrowser = yield* post("browser", {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-06-18",
+          capabilities: {},
+          clientInfo: { name: "test", version: "1" },
+        },
+      });
+      const browserGreeting = decodeInstructions(yield* initBrowser.text);
+      expect(browserGreeting).toBe("Scient workspace tools: browser preview.");
+      expect(browserGreeting).not.toContain("Overleaf");
+      expect(browserGreeting).not.toContain("WhatsApp");
+      expect(browserGreeting).not.toContain("devices");
+
+      // 2025-06-18 initialize: "oauth" has orchestration, worktree, pull-requests.
+      const initOauth = yield* post("oauth", {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-06-18",
+          capabilities: {},
+          clientInfo: { name: "test", version: "1" },
+        },
+      });
+      const oauthGreeting = decodeInstructions(yield* initOauth.text);
+      expect(oauthGreeting).toContain("projects, threads and delegation");
+      expect(oauthGreeting).toContain("pull requests, issues and worktrees");
+      expect(oauthGreeting).not.toContain("browser preview");
+      expect(oauthGreeting).not.toContain("WhatsApp");
+
+      // 2026-07-28 server/discover: "device" only has devices; "none" has no domains.
+      const discoverMeta = {
+        _meta: {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+          "io.modelcontextprotocol/clientCapabilities": {},
+          "io.modelcontextprotocol/clientInfo": { name: "test", version: "1.0.0" },
+        },
+      };
+      const discoverDevice = yield* client.post("/mcp", {
+        headers: {
+          accept: "application/json, text/event-stream",
+          "x-test-actor": "device",
+          "mcp-method": "server/discover",
+          "mcp-protocol-version": "2026-07-28",
+        },
+        body: HttpBody.jsonUnsafe({
+          jsonrpc: "2.0",
+          id: 3,
+          method: "server/discover",
+          params: discoverMeta,
+        }),
+      });
+      expect(discoverDevice.status).toBe(200);
+      const deviceGreeting = decodeInstructions(yield* discoverDevice.text);
+      expect(deviceGreeting).toBe("Scient workspace tools: devices.");
+      expect(deviceGreeting).not.toContain("Overleaf");
+      expect(deviceGreeting).not.toContain("WhatsApp");
+
+      const discoverNone = yield* client.post("/mcp", {
+        headers: {
+          accept: "application/json, text/event-stream",
+          "x-test-actor": "none",
+          "mcp-method": "server/discover",
+          "mcp-protocol-version": "2026-07-28",
+        },
+        body: HttpBody.jsonUnsafe({
+          jsonrpc: "2.0",
+          id: 4,
+          method: "server/discover",
+          params: discoverMeta,
+        }),
+      });
+      expect(discoverNone.status).toBe(200);
+      expect(decodeInstructions(yield* discoverNone.text)).toBe("Scient workspace tools.");
+    }).pipe(
+      Effect.provide(Layer.mergeAll(NodeHttpServer.layerTest, NodeCrypto.layer)),
+      Effect.scoped,
+    ),
+);
+
+it.effect(
+  "keeps tools/list fresh across subagent, forge, outside, tool_search, workspace validity, and failed-then-recovered discovery",
+  () =>
+    Effect.gen(function* () {
+      let workspaceFails = true;
+      const verifiedThreads = new Set<string>(["parent-verified", "recovery-thread"]);
+      const SubagentHiddenTool = Tool.make("host_parent_only", {
+        parameters: Schema.Struct({ detail: Schema.optional(Schema.Boolean) }),
+        success: Schema.String,
+        dependencies: [McpInvocationContext],
+      }).annotate(McpSchema.EnabledWhen, hiddenFromSubagents);
+      const ForgeOnlyTool = Tool.make("host_forge_only", {
+        parameters: Schema.Struct({ detail: Schema.optional(Schema.Boolean) }),
+        success: Schema.String,
+        dependencies: [McpInvocationContext],
+      }).annotate(McpSchema.EnabledWhen, hiddenWithoutForge);
+      const DynamicToolkit = Toolkit.make(HostStatus, SubagentHiddenTool, ForgeOnlyTool);
+      const exposure = McpToolExposure.make(
+        () => [
+          { name: HostStatus.name, description: "Host status", inputSchema: { type: "object" } },
+          {
+            name: SubagentHiddenTool.name,
+            description: "Parent only",
+            inputSchema: { type: "object" },
+          },
+          { name: ForgeOnlyTool.name, description: "Forge only", inputSchema: { type: "object" } },
+          {
+            name: ScientSourcesListTool.name,
+            description: "List sources",
+            inputSchema: { type: "object" },
+          },
+        ],
+        () => Effect.void,
+      );
+
+      const dynamicScope = (actor: string): McpInvocationScope => {
+        if (actor === "outside-sources") {
+          return {
+            environmentId: EnvironmentId.make("test-environment"),
+            requestNamespace: actor,
+            thread: undefined,
+            client: { sessionId: actor, label: actor, access: "full-access" },
+            issuedAt: 1,
+            capabilities: new Set<McpCapability>(["sources:read"]),
+          };
+        }
+        return {
+          environmentId: EnvironmentId.make("test-environment"),
+          requestNamespace: actor,
+          thread: {
+            threadId: ThreadId.make(actor),
+            providerSessionId: actor,
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            ...(actor === "subagent" ? { subagent: true } : {}),
+          },
+          client: undefined,
+          issuedAt: 1,
+          capabilities: new Set<McpCapability>(["sources:read"]),
+          forge: actor === "forge-on",
+        };
+      };
+
+      const DynamicAuth = HttpRouter.middleware<{ provides: McpInvocationContext }>()((effect) =>
+        Effect.gen(function* () {
+          const req = yield* HttpServerRequest.HttpServerRequest;
+          return yield* effect.pipe(
+            Effect.provideService(
+              McpInvocationContext,
+              dynamicScope(req.headers["x-test-actor"] ?? "parent-verified"),
+            ),
+          );
+        }),
+      ).layer;
+
+      const baseResolver = workspaceResolverForTest(
+        new Map([
+          [
+            "/tmp/proj-1",
+            { projectId: "proj-1", scope: workspaceScopeForTest("binding-1", "/tmp/proj-1") },
+          ],
+        ]),
+      );
+      const dynamicResolver = Layer.succeed(WorkspaceBindingResolver, {
+        ...baseResolver,
+        resolveThread: (threadId) => {
+          if (String(threadId) === "recovery-thread" && workspaceFails) {
+            return Effect.fail(
+              new WorkspaceBindingResolutionError({
+                operation: "protocol-fixture",
+                kind: "workspace-unavailable",
+              }),
+            );
+          }
+          if (!verifiedThreads.has(String(threadId))) {
+            return Effect.fail(
+              new WorkspaceBindingResolutionError({
+                operation: "protocol-fixture",
+                kind: "workspace-unavailable",
+              }),
+            );
+          }
+          return baseResolver.resolveWorkspaceRoot("/tmp/proj-1");
+        },
+      });
+
+      const dynamicTransport = McpServer.layerHttp({
+        name: "Scient dynamic list test",
+        version: "1",
+        path: "/mcp",
+        protocols: [ScientMcpProtocol],
+      }).pipe(
+        Layer.provide(DynamicAuth),
+        Layer.provide(makeScientToolListLayer([HostStatus, SubagentHiddenTool, ForgeOnlyTool], {})),
+        Layer.provide(dynamicResolver),
+      );
+
+      const dynamicRoutes = Layer.mergeAll(
+        toolkitRegistration(
+          DynamicToolkit,
+          McpToolAccess.toLayer(DynamicToolkit, {
+            host_status: McpToolAccess.reads(() => Effect.succeed("ok")),
+            host_parent_only: McpToolAccess.reads(() => Effect.succeed("parent")),
+            host_forge_only: McpToolAccess.reads(() => Effect.succeed("forge")),
+          }),
+        ),
+        registerScientToolkit(workspaceToolkit).pipe(
+          Layer.provide(
+            workspaceToolkit.toLayer({
+              scient_sources_list: () => Effect.succeed({ sources: [], total: 0 } as never),
+            }),
+          ),
+        ),
+        McpServer.visibility(
+          Effect.succeed(
+            Effect.fnUntraced(function* ({ method, target }: McpServer.MiddlewareOptions) {
+              if (method !== "tools/list") return true;
+              const scopeValue = Option.getOrUndefined(
+                yield* Effect.serviceOption(McpInvocationContext),
+              );
+              if (scopeValue?.requestNamespace !== "deferred-session") return true;
+              return exposure.isListed(scopeValue.requestNamespace, target, "deferred");
+            }),
+          ),
+          { global: true },
+        ),
+      ).pipe(Layer.provideMerge(dynamicTransport), Layer.provide(dynamicResolver));
+
+      yield* HttpRouter.serve(dynamicRoutes, {
+        disableListenLog: true,
+        disableLogger: true,
+      }).pipe(Layer.build);
+      const client = yield* HttpClient.HttpClient;
+
+      const listFor = (actor: string) =>
+        Effect.gen(function* () {
+          const init = yield* client.post("/mcp", {
+            headers: {
+              accept: "application/json, text/event-stream",
+              "x-test-actor": actor,
+              "mcp-protocol-version": "2025-06-18",
+            },
+            body: HttpBody.jsonUnsafe({
+              jsonrpc: "2.0",
+              id: 1,
+              method: "initialize",
+              params: {
+                protocolVersion: "2025-06-18",
+                capabilities: {},
+                clientInfo: { name: "test", version: "1" },
+              },
+            }),
+          });
+          expect(init.status).toBe(200);
+          const session = init.headers["mcp-session-id"]!;
+          const res = yield* client.post("/mcp", {
+            headers: {
+              accept: "application/json, text/event-stream",
+              "x-test-actor": actor,
+              "mcp-protocol-version": "2025-06-18",
+              "mcp-session-id": session,
+            },
+            body: HttpBody.jsonUnsafe({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
+          });
+          expect(res.status).toBe(200);
+          const rawText = yield* res.text;
+          const body = JSON.parse(rawText) as {
+            result?: {
+              tools: Array<{
+                name: string;
+                inputSchema?: { properties?: Record<string, unknown> };
+              }>;
+            };
+          };
+          expect(body.result, rawText).toBeDefined();
+          return body.result!.tools;
+        });
+
+      // Subagent vs parent
+      const parentTools = (yield* listFor("parent-verified")).map((t) => t.name);
+      const subagentTools = (yield* listFor("subagent")).map((t) => t.name);
+      expect(parentTools).toContain("host_parent_only");
+      expect(subagentTools).not.toContain("host_parent_only");
+
+      // Forge vs non-forge
+      const forgeOnTools = (yield* listFor("forge-on")).map((t) => t.name);
+      const forgeOffTools = (yield* listFor("parent-verified")).map((t) => t.name);
+      expect(forgeOnTools).toContain("host_forge_only");
+      expect(forgeOffTools).not.toContain("host_forge_only");
+
+      // Equal grants with different workspace validity
+      expect(parentTools).toContain("scient_sources_list");
+      expect(subagentTools).not.toContain("scient_sources_list");
+
+      // Outside vs thread: outside client gets projectId injected; thread does not
+      const threadSources = (yield* listFor("parent-verified")).find(
+        (t) => t.name === "scient_sources_list",
+      );
+      const outsideSources = (yield* listFor("outside-sources")).find(
+        (t) => t.name === "scient_sources_list",
+      );
+      expect(outsideSources?.inputSchema?.properties).toHaveProperty("projectId");
+      expect(threadSources?.inputSchema?.properties).not.toHaveProperty("projectId");
+
+      // Failed-then-recovered workspace discovery is never cached as a failure
+      expect((yield* listFor("recovery-thread")).map((t) => t.name)).not.toContain(
+        "scient_sources_list",
+      );
+      workspaceFails = false;
+      expect((yield* listFor("recovery-thread")).map((t) => t.name)).toContain(
+        "scient_sources_list",
+      );
+
+      // Post-tool_search expansion updates tools/list on the same session
+      expect((yield* listFor("deferred-session")).map((t) => t.name)).not.toContain("host_status");
+      yield* exposure.search("deferred-session", "host_status", { mode: "deferred" });
+      expect((yield* listFor("deferred-session")).map((t) => t.name)).toContain("host_status");
+    }).pipe(
+      Effect.provide(Layer.mergeAll(NodeHttpServer.layerTest, NodeCrypto.layer)),
+      Effect.scoped,
+    ),
+);
+
+it("memoizes standard and outside tool copy transforms per projected tool object", () => {
+  let calls = 0;
+  const copyTool = makeScientToolCopyCache((tool) => {
+    calls += 1;
+    return { ...tool };
+  });
+  const projected = {
+    name: "scient_sources_list",
+    description: "T3 Code sources",
+    inputSchema: { type: "object", properties: { limit: { type: "number" } } },
+  };
+
+  const firstStandard = copyTool(projected, false);
+  const secondStandard = copyTool(projected, false);
+  expect(secondStandard).toBe(firstStandard);
+  expect(calls).toBe(1);
+
+  const firstOutside = copyTool(projected, true);
+  const secondOutside = copyTool(projected, true);
+  expect(secondOutside).toBe(firstOutside);
+  expect(firstOutside).not.toBe(firstStandard);
+  expect(firstOutside.inputSchema.properties).toHaveProperty("projectId");
+  expect(firstStandard.inputSchema.properties).not.toHaveProperty("projectId");
+  expect(calls).toBe(2);
 });

@@ -9,6 +9,7 @@
   ],
   "ownedFiles": [
     "apps/server/src/mcp/ScientMcpInvocation.ts",
+    "apps/server/src/mcp/ScientMcpProtocol.ts",
     "apps/server/src/mcp/ScientOperationCatalog.ts",
     "apps/server/src/provider/ScientAwareness.ts",
     "apps/server/src/provider/ScientToolProjection.ts",

@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest";
 
 import type { McpCapability } from "../mcp/McpInvocationContext.ts";
+import { scientMcpInstructions } from "../mcp/ScientMcpProtocol.ts";
 import { buildCodexAdditionalContext } from "./CodexDeveloperInstructions.ts";
 import { buildScientAwareness } from "./ScientAwareness.ts";
 import { SCIENT_ORCHESTRATION_INSTRUCTIONS } from "./ScientProviderInstructions.ts";
@@ -15,6 +16,16 @@ const ALL_AWARENESS_CAPABILITIES: ReadonlySet<McpCapability> = new Set([
   "skills:read",
   "sources:read",
   "accounts",
+]);
+
+const ALL_GREETING_CAPABILITIES: ReadonlySet<McpCapability> = new Set([
+  ...ALL_AWARENESS_CAPABILITIES,
+  "whatsapp",
+  "transcription",
+  "orchestration",
+  "pull-requests",
+  "issues",
+  "worktree",
 ]);
 
 const utf8Bytes = (text: string) => Buffer.byteLength(text, "utf8");
@@ -32,6 +43,9 @@ it("Scient agent context matches the committed budget", () => {
   const measured = {
     scientAwarenessAllCapabilitiesBytes: utf8Bytes(
       buildScientAwareness(ALL_AWARENESS_CAPABILITIES),
+    ),
+    scientMcpInstructionsAllCapabilitiesBytes: utf8Bytes(
+      scientMcpInstructions(ALL_GREETING_CAPABILITIES),
     ),
     scientOrchestrationBytes: utf8Bytes(SCIENT_ORCHESTRATION_INSTRUCTIONS),
     codexAdditionalContextAllCapabilitiesBytes: utf8Bytes(
