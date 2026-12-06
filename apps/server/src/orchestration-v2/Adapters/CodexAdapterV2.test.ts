@@ -2815,6 +2815,28 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                   params: { threadId: nativeThreadId, requestId: 22 },
                 },
               },
+              {
+                type: "expect_outbound",
+                frame: {
+                  id: 4,
+                  method: "thread/unsubscribe",
+                  params: { threadId: nativeThreadId },
+                },
+              },
+              {
+                type: "emit_inbound",
+                frame: {
+                  id: 4,
+                  result: { status: "unsubscribed" },
+                },
+              },
+              {
+                type: "emit_inbound",
+                frame: {
+                  method: "thread/closed",
+                  params: { threadId: nativeThreadId },
+                },
+              },
             ],
           }),
           (event) =>
@@ -2852,9 +2874,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
 
         yield* harness.firstTerminal;
         yield* Deferred.await(resolvedDelivered);
-        // Yield so the post-turn serverRequest/resolved interrupt hook runs if it is going to.
-        yield* Effect.yieldNow;
-        yield* Effect.yieldNow;
+        // Unloading waits for thread/closed strictly after protocol.ts has joined
+        // serverRequest/resolved's FiberMap.remove + Effect.onInterrupt handler.
+        yield* harness.runtime.unloadThread!({ providerThread: harness.providerThread });
 
         const terminalIdx = observed.findIndex((event) => event.type === "turn.terminal");
         assert.isAbove(terminalIdx, -1);

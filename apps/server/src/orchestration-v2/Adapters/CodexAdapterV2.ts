@@ -1795,6 +1795,9 @@ type PendingCodexRuntimeRequest =
       readonly type: "approval";
       readonly requestKind: ProviderRequestKind;
       readonly decision: Deferred.Deferred<ProviderApprovalDecision, never>;
+      // SCIENT-FORK:START — atomic settlement claim shared with elicitation cancellation.
+      readonly claimResponse?: () => boolean;
+      // SCIENT-FORK:END
     }
   | {
       readonly type: "user_input";
@@ -7314,19 +7317,25 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               options: described.options,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
-            // SCIENT-FORK:START — idempotent cancellation shared by onInterrupt and finalizeCodexTurn.
+            // SCIENT-FORK:START — atomic settlement shared by response, onInterrupt, and finalizeCodexTurn.
             const requestKey = String(artifacts.request.id);
-            let elicitationSettled = false;
+            let settlement: "open" | "responded" | "cancelled" = "open";
             const clearOpenElicitation = () => {
               const turnEntries = openElicitationsByTurn.get(context.nativeTurnId);
               if (turnEntries === undefined) return;
               turnEntries.delete(requestKey);
               if (turnEntries.size === 0) openElicitationsByTurn.delete(context.nativeTurnId);
             };
+            const claimResponse = () => {
+              if (settlement !== "open") return false;
+              settlement = "responded";
+              clearOpenElicitation();
+              return true;
+            };
             const cancelElicitation = Effect.fnUntraced(
               function* (at: DateTime.Utc) {
-                if (elicitationSettled || (yield* Deferred.isDone(decision))) return;
-                elicitationSettled = true;
+                if (settlement !== "open") return;
+                settlement = "cancelled";
                 clearOpenElicitation();
                 yield* Ref.update(pendingRuntimeRequests, (current) => {
                   if (!current.has(requestKey)) return current;
@@ -7368,6 +7377,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 type: "approval",
                 requestKind: "mcp-elicitation",
                 decision,
+                // SCIENT-FORK:START — bind atomic response claim to this elicitation.
+                claimResponse,
+                // SCIENT-FORK:END
               });
               return updated;
             });
@@ -7395,7 +7407,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               ),
               Effect.ensuring(
                 Effect.sync(() => {
-                  elicitationSettled = true;
+                  if (settlement === "open") settlement = "responded";
                   clearOpenElicitation();
                 }),
               ),
@@ -10300,6 +10312,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   ),
                 });
               }
+              // SCIENT-FORK:START — atomically race response against turn-end/interrupt elicitation cancellation.
+              if (pending.claimResponse !== undefined && !pending.claimResponse()) {
+                return yield* new ProviderAdapter.ProviderAdapterRuntimeRequestResponseError({
+                  driver: CODEX_PROVIDER,
+                  requestId: requestInput.requestId,
+                  cause: toProtocolError(
+                    `No pending Codex runtime request ${requestInput.requestId}.`,
+                  ),
+                });
+              }
+              // SCIENT-FORK:END
               yield* Deferred.succeed(pending.decision, requestInput.decision);
             },
             (effect, requestInput) =>
