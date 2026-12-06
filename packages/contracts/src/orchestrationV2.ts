@@ -2314,6 +2314,10 @@ export const OrchestrationV2TurnItem = Schema.Union([
     fullAccessOverride: Schema.optional(ProviderApprovalFullAccessOverride),
     appName: Schema.optional(Schema.String),
     pushHooks: Schema.optional(ProviderApprovalPushHooks),
+    // SCIENT-FORK:START — URL-mode MCP elicitation carries a validated link and correlation id.
+    url: Schema.optional(Schema.String),
+    elicitationId: Schema.optional(Schema.String),
+    // SCIENT-FORK:END
     options: Schema.optional(Schema.Array(ProviderApprovalOption)),
   }),
   Schema.Struct({
@@ -3271,6 +3275,10 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     fullAccessOverride: Schema.optional(ProviderApprovalFullAccessOverride),
     appName: Schema.optional(Schema.String),
     pushHooks: Schema.optional(ProviderApprovalPushHooks),
+    // SCIENT-FORK:START — URL-mode MCP elicitation carries a validated link and correlation id.
+    url: Schema.optional(Schema.String),
+    elicitationId: Schema.optional(Schema.String),
+    // SCIENT-FORK:END
     options: Schema.optional(Schema.Array(ProviderApprovalOption)),
   }),
   Schema.Struct({

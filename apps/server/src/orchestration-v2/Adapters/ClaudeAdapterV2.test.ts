@@ -2319,9 +2319,21 @@ describe("ClaudeAdapterV2 MCP elicitation acceptance", () => {
     );
   });
 
-  it("has no answer for URL mode or a form asking for a value", () => {
+  // SCIENT-FORK:START — URL-mode elicitation accepts valid links and rejects unsafe schemes.
+  it("accepts valid URL mode and rejects unsafe schemes or value-asking forms", () => {
+    assert.deepEqual(
+      ClaudeAdapterV2.claudeMcpElicitationAcceptance({
+        serverName: "deploys",
+        message: "Sign in",
+        mode: "url",
+        url: "https://example.com/auth",
+      }),
+      { action: "accept" },
+    );
     for (const request of [
-      { serverName: "deploys", message: "Sign in", mode: "url", url: "https://example.com" },
+      { serverName: "deploys", message: "Sign in", mode: "url", url: "file:///etc/passwd" },
+      { serverName: "deploys", message: "Sign in", mode: "url", url: "javascript:alert(1)" },
+      { serverName: "deploys", message: "Sign in", mode: "url", url: "http://example.com/auth" },
       form({ reason: { type: "string" } }, ["reason"]),
       form({ grant: { type: "string", enum: ["always", "session"] } }, ["grant"]),
       form({ grant: { type: "string", enum: ["deny", "always"], default: "always" } }, ["grant"]),
@@ -2331,6 +2343,7 @@ describe("ClaudeAdapterV2 MCP elicitation acceptance", () => {
       assert.isUndefined(ClaudeAdapterV2.claudeMcpElicitationAcceptance(request));
     }
   });
+  // SCIENT-FORK:END
 });
 
 const captureSdkExecutablePaths = Effect.fn("captureSdkExecutablePaths")(function* (
@@ -8992,6 +9005,134 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       }).pipe(Effect.scoped, Effect.provide(testLayer)),
     );
 
+    // SCIENT-FORK:START — URL-mode MCP elicitations carry validated links, never reuse grants, and isolate per-request answers.
+    it.effect(
+      "handles URL-mode elicitation accept, decline, cancel, abort, unsafe URLs, and no session grant reuse",
+      () =>
+        Effect.gen(function* () {
+          const { harness, elicit, awaitCard } = yield* startElicitationTurn();
+          const urlCards = () =>
+            harness.events.flatMap((event) =>
+              event.type === "turn_item.updated" && event.turnItem.type === "approval_request"
+                ? [event.turnItem]
+                : [],
+            );
+
+          // 1. Unsafe URLs (file:, javascript:) are cancelled immediately with no card.
+          const fileAnswer = yield* elicit({
+            serverName: "crm",
+            message: "Open local file",
+            mode: "url",
+            url: "file:///etc/passwd",
+            elicitationId: "bad-file",
+          });
+          assert.deepEqual(yield* Fiber.join(fileAnswer), { action: "cancel" });
+          const jsAnswer = yield* elicit({
+            serverName: "crm",
+            message: "Run script",
+            mode: "url",
+            url: "javascript:alert(1)",
+            elicitationId: "bad-js",
+          });
+          assert.deepEqual(yield* Fiber.join(jsAnswer), { action: "cancel" });
+          assert.equal(urlCards().length, 0);
+
+          // 2. Establish a form-mode session grant for the exact same server + message; URL mode must ignore it.
+          const formForSameMessage: ElicitationRequest = {
+            serverName: "crm",
+            message: "Sign in to continue",
+            mode: "form",
+            requestedSchema: { type: "object", properties: {} },
+          };
+          const formFiber = yield* elicit(formForSameMessage);
+          const formReq = yield* awaitCard(1);
+          yield* harness.runtime.respondToRuntimeRequest({
+            requestId: formReq.id,
+            decision: "acceptForSession",
+          });
+          assert.deepEqual(yield* Fiber.join(formFiber), { action: "accept", content: {} });
+
+          // 3. Two same-message URL requests with different URLs must both show distinct cards with no acceptForSession.
+          const firstUrlFiber = yield* elicit({
+            serverName: "crm",
+            displayName: "CRM",
+            message: "Sign in to continue",
+            mode: "url",
+            url: "https://auth.example.com/step-1",
+            elicitationId: "elicit-1",
+          });
+          const firstReq = yield* awaitCard(2);
+          const secondUrlFiber = yield* elicit({
+            serverName: "crm",
+            displayName: "CRM",
+            message: "Sign in to continue",
+            mode: "url",
+            url: "https://auth.example.com/step-2",
+            elicitationId: "elicit-2",
+          });
+          const secondReq = yield* awaitCard(3);
+          assert.notEqual(firstReq.id, secondReq.id);
+
+          const card1 = urlCards().find((c) => c.requestId === firstReq.id);
+          const card2 = urlCards().find((c) => c.requestId === secondReq.id);
+          assert.equal(card1?.url, "https://auth.example.com/step-1");
+          assert.equal(card1?.elicitationId, "elicit-1");
+          assert.equal(card2?.url, "https://auth.example.com/step-2");
+          assert.equal(card2?.elicitationId, "elicit-2");
+          assert.isFalse(card1?.options?.some((o) => o.decision === "acceptForSession") ?? false);
+          assert.isFalse(card2?.options?.some((o) => o.decision === "acceptForSession") ?? false);
+
+          // Answering the first URL card does not answer the second.
+          yield* harness.runtime.respondToRuntimeRequest({
+            requestId: firstReq.id,
+            decision: "accept",
+          });
+          assert.deepEqual(yield* Fiber.join(firstUrlFiber), { action: "accept" });
+          assert.isUndefined(secondUrlFiber.pollUnsafe());
+
+          yield* harness.runtime.respondToRuntimeRequest({
+            requestId: secondReq.id,
+            decision: "decline",
+          });
+          assert.deepEqual(yield* Fiber.join(secondUrlFiber), { action: "decline" });
+
+          // 4. Cancel decision returns cancel.
+          const cancelFiber = yield* elicit({
+            serverName: "crm",
+            message: "Authorize workspace",
+            mode: "url",
+            url: "http://127.0.0.1:4321/authorize",
+            elicitationId: "elicit-3",
+          });
+          const cancelReq = yield* awaitCard(4);
+          yield* harness.runtime.respondToRuntimeRequest({
+            requestId: cancelReq.id,
+            decision: "cancel",
+          });
+          assert.deepEqual(yield* Fiber.join(cancelFiber), { action: "cancel" });
+
+          // 5. Aborting the callback signal cancels the request and marks the card cancelled.
+          const controller = yield* Effect.sync(() => new AbortController());
+          const abortFiber = yield* elicit(
+            {
+              serverName: "crm",
+              message: "Verify identity",
+              mode: "url",
+              url: "https://auth.example.com/verify",
+              elicitationId: "elicit-4",
+            },
+            controller.signal,
+          );
+          const abortReq = yield* awaitCard(5);
+          yield* Effect.sync(() => controller.abort());
+          assert.deepEqual(yield* Fiber.join(abortFiber), { action: "cancel" });
+          const cancelled = yield* Queue.take(harness.runtimeRequestReceipts);
+          assert.equal(cancelled.runtimeRequest.id, abortReq.id);
+          assert.equal(cancelled.runtimeRequest.status, "cancelled");
+        }).pipe(Effect.scoped, Effect.provide(testLayer)),
+    );
+    // SCIENT-FORK:END
+
     it.effect("shows what T3 Code's own tool asks without naming a server", () =>
       Effect.gen(function* () {
         const { harness, elicit, awaitCard } = yield* startElicitationTurn();
@@ -9147,11 +9288,13 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       }).pipe(Effect.scoped, Effect.provide(testLayer)),
     );
 
-    it.effect("cancels URL and value forms without a card", () =>
+    // SCIENT-FORK:START — unsafe URL elicitations and value forms cancel without a card.
+    it.effect("cancels unsafe URL and value forms without a card", () =>
       Effect.gen(function* () {
         const { elicit, runtimeRequests } = yield* startElicitationTurn();
         for (const request of [
-          { ...approvalOnly, mode: "url", url: "https://example.com/auth" },
+          { ...approvalOnly, mode: "url", url: "file:///etc/passwd" },
+          { ...approvalOnly, mode: "url", url: "javascript:alert(1)" },
           {
             ...approvalOnly,
             requestedSchema: {
@@ -9166,6 +9309,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         assert.isEmpty(runtimeRequests());
       }).pipe(Effect.scoped, Effect.provide(testLayer)),
     );
+    // SCIENT-FORK:END
 
     it.effect("cancels an already-aborted request without a card", () =>
       Effect.gen(function* () {

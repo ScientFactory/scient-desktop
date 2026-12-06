@@ -2663,6 +2663,258 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
   );
 
+  // SCIENT-FORK:START — URL-mode MCP elicitations never auto-accept in full-access, reject unsafe URLs, and isolate same-message cards.
+  it.effect(
+    "shows URL-mode MCP elicitations even in full-access, rejects unsafe schemes, and handles accept/decline/cancel",
+    () =>
+      Effect.gen(function* () {
+        const nativeThreadId = "mcp-url-elicitation-thread";
+        const nativeTurnId = "mcp-url-elicitation-turn";
+        const prompt = "Connect CRM.";
+        const pending = yield* Queue.unbounded<OrchestrationV2RuntimeRequest>();
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: "mcp-url-elicitation-full-access",
+            entries: [
+              ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt }),
+              // Unsafe URLs (file:, javascript:) are immediately cancelled without showing a card.
+              {
+                type: "emit_inbound",
+                frame: {
+                  id: 10,
+                  method: "mcpServer/elicitation/request",
+                  params: {
+                    threadId: nativeThreadId,
+                    turnId: nativeTurnId,
+                    serverName: "crm",
+                    mode: "url",
+                    elicitationId: "bad-file",
+                    message: "Open local file",
+                    url: "file:///etc/passwd",
+                  },
+                },
+              },
+              { type: "expect_outbound", frame: { id: 10, result: { action: "cancel" } } },
+              {
+                type: "emit_inbound",
+                frame: {
+                  id: 11,
+                  method: "mcpServer/elicitation/request",
+                  params: {
+                    threadId: nativeThreadId,
+                    turnId: nativeTurnId,
+                    serverName: "crm",
+                    mode: "url",
+                    elicitationId: "bad-js",
+                    message: "Run script",
+                    url: "javascript:alert(1)",
+                  },
+                },
+              },
+              { type: "expect_outbound", frame: { id: 11, result: { action: "cancel" } } },
+              // Two same-message requests with different URLs must both prompt even in full-access.
+              {
+                type: "emit_inbound",
+                frame: {
+                  id: 12,
+                  method: "mcpServer/elicitation/request",
+                  params: {
+                    threadId: nativeThreadId,
+                    turnId: nativeTurnId,
+                    serverName: "crm",
+                    mode: "url",
+                    elicitationId: "elicit-1",
+                    message: "Sign in to CRM",
+                    url: "https://auth.example.com/step-1",
+                  },
+                },
+              },
+              {
+                type: "emit_inbound",
+                frame: {
+                  id: 13,
+                  method: "mcpServer/elicitation/request",
+                  params: {
+                    threadId: nativeThreadId,
+                    turnId: nativeTurnId,
+                    serverName: "crm",
+                    mode: "url",
+                    elicitationId: "elicit-2",
+                    message: "Sign in to CRM",
+                    url: "https://auth.example.com/step-2",
+                  },
+                },
+              },
+              { type: "expect_outbound", frame: { id: 12, result: { action: "accept" } } },
+              { type: "expect_outbound", frame: { id: 13, result: { action: "decline" } } },
+              {
+                type: "emit_inbound",
+                frame: {
+                  id: 14,
+                  method: "mcpServer/elicitation/request",
+                  params: {
+                    threadId: nativeThreadId,
+                    turnId: nativeTurnId,
+                    serverName: "crm",
+                    mode: "url",
+                    elicitationId: "elicit-3",
+                    message: "Confirm loopback login",
+                    url: "http://127.0.0.1:4321/callback",
+                  },
+                },
+              },
+              { type: "expect_outbound", frame: { id: 14, result: { action: "cancel" } } },
+              {
+                type: "emit_inbound",
+                frame: {
+                  method: "turn/completed",
+                  params: {
+                    threadId: nativeThreadId,
+                    turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                  },
+                },
+              },
+            ],
+          }),
+          (event) =>
+            event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending"
+              ? Queue.offer(pending, event.runtimeRequest)
+              : Effect.void,
+        );
+        const turnInput = makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("mcp-url-elicitation-attempt"),
+          text: prompt,
+        });
+        yield* harness.runtime.startTurn({
+          ...turnInput,
+          runtimePolicy: { ...turnInput.runtimePolicy, runtimeMode: "full-access" },
+        });
+
+        const req1 = yield* Queue.take(pending);
+        const req2 = yield* Queue.take(pending);
+        assert.equal(req1.kind, "mcp-elicitation");
+        assert.equal(req2.kind, "mcp-elicitation");
+        assert.notEqual(req1.id, req2.id);
+
+        const cards = harness.events.flatMap((event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "approval_request"
+            ? [event.turnItem]
+            : [],
+        );
+        const card1 = cards.find((c) => c.requestId === req1.id);
+        const card2 = cards.find((c) => c.requestId === req2.id);
+        assert.equal(card1?.url, "https://auth.example.com/step-1");
+        assert.equal(card1?.elicitationId, "elicit-1");
+        assert.equal(card2?.url, "https://auth.example.com/step-2");
+        assert.equal(card2?.elicitationId, "elicit-2");
+        assert.isFalse(
+          card1?.options?.some(
+            (o) => o.decision === "acceptForSession" || o.decision === "acceptAlways",
+          ) ?? false,
+        );
+
+        yield* harness.runtime.respondToRuntimeRequest({ requestId: req1.id, decision: "accept" });
+        yield* harness.runtime.respondToRuntimeRequest({ requestId: req2.id, decision: "decline" });
+
+        const req3 = yield* Queue.take(pending);
+        yield* harness.runtime.respondToRuntimeRequest({ requestId: req3.id, decision: "cancel" });
+
+        yield* harness.firstTerminal;
+        assert.deepEqual(
+          harness.terminalEvents().map((event) => event.status),
+          ["completed"],
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
+  it.effect(
+    "cancels an open URL-mode MCP elicitation card when the Codex session disconnects",
+    () =>
+      Effect.gen(function* () {
+        const nativeThreadId = "mcp-url-abort-thread";
+        const nativeTurnId = "mcp-url-abort-turn";
+        const prompt = "Connect CRM.";
+        const pending = yield* Queue.unbounded<OrchestrationV2RuntimeRequest>();
+        const cancelled = yield* Queue.unbounded<OrchestrationV2RuntimeRequest>();
+        const sessionScope = yield* Scope.make();
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: "mcp-url-elicitation-abort",
+            entries: [
+              ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt }),
+              {
+                type: "emit_inbound",
+                frame: {
+                  id: 20,
+                  method: "mcpServer/elicitation/request",
+                  params: {
+                    threadId: nativeThreadId,
+                    turnId: nativeTurnId,
+                    serverName: "crm",
+                    mode: "url",
+                    elicitationId: "elicit-abort",
+                    message: "Sign in to CRM",
+                    url: "https://auth.example.com/abort",
+                  },
+                },
+              },
+            ],
+          }),
+          (event) =>
+            event.type === "runtime_request.updated"
+              ? event.runtimeRequest.status === "pending"
+                ? Queue.offer(pending, event.runtimeRequest)
+                : event.runtimeRequest.status === "cancelled"
+                  ? Queue.offer(cancelled, event.runtimeRequest)
+                  : Effect.void
+              : Effect.void,
+        ).pipe(Scope.provide(sessionScope));
+        const turnInput = makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("mcp-url-abort-attempt"),
+          text: prompt,
+        });
+        yield* harness.runtime.startTurn(turnInput);
+
+        const req = yield* Queue.take(pending);
+        assert.equal(req.kind, "mcp-elicitation");
+        yield* Scope.close(sessionScope, Exit.void);
+
+        // Once the session stops/disconnects, the pending request is cleaned up and cannot be answered.
+        const late = yield* Effect.flip(
+          harness.runtime.respondToRuntimeRequest({ requestId: req.id, decision: "accept" }),
+        );
+        assert.include(String(late.cause), "No pending Codex runtime request");
+        void cancelled;
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+  // SCIENT-FORK:END
+
   it.effect.each([
     { name: "dangerous command", networkApprovalContext: undefined, asks: false },
     {

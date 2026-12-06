@@ -71,6 +71,9 @@ import {
   type ClaudeModelLedger,
 } from "../../provider/ClaudeTurnTokenUsage.ts";
 import { toMcpElicitationResponse } from "../../provider/CodexMcpElicitation.ts";
+// SCIENT-FORK:START — URL-mode MCP elicitation validation.
+import { validateMcpElicitationUrl } from "../../provider/CodexMcpElicitation.ts";
+// SCIENT-FORK:END
 import {
   type CanUseTool,
   type ElicitationRequest,
@@ -5485,7 +5488,12 @@ const withoutSchemaDefaults = (schema: Record<string, unknown>): Record<string, 
 export function claudeMcpElicitationAcceptance(
   request: ElicitationRequest,
 ): ElicitationResult | undefined {
-  if (request.mode === "url" || request.requestedSchema === undefined) return undefined;
+  // SCIENT-FORK:START — URL-mode elicitation validates the link strictly and accepts without form content.
+  if (request.mode === "url") {
+    return validateMcpElicitationUrl(request.url) !== undefined ? { action: "accept" } : undefined;
+  }
+  if (request.requestedSchema === undefined) return undefined;
+  // SCIENT-FORK:END
   const response = toMcpElicitationResponse(
     { mode: "form", requestedSchema: withoutSchemaDefaults(request.requestedSchema) },
     "accept",
@@ -10796,6 +10804,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           readonly prompt?: string;
           readonly appName?: string;
           readonly pushHooks?: ProviderApprovalPushHooks | undefined;
+          // SCIENT-FORK:START — URL-mode MCP elicitation fields.
+          readonly url?: string | undefined;
+          readonly elicitationId?: string | undefined;
+          // SCIENT-FORK:END
           readonly options?: ReadonlyArray<ProviderApprovalOption>;
           readonly presentation?: ReturnType<typeof claudeApprovalPresentation>;
 
@@ -10890,6 +10902,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   ...(input.prompt === undefined ? {} : { prompt: input.prompt }),
                   ...(input.appName === undefined ? {} : { appName: input.appName }),
                   ...(input.pushHooks === undefined ? {} : { pushHooks: input.pushHooks }),
+                  // SCIENT-FORK:START — URL-mode MCP elicitation fields.
+                  ...(input.url === undefined ? {} : { url: input.url }),
+                  ...(input.elicitationId === undefined
+                    ? {}
+                    : { elicitationId: input.elicitationId }),
+                  // SCIENT-FORK:END
                   ...(input.options === undefined ? {} : { options: input.options }),
                   ...input.presentation,
                 }
@@ -14964,15 +14982,19 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             request.serverName === CLAUDE_T3_MCP_SERVER
               ? yield* mcpSessions.findApprovalRequest(context.input.threadId, request.message)
               : undefined;
+          // SCIENT-FORK:START — URL-mode elicitations never read/write session grants and carry
+          // their validated URL + correlation id on the approval card.
+          const isUrlMode = request.mode === "url";
+          const validatedUrl = isUrlMode ? validateMcpElicitationUrl(request.url) : undefined;
           const grantKey = `${request.serverName}\u0000${request.message}`;
-          // T3 Code asks only when a person has to answer, so its own request is never answered
-          // from an earlier answer and offers none to remember.
           if (
+            !isUrlMode &&
             ownRequest === undefined &&
             (yield* Ref.get(mcpElicitationSessionGrants)).has(grantKey)
           ) {
             return acceptance;
           }
+          // SCIENT-FORK:END
           // The CLI waits on this answer, so a turn held for its prompt echo
           // must show its output now, as canUseTool does.
           if (context.heldRootFrames.length > 0) {
@@ -14992,12 +15014,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(ownRequest === undefined
               ? { appName: request.displayName ?? request.title ?? request.serverName }
               : { pushHooks: ownRequest.pushHooks }),
+            // SCIENT-FORK:START — URL-mode cards carry their validated link and never offer session persistence.
+            ...(validatedUrl === undefined ? {} : { url: validatedUrl.url }),
+            ...(isUrlMode && request.elicitationId !== undefined
+              ? { elicitationId: request.elicitationId }
+              : {}),
             options:
-              ownRequest === undefined
+              ownRequest === undefined && !isUrlMode
                 ? CLAUDE_MCP_ELICITATION_OPTIONS
                 : CLAUDE_MCP_ELICITATION_OPTIONS.filter(
                     (option) => option.decision !== "acceptForSession",
                   ),
+            // SCIENT-FORK:END
           });
           const decision = yield* Deferred.make<ClaudeApprovalResponse>();
           yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -15077,11 +15105,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             );
           }
           if (resolved === "acceptForSession") {
-            if (ownRequest === undefined) {
+            // SCIENT-FORK:START — URL-mode elicitations must never persist into session grants.
+            if (ownRequest === undefined && !isUrlMode) {
               yield* Ref.update(mcpElicitationSessionGrants, (current) =>
                 new Set(current).add(grantKey),
               );
             }
+            // SCIENT-FORK:END
             return acceptance;
           }
           // Never null: the SDK reads null as answered out of band and leaves

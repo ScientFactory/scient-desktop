@@ -169,6 +169,9 @@ import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstru
 import {
   describeMcpElicitation,
   toMcpElicitationResponse,
+  // SCIENT-FORK:START — URL-mode MCP elicitation validation.
+  validateMcpElicitationUrl,
+  // SCIENT-FORK:END
 } from "../../provider/CodexMcpElicitation.ts";
 import {
   codexHomeLaunchArgs,
@@ -5638,6 +5641,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           readonly reason?: string | null | undefined;
           readonly appName?: string;
           readonly pushHooks?: ProviderApprovalPushHooks | undefined;
+          // SCIENT-FORK:START — URL-mode MCP elicitation fields.
+          readonly url?: string | undefined;
+          readonly elicitationId?: string | undefined;
+          // SCIENT-FORK:END
           readonly options?: ReadonlyArray<ProviderApprovalOption>;
         }) {
           const createdAt = yield* DateTime.now;
@@ -5724,6 +5731,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             ...(reason === undefined ? {} : { reason }),
             ...(input.appName === undefined ? {} : { appName: input.appName }),
             ...(input.pushHooks === undefined ? {} : { pushHooks: input.pushHooks }),
+            // SCIENT-FORK:START — URL-mode MCP elicitation fields.
+            ...(input.url === undefined ? {} : { url: input.url }),
+            ...(input.elicitationId === undefined ? {} : { elicitationId: input.elicitationId }),
+            // SCIENT-FORK:END
             ...(input.options === undefined ? {} : { options: input.options }),
           };
           return { node, request, turnItem };
@@ -7235,14 +7246,18 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const ownRequest = CODEX_T3_MCP_SERVERS.has(payload.serverName)
               ? yield* mcpSessions.findApprovalRequest(context.input.threadId, payload.message)
               : undefined;
-            // T3 Code asks only when a person has to answer, so its own request is never
-            // answered here: a turn's runtime mode alone does not say the thread is in Full access.
+            // SCIENT-FORK:START — URL-mode elicitations must never auto-accept in full-access
+            // because the server must not hear "accept" for a link the user never opened.
+            const validatedUrl =
+              payload.mode === "url" ? validateMcpElicitationUrl(payload.url) : undefined;
             if (
               ownRequest === undefined &&
+              payload.mode !== "url" &&
               context.input.runtimePolicy.runtimeMode === "full-access"
             ) {
               return acceptance;
             }
+            // SCIENT-FORK:END
 
             const nativeRequestId =
               payload.mode === "url"
@@ -7259,6 +7274,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               ...(ownRequest === undefined
                 ? { appName: described.appName }
                 : { pushHooks: ownRequest.pushHooks }),
+              // SCIENT-FORK:START — propagate validated URL and correlation id for link-mode cards.
+              ...(validatedUrl === undefined ? {} : { url: validatedUrl.url }),
+              ...(payload.mode === "url" ? { elicitationId: payload.elicitationId } : {}),
+              // SCIENT-FORK:END
               options: described.options,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
@@ -7289,6 +7308,34 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             });
 
             const resolved = yield* Deferred.await(decision).pipe(
+              // SCIENT-FORK:START — mark pending elicitation cards dead on disconnect/stop/abort.
+              Effect.onInterrupt(() =>
+                Effect.gen(function* () {
+                  const now = yield* DateTime.now;
+                  yield* emitProviderEvent({
+                    type: "node.updated",
+                    driver: CODEX_PROVIDER,
+                    node: { ...artifacts.node, status: "cancelled", completedAt: now },
+                  });
+                  yield* emitProviderEvent({
+                    type: "turn_item.updated",
+                    driver: CODEX_PROVIDER,
+                    turnItem: {
+                      ...artifacts.turnItem,
+                      status: "cancelled",
+                      completedAt: now,
+                      updatedAt: now,
+                    },
+                  });
+                  yield* emitProviderEvent({
+                    type: "runtime_request.updated",
+                    driver: CODEX_PROVIDER,
+                    threadId: artifacts.node.threadId,
+                    runtimeRequest: { ...artifacts.request, status: "cancelled", resolvedAt: now },
+                  });
+                }).pipe(Effect.ignore),
+              ),
+              // SCIENT-FORK:END
               Effect.ensuring(
                 Ref.update(pendingRuntimeRequests, (current) => {
                   const updated = new Map(current);
