@@ -1028,6 +1028,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
       { readonly token: number; readonly released: boolean }
     >();
     const mcpEntryLocks = new Map<string, Semaphore.Semaphore>();
+    // Connectors that timed out or failed earlier in this session are probed last on later turns.
+    const slowMcp = new Set<string>();
     let nextMcpEntryOwner = 0;
     let adapterClosed = false;
     const mcpEntryKey = (entry: { readonly name: string; readonly directory: string }) =>
@@ -4812,12 +4814,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
     // SCIENT-FORK:END
 
     // SCIENT-FORK:START — Scient Extensions connectors register like the thread's own server.
-    const addMcp = (
+    const CONNECTOR_STARTUP_BUDGET_MS = 5_000;
+    const CONNECTOR_MIN_ATTEMPT_MS = 500;
+    const CONNECTOR_SLOW_PROBE_MS = 1_000;
+    const addMcpOutcome = (
       entry: OpenCode2McpEntry,
       url: string,
       failure: string,
       timeout: Duration.Input = INVENTORY_TIMEOUT,
-    ) =>
+    ): Effect.Effect<"added" | "failed" | "timeout"> =>
       client.mcp
         .add({
           server: entry.name,
@@ -4830,10 +4835,25 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
           }),
         })
         .pipe(
-          Effect.timeout(timeout),
-          Effect.as(true),
-          Effect.catchCause((cause) => Effect.logWarning(failure, cause).pipe(Effect.as(false))),
+          Effect.as("added" as const),
+          Effect.catch((error) =>
+            Effect.logWarning(failure, error).pipe(Effect.as("failed" as const)),
+          ),
+          Effect.timeoutOption(timeout),
+          Effect.flatMap(
+            Option.match({
+              onSome: (outcome) => Effect.succeed(outcome),
+              onNone: () =>
+                Effect.logWarning(failure, { timedOut: true }).pipe(Effect.as("timeout" as const)),
+            }),
+          ),
         );
+    const addMcp = (
+      entry: OpenCode2McpEntry,
+      url: string,
+      failure: string,
+      timeout: Duration.Input = INVENTORY_TIMEOUT,
+    ) => addMcpOutcome(entry, url, failure, timeout).pipe(Effect.map((o) => o === "added"));
     // SCIENT-FORK:END
     /**
      * Registers the thread's MCP servers every turn, since idle Location
@@ -4946,8 +4966,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
       // Re-adding an unchanged config keeps its existing connection.
       let mcpAvailable = false;
       if (wanted !== undefined) {
-        // SCIENT-FORK:START — Scient Extensions connectors: concurrent add with 5s bounded startup
-        // wait, late background registration, and generation-checked race-free state.mcp updates.
+        // SCIENT-FORK:START — Scient Extensions connectors: OpenCode 2.x serializes MCP adds
+        // server-side and holds prompts while any MCP add is still pending. Register connectors
+        // sequentially inside one bounded 5s startup budget, aborting each timed-out add before
+        // sending the prompt so healthy connectors are never starved and prompts are never delayed.
         const fresh = !state.mcp.some((entry) => entry.name === wanted.name);
         mcpAvailable = yield* addMcp(
           wanted,
@@ -4962,7 +4984,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
             ? undefined
             : yield* mcpSession?.beginConnectorRegistration ?? Effect.undefined;
         const registered = new Set<string>();
-        let startupSettled = false;
         const isCurrentGeneration = () =>
           !adapterClosed &&
           threads.get(sessionId) === state &&
@@ -4983,38 +5004,64 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
                 ),
               }),
         );
-        const connectorScope = currentScope;
-        const connectorEntries = wanted.connectors.map((connector) => {
+        const nowMillis = Effect.map(DateTime.now, DateTime.toEpochMillis);
+        const registerOneConnector = Effect.fnUntraced(function* (
+          connector: (typeof wanted.connectors)[number],
+          attemptMs: number,
+        ) {
+          const key = mcpEntryKey(connector);
           const ownerToken = ++nextMcpEntryOwner;
           // A release this claim supersedes stays orphaned until this add holds the entry.
-          mcpEntryOwners.set(mcpEntryKey(connector), { token: ownerToken, released: false });
-          return { connector, ownerToken };
-        });
-        const connectorFibers = yield* Effect.forEach(
-          connectorEntries,
-          ({ connector, ownerToken }) =>
-            // The remote add, its ownership check and any stale removal share one per-entry
-            // lock, so an older generation's removal can never land after a newer add.
-            mcpEntryLock(connector)
-              .withPermits(1)(
+          mcpEntryOwners.set(key, { token: ownerToken, released: false });
+          const markOrphanIfUnheld = () => {
+            if (!state.mcp.some((entry) => mcpEntryKey(entry) === key)) {
+              orphanMcp.set(key, { name: connector.name, directory: connector.directory });
+            }
+          };
+          const result = yield* mcpEntryLock(connector)
+            .withPermits(1)(
+              Effect.uninterruptibleMask((restore) =>
                 Effect.gen(function* () {
-                  const key = mcpEntryKey(connector);
-                  if (mcpEntryOwners.get(key)?.token !== ownerToken) return;
-                  const added = yield* addMcp(
-                    connector,
-                    connector.url,
-                    `Could not add the ${connector.displayName} connector to OpenCode.`,
-                    "30 seconds",
+                  if (mcpEntryOwners.get(key)?.token !== ownerToken) return "skipped" as const;
+                  const outcome = yield* restore(
+                    addMcpOutcome(
+                      connector,
+                      connector.url,
+                      `Could not add the ${connector.displayName} connector to OpenCode.`,
+                      Duration.infinity,
+                    ),
+                  ).pipe(
+                    Effect.onInterrupt(() =>
+                      Effect.gen(function* () {
+                        yield* Effect.logWarning(
+                          `Could not add the ${connector.displayName} connector to OpenCode.`,
+                          { interrupted: true },
+                        );
+                        slowMcp.add(connector.url);
+                        const owner = mcpEntryOwners.get(key);
+                        if (owner?.token === ownerToken) {
+                          mcpEntryOwners.delete(key);
+                          markOrphanIfUnheld();
+                        } else if (owner?.released === true) {
+                          yield* removeOrphanMcp(connector);
+                        } else {
+                          markOrphanIfUnheld();
+                        }
+                      }),
+                    ),
                   );
                   const owner = mcpEntryOwners.get(key);
                   if (owner?.token !== ownerToken) {
-                    // Released while this add ran: its removal was left to this fiber. A timed-out
-                    // add may still land, so remove either way. A newer add takes the entry over.
+                    // Released while this add ran: its removal was left to this call.
                     if (owner?.released === true) yield* removeOrphanMcp(connector);
-                    return;
+                    return outcome;
                   }
-                  // A failed add leaves any orphaned registration for a later add or shutdown.
-                  if (!added) return;
+                  if (outcome !== "added") {
+                    mcpEntryOwners.delete(key);
+                    slowMcp.add(connector.url);
+                    return outcome;
+                  }
+                  slowMcp.delete(connector.url);
                   const active = yield* mcpStateLock.withPermits(1)(
                     Effect.sync(() => {
                       if (!isCurrentGeneration()) return false;
@@ -5025,31 +5072,110 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
                     }),
                   );
                   if (!active) {
-                    // Its thread left while it was added: orphaned until the removal succeeds.
-                    mcpEntryOwners.delete(key);
-                    orphanMcp.set(key, { name: connector.name, directory: connector.directory });
-                    yield* removeOrphanMcp(connector);
-                    return;
+                    // Its thread left while it was added: remove unless a newer claim took over.
+                    const currentOwner = mcpEntryOwners.get(key);
+                    if (currentOwner?.token === ownerToken) {
+                      mcpEntryOwners.delete(key);
+                      orphanMcp.set(key, {
+                        name: connector.name,
+                        directory: connector.directory,
+                      });
+                      yield* removeOrphanMcp(connector);
+                    } else if (currentOwner?.released === true) {
+                      yield* removeOrphanMcp(connector);
+                    } else {
+                      orphanMcp.set(key, {
+                        name: connector.name,
+                        directory: connector.directory,
+                      });
+                    }
                   }
-                  if (startupSettled) {
-                    yield* mcpStateLock.withPermits(1)(settleLocked);
-                  }
+                  return outcome;
                 }),
-              )
-              .pipe(Effect.forkIn(connectorScope, { startImmediately: true })),
-        );
-        if (connectorFibers.length > 0) {
-          yield* Fiber.awaitAll(connectorFibers).pipe(
-            Effect.timeoutOption(Duration.seconds(5)),
+              ),
+            )
+            .pipe(Effect.timeoutOption(Duration.millis(attemptMs)));
+          if (Option.isNone(result)) {
+            if (mcpEntryOwners.get(key)?.token === ownerToken) {
+              mcpEntryOwners.delete(key);
+            }
+            slowMcp.add(connector.url);
+            return "timeout" as const;
+          }
+          return result.value;
+        });
+
+        if (wanted.connectors.length > 0) {
+          const deadlineMs = (yield* nowMillis) + CONNECTOR_STARTUP_BUDGET_MS;
+          const remainingBudgetMs = Effect.map(nowMillis, (now) => Math.max(0, deadlineMs - now));
+          const primary: Array<(typeof wanted.connectors)[number]> = [];
+          const deferred: Array<(typeof wanted.connectors)[number]> = [];
+          for (const connector of wanted.connectors) {
+            if (slowMcp.has(connector.url)) {
+              deferred.push(connector);
+            } else {
+              primary.push(connector);
+            }
+          }
+          const runSequentialBudget = Effect.gen(function* () {
+            // Pass 1: healthy/untested connectors share the startup budget so an early hanger
+            // cannot starve healthy connectors behind it.
+            const timedOutInPass1: Array<(typeof wanted.connectors)[number]> = [];
+            for (let index = 0; index < primary.length; index++) {
+              if (!isCurrentGeneration()) break;
+              const connector = primary[index]!;
+              const remaining = yield* remainingBudgetMs;
+              if (remaining <= 0) break;
+              const left = primary.length - index;
+              const attemptMs =
+                left === 1
+                  ? remaining
+                  : Math.min(
+                      remaining,
+                      Math.max(CONNECTOR_MIN_ATTEMPT_MS, Math.floor(remaining / left)),
+                    );
+              const outcome = yield* registerOneConnector(connector, attemptMs);
+              if (outcome === "timeout" && left > 1) {
+                timedOutInPass1.push(connector);
+              }
+            }
+            // Pass 2: give connectors that exceeded their Pass 1 share the remaining budget,
+            // so a slow-but-healthy connector still succeeds on turn 1 while total startup stays <= 5s.
+            for (let index = 0; index < timedOutInPass1.length; index++) {
+              if (!isCurrentGeneration()) break;
+              const connector = timedOutInPass1[index]!;
+              const remaining = yield* remainingBudgetMs;
+              if (remaining <= 0) break;
+              const left = timedOutInPass1.length - index;
+              const attemptMs =
+                left === 1
+                  ? remaining
+                  : Math.min(
+                      remaining,
+                      Math.max(CONNECTOR_MIN_ATTEMPT_MS, Math.floor(remaining / left)),
+                    );
+              yield* registerOneConnector(connector, attemptMs);
+            }
+            // Pass 3: connectors that failed or timed out on a prior turn run last with a short
+            // probe timeout so healthy connectors always register first and subsequent turns stay fast.
+            for (const connector of deferred) {
+              if (!isCurrentGeneration()) break;
+              const remaining = yield* remainingBudgetMs;
+              if (remaining <= 0) break;
+              yield* registerOneConnector(connector, Math.min(remaining, CONNECTOR_SLOW_PROBE_MS));
+            }
+          });
+          yield* runSequentialBudget.pipe(
             Effect.onError(() => mcpStateLock.withPermits(1)(settleLocked)),
           );
         }
-        yield* mcpStateLock.withPermits(1)(
-          Effect.gen(function* () {
-            startupSettled = true;
-            yield* settleLocked;
-          }),
-        );
+        yield* mcpStateLock.withPermits(1)(settleLocked);
+        if (adapterClosed || threads.get(sessionId) !== state) {
+          return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+            driver: OPENCODE_PROVIDER,
+            detail: `OpenCode session ${sessionId} is not registered`,
+          });
+        }
         // SCIENT-FORK:END
         // Before 2.2.6, OpenCode loads a new server's tools 100 ms after it connects, and a prompt sent sooner lacks them.
         if (mcpAvailable && fresh && compareSemverVersions(connection.version, "2.2.6") < 0) {
