@@ -2770,11 +2770,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       Effect.gen(function* () {
         const nativeThreadId = "mcp-url-expire-after-turn-thread";
         const nativeTurnId = "mcp-url-expire-after-turn-turn";
+        const followUpTurnId = "mcp-url-expire-after-turn-followup";
         const prompt = "Open portal with 25s timeout.";
         const pending = yield* Queue.unbounded<OrchestrationV2RuntimeRequest>();
         const observed: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
         const allowTurnCompleted = yield* Deferred.make<void>();
-        const resolvedDelivered = yield* Deferred.make<void>();
+        const followUpCompleted = yield* Deferred.make<void>();
+        let terminalsSeen = 0;
         const harness = yield* makeCodexReplayHarness(
           makeCodexReplayTranscript({
             scenario: "mcp-url-elicitation-turn-completed-before-resolved",
@@ -2809,32 +2811,61 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               },
               {
                 type: "emit_inbound",
-                label: "post-turn-resolved",
                 frame: {
                   method: "serverRequest/resolved",
                   params: { threadId: nativeThreadId, requestId: 22 },
                 },
               },
+              // A second turn runs after serverRequest/resolved on the same protocol reader and
+              // emits a second turn.terminal through the same adapter event stream consumer.
               {
                 type: "expect_outbound",
                 frame: {
                   id: 4,
-                  method: "thread/unsubscribe",
-                  params: { threadId: nativeThreadId },
+                  method: "turn/start",
+                  params: {
+                    threadId: nativeThreadId,
+                    input: [{ type: "text", text: "Continue." }],
+                    cwd: "/workspace",
+                    model: "gpt-5.4",
+                    approvalPolicy: "never",
+                    approvalsReviewer: "user",
+                    sandboxPolicy: { type: "dangerFullAccess" },
+                    summary: "auto",
+                    collaborationMode: {
+                      mode: "default",
+                      settings: { model: "gpt-5.4" },
+                    },
+                  },
                 },
               },
               {
                 type: "emit_inbound",
                 frame: {
                   id: 4,
-                  result: { status: "unsubscribed" },
+                  result: {
+                    turn: { id: followUpTurnId, items: [], status: "inProgress", error: null },
+                  },
                 },
               },
               {
                 type: "emit_inbound",
                 frame: {
-                  method: "thread/closed",
-                  params: { threadId: nativeThreadId },
+                  method: "turn/started",
+                  params: {
+                    threadId: nativeThreadId,
+                    turn: { id: followUpTurnId, items: [], status: "inProgress", error: null },
+                  },
+                },
+              },
+              {
+                type: "emit_inbound",
+                frame: {
+                  method: "turn/completed",
+                  params: {
+                    threadId: nativeThreadId,
+                    turn: { id: followUpTurnId, items: [], status: "completed", error: null },
+                  },
                 },
               },
             ],
@@ -2847,7 +2878,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 event.type === "runtime_request.updated" &&
                   event.runtimeRequest.status === "pending"
                   ? Queue.offer(pending, event.runtimeRequest)
-                  : Effect.void,
+                  : event.type === "turn.terminal" && ++terminalsSeen === 2
+                    ? Deferred.succeed(followUpCompleted, undefined).pipe(Effect.asVoid)
+                    : Effect.void,
               ),
             ),
           undefined,
@@ -2855,9 +2888,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           (entry) =>
             entry.label === "turn-completed-gate"
               ? Deferred.await(allowTurnCompleted)
-              : entry.label === "post-turn-resolved"
-                ? Deferred.succeed(resolvedDelivered, undefined).pipe(Effect.asVoid)
-                : Effect.void,
+              : Effect.void,
         );
         const turnInput = makeCodexTestTurnInput({
           threadId: harness.threadId,
@@ -2873,10 +2904,18 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         yield* Deferred.succeed(allowTurnCompleted, undefined);
 
         yield* harness.firstTerminal;
-        yield* Deferred.await(resolvedDelivered);
-        // Unloading waits for thread/closed strictly after protocol.ts has joined
-        // serverRequest/resolved's FiberMap.remove + Effect.onInterrupt handler.
-        yield* harness.runtime.unloadThread!({ providerThread: harness.providerThread });
+        // Starting and awaiting a follow-up turn fences both protocol.ts's FiberMap.remove +
+        // Effect.onInterrupt AND the adapter stream consumer that populates `observed`.
+        yield* harness.runtime.startTurn(
+          makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("mcp-url-expire-after-turn-followup-attempt"),
+            text: "Continue.",
+          }),
+        );
+        yield* Deferred.await(followUpCompleted);
 
         const terminalIdx = observed.findIndex((event) => event.type === "turn.terminal");
         assert.isAbove(terminalIdx, -1);

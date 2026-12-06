@@ -4835,12 +4835,27 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
     const CONNECTOR_PASS1_CAP_MS = 750;
     const CONNECTOR_MIN_ATTEMPT_MS = 500;
     const CONNECTOR_SLOW_PROBE_MS = 1_000;
+    // Transport errors can lose a response after OpenCode already applied the PUT; keep orphanMcp
+    // on ambiguous failures and only classify explicit server rejections as "rejected".
+    const isDefinitiveMcpRejection = (error: unknown): boolean => {
+      if (typeof error !== "object" || error === null) return false;
+      if ("_tag" in error && error._tag === "HttpClientError" && "reason" in error) {
+        const reason = error.reason;
+        return (
+          typeof reason === "object" &&
+          reason !== null &&
+          "_tag" in reason &&
+          reason._tag === "StatusCodeError"
+        );
+      }
+      return true;
+    };
     const addMcpOutcome = (
       entry: OpenCode2McpEntry,
       url: string,
       failure: string,
       timeout: Duration.Input = INVENTORY_TIMEOUT,
-    ): Effect.Effect<"added" | "failed" | "timeout"> =>
+    ): Effect.Effect<"added" | "rejected" | "failed" | "timeout"> =>
       mcpAddLock
         .withPermits(1)(
           client.mcp
@@ -4857,7 +4872,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
             .pipe(
               Effect.as("added" as const),
               Effect.catch((error) =>
-                Effect.logWarning(failure, error).pipe(Effect.as("failed" as const)),
+                Effect.logWarning(failure, error).pipe(
+                  Effect.as(
+                    isDefinitiveMcpRejection(error) ? ("rejected" as const) : ("failed" as const),
+                  ),
+                ),
               ),
             ),
         )
@@ -4913,33 +4932,41 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
           fresh = true;
         }
         // Re-adding an unchanged config keeps its existing connection.
-        yield* client.mcp
-          .add({
-            server: name,
-            location: { directory },
-            config:
-              server.transport.type === "stdio"
-                ? new Mcp.LocalConfig({
-                    type: "local",
-                    command: [server.transport.command, ...server.transport.args],
-                    environment: mcpServerVariableRecord(server.transport.env),
-                  })
-                : new Mcp.RemoteConfig({
-                    type: "remote",
-                    url: server.transport.url,
-                    headers: mcpServerVariableRecord(server.transport.headers),
-                  }),
-          })
-          .pipe(
-            Effect.timeout(INVENTORY_TIMEOUT),
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Could not add an MCP server to OpenCode.", {
-                server: server.name,
-                errorTag: causeErrorTag(cause),
-                reasonCount: cause.reasons.length,
+        // SCIENT-FORK:START — serialize user MCP PUTs with connector PUTs on the pooled server.
+        yield* (
+          mcpAddLock
+            .withPermits(1)(
+              // SCIENT-FORK:END
+              client.mcp.add({
+                server: name,
+                location: { directory },
+                config:
+                  server.transport.type === "stdio"
+                    ? new Mcp.LocalConfig({
+                        type: "local",
+                        command: [server.transport.command, ...server.transport.args],
+                        environment: mcpServerVariableRecord(server.transport.env),
+                      })
+                    : new Mcp.RemoteConfig({
+                        type: "remote",
+                        url: server.transport.url,
+                        headers: mcpServerVariableRecord(server.transport.headers),
+                      }),
               }),
-            ),
-          );
+              // SCIENT-FORK:START — serialize user MCP PUTs with connector PUTs on the pooled server.
+            )
+            // SCIENT-FORK:END
+            .pipe(
+              Effect.timeout(INVENTORY_TIMEOUT),
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Could not add an MCP server to OpenCode.", {
+                  server: server.name,
+                  errorTag: causeErrorTag(cause),
+                  reasonCount: cause.reasons.length,
+                }),
+              ),
+            )
+        );
       }
       // As for T3's server: before 2.2.6 a new server's tools load 100 ms after it connects.
       if (fresh && compareSemverVersions(connection.version, "2.2.6") < 0) {
@@ -5042,6 +5069,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
               orphanMcp.set(key, { name: connector.name, directory: connector.directory });
             }
           };
+          const scheduleReleasedRemoval = (releaseToken: number) =>
+            mcpEntryLock(connector)
+              .withPermits(1)(
+                Effect.suspend(() =>
+                  mcpEntryOwners.get(key)?.token === releaseToken
+                    ? removeOrphanMcp(connector)
+                    : Effect.succeed(false),
+                ),
+              )
+              .pipe(Effect.forkDetach, Effect.asVoid);
           const result = yield* mcpEntryLock(connector)
             .withPermits(1)(
               Effect.uninterruptibleMask((restore) =>
@@ -5071,16 +5108,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
                           markOrphanIfUnheld();
                         } else if (owner?.released === true) {
                           // Never block timeoutOption on a 5s DELETE; orphanMcp already tracks it.
-                          const releaseToken = owner.token;
-                          yield* mcpEntryLock(connector)
-                            .withPermits(1)(
-                              Effect.suspend(() =>
-                                mcpEntryOwners.get(key)?.token === releaseToken
-                                  ? removeOrphanMcp(connector)
-                                  : Effect.succeed(false),
-                              ),
-                            )
-                            .pipe(Effect.forkDetach);
+                          yield* scheduleReleasedRemoval(owner.token);
                         } else {
                           markOrphanIfUnheld();
                         }
@@ -5089,14 +5117,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
                   );
                   const owner = mcpEntryOwners.get(key);
                   if (owner?.token !== ownerToken) {
-                    // Released while this add ran: its removal was left to this call.
-                    if (owner?.released === true) yield* removeOrphanMcp(connector);
+                    // Released while this add ran: schedule removal detached so prepareTurn/timeout
+                    // never blocks on a 5s DELETE; orphanMcp + pendingMcpRemovals still track it.
+                    if (owner?.released === true) yield* scheduleReleasedRemoval(owner.token);
                     return outcome;
                   }
                   if (outcome !== "added") {
                     mcpEntryOwners.delete(key);
                     slowMcp.add(connector.url);
-                    if (outcome === "failed" && !hadOrphanBefore) {
+                    if (outcome === "rejected" && !hadOrphanBefore) {
                       orphanMcp.delete(key);
                     }
                     return outcome;
@@ -5115,14 +5144,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
                     // Its thread left while it was added: remove unless a newer claim took over.
                     const currentOwner = mcpEntryOwners.get(key);
                     if (currentOwner?.token === ownerToken) {
-                      mcpEntryOwners.delete(key);
+                      const releaseToken = ++nextMcpEntryOwner;
+                      mcpEntryOwners.set(key, { token: releaseToken, released: true });
                       orphanMcp.set(key, {
                         name: connector.name,
                         directory: connector.directory,
                       });
-                      yield* removeOrphanMcp(connector);
+                      yield* scheduleReleasedRemoval(releaseToken);
                     } else if (currentOwner?.released === true) {
-                      yield* removeOrphanMcp(connector);
+                      yield* scheduleReleasedRemoval(currentOwner.token);
                     } else {
                       orphanMcp.set(key, {
                         name: connector.name,
