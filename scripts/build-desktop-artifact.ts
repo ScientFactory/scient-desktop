@@ -1465,9 +1465,11 @@ export const LINUX_BROWSER_SECRET_EXTRA_RESOURCES = [
 ] as const;
 export const LINUX_REQUIRED_RESOURCE_EXECUTABLES = [
   `resource-monitor/${resourceMonitorExecutableName("linux")}`,
-  "kde-capture/t3-kde-snap-shot",
-  "hyprland-capture/t3-hyprland-snap-shot",
-  "browser-secret/t3-browser-secret",
+  // SCIENT-FORK:START — Scient ships the native helpers under scient-* names.
+  "kde-capture/scient-kde-snap-shot",
+  "hyprland-capture/scient-hyprland-snap-shot",
+  "browser-secret/scient-browser-secret",
+  // SCIENT-FORK:END
 ] as const;
 export const MAC_APPLE_SPEECH_EXTRA_RESOURCES = [
   { from: "apps/desktop/prod-resources/apple-speech", to: "apple-speech" },

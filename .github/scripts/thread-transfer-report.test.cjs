@@ -1,7 +1,11 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 
-const { validateResult, validateScenarios } = require("./thread-transfer-report.cjs");
+const {
+  renderComment,
+  validateResult,
+  validateScenarios,
+} = require("./thread-transfer-report.cjs");
 
 function result(overrides = {}) {
   const observed = {
@@ -82,6 +86,7 @@ test("validates the fixed artifact schema", () => {
     /repeats an earlier row/,
   );
 });
+
 test("distinguishes startup transports and historical artifacts", () => {
   const current = result();
   current.schemaVersion = 2;
@@ -104,6 +109,7 @@ test("distinguishes startup transports and historical artifacts", () => {
   bounded.scenario.startupTransport = ["bounded-compact-http-with-live-cursor"];
   assert.match(render(validateResult(bounded)), /fixture changed/);
 });
+
 test("rejects untrusted transport metadata while preserving historical artifacts", () => {
   assert.equal(validateResult(result()).schemaVersion, 1);
   for (const transport of [
@@ -125,6 +131,7 @@ test("rejects untrusted transport metadata while preserving historical artifacts
   injected.scenario.injectedMarkdown = "@everyone";
   assert.throws(() => validateResult(injected), /unexpected fields/);
 });
+
 test("renders baseline, impact, ceiling, and ceiling changes", () => {
   const baseline = result();
   const current = result({ measuredTurnWebSocketWireBytes: 260_000 });
