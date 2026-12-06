@@ -55,6 +55,9 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+// SCIENT-FORK:START - URL-mode MCP elicitation test uses Scope
+import * as Scope from "effect/Scope";
+// SCIENT-FORK:END
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as Sink from "effect/Sink";

@@ -19,6 +19,7 @@ import { FeedbackStore } from "../../apps/server/src/feedback/FeedbackStore.ts";
 import { GitManager } from "../../apps/server/src/git/GitManager.ts";
 import { GitWorkflowService } from "../../apps/server/src/git/GitWorkflowService.ts";
 import { IssueService } from "../../apps/server/src/issue/IssueService.ts";
+import { McpSignIn } from "../../apps/server/src/mcpApps/McpSignIn.ts";
 import * as McpHttpServer from "../../apps/server/src/mcp/McpHttpServer.ts";
 import * as McpToolExposure from "../../apps/server/src/mcp/McpToolExposure.ts";
 import { PreviewAutomationBroker } from "../../apps/server/src/mcp/PreviewAutomationBroker.ts";
@@ -72,6 +73,7 @@ import { VcsStatusBroadcaster } from "../../apps/server/src/vcs/VcsStatusBroadca
 import { Workflows } from "../../apps/server/src/workflows/Workflows.ts";
 import { TaskFolders } from "../../apps/server/src/workspace/TaskFolders.ts";
 import { WorkspaceFileSystem } from "../../apps/server/src/workspace/WorkspaceFileSystem.ts";
+import { WorkspaceFolders } from "../../apps/server/src/workspace/WorkspaceFolders.ts";
 import { WorkspacePaths } from "../../apps/server/src/workspace/WorkspacePaths.ts";
 import { scientEvalExposure } from "./run.ts";
 
@@ -138,7 +140,9 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(ProjectionStoreV2)({}),
   Layer.mock(WorkspaceBindingResolver)({}),
   Layer.mock(WorkspaceFileSystem)({}),
+  Layer.mock(WorkspaceFolders)({}),
   Layer.mock(WorkspacePaths)({}),
+  Layer.mock(McpSignIn)({}),
   Layer.mock(AccountsService)({}),
   Layer.mock(OverleafSync)({}),
   Layer.mock(WhatsAppService)({}),
