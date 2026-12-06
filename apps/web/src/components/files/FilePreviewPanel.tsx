@@ -1369,20 +1369,22 @@ export function EditableFileEditor({
     )
       return;
     // SCIENT-FORK:END
-    // A mixed-EOL file reloaded from disk comes back with one line ending, which is not an edit.
-    // SCIENT-FORK: no history reset; moveEditorToSource keeps outside versions out of undo, and a
-    // document session's retained source undo must survive a remount.
-    if (
-      editedContents === null &&
-      normalizeLineBreaks(file.contents) === normalizeLineBreaks(externalFile.contents)
-    )
-      return;
-    setEditedContents(file.contents);
     // SCIENT-FORK:START — Pierre also reports incoming prop replacements as edit changes.
     const previousSource =
       lastEditorSource.current.file === externalFile
         ? lastEditorSource.current.contents
         : externalFile.contents;
+    // SCIENT-FORK:END
+    // A mixed-EOL file reloaded from disk comes back with one line ending, which is not an edit.
+    // SCIENT-FORK: compared with what the editor last showed, so an edit undone before React
+    // commits still saves. No history reset: outside versions already stay out of undo.
+    if (
+      editedContents === null &&
+      normalizeLineBreaks(file.contents) === normalizeLineBreaks(previousSource)
+    )
+      return;
+    setEditedContents(file.contents);
+    // SCIENT-FORK:START — Pierre also reports incoming prop replacements as edit changes.
     lastEditorSource.current = { file: externalFile, contents: file.contents };
     if (!applyingExternal.current && file.contents !== previousSource)
       onContentsChange(file.contents);

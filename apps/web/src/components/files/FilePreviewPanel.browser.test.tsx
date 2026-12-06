@@ -438,15 +438,16 @@ describe("source file focus", () => {
   });
   it("does not undo a reload from disk back over the reloaded file", async () => {
     using _settings = setup();
+    // SCIENT-FORK: its own path, since an editor's retained undo outlives each test's mount.
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
     const file = (contents: string) => {
       state.file = {
-        relativePath: "server.ts",
+        relativePath: "reloaded.ts",
         contents,
         byteLength: contents.length,
         truncated: false,
       };
-      return filePreview("server.ts");
+      return filePreview("reloaded.ts");
     };
     const editor = () =>
       [...document.querySelectorAll("*")]
