@@ -4743,29 +4743,42 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
     const strandedUserMcp: Array<{ readonly name: string; readonly directory: string }> = [];
 
     // SCIENT-FORK:START — stop late connector registrations before removing tracked servers.
-    // Released entries whose removal waits on an add still holding the entry lock; shutdown
-    // removes whatever is left, since the unloaded thread no longer lists them.
-    const releasedMcp = new Map<string, { readonly name: string; readonly directory: string }>();
-    // Removals a released add is sending; shutdown waits for them (each is bounded at 5 s) before
-    // it inventories and closes the connection that would cancel them.
+    // Entries that may be registered in OpenCode while no live thread lists them: released ones,
+    // and late adds whose thread left. Each stays here until a removal under its entry lock
+    // succeeds or a newer add holds it again, so shutdown removes whatever is left.
+    const orphanMcp = new Map<string, { readonly name: string; readonly directory: string }>();
+    // Orphan removals in flight; shutdown waits for them (each is bounded at 5 s) before it
+    // inventories and closes the connection that would cancel them.
     const pendingMcpRemovals = new Set<Deferred.Deferred<void>>();
+    // Runs under the entry lock. Once shutdown began, its inventory removes the entry instead.
+    const removeOrphanMcp = (entry: { readonly name: string; readonly directory: string }) =>
+      Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const done = yield* Deferred.make<void>();
+          if (adapterClosed) return false;
+          pendingMcpRemovals.add(done);
+          return yield* restore(removeMcp(entry)).pipe(
+            Effect.tap((removed) =>
+              Effect.sync(() => {
+                if (removed) orphanMcp.delete(mcpEntryKey(entry));
+              }),
+            ),
+            Effect.ensuring(
+              Effect.sync(() => pendingMcpRemovals.delete(done)).pipe(
+                Effect.andThen(Deferred.succeed(done, undefined)),
+              ),
+            ),
+          );
+        }),
+      );
     // Never waits behind a hanging add: an add holding the entry lock sees the release and
     // removes the entry itself when it finishes, so unload stays prompt and cleanup still runs.
     const removeMcpSerialized = (entry: { readonly name: string; readonly directory: string }) =>
       Effect.suspend(() => {
         const key = mcpEntryKey(entry);
         mcpEntryOwners.set(key, { token: ++nextMcpEntryOwner, released: true });
-        releasedMcp.set(key, { name: entry.name, directory: entry.directory });
-        return mcpEntryLock(entry)
-          .withPermitsIfAvailable(1)(removeMcp(entry))
-          .pipe(
-            Effect.tap((removed) =>
-              Effect.sync(() => {
-                // A failed removal stays listed, so shutdown tries it again.
-                if (Option.getOrElse(removed, () => false)) releasedMcp.delete(key);
-              }),
-            ),
-          );
+        orphanMcp.set(key, { name: entry.name, directory: entry.directory });
+        return mcpEntryLock(entry).withPermitsIfAvailable(1)(removeOrphanMcp(entry));
       }).pipe(Effect.asVoid);
 
     yield* Effect.addFinalizer(() =>
@@ -4781,7 +4794,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
               [
                 ...[...threads.values()].flatMap((state) => [...state.mcp, ...state.userMcp]),
                 ...strandedUserMcp,
-                ...releasedMcp.values(),
+                ...orphanMcp.values(),
               ],
               removeMcp,
               { concurrency: 8, discard: true },
@@ -4967,9 +4980,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
         const connectorScope = currentScope;
         const connectorEntries = wanted.connectors.map((connector) => {
           const ownerToken = ++nextMcpEntryOwner;
+          // A release this claim supersedes stays orphaned until this add holds the entry.
           mcpEntryOwners.set(mcpEntryKey(connector), { token: ownerToken, released: false });
-          // A newer add supersedes a pending release; that add's thread owns the entry now.
-          releasedMcp.delete(mcpEntryKey(connector));
           return { connector, ownerToken };
         });
         const connectorFibers = yield* Effect.forEach(
@@ -4991,40 +5003,26 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
                   const owner = mcpEntryOwners.get(key);
                   if (owner?.token !== ownerToken) {
                     // Released while this add ran: its removal was left to this fiber. A timed-out
-                    // add may still land, so remove either way; a newer add needs no removal.
-                    // Once shutdown began, its inventory removes the released entry instead.
-                    const done = yield* Deferred.make<void>();
-                    if (owner?.released !== true || adapterClosed) return;
-                    pendingMcpRemovals.add(done);
-                    // The entry stays on shutdown's list until its removal succeeds.
-                    yield* removeMcp(connector).pipe(
-                      Effect.flatMap((removed) =>
-                        Effect.sync(() => {
-                          if (removed && mcpEntryOwners.get(key) === owner) releasedMcp.delete(key);
-                        }),
-                      ),
-                      Effect.ensuring(
-                        Effect.sync(() => pendingMcpRemovals.delete(done)).pipe(
-                          Effect.andThen(Deferred.succeed(done, undefined)),
-                        ),
-                      ),
-                    );
+                    // add may still land, so remove either way. A newer add takes the entry over.
+                    if (owner?.released === true) yield* removeOrphanMcp(connector);
                     return;
                   }
+                  // A failed add leaves any orphaned registration for a later add or shutdown.
                   if (!added) return;
                   const active = yield* mcpStateLock.withPermits(1)(
                     Effect.sync(() => {
                       if (!isCurrentGeneration()) return false;
                       hold(connector);
+                      orphanMcp.delete(key);
                       registered.add(connector.name);
                       return true;
                     }),
                   );
                   if (!active) {
-                    if (!adapterClosed) {
-                      mcpEntryOwners.delete(key);
-                      yield* removeMcp(connector);
-                    }
+                    // Its thread left while it was added: orphaned until the removal succeeds.
+                    mcpEntryOwners.delete(key);
+                    orphanMcp.set(key, { name: connector.name, directory: connector.directory });
+                    yield* removeOrphanMcp(connector);
                     return;
                   }
                   if (startupSettled) {
