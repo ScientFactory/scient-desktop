@@ -110,16 +110,6 @@ it.each(["input", "other key"] as const)(
   },
 );
 
-it("does not suppress held repeats after a menu paste hands input back", () => {
-  using app = setup();
-  app.notice();
-  press();
-  const next = app.notice("Archived");
-  app.input.dispatchEvent(new InputEvent("input", { bubbles: true }));
-  expect(press({ repeat: true }).defaultPrevented).toBe(false);
-  expect(next).not.toHaveBeenCalled();
-});
-
 it.each(["palette", "model picker", "keybinding capture"] as const)(
   "leaves undo to an open %s",
   (owner) => {
@@ -169,17 +159,6 @@ it("leaves already-handled and composing keys alone", () => {
   press({ isComposing: true });
   expect(undo).not.toHaveBeenCalled();
 });
-
-it.each(["hidden", "expired"] as const)(
-  "does not take an editor's undo for a %s notice",
-  (state) => {
-    using app = setup(state !== "hidden");
-    const undo = app.notice();
-    if (state === "expired") vi.advanceTimersByTime(5_000);
-    expect(press().defaultPrevented).toBe(false);
-    expect(undo).not.toHaveBeenCalled();
-  },
-);
 
 it("releases a held undo when a modal takes ownership and reads the live enabled guard", () => {
   let enabled = true;

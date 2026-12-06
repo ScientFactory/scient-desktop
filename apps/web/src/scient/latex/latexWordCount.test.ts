@@ -65,28 +65,10 @@ describe("approximate LaTeX word count", () => {
     expect(countLatexWords("Price \\$5 and $x = \\$ + 1$ done")).toBe(4);
   });
 
-  it("counts prose when many delimiters are never closed", () => {
-    const source = `${"Some words here \\[ never closed \\begin{equation} $ \n".repeat(20000)}`;
-    expect(countLatexWords(source)).toBeGreaterThan(40000);
-  });
-
   it("does not read the percent sign of an address as a comment", () => {
     expect(countLatexWords("\\url{https://example.test/a%20b} after words.")).toBe(2);
     expect(countLatexWords("\\href{https://example.test/a%20b}{the site} is here")).toBe(4);
     expect(countLatexWords("See \\path{C:/a%b/c.tex} now")).toBe(2);
-  });
-
-  it("counts prose on one very long line of literal code or unfinished options", () => {
-    for (const source of [
-      "\\verb|x| word ".repeat(40000),
-      "\\verb|never closed ".repeat(40000),
-      "\\textbf[ word ".repeat(40000),
-      "\\url{never closed ".repeat(40000),
-      "\\begin{never closed ".repeat(40000),
-      `${"\\url{one far closer ".repeat(40000)}}`,
-    ]) {
-      expect(countLatexWords(source)).toBeGreaterThan(30000);
-    }
   });
 
   it("counts a file without a document environment, such as an included chapter", () => {

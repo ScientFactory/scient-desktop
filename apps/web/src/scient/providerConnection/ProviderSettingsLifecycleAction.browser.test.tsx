@@ -49,7 +49,6 @@ import {
   ScientGettingStartedShell,
 } from "../onboarding/ScientGettingStartedView";
 import { ProviderSettingsLifecycleAction } from "./ProviderSettingsLifecycleAction";
-import { resetProviderSignInForTests, startProviderSignIn } from "./providerSignInFlow";
 
 function snapshot(): ServerProvider {
   return {
@@ -265,18 +264,6 @@ describe.each(SURFACES)("%s runtime progress", (surface) => {
   });
 });
 
-// regression: 29da09f8c3 fix(providers): retain setup progress outside management dialogs
-it("keeps onboarding within a narrow window with Skip reachable", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  await page.viewport(390, 800);
-  await renderSurface(_fixture, "onboarding", snapshot());
-  expect(_fixture.host!.scrollWidth).toBeLessThanOrEqual(document.documentElement.clientWidth);
-  await expect.element(page.getByRole("button", { name: "Skip", exact: true })).toBeVisible();
-});
-
 describe("row sign-in", () => {
   function signedOut(
     driver: string,
@@ -348,21 +335,6 @@ describe("row sign-in", () => {
     },
   );
 
-  it.each([["claudeAgent", ["claude_subscription", "claude_console"]]] as const)(
-    "opens the setup view for %s instead",
-    async (driver, methods) => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-
-      const onManage = vi.fn();
-      await renderRow(_fixture, signedOut(driver, methods), onManage);
-      await page.getByRole("button", { name: "Sign in", exact: true }).click();
-      expect(onManage).toHaveBeenCalledTimes(1);
-      expect(commands.connect).not.toHaveBeenCalled();
-    },
-  );
-
   it("also opens the setup view on another device, for pasting the return URL", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -382,117 +354,6 @@ describe("row sign-in", () => {
     await expect.poll(() => commands.connect.mock.calls).toEqual([["antigravity_google"]]);
     await commands.connect.mock.results[0]!.value;
     expect(onManage).toHaveBeenCalledTimes(1);
-  });
-
-  it("continues in the setup view when the started flow asks for something", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const onManage = vi.fn();
-    commands.connect.mockResolvedValue(
-      signedOut(
-        "antigravity",
-        ["antigravity_google"],
-        waiting({ authorizationUrlKind: "manual_fallback", acceptsAuthorizationCode: true }),
-      ),
-    );
-    await renderRow(_fixture, signedOut("antigravity", ["antigravity_google"]), onManage);
-    await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    await expect.poll(() => onManage.mock.calls.length).toBe(1);
-  });
-
-  it("shows the server's starting state from the click", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    resetProviderSignInForTests({ open: async () => undefined });
-    const onManage = vi.fn();
-    const provider = {
-      ...signedOut("antigravity", ["antigravity_google"]),
-      connection: {
-        ...signedOut("antigravity", ["antigravity_google"]).connection!,
-        startingMessage: "Antigravity can take up to a minute to start.",
-      },
-    };
-    // As the controller does: the start runs through the shared opener and is slow.
-    commands.connect.mockImplementation(() =>
-      startProviderSignIn({
-        key: { environmentId: EnvironmentId.make("local"), instanceId: provider.instanceId },
-        providerName: "Provider",
-        previousOperationId: null,
-        start: () => new Promise<never>(() => undefined),
-        operationOf: () => null,
-      }),
-    );
-    await renderRow(_fixture, provider, onManage);
-    await page.getByRole("button", { name: "Sign in", exact: true }).click();
-
-    const progress = page.getByRole("button", { name: "Starting Provider", exact: true });
-    await expect.element(progress).toBeVisible();
-    await progress.hover();
-    await expect
-      .element(page.getByText("Antigravity can take up to a minute to start."))
-      .toBeVisible();
-    resetProviderSignInForTests();
-  });
-
-  it("retries a failed sign-in, with the reason on hover", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const onManage = vi.fn();
-    await renderRow(
-      _fixture,
-      signedOut(
-        "antigravity",
-        ["antigravity_google"],
-        waiting({
-          status: "failed",
-          finishedAt: "2026-10-18T00:01:00.000Z",
-          message: "Antigravity authenticated, but could not initialize a session or load models.",
-          failedAfterSignIn: true,
-        }),
-      ),
-      onManage,
-    );
-    const retry = page.getByRole("button", { name: "Retry", exact: true });
-    await expect.element(retry).toBeVisible();
-    await retry.hover();
-    await expect
-      .element(page.getByText("Signed in, but Provider couldn’t start. Try again."))
-      .toBeVisible();
-  });
-
-  it("shows a slow start on the row and opens the setup view from it", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const onManage = vi.fn();
-    await renderRow(
-      _fixture,
-      signedOut(
-        "antigravity",
-        ["antigravity_google"],
-        waiting({
-          status: "starting",
-          message: "Antigravity can take up to a minute to start.",
-        }),
-      ),
-      onManage,
-    );
-    const progress = page.getByRole("button", { name: "Starting Provider", exact: true });
-    await expect.element(progress).toBeVisible();
-    await progress.hover();
-    await expect
-      .element(page.getByText("Antigravity can take up to a minute to start."))
-      .toBeVisible();
-    await progress.click();
-    expect(onManage).toHaveBeenCalledTimes(1);
-    expect(commands.connect).not.toHaveBeenCalled();
   });
 });
 

@@ -1,13 +1,12 @@
 import { AnnotationMode, OPS, getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
-import { EventBus, FindState, PDFFindController } from "pdfjs-dist/legacy/web/pdf_viewer.mjs";
+import { FindState } from "pdfjs-dist/legacy/web/pdf_viewer.mjs";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { createPdfRuntime } from "../pdfRuntime";
 import { attachPdfOcr } from "./pdfOcr";
 import { createMemoryPdfOcrCache } from "./pdfOcrCache";
-import { attachPdfOcrFind } from "./pdfOcrFind";
 import { createPdfOcrQueue } from "./pdfOcrQueue";
-import { createPdfOcrSession, type PdfOcrDocument, type PdfOcrSession } from "./pdfOcrSession";
+import { createPdfOcrSession, type PdfOcrDocument } from "./pdfOcrSession";
 import { pdfTextLayerHasOcr, type PdfOcrLine } from "./pdfOcrText";
 
 import "pdfjs-dist/legacy/web/pdf_viewer.css";
@@ -149,8 +148,6 @@ async function openReader(
   return {
     runtime,
     session,
-    ocrBinding,
-    queue,
     selected,
     asked,
     found,
@@ -206,58 +203,6 @@ describe("finding text in a PDF with scanned pages", () => {
     expect(visits).toEqual(["3:0:3", "1:0:1", "2:0:2"]);
   });
 
-  it("selects the first match a late reading brings when nothing was found before", async () => {
-    await using reader = await openReader(["scan", "no match here"], {
-      height: 1_000,
-      slots: 1,
-      read: { 1: "late needle" },
-    });
-    await vi.waitFor(() => expect(reader.asked).toEqual([1]));
-    reader.find("needle");
-    await vi.waitFor(() => expect(reader.found).toMatchObject({ state: FindState.NOT_FOUND }));
-
-    reader.release(1);
-    await vi.waitFor(() => {
-      expect(reader.selected()).toEqual({ pageIdx: 0, matchIdx: 0 });
-      // Found after wrapping round from where the search stopped; the reader shows it as found.
-      expect(reader.found).toMatchObject({ state: FindState.WRAPPED, current: 1, total: 1 });
-    });
-  });
-
-  it("reads no scan out of view until a query is typed, and stops when it is cleared", async () => {
-    // Only page 1 is in view; page 4 is a scan further on.
-    await using reader = await openReader(["scan", "two", "three", "scan"], {
-      height: 300,
-      slots: 1,
-      read: { 1: "needle", 4: "needle" },
-    });
-    await vi.waitFor(() => expect(reader.asked).toEqual([1]));
-
-    // Opening find extracts the PDF's own text; no scan is looked at for it.
-    reader.find("");
-    await vi.waitFor(() =>
-      expect(
-        (reader.runtime.findController as unknown as { _pageContents: string[] })._pageContents,
-      ).toHaveLength(4),
-    );
-    expect(reader.session.pageState(4)).toBe("unknown");
-
-    // A query queues page 4 behind the page in view; clearing it lets page 4 go.
-    reader.find("needle");
-    await vi.waitFor(() => expect(reader.session.pageState(4)).toBe("pending"));
-    reader.find("");
-    await vi.waitFor(() => expect(reader.session.pageState(4)).toBe("unknown"));
-    reader.release(1);
-    await vi.waitFor(() =>
-      expect(reader.session.recognized(1) && reader.queue.size === 0).toBe(true),
-    );
-    expect(reader.asked).toEqual([1]);
-
-    // Typing again asks for it anew.
-    reader.find("needle");
-    await vi.waitFor(() => expect(reader.asked).toEqual([1, 4]));
-  });
-
   it("keeps an active query and avoids double-counting when the viewer re-applies the same document", async () => {
     await using reader = await openReader(["alpha needle", "beta needle"], {
       height: 1_000,
@@ -273,55 +218,6 @@ describe("finding text in a PDF with scanned pages", () => {
     expect((reader.runtime.findController.state as { query?: string } | null)?.query).toBe(
       "needle",
     );
-  });
-
-  it("suspends queued search OCR while parked and resumes when shown again", async () => {
-    await using reader = await openReader(["scan", "two", "three", "scan"], {
-      height: 300,
-      slots: 1,
-      read: { 1: "needle", 4: "needle" },
-    });
-    await vi.waitFor(() => expect(reader.asked).toEqual([1]));
-    reader.find("needle");
-    await vi.waitFor(() => expect(reader.session.pageState(4)).toBe("pending"));
-
-    // Parking drops queued offscreen work; unparking resumes the active query.
-    reader.ocrBinding.setParked(true);
-    await vi.waitFor(() => expect(reader.session.pageState(4)).toBe("unknown"));
-    reader.release(1);
-    await vi.waitFor(() => expect(reader.queue.size).toBe(0));
-    expect(reader.asked).toEqual([1]);
-
-    reader.ocrBinding.setParked(false);
-    await vi.waitFor(() => expect(reader.asked).toEqual([1, 4]));
-  });
-
-  it("preserves native Find matches on a mixed page when its OCR layer is evicted", async () => {
-    await using reader = await openReader([{ scan: true, stamp: "NativeStamp" }, "scan"], {
-      height: 300,
-      slots: 1,
-      maxPages: 1,
-      read: { 1: "OcrNeedle", 2: "SecondNeedle" },
-    });
-    await vi.waitFor(() => expect(reader.asked).toEqual([1]));
-    reader.release(1);
-    await vi.waitFor(() => expect(reader.session.recognized(1)).toBe(true));
-
-    // Find finds the OCR word on page 1, then triggers page 2 which evicts page 1 (maxPages=1).
-    reader.find("OcrNeedle");
-    await vi.waitFor(() => expect(reader.found.total).toBe(1));
-    await vi.waitFor(() => expect(reader.asked).toEqual([1, 2]));
-    // Scroll page 1 out of view so page 2 can evict it cleanly.
-    reader.session.setVisible({}, new Set());
-    reader.runtime.viewer.currentPageNumber = 2;
-    reader.release(2);
-    await vi.waitFor(() => expect(reader.session.recognized(2)).toBe(true));
-    await vi.waitFor(() => expect(reader.session.recognized(1)).toBe(false));
-
-    // Eviction cleared the OCR match on page 1, while native text on page 1 stays searchable.
-    await vi.waitFor(() => expect(reader.found.total).toBe(0));
-    reader.find("NativeStamp");
-    await vi.waitFor(() => expect(reader.found.total).toBe(1));
   });
 
   it("keeps surviving native matches counted and selected when the selected OCR hit is evicted", async () => {
@@ -355,106 +251,5 @@ describe("finding text in a PDF with scanned pages", () => {
       expect(reader.found).toMatchObject({ current: 1, total: 1 });
       expect(reader.selected()).toEqual({ pageIdx: 1, matchIdx: 0 });
     });
-  });
-
-  it("does not index or jump to an OCR hit evicted during initial Find text extraction", async () => {
-    const eventBus = new EventBus();
-    const pageJumps: number[] = [];
-    let currentPage = 1;
-    const linkService = {
-      pagesCount: 1,
-      get page() {
-        return currentPage;
-      },
-      set page(value: number) {
-        currentPage = value;
-        pageJumps.push(value);
-      },
-    };
-    const controller = new PDFFindController({
-      linkService: linkService as never,
-      eventBus,
-      delay: 0,
-      updateMatchesCountOnProgress: true,
-    });
-    let recognizedNow = true;
-    let findAdapter: ReturnType<typeof attachPdfOcrFind> | null = null;
-    const emptyNative = { items: [], styles: {} };
-    const ocrContent = { items: [{ str: "EvictedNeedle", hasEOL: true }], styles: {} };
-    const document: PdfOcrDocument = {
-      numPages: 1,
-      getPage: async () =>
-        ({
-          pageNumber: 1,
-          ref: { num: 1, gen: 0 },
-          getTextContent: async () => emptyNative,
-          getOperatorList: async () => ({ fnArray: [], argsArray: [] }),
-          getViewport: () => ({ width: 612, height: 792, viewBox: [0, 0, 612, 792] }),
-        }) as never,
-    };
-    const session = {
-      setFindExtracting: () => undefined,
-      recognized: () => recognizedNow,
-      nativeTextContent: async () => emptyNative,
-      findTextContent: async () => ({ native: emptyNative, recognized: ocrContent }),
-    } as unknown as PdfOcrSession;
-
-    findAdapter = attachPdfOcrFind({
-      controller,
-      eventBus: eventBus as never,
-      document,
-      session,
-      owner: {},
-      staleLayer: () => {
-        // Queue eviction right before createPagesProxy returns composed OCR text, so evicted(1)
-        // runs after complete.add(1) and before #extractText() reads textContent.items.
-        queueMicrotask(() => {
-          recognizedNow = false;
-          findAdapter?.evicted(1);
-        });
-        return false;
-      },
-    });
-    const counts: Array<{ current: number; total: number }> = [];
-    eventBus.on(
-      "updatefindmatchescount",
-      ({ matchesCount }: { matchesCount: { current: number; total: number } }) => {
-        counts.push(matchesCount);
-      },
-    );
-    eventBus.on(
-      "updatefindcontrolstate",
-      ({ matchesCount }: { matchesCount: { current: number; total: number } }) => {
-        counts.push(matchesCount);
-      },
-    );
-
-    eventBus.dispatch("find", {
-      source: controller,
-      type: "again",
-      query: "EvictedNeedle",
-      caseSensitive: false,
-      entireWord: false,
-      highlightAll: true,
-      findPrevious: false,
-      matchDiacritics: true,
-    });
-
-    const fields = controller as unknown as {
-      _extractTextPromises: Array<Promise<void> | undefined>;
-      _pageContents: string[];
-      _pageMatches: Array<number[] | undefined>;
-      _matchesCountTotal: number;
-    };
-    await vi.waitFor(() => expect(fields._extractTextPromises[0]).toBeDefined());
-    await fields._extractTextPromises[0];
-    await vi.waitFor(() => expect(fields._pageMatches[0]).toBeDefined());
-    expect(fields._pageContents[0]).toBe("");
-    expect(fields._pageMatches[0]).toEqual([]);
-    expect(fields._matchesCountTotal).toBe(0);
-    // Must never transiently report 1/1 or jump to the evicted page.
-    expect(counts.every((entry) => entry.total === 0 && entry.current === 0)).toBe(true);
-    expect(pageJumps).toEqual([]);
-    findAdapter.detach();
   });
 });

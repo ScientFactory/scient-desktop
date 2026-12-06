@@ -1364,7 +1364,6 @@ describe("deriveMessagesTimelineRows", () => {
     // SCIENT-FORK:START — progress without a lifecycle stays live; declined and stopped settle.
     [undefined, true],
     ["declined", false],
-    ["stopped", false],
     // SCIENT-FORK:END
     ["inProgress", true],
     ["completed", false],

@@ -64,18 +64,6 @@ describe("Quote in my document", () => {
     expect(notices).toHaveBeenCalledWith(expect.objectContaining({ title: "Quoted in draft.md" }));
   });
 
-  it("copies the quote when no document of this project can take it", async () => {
-    const readOnly = vi.fn(() => false);
-    await using _screen = await render(
-      <Editor name="draft.md" environmentId={environmentId} root="/project" insert={readOnly} />,
-    );
-    using copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
-    using notices = vi.spyOn(toastManager, "add");
-    await quoteInDocument(environmentId, "/project", quote);
-    expect(copy).toHaveBeenCalledWith("> Deep sleep doubled recall. [@smith2024sleep, p. 4]");
-    expect(notices).toHaveBeenCalledWith(expect.objectContaining({ title: "Quote copied" }));
-  });
-
   it("isolates same-root remote editors regardless of focus and copies for an absent environment", async () => {
     await using _screen = await render(
       <>

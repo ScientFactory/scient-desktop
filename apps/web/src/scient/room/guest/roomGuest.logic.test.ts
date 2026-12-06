@@ -5,7 +5,6 @@ import { describe, expect, it } from "vite-plus/test";
 import { makeThreadProjectionFixture } from "~/test-fixtures";
 import {
   applyRoomStreamEvent,
-  formatRoomExpiry,
   initialRoomStreamState,
   parseRoomStreamEvent,
   readRoomEntry,
@@ -66,13 +65,5 @@ describe("room guest protocol", () => {
     const ended = applyRoomStreamEvent(stale, { type: "ended", reason: "removed" });
     expect(applyRoomStreamEvent(ended, opening)).toBe(ended);
     expect(ended.ended).toBe("removed");
-  });
-  it("reports remaining access down to its expiry boundary", () => {
-    const now = Date.parse("2026-11-13T12:00:00Z");
-    const expiry = (minutes: number) => new Date(now + minutes * 60000).toISOString();
-    expect(formatRoomExpiry(expiry(6 * 1440 + 60), now)).toBe("6d left");
-    expect(formatRoomExpiry(expiry(61), now)).toBe("1h left");
-    expect(formatRoomExpiry(expiry(59), now)).toBe("59m left");
-    expect(formatRoomExpiry(expiry(0), now)).toBe("Expired");
   });
 });

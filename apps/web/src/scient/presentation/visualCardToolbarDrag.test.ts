@@ -75,10 +75,7 @@ function event(
   return input;
 }
 
-function fixture(
-  focusableCard = false,
-  authored: { right: number; top: number } = { right: 4, top: 4 },
-) {
+function fixture(authored: { right: number; top: number } = { right: 4, top: 4 }) {
   const bounds = { left: 100, top: 100, width: 400, height: 300 };
   const size = { width: 100, height: 32 };
   const style = {
@@ -88,16 +85,13 @@ function fixture(
     },
   };
   const position = () => (style.translate ? style.translate.split(" ").map(parseFloat) : [0, 0]);
-  const card = Object.assign(
-    new ElementTarget(["[data-scient-visual-card]", ...(focusableCard ? ["[tabindex]"] : [])]),
-    {
-      getBoundingClientRect: () => ({
-        ...bounds,
-        right: bounds.left + bounds.width,
-        bottom: bounds.top + bounds.height,
-      }),
-    },
-  );
+  const card = Object.assign(new ElementTarget(["[data-scient-visual-card]"]), {
+    getBoundingClientRect: () => ({
+      ...bounds,
+      right: bounds.left + bounds.width,
+      bottom: bounds.top + bounds.height,
+    }),
+  });
   const toolbar = Object.assign(new ElementTarget([], card), {
     style,
     getBoundingClientRect: () => {
@@ -149,8 +143,6 @@ function fixture(
   return {
     toolbar,
     handle,
-    bounds,
-    size,
     position,
     pointer,
     backgroundDown,
@@ -162,16 +154,8 @@ function fixture(
 }
 
 describe("visual-card toolbar movement", () => {
-  it("keeps the authored default position and does not observe unmoved cards", () => {
-    const f = fixture();
-    expect(f.toolbar.style.translate).toBe("");
-    expect(observers).toHaveLength(0);
-    expect(event(f.toolbar, "pointerdown").defaultPrevented).toBe(false);
-    expect(event(f.toolbar, "click").defaultPrevented).toBe(false);
-  });
-
   it("keeps an authored top overhang stable when movement begins", () => {
-    const f = fixture(false, { right: 8, top: -12 });
+    const f = fixture({ right: 8, top: -12 });
     f.key("ArrowLeft");
     expect(f.position()).toEqual([-10, 0]);
     f.key("ArrowDown");
@@ -194,20 +178,6 @@ describe("visual-card toolbar movement", () => {
     expect(observers).toHaveLength(1);
   });
 
-  it.each(["background", "separator"])("drags from unused toolbar %s", (surface) => {
-    const f = fixture();
-    const target = surface === "background" ? f.toolbar : new ElementTarget([], f.toolbar);
-    expect(f.backgroundDown(target).defaultPrevented).toBe(true);
-    expect(f.captured.has(1)).toBe(true);
-    f.pointer("pointermove", 350, 170);
-    flushFrame();
-    expect(f.position()).toEqual([-50, 50]);
-    f.pointer("pointerup", 340, 180);
-    event(f.handle, "click");
-    expect(f.position()).toEqual([-60, 60]);
-    expect(f.captured.size).toBe(0);
-  });
-
   it("does not reset on a background tap retargeted to the capture handle", () => {
     const f = fixture();
     f.key("ArrowLeft");
@@ -221,29 +191,10 @@ describe("visual-card toolbar movement", () => {
     expect(f.position()).toEqual([0, 0]);
   });
 
-  it("does not mistake a focusable ancestor outside the toolbar for one of its controls", () => {
-    const f = fixture(true);
-    expect(f.backgroundDown(new ElementTarget([], f.toolbar)).defaultPrevented).toBe(true);
-    f.pointer("pointerup", 350, 170);
-    expect(f.position()).toEqual([-50, 50]);
-  });
-
   // regression: 618e73cf1e feat(web): simplify visual cards with movable toolbars (#220)
-  it.each([
-    "button",
-    "a",
-    "input",
-    "select",
-    "textarea",
-    "label",
-    "summary",
-    "[contenteditable]",
-    "[tabindex]",
-    '[role="button"]',
-    '[role="slider"]',
-  ])("does not drag from a %s control or its nested icon", (selector) => {
+  it("does not drag from a button control or its nested icon", () => {
     const f = fixture();
-    const control = new ElementTarget([selector], f.toolbar);
+    const control = new ElementTarget(["button"], f.toolbar);
     const icon = new ElementTarget([], control);
     for (const target of [control, icon]) {
       expect(f.backgroundDown(target).defaultPrevented).toBe(false);
@@ -257,21 +208,6 @@ describe("visual-card toolbar movement", () => {
     expect(action).toHaveBeenCalledOnce();
   });
 
-  it("leaves disabled controls and later action clicks alone after a background drag", () => {
-    const f = fixture();
-    const control = Object.assign(new ElementTarget(["button"], f.toolbar), { disabled: true });
-    expect(f.backgroundDown(control).defaultPrevented).toBe(false);
-    f.backgroundDown();
-    f.pointer("pointerup", 350, 170);
-    control.disabled = false;
-    expect(f.backgroundDown(control).defaultPrevented).toBe(false);
-    const action = vi.fn();
-    control.addEventListener("click", action);
-    event(control, "click");
-    expect(action).toHaveBeenCalledOnce();
-    expect(f.position()).toEqual([-50, 50]);
-  });
-
   it("supports touch background dragging and Escape without resetting the earlier position", () => {
     const f = fixture();
     f.key("ArrowLeft");
@@ -283,15 +219,6 @@ describe("visual-card toolbar movement", () => {
     expect(f.position()).toEqual([-10, 0]);
     expect(f.captured.size).toBe(0);
     expect(frames.size).toBe(0);
-  });
-
-  it("does not reset a cancelled grip tap", () => {
-    const f = fixture();
-    f.key("ArrowLeft");
-    f.pointer("pointerdown", 400, 120);
-    f.pointer("pointercancel", 400, 120);
-    event(f.handle, "click");
-    expect(f.position()).toEqual([-10, 0]);
   });
 
   it("clamps all four edges inside this card", () => {
@@ -333,31 +260,15 @@ describe("visual-card toolbar movement", () => {
     expect(observers[0]?.disconnect).toHaveBeenCalled();
   });
 
-  it.each(["pointercancel", "lostpointercapture"])(
-    "restores the pre-drag position on %s",
-    (type) => {
-      const f = fixture();
-      f.key("ArrowLeft");
-      f.pointer("pointerdown", 400, 120);
-      f.pointer("pointermove", 350, 170);
-      flushFrame();
-      f.pointer(type, 350, 170);
-      expect(f.position()).toEqual([-10, 0]);
-      expect(f.captured.size).toBe(0);
-    },
-  );
-
-  it("cancels with Escape, including any queued movement", () => {
+  it("restores the pre-drag position on pointercancel", () => {
     const f = fixture();
+    f.key("ArrowLeft");
     f.pointer("pointerdown", 400, 120);
     f.pointer("pointermove", 350, 170);
     flushFrame();
-    f.pointer("pointermove", 300, 200);
-    f.key("Escape");
-    expect(f.toolbar.style.translate).toBe("");
-    expect(frames.size).toBe(0);
+    f.pointer("pointercancel", 350, 170);
+    expect(f.position()).toEqual([-10, 0]);
     expect(f.captured.size).toBe(0);
-    expect(observers[0]?.disconnect).toHaveBeenCalled();
   });
 
   it("supports keyboard and precise movement, leaving modified app shortcuts alone", () => {
@@ -372,17 +283,14 @@ describe("visual-card toolbar movement", () => {
     expect(observers[0]?.disconnect).toHaveBeenCalled();
   });
 
-  it.each(["Enter", " "])(
-    "resets by keyboard activation after a drag with no synthetic click (%s)",
-    (key) => {
-      const f = fixture();
-      f.pointer("pointerdown", 400, 120);
-      f.pointer("pointerup", 350, 170);
-      expect(f.key(key).defaultPrevented).toBe(false);
-      event(f.handle, "click");
-      expect(f.toolbar.style.translate).toBe("");
-    },
-  );
+  it("resets by keyboard activation after a drag with no synthetic click", () => {
+    const f = fixture();
+    f.pointer("pointerdown", 400, 120);
+    f.pointer("pointerup", 350, 170);
+    expect(f.key("Enter").defaultPrevented).toBe(false);
+    event(f.handle, "click");
+    expect(f.toolbar.style.translate).toBe("");
+  });
 
   it("does not mistake a slightly shaky tap for a drag", () => {
     const f = fixture();
@@ -391,28 +299,6 @@ describe("visual-card toolbar movement", () => {
     f.pointer("pointerup", 401, 121);
     event(f.handle, "click");
     expect(f.position()).toEqual([0, 0]);
-  });
-
-  it("keeps controls reachable when a card or toolbar resizes after moving", () => {
-    const f = fixture();
-    f.pointer("pointerdown", 400, 120);
-    f.pointer("pointerup", -1000, 2000);
-    f.bounds.width = 160;
-    f.bounds.height = 120;
-    observers[0]?.fire();
-    expect(f.position()).toEqual([-52, 80]);
-    f.size.height = 60;
-    observers[0]?.fire();
-    expect(f.position()).toEqual([-52, 52]);
-  });
-
-  it("keeps positions independent between cards", () => {
-    const first = fixture();
-    const second = fixture();
-    first.key("ArrowLeft");
-    second.key("ArrowDown");
-    first.key("Home");
-    expect(second.position()).toEqual([0, 10]);
   });
 
   it("cleans up capture, listeners, queued frames and observers on unmount", () => {

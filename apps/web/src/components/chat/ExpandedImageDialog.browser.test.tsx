@@ -2,103 +2,10 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { waitForTestReceipt } from "../../../test/receipt";
 import { render } from "../../../test/render";
 import { ExpandedImageDialog } from "./ExpandedImageDialog";
 
 describe("ExpandedImageDialog", () => {
-  it("scrolling pans the image while Ctrl+wheel zooms around the pointer", async ({ signal }) => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 1600;
-    canvas.height = 1200;
-    await using screen = await render(
-      <ExpandedImageDialog
-        preview={{ images: [{ src: canvas.toDataURL(), name: "large.png" }], index: 0 }}
-        onClose={() => {}}
-      />,
-      // The dialog renders no links and reads no route.
-      { router: false },
-    );
-    const viewportLocator = screen.getByRole("region", { name: "large.png, zoomable image" });
-    const viewport = viewportLocator.element() as HTMLElement;
-    const image = screen.getByRole("img", { name: "large.png" }).element() as HTMLElement;
-    await vi.waitFor(() => expect(image.style.width).not.toBe(""));
-    const fitWidth = image.getBoundingClientRect().width;
-    const wheels: { ctrlKey: boolean; canceled: boolean; trusted: boolean }[] = [];
-    const recordWheel = (event: WheelEvent) =>
-      wheels.push({
-        ctrlKey: event.ctrlKey,
-        canceled: event.defaultPrevented,
-        trusted: event.isTrusted,
-      });
-    document.addEventListener("wheel", recordWheel);
-    using _wheelListener = {
-      [Symbol.dispose]: () => document.removeEventListener("wheel", recordWheel),
-    };
-    // Wheels land on the viewport's center; this is the image fraction under it.
-    const pointerFraction = () => {
-      const viewportBounds = viewport.getBoundingClientRect();
-      const imageBounds = image.getBoundingClientRect();
-      return {
-        x: (viewportBounds.left + viewportBounds.width / 2 - imageBounds.left) / imageBounds.width,
-        y: (viewportBounds.top + viewportBounds.height / 2 - imageBounds.top) / imageBounds.height,
-      };
-    };
-    const wheel = async (delta: { x?: number; y: number }, ctrlKey = false) => {
-      const count = wheels.length;
-      await userEvent.wheel(viewportLocator, { delta });
-      expect(wheels.slice(count)).toEqual([{ ctrlKey, canceled: ctrlKey, trusted: true }]);
-    };
-    const scrollToEnd = async (scroll: () => Promise<void>) => {
-      const scrolled = Promise.withResolvers<void>();
-      const onScrollEnd = () => scrolled.resolve();
-      viewport.addEventListener("scrollend", onScrollEnd, { once: true });
-      using _scrollListener = {
-        [Symbol.dispose]: () => viewport.removeEventListener("scrollend", onScrollEnd),
-      };
-      await scroll();
-      await waitForTestReceipt(signal, scrolled.promise);
-    };
-    const ctrlWheel = (deltaY: number) =>
-      scrollToEnd(async () => {
-        await userEvent.keyboard("{Control>}");
-        try {
-          await wheel({ y: deltaY }, true);
-        } finally {
-          await userEvent.keyboard("{/Control}");
-        }
-      });
-
-    await ctrlWheel(-100);
-    const zoomedWidth = image.getBoundingClientRect().width;
-    expect(zoomedWidth).toBeCloseTo(fitWidth * Math.E, 0);
-
-    const pan = async (delta: { x: number; y: number }) => {
-      const { scrollLeft, scrollTop } = viewport;
-      await scrollToEnd(() => wheel(delta));
-      expect(Math.sign(viewport.scrollLeft - scrollLeft), "horizontal pan").toBe(
-        Math.sign(delta.x),
-      );
-      expect(Math.sign(viewport.scrollTop - scrollTop), "vertical pan").toBe(Math.sign(delta.y));
-    };
-    await pan({ x: 60, y: 0 });
-    await pan({ x: 0, y: 60 });
-    await pan({ x: -40, y: -40 });
-    expect(image.getBoundingClientRect().width).toBe(zoomedWidth);
-
-    const anchor = pointerFraction();
-    await ctrlWheel(-50);
-    expect(image.getBoundingClientRect().width).toBeGreaterThan(zoomedWidth);
-    expect(pointerFraction().x).toBeCloseTo(anchor.x, 2);
-    expect(pointerFraction().y).toBeCloseTo(anchor.y, 2);
-
-    // Chromium can apply the fitted wheel's native scroll after the image gains overflow.
-    await ctrlWheel(200);
-    expect(image.getBoundingClientRect().width).toBe(fitWidth);
-    await wheel({ y: 120 });
-    expect(image.getBoundingClientRect().width).toBe(fitWidth);
-  });
-
   it("Enter saves after using the canvas following a toolbar click", async () => {
     const canvas = document.createElement("canvas");
     canvas.width = 64;

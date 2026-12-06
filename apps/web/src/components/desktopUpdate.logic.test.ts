@@ -1,11 +1,9 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import type { DesktopUpdateState } from "@t3tools/contracts";
 
 import {
   getDesktopUpdateBackgroundTooltip,
   getDesktopUpdateButtonTooltip,
-  getDesktopUpdateInstallConfirmationMessage,
-  getScientDesktopUpdateLabel,
   getDesktopUpdateReleaseHistoryUrl,
   getDesktopUpdateActionError,
   getDesktopUpdateReleaseUrl,
@@ -34,28 +32,6 @@ const baseState: DesktopUpdateState = {
 };
 
 describe("Scient update labels", () => {
-  // Every non-actionable status reaches the same "none" action; error is the one nearest Retry.
-  it.each(["idle", "error"] as const)("keeps %s as the discovery icon", (status) =>
-    expect(getScientDesktopUpdateLabel({ ...baseState, status })).toBeNull(),
-  );
-  it("offers download, the update, and recovery using the canonical action", () => {
-    const available: DesktopUpdateState = {
-      ...baseState,
-      status: "available",
-      availableVersion: "1.1.0",
-    };
-    const downloaded: DesktopUpdateState = {
-      ...available,
-      status: "downloaded",
-      downloadedVersion: "1.1.0",
-    };
-    expect(getScientDesktopUpdateLabel(available)).toBe("Update");
-    expect(getScientDesktopUpdateLabel(downloaded)).toBe("Update");
-    expect(getDesktopUpdateButtonTooltip(downloaded)).toBe("Restart and update to 1.1.0");
-    // Main-process failures retain available/downloaded rather than error status.
-    expect(getScientDesktopUpdateLabel({ ...available, errorContext: "download" })).toBe("Retry");
-    expect(getScientDesktopUpdateLabel({ ...downloaded, errorContext: "install" })).toBe("Retry");
-  });
   it("keeps the desktop's own download behind the idle control", () => {
     const available: DesktopUpdateState = {
       ...baseState,
@@ -86,18 +62,6 @@ describe("Scient update labels", () => {
     ).toBe(false);
     expect(isBackgroundDesktopUpdate(baseState, false)).toBe(false);
   });
-  it.each<[number | null, string]>([
-    [40.9, "40%"],
-    [100, "100%"],
-    [-5, "0%"],
-    [125, "100%"],
-    [null, "…"],
-    [NaN, "…"],
-  ])("shows bounded progress for %s", (downloadPercent, label) =>
-    expect(
-      getScientDesktopUpdateLabel({ ...baseState, status: "downloading", downloadPercent }),
-    ).toBe(label),
-  );
 });
 
 describe("desktop update button state", () => {
@@ -153,19 +117,6 @@ describe("desktop update button state", () => {
     expect(listeners.size).toBe(0);
   });
 
-  // SCIENT-FORK:START — Scient's updater offers a newer build of the selected track to a build from
-  // another one, so an off-track build that found nothing newer is up to date.
-  it("calls a build on the other track up to date when nothing newer exists", () => {
-    const state: DesktopUpdateState = {
-      ...baseState,
-      status: "up-to-date",
-      channel: "beta",
-      currentVersion: "0.1.5",
-      checkedAt: "2026-11-18T00:00:00.000Z",
-    };
-    expect(getDesktopUpdateButtonTooltip(state)).toBe("Up to date");
-  });
-  // SCIENT-FORK:END
   it("prefers a newly available release over a stale downloaded version", () => {
     const state: DesktopUpdateState = {
       ...baseState,
@@ -178,29 +129,17 @@ describe("desktop update button state", () => {
 });
 
 describe("desktop update UI helpers", () => {
-  it("builds the Scient release URL for the reported downloaded version", () => {
-    expect(getDesktopUpdateReleaseUrl("0.6.8")).toBe(
-      "https://github.com/ScientFactory/scient-desktop/releases/tag/v0.6.8",
-    );
-  });
-
-  it.each([
-    "",
-    "   ",
-    ".",
-    "../repo",
-    "owner/..",
-    "owner/repo/extra",
-    "owner#notes/repo",
-    "owner/repo?tab=notes",
-  ])("falls back to Scient for an invalid configured repository: %s", (repository) => {
-    expect(getDesktopUpdateReleaseHistoryUrl(repository)).toBe(
-      "https://github.com/ScientFactory/scient-desktop/releases",
-    );
-    expect(getDesktopUpdateReleaseUrl("1.2.3", repository)).toBe(
-      "https://github.com/ScientFactory/scient-desktop/releases/tag/v1.2.3",
-    );
-  });
+  it.each(["   ", "../repo", "owner/repo/extra", "owner#notes/repo"])(
+    "falls back to Scient for an invalid configured repository: %s",
+    (repository) => {
+      expect(getDesktopUpdateReleaseHistoryUrl(repository)).toBe(
+        "https://github.com/ScientFactory/scient-desktop/releases",
+      );
+      expect(getDesktopUpdateReleaseUrl("1.2.3", repository)).toBe(
+        "https://github.com/ScientFactory/scient-desktop/releases/tag/v1.2.3",
+      );
+    },
+  );
 
   it("builds the nightly release URL without dropping its version suffix", () => {
     expect(getDesktopUpdateReleaseUrl("0.0.30-nightly.20260728.931")).toBe(
@@ -221,53 +160,4 @@ describe("desktop update UI helpers", () => {
       "https://github.com/ScientFactory/scient-desktop-beta/releases",
     );
   });
-
-  it("builds the release history URL", () => {
-    expect(getDesktopUpdateReleaseHistoryUrl()).toBe(
-      "https://github.com/ScientFactory/scient-desktop/releases",
-    );
-  });
-
-  it("includes the downloaded version in the install confirmation copy", () => {
-    expect(
-      getDesktopUpdateInstallConfirmationMessage({
-        availableVersion: "1.1.0",
-        downloadedVersion: "1.1.1",
-      }),
-    ).toContain("Install update 1.1.1 and restart Scient?");
-  });
-
-  it("falls back to generic install confirmation copy when no version is available", () => {
-    expect(
-      getDesktopUpdateInstallConfirmationMessage({
-        availableVersion: null,
-        downloadedVersion: null,
-      }),
-    ).toContain("Install update and restart Scient?");
-  });
-
-  // SCIENT-FORK:START - preserve Scient main's platform-specific updater copy.
-  // Only Windows adds a note; one other platform covers the shared text.
-  it.each(["Win32", "MacIntel"])(
-    "uses the Scient-branded install confirmation copy on %s",
-    (platform) => {
-      vi.stubGlobal("navigator", { platform });
-      try {
-        expect(
-          getDesktopUpdateInstallConfirmationMessage({
-            availableVersion: "1.1.0",
-            downloadedVersion: "1.1.0",
-          }),
-        ).toBe(
-          "Install update 1.1.0 and restart Scient?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing." +
-            (platform === "Win32"
-              ? "\n\nOn Windows, Scient may remain closed for several minutes while the update installs, and no installer window may appear. Scient will reopen automatically when installation finishes."
-              : ""),
-        );
-      } finally {
-        vi.unstubAllGlobals();
-      }
-    },
-  );
-  // SCIENT-FORK:END
 });

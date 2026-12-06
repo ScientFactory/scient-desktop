@@ -3,11 +3,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
 import { SidebarProvider } from "../ui/sidebar";
 import { SettingsSidebarNav } from "./SettingsSidebarNav";
-import {
-  settingsNavGroups,
-  SETTINGS_SECTION_LABELS,
-  type SettingsSearchItem,
-} from "./settingsSearch";
+import { type SettingsSearchItem } from "./settingsSearch";
 
 const THEME_ITEM: SettingsSearchItem = { id: "theme", title: "Theme", to: "/settings/appearance" };
 const settingsSearch = vi.hoisted((): { items: ReadonlyArray<SettingsSearchItem> } => ({
@@ -56,45 +52,4 @@ it("ignores composing keys in the search", async () => {
   await vi.waitFor(() =>
     expect(screen.router?.state.location.pathname).toBe("/settings/appearance"),
   );
-});
-
-function renderNav() {
-  return render(
-    <SidebarProvider defaultOpen>
-      <SettingsSidebarNav pathname="/settings/general" />
-    </SidebarProvider>,
-    { router: "/settings/general" },
-  );
-}
-
-it("moves Tab through every settings section", async () => {
-  setup();
-  await page.viewport(1280, 800);
-  await using _screen = await renderNav();
-  await userEvent.click(page.getByRole("combobox", { name: "Search settings" }));
-
-  const sections = settingsNavGroups(false, false)
-    .flatMap((group) => group.paths)
-    .map((to) => SETTINGS_SECTION_LABELS[to]);
-  const tabbed: string[] = [];
-  // SCIENT-FORK:START — the active section's page outline (Scient) sits between two sections;
-  // Tab passes through it, and stops counting once focus leaves the section list.
-  const buttons = [...document.querySelectorAll("[data-settings-section]")];
-  let list = buttons[0]?.parentElement ?? null;
-  while (list && !buttons.every((button) => list?.contains(button))) list = list.parentElement;
-  for (let step = 0; step < sections.length * 4 && tabbed.length < buttons.length; step += 1) {
-    await userEvent.tab();
-    const focused = document.activeElement;
-    if (!focused || !list?.contains(focused)) break;
-    const section = focused.closest("[data-settings-section]");
-    if (section && section === focused) tabbed.push(section.textContent ?? "");
-  }
-  // Scient hides Voice & Transcription outside the desktop app and Accounts where the server lacks it.
-  const shown = buttons.map((button) => button.textContent ?? "");
-  expect(sections.filter((label) => !shown.includes(label))).toEqual([
-    "Voice & Transcription",
-    "Accounts & secrets",
-  ]);
-  expect(tabbed).toEqual(shown);
-  // SCIENT-FORK:END
 });

@@ -22,7 +22,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 type Projection = ThreadStructure;
 
 /** Most admissions settle well before this, so their row never says "Queuing…". */
-export const QUEUE_ADMISSION_STATUS_DELAY_MS = 700;
+const QUEUE_ADMISSION_STATUS_DELAY_MS = 700;
 
 const FAILED_START_NOTICE =
   "The queued message could not start. Retry it, or edit or delete the message.";

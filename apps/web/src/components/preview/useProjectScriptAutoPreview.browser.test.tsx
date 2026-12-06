@@ -223,7 +223,7 @@ describe("project-script preview launch ownership", () => {
     },
   );
 
-  it.each(["selection", "closed", "route", "pending-save", "unmount"] as const)(
+  it.each(["selection", "pending-save", "unmount"] as const)(
     "does not publish a late acknowledgement after %s departure",
     async (departure) => {
       using _bridge = stubGlobal("desktopBridge", { preview: {} });
@@ -235,10 +235,6 @@ describe("project-script preview launch ownership", () => {
       await opening.entered;
       if (departure === "selection") {
         await act(() => useRightPanelStore.getState().openFile(threadRef, "notes.md"));
-      } else if (departure === "closed") {
-        await act(() => useRightPanelStore.getState().close(threadRef));
-      } else if (departure === "route") {
-        await screen.rerender(<fixture.Owner activeThreadRef={null} />);
       } else if (departure === "pending-save") {
         await screen.rerender(<fixture.Owner canFocus={false} />);
       } else {

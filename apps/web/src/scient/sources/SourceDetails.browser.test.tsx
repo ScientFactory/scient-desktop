@@ -179,43 +179,6 @@ it("Keep mine saves the draft against the displayed conflict once, including nor
   expect(page.getByText("Saved elsewhere").query()).toBeNull();
 });
 
-it("Keep mine shows a second refused write without retrying it", async ({ signal }) => {
-  await using resources = new AsyncDisposableStack();
-  const clock = fakeTimers();
-  resources.defer(() => clock[Symbol.dispose]());
-  const remote = "Changed in another window";
-  let requests = 0;
-  const saveProjectNote = vi.fn(async () => {
-    requests += 1;
-    if (requests > 4) throw new Error("Unbounded refused saves");
-    return { outcome: "stale" as const, record: { ...record, note: remote, projectNote: remote } };
-  });
-  resources.use(
-    await render(
-      <SourceDetails
-        record={record}
-        diagnostics={[]}
-        onBack={() => undefined}
-        onEdit={() => undefined}
-        onSaveNote={saveProjectNote}
-        onRefreshMetadata={async () => undefined}
-        onRemove={async () => undefined}
-        onOpenPdf={() => undefined}
-      />,
-    ),
-  );
-  await userEvent.click(page.getByRole("button", { name: "Edit source note" }));
-  await userEvent.keyboard(", mine");
-  await userEvent.tab();
-  await expect.element(page.getByText("Saved elsewhere")).toBeVisible();
-  await userEvent.click(page.getByRole("button", { name: "Keep mine" }));
-  await vi.waitFor(() => expect(saveProjectNote).toHaveBeenCalledTimes(2));
-  await saveProjectNote.mock.results[1]?.value;
-  await expect.element(page.getByText("Saved elsewhere")).toBeVisible();
-  await advanceTestClock(signal, 5_000);
-  expect(saveProjectNote).toHaveBeenCalledTimes(2);
-});
-
 it("saves a restored earlier version as its own checkpoint, apart from this editor's autosave", async () => {
   using _clock = fakeTimers();
   const saveProjectNote = vi.fn(

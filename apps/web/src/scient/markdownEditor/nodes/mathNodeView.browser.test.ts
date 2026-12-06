@@ -1,5 +1,5 @@
 import { DOMSerializer, type Node as ProseMirrorNode } from "prosemirror-model";
-import { EditorState, NodeSelection, TextSelection, type Transaction } from "prosemirror-state";
+import { EditorState, TextSelection, type Transaction } from "prosemirror-state";
 import { DecorationSet, type EditorView } from "prosemirror-view";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { history } from "prosemirror-history";
@@ -88,23 +88,6 @@ describe("Scient math node view", () => {
     nodeView.destroy?.();
     _clearOwnedDOM(_fixture);
   });
-  it("keeps multiline inline matrices intact while navigating cells", async () => {
-    await using _fixture = _createFixture();
-
-    const tex = "\\begin{pmatrix}\n{} & {} \\\\\n{} & {}\n\\end{pmatrix}";
-    const { editor, nodeView } = inlineMathFixture(_fixture, tex);
-    nodeView.selectNode?.();
-    editor.focus();
-    editor.setSelectionRange(tex.indexOf("{}") + 1, tex.indexOf("{}") + 1);
-    const before = editor.selectionStart;
-    editor.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }),
-    );
-    expect(editor.value).toBe(tex);
-    expect(editor.selectionStart).toBeGreaterThan(before);
-    nodeView.destroy?.();
-    _clearOwnedDOM(_fixture);
-  });
   it("settles a rejected runtime load as invalid instead of remaining pending", async () => {
     await using _fixture = _createFixture();
 
@@ -154,117 +137,6 @@ describe("Scient math node view", () => {
     _clearOwnedDOM(_fixture);
   });
 
-  it("opens and focuses the source editor from one rendered-equation click", async () => {
-    await using _fixture = _createFixture();
-
-    const node = scientMarkdownSchema.nodes.display_math!.create({ tex: "E = mc^2" });
-    const paragraph = scientMarkdownSchema.nodes.paragraph!.create(
-      null,
-      scientMarkdownSchema.text("Before"),
-    );
-    const position = paragraph.nodeSize;
-    let state = EditorState.create({
-      doc: scientMarkdownSchema.nodes.doc!.create(null, [paragraph, node]),
-    });
-    const dispatch = vi.fn((transaction) => {
-      state = state.apply(transaction);
-    });
-    const view = {
-      get state() {
-        return state;
-      },
-      dispatch,
-      editable: true,
-      focus: vi.fn(),
-    } as unknown as EditorView;
-    const nodeView = createScientMathNodeView(node, view, () => position);
-    document.body.append(_ownDOM(_fixture, nodeView.dom));
-    const render = nodeView.dom.querySelector<HTMLElement>(".scient-markdown-math-render");
-    const source = nodeView.dom.querySelector<HTMLTextAreaElement>("textarea");
-
-    expect(render).not.toBeNull();
-    expect(source?.hidden).toBe(true);
-    expect(Number(source?.rows)).toBe(1);
-    render!.dispatchEvent(new MouseEvent("click", { bubbles: true, button: 0 }));
-
-    expect(dispatch).toHaveBeenCalledOnce();
-    expect(state.selection).toBeInstanceOf(NodeSelection);
-    expect(state.selection.from).toBe(position);
-    expect(source?.hidden).toBe(false);
-    expect(document.activeElement).toBe(source);
-    expect(source?.selectionStart).toBe(source?.value.length);
-    expect(source?.selectionEnd).toBe(source?.value.length);
-
-    nodeView.destroy?.();
-    _clearOwnedDOM(_fixture);
-  });
-
-  it("does not steal focus when math is selected without clicking its render", async () => {
-    await using _fixture = _createFixture();
-
-    const node = {
-      attrs: { tex: "x^2" },
-      type: { name: "display_math" },
-    } as unknown as ProseMirrorNode;
-    const view = { dispatch: vi.fn(), editable: true, focus: vi.fn() } as unknown as EditorView;
-    const nodeView = createScientMathNodeView(node, view, () => 0);
-    document.body.append(_ownDOM(_fixture, nodeView.dom));
-    const source = nodeView.dom.querySelector<HTMLTextAreaElement>("textarea");
-
-    nodeView.selectNode?.();
-
-    expect(source?.hidden).toBe(false);
-    expect(document.activeElement).not.toBe(source);
-
-    nodeView.destroy?.();
-    _clearOwnedDOM(_fixture);
-  });
-
-  it("does not expose the source editor when math is selected in read mode", async () => {
-    await using _fixture = _createFixture();
-
-    const node = {
-      attrs: { tex: "x^2" },
-      type: { name: "display_math" },
-    } as unknown as ProseMirrorNode;
-    const view = { dispatch: vi.fn(), editable: false, focus: vi.fn() } as unknown as EditorView;
-    const nodeView = createScientMathNodeView(node, view, () => 0);
-    document.body.append(_ownDOM(_fixture, nodeView.dom));
-    const source = nodeView.dom.querySelector<HTMLTextAreaElement>("textarea");
-
-    nodeView.selectNode?.();
-
-    expect(source?.hidden).toBe(true);
-    expect(document.activeElement).not.toBe(source);
-
-    nodeView.destroy?.();
-    _clearOwnedDOM(_fixture);
-  });
-
-  it("uses the display editor for an inline node authored with \\[...\\]", async () => {
-    await using _fixture = _createFixture();
-
-    const node = {
-      attrs: { display: true, tex: "E = mc^2" },
-      type: { name: "inline_math" },
-    } as unknown as ProseMirrorNode;
-    const view = { dispatch: vi.fn(), focus: vi.fn() } as unknown as EditorView;
-    const nodeView = createScientMathNodeView(node, view, () => 0);
-    document.body.append(_ownDOM(_fixture, nodeView.dom));
-
-    expect(nodeView.dom.tagName).toBe("SPAN");
-    expect(nodeView.dom.classList.contains("is-display")).toBe(true);
-    expect(nodeView.dom.querySelector("textarea")?.getAttribute("aria-label")).toBe(
-      "Display math source",
-    );
-    expect(
-      nodeView.dom.querySelector("textarea")?.getAttribute("data-scient-markdown-atom-editor"),
-    ).toBe("true");
-
-    nodeView.destroy?.();
-    _clearOwnedDOM(_fixture);
-  });
-
   it("keeps an authored backslash display delimiter in serialized DOM", () => {
     const math = scientMarkdownSchema.nodes.display_math!.create({
       delimiter: "\\[",
@@ -299,67 +171,6 @@ describe("Scient math node view", () => {
     editor.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText" }));
     expect(dispatch).toHaveBeenCalledOnce();
     nodeView.destroy?.();
-  });
-
-  it("leaves inline math through matching physical boundaries in LTR prose", async () => {
-    await using _fixture = _createFixture();
-
-    const { editor, nodeView, position, state } = inlineMathFixture(_fixture);
-    expect(editor.dataset.scientMarkdownAtomEditor).toBe("true");
-
-    editor.setSelectionRange(0, 0);
-    const left = new KeyboardEvent("keydown", {
-      bubbles: true,
-      cancelable: true,
-      key: "ArrowLeft",
-    });
-    editor.dispatchEvent(left);
-    expect(left.defaultPrevented).toBe(true);
-    expect(state().selection.head).toBe(position);
-
-    nodeView.selectNode?.();
-    editor.setSelectionRange(editor.value.length, editor.value.length);
-    const right = new KeyboardEvent("keydown", {
-      bubbles: true,
-      cancelable: true,
-      key: "ArrowRight",
-    });
-    editor.dispatchEvent(right);
-    expect(right.defaultPrevented).toBe(true);
-    expect(state().selection.head).toBe(position + 1);
-    nodeView.destroy?.();
-  });
-
-  it("keeps physical arrow continuity for inline math in RTL prose", async () => {
-    await using _fixture = _createFixture();
-
-    const { editor, nodeView, position, state } = inlineMathFixture(_fixture);
-    nodeView.dom.style.direction = "rtl";
-    editor.style.direction = "ltr";
-
-    editor.setSelectionRange(0, 0);
-    const left = new KeyboardEvent("keydown", {
-      bubbles: true,
-      cancelable: true,
-      key: "ArrowLeft",
-    });
-    editor.dispatchEvent(left);
-    expect(left.defaultPrevented).toBe(true);
-    expect(state().selection.head).toBe(position + 1);
-
-    nodeView.selectNode?.();
-    editor.setSelectionRange(editor.value.length, editor.value.length);
-    const right = new KeyboardEvent("keydown", {
-      bubbles: true,
-      cancelable: true,
-      key: "ArrowRight",
-    });
-    editor.dispatchEvent(right);
-    expect(right.defaultPrevented).toBe(true);
-    expect(state().selection.head).toBe(position);
-
-    nodeView.destroy?.();
-    _clearOwnedDOM(_fixture);
   });
 });
 

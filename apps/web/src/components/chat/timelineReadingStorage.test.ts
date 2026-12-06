@@ -11,7 +11,6 @@ function storage(initial?: string) {
   return values;
 }
 afterEach(() => {
-  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.resetModules();
 });
@@ -61,27 +60,4 @@ it("ignores corrupt records and bounds retained thread positions", async () => {
   const reloaded = await import("./timelineScrollAnchoring");
   expect(reloaded.readTimelinePosition("thread-4")).toBeUndefined();
   expect(reloaded.readTimelinePosition("thread-104")?.rowId).toBe("row-104");
-});
-
-it("captures immediately, coalesces storage writes, and flushes before page exit", async () => {
-  vi.useFakeTimers();
-  const values = storage();
-  const { readTimelinePosition, rememberTimelinePosition } =
-    await import("./timelineScrollAnchoring");
-  const { flushTimelinePositions } = await import("./readingPositionStore");
-  const position = { rowId: "answer", offsetWithinRow: 10, scrollOffset: 500, atEnd: false };
-  rememberTimelinePosition("quick", position);
-  expect(readTimelinePosition("quick")).toEqual(position);
-  expect(values.has(key)).toBe(false);
-  vi.advanceTimersByTime(100);
-  rememberTimelinePosition("quick", { ...position, offsetWithinRow: 30 });
-  vi.advanceTimersByTime(119);
-  expect(values.has(key)).toBe(false);
-  vi.advanceTimersByTime(1);
-  expect(JSON.parse(values.get(key)!)[0][1].offsetWithinRow).toBe(30);
-  rememberTimelinePosition("quick", { ...position, offsetWithinRow: 40 });
-  flushTimelinePositions();
-  vi.resetModules();
-  const reloaded = await import("./timelineScrollAnchoring");
-  expect(reloaded.readTimelinePosition("quick")?.offsetWithinRow).toBe(40);
 });

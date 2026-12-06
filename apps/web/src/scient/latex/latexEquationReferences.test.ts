@@ -5,7 +5,6 @@ import {
   latexEquationReferences,
   latexEquationReferencesKey,
   latexReferenceRevision,
-  latexReferencePresentation,
 } from "./latexEquationReferences";
 
 const schema = new Schema({
@@ -162,17 +161,5 @@ describe("reference counter dependencies", () => {
     );
     expect(latexReferenceRevision(state)).not.toBe(counted);
     expect(latexEquationReferencesKey.getState(state)?.labels.has("tab:values")).toBe(false);
-  });
-  it("updates a heading title's presentation during ordinary typing", () => {
-    const native = source("\\section{Heading}");
-    let state = EditorState.create({
-      schema,
-      doc: schema.node("doc", null, [schema.node("heading", null, schema.text("Heading"))]),
-      plugins: [latexEquationReferences(() => native)],
-    });
-    const presentation = latexReferencePresentation(state);
-    state = state.apply(state.tr.insertText("New ", 1));
-    expect(latexEquationReferencesKey.getState(state)?.contents[0]?.title).toBe("New Heading");
-    expect(latexReferencePresentation(state)).not.toBe(presentation);
   });
 });

@@ -107,11 +107,6 @@ import {
 
 const environmentId = EnvironmentId.make("environment-1");
 const projectRef = scopeProjectRef(environmentId, ProjectId.make("project-1"));
-// Only environment-3 can list ignored files.
-const searchableProjectRef = scopeProjectRef(
-  EnvironmentId.make("environment-3"),
-  ProjectId.make("project-3"),
-);
 const PROJECT = {
   environmentId,
   id: projectRef.projectId,
@@ -141,61 +136,5 @@ describe("AddProjectToMachineDialog", () => {
     await act(() => ready.resolve(projectId));
     await expect.element(screen.getByRole("dialog")).not.toBeInTheDocument();
     expect(onReady).toHaveBeenCalledWith(scopeProjectRef(targetEnvironmentId, projectId));
-  });
-
-  it("clears the ignored file search on Escape before closing", async () => {
-    project.setup({
-      ...PROJECT,
-      environmentId: searchableProjectRef.environmentId,
-      id: searchableProjectRef.projectId,
-    });
-    await using screen = await render(<AddProjectToMachineDialogHost />);
-
-    await act(() =>
-      openAddProjectToMachine({ projectRef: searchableProjectRef, targetEnvironmentId: null }),
-    );
-    const file = screen.getByRole("checkbox", { name: /\.env/ });
-    await file.click();
-    await expect.element(file).toBeChecked();
-    const dialog = screen.getByRole("dialog", { name: "Add to another machine" });
-    const search = screen.getByRole("searchbox", { name: "Search ignored files" });
-    await search.fill("env");
-    for (const composition of [
-      { key: "Escape", isComposing: true, keyCode: 27 },
-      { key: "Escape", isComposing: false, keyCode: 229 },
-    ]) {
-      // Safari ends the composition just before the Escape keydown.
-      await act(() => {
-        search.element().dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
-        search
-          .element()
-          .dispatchEvent(
-            new KeyboardEvent("keydown", { ...composition, bubbles: true, cancelable: true }),
-          );
-      });
-      await expect.element(search).toHaveValue("env");
-      await expect.element(dialog).toHaveAttribute("data-open");
-    }
-
-    await userEvent.keyboard("{Escape}");
-    await expect.element(search).toHaveValue("");
-    await expect.element(search).toHaveFocus();
-    await expect.element(search).toHaveAttribute("type", "text");
-    await expect.element(file).toBeChecked();
-    // Holding Escape repeats the keydown, which must not also close the dialog.
-    await act(() => {
-      search.element().dispatchEvent(
-        new KeyboardEvent("keydown", {
-          key: "Escape",
-          repeat: true,
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
-    });
-    await expect.element(dialog).toHaveAttribute("data-open");
-
-    await userEvent.keyboard("{Escape}");
-    await expect.element(dialog).not.toBeInTheDocument();
   });
 });

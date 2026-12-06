@@ -148,7 +148,7 @@ type NavigateToThread = (input: {
   };
 }) => Promise<void>;
 
-export function userFacingForkError(error: unknown, resolve: MessageResolver = m): string {
+function userFacingForkError(error: unknown, resolve: MessageResolver = m): string {
   const message = error instanceof Error ? error.message : String(error);
   if (message.includes("not a supported image attachment")) {
     return resolve(

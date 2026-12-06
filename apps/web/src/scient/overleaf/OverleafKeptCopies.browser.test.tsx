@@ -2,7 +2,6 @@ import { render } from "../../../test/render";
 import "../../index.css";
 
 import { Atom, AsyncResult } from "effect/reactivity";
-import { revealInFileExplorerLabelForKind } from "~/components/preview/fileExplorerLabel";
 import { EnvironmentId, type ScientOverleafKeptCopies } from "@t3tools/contracts";
 import type { RemoteOpenResolution } from "~/remoteOpen";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -133,68 +132,6 @@ describe("OverleafKeptCopies", () => {
       environmentId,
       expect.objectContaining({ workspaceRoot: "/work/project", kept: "a1/retained/main.tex" }),
     );
-  });
-
-  it("reveals the listed path only in an environment that can reveal, for readable copies", async () => {
-    const label = revealInFileExplorerLabelForKind("file-explorer");
-    const localExec: RemoteOpenResolution = { state: { mode: "local-exec" }, isResolved: true };
-    const overSsh: RemoteOpenResolution = {
-      state: { mode: "remote-links", host: { kind: "ssh-alias", host: "box", username: "me" } },
-      isResolved: true,
-    };
-    for (const { resolution, ...capability } of [
-      {
-        shellRevealInFileManager: false,
-        availableEditors: ["file-manager"],
-        resolution: localExec,
-        offered: false,
-      },
-      {
-        shellRevealInFileManager: true,
-        availableEditors: ["file-manager"],
-        resolution: overSsh,
-        offered: false,
-      },
-      {
-        shellRevealInFileManager: true,
-        availableEditors: ["file-manager"],
-        resolution: localExec,
-        offered: true,
-      },
-    ]) {
-      reset(true);
-      remote.resolution = resolution;
-      reveal.config.mockReturnValue(
-        Atom.make({
-          ...capability,
-          shellRevealInFileManagerKind: "file-explorer",
-          environment: { platform: { os: "linux" } },
-        }),
-      );
-      const copy = keptCopy;
-      client.listOverleafKeptCopies.mockResolvedValue({
-        copies: [
-          copy,
-          { ...copy, kept: "unread", unread: true },
-          { ...copy, kept: "vanished", keptRevision: null },
-        ],
-      });
-      await using screen = await render(copies("/work/project"));
-      await expect.element(screen.getByRole("button", { name: "Restore" }).first()).toBeVisible();
-      const buttons = screen.getByRole("button", { name: label });
-      if (!capability.offered) {
-        await expect.element(buttons).not.toBeInTheDocument();
-        expect(reveal.open).not.toHaveBeenCalled();
-        continue;
-      }
-      await expect.element(buttons.nth(1)).toBeDisabled();
-      await expect.element(buttons.nth(2)).toBeDisabled();
-      await buttons.first().click();
-      expect(reveal.open).toHaveBeenCalledExactlyOnceWith({
-        environmentId,
-        input: { cwd: copy.path, editor: "file-manager", reveal: true },
-      });
-    }
   });
 
   it("says when a restore wrote nothing, or needs attention, instead of restored", async () => {

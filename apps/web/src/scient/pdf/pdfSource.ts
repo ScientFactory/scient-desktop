@@ -204,7 +204,7 @@ export function pdfContentKey(
   }
 }
 
-export function usePdfSourceState(source: PdfSourceDescriptorType): AssetUrlState {
+function usePdfSourceState(source: PdfSourceDescriptorType): AssetUrlState {
   return useAssetUrlState(EnvironmentId.make(source.authority), pdfSourceAssetResource(source));
 }
 

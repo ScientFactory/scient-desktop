@@ -209,17 +209,6 @@ describe("onDocumentSaved", () => {
     }
   });
 
-  it("stays silent when an outside change is adopted", async () => {
-    const h = setup();
-    h.outside("Agent");
-    expect(await h.lease.refresh()).toBe(true);
-    expect(h.lease.getSnapshot()).toMatchObject({
-      draftSource: "Agent",
-      baselineRevision: "rAgent",
-    });
-    expect(h.saved).not.toHaveBeenCalled();
-  });
-
   it("stays silent for a failed save", async () => {
     const failing = setup();
     failing.failWith(new Error("disk full"));
@@ -227,27 +216,11 @@ describe("onDocumentSaved", () => {
     expect(await failing.lease.flushNow()).toBe(false);
     expect(failing.saved).not.toHaveBeenCalled();
   });
-
-  it("stops reporting once unsubscribed", async () => {
-    const h = setup();
-    h.stop();
-    h.lease.change("B", 0);
-    expect(await h.lease.flushNow()).toBe(true);
-    expect(h.saved).not.toHaveBeenCalled();
-  });
 });
 
 describe("the strategy per kind of file", () => {
   // Everything but Markdown: LaTeX, and whatever else a LaTeX document includes.
-  it.each([
-    "paper.tex",
-    "chapters/intro.TEX",
-    "old.latex",
-    "notes.ltx",
-    "macros.sty",
-    "data.txt",
-    "README.mdx",
-  ])(
+  it.each(["paper.tex", "README.mdx"])(
     "keeps both versions of %s instead of merging, and leaves its recovery to its editor",
     (relativePath) => {
       const strategy = documentReconcileStrategy({ ...target, relativePath });

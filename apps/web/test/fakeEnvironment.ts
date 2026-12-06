@@ -7,14 +7,12 @@ import {
   EventId,
   ExecutionEnvironmentDescriptor,
   MessageId,
-  NodeId,
   OrchestrationV2DispatchCommandError,
   ORCHESTRATION_PROTOCOL_VERSION,
   ORCHESTRATION_V2_WS_METHODS,
   ProjectId,
   ProviderInstanceId,
   RunId,
-  RuntimeRequestId,
   ServerConfig,
   type ServerConfigStreamEvent, // SCIENT-FORK
   ThreadId,
@@ -283,48 +281,6 @@ export function threadWithHistory(
     );
   }
   return { id, title: `Thread ${name}`, modelSelection, runs, items };
-}
-
-// SCIENT-FORK: kept for Scient's model-setup tests.
-/** A one-turn thread whose agent waits on an answer to one question. */
-export function threadWithQuestion(name: string, question: string): FakeThread {
-  const thread = threadWithHistory(name, 1);
-  const requestId = RuntimeRequestId.make(`${name}-request`);
-  return {
-    ...thread,
-    items: [
-      ...thread.items,
-      {
-        ...base(thread.id, RunId.make(`${name}-run-0`), `${name}-question`, 2),
-        type: "user_input_request",
-        requestId,
-        responseMode: "message",
-        questions: [
-          {
-            id: "choice",
-            header: "Choice",
-            question,
-            required: true,
-            allowCustomAnswer: false,
-            options: [{ label: "Continue", value: "continue", description: "Resume work" }],
-          },
-        ],
-      },
-    ],
-    runtimeRequests: [
-      {
-        id: requestId,
-        nodeId: NodeId.make(`${name}-node`),
-        providerTurnId: null,
-        nativeRequestRef: null,
-        kind: "user_input",
-        status: "pending",
-        responseCapability: { type: "message" },
-        createdAt: AT,
-        resolvedAt: null,
-      },
-    ],
-  };
 }
 
 const parentOf = (thread: FakeThread) => thread.sideChatOf ?? thread.providerSubagentOf;

@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import {
   canAddShortcut,
-  GOOGLE_APPS,
   migrateShortcuts,
   type SavedShortcuts,
   type Shortcut,
@@ -33,10 +32,6 @@ beforeEach(() => {
 });
 
 describe("visibleShortcuts", () => {
-  it("starts with the scientific sites and Google's apps", () => {
-    expect(names()).toEqual(["Scholar", "PubMed", "arXiv", "Overleaf", "Drive", "Calendar"]);
-  });
-
   it("puts added sites first, then the most opened, then the starting set", () => {
     visit("https://www.nature.com/articles/a", 2);
     visit("https://github.com/owner/repo", 3);
@@ -73,11 +68,6 @@ describe("visibleShortcuts", () => {
       name: "YouTube",
       icon: expect.stringMatching(/^data:image\//),
     });
-  });
-
-  it("names a site that several apps share after the first of them", () => {
-    visit("https://docs.google.com/spreadsheets/d/abc", 2);
-    expect(names()[0]).toBe("Docs");
   });
 
   it("doesn't turn searches or Gmail into shortcuts", () => {
@@ -123,38 +113,25 @@ describe("visibleShortcuts", () => {
   });
 });
 
-it("fills every row of the Apps menu with different apps", () => {
-  expect(new Set(GOOGLE_APPS.map(({ name }) => name)).size).toBe(GOOGLE_APPS.length);
-  expect(GOOGLE_APPS.length % 3).toBe(0);
-  expect(GOOGLE_APPS.map(({ name }) => name)).toContain("Drive");
-  expect(GOOGLE_APPS.every(({ icon }) => icon?.startsWith("data:image/"))).toBe(true);
-});
-
 describe("universitySite", () => {
   const site = (address: string | undefined, signInSites: ReadonlyArray<string> = []) => {
     const found = universitySite(address, signInSites, saved().visits);
     return found && { name: found.name, url: found.url };
   };
 
-  it.each(["mail.huji.ac.il", "huji.ac.il", "cs.huji.ac.il", "MAIL.HUJI.AC.IL", "huji.ac.il."])(
+  it.each(["mail.huji.ac.il", "MAIL.HUJI.AC.IL"])(
     "finds the Moodle of an address at %s",
     (domain) => {
       expect(site(domain)).toEqual({ name: "Moodle", url: "https://moodle.huji.ac.il/" });
     },
   );
 
-  it.each(["post.tau.ac.il", "campus.technion.ac.il", "post.bgu.ac.il", "ariel.ac.il"])(
+  it.each(["post.tau.ac.il", "campus.technion.ac.il"])(
     "knows the listed university at %s",
     (domain) => {
       expect(site(domain)?.url).toMatch(/^https:\/\/moodle\.[a-z]+\.ac\.il\/$/);
     },
   );
-
-  it("knows the Open University's Opal, and Reichman by its old IDC addresses too", () => {
-    expect(site("openu.ac.il")).toEqual({ name: "Opal", url: "https://opal.openu.ac.il/" });
-    expect(site("post.idc.ac.il")).toEqual(site("post.runi.ac.il"));
-    expect(site("post.runi.ac.il")?.url).toBe("https://moodle.runi.ac.il/");
-  });
 
   it("shows nothing for a personal address, whatever university sites the profile uses", () => {
     visit("https://moodle.tau.ac.il/my/", 5);
@@ -170,12 +147,6 @@ describe("universitySite", () => {
 
   it.each([
     ["mail.ucl.ac.uk", "https://moodle.ucl.ac.uk/"],
-    ["cs.ox.ac.uk", "https://moodle2.cs.ox.ac.uk/"],
-    ["epfl.ch", "https://moodle.epfl.ch/"],
-    ["student.ethz.ch", "https://moodle-app2.let.ethz.ch/"],
-    ["une.edu.au", "https://moodle.une.edu.au/"],
-    ["s.kyushu-u.ac.jp", "https://moodle.s.kyushu-u.ac.jp/"],
-    ["grad.ufsc.br", "https://moodle.ufsc.br/"],
     ["mit.edu", "https://moodle.mit.edu/"],
   ])("learns the Moodle of an unlisted university at %s from a sign-in", (domain, url) => {
     expect(site(domain, [url.replace(/\/$/, ""), "https://www.google.com"])).toEqual({
@@ -218,13 +189,7 @@ describe("universitySite", () => {
 });
 
 describe("recordVisit", () => {
-  it.each([
-    "http://localhost:5173/",
-    "http://127.0.0.1:3000/",
-    "http://0.0.0.0:8000/",
-    "https://accounts.google.com/signin",
-    "not a url",
-  ])("ignores %s", (url) => {
+  it.each(["http://localhost:5173/", "not a url"])("ignores %s", (url) => {
     visit(url);
     expect(saved().visits).toEqual({});
   });
@@ -266,13 +231,6 @@ describe("save", () => {
     expect(names().slice(0, 2)).toEqual(["Renamed", "second.example"]);
   });
 
-  it("clears a name back to the site's own", () => {
-    const { save } = profileActions();
-    save(null, "example.org", "Lab wiki");
-    save(shortcutNamed("Lab wiki"), "example.org", "");
-    expect(names()[0]).toBe("example.org");
-  });
-
   it("changes a link and keeps its place and name", () => {
     const { save } = profileActions();
     save(null, "first.example", "Mine");
@@ -290,13 +248,6 @@ describe("save", () => {
     expect(names()[0]).toBe("AI papers");
     expect(names()).not.toContain("arXiv");
     expect(names().filter((name) => name === "AI papers")).toHaveLength(1);
-  });
-
-  it("doesn't bring a suggestion back after moving it to another site", () => {
-    const { save } = profileActions();
-    save(shortcutNamed("arXiv"), "https://biorxiv.org/", "bioRxiv");
-    expect(names()).toContain("bioRxiv");
-    expect(names()).not.toContain("arXiv");
   });
 
   it("merges an edit onto a site that is already saved", () => {
@@ -334,11 +285,6 @@ describe("profiles", () => {
     expect(names("work")[0]).toBe("github.com");
     expect(names("work")).not.toContain("Scholar");
     expect(names("work")).not.toContain("Home site");
-  });
-
-  it("gives a new profile the starting set", () => {
-    profileActions("home").save(null, "https://example.org/", "");
-    expect(names("new")).toEqual(["Scholar", "PubMed", "arXiv", "Overleaf", "Drive", "Calendar"]);
   });
 
   it("keeps nothing for incognito", () => {

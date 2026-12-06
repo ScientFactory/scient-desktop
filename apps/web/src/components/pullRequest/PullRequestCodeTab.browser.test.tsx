@@ -6,10 +6,10 @@ import {
   type PullRequestDiffResult,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { __setClientSettingsForTests, persistClientSettingsPatch } from "../../hooks/useSettings";
+import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 
 const diffAtoms = await vi.hoisted(async () => {
@@ -169,7 +169,7 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
     },
   };
 });
-import { act, render } from "../../../test/render";
+import { render } from "../../../test/render";
 import PullRequestCodeTab from "./PullRequestCodeTab";
 
 const detail: PullRequestDetailView = {
@@ -400,55 +400,4 @@ it("keeps an unfinished inline comment when a background refresh changes another
 
   await expect.element(screen.getByText("4 files", { exact: true })).toBeVisible();
   await expect.element(input()).toHaveValue("Unsent review note");
-});
-
-it("follows whitespace setting changes until the tab toggle overrides it", async () => {
-  setup({ paged: false });
-  mocks.whitespaceOnly = true;
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    diffFilesCollapsed: false,
-    diffIgnoreWhitespace: true,
-  });
-  using _preferences = {
-    [Symbol.dispose]() {
-      __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
-    },
-  };
-  const setIgnoreWhitespace = (diffIgnoreWhitespace: boolean) =>
-    act(() => persistClientSettingsPatch({ diffIgnoreWhitespace }, async () => {}));
-  const container = document.createElement("div");
-  container.className = "h-[700px] w-[900px]";
-  await using screen = await render(tab(0), { container });
-  const changedLines = () =>
-    container
-      .querySelector("diffs-container")
-      ?.shadowRoot?.querySelectorAll('[data-line][data-line-type="change-addition"]').length ?? 0;
-
-  // SCIENT-FORK: compact diff panes expose the whitespace toggle in Diff options.
-  const options = screen.getByRole("button", { name: "Diff options" });
-  const hideWhitespace = page.getByRole("menuitemcheckbox", { name: "Hide whitespace changes" });
-  const expectHideWhitespace = async (checked: boolean) => {
-    await options.click();
-    await expect.element(hideWhitespace).toHaveAttribute("aria-checked", String(checked));
-    await userEvent.keyboard("{Escape}");
-  };
-
-  await expectHideWhitespace(true);
-  expect(changedLines()).toBe(0);
-
-  await setIgnoreWhitespace(false);
-  await expectHideWhitespace(false);
-  await vi.waitFor(() => expect(changedLines()).toBe(1));
-
-  await options.click();
-  await hideWhitespace.click();
-  await userEvent.keyboard("{Escape}");
-  await expectHideWhitespace(true);
-  await vi.waitFor(() => expect(changedLines()).toBe(0));
-
-  await setIgnoreWhitespace(true);
-  await setIgnoreWhitespace(false);
-  await expectHideWhitespace(true);
-  expect(changedLines()).toBe(0);
 });

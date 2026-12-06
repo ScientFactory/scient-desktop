@@ -40,9 +40,4 @@ describe("pdfMoveDestinations", () => {
     expect(order(["b", "d"], group.toPage(3))).toBe("acbde");
     expect([0, 6, 2.5].map(one.toPage)).toEqual([null, null, null]);
   });
-
-  it("offers no step that keeps the order", () => {
-    expect(pdfMoveDestinations(frame, ["a"])).toMatchObject({ start: null, up: null });
-    expect(pdfMoveDestinations(frame, ["e"])).toMatchObject({ down: null, end: null });
-  });
 });

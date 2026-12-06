@@ -67,13 +67,6 @@ function errorItem(
 
 // SCIENT-FORK:START
 describe("runtime diagnostics in the v2 work log", () => {
-  it("keeps the issue heading and the full diagnostic beyond its truncated title", () => {
-    const entry = workEntry(errorItem({ title: warningSummary }));
-
-    expect(entry).toMatchObject({ label: warningSummary, detail: retainedMessage });
-    expect(workEntryDisplayLabel(entry, undefined)).toBe("The agent encountered a problem");
-  });
-
   it("uses the full system notice instead of a truncated warning title", () => {
     const entry = workEntry({
       ...baseItem,

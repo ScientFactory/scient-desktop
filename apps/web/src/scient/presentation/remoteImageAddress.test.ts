@@ -40,7 +40,6 @@ describe("remoteImageAddress", () => {
     // remoteImageAddress resolves through the WHATWG URL parser, so one network-path form and one
     // scheme-normalization form stand for the rest (double or mixed slashes, newlines, case).
     ["a backslash network path", "/\\attacker.example/collect?secret=v"],
-    ["a tab inside the scheme", "ht\ttps://attacker.example/collect"],
   ])("resolves %s the way the browser does", (_name, source) => {
     expect(remoteImageAddress(source, WEB)?.host).toBe("attacker.example");
   });

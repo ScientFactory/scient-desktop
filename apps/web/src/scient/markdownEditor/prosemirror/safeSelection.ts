@@ -32,7 +32,7 @@ export function computedTextDirection(
 }
 
 /** Find a writable selection on one requested side of an atom. */
-export function selectionBesideNode(
+function selectionBesideNode(
   document: ProseMirrorNode,
   position: number,
   nodeSize: number,

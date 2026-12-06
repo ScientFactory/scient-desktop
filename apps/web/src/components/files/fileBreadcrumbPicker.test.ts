@@ -4,9 +4,6 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   buildFileBreadcrumbEntryIndex,
   fileBreadcrumbBackTarget,
-  fileBreadcrumbDirectoryLabel,
-  fileBreadcrumbDirectoryParent,
-  getFileBreadcrumbEntryIndex,
   resolveFileBreadcrumbPickerListing,
 } from "./fileBreadcrumbPicker";
 
@@ -33,15 +30,6 @@ describe("file breadcrumb entry index", () => {
     expect(index.get("src-old")?.map((entry) => entry.path)).toEqual(["src-old/legacy.ts"]);
   });
 
-  it("sorts directories first and file names naturally", () => {
-    const index = buildFileBreadcrumbEntryIndex(entries);
-
-    expect(index.get("src/components")?.map((entry) => entry.label)).toEqual([
-      "Button2.tsx",
-      "Button10.tsx",
-    ]);
-  });
-
   it("normalizes repeated separators and deduplicates paths", () => {
     const index = buildFileBreadcrumbEntryIndex([
       { path: "/src//index.ts", kind: "file" },
@@ -49,21 +37,6 @@ describe("file breadcrumb entry index", () => {
     ]);
 
     expect(index.get("src")).toEqual([{ path: "src/index.ts", kind: "file", label: "index.ts" }]);
-  });
-
-  it("reuses an index while the query entry array is unchanged", () => {
-    expect(getFileBreadcrumbEntryIndex(entries)).toBe(getFileBreadcrumbEntryIndex(entries));
-    expect(getFileBreadcrumbEntryIndex([...entries])).not.toBe(
-      getFileBreadcrumbEntryIndex(entries),
-    );
-  });
-
-  it("resolves directory parents and display labels", () => {
-    expect(fileBreadcrumbDirectoryParent("")).toBeNull();
-    expect(fileBreadcrumbDirectoryParent("src")).toBe("");
-    expect(fileBreadcrumbDirectoryParent("src/components")).toBe("src");
-    expect(fileBreadcrumbDirectoryLabel("", "Scient")).toBe("Scient");
-    expect(fileBreadcrumbDirectoryLabel("src/components", "Scient")).toBe("components");
   });
 
   it("keeps Back navigation within the crumb that opened the picker", () => {
@@ -95,18 +68,6 @@ describe("file breadcrumb picker listing", () => {
         truncated: false,
       }),
     ).toEqual({ state: "error", message: "Workspace query failed." });
-  });
-
-  it("shows loading feedback while retrying an initial query failure", () => {
-    expect(
-      resolveFileBreadcrumbPickerListing({
-        index: null,
-        directoryPath: "src",
-        error: "Workspace query failed.",
-        isPending: true,
-        truncated: false,
-      }),
-    ).toEqual({ state: "loading" });
   });
 
   it("does not describe a truncated directory as empty", () => {

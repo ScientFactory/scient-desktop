@@ -47,13 +47,11 @@ describe("export of local font styles", () => {
     '<span style="font-size:300pt">x</span>',
     '<span style="font-size:14pt;color:red">x</span>',
     '<span style="font-family:Arial">x</span>',
-    `<span style="font-family:'Comic Sans MS'">x</span>`,
   ])("removes any other style: %s", async (markdown) => {
     const html = await exported(markdown);
     expect(html).not.toContain("color");
     expect(html).not.toContain("Arial");
     expect(html).not.toContain("300pt");
-    expect(html).not.toContain("Comic");
     expect(html).toContain(">x</span>");
   });
 

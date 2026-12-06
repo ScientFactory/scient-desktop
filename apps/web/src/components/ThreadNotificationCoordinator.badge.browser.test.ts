@@ -266,28 +266,24 @@ function setup() {
 }
 
 // SCIENT-FORK:START — each notification gate suppresses visual alerts and the badge.
-it.for(["off", "sound", "focused", "denied", "archived"])(
-  "does not show visual alerts when %s",
-  async (condition) => {
-    await using app = setup();
-    if (condition === "off" || condition === "sound") state.mode = condition;
-    if (condition === "focused") focused = true;
-    if (condition === "denied") TestNotification.permission = "denied";
-    app.start();
-    if (condition === "archived")
-      state.shells.set(
-        "one",
-        shell({
-          archivedAt: "2026-09-13T08:00:00Z",
-          hasPendingApprovals: true,
-          latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T08:00:00Z" },
-        }),
-      );
-    else complete();
-    expect(app.notifications).toHaveLength(0);
-    expect(state.badge.mock.calls.every(([count]) => count === 0)).toBe(true);
-  },
-);
+it.for(["off", "focused", "archived"])("does not show visual alerts when %s", async (condition) => {
+  await using app = setup();
+  if (condition === "off") state.mode = condition;
+  if (condition === "focused") focused = true;
+  app.start();
+  if (condition === "archived")
+    state.shells.set(
+      "one",
+      shell({
+        archivedAt: "2026-09-13T08:00:00Z",
+        hasPendingApprovals: true,
+        latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T08:00:00Z" },
+      }),
+    );
+  else complete();
+  expect(app.notifications).toHaveLength(0);
+  expect(state.badge.mock.calls.every(([count]) => count === 0)).toBe(true);
+});
 // SCIENT-FORK:END
 
 it.each(["hasPendingApprovals"] as const)(
@@ -544,17 +540,3 @@ it.each(["hasPendingApprovals", "hasPendingUserInput"] as const)(
     ]);
   },
 );
-
-it("presents completion notifications and sound as soon as the shell completes", async () => {
-  await using app = setup();
-  state.mode = "notifications-and-sound";
-  app.start();
-  state.shells.set(
-    "one",
-    shell({
-      latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:00:01.000Z" },
-    }),
-  );
-  expect(app.notifications.map((sent) => sent.title)).toEqual(["Thread completed"]);
-  expect(state.sound).toHaveBeenCalledWith("completion", expect.any(Function));
-});

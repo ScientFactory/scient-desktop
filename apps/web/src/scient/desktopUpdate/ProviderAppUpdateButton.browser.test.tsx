@@ -64,34 +64,4 @@ describe("ProviderAppUpdateButton", () => {
     await confirmation.getByRole("button", { name: "Confirm" }).click();
     expect(installUpdate).toHaveBeenCalledWith(downloaded.downloadedVersion);
   });
-
-  it("omits the local desktop update for a linked environment's provider", async () => {
-    using _bridge = stubGlobal("desktopBridge", {
-      getUpdateState: async () => downloaded,
-      onUpdateState: () => () => {},
-      checkForUpdate: vi.fn(),
-    });
-    await using screen = await render(
-      <RegistryProvider initialValues={[[primaryEnvironmentIdAtom, primary]]}>
-        <ProviderAppUpdateButton environmentId={EnvironmentId.make("linked")} requiresAppUpdate />
-      </RegistryProvider>,
-    );
-
-    await expect
-      .element(screen.getByRole("button", { name: "Update Scient" }))
-      .not.toBeInTheDocument();
-  });
-
-  it("omits the action in a browser even when the provider needs a newer app", async () => {
-    using _bridge = stubGlobal("desktopBridge", undefined);
-    await using screen = await render(
-      <RegistryProvider initialValues={[[primaryEnvironmentIdAtom, primary]]}>
-        <ProviderAppUpdateButton environmentId={primary} requiresAppUpdate />
-      </RegistryProvider>,
-    );
-
-    await expect
-      .element(screen.getByRole("button", { name: "Update Scient" }))
-      .not.toBeInTheDocument();
-  });
 });

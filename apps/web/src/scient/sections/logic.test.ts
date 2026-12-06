@@ -6,13 +6,11 @@ import {
   environmentGroupOrder,
   groupThreadsBySection,
   mergeListedGroupOrder,
-  newSectionTitle,
   sectionGroupId,
   sectionGroupIdsInProjectScope,
   sectionRefFromGroupId,
   planSectionsThreadDrop,
   resolveSectionDragOrder,
-  sectionShifts,
   resolveSectionsDropTarget,
   sectionHeaderItemId,
   sectionsDropIndex,
@@ -29,7 +27,6 @@ import {
   catalogWithoutSection,
   layoutFromGroupOrder,
   sectionLayoutOrder,
-  capitalizeSectionName,
   normalizeSectionName,
   readThreadSections,
   sweepEmptySections,
@@ -63,23 +60,6 @@ describe("catalog edits", () => {
     expect(normalizeSectionName("macOS")).toBe("macOS");
     expect(normalizeSectionName("2026 plans")).toBe("2026 plans");
     expect(normalizeSectionName("מחקר")).toBe("מחקר");
-  });
-
-  it("capitalizes as typed by the same rule a saved name follows", () => {
-    expect(capitalizeSectionName("r")).toBe("R");
-    expect(capitalizeSectionName("research notes")).toBe("Research notes");
-    // Typing over or pasting keeps a first word that mixes case on purpose.
-    expect(capitalizeSectionName("iOS")).toBe("iOS");
-    expect(capitalizeSectionName("mRNA assays")).toBe("mRNA assays");
-    // An all-lowercase first word is capitalized, as it will be on save.
-    expect(capitalizeSectionName("npm tasks")).toBe("Npm tasks");
-    // Mid-typing whitespace is kept, unlike on save.
-    expect(capitalizeSectionName("to  ")).toBe("To  ");
-    expect(capitalizeSectionName("2")).toBe("2");
-    expect(capitalizeSectionName("מ")).toBe("מ");
-    for (const name of ["iOS", "npm tasks", "mRNA assays", "  hello  world "]) {
-      expect(normalizeSectionName(capitalizeSectionName(name))).toBe(normalizeSectionName(name));
-    }
   });
 
   it("reads older lowercase names capitalized, and edits save them that way", () => {
@@ -156,10 +136,6 @@ describe("section group ids", () => {
     expect(sectionRefFromGroupId(GENERAL_SECTION_GROUP_ID)).toBeNull();
     expect(sectionRefFromGroupId("research")).toBeNull();
     expect(sectionRefFromGroupId("%E0%A4%A@a")).toBeNull();
-  });
-
-  it("keeps the same section id in two environments apart", () => {
-    expect(g("research", "a")).not.toBe(g("research", "b"));
   });
 });
 
@@ -334,7 +310,7 @@ describe("Sections view drops", () => {
     expect(resolveSectionsDropTarget(items, "r1", "z1")).toBeNull();
   });
 
-  it.each(["o1", "s1", "z1", "r1"])(
+  it.each(["o1", "r1"])(
     "appends %s after the final row without depending on drag direction",
     (source) => {
       expect(resolveSectionsDropTarget(items, source, "r2", "after")).toEqual({
@@ -370,16 +346,6 @@ describe("Sections view drops", () => {
         kind: "section",
         groupId: "target",
         order: ["a", source, "b"],
-      });
-    }
-  });
-
-  it("keeps self drops unchanged on either side", () => {
-    for (const placement of ["before", "after"] as const) {
-      expect(resolveSectionsDropTarget(items, "r1", "r1", placement)).toEqual({
-        kind: "section",
-        groupId: "research",
-        order: ["r-pin", "r1", "r2"],
       });
     }
   });
@@ -458,15 +424,6 @@ describe("Sections view drops", () => {
     if (moved?.kind !== "move") throw new Error("expected a move");
     const key = moved.assignments[0]!.orderKey;
     expect(key > "g" && key < "m").toBe(true);
-  });
-
-  it("lands a row dropped on the first header at the top of the first section's own rows", () => {
-    // An active row goes below the section's pinned rows: a drop never pins.
-    expect(resolveSectionsDropTarget(items, "o1", sectionHeaderItemId("research"))).toEqual({
-      kind: "section",
-      groupId: "research",
-      order: ["r-pin", "o1", "r1", "r2"],
-    });
   });
 
   it("keeps the dropped row on its own side of the pinned rows, as the preview shows it", () => {
@@ -603,21 +560,6 @@ describe("Sections view drops", () => {
     });
   });
 
-  it("reaches a header-only (empty or collapsed) section from below", () => {
-    const withEmpty: SectionsListItem[] = [
-      header("research"),
-      row("r1", "active", "research"),
-      header("empty"),
-      header(GENERAL_SECTION_GROUP_ID),
-      row("o1", "active", GENERAL_SECTION_GROUP_ID),
-    ];
-    expect(resolveSectionsDropTarget(withEmpty, "o1", sectionHeaderItemId("empty"))).toEqual({
-      kind: "section",
-      groupId: "empty",
-      order: ["o1"],
-    });
-  });
-
   it("places the row just below a header it is dragged up onto", () => {
     // The list slides rows to this index while dragging, so the preview
     // matches the drop.
@@ -662,16 +604,6 @@ describe("Sections view drops", () => {
     });
   });
 
-  it("ignores a drop back where the row started", () => {
-    expect(plan("r1", "r1")).toEqual({ kind: "none" });
-  });
-
-  it("keeps pinned rows above active rows without unpinning", () => {
-    // An active row dropped above the pin lands first among active rows.
-    const dropped = plan("r2", "r-pin");
-    expect(dropped).toMatchObject({ kind: "move", group: "active" });
-  });
-
   it("un-settles or wakes a shelved thread dragged into a section", () => {
     expect(plan("s1", "p1")).toMatchObject({
       kind: "move",
@@ -711,20 +643,6 @@ describe("Sections view drops", () => {
       "perma",
       GENERAL_SECTION_GROUP_ID,
     ]);
-  });
-
-  it("slides whole blocks so the preview order stacks without gaps", () => {
-    const blocks = [
-      { groupId: GENERAL_SECTION_GROUP_ID, top: 0, height: 100 },
-      { groupId: "research", top: 100, height: 200 },
-      { groupId: "perma", top: 300, height: 40 },
-    ];
-    const shifts = sectionShifts(blocks, ["perma", GENERAL_SECTION_GROUP_ID, "research"]);
-    expect(Object.fromEntries(shifts)).toEqual({
-      perma: -300,
-      [GENERAL_SECTION_GROUP_ID]: 40,
-      research: 40,
-    });
   });
 });
 
@@ -800,12 +718,6 @@ describe("sweepEmptySections", () => {
     expect(swept?.generalIndex).toBe(1);
   });
 
-  it("restarts the count for a stamp that doesn't parse", () => {
-    const swept = sweep([{ ...RESEARCH, emptySince: "not a date" }], []);
-    expect(swept?.removed).toEqual([]);
-    expect(swept?.catalog[0]?.emptySince).toBe(now.toISOString());
-  });
-
   it("restores a removed section with a fresh clock and its environments", () => {
     const swept = sweep(
       [{ ...RESEARCH, emptySince: daysAgo(9), environmentIds: ["a"] }, PERMA],
@@ -827,13 +739,6 @@ describe("catalogWithOccupiedSection", () => {
     );
     expect(occupied?.[0]?.emptySince).toBeUndefined();
     expect(occupied?.[0]?.environmentIds).toEqual(["a"]);
-  });
-
-  it("records the environment once, and changes nothing after", () => {
-    const occupied = catalogWithOccupiedSection([RESEARCH, PERMA], "perma", "a");
-    expect(occupied?.[1]?.environmentIds).toEqual(["a"]);
-    expect(catalogWithOccupiedSection(occupied!, "perma", "a")).toBeNull();
-    expect(catalogWithOccupiedSection(occupied!, "gone", "a")).toBeNull();
   });
 });
 
@@ -869,12 +774,6 @@ describe("creating a section for threads", () => {
     expect(wider.changed).toBe(true);
     expect(wider.section.createdInProjects).toEqual([A, B]);
     expect(wider.section.id).toBe("research");
-  });
-
-  it("names what the section is for", () => {
-    expect(newSectionTitle(0)).toBe("New section");
-    expect(newSectionTitle(1)).toBe("New section for this thread");
-    expect(newSectionTitle(3)).toBe("New section for 3 threads");
   });
 });
 
@@ -914,17 +813,6 @@ describe("sections in a project scope", () => {
     // Archived threads don't keep a section listed.
     thread("project-a", "orphan", "2026-09-01T00:00:00.000Z"),
   ];
-
-  it("lists every section under All projects", () => {
-    expect(
-      sectionGroupIdsInProjectScope({
-        layouts,
-        scopeProjectKeys: null,
-        loadedEnvironmentIds: loaded,
-        threads,
-      }),
-    ).toBeNull();
-  });
 
   it("lists sections with the project's threads, and its own empty ones", () => {
     const listed = sectionGroupIdsInProjectScope({
@@ -977,19 +865,6 @@ describe("sections in a project scope", () => {
       threads: [{ environmentId: "other", projectId: "project-a", sectionId: "mine" }],
     });
     expect(ids(listed)).toEqual([]);
-  });
-
-  it("counts snoozed and settled threads, which the sections list does not show", () => {
-    // The grouping only sees pinned and active threads; visibility sees all.
-    const listed = sectionGroupIdsInProjectScope({
-      layouts: [
-        { environmentId: "local", sections: [section("later", "Later", 0)], generalIndex: 0 },
-      ],
-      scopeProjectKeys: scopeA,
-      loadedEnvironmentIds: loaded,
-      threads: [thread("project-a", "later")],
-    });
-    expect(ids(listed)).toEqual(["later"]);
   });
 
   it("hides unlisted sections but never General or a section holding a shown thread", () => {

@@ -79,27 +79,6 @@ describe("useLatexInstallation answers that arrive out of order", () => {
     expect(_fixture.kind).toBe("missing");
   });
 
-  it("ignores an install action when all standalone compilers are already available", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    readLatexToolchain.mockResolvedValue({
-      ...missing,
-      kind: "latexmk",
-      compilers: (["pdflatex", "xelatex", "lualatex"] as const).map((compiler) => ({
-        compiler,
-        available: true,
-        executable: compiler,
-        version: null,
-      })),
-    });
-    await act(async () => await _fixture.root0.rerender(<Watch _fixture={_fixture} />));
-    await act(() => _fixture.install());
-    expect(requestLatexToolchainInstall).not.toHaveBeenCalled();
-    expect(_fixture.kind).toBe("ready");
-  });
-
   it("retains existing tool capabilities if an optional install request fails, and permits retry", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

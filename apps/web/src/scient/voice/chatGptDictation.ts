@@ -114,7 +114,7 @@ export function makeDictationTranscriber<E>(
   };
 }
 
-export function makeChatGptDictationTranscriber<E>(
+function makeChatGptDictationTranscriber<E>(
   run: Parameters<typeof makeDictationTranscriber<E>>[0],
   environmentId: EnvironmentId,
   instanceId: ProviderInstanceId,

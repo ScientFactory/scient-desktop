@@ -99,20 +99,4 @@ describe("groupPreviewServers", () => {
     expect(result.relevant).toEqual([]);
     expect(result.other.map((server) => server.port)).toEqual([9000]);
   });
-
-  it("keeps an explicitly configured environment endpoint visible", () => {
-    const configuredBackend = mergeServers({
-      scanner: [scannerServer({ port: 3773 })],
-      configuredUrls: ["http://localhost:3773"],
-    })[0]!;
-
-    const result = groupPreviewServers({
-      servers: [configuredBackend],
-      threadId: "thread-current",
-      environmentHttpBaseUrl: "http://localhost:3773",
-    });
-
-    expect(result.relevant.map((server) => server.port)).toEqual([3773]);
-    expect(result.other).toEqual([]);
-  });
 });

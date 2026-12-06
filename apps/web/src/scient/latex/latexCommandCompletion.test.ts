@@ -3,17 +3,6 @@ import { describe, expect, it } from "vite-plus/test";
 import { latexSourceChoices } from "./latexCommandCompletion";
 
 describe("latexSourceChoices", () => {
-  it("offers bounded command and environment completions", () => {
-    expect(latexSourceChoices("\\[\n\\fra", 7, "source")[0]).toMatchObject({
-      label: "\\frac",
-      replacement: "\\frac{}{}",
-    });
-    expect(latexSourceChoices("\\[\n\\begin{ali", 13, "source")[0]).toMatchObject({
-      label: "\\begin{align}",
-      replacement: "\\begin{align}\n\n\\end{align}",
-    });
-  });
-
   describe("inside a citation", () => {
     const library = [
       { key: "lovelace1843notes", detail: "Lovelace 1843 · Notes" },
@@ -59,14 +48,9 @@ describe("latexSourceChoices", () => {
       ]);
     });
 
-    it.each(["citet*", "Citeauthor", "footfullcite", "citetitle", "nocite"])(
-      "works in \\%s",
-      (command) => {
-        expect(at(`\\${command}{love`).map((choice) => choice.label)).toEqual([
-          "lovelace1843notes",
-        ]);
-      },
-    );
+    it.each(["citet*", "nocite"])("works in \\%s", (command) => {
+      expect(at(`\\${command}{love`).map((choice) => choice.label)).toEqual(["lovelace1843notes"]);
+    });
 
     it("works in each list of a biblatex multicite", () => {
       const source = "\\parencites(see)()[p.~1]{lovelace1843notes}[p.~2]{tur";

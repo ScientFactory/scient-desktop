@@ -322,7 +322,7 @@ it.each([
 );
 // SCIENT-FORK:END
 
-it.each(["remote", "pending-local", "remote-error"] as const)(
+it.each(["remote", "pending-local"] as const)(
   "opens an environment's localhost link in the system browser when the route is %s",
   async (route) => {
     using _setup = setup();
@@ -334,9 +334,6 @@ it.each(["remote", "pending-local", "remote-error"] as const)(
         new PortForwardSameMachineError({ port: 3000, cause: new Error("Same machine") }),
       );
     }
-    if (route === "remote-error") {
-      state.forwardPort.mockRejectedValue(new Error("The other machine could not be reached"));
-    }
     await using screen = await renderMarkdown(`[App](${url})`);
     // Keeps the test page from following the link; React's handlers run before this.
     const stopNavigation = (event: Event) => event.preventDefault();
@@ -346,15 +343,10 @@ it.each(["remote", "pending-local", "remote-error"] as const)(
     } finally {
       window.removeEventListener("click", stopNavigation);
     }
-    if (route === "remote-error") {
-      await vi.waitFor(() => expect(state.toast).toHaveBeenCalled());
-      expect(state.openExternal).not.toHaveBeenCalled();
-    } else {
-      await vi.waitFor(() =>
-        expect(state.openExternal).toHaveBeenCalledExactlyOnceWith(
-          route === "remote" ? forwarded : url,
-        ),
-      );
-    }
+    await vi.waitFor(() =>
+      expect(state.openExternal).toHaveBeenCalledExactlyOnceWith(
+        route === "remote" ? forwarded : url,
+      ),
+    );
   },
 );

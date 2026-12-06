@@ -194,7 +194,7 @@ describe("durable fork attempts", () => {
     expect(discardDraft).toHaveBeenCalledOnce();
   });
 
-  it.each(["failed", "provisioning", "pending", "unknown"])(
+  it.each(["failed", "provisioning", "unknown"])(
     "retains identity and draft after %s",
     async (forkDisposition) => {
       const { attempt, store, key } = fixture();

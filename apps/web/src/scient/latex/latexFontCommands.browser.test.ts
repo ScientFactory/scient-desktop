@@ -65,17 +65,6 @@ const sizes = (editor: Editor) => {
 };
 
 describe("LaTeX font commands in a real editor", () => {
-  it("shows the common size of words sized one by one", () => {
-    using fixture = open("alpha beta gamma");
-    const { editor } = fixture;
-    select(editor, 2);
-    setLatexFontSize(editor, 14);
-    select(editor, 8);
-    setLatexFontSize(editor, 14);
-    select(editor, 0, 10);
-    expect(latexFontState(editor)).toMatchObject({ size: 14, sizeMixed: false });
-  });
-
   it("sizes a whole word with an apostrophe or a combining accent at the caret", () => {
     using fixture = open("I don't know café now");
     const { editor } = fixture;

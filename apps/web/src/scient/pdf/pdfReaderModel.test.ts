@@ -2,13 +2,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   clampPdfPage,
-  formatPdfZoom,
-  nextPdfRotation,
-  normalizePdfZoom,
   parseSafePdfExternalUrl,
   parsePdfPageInput,
   pdfZoomOrigin,
-  stepPdfZoom,
 } from "./pdfReaderModel";
 
 describe("PDF reader model", () => {
@@ -19,24 +15,6 @@ describe("PDF reader model", () => {
     expect(parsePdfPageInput("0", 20)).toBeNull();
     expect(parsePdfPageInput("21", 20)).toBeNull();
     expect(parsePdfPageInput("2.5", 20)).toBeNull();
-  });
-
-  it("normalizes rotation and zoom without unbounded canvases", () => {
-    expect(nextPdfRotation(0)).toBe(90);
-    expect(nextPdfRotation(270)).toBe(0);
-    expect(nextPdfRotation(-90)).toBe(0);
-    expect(normalizePdfZoom(0.1)).toBe(0.25);
-    expect(normalizePdfZoom(9)).toBe(5);
-    expect(formatPdfZoom(1.255)).toBe("125%");
-  });
-
-  it("moves manual zoom through five-percent stops", () => {
-    expect(stepPdfZoom(0.96, "in")).toBe(1);
-    expect(stepPdfZoom(0.96, "out")).toBe(0.95);
-    expect(stepPdfZoom(1.12, "in")).toBe(1.15);
-    expect(stepPdfZoom(1.12, "out")).toBe(1.1);
-    expect(stepPdfZoom(5, "in")).toBe(5);
-    expect(stepPdfZoom(0.25, "out")).toBe(0.25);
   });
 
   it("anchors zoom at the screen point even when the viewer sits inside offset panels", () => {

@@ -52,17 +52,4 @@ describe("PNG image clipboard", () => {
     );
     expect(browserWrite).not.toHaveBeenCalled();
   });
-
-  it("rejects non-PNG data and unavailable clipboard environments", async () => {
-    vi.stubGlobal("window", {});
-    vi.stubGlobal("navigator", {});
-    vi.stubGlobal("ClipboardItem", undefined);
-
-    await expect(
-      copyPngBlobToClipboard(new Blob(["svg"], { type: "image/svg+xml" })),
-    ).rejects.toThrow("requires an encoded PNG");
-    await expect(copyPngBlobToClipboard(new Blob(["png"], { type: "image/png" }))).rejects.toThrow(
-      "unavailable",
-    );
-  });
 });

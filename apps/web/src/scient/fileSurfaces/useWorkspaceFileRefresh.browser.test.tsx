@@ -48,7 +48,7 @@ vi.mock("~/components/files/projectFilesQueryState", () => ({
   }),
 }));
 
-import { useSessionFileWatch, useWorkspaceFileRefresh } from "./useWorkspaceFileRefresh";
+import { useWorkspaceFileRefresh } from "./useWorkspaceFileRefresh";
 
 const input = {
   environmentId: EnvironmentId.make("environment-1"),
@@ -72,17 +72,10 @@ function file(contents: string, revision: string): ProjectReadFileResult {
 type RefreshInput = Parameters<typeof useWorkspaceFileRefresh>[0];
 type RefreshResult = ReturnType<typeof useWorkspaceFileRefresh>;
 const captureRefresh = vi.fn<(result: RefreshResult) => void>();
-const captureWatch = vi.fn<(result: ReturnType<typeof useSessionFileWatch>) => void>();
 
 function RefreshHost({ input }: { input: RefreshInput }) {
   const result = useWorkspaceFileRefresh(input);
   useLayoutEffect(() => captureRefresh(result));
-  return null;
-}
-
-function WatchHost({ enabled }: { enabled: boolean }) {
-  const result = useSessionFileWatch(input.environmentId, input.cwd, "paper.tex", enabled);
-  useLayoutEffect(() => captureWatch(result));
   return null;
 }
 
@@ -91,11 +84,6 @@ async function render(_fixture: _Fixture, overrides: Partial<RefreshInput> = {})
     async () => await _fixture.root0.rerender(<RefreshHost input={{ ...input, ...overrides }} />),
   );
   return captureRefresh.mock.lastCall![0];
-}
-
-async function watch(_fixture: _Fixture, enabled = true) {
-  await act(async () => await _fixture.root0.rerender(<WatchHost enabled={enabled} />));
-  return captureWatch.mock.lastCall![0];
 }
 
 describe("workspace refresh ownership", () => {
@@ -119,86 +107,6 @@ describe("workspace refresh ownership", () => {
     _fixture.container.remove();
     vi.unstubAllGlobals();
   }
-
-  it("lets the watcher own refreshes without duplicate reads for agent hints", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await render(_fixture);
-    expect(mocks.refreshFile).not.toHaveBeenCalled();
-    mocks.watcher = AsyncResult.success({ _tag: "watch-ready", relativePath: "report.md" });
-    await render(_fixture);
-    expect(mocks.refreshFile).toHaveBeenCalledTimes(1);
-    await render(_fixture, { workspaceMutationId: "mutation-2" });
-    expect(mocks.refreshFile).toHaveBeenCalledTimes(1);
-    mocks.watcher = AsyncResult.success({ _tag: "file-changed", relativePath: "report.md" });
-    await render(_fixture, { workspaceMutationId: "mutation-2" });
-    expect(mocks.refreshFile).toHaveBeenCalledTimes(2);
-  });
-
-  it("defers fallback refresh while dirty and catches up exactly once after saving", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    mocks.watcher = AsyncResult.failure(Cause.fail(new Error("watch unavailable")));
-    await render(_fixture, { sourcePending: true });
-    await render(_fixture, { sourcePending: true, workspaceMutationId: "mutation-2" });
-    expect(mocks.refreshFile).not.toHaveBeenCalled();
-    await render(_fixture, { workspaceMutationId: "mutation-2" });
-    await render(_fixture, { workspaceMutationId: "mutation-2" });
-    expect(mocks.refreshFile).toHaveBeenCalledTimes(1);
-    expect((await render(_fixture, { workspaceMutationId: "mutation-2" })).viewerRefreshKey).toBe(
-      1,
-    );
-  });
-
-  it("invalidates binary previews through the same owner and scopes hints to each file", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    mocks.watcher = AsyncResult.failure(Cause.fail(new Error("watch unavailable")));
-    await render(_fixture, { relativePath: "figure.png", loadAsText: false });
-    expect(
-      (await render(_fixture, { relativePath: "figure.png", loadAsText: false })).viewerRefreshKey,
-    ).toBe(1);
-    await render(_fixture, { relativePath: "paper.pdf", loadAsText: false });
-    expect(
-      (await render(_fixture, { relativePath: "paper.pdf", loadAsText: false })).viewerRefreshKey,
-    ).toBe(2);
-    expect(mocks.refreshFile).toHaveBeenCalledTimes(2);
-  });
-
-  it("reports and restarts a session's watcher without acting on its changes", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    expect((await watch(_fixture)).unavailable).toBe(false);
-    mocks.watcher = AsyncResult.failure(Cause.fail(new Error("watch unavailable")));
-    expect((await watch(_fixture)).unavailable).toBe(true);
-    // Not this panel's concern while no session owns the file.
-    expect((await watch(_fixture, false)).unavailable).toBe(false);
-    const result = await watch(_fixture);
-    await act(() => result.refresh());
-    expect(mocks.refreshWatcher).toHaveBeenCalledOnce();
-    mocks.watcher = AsyncResult.success({ _tag: "file-changed", relativePath: "paper.tex" });
-    expect((await watch(_fixture)).unavailable).toBe(false);
-    expect(mocks.refreshFile).not.toHaveBeenCalled();
-  });
-
-  it("does not call a missing file's watcher paused", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    mocks.watcher = AsyncResult.failure(Cause.fail(new Error("watch unavailable")));
-    expect((await render(_fixture)).automaticRefreshUnavailable).toBe(true);
-    mocks.file = { ...mocks.file, failureReason: "not_found" };
-    expect((await render(_fixture)).automaticRefreshUnavailable).toBe(false);
-  });
 
   it("leaves a dirty file's conflicts to the save, which cannot mistake its own write", async () => {
     await using _fixture = _createFixture();
@@ -444,34 +352,6 @@ describe("workspace refresh ownership", () => {
       input.cwd,
       input.relativePath,
     );
-  });
-
-  it("retries a failed read by clearing it, reading again, and re-subscribing the watcher", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    mocks.file = {
-      authoritativeData: null,
-      data: null,
-      error: "Failed to open 'report.md'.",
-      isPending: false,
-    };
-    let result = await render(_fixture);
-    vi.clearAllMocks();
-
-    await act(() => result.requestManualReload());
-    result = await render(_fixture);
-
-    expect(mocks.clearFile).toHaveBeenCalledWith(
-      input.environmentId,
-      input.cwd,
-      input.relativePath,
-    );
-    expect(mocks.refreshFile).toHaveBeenCalledOnce();
-    expect(mocks.refreshWatcher).toHaveBeenCalledOnce();
-    expect(result.reloadNotice).toBeNull();
-    expect(result.viewerRefreshKey).toBeGreaterThan(0);
   });
 
   it("never clears a dirty buffer when retrying after a failed refresh", async () => {

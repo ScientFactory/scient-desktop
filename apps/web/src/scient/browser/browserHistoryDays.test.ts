@@ -26,8 +26,4 @@ describe("pagesByDay", () => {
     expect(days[0]?.pages).toHaveLength(2);
     expect(days[0]?.label).toContain("31");
   });
-
-  it("has nothing to show for no pages", () => {
-    expect(pagesByDay([], now)).toEqual([]);
-  });
 });

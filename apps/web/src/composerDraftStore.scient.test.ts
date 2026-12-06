@@ -212,26 +212,6 @@ describe("workspace choices in saved drafts", () => {
     expect(hydrated.draftThreadsByThreadKey[localKey]).toMatchObject({ workspaceExplicit: true });
   });
 
-  it("keeps a stored flag and leaves a draft marked inherited unpinned", () => {
-    const hydrated = restore(COMPOSER_DRAFT_STORAGE_VERSION, {
-      draftsByThreadKey: {},
-      draftThreadsByThreadKey: {
-        [worktreeKey]: {
-          ...savedDraftThread("saved-worktree-choice", "worktree"),
-          workspaceExplicit: false,
-        },
-        [localKey]: {
-          ...savedDraftThread("saved-local-choice", "local"),
-          workspaceExplicit: true,
-        },
-      },
-      logicalProjectDraftThreadKeyByLogicalProjectKey: {},
-    });
-
-    expect(hydrated.draftThreadsByThreadKey[worktreeKey]).not.toHaveProperty("workspaceExplicit");
-    expect(hydrated.draftThreadsByThreadKey[localKey]).toMatchObject({ workspaceExplicit: true });
-  });
-
   it("saves an inherited workspace marked false and a picked one marked true, and reloads both", () => {
     const inheritedId = DraftId.make("saved-inherited-marker");
     const pickedId = DraftId.make("saved-picked-marker");

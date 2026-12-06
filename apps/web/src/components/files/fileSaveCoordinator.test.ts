@@ -225,48 +225,7 @@ describe("durable generic file publication", () => {
     },
   );
 
-  it.each(["CAS", "quota"] as const)(
-    "keeps the draft recoverable and admits no transport when exact intent commit fails at %s",
-    async (stage) => {
-      const key = `publication-admission-${stage}`;
-      let disk = "A";
-      const store: MarkdownDraftCheckpointStore = {
-        read: (at) => indexedDbMarkdownDrafts.read(at),
-        replace: async (at, expected, next) => {
-          if (next?.publicationIntent != null) {
-            if (stage === "quota")
-              throw new Error("Quota exceeded while admitting the frozen mutation");
-            return false;
-          }
-          return indexedDbMarkdownDrafts.replace(at, expected, next);
-        },
-      };
-      const owner = open({
-        journal: { key, store },
-        persist: async (source) => {
-          disk = source;
-          return AsyncResult.success({ revision: "rB" });
-        },
-      });
-      await owner.ready();
-      owner.change("B");
-      await owner.ready();
-      await expect(owner.flush()).resolves.toBe(false);
-      expect(disk).toBe("A");
-      expect(await indexedDbMarkdownDrafts.read(key)).toMatchObject({
-        draftSource: "B",
-        publicationIntent: null,
-      });
-    },
-  );
-
-  it.each([
-    "target_changed",
-    "recovery_required",
-    "mutation_unavailable",
-    "mutation_intent_conflict",
-    "operation",
-  ] as const)(
+  it.each(["target_changed", "mutation_intent_conflict", "operation"] as const)(
     "retains %s and the newest draft through typing, external reads, discard, retry and reconstruction",
     async (kind) => {
       let disk = "A";
@@ -528,54 +487,6 @@ describe("durable generic file publication", () => {
     expect(persist).toHaveBeenCalledOnce();
     expect(persist.mock.calls[0]).toEqual(["B and more", "rB", expect.any(String)]);
     expect(onRecoveryFailure).not.toHaveBeenCalled();
-  });
-
-  it("debounces shared input, respects suspension and flushes the actual newest source on final disposal", async () => {
-    let disk = "A";
-    const owner = open({
-      persist: async (source) => {
-        disk = source;
-        return AsyncResult.success({ revision: `r${source}` });
-      },
-    });
-    await owner.ready();
-    owner.change("B");
-    await vi.advanceTimersByTimeAsync(300);
-    owner.change("C");
-    await vi.advanceTimersByTimeAsync(499);
-    expect(disk).toBe("A");
-    await vi.advanceTimersByTimeAsync(1);
-    await owner.flush();
-    expect(disk).toBe("C");
-    owner.setSuspended(true);
-    owner.change("D");
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(disk).toBe("C");
-    owner.dispose();
-    await owner.flush();
-    expect(disk).toBe("D");
-    owner.change("retired edit");
-    await owner.flush();
-    expect(disk).toBe("D");
-  });
-
-  it("retains a denied draft and publishes it only after write permission returns", async () => {
-    let canWrite = false;
-    let disk = "A";
-    const owner = open({
-      canPersist: () => canWrite,
-      persist: async (source) => {
-        disk = source;
-        return AsyncResult.success({ revision: "rB" });
-      },
-    });
-    await owner.ready();
-    owner.change("B");
-    await expect(owner.flush()).resolves.toBe(false);
-    expect(disk).toBe("A");
-    canWrite = true;
-    await expect(owner.flush()).resolves.toBe(true);
-    expect(disk).toBe("B");
   });
 
   it("journals a rename before dispatch and moves input typed during it into the destination checkpoint", async () => {

@@ -2,7 +2,7 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import type { ProviderManagedRuntimeAction } from "@t3tools/contracts";
 import { useEffect, useRef, useState } from "react";
 
-export const REPAIR_SUCCESS_NOTICE_MS = 4_000;
+const REPAIR_SUCCESS_NOTICE_MS = 4_000;
 
 export function useTransientRepairSuccess(open: boolean) {
   const [visible, setVisible] = useState(false);

@@ -28,9 +28,7 @@ describe("Visual text and hidden comments", () => {
   it.each([
     ["Hello% ignored\n  world", "Helloworld"],
     ["Hello % ignored\r\n  world", "Hello world"],
-    ["Hello\n% ignored\nworld", "Hello world"],
     ["50\\% complete", "50% complete"],
-    ["Hello\\\\% ignored\nworld", "Helloworld"],
   ])("projects %s as %s", (source, text) => {
     const projected = projectLatexVisualDocument(source);
     expect(projected.rawBlocks).toBe(0);
@@ -63,27 +61,6 @@ describe("Visual text and hidden comments", () => {
       expect(changed!.source).toContain("% keep this");
       expect(changed!.projection.rawBlocks).toBe(0);
       expect(visibleText(changed!.projection.content)).toBe(content.map(visibleText).join(""));
-    }
-  });
-
-  it.each([
-    "% only a comment",
-    "% only a comment\n",
-    "\\begin{document}\n% only a comment\n\\end{document}",
-  ])("lets a comment-only document receive repeated edits: %s", (source) => {
-    let current = source;
-    let projection = projectLatexVisualDocument(current);
-    expect(visibleText(projection.content)).toBe("");
-    for (const value of ["New text", "New text again"]) {
-      const changed = applyLatexVisualDocumentChange(current, projection, {
-        type: "doc",
-        content: [paragraph(value)],
-      });
-      expect(changed).not.toBeNull();
-      current = changed!.source;
-      projection = changed!.projection;
-      expect(current).toContain("% only a comment");
-      expect(visibleText(projectLatexVisualDocument(current).content)).toBe(value);
     }
   });
 

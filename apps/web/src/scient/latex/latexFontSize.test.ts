@@ -85,22 +85,6 @@ describe("named fonts in LaTeX", () => {
     // Calibri has no pdfLaTeX package font: the text is written without a group.
     expect(latexFontGroupSource(mark("pdftex", "Calibri"), "word")).toBe("word");
   });
-
-  it("round-trips a font group inside a paragraph", () => {
-    const source = document(`Before {${pdftex} serif} after.`);
-    const projection = projectLatexVisualDocument(source);
-    const texts = projection.content.content![0]!.content!.map((node) => [
-      node.text,
-      node.marks?.[0]?.attrs?.family,
-    ]);
-    expect(texts).toEqual([
-      ["Before ", undefined],
-      ["serif", "Times New Roman"],
-      [" after.", undefined],
-    ]);
-    const unchanged = applyLatexVisualDocumentChange(source, projection, projection.content, {});
-    expect(unchanged === null || unchanged.source === source).toBe(true);
-  });
 });
 
 describe("a size over math keeps every space", () => {

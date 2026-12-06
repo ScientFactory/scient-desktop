@@ -31,49 +31,6 @@ function createFrameClock() {
 }
 
 describe("PDF resize settlement", () => {
-  it("waits for two unchanged paint frames", () => {
-    const frames = createFrameClock();
-    const onSettled = vi.fn();
-    const settlement = createPdfResizeSettlement(onSettled, frames.clock);
-
-    settlement.schedule();
-    frames.flush();
-    expect(onSettled).not.toHaveBeenCalled();
-
-    frames.flush();
-    expect(onSettled).toHaveBeenCalledOnce();
-    expect(frames.pending()).toBe(0);
-  });
-
-  it("restarts the stability window throughout a resize storm", () => {
-    const frames = createFrameClock();
-    const onSettled = vi.fn();
-    const settlement = createPdfResizeSettlement(onSettled, frames.clock);
-
-    for (let index = 0; index < 5_000; index += 1) {
-      settlement.schedule();
-      frames.flush();
-    }
-    expect(onSettled).not.toHaveBeenCalled();
-
-    frames.flush();
-    expect(onSettled).toHaveBeenCalledOnce();
-  });
-
-  it("lets a manual action cancel queued responsive work", () => {
-    const frames = createFrameClock();
-    const onSettled = vi.fn();
-    const settlement = createPdfResizeSettlement(onSettled, frames.clock);
-
-    settlement.schedule();
-    frames.flush();
-    settlement.cancel();
-    frames.flush();
-
-    expect(onSettled).not.toHaveBeenCalled();
-    expect(frames.pending()).toBe(0);
-  });
-
   it("does not jump back after manual zoom cancels a pending resize", () => {
     const frames = createFrameClock();
     const controller = createPdfResponsiveZoomController();

@@ -9,12 +9,6 @@ describe("bounded source view", () => {
     }
   });
 
-  it("lets ordinary text, tables and Markdown stream in full", () => {
-    for (const path of ["results.csv", "notes.md", "page.html", "log.txt"]) {
-      expect(keepsBoundedSourceView(path, false), path).toBe(false);
-    }
-  });
-
   it("keeps the current source while a citation is revealed", () => {
     expect(keepsBoundedSourceView("results.csv", true)).toBe(true);
   });

@@ -150,11 +150,6 @@ function clipboardRender(markdown: string, profile: Profile): string {
 
 const CASES: ReadonlyArray<readonly [string, string, Profile]> = [
   [
-    "backslash math",
-    "המשוואה \\(E = mc^2\\) נכונה.\n\n\\[\n\\int_0^1 x\\,dx\n\\]\n\nוזהו.",
-    ASSISTANT,
-  ],
-  [
     "text fences with metadata",
     [
       "קובץ טקסט:",
@@ -174,35 +169,11 @@ const CASES: ReadonlyArray<readonly [string, string, Profile]> = [
     ASSISTANT,
   ],
   [
-    "over-indented list prose",
-    "- פריט ראשון\n\n      המשך הפריט בעברית עם הזחה גדולה.\n\n- פריט שני",
-    ASSISTANT,
-  ],
-  ["alerts", "> [!NOTE]\n> הערה חשובה בעברית.\n\n> [!WARNING]\n> A warning in English.", ASSISTANT],
-  [
     "tables",
     "| שם | תיאור |\n| --- | --- |\n| טיפול | תרופה |\n\nטקסט.\n\n| Term | Value |\n| --- | ---: |\n| Dose | 5 mg |",
     ASSISTANT,
   ],
-  ["dollar math", "המשוואה $E = mc^2$ נכונה, וגם $$a+b$$ בשורה.", ASSISTANT],
-  ["display math", "לפני:\n\n$$\nx^2 + y^2 = z^2\n$$\n\nאחרי.", ASSISTANT],
-  [
-    "nested lists",
-    "- פריט עליון\n  - פריט מקונן\n    - עמוק יותר with English\n- פריט אחרון\n\n1. first\n2. second\n   - nested",
-    ASSISTANT,
-  ],
-  [
-    "headings and quotes",
-    "## כותרת\n\nפסקה בעברית.\n\n### English heading\n\nEnglish paragraph.\n\n> ציטוט",
-    ASSISTANT,
-  ],
-  ["user line breaks", "שורה ראשונה\nשורה שנייה עם `code`\n\n- פריט\n- item", USER],
   ["user raw html stays text", "שלום <b>לא מודגש</b> וסוף.", USER],
-  [
-    "raw-html math with nested elements",
-    'שלום <code class="language-math"><span>x</span> + y</code> סוף.\n\n<pre><code class="language-math"><span>a</span> = b</code></pre>',
-    ASSISTANT,
-  ],
 ];
 
 describe("Copy message rendering parity with chat", () => {

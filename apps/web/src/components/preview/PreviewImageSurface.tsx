@@ -26,7 +26,7 @@ interface ImageZoomAnchor {
 
 const ZOOM_HINT_DURATION_MS = 1_800;
 
-export function previewImageSourceIdentity(source: PreviewImageSource): string {
+function previewImageSourceIdentity(source: PreviewImageSource): string {
   return source.revisionKey ?? source.url;
 }
 

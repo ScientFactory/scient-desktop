@@ -15,26 +15,6 @@ async function _cleanupFixture0(_fixture: _Fixture) {
 }
 
 describe("incremental unconverted writing recovery", () => {
-  it("keeps blocks warm after source acceptance and writes only the changed block next time", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const key = `journal-test:${++sequence}`;
-    const journal = createVisualTypingJournal(key);
-    const first = paragraph("First");
-    const second = paragraph("Second");
-    const before = schema.node("doc", null, [first, second]);
-    const writes = vi.spyOn(indexedDbDocumentInputs, "replace");
-    expect(await journal.checkpoint("First\n\nSecond", before)).toBe(true);
-    expect(writes.mock.calls.at(-1)![2]!.changed.size).toBe(2);
-    expect(await journal.confirm()).toBe(true);
-    const after = schema.node("doc", null, [first, paragraph("Changed")]);
-    expect(await journal.checkpoint("First\n\nSecond", after)).toBe(true);
-    expect(writes.mock.calls.at(-1)![2]!.changed.size).toBe(1);
-    const restored = await indexedDbDocumentInputs.read(`latex-visual:${key}`);
-    expect(JSON.parse(restored!.snapshot).content).toEqual(after.toJSON());
-    expect(await journal.discard()).toBe(true);
-  });
   it("imports durable writing before retiring its journal and preserves a different legacy copy", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));

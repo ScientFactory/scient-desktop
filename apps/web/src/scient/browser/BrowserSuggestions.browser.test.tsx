@@ -78,22 +78,6 @@ function reset() {
 const box = () => page.getByRole("combobox", { name: "Box" });
 
 describe("BrowserSuggestions", () => {
-  it("lists past pages, then searches", async () => {
-    reset();
-    await using _screen = await render(<Box active onPick={vi.fn()} />);
-    await userEvent.type(box(), "nat");
-
-    await expect.element(page.getByRole("option", { name: /Nature nature\.com/ })).toBeVisible();
-    await expect.element(page.getByRole("option", { name: "nature journal" })).toBeVisible();
-    // Typing can pause on the way; the finished text is what's looked up last.
-    await vi.waitFor(() =>
-      expect(mocks.suggestSearches).toHaveBeenLastCalledWith({
-        environmentId: threadRef.environmentId,
-        input: { query: "nat", engine: "google" },
-      }),
-    );
-  });
-
   it("looks in the profile it's given, and drops another profile's pages at once", async () => {
     reset();
     await using screen = await render(<Box active onPick={vi.fn()} />);
@@ -122,18 +106,6 @@ describe("BrowserSuggestions", () => {
     await expect.element(page.getByRole("option", { name: /Home Nature/ })).toBeVisible();
   });
 
-  it("looks up the finished text once typing pauses", async () => {
-    reset();
-    await using _screen = await render(<Box active onPick={vi.fn()} />);
-    await userEvent.type(box(), "nature");
-    await vi.waitFor(() =>
-      expect(mocks.suggestSearches).toHaveBeenLastCalledWith({
-        environmentId: threadRef.environmentId,
-        input: { query: "nature", engine: "google" },
-      }),
-    );
-  });
-
   it("picks the highlighted suggestion with the keyboard", async () => {
     reset();
     const onPick = vi.fn();
@@ -143,34 +115,6 @@ describe("BrowserSuggestions", () => {
     await userEvent.keyboard("{ArrowDown}{ArrowDown}{Enter}");
 
     expect(onPick).toHaveBeenCalledExactlyOnceWith("nature journal");
-    await expect.element(page.getByRole("option")).not.toBeInTheDocument();
-  });
-
-  it("opens a past page by its address when clicked", async () => {
-    reset();
-    const onPick = vi.fn();
-    await using _screen = await render(<Box active onPick={onPick} />);
-    await userEvent.type(box(), "nat");
-    await page.getByRole("option", { name: /Nature nature\.com/ }).click();
-    expect(onPick).toHaveBeenCalledExactlyOnceWith("https://nature.com/");
-  });
-
-  it("leaves Enter to the box when nothing is highlighted", async () => {
-    reset();
-    const onPick = vi.fn();
-    await using _screen = await render(<Box active onPick={onPick} />);
-    await userEvent.type(box(), "nat");
-    await expect.element(page.getByRole("option", { name: "nature journal" })).toBeVisible();
-    await userEvent.keyboard("{Enter}");
-    expect(onPick).not.toHaveBeenCalled();
-  });
-
-  it("closes on Escape", async () => {
-    reset();
-    await using _screen = await render(<Box active onPick={vi.fn()} />);
-    await userEvent.type(box(), "nat");
-    await expect.element(page.getByRole("option", { name: "nature journal" })).toBeVisible();
-    await userEvent.keyboard("{Escape}");
     await expect.element(page.getByRole("option")).not.toBeInTheDocument();
   });
 

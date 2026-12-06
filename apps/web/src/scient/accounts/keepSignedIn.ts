@@ -82,7 +82,7 @@ export function sessionEnded(requestedUrl: string, answeredUrl: string, status: 
 }
 
 /** Sessions ended between visits get visited more often, down to the shortest gap. */
-export function afterVisit(previous: QuietVisits[string] | undefined, ended: boolean, now: number) {
+function afterVisit(previous: QuietVisits[string] | undefined, ended: boolean, now: number) {
   const gapMs = previous?.gapMs ?? FIRST_GAP_MS;
   return { at: now, gapMs: ended ? Math.max(SHORTEST_GAP_MS, gapMs / 2) : gapMs };
 }

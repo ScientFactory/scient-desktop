@@ -33,7 +33,7 @@ export interface PlotlyViewController {
   readonly toImage: (format: "png" | "svg", scale: number) => Promise<string>;
 }
 
-export function plotlyResizeChanged(
+function plotlyResizeChanged(
   surface: PlotlySurface,
   previous: { readonly height: number | null; readonly width: number | null },
   next: { readonly height: number; readonly width: number },

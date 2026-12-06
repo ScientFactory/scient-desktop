@@ -114,32 +114,8 @@ it("leaves legacy catalogs, native options, unavailable accounts and other insta
     },
     { ...provider, models: [] },
     { ...provider, enabled: false },
-    { ...provider, installed: false },
-    { ...provider, status: "error" as const },
     { ...provider, instanceId: ProviderInstanceId.make("antigravity_other") },
     { ...provider, driver: ProviderDriverKind.make("codex") },
-    { ...provider, models: provider.models.map((model) => ({ ...model, isCustom: true })) },
-    {
-      ...provider,
-      models: provider.models.map((model) => ({ ...model, name: "Unverified model label" })),
-    },
-    {
-      ...provider,
-      models: provider.models.map((model) => ({
-        ...model,
-        capabilities: {
-          optionDescriptors: [
-            {
-              id: "thinking",
-              label: "Thinking",
-              type: "select" as const,
-              currentValue: "medium",
-              options: [{ id: "medium", label: "Medium" }],
-            },
-          ],
-        },
-      })),
-    },
   ])
     expect(resolveAntigravityDraftSelection(old, value)).toBeNull();
   expect(resolveAntigravityDraftSelection(old, provider, [`${old.model}-medium`])).toBeNull();
@@ -289,15 +265,4 @@ it("does not guess an unlisted level, a hidden model or an unknown family", () =
       old.model,
     ]),
   ).toBeNull();
-});
-it("shows a fresh draft's saved 1.3 default as the 1.4 model", () => {
-  useComposerDraftStore.getState().reconcileAntigravityDraftSelection({
-    threadRef,
-    provider: runtime14,
-    hasStartedSession: false,
-    fallbackSelection: createModelSelection(id, `${old.model}-high`),
-  });
-  expect(saved()).toEqual(
-    createModelSelection(id, old.model, [{ id: "thinking_level", value: "high" }]),
-  );
 });

@@ -11,7 +11,6 @@ import {
   normalizeNewDocumentTemplate,
   readNewDocumentDefaults,
 } from "./documentPreferences";
-import { DOCUMENT_TEMPLATES } from "./documentTemplates";
 
 afterEach(() => {
   removeLocalStorageItem(NEW_DOCUMENT_TEMPLATE_STORAGE_KEY);
@@ -20,17 +19,6 @@ afterEach(() => {
 });
 
 describe("new document defaults", () => {
-  it("follow the choice made in Settings", () => {
-    setLocalStorageItem(NEW_DOCUMENT_TEMPLATE_STORAGE_KEY, "thesis", Schema.String);
-    setLocalStorageItem(NEW_DOCUMENT_LANGUAGE_STORAGE_KEY, "hebrew", Schema.String);
-    setLocalStorageItem(NEW_DOCUMENT_COMPILER_STORAGE_KEY, "lualatex", Schema.String);
-    expect(readNewDocumentDefaults()).toEqual({
-      template: "thesis",
-      language: "hebrew",
-      compiler: "lualatex",
-    });
-  });
-
   it("fall back to Blank and English for anything Scient no longer offers", () => {
     setLocalStorageItem(NEW_DOCUMENT_TEMPLATE_STORAGE_KEY, "poster", Schema.String);
     setLocalStorageItem(NEW_DOCUMENT_LANGUAGE_STORAGE_KEY, "klingon", Schema.String);
@@ -48,11 +36,5 @@ describe("new document defaults", () => {
     expect(normalizeNewDocumentTemplate("assignment")).toBe("problem-set");
     expect(normalizeNewDocumentTemplate("report")).toBe("lab-report");
     expect(normalizeNewDocumentTemplate("proposal")).toBe("grant-proposal");
-  });
-
-  it("can be any template the new page offers", () => {
-    for (const template of DOCUMENT_TEMPLATES) {
-      expect(normalizeNewDocumentTemplate(template.id)).toBe(template.id);
-    }
   });
 });

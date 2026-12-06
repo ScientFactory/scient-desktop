@@ -155,7 +155,7 @@ const MANAGED_IN = {
   chatgpt: "Voice",
 } as const;
 
-export function AccountRow({
+function AccountRow({
   account,
   environmentId,
   canWrite,
@@ -1080,7 +1080,7 @@ const keyDetail = (row: ApiKeyRow) =>
     .join(" · ");
 
 /** Every key, wherever it is stored. Keeping one in Accounts makes it the copy its users follow. */
-export function ApiKeysDialog({
+function ApiKeysDialog({
   rows,
   roots,
   environmentId,

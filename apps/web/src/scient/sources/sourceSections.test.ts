@@ -2,7 +2,7 @@ import type { ScientSourcesOverviewResult } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { sortScientSourceRecords, type ScientSourceSort } from "./filterSources";
-import { scientSourceCardRows, scientSourceSections } from "./sourceSections";
+import { scientSourceSections } from "./sourceSections";
 
 type SourceSummary = ScientSourcesOverviewResult["records"][number];
 
@@ -117,49 +117,5 @@ describe("sections from the sort", () => {
       ["Science", 2, 1],
       ["No journal or proceedings", 3, 1],
     ]);
-  });
-
-  it("gives Title and Author no headings", () => {
-    const sources = [source("a"), source("b")];
-    expect(headings(sources, "title", 0)).toEqual([]);
-    expect(headings(sources, "author", 0)).toEqual([]);
-  });
-});
-
-describe("card rows", () => {
-  const sources = ["s0", "s1", "s2", "s3", "s4"].map((id) => source(id));
-  const sections = [
-    { label: "2016", start: 0, count: 3 },
-    { label: "2015", start: 3, count: 2 },
-  ];
-
-  function labels(columns: number) {
-    return scientSourceCardRows(sources, sections, columns).map((row) =>
-      row.cards.map((card) =>
-        card.label
-          ? `${card.label.section.label}${card.label.continued ? " (continued)" : ""}`
-          : "",
-      ),
-    );
-  }
-
-  it("labels a section mid-row where it starts and again on each row it continues on", () => {
-    expect(labels(2)).toEqual([["2016", ""], ["2016 (continued)", "2015"], ["2015 (continued)"]]);
-  });
-
-  it("labels every card of a single column", () => {
-    expect(labels(1)).toEqual([
-      ["2016"],
-      ["2016 (continued)"],
-      ["2016 (continued)"],
-      ["2015"],
-      ["2015 (continued)"],
-    ]);
-  });
-
-  it("labels nothing without sections", () => {
-    const rows = scientSourceCardRows(sources, [], 3);
-    expect(rows.map((row) => row.cards.length)).toEqual([3, 2]);
-    expect(rows.flatMap((row) => row.cards).every((card) => card.label === null)).toBe(true);
   });
 });

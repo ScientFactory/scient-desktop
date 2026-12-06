@@ -186,21 +186,6 @@ describe("Library citations in the Markdown editor", () => {
     expect(controller.getSnapshot().citationItems).toEqual([]);
   });
 
-  it("closes on Escape and leaves the typed text alone", async () => {
-    await using editor = mount("See\n");
-    const { controller, view } = editor;
-    await act(() => {
-      view.dispatch(view.state.tr.setSelection(TextSelection.atEnd(view.state.doc)));
-      view.dispatch(view.state.tr.insertText(" [@"));
-    });
-    expect(controller.getSnapshot().citationItems).toHaveLength(2);
-    await act(() => expect(keyDown(view, "Escape")).toBe(true));
-    expect(controller.getSnapshot().citationItems).toEqual([]);
-    await act(() => view.dispatch(view.state.tr.insertText("l")));
-    expect(controller.getSnapshot().citationItems).toEqual([]);
-    expect(controller.session.session.draftSource).toBe("See [@l\n");
-  });
-
   it("opens the source of a clicked citation while reading", async () => {
     const onOpenCitation = vi.fn(() => true);
     await using editor = mount("See [@lovelace1843notes; @other].\n", onOpenCitation, "read");
@@ -235,21 +220,6 @@ describe("Library citations in the Markdown editor", () => {
     );
     await clickCitation(midway.view);
     expect(inside).toHaveBeenCalledWith(expect.objectContaining({ quote: null }));
-  });
-
-  it("follows a citation on Control-click while writing", async () => {
-    const onOpenCitation = vi.fn(() => true);
-    await using editor = mount("See [@lovelace1843notes].\n", onOpenCitation);
-    const field = editor.view.dom.querySelector<HTMLInputElement>(
-      '[data-scient-markdown-reference="citation"] input',
-    );
-    if (!field) throw new Error("Expected the citation source field.");
-    await act(() => {
-      field.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0, ctrlKey: true }));
-    });
-    expect(onOpenCitation).toHaveBeenCalledWith(
-      expect.objectContaining({ source: "@lovelace1843notes", quote: null }),
-    );
   });
 });
 

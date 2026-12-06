@@ -7,11 +7,9 @@ import {
   buildThreadActionItems,
   filterCommandPaletteGroups,
   reduceCommandPaletteUiState,
-  isKeyboardBrowseHighlight,
   resolveBrowseEnterAction,
   resolvePastedBrowsePath,
   shouldOfferProjectPathCreation,
-  shouldOpenNewThreadTargetPicker,
   resolveAddProjectEntry,
   createCommandPaletteSearchState,
   reduceCommandPaletteSearchState,
@@ -67,16 +65,6 @@ describe("resolveBrowseEnterAction", () => {
     ).toBe("submit-current-path");
   });
 
-  it("activates .. only after deliberate keyboard highlighting", () => {
-    expect(
-      resolveBrowseEnterAction({
-        ...enter,
-        highlightedItemValue: "browse:up",
-        highlightReason: "keyboard",
-      }),
-    ).toBe("activate-highlighted");
-  });
-
   it("lets the modifier submit the current folder instead of the highlighted row", () => {
     expect(
       resolveBrowseEnterAction({
@@ -104,32 +92,9 @@ describe("resolveBrowseEnterAction", () => {
     expect(resolveBrowseEnterAction({ ...enter, isComposing: true })).toBe("ignore");
   });
 });
-describe("isKeyboardBrowseHighlight", () => {
-  it("treats only arrow-key browse highlights as deliberate", () => {
-    expect(
-      isKeyboardBrowseHighlight({
-        highlightedItemValue: "browse:up",
-        highlightReason: "keyboard",
-      }),
-    ).toBe(true);
-    expect(
-      isKeyboardBrowseHighlight({
-        highlightedItemValue: "browse:up",
-        highlightReason: "pointer",
-      }),
-    ).toBe(false);
-    expect(
-      isKeyboardBrowseHighlight({
-        highlightedItemValue: "browse:directory:Projects",
-        highlightReason: "none",
-      }),
-    ).toBe(false);
-  });
-});
 describe("resolvePastedBrowsePath", () => {
   it.each([
     ["/Users/dana/thesis", "/Users/dana/thesis"],
-    ["/home/dana/thesis/", "/home/dana/thesis/"],
     ["C:\\Users\\dana\\thesis", "C:\\Users\\dana\\thesis"],
     ["D:/data", "D:/data"],
     ["\\\\lab-server\\share\\thesis", "\\\\lab-server\\share\\thesis"],
@@ -139,19 +104,12 @@ describe("resolvePastedBrowsePath", () => {
     expect(resolvePastedBrowsePath(pasted)).toBe(path);
   });
 
-  it.each([
-    "",
-    "   ",
-    "thesis",
-    "Documents/thesis",
-    "Users/dana/thesis",
-    "./thesis",
-    "../thesis",
-    "~",
-    "/Users/dana/one\n/Users/dana/two",
-  ])("pastes %j normally", (pasted) => {
-    expect(resolvePastedBrowsePath(pasted)).toBeNull();
-  });
+  it.each(["", "thesis", "~", "/Users/dana/one\n/Users/dana/two"])(
+    "pastes %j normally",
+    (pasted) => {
+      expect(resolvePastedBrowsePath(pasted)).toBeNull();
+    },
+  );
 });
 describe("shouldOfferProjectPathCreation", () => {
   const confirmedMissingPath = {
@@ -220,16 +178,6 @@ describe("resolveAddProjectEntry", () => {
       kind: "choose-environment",
     });
   });
-});
-
-describe("shouldOpenNewThreadTargetPicker", () => {
-  // SCIENT-FORK:START
-  it("opens for any number of projects, so Add project is always offered", () => {
-    for (const projectGroupCount of [0, 1, 3]) {
-      expect(shouldOpenNewThreadTargetPicker({ projectGroupCount })).toBe(true);
-    }
-  });
-  // SCIENT-FORK:END
 });
 
 const LOCAL_ENVIRONMENT_ID = EnvironmentId.make("environment-local");

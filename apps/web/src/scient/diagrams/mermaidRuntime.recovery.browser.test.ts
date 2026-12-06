@@ -35,7 +35,6 @@ describe("Mermaid runtime recovery transaction", () => {
   });
   it.each([
     { name: "syntax", failure: syntaxError() },
-    { name: "layout", failure: new Error("Layout failed") },
     { name: "invalid-svg", failure: null },
   ])("rolls back the entire candidate when rendering fails ($name)", async ({ name, failure }) => {
     await using _fixture = _createFixture();

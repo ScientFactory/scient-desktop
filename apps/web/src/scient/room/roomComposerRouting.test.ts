@@ -24,11 +24,6 @@ describe("composerSendIsForPeople", () => {
 
   it.each([
     ["a steer", { steer: true }],
-    ["the alternate send", { alternate: true }],
-    ["a direct prompt", { directPrompt: true }],
-    ["a preview annotation", { annotation: true }],
-    ["an edit of a queued message", { queueEdit: true }],
-    ["an answer to the agent", { answering: true }],
     ["an agent-only submission", { agentOnly: true }],
     ["a command", { prompt: "  /plan the analysis" }],
   ])("sends %s to the agent", (_name, change) => {

@@ -31,7 +31,7 @@ export interface LatexCompilerControlProps {
   capabilityError: string | null;
 }
 
-export function LatexCompilerMenuItems(props: LatexCompilerControlProps) {
+function LatexCompilerMenuItems(props: LatexCompilerControlProps) {
   const gt = useGT();
   const messages = useMessages();
   const compiler = props.source === null ? null : declaredLatexCompiler(props.source);

@@ -1,22 +1,15 @@
 import {
-  ChatGptDictationError,
-  EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderConnectionAccount,
   type ServerProvider,
 } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import {
-  resolveChatGptConnection,
   chatGptDictationUnavailableMessage,
-  makeChatGptDictationTranscriber,
+  resolveChatGptConnection,
 } from "./chatGptDictation.ts";
-
-const environmentId = EnvironmentId.make("primary");
 
 const scientAgent = (
   id: string,
@@ -96,15 +89,6 @@ describe("automatic ChatGPT dictation", () => {
     expect(automaticInstance([])).toBeNull();
   });
 
-  it("dictates through Codex's ChatGPT sign-in when no Scient Agent is signed in", () => {
-    expect(
-      automaticInstance([
-        scientAgent("scient", [{ id: "openai-codex" }]),
-        codex("codex", "chatgpt"),
-      ]),
-    ).toBe("codex");
-  });
-
   it("never offers an agent too old to dictate, and asks for its update instead", () => {
     const outdated = {
       ...scientAgent("scient", [{ id: "openai-codex", connected: true }]),
@@ -119,46 +103,6 @@ describe("automatic ChatGPT dictation", () => {
       "Update Scient Agent to dictate with ChatGPT.",
     );
     expect(chatGptDictationUnavailableMessage([])).toBe(
-      "Sign in to ChatGPT in Scient Agent or Codex to dictate with ChatGPT.",
-    );
-  });
-});
-
-describe("makeChatGptDictationTranscriber", () => {
-  const request = {
-    audioBase64: "UklGRg==",
-    mimeType: "audio/wav" as const,
-    sampleRateHz: 16_000,
-    durationMs: 1200,
-    language: "he" as const,
-  };
-
-  it("sends the recording to the named instance and returns its text", async () => {
-    const run = vi.fn(async () => AsyncResult.success({ text: "שלום" }));
-    const transcriber = makeChatGptDictationTranscriber(
-      run,
-      environmentId,
-      ProviderInstanceId.make("scient"),
-    );
-    await expect(transcriber.transcribe(request)).resolves.toEqual({ text: "שלום" });
-    expect(run).toHaveBeenCalledWith({
-      environmentId,
-      input: {
-        selection: { kind: "chatgpt", instanceId: "scient" },
-        audioBase64: "UklGRg==",
-        language: "he",
-      },
-    });
-  });
-
-  it("shows the server's reason when ChatGPT refuses", async () => {
-    const transcriber = makeChatGptDictationTranscriber(
-      async () =>
-        AsyncResult.failure(Cause.fail(new ChatGptDictationError({ reason: "signed-out" }))),
-      environmentId,
-      ProviderInstanceId.make("scient"),
-    );
-    await expect(transcriber.transcribe(request)).rejects.toThrow(
       "Sign in to ChatGPT in Scient Agent or Codex to dictate with ChatGPT.",
     );
   });

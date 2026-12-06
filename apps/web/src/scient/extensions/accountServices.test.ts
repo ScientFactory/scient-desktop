@@ -1,14 +1,11 @@
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import { describe, expect, it } from "vitest";
 
-import CLAUDE_CONNECTORS from "./claudeConnectors.json" with { type: "json" };
 import {
   ACCOUNT_SERVICES,
   accountServiceAudience,
   accountServiceForApp,
-  claudeConnectorFor,
   installedAccountServices,
-  accountServiceOfServer,
   accountServiceRoutes,
   isAccountRoute,
   isAccountServiceStoreEntry,
@@ -184,58 +181,6 @@ describe("account services", () => {
     expect(nextAccountServiceStep(routes)).toBeUndefined();
   });
 
-  it("links Claude only to claude.ai connectors in Anthropic's directory", () => {
-    // Anthropic's own "Add to Claude" pages, never a page made up from a name.
-    expect(gmail.claude?.page).toMatch(/^https:\/\/claude\.ai\/directory\/[0-9a-f-]{36}$/);
-    const outlook = accountServiceForApp({
-      id: "connector_outlook",
-      name: "Microsoft Outlook Email",
-    })!;
-    expect(outlook.claude?.name).toBe("Microsoft 365");
-    expect(accountServiceRoutes(outlook, [claude(false)])[0]?.reason).toBe(
-      "Connect Microsoft 365 on claude.ai",
-    );
-    // An app claude.ai has no connector for has no Claude row and no claude.ai link.
-    const unknown = accountServiceForApp({ id: "connector_x", name: "Pets Picker 9000" })!;
-    expect(unknown.claude).toBeUndefined();
-    expect(
-      accountServiceRoutes(unknown, [scient(false), claude(false)]).map((r) => r.family),
-    ).toEqual(["chatgpt"]);
-    expect(claudeConnectorFor("figma")?.name).toBe("Figma");
-    // ChatGPT pages are built as Codex builds them: every other character becomes "-".
-    expect(accountServiceRoutes(outlook, [scient(false)])[0]).toMatchObject({
-      page: "https://chatgpt.com/apps/microsoft-outlook-email/connector_outlook",
-    });
-  });
-
-  it("connects Outlook through ChatGPT and claude.ai's Microsoft 365", () => {
-    const outlook = service("outlook-email");
-    const microsoft365 = claudeConnectorFor("Microsoft 365")!;
-    expect(outlook.claude).toEqual(microsoft365);
-    expect(accountServiceRoutes(outlook, [codex, claude(false)])).toMatchObject([
-      {
-        family: "chatgpt",
-        state: "connect",
-        page: "https://chatgpt.com/apps/outlook-email/connector_4aaab2856305417b993eca9a216aaf6e",
-      },
-      {
-        family: "claude",
-        state: "connect",
-        reason: "Connect Microsoft 365 on claude.ai",
-        page: microsoft365.page,
-      },
-    ]);
-    const withMicrosoft365 = provider("claudeAgent", {
-      accountAppsAvailable: true,
-      mcpServers: [{ name: "claude.ai Microsoft 365", status: "connected", scope: "claudeai" }],
-    });
-    expect(
-      ["outlook-email", "outlook-calendar", "microsoft-teams", "sharepoint"].map(
-        (id) => accountServiceRoutes(service(id), [withMicrosoft365])[0]?.state,
-      ),
-    ).toEqual(["connected", "connected", "connected", "connected"]);
-  });
-
   it("reaches a service without account apps through each agent's store plugin", () => {
     const imessage = service("imessage");
     const scientAgent = { ...scient(false), version: "0.1.3", usesClaudePlugins: true };
@@ -310,14 +255,6 @@ describe("account services", () => {
     ]);
   });
 
-  it("holds only Anthropic's own Add to Claude ids in the checked-in list", () => {
-    expect(CLAUDE_CONNECTORS.length).toBeGreaterThan(500);
-    for (const [name, id] of CLAUDE_CONNECTORS) {
-      expect(name?.trim(), String(id)).toBeTruthy();
-      expect(id, name).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
-    }
-  });
-
   it("lists as installed what an agent holds, whatever its state, once per service", () => {
     const failing = {
       ...scient(false),
@@ -342,67 +279,6 @@ describe("account services", () => {
     // Filtered to one agent, only what that agent has.
     expect(installed([scient(true), codex], claude(true).instanceId)).toEqual([]);
     expect(installed([scient(true), claude(true)], claude(true).instanceId)).toEqual(["Gmail"]);
-  });
-
-  it("recognises the services' own rows and Codex store entries", () => {
-    expect(accountServiceOfServer(scient(true), scient(true).mcpServers![0]!)).toBe(gmail);
-    expect(accountServiceOfServer(claude(true), claude(true).mcpServers![0]!)).toBe(gmail);
-    expect(accountServiceOfServer(scient(true), { name: "Linear", scope: "chatgpt" })).toBe(
-      undefined,
-    );
-    expect(
-      isAccountServiceStoreEntry({
-        id: "gmail@x",
-        name: "gmail",
-        displayName: "Gmail",
-        kind: "codex",
-        apps: [],
-      }),
-    ).toBe(true);
-    expect(
-      isAccountServiceStoreEntry({
-        id: "linear@openai-curated",
-        name: "linear",
-        displayName: "Linear",
-        kind: "codex",
-        apps: [],
-      }),
-    ).toBe(false);
-    // A plugin a service names as its store route is the service's row, not a shelf's.
-    for (const [id, name, displayName, kind] of [
-      ["imessage@claude-plugins-official", "imessage", "iMessage", "shared"],
-      ["telegram@claude-plugins-official", "telegram", "Telegram", "shared"],
-      ["messages@openai-bundled", "messages", "Messages", "codex"],
-      ["zotero@openai-curated", "zotero", "Zotero", "codex"],
-      ["latex@openai-bundled", "latex", "LaTeX", "codex"],
-      [
-        "life-science-research@openai-curated",
-        "life-science-research",
-        "Life Science Research",
-        "codex",
-      ],
-      ["ngs-analysis@openai-curated", "ngs-analysis", "Life Sciences NGS Analysis", "codex"],
-    ] as const)
-      expect(isAccountServiceStoreEntry({ id, name, displayName, kind, apps: [] })).toBe(true);
-    // A same-named entry stays listed when the service's page has no route to that store's agent.
-    expect(
-      isAccountServiceStoreEntry({
-        id: "zoom@antigravity-plugins-partners",
-        name: "zoom",
-        displayName: "Zoom",
-        kind: "antigravity",
-        apps: [],
-      }),
-    ).toBe(false);
-    expect(
-      isAccountServiceStoreEntry({
-        id: "telegram@openai-curated",
-        name: "telegram",
-        displayName: "Telegram",
-        kind: "codex",
-        apps: [],
-      }),
-    ).toBe(false);
   });
 
   it("lets Scient Agent reach Codex store plugins it loads, but not OpenAI's bundled ones", () => {

@@ -45,7 +45,7 @@ const PROSE_BEFORE_OPENER_PATTERN = /(?!\u05be)[\p{L}\p{M}\p{N}\p{Pd}]/u;
  * an inline formula; they stay literal. Deliberately tighter than the
  * tree-level `MAX_SCIENT_TEX_LENGTH`, which still bounds `$$` forms.
  */
-export const MAX_SCIENT_SINGLE_DOLLAR_TEX_LENGTH = 300;
+const MAX_SCIENT_SINGLE_DOLLAR_TEX_LENGTH = 300;
 
 // Up to three capitals are symbols (`$Q$`, `$AB$`, `$NPV$`).
 const SHORT_CAPITALS_PATTERN = /^[A-Z][A-Z0-9]{0,2}$/;

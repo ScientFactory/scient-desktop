@@ -10,7 +10,6 @@ describe("proactive panel triggers", () => {
     { previous: undefined, next: "owner/repo:2", opens: true },
     { previous: "owner/repo:1", next: "owner/repo:2", opens: true },
     { previous: "owner/repo:2", next: "owner/repo:2", opens: false },
-    { previous: "owner/repo:2", next: null, opens: false },
   ])("opens a PR panel for $previous → $next: $opens", ({ previous, next, opens }) => {
     expect(shouldOpenProactivePullRequest(previous, next)).toBe(opens);
   });

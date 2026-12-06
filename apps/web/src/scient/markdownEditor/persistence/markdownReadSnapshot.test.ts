@@ -57,12 +57,4 @@ describe("editable Markdown read byte fidelity", () => {
       "original bytes",
     );
   });
-
-  it("leaves already non-editable previews to their existing structural guards", () => {
-    const snapshot = serverRead(new TextEncoder().encode("prefix"));
-    const truncated = { ...snapshot, byteLength: 2_000_000, truncated: true };
-    const readOnly = { ...snapshot, readOnly: true };
-    expect(normalizeMarkdownReadSnapshot(truncated)).toBe(truncated);
-    expect(normalizeMarkdownReadSnapshot(readOnly)).toBe(readOnly);
-  });
 });

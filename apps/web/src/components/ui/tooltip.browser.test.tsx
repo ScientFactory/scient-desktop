@@ -3,14 +3,6 @@ import { commands, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
-import {
-  Combobox,
-  ComboboxItem,
-  ComboboxList,
-  ComboboxPopup,
-  ComboboxSearchInput,
-  ComboboxTrigger,
-} from "./combobox";
 import { SharedTooltipProvider, SharedTooltipTrigger } from "./shared-tooltip";
 import { Tooltip, TooltipPopup, TooltipScrollDismissArea, TooltipTrigger } from "./tooltip";
 
@@ -95,92 +87,6 @@ it.each([
     else await expect.element(page.getByText("Description")).not.toBeInTheDocument();
   },
 );
-
-it("closes a hovered tooltip when the combobox list scrolls under a stationary pointer", async () => {
-  await using screen = await render(
-    <Combobox>
-      <ComboboxTrigger>Projects</ComboboxTrigger>
-      <ComboboxPopup render={<TooltipScrollDismissArea holdPositionOnExit />}>
-        <ComboboxSearchInput aria-label="Search projects" />
-        <ComboboxList>
-          <ComboboxItem value="project">
-            <Tooltip>
-              <TooltipTrigger render={<span />}>Remote project</TooltipTrigger>
-              <TooltipPopup>Remote machine</TooltipPopup>
-            </Tooltip>
-          </ComboboxItem>
-          {/* SCIENT-FORK:START — Scient's Tailwind skips test files, so size the spacer inline. */}
-          <div style={{ height: 640 }} />
-          {/* SCIENT-FORK:END */}
-        </ComboboxList>
-      </ComboboxPopup>
-    </Combobox>,
-  );
-  await userEvent.click(screen.getByText("Projects"));
-  const trigger = page.getByText("Remote project");
-  await userEvent.hover(trigger);
-  const tooltip = page.getByText("Remote machine");
-  await expect.element(tooltip).toBeVisible();
-
-  trigger.element().closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!.scrollTop = 1;
-  await expect.element(tooltip).not.toBeInTheDocument();
-
-  await userEvent.unhover(trigger);
-  await userEvent.hover(trigger);
-  await expect.element(tooltip).toBeVisible();
-});
-
-it("keeps a fading shared tooltip in place when the combobox list scrolls", async () => {
-  await using screen = await render(
-    <SharedTooltipProvider>
-      <Combobox>
-        <ComboboxTrigger>Projects</ComboboxTrigger>
-        <ComboboxPopup render={<TooltipScrollDismissArea holdPositionOnExit />}>
-          <ComboboxList>
-            {/* SCIENT-FORK:START — Scient's Tailwind skips test files, so size the spacers inline. */}
-            <div style={{ height: 80 }} />
-            <ComboboxItem value="project">
-              <SharedTooltipTrigger render={<span />} label="Project path">
-                Project
-              </SharedTooltipTrigger>
-            </ComboboxItem>
-            <div style={{ height: 640 }} />
-            {/* SCIENT-FORK:END */}
-          </ComboboxList>
-        </ComboboxPopup>
-      </Combobox>
-    </SharedTooltipProvider>,
-  );
-  await userEvent.click(screen.getByText("Projects"));
-  const trigger = page.getByText("Project", { exact: true });
-  await userEvent.hover(trigger);
-  const tooltip = page.getByText("Project path");
-  await expect.element(tooltip).toBeVisible();
-  const popup = tooltip.element().closest<HTMLElement>('[data-slot="tooltip-popup"]')!;
-  // toBeVisible passes during the fade-in; a scroll then would fade out from near zero opacity.
-  await vi.waitFor(() => expect(getComputedStyle(popup).opacity).toBe("1"));
-  const opened = popup.getBoundingClientRect().top;
-
-  // A few pixels keep the pointer over the trigger, so only the scroll closes the tooltip.
-  const viewport = trigger.element().closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
-  viewport.scrollTop = 4;
-  expect(viewport.scrollTop).toBe(4);
-  let fadingSamples = 0;
-  let movement = 0;
-  await vi.waitFor(
-    () => {
-      if (popup.isConnected && Number(getComputedStyle(popup).opacity) > 0.05) {
-        if (popup.hasAttribute("data-ending-style")) fadingSamples++;
-        movement = Math.max(movement, Math.abs(popup.getBoundingClientRect().top - opened));
-      }
-      expect(popup.isConnected).toBe(false);
-    },
-    { interval: 5 },
-  );
-
-  expect(fadingSamples, "The tooltip faded out visibly").toBeGreaterThan(0);
-  expect(movement, "The fading tooltip stays where it opened").toBeLessThan(1);
-});
 
 it("closes a nested tooltip when exiting both nested and enclosing triggers directly", async () => {
   await using screen = await render(

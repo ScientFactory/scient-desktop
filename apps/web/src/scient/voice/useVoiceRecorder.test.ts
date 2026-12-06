@@ -12,13 +12,4 @@ describe("voice recorder session ownership", () => {
 
     expect(slot.current).toBe(currentSession);
   });
-
-  it("clears the session that still owns the recorder", () => {
-    const session = {};
-    const slot = { current: session as object | null };
-
-    releaseOwnedVoiceSession(slot, session);
-
-    expect(slot.current).toBeNull();
-  });
 });

@@ -16,7 +16,6 @@ import {
 
 import { act, render, stubGlobal } from "../../test/render";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
-import { AppRouteModal } from "../components/AppRouteModal";
 import { VoiceInputSetup } from "../components/chat/VoiceInputSetup";
 import type { createBrowserVoiceInputPlatform } from "./browserVoiceInput";
 import { useEnvironmentSpeechInput } from "./useEnvironmentSpeechInput";
@@ -451,31 +450,6 @@ it.each([["a stored thread draft keeps recording into it", true, false]])(
     expect(mocks.committed).not.toHaveBeenCalled();
   },
 );
-
-it("does not expose legacy recording controls in the Settings modal", async () => {
-  setup({ destination: "env-a" });
-  mocks.storedDraft = "Earlier text";
-  await using screen = await render(
-    <>
-      <Probe ownerKey="thread-a" persistent />
-      <GlobalVoiceInputIndicator />
-    </>,
-  );
-  await act(() => mocks.voice.start());
-  await screen.rerender(
-    <>
-      <AppRouteModal label="Settings">
-        <button type="button">Settings control</button>
-      </AppRouteModal>
-      <GlobalVoiceInputIndicator hidden />
-    </>,
-  );
-  await expect.element(page.getByRole("dialog", { name: "Settings" })).toHaveFocus();
-  await expect
-    .element(page.getByRole("button", { name: "Finish voice input" }))
-    .not.toBeInTheDocument();
-  expect(mocks.transcribeCalls).toEqual([]);
-});
 
 function catalogModel(
   id: string,

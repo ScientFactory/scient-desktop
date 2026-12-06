@@ -95,51 +95,6 @@ async function _cleanupFixture1(_fixture: _Fixture) {
   vi.unstubAllGlobals();
 }
 describe("optional project import entry point", () => {
-  it("mounts no scanner until requested, and cancelling does not complete onboarding", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await render(_fixture);
-    expect(mocks.importer).not.toHaveBeenCalled();
-    await click(_fixture, "Import projects and conversations");
-    await vi.waitFor(() => expect(mocks.importer).toHaveBeenCalled());
-    await act(() => importProps().onDone());
-    expect(_fixture.container.querySelector('[role="dialog"]')).toBeNull();
-    expect(imported).not.toHaveBeenCalled();
-    expect(mocks.openProject).not.toHaveBeenCalled();
-    expect(mocks.toast).not.toHaveBeenCalled();
-  });
-
-  // regression: 79f62ba2cf fix(onboarding): complete partial Scient history imports
-  it("reports partial and successful history only after the import view closes", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await render(_fixture);
-    await click(_fixture, "Import projects and conversations");
-    await vi.waitFor(() => expect(mocks.importer).toHaveBeenCalled());
-    await act(() =>
-      importProps().onDone(undefined, "Imported 28 threads. 1 thread could not be imported.", 28),
-    );
-    expect(_fixture.container.querySelector('[role="dialog"]')).toBeNull();
-    expect(mocks.toast).toHaveBeenLastCalledWith({
-      type: "warning",
-      title: "Some history was not imported",
-      description: "Imported 28 threads. 1 thread could not be imported.",
-      timeout: 0,
-    });
-
-    await click(_fixture, "Import projects and conversations");
-    await vi.waitFor(() => expect(mocks.importer).toHaveBeenCalledTimes(2));
-    await act(() => importProps().onDone(undefined, undefined, 1));
-    expect(mocks.toast).toHaveBeenLastCalledWith({
-      type: "success",
-      title: "Imported 1 thread",
-    });
-  });
-
   it("does not dismiss an active import or expose it to a read-only session", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

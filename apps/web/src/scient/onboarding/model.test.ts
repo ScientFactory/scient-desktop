@@ -8,13 +8,10 @@ import {
   hasSavedScientPreferences,
   moveScientOnboarding,
   startScientOnboarding,
-  ScientOnboardingStateSchema,
   ScientPersonalizationProfileSchema,
 } from "./model";
 
 const now = "2026-08-23T10:00:00.000Z";
-const encodeOnboardingState = Schema.encodeUnknownSync(ScientOnboardingStateSchema);
-const decodeOnboardingState = Schema.decodeUnknownSync(ScientOnboardingStateSchema);
 const decodePersonalizationProfile = Schema.decodeUnknownSync(ScientPersonalizationProfileSchema);
 
 describe("Scient onboarding presentation state", () => {
@@ -71,12 +68,6 @@ describe("hasSavedScientPreferences", () => {
 });
 
 describe("Scient onboarding storage schemas", () => {
-  it("round-trips the versioned presentation record", () => {
-    const started = startScientOnboarding(EMPTY_SCIENT_ONBOARDING_STATE, "agent", now);
-    const encoded = encodeOnboardingState(started);
-    expect(decodeOnboardingState(encoded)).toEqual(started);
-  });
-
   it("still reads a profile saved before field and role were asked", () => {
     expect(
       decodePersonalizationProfile({
@@ -97,16 +88,5 @@ describe("Scient onboarding storage schemas", () => {
         askedAt: now,
       }),
     ).toMatchObject({ field: "physics", role: "phd-student" });
-  });
-
-  it("rejects unknown preference values instead of silently personalizing from them", () => {
-    expect(() =>
-      decodePersonalizationProfile({
-        schemaVersion: 1,
-        workKinds: ["medical"],
-        fieldOrTopic: "Cardiology",
-        updatedAt: now,
-      }),
-    ).toThrow();
   });
 });

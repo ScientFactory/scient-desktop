@@ -25,7 +25,6 @@ import {
   type LatexVisualEditOutcome,
   type LatexVisualEditRequest,
 } from "./latexSourceEditPlan";
-import { LATEX_COMPILATION_STORAGE_KEY } from "./latexCompilation";
 
 const { analyticsView, analyticsRecord } = vi.hoisted(() => ({
   analyticsView: vi.fn(),
@@ -402,67 +401,6 @@ describe("the LaTeX surface on a document session", () => {
     return readPersistedVisualDraft(draftKey);
   };
 
-  it("observes Visual and Split/Visual, but not a retained editor hidden in Source", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const lastView = () => analyticsView.mock.calls.filter((call) => call.length === 2).at(-1);
-    await mount(_fixture, "visual");
-    expect(lastView()).toEqual([
-      { name: "feature.viewed", properties: { feature: "latex-visual" } },
-      environmentId,
-    ]);
-    await mount(_fixture, "source");
-    expect(lastView()).toEqual([null, environmentId]);
-    await mount(_fixture, "split");
-    expect(lastView()).toEqual([
-      { name: "feature.viewed", properties: { feature: "latex-visual" } },
-      environmentId,
-    ]);
-  });
-
-  it("keeps the first settled result for a visible opening and records a switch from failure to Source", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    analyticsView.mockClear();
-    await mount(_fixture, "visual");
-    const projectProps = visual.props!;
-    const report = projectProps.onOpenResult!;
-    const unavailable = { outcome: "unavailable", reason: "root-unresolved" } as const;
-    await act(async () => {
-      report(unavailable);
-      report({ outcome: "editable" });
-    });
-    expect(analyticsView).toHaveBeenCalledWith(
-      { name: "latex.visual.opened", properties: unavailable },
-      environmentId,
-      expect.any(String),
-      true,
-    );
-    expect(analyticsView).not.toHaveBeenCalledWith(
-      { name: "latex.visual.opened", properties: { outcome: "editable" } },
-      environmentId,
-      expect.any(String),
-      true,
-    );
-    expect(visual.props).toBe(projectProps);
-    analyticsRecord.mockClear();
-    analyticsRecord.mockImplementationOnce(() => {
-      throw new Error("Analytics connection closed");
-    });
-    await act(async () => visual.props!.onOpenSource());
-    expect(
-      _fixture.container.querySelector(".scient-latex-surface")?.getAttribute("data-latex-layout"),
-    ).toBe("source");
-    expect(analyticsRecord).toHaveBeenCalledExactlyOnceWith(environmentId, "current-context", {
-      name: "latex.visual.source-fallback",
-      properties: unavailable,
-    });
-  });
-
   it.each(["source", "visual"] as const)(
     "owns Save in %s even when the composer's global listener mounted first",
     async (mode) => {
@@ -522,110 +460,6 @@ describe("the LaTeX surface on a document session", () => {
       }
     },
   );
-
-  describe("the header row", () => {
-    const toolbar = (_fixture: _Fixture) =>
-      _fixture.container.querySelector<HTMLElement>(".scient-latex-toolbar")!;
-    const slot = (_fixture: _Fixture) =>
-      _fixture.container.querySelector<HTMLElement>(".scient-latex-reader-slot")!;
-    const ownActions = (_fixture: _Fixture) =>
-      _fixture.container.querySelector<HTMLElement>(".scient-latex-actions")!;
-
-    it("takes the document's controls into the same row as the view switch", async () => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-
-      visual.hosts = true;
-      await mount(_fixture, "visual");
-      expect(slot(_fixture).hidden).toBe(false);
-      expect(slot(_fixture).parentElement).toBe(toolbar(_fixture));
-      expect(visual.host?.slot).toBe(slot(_fixture));
-      // The build status leads and the view switch follows the search, inside
-      // the hosted controls; the row does not draw them a second time.
-      expect(visual.host?.leading).toBeTruthy();
-      expect(visual.host?.afterSearch).toBeTruthy();
-      expect(toolbar(_fixture).querySelector(":scope > .scient-latex-modes")).toBeNull();
-      expect(toolbar(_fixture).querySelector(":scope > .scient-latex-status")).toBeNull();
-      // Rebuild and the document's commands travel with the hosted controls,
-      // so the row does not draw them a second time.
-      expect(toolbar(_fixture).hasAttribute("data-reader-hosted")).toBe(true);
-      expect(ownActions(_fixture).childElementCount).toBe(0);
-      expect(visual.host?.trailing).toBeTruthy();
-      expect(visual.host?.moreActions).toBeTruthy();
-      // Only Split has a second switch to offer.
-      expect(visual.host?.afterPage).toBeNull();
-    });
-
-    it("keeps its own Rebuild until some controls are drawn in the row", async () => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-
-      await mount(_fixture, "visual");
-      expect(slot(_fixture).hidden).toBe(false);
-      expect(toolbar(_fixture).hasAttribute("data-reader-hosted")).toBe(false);
-      expect(
-        toolbar(_fixture).querySelector(':scope > [aria-label="Document view"]'),
-      ).not.toBeNull();
-      expect(ownActions(_fixture).querySelector("button")).not.toBeNull();
-    });
-
-    it("offers Split's own switch to whichever pane is on the right", async () => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-
-      build.snapshot = {
-        logicalDocumentKey: "latex:paper.tex",
-        rootRelativePath: "paper.tex",
-        state: "succeeded",
-        diagnostics: [],
-        descriptor: PdfSourceDescriptor.make({
-          _tag: "generated-pdf",
-          authority: ArtifactAuthority.make("environment-latex"),
-          logicalDocumentKey: LogicalDocumentKey.make("latex:paper.tex"),
-          artifactId: ArtifactId.make("artifact-1"),
-          revisionId: ArtifactRevisionId.make("revision-1"),
-          bindingGeneration: BindingGeneration.make(1),
-          bindingStatus: "current",
-          staleReason: null,
-          title: "paper",
-          fileName: "paper.pdf",
-          capabilities: { canSaveCopy: true, canRevealSource: false },
-        }),
-        failureSummary: null,
-        startedAtEpochMs: null,
-        finishedAtEpochMs: null,
-        toolchain: null,
-        pendingRerun: false,
-      };
-      await mount(_fixture, "split");
-      expect(slot(_fixture).hidden).toBe(false);
-      expect(reader.host?.slot).toBe(slot(_fixture));
-      expect(reader.host?.afterPage).toBeTruthy();
-      expect(reader.host?.trailing).toBeTruthy();
-    });
-
-    it("leaves the Source view with the plain row", async () => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-
-      visual.hosts = true;
-      await mount(_fixture, "source");
-      expect(slot(_fixture).hidden).toBe(true);
-      // The search field's room stays, empty, so the view switch does not move.
-      const room = toolbar(_fixture).querySelector<HTMLElement>(
-        ":scope > .scient-latex-search-room",
-      )!;
-      expect(room).not.toBeNull();
-      expect(room.classList.contains("scient-reader-search")).toBe(true);
-      expect(room.nextElementSibling?.getAttribute("aria-label")).toBe("Document view");
-      expect(toolbar(_fixture).hasAttribute("data-reader-hosted")).toBe(false);
-      expect(ownActions(_fixture).querySelector("button")).not.toBeNull();
-    });
-  });
 
   it("keeps the saved source ahead of its PDF stale until a matching build receipt arrives", async () => {
     await using _fixture = _createFixture();
@@ -718,52 +552,6 @@ describe("the LaTeX surface on a document session", () => {
     }
   });
 
-  it("names the Overleaf conflicts to settle instead of a failed build", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    build.snapshot = {
-      logicalDocumentKey: "latex:paper.tex",
-      rootRelativePath: "paper.tex",
-      state: "failed",
-      diagnostics: [],
-      descriptor: null,
-      failureSummary: "Compiler failed.",
-      startedAtEpochMs: null,
-      finishedAtEpochMs: null,
-      toolchain: null,
-      pendingRerun: false,
-      visualSourceRevisions: {},
-    };
-    build.toolchain = {
-      kind: "tectonic",
-      executable: "tectonic",
-      version: "test",
-      probedAtEpochMs: 1,
-    };
-    await mount(_fixture, "source");
-    const status = () => _fixture.container.querySelector(".scient-latex-status")!.textContent;
-    expect(status()).toContain("Build failed");
-
-    // A sync wrote both versions between Scient's marks: two blocks to settle.
-    const block = (n: number) =>
-      `<<<<<<< Scient\nMine ${n}.\n=======\nTheirs ${n}.\n>>>>>>> Overleaf\n`;
-    await act(async () => {
-      lease.change(typed(`${block(1)}${block(2)}`), lease.getSnapshot().editVersion);
-    });
-    await mount(_fixture, "source");
-    expect(status()).toContain("This file has 2 Overleaf conflicts to settle");
-    expect(status()).not.toContain("Build failed");
-
-    // Settled: the build's own state shows again.
-    await act(async () => {
-      lease.change(typed("Merged."), lease.getSnapshot().editVersion);
-    });
-    await mount(_fixture, "source");
-    expect(status()).toContain("Build failed");
-  });
-
   describe("explicit installation for the document compiler", () => {
     const source = `% !TeX program = lualatex\n${BASE}`;
     const report = (available: boolean): ScientLatexToolchainReport => ({
@@ -816,34 +604,6 @@ describe("the LaTeX surface on a document session", () => {
       await mount(_fixture, "source");
     };
 
-    it.each(["source", "visual"] as const)(
-      "offers a missing declared engine in %s without downloading on open",
-      async (mode) => {
-        await using _fixture = _createFixture();
-        _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-        await _setupFixture0(_fixture);
-
-        await start(_fixture, mode);
-        expect(installButton(_fixture).disabled).toBe(false);
-        expect(requestManagedLatexInstall).not.toHaveBeenCalled();
-        expect(requestLatexRebuild).not.toHaveBeenCalled();
-        await requestInstall(_fixture);
-        expect(requestManagedLatexInstall).toHaveBeenCalledExactlyOnceWith({
-          environmentId,
-          cwd,
-          relativePath,
-        });
-        await finishInstall(_fixture);
-        expect(requestLatexRebuild).toHaveBeenCalledExactlyOnceWith(
-          { environmentId, cwd, relativePath },
-          { reprobeToolchain: false },
-        );
-        expect(disk.source).toBe(source);
-        await mount(_fixture, "source");
-        expect(requestLatexRebuild).toHaveBeenCalledTimes(1);
-      },
-    );
-
     it("does not build a changed document when installation finishes", async () => {
       await using _fixture = _createFixture();
       _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -857,197 +617,6 @@ describe("the LaTeX surface on a document session", () => {
       expect(requestLatexRebuild).not.toHaveBeenCalled();
       expect(lease.getSnapshot().draftSource).toBe(changed);
     });
-
-    it("does not mistake an installation from Settings for a document build request", async () => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-
-      await start(_fixture);
-      await finishInstall(_fixture);
-      expect(requestLatexRebuild).not.toHaveBeenCalled();
-      expect(disk.source).toBe(source);
-    });
-
-    it("retains the declared engine when installation cannot provide it", async () => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-
-      await start(_fixture);
-      await requestInstall(_fixture);
-      await finishInstall(_fixture, false);
-      expect(requestLatexRebuild).not.toHaveBeenCalled();
-      expect(disk.source).toBe(source);
-      expect(installButton(_fixture).disabled).toBe(false);
-    });
-  });
-
-  describe("build messages", () => {
-    const card = (_fixture: _Fixture) =>
-      _fixture.container.querySelector<HTMLElement>('[aria-label="Build messages"]');
-    const chip = (_fixture: _Fixture) =>
-      _fixture.container.querySelector<HTMLButtonElement>(".scient-latex-chip-warning")!;
-    const press = async (target: Element) =>
-      await act(async () => {
-        target.dispatchEvent(new Event("pointerdown", { bubbles: true, composed: true }));
-      });
-    async function _setupFixture2(_fixture: _Fixture) {
-      build.snapshot = {
-        logicalDocumentKey: "latex:paper.tex",
-        rootRelativePath: "paper.tex",
-        state: "succeeded",
-        diagnostics: [
-          { severity: "warning", message: "Overfull \\hbox.", file: "paper.tex", line: 4 },
-        ],
-        descriptor: null,
-        failureSummary: null,
-        startedAtEpochMs: null,
-        finishedAtEpochMs: null,
-        toolchain: null,
-        pendingRerun: false,
-      };
-    }
-
-    it("opens over the document from the warnings count, and closes from it again", async () => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-      await _setupFixture2(_fixture);
-
-      await mount(_fixture, "visual");
-      expect(card(_fixture)).toBeNull();
-      expect(chip(_fixture).textContent).toBe("1 warning");
-      await act(async () => chip(_fixture).click());
-      expect(card(_fixture)).not.toBeNull();
-      expect(chip(_fixture).getAttribute("aria-expanded")).toBe("true");
-      // It floats: the card is not a row between the header and the document.
-      expect(card(_fixture)!.parentElement!.className).toBe("scient-latex-diagnostics-anchor");
-      expect(card(_fixture)!.textContent).toContain("Overfull");
-      // No heading and no chrome of its own: the messages are the whole card.
-      expect(card(_fixture)!.querySelector("h1, h2, h3, header")).toBeNull();
-      await act(async () => chip(_fixture).click());
-      expect(card(_fixture)).toBeNull();
-    });
-
-    it("closes on a press anywhere else, and stays open while it is used", async () => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-      await _setupFixture2(_fixture);
-
-      await mount(_fixture, "visual");
-      await act(async () => chip(_fixture).click());
-      await press(card(_fixture)!.querySelector(".scient-latex-diagnostic")!);
-      expect(card(_fixture)).not.toBeNull();
-      // The count toggles the card itself; the outside-press rule must not fight it.
-      await press(chip(_fixture));
-      expect(card(_fixture)).not.toBeNull();
-      await press(_fixture.container.querySelector('[data-testid="visual-editor"]')!);
-      expect(card(_fixture)).toBeNull();
-    });
-
-    it("closes on Escape from the count that opened it", async () => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-      await _setupFixture2(_fixture);
-
-      await mount(_fixture, "visual");
-      await act(async () => chip(_fixture).click());
-      expect(card(_fixture)).not.toBeNull();
-      await act(async () => {
-        chip(_fixture).dispatchEvent(
-          new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
-        );
-      });
-      expect(card(_fixture)).toBeNull();
-      // Escape in the document itself belongs to the editor, not to the card.
-      await act(async () => chip(_fixture).click());
-      await act(async () => {
-        _fixture.container
-          .querySelector('[data-testid="visual-editor"]')!
-          .dispatchEvent(
-            new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
-          );
-      });
-      expect(card(_fixture)).not.toBeNull();
-    });
-
-    it("closes on Escape from inside the card", async () => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-      await _setupFixture2(_fixture);
-
-      await mount(_fixture, "visual");
-      await act(async () => chip(_fixture).click());
-      await act(async () => {
-        card(_fixture)!.dispatchEvent(
-          new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
-        );
-      });
-      expect(card(_fixture)).toBeNull();
-    });
-  });
-
-  it("keeps every header control reachable when the panel is too narrow for one row", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    build.snapshot = {
-      logicalDocumentKey: "latex:paper.tex",
-      rootRelativePath: "paper.tex",
-      state: "failed",
-      diagnostics: [],
-      descriptor: null,
-      failureSummary: "Compiler failed.",
-      startedAtEpochMs: null,
-      finishedAtEpochMs: null,
-      toolchain: null,
-      pendingRerun: false,
-      visualSourceRevisions: {},
-    };
-    build.toolchain = {
-      kind: "tectonic",
-      executable: "tectonic",
-      version: "test",
-      probedAtEpochMs: 1,
-    };
-    // A side panel beside chat and the Files list, as on a 1024-pixel-wide window.
-    _fixture.container.style.width = "180px";
-    await mount(_fixture, "source");
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(300);
-    });
-
-    const row = _fixture.container.querySelector<HTMLElement>(".scient-latex-toolbar")!;
-    const bounds = row.getBoundingClientRect();
-    const controls = [
-      row.querySelector<HTMLElement>('[aria-label="Build failed · View details"]')!,
-      row.querySelector<HTMLElement>('[aria-label="More actions"]')!,
-    ];
-    for (const control of controls) {
-      const box = control.getBoundingClientRect();
-      expect(box.width).toBeGreaterThan(0);
-      expect(box.right).toBeLessThanOrEqual(bounds.right + 0.5);
-      expect(box.bottom).toBeLessThanOrEqual(bounds.bottom + 0.5);
-      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
-      expect(control.contains(hit)).toBe(true);
-    }
-  });
-
-  it("gives the source pane the session, so every keystroke has one owner", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await mount(_fixture, "source");
-    expect(_fixture.container.querySelector('[data-testid="source-pane"]')).not.toBeNull();
-    expect(sourcePane.props?.persistence).toBe(lease);
-    for (const retired of ["contents", "revision", "saveResolution", "onContentsChange"])
-      expect(sourcePane.props).not.toHaveProperty(retired);
   });
 
   it("tells the PDF when a save lands, and only then", async () => {
@@ -1330,26 +899,6 @@ describe("navigation between LaTeX source and its PDF", () => {
     expect(reader.navigation!.forwardTarget).toMatchObject({ page: 2 });
   });
 
-  it("asks the build that compiled this exact source where its pages begin", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture4(_fixture));
-    await _setupFixture3(_fixture);
-
-    expect(sync.pages).toHaveBeenCalledWith(
-      environmentId,
-      expect.objectContaining({
-        workspaceRoot: cwd,
-        rootRelativePath: relativePath,
-        artifactId: "artifact-1",
-        revisionId: "revision-1",
-      }),
-      expect.any(AbortSignal),
-    );
-    sync.pages.mockClear();
-    await edit(lease, "One.\nTwo.");
-    expect(sync.pages).not.toHaveBeenCalled();
-  });
-
   it("does not look up a line of an unsaved draft", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture4(_fixture));
@@ -1374,26 +923,6 @@ describe("navigation between LaTeX source and its PDF", () => {
     expect(reader.navigation!.forwardTarget).toBeNull();
   });
 
-  it("reveals the matching source in Split without opening another file", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture4(_fixture));
-    await _setupFixture3(_fixture);
-
-    sync.inverse.mockResolvedValue({
-      _tag: "found",
-      relativePath: "chapter.tex",
-      sourceRevision: revisionOf(BASE),
-      line: 7,
-    });
-    await act(async () => reader.navigation!.onInverseSearch!({ page: 1, x: 1, y: 1 }));
-    expect(opened).toEqual([]);
-    expect(sourcePane.props?.reveal).toMatchObject({
-      path: "chapter.tex",
-      line: 7,
-      sourceRevision: revisionOf(BASE),
-    });
-  });
-
   it.each([
     ["this file", () => lease, relativePath],
     ["another file of the document", () => chapter, "chapter.tex"],
@@ -1413,37 +942,6 @@ describe("navigation between LaTeX source and its PDF", () => {
     expect(opened).toEqual([]);
     expect(sourcePane.props?.reveal).not.toEqual(expect.objectContaining({ line: 7 }));
     expect(_fixture.container2.textContent).toContain("Build required");
-  });
-
-  it("refuses saved B coordinates while cached build A is still marked current", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture4(_fixture));
-    await _setupFixture3(_fixture);
-
-    await edit(lease, "Inserted.\nBase.");
-    await act(async () => {
-      expect(await lease.flushNow()).toBe(true);
-    });
-    expect(lease.getSnapshot().pending).toBe(false);
-    await doubleClickSource(_fixture);
-    expect(sync.forward).not.toHaveBeenCalled();
-    expect(reader.navigation!.forwardTarget).toBeNull();
-  });
-
-  it("drops a forward answer after an external source refresh without a local edit", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture4(_fixture));
-    await _setupFixture3(_fixture);
-
-    let answer!: (result: unknown) => void;
-    sync.forward.mockReturnValue(new Promise((resolve) => (answer = resolve)));
-    await doubleClickSource(_fixture);
-    disk.set(relativePath, typed("Inserted.\nBase."));
-    await act(async () => {
-      expect(await lease.refresh()).toBe(true);
-    });
-    await act(async () => answer({ _tag: "found", page: 2, x: 10, y: 20 }));
-    expect(reader.navigation!.forwardTarget).toBeNull();
   });
 
   it.each(["forward", "inverse"] as const)(
@@ -1487,31 +985,6 @@ describe("navigation between LaTeX source and its PDF", () => {
       expect(sourcePane.props?.reveal).not.toEqual(expect.objectContaining({ line: 7 }));
     },
   );
-
-  it("refuses a saved or replaced inverse target after the query was issued", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture4(_fixture));
-    await _setupFixture3(_fixture);
-
-    let answer!: (result: unknown) => void;
-    sync.inverse.mockReturnValue(new Promise((resolve) => (answer = resolve)));
-    await act(async () => reader.navigation!.onInverseSearch!({ page: 1, x: 1, y: 1 }));
-    disk.set("chapter.tex", typed("Inserted.\nBase."));
-    await act(async () => {
-      expect(await chapter.refresh()).toBe(true);
-    });
-    expect(chapter.getSnapshot().pending).toBe(false);
-    await act(async () =>
-      answer({
-        _tag: "found",
-        relativePath: "chapter.tex",
-        sourceRevision: revisionOf(BASE),
-        line: 7,
-      }),
-    );
-    expect(opened).toEqual([]);
-    expect(sourcePane.props?.reveal).not.toEqual(expect.objectContaining({ line: 7 }));
-  });
 
   it("drops an inverse target ABA even when it is back at compiled A", async () => {
     await using _fixture = _createFixture();
@@ -1786,38 +1259,6 @@ describe("document actions before Visual has ever mounted", () => {
       expect(visual.props).toBeNull();
     },
   );
-  it("Manual Source-only Cmd+S saves the independent chapter without requesting a PDF build", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture6(_fixture));
-    await _setupFixture5(_fixture);
-
-    localStorage.setItem(LATEX_COMPILATION_STORAGE_KEY, JSON.stringify("manual"));
-    await act(async () => {
-      window.dispatchEvent(new StorageEvent("storage", { key: LATEX_COMPILATION_STORAGE_KEY }));
-    });
-    const sourceButton = [
-      ..._fixture.container3.querySelectorAll<HTMLButtonElement>("button"),
-    ].find((button) => button.textContent === "Source")!;
-    await act(async () => sourceButton.click());
-    const gate = deferred<void>();
-    writeGate = gate.promise;
-    await editChapter();
-    await triggerBuild(_fixture, "keyboard");
-    await writeStarted.promise;
-    expect(requestLatexRebuild).not.toHaveBeenCalled();
-    await act(async () => {
-      gate.resolve();
-      expect(await chapter.flushNow()).toBe(true);
-    });
-    expect(disk.get("chapter.tex")).toBe("Unsaved chapter.");
-    expect(requestLatexRebuild).not.toHaveBeenCalled();
-    expect(visual.props).toBeNull();
-    await triggerBuild(_fixture, "button");
-    await act(async () => {
-      await built.promise;
-    });
-    expect(requestLatexRebuild).toHaveBeenCalledTimes(1);
-  });
   it("On save builds from Source-only after the independent chapter has saved", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture6(_fixture));

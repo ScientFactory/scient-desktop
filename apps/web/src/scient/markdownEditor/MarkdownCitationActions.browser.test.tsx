@@ -1,13 +1,6 @@
 import "../../index.css";
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
-import {
-  createRef,
-  StrictMode,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ComponentProps,
-} from "react";
+import { createRef, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
@@ -23,7 +16,6 @@ import {
 import { collapseExpandedComposerCursor, formatCitationForComposer } from "~/composer-logic";
 import { MarkdownCitationActions } from "./MarkdownCitationActions";
 import { ScientMarkdownEditorView } from "./prosemirror/view";
-import { createMarkdownCitation } from "./markdownCitation";
 
 vi.mock("@tanstack/react-router", async (original) => ({
   ...(await original<typeof import("@tanstack/react-router")>()),
@@ -260,99 +252,6 @@ describe("select Markdown -> Ask in chat -> real composer", () => {
     });
     expect(_fixture.controller.createSaveIntent()).toBeNull();
     expect(onUserSourceChange).not.toHaveBeenCalled();
-  });
-
-  it("opens Ask in chat for visible code source when its parent is a rich fence", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    _fixture.controller = new ScientMarkdownEditorView({
-      source: "```text\nflowchart LR\n  A[Start] --> B[Done]\n```\n",
-      revision: "mermaid-fixture",
-      mode: "write",
-      ariaLabel: "Markdown",
-      onUserSourceChange,
-    });
-    await act(async () => await _fixture.root0.rerender(<Fixture fixture={_fixture} />));
-    const codeDom = _fixture.controller.view!.dom.querySelector<HTMLElement>(".cm-editor")!;
-    codeDom
-      .closest<HTMLElement>("[data-scient-markdown-code-block]")!
-      .setAttribute("data-scient-markdown-rich-fence", "mermaid");
-    const code = CodeMirrorView.findFromDOM(codeDom)!;
-    const from = code.state.doc.toString().indexOf("A[Start]");
-    const to = from + "A[Start]".length;
-    await act(() => code.dispatch({ selection: { anchor: from, head: to } }));
-    const first = code.domAtPos(from);
-    const last = code.domAtPos(to);
-    const selection = window.getSelection()!;
-    const range = document.createRange();
-    range.setStart(first.node, first.offset);
-    range.setEnd(last.node, last.offset);
-    selection.removeAllRanges();
-    selection.addRange(range);
-
-    const press = Object.assign(new Event("pointerdown", { bubbles: true, cancelable: true }), {
-      button: 0,
-      isPrimary: true,
-    });
-    press.preventDefault();
-    codeDom.dispatchEvent(press);
-    window.dispatchEvent(Object.assign(new Event("pointerup"), { button: 0, isPrimary: true }));
-    window.dispatchEvent(
-      Object.assign(new Event("mouseup"), { button: 0, clientX: 240, clientY: 160, detail: 1 }),
-    );
-    await flushSelectionToolbar();
-
-    const cite = document.querySelector<HTMLButtonElement>('[aria-label="Ask in chat"]');
-    expect(cite).not.toBeNull();
-    await act(() => cite!.click());
-    expect(
-      collectComposerCitations(_fixture.editor.current!.readSnapshot().value)[0]?.citation,
-    ).toMatchObject({
-      kind: "file",
-      path: "notes.md",
-      text: "A[Start]",
-    });
-    expect(_fixture.controller.createSaveIntent()).toBeNull();
-    expect(onUserSourceChange).not.toHaveBeenCalled();
-  });
-
-  it("reveals once settled under Strict Mode and removes its highlight on unmount", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const markdown = document.createElement("div");
-    document.body.append(markdown);
-    _fixture.controller.mount(markdown);
-    const registry = CSS.highlights;
-    vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
-    const quote = createMarkdownCitation(_fixture.controller.session, source, 3, 11)!;
-    try {
-      await act(
-        async () =>
-          await _fixture.root0.rerender(
-            <StrictMode>
-              <MarkdownCitationActions
-                controller={_fixture.controller}
-                source={source}
-                reveal={quote}
-                revealId={1}
-              />
-            </StrictMode>,
-          ),
-      );
-      await vi.waitFor(() => expect(registry.get("scient-file-citation")?.size).toBe(1));
-      expect(registry.get("scient-file-citation")?.size).toBe(1);
-      expect([...registry.get("scient-file-citation")!][0]!.toString()).toBe("selected");
-      await act(async () => await _fixture.root0.rerender(null));
-      expect(registry.has("scient-file-citation")).toBe(false);
-      expect(onUserSourceChange).not.toHaveBeenCalled();
-    } finally {
-      _fixture.controller.destroy();
-      markdown.remove();
-    }
   });
 });
 

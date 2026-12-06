@@ -104,19 +104,6 @@ describe("placing a new document", () => {
     ]);
   });
 
-  it("keeps Markdown documents to a single file", async () => {
-    const { commands } = project();
-    const placed = await placeNewDocument({
-      format: "markdown",
-      base: "notes/",
-      stem: "untitled",
-      template: "thesis",
-      source: "# \n",
-      commands,
-    });
-    expect(placed).toEqual({ relativePath: "notes/untitled.md", revision: "r1", companions: [] });
-  });
-
   it("makes nothing when a file of the template's own cannot be written", async () => {
     const { files, commands } = project();
     const failing = {

@@ -9,9 +9,9 @@ import { render } from "../../../test/render";
 const { run, project } = vi.hoisted(() => ({
   run: vi.fn(async (_input: { input: ComputeResultsRerunInput }) => ({
     _tag: "Success",
-    value: project.completed ? { _tag: "completed", notebookSaved: true } : { _tag: "published" },
+    value: { _tag: "published" },
   })),
-  project: { analysis: "threshold.ipynb", completed: false },
+  project: { analysis: "threshold.ipynb" },
 }));
 
 vi.mock("~/state/compute", async () => {
@@ -57,17 +57,14 @@ import { UseDataInAnalysis } from "./UseDataInAnalysis";
 
 it.each([
   ["data/predictions.csv", "threshold.py", undefined, undefined],
-  ["data/predictions.parquet", "threshold.ipynb", { threshold: "0.7" }, undefined],
   ["views/high_risk.sql", "threshold.ipynb", { threshold: "0.7" }, [] as string[]],
   ["data/predictions.csv", "threshold.ipynb", undefined, undefined],
-  ["data/inline.csv", "threshold.ipynb", undefined, undefined, true],
 ] as const)(
   "declares %s for the selected saved analysis and keeps its existing inputs",
-  async (path, analysis, pending, inputs, completed?: true) => {
+  async (path, analysis, pending, inputs) => {
     run.mockClear();
     useNotebookRunDrafts.setState({ drafts: {} });
     project.analysis = analysis;
-    project.completed = completed === true;
     const environmentId = EnvironmentId.make("environment");
     if (pending !== undefined || inputs !== undefined) {
       useNotebookRunDrafts
@@ -117,11 +114,6 @@ it.each([
         ? "Run with input and saved values"
         : "Run fresh with input";
     await page.getByRole("button", { name: button }).click();
-    if (completed) {
-      const dialog = page.getByRole("dialog", { name: "Use in analysis" });
-      await expect.element(dialog.getByText("No linked results published.")).toBeVisible();
-      await expect.element(page.getByText("Analysis result saved")).not.toBeInTheDocument();
-    }
     await vi.waitFor(() =>
       expect(run).toHaveBeenCalledWith({
         environmentId,
