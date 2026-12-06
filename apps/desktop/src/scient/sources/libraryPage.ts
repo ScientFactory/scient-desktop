@@ -42,7 +42,7 @@ const decodePageReport = Schema.decodeUnknownOption(PageReport);
 const decodeLibraryPage = Schema.decodeUnknownOption(DesktopPreviewLibraryPageSchema);
 
 /** A save-as name for a PDF address: its last path segment, or a plain default. */
-export function libraryPdfFileName(url: string): string {
+function libraryPdfFileName(url: string): string {
   let segment = "";
   try {
     segment = decodeURIComponent(new URL(url).pathname.split("/").at(-1) ?? "");

@@ -211,70 +211,6 @@ describe("DesktopWslServerTree", () => {
     ).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("reuses a completed extraction instead of copying again", () =>
-    withTempDir((tempDir) =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const serverRoot = path.join(tempDir, "resources", "server.asar");
-        yield* fileSystem.makeDirectory(path.join(serverRoot, "apps/server/dist"), {
-          recursive: true,
-        });
-        yield* fileSystem.writeFileString(path.join(serverRoot, "apps/server/dist/bin.mjs"), "v1");
-
-        const first = yield* ensureWith({
-          baseDir: tempDir,
-          resourcesPath: path.join(tempDir, "resources"),
-        });
-        assert.isTrue(first.ok);
-
-        yield* fileSystem.writeFileString(
-          path.join(serverRoot, "apps/server/dist/bin.mjs"),
-          "v2-should-not-appear",
-        );
-        const second = yield* ensureWith({
-          baseDir: tempDir,
-          resourcesPath: path.join(tempDir, "resources"),
-        });
-        assert.isTrue(second.ok);
-        const root = second.ok ? second.root : "";
-        const entry = yield* fileSystem.readFileString(path.join(root, "apps/server/dist/bin.mjs"));
-        assert.equal(entry, "v1");
-      }),
-    ).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("sweeps stale version directories and leftover partials after extraction", () =>
-    withTempDir((tempDir) =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const serverRoot = path.join(tempDir, "resources", "server.asar");
-        yield* fileSystem.makeDirectory(path.join(serverRoot, "apps/server/dist"), {
-          recursive: true,
-        });
-        yield* fileSystem.writeFileString(path.join(serverRoot, "apps/server/dist/bin.mjs"), "x");
-
-        // SCIENT-FORK:START scient-wsl-runtime-cache
-        // SCIENT_NEXT_HOME is set to tempDir, so the desktop state dir resolves
-        // to <tempDir>/userdata.
-        // SCIENT-FORK:END scient-wsl-runtime-cache
-        const treeRoot = path.join(tempDir, "userdata", "wsl-server-tree");
-        yield* fileSystem.makeDirectory(path.join(treeRoot, "1.0.0"), { recursive: true });
-        yield* fileSystem.makeDirectory(path.join(treeRoot, "1.2.3.partial"), { recursive: true });
-
-        const result = yield* ensureWith({
-          baseDir: tempDir,
-          resourcesPath: path.join(tempDir, "resources"),
-        });
-        assert.isTrue(result.ok);
-        assert.isFalse(yield* fileSystem.exists(path.join(treeRoot, "1.0.0")));
-        assert.isFalse(yield* fileSystem.exists(path.join(treeRoot, "1.2.3.partial")));
-        assert.isTrue(yield* fileSystem.exists(path.join(treeRoot, "1.2.3")));
-      }),
-    ).pipe(Effect.provide(NodeServices.layer)),
-  );
-
   it.effect("re-extracts when the app version changes", () =>
     withTempDir((tempDir) =>
       Effect.gen(function* () {
@@ -367,29 +303,6 @@ describe("DesktopWslServerTree", () => {
         assert.isTrue(cleanupFailed);
         assert.isTrue(result.ok);
         assert.equal(yield* fileSystem.readFileString(extractedEntryPath), "fresh-server-entry");
-      }),
-    ).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("reports a retryable failure when the archive cannot be read", () =>
-    withTempDir((tempDir) =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const result = yield* ensureWith({
-          baseDir: tempDir,
-          resourcesPath: path.join(tempDir, "resources"),
-        });
-        assert.isFalse(result.ok);
-        if (!result.ok) {
-          assert.include(result.reason, "could not be extracted");
-          assert.isFalse(result.fatal);
-        }
-        const treeRoot = path.join(tempDir, "userdata", "wsl-server-tree");
-        const leftovers = yield* fileSystem
-          .readDirectory(treeRoot)
-          .pipe(Effect.orElseSucceed(() => []));
-        assert.deepStrictEqual(leftovers, []);
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
   );

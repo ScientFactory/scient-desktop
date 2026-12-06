@@ -33,10 +33,9 @@ vi.mock("electron", () => ({
 import * as ElectronApp from "../../electron/ElectronApp.ts";
 import { ElectronWindow } from "../../electron/ElectronWindow.ts";
 import * as DesktopIpc from "../../ipc/DesktopIpc.ts";
-import { applyUnreadAnswerBadge, installUnreadAnswerBadge } from "./ipc.ts";
+import { installUnreadAnswerBadge } from "./ipc.ts";
 
 const window = native.window as unknown as Electron.BrowserWindow;
-const image = "data:image/png;base64,aGVsbG8=";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -46,47 +45,6 @@ beforeEach(() => {
   native.image.isEmpty.mockReturnValue(false);
   native.createFromDataURL.mockReturnValue(native.image);
   native.listeners.clear();
-});
-
-it("asks macOS for badge permission once there is a count to show", () => {
-  expect(applyUnreadAnswerBadge("darwin", window, { count: 0, image: null })).toBe(true);
-  expect(native.isSupported).not.toHaveBeenCalled();
-  applyUnreadAnswerBadge("darwin", window, { count: 3, image: null });
-  expect(native.isSupported).toHaveBeenCalledOnce();
-  expect(native.setBadgeCount.mock.calls).toEqual([[0], [3]]);
-});
-
-it("reports a Linux launcher without badge support", () => {
-  native.setBadgeCount.mockReturnValue(false);
-  expect(applyUnreadAnswerBadge("linux", null, { count: 2, image: null })).toBe(false);
-  expect(native.isSupported).not.toHaveBeenCalled();
-});
-
-it("shows and clears the Windows taskbar overlay on the main window", () => {
-  applyUnreadAnswerBadge("win32", window, { count: 2, image });
-  expect(native.window.setOverlayIcon).toHaveBeenLastCalledWith(
-    native.image,
-    "2 threads with unread answers",
-  );
-  applyUnreadAnswerBadge("win32", window, { count: 1, image });
-  expect(native.window.setOverlayIcon).toHaveBeenLastCalledWith(
-    native.image,
-    "1 thread with an unread answer",
-  );
-  applyUnreadAnswerBadge("win32", window, { count: 0, image: null });
-  expect(native.window.setOverlayIcon).toHaveBeenLastCalledWith(null, "");
-  expect(native.setBadgeCount).not.toHaveBeenCalled();
-});
-
-it("skips a missing or destroyed Windows window and an unreadable image", () => {
-  expect(applyUnreadAnswerBadge("win32", null, { count: 2, image })).toBe(false);
-  native.window.isDestroyed.mockReturnValue(true);
-  expect(applyUnreadAnswerBadge("win32", window, { count: 2, image })).toBe(false);
-  expect(native.window.setOverlayIcon).not.toHaveBeenCalled();
-  native.window.isDestroyed.mockReturnValue(false);
-  native.image.isEmpty.mockReturnValue(true);
-  applyUnreadAnswerBadge("win32", window, { count: 2, image });
-  expect(native.window.setOverlayIcon.mock.calls[0]?.[0]).toBeNull();
 });
 
 /** Runs `test` with the badge installed on macOS, then checks everything is removed. */

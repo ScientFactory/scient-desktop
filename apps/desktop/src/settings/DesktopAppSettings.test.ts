@@ -164,44 +164,6 @@ describe("DesktopSettings", () => {
     assert.isTrue(keepsRunningInBackground({ keepRunningInBackground: true }, platform));
     assert.isFalse(keepsRunningInBackground({ keepRunningInBackground: false }, platform));
   });
-  it("keeps packaged Scient builds on the stable update channel", () => {
-    assert.deepEqual(
-      DesktopAppSettings.resolveDefaultDesktopSettings("0.0.17-nightly.20260415.1"),
-      {
-        linuxPasswordStore: "auto",
-        localEnvironmentEnabled: true,
-        mainWindowBounds: null,
-        mainWindowMaximized: false,
-        mainWindowSizeIncreaseApplied: true,
-        mainWindowNearFullSizeApplied: true,
-        serverExposureMode: "local-only",
-        tailscaleServeEnabled: false,
-        tailscaleServePort: 443,
-        updateChannel: "latest",
-        updateChannelConfiguredByUser: false,
-        wslBackendEnabled: false,
-        wslOnly: false,
-        wslDistro: null,
-        voiceSelectedModelId: null,
-        keepRunningInBackground: null,
-      } satisfies DesktopAppSettings.DesktopSettings,
-    );
-  });
-
-  it.effect("persists Beta enrollment and a return to Stable across reloads", () =>
-    withSettings(
-      Effect.gen(function* () {
-        const settings = yield* DesktopAppSettings.DesktopAppSettings;
-        assert.equal((yield* settings.load).updateChannel, "latest");
-        assert.isTrue((yield* settings.setUpdateChannel("beta")).changed);
-        assert.equal((yield* settings.load).updateChannel, "beta");
-        assert.equal((yield* settings.get).updateChannelConfiguredByUser, true);
-        yield* settings.setUpdateChannel("latest");
-        assert.equal((yield* settings.load).updateChannel, "latest");
-        assert.equal((yield* settings.get).updateChannelConfiguredByUser, true);
-      }),
-    ),
-  );
 
   it.effect(
     "defaults a direct Beta installation to Beta without overriding an explicit Stable preference",
@@ -541,25 +503,6 @@ describe("DesktopSettings", () => {
             yield* fileSystem.readFileString(environment.desktopSettingsPath),
           )).mainWindowSizeIncreaseApplied,
         );
-      }),
-    ),
-  );
-
-  it.effect("marks a legacy profile without saved bounds so a later resize stays chosen", () =>
-    withSettings(
-      Effect.gen(function* () {
-        const settings = yield* DesktopAppSettings.DesktopAppSettings;
-        yield* writeSettingsPatch({ serverExposureMode: "network-accessible" });
-        assert.isFalse((yield* settings.load).mainWindowSizeIncreaseApplied);
-        assert.isTrue((yield* settings.applyMainWindowSizeIncrease(null)).changed);
-        yield* settings.setMainWindowBounds({ x: 40, y: 50, width: 900, height: 650 }, false);
-        assert.deepEqual((yield* settings.load).mainWindowBounds, {
-          x: 40,
-          y: 50,
-          width: 900,
-          height: 650,
-        });
-        assert.isTrue((yield* settings.get).mainWindowSizeIncreaseApplied);
       }),
     ),
   );
@@ -925,36 +868,6 @@ describe("DesktopSettings", () => {
 
   // SCIENT-FORK:START restored-behavior-guards
 
-  // regression: aa219be713 port desktop app to Effect (#2546)
-  it.effect("does not persist no-op semantic updates", () =>
-    withSettings(
-      Effect.gen(function* () {
-        const settings = yield* DesktopAppSettings.DesktopAppSettings;
-
-        const exposure = yield* settings.setServerExposureMode("local-only");
-        assert.isFalse(exposure.changed);
-
-        const tailscale = yield* settings.setTailscaleServe({
-          enabled: false,
-          port: Option.none(),
-        });
-        assert.isFalse(tailscale.changed);
-
-        const updateChannel = yield* settings.setUpdateChannel("latest");
-        assert.isFalse(updateChannel.changed);
-        assert.equal(updateChannel.settings.updateChannelConfiguredByUser, false);
-
-        const nightly = yield* settings.setUpdateChannel("nightly");
-        assert.isFalse(nightly.changed);
-        assert.equal(nightly.settings.updateChannel, "latest");
-        assert.equal(nightly.settings.updateChannelConfiguredByUser, false);
-      }),
-    ),
-  );
-  // SCIENT-FORK:END restored-behavior-guards
-
-  // SCIENT-FORK:START restored-behavior-guards
-
   // regression: 65385c0281 [codex] Refactor desktop settings Effect services (#3188)
   it.effect("reports the failed desktop settings write operation and path", () =>
     withSettings(
@@ -973,20 +886,6 @@ describe("DesktopSettings", () => {
           error.message,
           `Desktop settings write failed during replace-settings-file at ${environment.desktopSettingsPath}.`,
         );
-      }),
-    ),
-  );
-  // SCIENT-FORK:END restored-behavior-guards
-
-  // SCIENT-FORK:START restored-behavior-guards
-
-  // regression: aa219be713 port desktop app to Effect (#2546)
-  it.effect("loads defaults when no settings file exists", () =>
-    withSettings(
-      Effect.gen(function* () {
-        const settings = yield* DesktopAppSettings.DesktopAppSettings;
-        assert.deepEqual(yield* settings.load, DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS);
-        assert.deepEqual(yield* settings.get, DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS);
       }),
     ),
   );

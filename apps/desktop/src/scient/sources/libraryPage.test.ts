@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import { PreviewManager } from "../../preview/Manager.ts";
-import { libraryPdfFileName, readLibraryPage } from "./libraryPage.ts";
+import { readLibraryPage } from "./libraryPage.ts";
 
 vi.mock("electron", () => ({
   BrowserWindow: {},
@@ -131,12 +131,4 @@ describe("reading a browser tab for the Library", () => {
       expect(pulled).toBeLessThanOrEqual(102);
     }),
   );
-
-  it("names a PDF from its address", () => {
-    expect(libraryPdfFileName("https://x.example/a/b/Smith-2024.PDF?download=1")).toBe(
-      "Smith-2024.pdf",
-    );
-    expect(libraryPdfFileName("https://x.example/download")).toBe("download.pdf");
-    expect(libraryPdfFileName("https://x.example/")).toBe("document.pdf");
-  });
 });

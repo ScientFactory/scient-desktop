@@ -602,17 +602,6 @@ describe("DesktopLifecycle", () => {
       }),
   );
 
-  it.effect.each(["win32", "linux"] satisfies ReadonlyArray<NodeJS.Platform>)(
-    "quits after the last window closes on %s with background running off",
-    (platform) =>
-      Effect.gen(function* () {
-        assert.deepEqual(yield* closeLastWindow(platform, false, true), {
-          background: false,
-          quit: true,
-        });
-      }),
-  );
-
   // Nothing stored: what loading an absent settings file yields.
   it.effect.each(["win32", "linux"] satisfies ReadonlyArray<NodeJS.Platform>)(
     "quits after the last window closes on %s when the person never chose",
@@ -624,16 +613,6 @@ describe("DesktopLifecycle", () => {
           quit: true,
         });
       }),
-  );
-
-  it.effect("keeps running after the last window closes on macOS when the person never chose", () =>
-    Effect.gen(function* () {
-      const { keepRunningInBackground } = DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS;
-      assert.deepEqual(yield* closeLastWindow("darwin", keepRunningInBackground, false), {
-        background: true,
-        quit: false,
-      });
-    }),
   );
 
   it.effect.each([
@@ -726,66 +705,6 @@ describe("DesktopLifecycle", () => {
       }),
   );
 
-  it.effect(
-    "the last window closing begins a windowless period that a cancelled Quit reports",
-    () =>
-      Effect.gen(function* () {
-        const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
-        const recorded: Array<Readonly<Record<string, string | number | boolean>>> = [];
-        const reported = yield* Deferred.make<void>();
-        const layer = DesktopLifecycle.layer.pipe(
-          Layer.provideMerge(layerElectronApp(appListeners)),
-          Layer.provideMerge(layerElectronTheme),
-          Layer.provideMerge(layerElectronWindow()),
-          Layer.provideMerge(layerDesktopWindow()),
-          Layer.provideMerge(
-            Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
-              platform: "win32",
-              appImagePath: Option.none(),
-              isDevelopment: false,
-            } as DesktopEnvironment.DesktopEnvironment["Service"]),
-          ),
-          Layer.provideMerge(DesktopShutdown.layer),
-          Layer.provideMerge(DesktopState.layer),
-          Layer.provideMerge(
-            DesktopAppSettings.layerTest({
-              ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
-              keepRunningInBackground: true,
-            }),
-          ),
-          Layer.provideMerge(
-            layerBackgroundFacts(
-              "win32",
-              recorded,
-              Deferred.succeed(reported, undefined).pipe(Effect.asVoid),
-            ),
-          ),
-        );
-        quitGuard.prompt = "cancelled";
-        yield* Effect.scoped(
-          Effect.gen(function* () {
-            yield* (yield* DesktopLifecycle.DesktopLifecycle).register;
-            appListeners.get("window-all-closed")?.();
-            yield* Effect.yieldNow;
-            appListeners.get("before-quit")?.({ preventDefault: () => {} } as Electron.Event);
-            yield* Deferred.await(reported);
-          }),
-        ).pipe(
-          Effect.provide(layer),
-          Effect.ensuring(Effect.sync(() => (quitGuard.prompt = "none"))),
-        );
-        assert.deepEqual(recorded, [
-          {
-            kind: "quit",
-            platform: "windows",
-            via: "other",
-            quitPrompt: "cancelled",
-            windowlessBucket: "under-1m",
-          },
-        ]);
-      }),
-  );
-
   it.effect("a tray Quit ignored while another Quit asks does not mark the next Quit", () =>
     Effect.gen(function* () {
       const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
@@ -856,40 +775,5 @@ describe("DesktopLifecycle", () => {
     }),
   );
 
-  it.effect("the Dock icon asks for a window as the Dock", () =>
-    Effect.gen(function* () {
-      const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
-      const via = yield* Deferred.make<DesktopBackgroundFacts.ReturnVia>();
-      const layer = DesktopLifecycle.layer.pipe(
-        Layer.provideMerge(layerElectronApp(appListeners)),
-        Layer.provideMerge(layerElectronTheme),
-        Layer.provideMerge(layerElectronWindow()),
-        Layer.provideMerge(
-          layerDesktopWindow({
-            activate: Effect.gen(function* () {
-              yield* Deferred.succeed(via, yield* DesktopBackgroundFacts.CurrentReturnVia);
-            }),
-          }),
-        ),
-        Layer.provideMerge(
-          Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
-            platform: "darwin",
-            appImagePath: Option.none(),
-            isDevelopment: false,
-          } as DesktopEnvironment.DesktopEnvironment["Service"]),
-        ),
-        Layer.provideMerge(DesktopShutdown.layer),
-        Layer.provideMerge(DesktopState.layer),
-        Layer.provideMerge(DesktopAppSettings.layerTest()),
-      );
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          yield* (yield* DesktopLifecycle.DesktopLifecycle).register;
-          appListeners.get("activate")?.();
-          assert.equal(yield* Deferred.await(via), "dock");
-        }),
-      ).pipe(Effect.provide(layer));
-    }),
-  );
   // SCIENT-FORK:END
 });

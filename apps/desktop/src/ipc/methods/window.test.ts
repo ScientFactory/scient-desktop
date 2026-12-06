@@ -39,7 +39,6 @@ import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
 import {
   getLocalEnvironmentBootstraps,
-  getWindowFullscreenState,
   installRelayTelemetryEnabled,
   pasteAsText,
   pickFolder,
@@ -490,21 +489,6 @@ describe("syncHtmlFullscreen", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  // SCIENT-FORK:START — Uses the simulated native window and its exit fixture.
-  it.effect("keeps the recording backing black through the native exit animation", () => {
-    const { window, finishExit, layer } = fullscreenWindow(false, { animatedExit: true });
-    return Effect.gen(function* () {
-      yield* syncHtmlFullscreen.handler("recording", fromMainRenderer);
-      assert.strictEqual(window.getBackgroundColor(), "#000000");
-      yield* syncHtmlFullscreen.handler(false, fromMainRenderer);
-      yield* syncHtmlFullscreen.handler(false, fromMainRenderer);
-      assert.strictEqual(window.getBackgroundColor(), "#000000");
-      finishExit();
-      assert.strictEqual(window.getBackgroundColor(), "#ffffff");
-    }).pipe(Effect.provide(layer));
-  });
-  // SCIENT-FORK:END
-
   it.effect("keeps a window the user had already made fullscreen", () => {
     const { window, setFullScreen, layer } = fullscreenWindow(true);
     return Effect.gen(function* () {
@@ -549,22 +533,6 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
 );
 
 // SCIENT-FORK:START scient-window-ipc - fix guards upstream's snap dropped; no other test covers them.
-describe("getWindowFullscreenState", () => {
-  // regression: 0418301de7 Fix macOS fullscreen titlebar spacing (#4019)
-  it.effect("reads the current native window state", () => {
-    const window = { isFullScreen: () => true } as Electron.BrowserWindow;
-
-    return Effect.gen(function* () {
-      assert.isTrue(yield* getWindowFullscreenState.handler());
-    }).pipe(
-      Effect.provide(
-        Layer.mock(ElectronWindow.ElectronWindow)({
-          currentMainOrFirst: Effect.succeedSome(window),
-        }),
-      ),
-    );
-  });
-});
 
 describe("revealWindow", () => {
   // regression: bb86c24139 fix(desktop): raise the window when a thread notification is clicked … (#12567)

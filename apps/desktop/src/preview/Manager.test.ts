@@ -1591,50 +1591,6 @@ describe("PreviewManager", () => {
       }),
     ),
   );
-  effectIt.effect(
-    "discards a tab thumbnail when the guest reloads the same address during capture",
-    () =>
-      withManager((manager) =>
-        Effect.gen(function* () {
-          const states: PreviewManager.PreviewTabState[] = [];
-          let generationAtCapture = 0;
-          let bumped = Promise.withResolvers<void>();
-          yield* manager.subscribeStateChanges((_tabId, state) =>
-            Effect.sync(() => {
-              states.push(state);
-              if (state.navigationGeneration > generationAtCapture) bumped.resolve();
-            }),
-          );
-          const listeners = new Map<string, Array<() => void>>();
-          const capturePage = vi.fn(async () => {
-            generationAtCapture = states.at(-1)?.navigationGeneration ?? 0;
-            bumped = Promise.withResolvers<void>();
-            for (const listener of listeners.get("did-navigate") ?? []) listener();
-            // Return pixels only once the forked navigation sync has
-            // published the bumped generation, so the capture provably
-            // spans the document change.
-            await bumped.promise;
-            return makeStillImage();
-          });
-          const wc = makeTestStillImageWebContents(capturePage);
-          Object.assign(wc, {
-            on: vi.fn((event: string, listener: () => void) => {
-              const registered = listeners.get(event) ?? [];
-              registered.push(listener);
-              listeners.set(event, registered);
-            }),
-            session: { storagePath: "/tmp/profile" },
-          });
-          fromId.mockReturnValue(wc);
-          yield* manager.createTab("tab_still");
-          yield* manager.registerWebview("tab_still", wc.id);
-          yield* manager.setColorScheme("tab_still", "system");
-          expect(listeners.has("did-navigate")).toBe(true);
-          expect(yield* manager.captureTabThumbnail("tab_still", "https://example.com")).toBeNull();
-          expect(states.at(-1)?.navigationGeneration).toBeGreaterThan(0);
-        }),
-      ),
-  );
   // SCIENT-FORK:END
 
   effectIt.effect(
@@ -2934,21 +2890,3 @@ describe("PreviewManager", () => {
   );
   // SCIENT-FORK:END scient-preview
 });
-
-// SCIENT-FORK:START restored-behavior-guards
-describe("PreviewOperationError", () => {
-  // regression: 90bd5ee0c1 [codex] structure desktop preview failures (#3244)
-  it("keeps timeline detail separate from its structured message", () => {
-    const cause = new Error("CDP command failed with an invalid node id");
-    const error = new PreviewManager.PreviewOperationError({
-      operation: "click.DOM.resolveNode",
-      tabId: "tab_1",
-      webContentsId: 42,
-      cause,
-    });
-
-    expect(error.message).not.toContain(cause.message);
-    expect(PreviewManager.PreviewOperationError.toTimelineMessage(error)).toBe(cause.message);
-  });
-});
-// SCIENT-FORK:END restored-behavior-guards

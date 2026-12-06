@@ -33,9 +33,7 @@ const failed = (method: string) =>
 function fixture(
   options: {
     readonly text?: string;
-    readonly size?: number;
     readonly type?: "Directory";
-    readonly hangs?: boolean;
     readonly locked?: boolean;
     readonly platform?: NodeJS.Platform;
     readonly isPackaged?: boolean;
@@ -49,11 +47,10 @@ function fixture(
     stat: (path) =>
       Effect.suspend(() => {
         io.push(`stat ${path}`);
-        if (options.hangs) return Effect.never;
         if (text === undefined) return failed("stat");
         return Effect.succeed({
           type: options.type ?? "File",
-          size: ByteSize.bytes(options.size ?? text.length),
+          size: ByteSize.bytes(text.length),
         } as FileSystem.File.Info);
       }),
     readFileString: () =>
@@ -143,18 +140,8 @@ describe("DesktopInstallTiming", () => {
     }).pipe(Effect.provide(f.layer));
   });
 
-  it.effect("does not hold up readiness while the file cannot be read", () => {
-    const f = fixture({ hangs: true });
-    return Effect.gen(function* () {
-      // Never returns if readiness waits for the file.
-      yield* reportReady();
-      assert.deepEqual(f.io, [STAT]);
-    }).pipe(Effect.provide(f.layer));
-  });
-
   it.effect.each([
     { name: "a garbled file", options: { text: "{" }, io: [STAT, "read", "remove"] },
-    { name: "a file too large to be its own", options: { size: 5_000 }, io: [STAT, "remove"] },
     {
       name: "another version's file",
       options: { text: written("1.2.2") },

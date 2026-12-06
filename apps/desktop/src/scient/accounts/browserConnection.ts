@@ -97,7 +97,7 @@ export function parseActivePort(text: string) {
 }
 
 /** The person's switch as the browser last saved it in `Local State`. */
-export function switchSaved(localState: string) {
+function switchSaved(localState: string) {
   try {
     const parsed = JSON.parse(localState) as {
       devtools?: { remote_debugging?: { "user-enabled"?: unknown } };

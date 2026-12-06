@@ -261,7 +261,7 @@ function isReadinessResult(value: unknown): value is BrowserPdfReadinessResult {
   );
 }
 
-export function buildDocumentLayoutPrintOptions(
+function buildDocumentLayoutPrintOptions(
   scale = 1,
   marginPolicy: BrowserPdfMarginPolicy = "readable-fallback",
 ) {
@@ -289,7 +289,7 @@ function scaleForDocumentLayout(signals: BrowserPdfDocumentLayoutSignals | undef
   return 1;
 }
 
-export function warningsForSignals(
+function warningsForSignals(
   signals: DesktopPreviewPdfExportArtifact["sourceSignals"],
   readinessSettled: boolean,
 ): ReadonlyArray<string> {

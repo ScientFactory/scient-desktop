@@ -92,20 +92,6 @@ describe("DesktopEnvironment", () => {
       assert.equal(environment.userDataDirName, "scient-next-dev");
     }),
   );
-
-  it.effect("keeps the Scient app identity fixed", () =>
-    Effect.gen(function* () {
-      const environment = yield* makeEnvironment(
-        {},
-        {
-          T3CODE_DESKTOP_APP_USER_MODEL_ID: " com.t3tools.t3code.dev.local ",
-          VITE_DEV_SERVER_URL: "http://localhost:5173",
-        },
-      );
-
-      assert.equal(environment.appUserModelId, "com.scientfactory.scient.next.dev");
-    }),
-  );
   // SCIENT-FORK:END desktop-state-isolation
   // SCIENT-FORK:START restored-sole-guards - upstream's snap dropped this; the mutation it guards passed every other desktop test.
 

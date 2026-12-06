@@ -11,7 +11,7 @@ export interface CapturedStep {
   readonly newPassword?: string;
 }
 
-export function createCaptureDeduplicator() {
+function createCaptureDeduplicator() {
   let last: CapturedStep | undefined;
   let lastAt = -Infinity;
   return (capture: CapturedStep, now: number) => {

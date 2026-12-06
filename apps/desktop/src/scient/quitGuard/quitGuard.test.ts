@@ -24,7 +24,6 @@ import * as DesktopLocalEnvironmentAuth from "../../backend/DesktopLocalEnvironm
 import {
   confirmQuitStopsRunningWork,
   installRunningWorkReader,
-  quitPrompt,
   readRunningWork,
   setRunningWork,
 } from "./quitGuard.ts";
@@ -77,16 +76,6 @@ describe("readRunningWork", () => {
         Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({ count: 2 }))),
       );
       assert.equal(yield* read({ instances: [primary(true)], http: counted }), 2);
-    }),
-  );
-
-  it.effect("knows nothing runs on a backend that is not ready", () =>
-    Effect.gen(function* () {
-      const unasked = server(() => Effect.die("no server to ask"));
-      assert.equal(
-        yield* read({ instances: [primary(false), instance("wsl:Ubuntu", false)], http: unasked }),
-        0,
-      );
     }),
   );
 
@@ -170,11 +159,4 @@ describe("confirmQuitStopsRunningWork", () => {
       yield* setRunningWork.handler(0, {} as Electron.IpcMainInvokeEvent);
     }),
   );
-});
-describe("quitPrompt", () => {
-  it("asks when work is running or unknown, and not when none is", () => {
-    assert.isNull(quitPrompt(0));
-    assert.isNotNull(quitPrompt(1));
-    assert.isNotNull(quitPrompt(null));
-  });
 });

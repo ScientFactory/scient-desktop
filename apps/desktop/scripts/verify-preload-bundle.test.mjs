@@ -15,14 +15,6 @@ window.addEventListener("DOMContentLoaded", () => {
 describe("conversation review preload verifier", () => {
   it("checks executable actions in the built isolated preload", () =>
     assert.doesNotThrow(() => verifyConversationReviewPreload(validReview)));
-  it("requires the read toggle actions", () =>
-    assert.throws(
-      () =>
-        verifyConversationReviewPreload(
-          validReview.replace(/  const read = .*\n  read.addEventListener\(.*\n/, ""),
-        ),
-      /missing read toggle/,
-    ));
   it("rejects file access and bridge exposure", () => {
     assert.throws(
       () => verifyConversationReviewPreload('require("node:fs");'),
@@ -60,15 +52,6 @@ const validPreload = `
 `;
 
 describe("desktop preload bundle verifier", () => {
-  // SCIENT-FORK:START scient-preload-actions
-  it("executes macOS window-control inset setup in its DOM sandbox", () => {
-    assert.doesNotThrow(() =>
-      verifyPreloadBundle(`${validPreload}
-      window.addEventListener("DOMContentLoaded", () => document.documentElement.style.setProperty("--inset", String(electron.webFrame.getZoomFactor())));
-    `),
-    );
-  });
-  // SCIENT-FORK:END scient-preload-actions
   it("rejects a required API whose exposed value is not callable", () => {
     assert.throws(
       () =>

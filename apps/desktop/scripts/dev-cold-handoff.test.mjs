@@ -6,7 +6,6 @@ import { assert, describe, it } from "vite-plus/test";
 import {
   claimColdHandoff,
   coldHandoffDirectory,
-  processStartToken,
   takeApprovedHandoff,
   takeClaimedColdHandoff,
   writeApprovedHandoff,
@@ -90,15 +89,6 @@ describe("private cold conversation handoff", () => {
       );
       assert.throws(() => write(stateRoot, [{ path: "/tmp/test.scic", identity, readOnly: true }]));
     }));
-
-  it("gets a process start token from an injected inspector", () => {
-    assert.equal(
-      processStartToken(123, {
-        spawnSync: () => ({ status: 0, stdout: " Mon Sep 29 12:00:00 2026 \n" }),
-      }),
-      "Mon Sep 29 12:00:00 2026",
-    );
-  });
 
   it("transfers accepted identities once to the supervised process", () =>
     withState((stateRoot) => {

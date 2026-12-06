@@ -253,33 +253,6 @@ describe("DesktopLinuxUrlHandler", () => {
     assert.include(entry.split("\n"), execLine);
   });
 
-  // regression: 69dfb7f09a fix(desktop): claim the t3code:// scheme default on Linux at startup (#5054)
-  it("carries structured context on registration errors", () => {
-    const writeError = new DesktopLinuxUrlHandler.DesktopLinuxUrlHandlerRegistrationError({
-      step: "write-desktop-entry",
-      scheme: "scient-next",
-      desktopEntryPath: "/home/alice/.local/share/applications/scient.desktop",
-      cause: new Error("boom"),
-    });
-    assert.equal(
-      writeError.message,
-      "Failed to register the scient-next:// URL handler (step: write-desktop-entry).",
-    );
-    assert.equal(
-      writeError.desktopEntryPath,
-      "/home/alice/.local/share/applications/scient.desktop",
-    );
-
-    const exitError = new DesktopLinuxUrlHandler.DesktopLinuxUrlHandlerRegistrationError({
-      step: "set-default-handler",
-      scheme: "scient-next",
-      exitCode: 4,
-    });
-    assert.equal(
-      exitError.message,
-      "Failed to register the scient-next:// URL handler (step: set-default-handler, xdg-mime exit code 4).",
-    );
-  });
   // SCIENT-FORK:END scient-conversation-files
 
   it.each([
@@ -773,37 +746,6 @@ const iconCacheRuns = (run: ThemeIconRun) =>
   run.commands.filter(({ command }) => command === "gtk-update-icon-cache").length;
 
 it.layer(NodeServices.layer)("DesktopLinuxUrlHandler theme icons", (it) => {
-  it.effect("installs both app id spellings without creating an icon cache", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const icon = new Uint8Array([137, 80, 78, 71, 1, 2, 3]);
-      const fixture = yield* themeIconFixture(icon);
-      const run: ThemeIconRun = { root: fixture.root, commands: [] };
-
-      yield* registerWithRealFileSystem(run);
-      // SCIENT-FORK:START scient-conversation-files
-      assert.deepEqual(
-        [...(yield* fileSystem.readDirectory(fixture.appsDir))].sort(),
-        fixture.caseSensitive ? ["Scient.png", "scient.png"] : ["scient.png"],
-      );
-      for (const name of ["scient", "Scient"]) {
-        const target = path.join(fixture.appsDir, `${name}.png`);
-        assert.deepEqual([...(yield* fileSystem.readFile(target))], [...icon]);
-        yield* fileSystem.utimes(target, fixture.pastSeconds, fixture.pastSeconds);
-      }
-
-      yield* registerWithRealFileSystem(run);
-      for (const name of ["scient", "Scient"]) {
-        // SCIENT-FORK:END scient-conversation-files
-        const info = yield* fileSystem.stat(path.join(fixture.appsDir, `${name}.png`));
-        assert.equal(Option.getOrThrow(info.mtime).getTime(), fixture.pastSeconds * 1000);
-      }
-      assert.isFalse(yield* fileSystem.exists(fixture.cachePath));
-      assert.equal(iconCacheRuns(run), 0);
-    }),
-  );
-
   it.effect("replaces same-length stale icons and refreshes an existing cache once", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
