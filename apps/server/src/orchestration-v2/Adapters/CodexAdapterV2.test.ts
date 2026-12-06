@@ -2763,6 +2763,165 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         ),
       ),
   );
+
+  it.effect(
+    "cancels an open URL-mode MCP elicitation before turn.terminal when turn/completed precedes serverRequest/resolved",
+    () =>
+      Effect.gen(function* () {
+        const nativeThreadId = "mcp-url-expire-after-turn-thread";
+        const nativeTurnId = "mcp-url-expire-after-turn-turn";
+        const prompt = "Open portal with 25s timeout.";
+        const pending = yield* Queue.unbounded<OrchestrationV2RuntimeRequest>();
+        const observed: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+        const allowTurnCompleted = yield* Deferred.make<void>();
+        const resolvedDelivered = yield* Deferred.make<void>();
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: "mcp-url-elicitation-turn-completed-before-resolved",
+            entries: [
+              ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt }),
+              {
+                type: "emit_inbound",
+                frame: {
+                  id: 22,
+                  method: "mcpServer/elicitation/request",
+                  params: {
+                    threadId: nativeThreadId,
+                    turnId: nativeTurnId,
+                    serverName: "stress-elicit",
+                    mode: "url",
+                    elicitationId: "elicit-expired",
+                    message: "Sign in to the fixture portal.",
+                    url: "https://example.com/fixture-portal?id=elicit-expired",
+                  },
+                },
+              },
+              {
+                type: "emit_inbound",
+                label: "turn-completed-gate",
+                frame: {
+                  method: "turn/completed",
+                  params: {
+                    threadId: nativeThreadId,
+                    turn: { id: nativeTurnId, items: [], status: "completed", error: null },
+                  },
+                },
+              },
+              {
+                type: "emit_inbound",
+                label: "post-turn-resolved",
+                frame: {
+                  method: "serverRequest/resolved",
+                  params: { threadId: nativeThreadId, requestId: 22 },
+                },
+              },
+            ],
+          }),
+          (event) =>
+            Effect.sync(() => {
+              observed.push(event);
+            }).pipe(
+              Effect.andThen(
+                event.type === "runtime_request.updated" &&
+                  event.runtimeRequest.status === "pending"
+                  ? Queue.offer(pending, event.runtimeRequest)
+                  : Effect.void,
+              ),
+            ),
+          undefined,
+          undefined,
+          (entry) =>
+            entry.label === "turn-completed-gate"
+              ? Deferred.await(allowTurnCompleted)
+              : entry.label === "post-turn-resolved"
+                ? Deferred.succeed(resolvedDelivered, undefined).pipe(Effect.asVoid)
+                : Effect.void,
+        );
+        const turnInput = makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("mcp-url-expire-after-turn-attempt"),
+          text: prompt,
+        });
+        yield* harness.runtime.startTurn(turnInput);
+
+        const req = yield* Queue.take(pending);
+        assert.equal(req.kind, "mcp-elicitation");
+        yield* Deferred.succeed(allowTurnCompleted, undefined);
+
+        yield* harness.firstTerminal;
+        yield* Deferred.await(resolvedDelivered);
+        // Yield so the post-turn serverRequest/resolved interrupt hook runs if it is going to.
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+
+        const terminalIdx = observed.findIndex((event) => event.type === "turn.terminal");
+        assert.isAbove(terminalIdx, -1);
+        const terminalEvent = observed[terminalIdx];
+        assert.equal(terminalEvent?.type, "turn.terminal");
+        if (terminalEvent?.type === "turn.terminal") {
+          assert.equal(terminalEvent.status, "completed");
+        }
+
+        const cancelledReqs = observed.flatMap((event, index) =>
+          event.type === "runtime_request.updated" &&
+          event.runtimeRequest.id === req.id &&
+          event.runtimeRequest.status === "cancelled"
+            ? [{ event, index }]
+            : [],
+        );
+        const cancelledNodes = observed.flatMap((event, index) =>
+          event.type === "node.updated" &&
+          event.node.id === req.nodeId &&
+          event.node.status === "cancelled"
+            ? [{ event, index }]
+            : [],
+        );
+        const cancelledItems = observed.flatMap((event, index) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "approval_request" &&
+          event.turnItem.requestId === req.id &&
+          event.turnItem.status === "cancelled"
+            ? [{ event, index }]
+            : [],
+        );
+
+        // Every cancellation artifact must precede turn.terminal so RunExecutionService ingests it
+        // before closing the stream, and post-turn serverRequest/resolved must not duplicate them.
+        assert.equal(cancelledReqs.length, 1);
+        assert.equal(cancelledNodes.length, 1);
+        assert.equal(cancelledItems.length, 1);
+        assert.isBelow(cancelledReqs[0]!.index, terminalIdx);
+        assert.isBelow(cancelledNodes[0]!.index, terminalIdx);
+        assert.isBelow(cancelledItems[0]!.index, terminalIdx);
+        assert.isNotNull(cancelledReqs[0]!.event.runtimeRequest.resolvedAt);
+        assert.isNotNull(cancelledNodes[0]!.event.node.completedAt);
+        assert.isNotNull(cancelledItems[0]!.event.turnItem.completedAt);
+        if (cancelledItems[0]!.event.turnItem.type === "approval_request") {
+          assert.equal(
+            cancelledItems[0]!.event.turnItem.url,
+            "https://example.com/fixture-portal?id=elicit-expired",
+          );
+          assert.equal(cancelledItems[0]!.event.turnItem.elicitationId, "elicit-expired");
+        }
+
+        const late = yield* Effect.flip(
+          harness.runtime.respondToRuntimeRequest({ requestId: req.id, decision: "accept" }),
+        );
+        assert.include(String(late.cause), "No pending Codex runtime request");
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
   // SCIENT-FORK:END
 
   it.effect.each([

@@ -2870,6 +2870,19 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const pendingRuntimeRequests = yield* Ref.make(
           new Map<string, PendingCodexRuntimeRequest>(),
         );
+        // SCIENT-FORK:START — settle open MCP elicitations before turn.terminal closes run ingestion.
+        const openElicitationsByTurn = new Map<
+          string,
+          Map<string, (at: DateTime.Utc) => Effect.Effect<void>>
+        >();
+        const cancelOpenElicitationsForTurn = (nativeTurnId: string, at: DateTime.Utc) =>
+          Effect.suspend(() => {
+            const entries = openElicitationsByTurn.get(nativeTurnId);
+            if (entries === undefined || entries.size === 0) return Effect.void;
+            openElicitationsByTurn.delete(nativeTurnId);
+            return Effect.forEach([...entries.values()], (cancel) => cancel(at), { discard: true });
+          });
+        // SCIENT-FORK:END
         /** Completed by thread/closed after this connection unsubscribes from the native thread. */
         const threadClosings = new Map<string, Deferred.Deferred<void>>();
         // Codex keeps a loaded thread's config overrides across an in-place thread/resume, and
@@ -7301,6 +7314,54 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               options: described.options,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
+            // SCIENT-FORK:START — idempotent cancellation shared by onInterrupt and finalizeCodexTurn.
+            const requestKey = String(artifacts.request.id);
+            let elicitationSettled = false;
+            const clearOpenElicitation = () => {
+              const turnEntries = openElicitationsByTurn.get(context.nativeTurnId);
+              if (turnEntries === undefined) return;
+              turnEntries.delete(requestKey);
+              if (turnEntries.size === 0) openElicitationsByTurn.delete(context.nativeTurnId);
+            };
+            const cancelElicitation = Effect.fnUntraced(
+              function* (at: DateTime.Utc) {
+                if (elicitationSettled || (yield* Deferred.isDone(decision))) return;
+                elicitationSettled = true;
+                clearOpenElicitation();
+                yield* Ref.update(pendingRuntimeRequests, (current) => {
+                  if (!current.has(requestKey)) return current;
+                  const updated = new Map(current);
+                  updated.delete(requestKey);
+                  return updated;
+                });
+                yield* emitProviderEvent({
+                  type: "node.updated",
+                  driver: CODEX_PROVIDER,
+                  node: { ...artifacts.node, status: "cancelled", completedAt: at },
+                });
+                yield* emitProviderEvent({
+                  type: "turn_item.updated",
+                  driver: CODEX_PROVIDER,
+                  turnItem: {
+                    ...artifacts.turnItem,
+                    status: "cancelled",
+                    completedAt: at,
+                    updatedAt: at,
+                  },
+                });
+                yield* emitProviderEvent({
+                  type: "runtime_request.updated",
+                  driver: CODEX_PROVIDER,
+                  threadId: artifacts.node.threadId,
+                  runtimeRequest: { ...artifacts.request, status: "cancelled", resolvedAt: at },
+                });
+              },
+              (effect) => Effect.ignore(effect),
+            );
+            const turnElicitations = openElicitationsByTurn.get(context.nativeTurnId) ?? new Map();
+            turnElicitations.set(requestKey, cancelElicitation);
+            openElicitationsByTurn.set(context.nativeTurnId, turnElicitations);
+            // SCIENT-FORK:END
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
               updated.set(String(artifacts.request.id), {
@@ -7330,30 +7391,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const resolved = yield* Deferred.await(decision).pipe(
               // SCIENT-FORK:START — mark pending elicitation cards dead on disconnect/stop/abort.
               Effect.onInterrupt(() =>
-                Effect.gen(function* () {
-                  const now = yield* DateTime.now;
-                  yield* emitProviderEvent({
-                    type: "node.updated",
-                    driver: CODEX_PROVIDER,
-                    node: { ...artifacts.node, status: "cancelled", completedAt: now },
-                  });
-                  yield* emitProviderEvent({
-                    type: "turn_item.updated",
-                    driver: CODEX_PROVIDER,
-                    turnItem: {
-                      ...artifacts.turnItem,
-                      status: "cancelled",
-                      completedAt: now,
-                      updatedAt: now,
-                    },
-                  });
-                  yield* emitProviderEvent({
-                    type: "runtime_request.updated",
-                    driver: CODEX_PROVIDER,
-                    threadId: artifacts.node.threadId,
-                    runtimeRequest: { ...artifacts.request, status: "cancelled", resolvedAt: now },
-                  });
-                }).pipe(Effect.ignore),
+                DateTime.now.pipe(Effect.flatMap((now) => cancelElicitation(now))),
+              ),
+              Effect.ensuring(
+                Effect.sync(() => {
+                  elicitationSettled = true;
+                  clearOpenElicitation();
+                }),
               ),
               // SCIENT-FORK:END
               Effect.ensuring(
@@ -8133,6 +8177,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ),
                 ...(executedModel === undefined ? {} : { model: executedModel }),
               };
+              // SCIENT-FORK:START — cancel still-open MCP elicitations before turn.terminal closes ingestion.
+              yield* cancelOpenElicitationsForTurn(input.nativeTurnId, input.completedAt);
+              // SCIENT-FORK:END
               if (!holdsForGoal) {
                 yield* emitProviderEvent({
                   type: "provider_turn.updated",
