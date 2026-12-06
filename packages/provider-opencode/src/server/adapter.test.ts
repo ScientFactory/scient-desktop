@@ -1820,6 +1820,129 @@ describe("OpenCodeAdapterV2", () => {
         }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
       ),
   );
+
+  it.effect(
+    "caps connector startup wait at 5s beside a hanging connector, registers late, and ignores answers after close",
+    () =>
+      Effect.gen(function* () {
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const suffix = "bounded-connectors";
+        const threadId = ThreadId.make(`thread-opencode-${suffix}`);
+        const reports: Array<Parameters<McpConnectorRegistrationReporter>[0]> = [];
+        const lateReported = yield* Deferred.make<void>();
+        let releaseLate!: () => void;
+        const latePromise = new Promise<void>((resolve) => {
+          releaseLate = resolve;
+        });
+        let releaseHanging!: () => void;
+        const hangingPromise = new Promise<void>((resolve) => {
+          releaseHanging = resolve;
+        });
+
+        yield* mcpSessions.set({
+          environmentId: EnvironmentId.make("environment:test"),
+          threadId,
+          providerSessionId: "opencode-bounded-cred",
+          providerInstanceId: ProviderInstanceId.make("opencode"),
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer synthetic-opencode",
+          capabilities: new Set(),
+          connectors: [
+            {
+              connectorId: "connector-hanging",
+              serverName: "hanging",
+              displayName: "Hanging",
+              url: "http://127.0.0.1:43123/mcp/connectors/connector-hanging",
+            },
+            {
+              connectorId: "connector-late",
+              serverName: "late",
+              displayName: "Late",
+              url: "http://127.0.0.1:43123/mcp/connectors/connector-late",
+            },
+            {
+              connectorId: "connector-fast",
+              serverName: "fast",
+              displayName: "Fast",
+              url: "http://127.0.0.1:43123/mcp/connectors/connector-fast",
+            },
+          ],
+          beginConnectorRegistration: Effect.succeed((outcome) =>
+            Effect.gen(function* () {
+              reports.push(outcome);
+              if (reports.length === 2) {
+                yield* Deferred.succeed(lateReported, undefined);
+              }
+            }),
+          ),
+        });
+        yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+
+        const sessionScope = yield* Scope.make();
+        const nativeEvents = asyncEventStream();
+        const harnessFiber = yield* makeOpenCodeRuntimeHarness(
+          suffix,
+          "bounded-native",
+          {
+            event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
+            mcp: {
+              add: async (entry: { name: string }) => {
+                if (entry.name === "hanging") {
+                  await hangingPromise;
+                }
+                if (entry.name === "late") {
+                  await latePromise;
+                }
+                return { data: { [entry.name]: { status: "connected" } } };
+              },
+            },
+            session: {
+              ...nativePermissionPeer(),
+              create: async () => ({
+                data: { id: "bounded-native", time: { created: 1, updated: 1 } },
+              }),
+              promptAsync: async () => ({ data: true }),
+              abort: async () => ({ data: true }),
+              children: async () => ({ data: [] }),
+            },
+          },
+          false,
+        ).pipe(
+          Effect.provideService(Scope.Scope, sessionScope),
+          Effect.forkChild({ startImmediately: true }),
+        );
+
+        // Open runs inside sessionScope; advance TestClock by 5s so the hanging connector does not stall startup.
+        yield* Effect.yieldNow;
+        yield* TestClock.adjust("5 seconds");
+        const h = yield* Fiber.join(harnessFiber);
+        yield* h.startTurn();
+
+        // Fast connector delivered immediately; slow connectors provisionally withheld.
+        assert.deepEqual(reports, [
+          {
+            withheld: [
+              { serverName: "hanging", reason: "registration-failed" },
+              { serverName: "late", reason: "registration-failed" },
+            ],
+          },
+        ]);
+
+        // Late connector completing while session is open updates the receipt.
+        releaseLate();
+        yield* Deferred.await(lateReported);
+        assert.deepEqual(reports[1], {
+          withheld: [{ serverName: "hanging", reason: "registration-failed" }],
+        });
+
+        // Closing the session before the hanging connector resolves ignores the late answer.
+        yield* Scope.close(sessionScope, Exit.void);
+        releaseHanging();
+        yield* Effect.promise(() => Promise.resolve());
+        yield* Effect.yieldNow;
+        assert.equal(reports.length, 2);
+      }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
+  );
   // SCIENT-FORK:END
 
   it.effect.each(

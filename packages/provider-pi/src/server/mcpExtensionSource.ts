@@ -375,7 +375,12 @@ function connectorSessionsFromEnv(token: string): ConnectorSession[] {
     if (typeof serverName !== "string" || !/^[a-z0-9_-]{1,48}$/.test(serverName)) continue;
     if (typeof url !== "string" || url.length === 0) continue;
     if (sessions.some((session) => session.serverName === serverName)) continue;
-    sessions.push({ serverName, client: createMcpClient(url, token), catalog: [], started: undefined });
+    sessions.push({
+      serverName,
+      client: createMcpClient(url, token),
+      catalog: [],
+      started: undefined,
+    });
   }
   return sessions;
 }
@@ -385,17 +390,33 @@ function connectorSessionsFromEnv(token: string): ConnectorSession[] {
  * ^[A-Za-z_][A-Za-z0-9_-]{0,63}$. A name that is too long or already taken
  * becomes a stable alias hashed from the exact server and tool names.
  */
+function connectorPrefix(serverName: string): string {
+  return (/^[A-Za-z_]/.test(serverName) ? serverName : "_" + serverName) + "__";
+}
+
 function connectorToolName(
   serverName: string,
   toolName: string,
   isTaken: (name: string) => boolean,
+  serverNames: ReadonlyArray<string> = [],
 ): string | undefined {
-  const sanitized = serverName + "__" + toolName.replace(/[^A-Za-z0-9_-]/g, "_");
-  const base = /^[A-Za-z_]/.test(sanitized) ? sanitized : "_" + sanitized;
-  if (base.length <= 64 && !isTaken(base)) return base;
-  const hash = NodeCrypto.createHash("sha256").update(serverName + "\\u0000" + toolName).digest("hex").slice(0, 8);
-  const alias = base.slice(0, 55) + "_" + hash;
-  return isTaken(alias) ? undefined : alias;
+  const ownPrefix = connectorPrefix(serverName);
+  const base = ownPrefix + toolName.replace(/[^A-Za-z0-9_-]/g, "_");
+  // Catalogs arrive in any order or after retry: a name inside a longer server's namespace belongs to it.
+  const foreign = serverNames.some((other) => {
+    const otherPrefix = connectorPrefix(other);
+    return otherPrefix.length > ownPrefix.length && base.startsWith(otherPrefix);
+  });
+  if (base.length <= 64 && !foreign && !isTaken(base)) return base;
+  const fullHash = NodeCrypto.createHash("sha256")
+    .update(serverName + "\\u0000" + toolName)
+    .digest("hex");
+  for (const hashLength of [8, 16, 32]) {
+    const hash = fullHash.slice(0, hashLength);
+    const alias = base.slice(0, 64 - 1 - hashLength) + "_" + hash;
+    if (!isTaken(alias)) return alias;
+  }
+  return undefined;
 }
 // SCIENT-FORK:END
 
@@ -649,15 +670,29 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   });
   let started: Promise<void> | undefined;
   // SCIENT-FORK:START: Scient Extensions: each Scient connector is its own MCP client on the same credential.
-  // Its tools are "<server>__<tool>" (or a hashed alias), always deferrable, and
-  // always confirmed like any non-Scient tool. A failing connector never blocks the others.
+  // Bounded 5s startup wait with late registration, deterministic order-independent names,
+  // and shutdown isolation so a closed session ignores late answers.
   const connectors = connectorSessionsFromEnv(token);
+  const connectorStartupWaitMs = (() => {
+    const raw = Number(env("T3_PI_CONNECTOR_STARTUP_WAIT_MS"));
+    return Number.isFinite(raw) && raw >= 0 ? raw : 5_000;
+  })();
+  let shutdown = false;
+  let scientStartupDone = false;
+  let lastCtx: Pick<ExtensionContext, "model"> | undefined;
+  const shutdownController = typeof AbortController === "function" ? new AbortController() : undefined;
+  pi.on("session_shutdown", () => {
+    shutdown = true;
+    shutdownController?.abort();
+  });
   // "server/tool" -> model tool name, stable across re-registration.
   const connectorToolNames = new Map<string, string>();
+  const configuredServerNames = connectors.map((connector) => connector.serverName);
 
-  // Connectors in delivered order and tools in listed order keep names
-  // deterministic. Calls always use the server's own tool name.
+  // Reserve foreign configured server prefixes up front so tool-to-name mappings
+  // stay invariant to completion order, failure, and session_start retry timing.
   const registerConnectorTools = () => {
+    if (shutdown || !scientStartupDone) return;
     const scientToolNames = new Set([
       ...Object.values(toolNameMap),
       ...catalog.map((scientTool) => modelToolName(scientTool.name)),
@@ -677,6 +712,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
             connector.serverName,
             tool.name,
             (candidate) => scientToolNames.has(candidate) || connectorToolOwners.has(candidate),
+            configuredServerNames,
           );
           if (name === undefined) continue;
         }
@@ -717,18 +753,36 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     }
   };
 
+  const onConnectorSettled = () => {
+    if (shutdown || !scientStartupDone) return;
+    registerConnectorTools();
+    if (lastCtx !== undefined) reconcileDiscovery(lastCtx);
+  };
+
   const ensureConnector = (connector: ConnectorSession) => {
     if (connector.started !== undefined) return connector.started;
     const attempt = (async () => {
-      const signal = AbortSignal.timeout(10_000);
+      const timeoutSignal = AbortSignal.timeout(10_000);
+      const signal =
+        shutdownController !== undefined && typeof AbortSignal.any === "function"
+          ? AbortSignal.any([timeoutSignal, shutdownController.signal])
+          : timeoutSignal;
       await connector.client.connect(signal);
+      if (shutdown) return;
       const tools: unknown = await connector.client.listTools(signal);
+      if (shutdown) return;
       connector.catalog = Array.isArray(tools) ? tools : [];
     })();
     connector.started = attempt;
-    void attempt.catch(() => {
-      if (connector.started === attempt) connector.started = undefined;
-    });
+    void attempt.then(
+      () => {
+        onConnectorSettled();
+      },
+      () => {
+        if (connector.started === attempt) connector.started = undefined;
+        onConnectorSettled();
+      },
+    );
     return attempt;
   };
   // SCIENT-FORK:END
@@ -805,13 +859,33 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // of a tool name. Register now so the bridge owns canonical tool names even when
   // mcp.json configures it; retry a failed connection at session_start.
   await ensureStarted().catch(() => undefined);
-  // SCIENT-FORK:START: Scient Extensions: connectors register after Scient so its tool names always win,
-  // and only once all have settled so their names never depend on response order.
-  await Promise.all(connectors.map((connector) => ensureConnector(connector).catch(() => undefined)));
-  registerConnectorTools();
+  // SCIENT-FORK:START: Scient Extensions: connectors register only after Scient's own tools,
+  // with a bounded startup wait (5s) and late background registration.
+  scientStartupDone = true;
+  if (connectors.length > 0 && !shutdown) {
+    const attempts = connectors.map((connector) => ensureConnector(connector).catch(() => undefined));
+    if (typeof setTimeout === "function") {
+      let startupTimer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        Promise.all(attempts),
+        new Promise<void>((resolve) => {
+          startupTimer = setTimeout(resolve, connectorStartupWaitMs);
+          startupTimer.unref?.();
+        }),
+      ]);
+      if (startupTimer !== undefined && typeof clearTimeout === "function") clearTimeout(startupTimer);
+    } else {
+      await Promise.all(attempts);
+    }
+    registerConnectorTools();
+  }
   // SCIENT-FORK:END
 
   const reconcileDiscovery = (ctx: Pick<ExtensionContext, "model">) => {
+    // SCIENT-FORK:START: remember the latest context so late-arriving connectors re-reconcile.
+    lastCtx = ctx;
+    if (shutdown) return;
+    // SCIENT-FORK:END
     if (!supportsExposure) return;
     // A disabled or replaced search builtin cannot discover deferred tools.
     const hasToolSearch = hasBuiltinToolSearch();
@@ -853,18 +927,20 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       const message = error instanceof Error ? error.message : String(error);
       ctx.ui.notify(\`Scient MCP unavailable: \${message}\`, "warning");
     }
-    // SCIENT-FORK:START: Scient Extensions: retry failed connectors; report the server name only. Re-register
-    // afterwards so newly loaded connectors and Scient tools resolve names in order.
-    await Promise.all(
-      connectors.map(async (connector) => {
-        try {
-          await ensureConnector(connector);
-        } catch {
+    // SCIENT-FORK:START: Scient Extensions: only retry failed connectors in the background so
+    // session_start never blocks on a slow or hanging connector.
+    const failedConnectors = connectors.filter(
+      (connector) => connector.started === undefined && connector.catalog.length === 0,
+    );
+    for (const connector of failedConnectors) {
+      void ensureConnector(connector).catch(() => {
+        if (!shutdown) {
           ctx.ui.notify("Scient connector " + connector.serverName + " unavailable.", "warning");
         }
-      }),
-    );
+      });
+    }
     registerConnectorTools();
+    reconcileDiscovery(ctx);
     // SCIENT-FORK:END
   });
 

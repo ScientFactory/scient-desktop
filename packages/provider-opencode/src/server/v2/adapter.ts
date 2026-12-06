@@ -1017,6 +1017,29 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
     };
     const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event, Cause.Done>();
     const threads = new Map<string, ThreadState>();
+    // SCIENT-FORK:START — serialize state.mcp mutations, per-entry ownership across generations,
+    // and bound late connector registration.
+    const mcpStateLock = Semaphore.makeUnsafe(1);
+    const mcpGenerations = new WeakMap<ThreadState, number>();
+    const mcpEntryOwners = new Map<string, number>();
+    const mcpEntryLocks = new Map<string, Semaphore.Semaphore>();
+    let nextMcpEntryOwner = 0;
+    let adapterClosed = false;
+    const mcpEntryKey = (entry: { readonly name: string; readonly directory: string }) =>
+      `${entry.directory}\u0000${entry.name}`;
+    const withMcpEntryLock = <A, E, R>(
+      entry: { readonly name: string; readonly directory: string },
+      effect: Effect.Effect<A, E, R>,
+    ) => {
+      const key = mcpEntryKey(entry);
+      let entryLock = mcpEntryLocks.get(key);
+      if (entryLock === undefined) {
+        entryLock = Semaphore.makeUnsafe(1);
+        mcpEntryLocks.set(key, entryLock);
+      }
+      return entryLock.withPermits(1)(effect);
+    };
+    // SCIENT-FORK:END
     const childOwners = new Map<string, ThreadState>();
     const announced = new Map<string, EventOf<"session.created">["data"]>();
     const strays = new Map<string, ThreadState>();
@@ -4109,6 +4132,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
       for (const state of threads.values()) {
         // SCIENT-FORK:START — Scient Extensions connectors beside the thread's own server.
         state.mcp = [];
+        mcpGenerations.set(state, (mcpGenerations.get(state) ?? 0) + 1);
         // SCIENT-FORK:END
         state.goalFresh = false;
         state.goalRefreshing = false;
@@ -4716,19 +4740,41 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
     // User servers an unloaded thread failed to remove, retried at shutdown.
     const strandedUserMcp: Array<{ readonly name: string; readonly directory: string }> = [];
 
+    // SCIENT-FORK:START — stop late connector registrations before removing tracked servers.
+    const removeMcpSerialized = (entry: { readonly name: string; readonly directory: string }) =>
+      withMcpEntryLock(
+        entry,
+        Effect.suspend(() => {
+          mcpEntryOwners.set(mcpEntryKey(entry), ++nextMcpEntryOwner);
+          return removeMcp(entry).pipe(Effect.asVoid);
+        }),
+      );
+
     yield* Effect.addFinalizer(() =>
-      Effect.forEach(
-        [
-          ...[...threads.values()].flatMap((state) => [...state.mcp, ...state.userMcp]),
-          ...strandedUserMcp,
-        ],
-        removeMcp,
-        { concurrency: 8, discard: true },
+      Effect.sync(() => {
+        adapterClosed = true;
+      }).pipe(
+        Effect.andThen(
+          Effect.forEach(
+            [
+              ...[...threads.values()].flatMap((state) => [...state.mcp, ...state.userMcp]),
+              ...strandedUserMcp,
+            ],
+            removeMcp,
+            { concurrency: 8, discard: true },
+          ),
+        ),
       ),
     );
+    // SCIENT-FORK:END
 
     // SCIENT-FORK:START — Scient Extensions connectors register like the thread's own server.
-    const addMcp = (entry: OpenCode2McpEntry, url: string, failure: string) =>
+    const addMcp = (
+      entry: OpenCode2McpEntry,
+      url: string,
+      failure: string,
+      timeout: Duration.Input = INVENTORY_TIMEOUT,
+    ) =>
       client.mcp
         .add({
           server: entry.name,
@@ -4741,7 +4787,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
           }),
         })
         .pipe(
-          Effect.timeout(INVENTORY_TIMEOUT),
+          Effect.timeout(timeout),
           Effect.as(true),
           Effect.catchCause((cause) => Effect.logWarning(failure, cause).pipe(Effect.as(false))),
         );
@@ -4835,10 +4881,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
         // SCIENT-FORK:END
       });
       // SCIENT-FORK:START — Scient Extensions: connectors leave with T3's server, or alone once dropped.
-      const stale = staleOpenCode2McpEntries(state.mcp, wanted);
+      const generation = (mcpGenerations.get(state) ?? 0) + 1;
+      mcpGenerations.set(state, generation);
+      const stale = yield* mcpStateLock.withPermits(1)(
+        Effect.sync(() => staleOpenCode2McpEntries(state.mcp, wanted)),
+      );
       if (stale.length > 0) {
-        yield* Effect.forEach(stale, removeMcp, { discard: true });
-        state.mcp = state.mcp.filter((entry) => !stale.includes(entry));
+        yield* Effect.forEach(stale, removeMcpSerialized, { discard: true });
+        yield* mcpStateLock.withPermits(1)(
+          Effect.sync(() => {
+            state.mcp = state.mcp.filter((entry) => !stale.includes(entry));
+          }),
+        );
       }
       const hold = (entry: OpenCode2McpEntry) => {
         const held = state.mcp.findIndex((existing) => existing.name === entry.name);
@@ -4849,26 +4903,29 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
       // Re-adding an unchanged config keeps its existing connection.
       let mcpAvailable = false;
       if (wanted !== undefined) {
-        // SCIENT-FORK:START — Scient Extensions connectors: T3's own server is added through
-        // the shared `addMcp`.
+        // SCIENT-FORK:START — Scient Extensions connectors: concurrent add with 5s bounded startup
+        // wait, late background registration, and generation-checked race-free state.mcp updates.
         const fresh = !state.mcp.some((entry) => entry.name === wanted.name);
         mcpAvailable = yield* addMcp(
           wanted,
           wanted.endpoint,
           "Could not add Scient's MCP server to OpenCode.",
         );
-        if (mcpAvailable) hold(wanted);
-        // Each connector is best effort, like T3's own server, and
-        // the credential's tracker hears which ones OpenCode took. It starts before
-        // the first connector add, so the registration that started last owns the receipt.
+        if (mcpAvailable) {
+          yield* mcpStateLock.withPermits(1)(Effect.sync(() => hold(wanted)));
+        }
         const report =
           wanted.connectors.length === 0
             ? undefined
             : yield* mcpSession?.beginConnectorRegistration ?? Effect.undefined;
         const registered = new Set<string>();
-        /** Every connector OpenCode has not confirmed is withheld from the receipt. */
-        const settle = Effect.suspend(() =>
-          report === undefined
+        let startupSettled = false;
+        const isCurrentGeneration = () =>
+          !adapterClosed &&
+          threads.get(sessionId) === state &&
+          mcpGenerations.get(state) === generation;
+        const settleLocked = Effect.suspend(() =>
+          report === undefined || !isCurrentGeneration()
             ? Effect.void
             : report({
                 withheld: wanted.connectors.flatMap((connector) =>
@@ -4883,23 +4940,66 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
                 ),
               }),
         );
-        yield* Effect.forEach(
-          wanted.connectors,
-          (connector) =>
+        const connectorScope = currentScope;
+        const connectorEntries = wanted.connectors.map((connector) => {
+          const ownerToken = ++nextMcpEntryOwner;
+          mcpEntryOwners.set(mcpEntryKey(connector), ownerToken);
+          return { connector, ownerToken };
+        });
+        const connectorFibers = yield* Effect.forEach(
+          connectorEntries,
+          ({ connector, ownerToken }) =>
             addMcp(
               connector,
               connector.url,
               `Could not add the ${connector.displayName} connector to OpenCode.`,
+              "30 seconds",
             ).pipe(
-              Effect.map((added) => {
-                if (!added) return;
-                hold(connector);
-                registered.add(connector.name);
+              Effect.flatMap((added) => {
+                if (!added) return Effect.void;
+                return withMcpEntryLock(
+                  connector,
+                  Effect.gen(function* () {
+                    const key = mcpEntryKey(connector);
+                    if (mcpEntryOwners.get(key) !== ownerToken) {
+                      return;
+                    }
+                    const active = yield* mcpStateLock.withPermits(1)(
+                      Effect.sync(() => {
+                        if (!isCurrentGeneration()) return false;
+                        hold(connector);
+                        registered.add(connector.name);
+                        return true;
+                      }),
+                    );
+                    if (!active) {
+                      if (!adapterClosed) {
+                        mcpEntryOwners.delete(key);
+                        yield* removeMcp(connector);
+                      }
+                      return;
+                    }
+                    if (startupSettled) {
+                      yield* mcpStateLock.withPermits(1)(settleLocked);
+                    }
+                  }),
+                );
               }),
+              Effect.forkIn(connectorScope, { startImmediately: true }),
             ),
-          { discard: true },
-        ).pipe(Effect.onError(() => settle));
-        yield* settle;
+        );
+        if (connectorFibers.length > 0) {
+          yield* Fiber.awaitAll(connectorFibers).pipe(
+            Effect.timeoutOption(Duration.seconds(5)),
+            Effect.onError(() => mcpStateLock.withPermits(1)(settleLocked)),
+          );
+        }
+        yield* mcpStateLock.withPermits(1)(
+          Effect.gen(function* () {
+            startupSettled = true;
+            yield* settleLocked;
+          }),
+        );
         // SCIENT-FORK:END
         // Before 2.2.6, OpenCode loads a new server's tools 100 ms after it connects, and a prompt sent sooner lacks them.
         if (mcpAvailable && fresh && compareSemverVersions(connection.version, "2.2.6") < 0) {
@@ -5918,7 +6018,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
           threads.delete(child);
         }
         // SCIENT-FORK:START — Scient Extensions connectors beside the thread's own server.
-        yield* Effect.forEach(state.mcp, removeMcp, { discard: true });
+        const mcpToRemove = yield* mcpStateLock.withPermits(1)(Effect.sync(() => [...state.mcp]));
+        yield* Effect.forEach(mcpToRemove, removeMcpSerialized, { discard: true });
         // SCIENT-FORK:END
         strandedUserMcp.push(
           ...(yield* Effect.filter(
