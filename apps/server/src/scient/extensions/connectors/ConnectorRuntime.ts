@@ -72,6 +72,7 @@ import {
   discoveryRequestOf,
   KNOWN_PROTOCOL_VERSIONS,
   unavailableDiscoveryAnswer,
+  unsupportedDiscoverAnswer,
 } from "./ConnectorDiscovery.ts";
 import { sweepRemovedHistory } from "../../storage/FolderHistory.ts";
 import { loadDevConnectorBroker } from "./DevConnectorLease.ts";
@@ -160,6 +161,7 @@ const REFRESH_AHEAD_MS = 24 * 60 * 60 * 1000;
  * instead of queueing.
  */
 export const MAX_IN_FLIGHT_PER_CONNECTOR = 32;
+export const MAX_SSE_STREAMS_PER_CONNECTOR = 64;
 /** Days a removed connector can still be brought back with Undo. */
 const REMOVED_HISTORY_DAYS = 30;
 const MAX_SERVER_NAME_BASE = 44;
@@ -788,6 +790,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
   const lifetimes = new Map<string, AbortController>();
   const lifecycleLocks = new Map<string, Semaphore.Semaphore>();
   const inFlight = new Map<string, Semaphore.Semaphore>();
+  const sseStreams = new Map<string, Semaphore.Semaphore>();
   const semaphoreFor = (map: Map<string, Semaphore.Semaphore>, id: string, permits: number) => {
     const existing = map.get(id);
     if (existing) return existing;
@@ -2527,6 +2530,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     lifetimes.delete(connectorId);
     lifecycleLocks.delete(connectorId);
     inFlight.delete(connectorId);
+    sseStreams.delete(connectorId);
     refusedSignIns.delete(connectorId);
   });
 
@@ -3179,6 +3183,27 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       const record =
         state.connectors.find((entry) => entry.connectorId === request.connectorId) ??
         pluginHttp.get(request.connectorId)?.record;
+      const providerSessionId = request.scope.thread?.providerSessionId;
+      if (providerSessionId === undefined) {
+        return connectorUnavailableResponse(
+          request,
+          record === undefined
+            ? "This connected service was removed in Scient."
+            : lostGrantMessage(record),
+        );
+      }
+      if (request.method === "POST") {
+        const discover = unsupportedDiscoverAnswer(discoveryRequestOf(request.body));
+        if (discover !== undefined) {
+          return discover.status === 202
+            ? ({ status: 202, headers: {}, body: Stream.empty } satisfies ConnectorForwardResponse)
+            : ({
+                status: 200,
+                headers: { "content-type": "application/json" },
+                body: Stream.make(new TextEncoder().encode(discover.json)),
+              } satisfies ConnectorForwardResponse);
+        }
+      }
       const rpc = request.method === "POST" ? parseRpcRequest(request.body) : {};
       const correlationId = yield* random.uuidV4();
       const recordToolUse = (decision: "allowed" | "denied", outcome?: "ok" | "error") =>
@@ -3238,10 +3263,6 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             : lostGrantMessage(record),
         );
       }
-      const providerSessionId = request.scope.thread?.providerSessionId;
-      if (providerSessionId === undefined) {
-        return connectorUnavailableResponse(request, lostGrantMessage(record));
-      }
 
       // The agent only ever holds proxy-owned session ids bound to its own session.
       const { "mcp-session-id": proxySessionId, ...forwarded } = request.headers;
@@ -3254,7 +3275,10 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         }
       }
 
-      const permits = semaphoreFor(inFlight, record.connectorId, MAX_IN_FLIGHT_PER_CONNECTOR);
+      const isSseStreamRequest = request.method === "GET";
+      const permits = isSseStreamRequest
+        ? semaphoreFor(sseStreams, record.connectorId, MAX_SSE_STREAMS_PER_CONNECTOR)
+        : semaphoreFor(inFlight, record.connectorId, MAX_IN_FLIGHT_PER_CONNECTOR);
       if (!(yield* Semaphore.takeIfAvailable(permits, 1))) {
         yield* recordToolCall("error", { failureClass: "busy" });
         return refusal(
@@ -3264,15 +3288,21 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           "connector_busy",
         );
       }
-      // @effect-diagnostics-next-line abortControllerInEffect:off - The returned body owns this exchange beyond the request fiber; release aborts it on body completion or cancellation.
+      // @effect-diagnostics-next-line abortControllerInEffect:off - The returned body owns this exchange beyond the request fiber; permit release is separate from aborting the socket.
       const exchange = new AbortController();
-      let released = false;
-      const release = Effect.suspend(() => {
-        if (released) return Effect.void;
-        released = true;
-        exchange.abort();
+      let permitReleased = false;
+      let exchangeAborted = false;
+      const releasePermit = Effect.suspend(() => {
+        if (permitReleased) return Effect.void;
+        permitReleased = true;
         return Semaphore.release(permits, 1).pipe(Effect.asVoid);
       });
+      const abortExchange = Effect.sync(() => {
+        if (exchangeAborted) return;
+        exchangeAborted = true;
+        exchange.abort();
+      });
+      const release = abortExchange.pipe(Effect.andThen(releasePermit));
 
       const outcome: SendOutcome =
         record.local === undefined

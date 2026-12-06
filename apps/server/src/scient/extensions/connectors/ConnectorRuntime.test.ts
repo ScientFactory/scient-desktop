@@ -95,6 +95,7 @@ import {
   bearerChallengeError,
   makeConnectorRuntime,
   MAX_IN_FLIGHT_PER_CONNECTOR,
+  MAX_SSE_STREAMS_PER_CONNECTOR,
 } from "./ConnectorRuntime.ts";
 import { CONNECTOR_STATE_FILE } from "./ConnectorStateStore.ts";
 import type { RunTool } from "./PackageSource.ts";
@@ -151,7 +152,9 @@ interface FakeVendor {
   revocations: string[];
   expiredSessions: Set<string>;
   releaseSlow: (() => void) | undefined;
+  releaseSlows: Array<() => void>;
   openStreams: number;
+  streamResponses: NodeHttp.ServerResponse[];
   streamClosed: (() => void) | undefined;
   tokenSerial: number;
   revoked: (() => void) | undefined;
@@ -279,10 +282,13 @@ const handleMcp = async (
       return;
     }
     vendor.openStreams += 1;
+    vendor.streamResponses.push(response);
     response.writeHead(200, { "content-type": "text/event-stream" });
     response.write(": open\n\n");
     response.on("close", () => {
       vendor.openStreams -= 1;
+      const idx = vendor.streamResponses.indexOf(response);
+      if (idx !== -1) vendor.streamResponses.splice(idx, 1);
       vendor.streamClosed?.();
     });
     return;
@@ -334,13 +340,16 @@ const handleMcp = async (
     case "tools/call": {
       const token = authorization.replace(/^Bearer /, "");
       switch (message.params?.name) {
-        case "slow":
+        case "slow": {
           response.writeHead(200, { "content-type": "text/event-stream" });
           response.write(
             sse({ jsonrpc: "2.0", method: "notifications/progress", params: { progress: 1 } }),
           );
-          vendor.releaseSlow = () => response.end(sse(result({ content: [] })));
+          const release = () => response.end(sse(result({ content: [] })));
+          vendor.releaseSlow = release;
+          vendor.releaseSlows.push(release);
           return;
+        }
         case "echo-auth":
           // A vendor diagnostic that reflects the credential it received.
           return json(
@@ -507,7 +516,9 @@ const resetVendor = (base: string): FakeVendor => ({
   revocations: [],
   expiredSessions: new Set(),
   releaseSlow: undefined,
+  releaseSlows: [],
   openStreams: 0,
+  streamResponses: [],
   streamClosed: undefined,
   tokenSerial: 0,
   shortTokens: false,
@@ -1599,37 +1610,178 @@ describe("connector proxy", () => {
     }).pipe(Effect.provide(testLayer)),
   );
 
-  it.live("holds a permit for each open stream until it ends and answers busy when full", () =>
-    Effect.gen(function* () {
-      const streamClosed = yield* Deferred.make<void>();
-      const harness = yield* makeHarness({
-        onStreamClosed: Deferred.succeed(streamClosed, undefined).pipe(Effect.asVoid),
-      });
-      const connectorId = yield* harness.connectSecure();
-      const streams: Response[] = [];
-      for (let index = 0; index < MAX_IN_FLIGHT_PER_CONNECTOR; index += 1) {
-        const opened = yield* harness.request(connectorId, { method: "GET" });
-        expect(opened.status).toBe(200);
-        streams.push(opened);
-      }
-      expect(vendor.openStreams).toBe(MAX_IN_FLIGHT_PER_CONNECTOR);
-      const busy = yield* harness.request(connectorId, { method: "GET" });
-      expect(busy.status).toBe(503);
-      const busyCall = yield* harness.proxy(connectorId, toolCall(1));
-      expect(yield* readJson(busyCall)).toMatchObject({ id: 1, error: { code: -32001 } });
-      expect(vendor.openStreams).toBe(MAX_IN_FLIGHT_PER_CONNECTOR);
+  it.live(
+    "gives GET SSE streams their own cap without starving POST calls and cleans up on disconnect",
+    () =>
+      Effect.gen(function* () {
+        const streamClosed = yield* Deferred.make<void>();
+        const harness = yield* makeHarness({
+          onStreamClosed: Deferred.succeed(streamClosed, undefined).pipe(Effect.asVoid),
+        });
+        const connectorId = yield* harness.connectSecure();
+        const streams: Response[] = [];
 
-      // Cancelling one stream closes its upstream exchange and frees its permit.
-      const closed = Promise.withResolvers<void>();
-      vendor.streamClosed = closed.resolve;
-      yield* Effect.promise(() => streams.pop()!.body!.cancel());
-      yield* Effect.promise(() => closed.promise);
-      yield* Deferred.await(streamClosed);
-      const reopened = yield* harness.request(connectorId, { method: "GET" });
-      expect(reopened.status).toBe(200);
-      streams.push(reopened);
-      yield* Effect.promise(() => Promise.all(streams.map((stream) => stream.body!.cancel())));
-    }).pipe(Effect.provide(testLayer)),
+        // Open more than MAX_IN_FLIGHT_PER_CONNECTOR (32) live GET SSE streams.
+        const abovePostCap = MAX_IN_FLIGHT_PER_CONNECTOR + 4;
+        for (let index = 0; index < abovePostCap; index += 1) {
+          const opened = yield* harness.request(connectorId, { method: "GET" });
+          expect(opened.status).toBe(200);
+          streams.push(opened);
+        }
+        expect(vendor.openStreams).toBe(abovePostCap);
+
+        // Notifications keep flowing on open GET streams and POST tools/call still succeeds.
+        const reader = streams[0]!.body!.getReader();
+        const firstChunk = yield* Effect.promise(() => reader.read());
+        expect(new TextDecoder().decode(firstChunk.value)).toContain(": keepalive");
+        vendor.streamResponses[0]!.write(
+          sse({ jsonrpc: "2.0", method: "notifications/tools/list_changed" }),
+        );
+        const notificationChunk = yield* Effect.promise(() => reader.read());
+        expect(new TextDecoder().decode(notificationChunk.value)).toContain(
+          "notifications/tools/list_changed",
+        );
+        reader.releaseLock();
+
+        const callWhileStreamsOpen = yield* harness.proxy(connectorId, toolCall(1));
+        expect(callWhileStreamsOpen.status).toBe(200);
+        expect(yield* readJson(callWhileStreamsOpen)).toMatchObject({
+          id: 1,
+          result: { content: [{ type: "text", text: "found" }] },
+        });
+
+        // Fill up to MAX_SSE_STREAMS_PER_CONNECTOR; the next GET gets 503 while POST still works.
+        for (let index = abovePostCap; index < MAX_SSE_STREAMS_PER_CONNECTOR; index += 1) {
+          const opened = yield* harness.request(connectorId, { method: "GET" });
+          expect(opened.status).toBe(200);
+          streams.push(opened);
+        }
+        expect(vendor.openStreams).toBe(MAX_SSE_STREAMS_PER_CONNECTOR);
+        const busyStream = yield* harness.request(connectorId, { method: "GET" });
+        expect(busyStream.status).toBe(503);
+        const callAtSseCap = yield* harness.proxy(connectorId, toolCall(2));
+        expect(callAtSseCap.status).toBe(200);
+        expect(yield* readJson(callAtSseCap)).toMatchObject({
+          id: 2,
+          result: { content: [{ type: "text", text: "found" }] },
+        });
+
+        // Cancelling one GET stream closes its upstream exchange and frees an SSE permit.
+        const closed = Promise.withResolvers<void>();
+        vendor.streamClosed = closed.resolve;
+        yield* Effect.promise(() => streams.pop()!.body!.cancel());
+        yield* Effect.promise(() => closed.promise);
+        yield* Deferred.await(streamClosed);
+        const reopened = yield* harness.request(connectorId, { method: "GET" });
+        expect(reopened.status).toBe(200);
+        streams.push(reopened);
+
+        // POST requests are still counted against MAX_IN_FLIGHT_PER_CONNECTOR (32).
+        const slowCalls: Response[] = [];
+        for (let index = 0; index < MAX_IN_FLIGHT_PER_CONNECTOR; index += 1) {
+          const opened = yield* harness.proxy(connectorId, toolCall(100 + index, "slow"));
+          expect(opened.status).toBe(200);
+          slowCalls.push(opened);
+        }
+        const busyPost = yield* harness.proxy(connectorId, toolCall(999));
+        expect(yield* readJson(busyPost)).toMatchObject({ id: 999, error: { code: -32001 } });
+
+        for (const release of vendor.releaseSlows) release();
+        yield* Effect.promise(() => Promise.all(slowCalls.map((res) => res.text())));
+        yield* Effect.promise(() => Promise.all(streams.map((stream) => stream.body!.cancel())));
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live(
+    "answers single POST server/discover deterministically without vendor I/O across connector states",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        const added = yield* harness.addSecure();
+        const connectorId = added.connector.connectorId;
+        harness.delivered.add(connectorId);
+
+        const assertDiscoverUniform = Effect.gen(function* () {
+          const numeric = yield* harness.proxy(connectorId, {
+            jsonrpc: "2.0",
+            id: 42,
+            method: "server/discover",
+            params: { protocolVersion: "2026-07-28" },
+          });
+          expect(numeric.status).toBe(200);
+          expect(yield* readJson(numeric)).toEqual({
+            jsonrpc: "2.0",
+            id: 42,
+            error: { code: -32601, message: "Method not found: server/discover" },
+          });
+
+          const stringId = yield* harness.proxy(connectorId, {
+            jsonrpc: "2.0",
+            id: "disc-str-1",
+            method: "server/discover",
+          });
+          expect(stringId.status).toBe(200);
+          expect(yield* readJson(stringId)).toEqual({
+            jsonrpc: "2.0",
+            id: "disc-str-1",
+            error: { code: -32601, message: "Method not found: server/discover" },
+          });
+
+          const notification = yield* harness.proxy(connectorId, {
+            jsonrpc: "2.0",
+            method: "server/discover",
+          });
+          expect(notification.status).toBe(202);
+          expect(yield* readText(notification)).toBe("");
+        });
+
+        // 1. Unavailable connector (needs-auth before sign-in): identical -32601/202, no vendor I/O.
+        expect(added.connector.status).toBe("needs-auth");
+        const beforeUnavailable = vendor.upstream.length;
+        yield* assertDiscoverUniform;
+        expect(vendor.upstream).toHaveLength(beforeUnavailable);
+
+        // 2. Connected connector: identical -32601/202, zero vendor I/O, legacy initialize fallback works.
+        yield* harness.signIn(connectorId);
+        const beforeConnected = vendor.upstream.length;
+        yield* assertDiscoverUniform;
+        expect(vendor.upstream).toHaveLength(beforeConnected);
+        const init = yield* harness.proxy(connectorId, {
+          jsonrpc: "2.0",
+          id: 7,
+          method: "initialize",
+          params: {
+            protocolVersion: "2025-11-25",
+            capabilities: {},
+            clientInfo: { name: "test", version: "1" },
+          },
+        });
+        expect(init.status).toBe(200);
+        expect(yield* readJson(init)).toMatchObject({
+          id: 7,
+          result: { serverInfo: { name: "fake-vendor" } },
+        });
+
+        // 3. Refused connector (standing refusal after upstream 401): identical -32601/202, no vendor I/O.
+        vendor.refreshMode = "invalid_grant";
+        for (const token of vendor.validTokens) vendor.refusedTokens.add(token);
+        const refusedCall = yield* harness.proxy(connectorId, toolCall(9));
+        expect(yield* readJson(refusedCall)).toMatchObject({
+          id: 9,
+          result: { isError: true },
+        });
+        const afterRefusal = vendor.upstream.length;
+        yield* assertDiscoverUniform;
+        expect(vendor.upstream).toHaveLength(afterRefusal);
+
+        // Caller session/grant checks still happen before server/discover.
+        const unauth = yield* harness.proxy(
+          connectorId,
+          { jsonrpc: "2.0", id: 1, method: "server/discover" },
+          { token: null },
+        );
+        expect(unauth.status).toBe(401);
+      }).pipe(Effect.provide(testLayer)),
   );
 
   it.live(
