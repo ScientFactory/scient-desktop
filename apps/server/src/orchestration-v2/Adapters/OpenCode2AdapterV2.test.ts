@@ -5205,6 +5205,90 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       }).pipe(Effect.scoped),
     );
 
+    it.effect("removes a resumed native child's connectors when its parent unloads", () =>
+      Effect.gen(function* () {
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        yield* setConnectors([]);
+        const childId = ThreadId.make("thread:opencode2-adapter-child");
+        const childServer = `t3-code-${NodeCrypto.createHash("sha256").update(childId).digest("hex").slice(0, 16)}`;
+        const childGithub = `${childServer}-github`;
+        const parentSession = yield* mcpSessions.read(threadId);
+        yield* mcpSessions.set({
+          ...parentSession!,
+          threadId: childId,
+          connectors: [connector("github", "GitHub")],
+        });
+        yield* Effect.addFinalizer(() => mcpSessions.clear(childId));
+        yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+        const forChild = (entries: ReadonlyArray<ProviderReplayEntry>): ProviderReplayEntry[] =>
+          JSON.parse(JSON.stringify(entries).split(SESSION).join(CHILD));
+        const childRules = [
+          { action: "*", resource: "*", effect: "allow" },
+          { action: "t3-code-*", resource: "*", effect: "deny" },
+          allowed(childServer),
+          { action: "t3u-*", resource: "*", effect: "deny" },
+          allowed(childGithub),
+        ];
+        const { runtime, thread } = yield* resumed([
+          add(server, "http://127.0.0.1:3773/mcp"),
+          reply("mcp.add", null),
+          turn[0]!,
+          turn[1]!,
+          // The parent's turn creates a native child session.
+          event("session.created", childCreated(CHILD)),
+          turn[2]!,
+          // The child opens as its own thread and registers its server and connector.
+          out("session.get", { sessionID: CHILD }),
+          replyData(
+            "session.get",
+            sessionInfo({ id: CHILD, parentID: SESSION, permissions: childRules }),
+          ),
+          ...forChild(noOpenRequests),
+          add(childServer, "http://127.0.0.1:3773/mcp"),
+          reply("mcp.add", null),
+          add(childGithub, "http://127.0.0.1:3773/mcp/connectors/connector-github"),
+          reply("mcp.add", null),
+          out("session.instructions.entry.put", {
+            sessionID: CHILD,
+            key: "t3-code",
+            value: "<any>",
+          }),
+          reply("session.instructions.entry.put", null),
+          ...forChild(turn),
+          // Unloading the parent takes the child along, and removes what both registered.
+          out("mcp.remove", { server, "location[directory]": WORK }),
+          reply("mcp.remove", null),
+          out("mcp.remove", { server: childServer, "location[directory]": WORK }),
+          reply("mcp.remove", null),
+          out("mcp.remove", { server: childGithub, "location[directory]": WORK }),
+          reply("mcp.remove", null),
+        ]);
+        const parentTerminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+        const parentStarted = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
+        yield* TestClock.adjust("250 millis");
+        yield* Fiber.join(parentStarted);
+        assert.equal((yield* Fiber.join(parentTerminal))?.status, "completed");
+        const childThread = yield* runtime.resumeThread({
+          providerThread: {
+            ...thread,
+            id: ProviderThreadId.make("provider-thread:opencode2-adapter-child"),
+            appThreadId: childId,
+            nativeThreadRef: { driver: OPENCODE_PROVIDER, nativeId: CHILD, strength: "strong" },
+          },
+          threadId: childId,
+          runtimePolicy: policy(),
+        });
+        const childTerminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+        const childStarted = yield* runtime
+          .startTurn({ ...turnInput(childThread), threadId: childId })
+          .pipe(Effect.forkScoped);
+        yield* TestClock.adjust("250 millis");
+        yield* Fiber.join(childStarted);
+        assert.equal((yield* Fiber.join(childTerminal))?.status, "completed");
+        yield* runtime.unloadThread!({ providerThread: thread });
+      }).pipe(Effect.scoped),
+    );
+
     it.effect("starts no registration tracking for a turn without connectors", () =>
       Effect.gen(function* () {
         const mcpSessions = yield* McpProviderSessions.McpProviderSessions;

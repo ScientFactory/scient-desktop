@@ -6087,9 +6087,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
         ) {
           return;
         }
-        // SCIENT-FORK:START — release every connector in the same step that unlists the thread,
-        // so shutdown never sees an entry in neither inventory.
-        const mcpToRemove = releaseMcp(state.mcp);
+        // SCIENT-FORK:START — release every connector of the thread and the native children it
+        // takes along, in the same step that unlists them, so shutdown never sees an entry in
+        // neither inventory.
+        const mcpToRemove = releaseMcp([
+          ...state.mcp,
+          ...[...childOwners].flatMap(([child, owner]) =>
+            owner === state ? (threads.get(child)?.mcp ?? []) : [],
+          ),
+        ]);
         // SCIENT-FORK:END
         threads.delete(nativeId);
         for (const [child, owner] of childOwners) {
