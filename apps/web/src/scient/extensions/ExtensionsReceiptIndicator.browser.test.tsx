@@ -154,6 +154,35 @@ describe("ExtensionsReceiptIndicator", () => {
     expect(document.querySelector('[aria-label="Skipped"]')).toBeNull();
   });
 
+  it("keeps the connector name visible beside the longest skip labels at popover width", async () => {
+    setup();
+    state.receipt = receipt({
+      delivered: [],
+      skipped: [
+        { entry: entry("deepwiki01", "DeepWiki", "deepwiki"), reason: "same-service" },
+        { entry: entry("github0001", "GitHub", "github"), reason: "native-servers-unknown" },
+      ],
+    });
+    await using screen = await render(
+      <ExtensionsReceiptIndicator environmentId={environmentId} threadId={threadId} />,
+    );
+    const trigger = screen.container.querySelector<HTMLButtonElement>("[data-extensions-receipt]")!;
+    await userEvent.click(trigger);
+
+    for (const [reason, expectedName] of [
+      ["same-service", "DeepWiki"],
+      ["native-servers-unknown", "GitHub"],
+    ] as const) {
+      const row = document.querySelector<HTMLElement>(`[data-skip-reason="${reason}"]`)!;
+      const nameEl = row.querySelector<HTMLElement>("[data-skip-name]")!;
+      expect(nameEl.textContent).toBe(expectedName);
+      const rect = nameEl.getBoundingClientRect();
+      // Name stays visibly rendered instead of being squeezed to zero width by the long reason.
+      expect(rect.width).toBeGreaterThan(24);
+      expect(nameEl.scrollWidth).toBeLessThanOrEqual(Math.ceil(rect.width) + 1);
+    }
+  });
+
   it("counts a broken native server, and keeps servers that only need a sign-in in the quiet list", async () => {
     setup();
     state.mcpStatus = {
