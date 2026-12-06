@@ -313,6 +313,38 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agent feedback h
       ),
     ),
   );
+
+  const readMcpGateway = Effect.gen(function* () {
+    const service = yield* ServerSettingsModule.ServerSettingsService;
+    const settings = yield* service.getSettings;
+    const snapshot = yield* service.withSettingsSnapshot(
+      (current) => Effect.succeed(current.mcpGatewayEnabled),
+      { allowUnresolvedSecrets: true },
+    );
+    return [settings.mcpGatewayEnabled, snapshot];
+  });
+
+  it.effect("reads a saved MCP gateway as off", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.writeFileString(config.settingsPath, '{"mcpGatewayEnabled":true}');
+      assert.deepEqual(yield* readMcpGateway, [false, false]);
+    }).pipe(Effect.provide(layerWithPolicy())),
+  );
+
+  it.effect("reads a locked MCP gateway as off", () =>
+    readMcpGateway.pipe(
+      Effect.map((values) => assert.deepEqual(values, [false, false])),
+      Effect.provide(
+        layerWithPolicy({
+          schemaVersion: 1,
+          organization: "Example Corp",
+          settings: { mcpGatewayEnabled: { value: true, locked: true } },
+        }),
+      ),
+    ),
+  );
 });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("MCP server edits", (it) => {

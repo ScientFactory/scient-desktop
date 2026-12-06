@@ -336,7 +336,7 @@ function baseSnapshot(
   };
 }
 
-export function applyAcpRegistryAvailableCommands(
+function applyAcpRegistryAvailableCommands(
   provider: ServerProvider,
   commands: Option.Option<AcpRegistryAvailableCommands>,
 ): ServerProvider {
@@ -513,6 +513,7 @@ export function buildCheckedAcpRegistrySnapshot(
   });
 }
 
+// SCIENT-FORK: exported for Scient's ACP Registry refresh tests.
 export const checkAcpRegistryProviderStatus = Effect.fn("AcpRegistryDriver.checkProviderStatus")(
   function* <Requirements>(
     input: SnapshotIdentity & {
@@ -585,6 +586,7 @@ export const checkAcpRegistryProviderStatus = Effect.fn("AcpRegistryDriver.check
   },
 );
 
+// SCIENT-FORK: exported for Scient's ACP Registry guidance tests.
 export const checkAcpRegistryProviderReadiness = Effect.fn(
   "AcpRegistryDriver.checkProviderReadiness",
 )(function* (

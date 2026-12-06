@@ -214,6 +214,7 @@ async function setup(overrides: Partial<ComposerSendInput> = {}) {
       attachFilesToThread: () => null,
       attachmentLimitFor: () => null,
       hasPendingAttachments: () => countPreparingComposerImages(composerTargetKey(target)) > 0,
+      getAttachmentTargetKey: () => composerTargetKey(target),
       insertTextAtEnd: () => true,
       pasteTextAtEnd: () => true,
       citeAssistantText: () => true,

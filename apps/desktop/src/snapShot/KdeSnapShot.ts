@@ -26,6 +26,7 @@ const decodeCapabilities = Schema.decodeUnknownSync(
 );
 export type KdeCapturePaths = { readonly bundle: string; readonly dataHome: string };
 
+// SCIENT-FORK: exported for Scient's KDE helper-name tests.
 export function kdeCapturePaths(paths: KdeCapturePaths) {
   return {
     executable: NodePath.join(paths.dataHome, "scient-next", "kde-capture", KDE_CAPTURE_EXECUTABLE),

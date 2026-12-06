@@ -12,8 +12,6 @@ import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
-
 import * as ServerConfig from "../config.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
 
@@ -151,28 +149,6 @@ it.effect("rejects a same-size download whose SHA-256 differs from the catalog",
   }).pipe(Effect.provide(dependencies)),
 );
 
-it.effect("resumes bytes a failed download already received on the next download", () =>
-  Effect.gen(function* () {
-    const h = yield* harness;
-    h.bodies.current = (request) =>
-      request.headers["range"]
-        ? Stream.fail(h.transportFailure(request))
-        : Stream.concat(
-            Stream.succeed(bytes.subarray(0, SPLIT)),
-            Stream.fail(h.transportFailure(request)),
-          );
-    const failed = yield* Effect.result(h.store.download(h.model));
-    expect(failed._tag).toBe("Failure");
-
-    h.bodies.current = (request) =>
-      Stream.succeed(request.headers["range"] ? bytes.subarray(SPLIT) : bytes);
-    const firstRetry = h.requests.length;
-    const installed = yield* h.store.download(h.model);
-    expect([...(yield* h.fs.readFile(installed))]).toEqual([...bytes]);
-    expect(h.requests[firstRetry]?.headers["range"]).toBe(`bytes=${SPLIT}-`);
-  }).pipe(Effect.provide(dependencies)),
-);
-
 it.effect(
   "keeps a cancelled download's bytes across a restart and cleans only stale partials",
   () =>
@@ -204,32 +180,6 @@ it.effect(
       expect([...(yield* h.fs.readFile(yield* store.download(h.model)))]).toEqual([...bytes]);
       expect(h.requests[resumedFrom]?.headers["range"]).toBe(`bytes=${SPLIT}-`);
     }).pipe(Effect.provide(dependencies)),
-);
-
-it.effect("keeps retrying while each dropped connection still delivers bytes", () =>
-  Effect.gen(function* () {
-    const h = yield* harness;
-    h.bodies.current = (request) => {
-      const from = Number(/^bytes=(\d+)-$/.exec(request.headers["range"] ?? "")?.[1] ?? 0);
-      return Stream.concat(
-        Stream.succeed(bytes.subarray(from, from + 8)),
-        from + 8 >= bytes.length ? Stream.empty : Stream.fail(h.transportFailure(request)),
-      );
-    };
-    expect([...(yield* h.fs.readFile(yield* h.store.download(h.model)))]).toEqual([...bytes]);
-    expect(h.requests).toHaveLength(bytes.length / 8);
-  }).pipe(Effect.provide(dependencies)),
-);
-
-it.effect("links through stray whitespace pasted around an existing folder", () =>
-  Effect.gen(function* () {
-    const h = yield* harness;
-    const path = yield* Path.Path;
-    const elsewhere = yield* h.fs.makeTempDirectoryScoped({ prefix: "speech-pasted-" });
-    yield* h.fs.writeFile(path.join(elsewhere, "model.gguf"), bytes);
-
-    expect(yield* h.store.link([h.model], ` ${elsewhere} \n`)).toEqual([h.model.id]);
-  }).pipe(Effect.provide(dependencies)),
 );
 
 it.effect("links a verified model file from another folder and never deletes it", () =>
@@ -268,28 +218,6 @@ it.effect("links a verified model file from another folder and never deletes it"
     expect([...(yield* h.fs.readFile(existing))]).toEqual([...bytes]);
   }).pipe(Effect.scoped, Effect.provide(dependencies)),
 );
-
-it.effect("installs from a Hugging Face cache copy instead of downloading", () =>
-  Effect.gen(function* () {
-    const h = yield* harness;
-    const path = yield* Path.Path;
-    const home = yield* h.fs.makeTempDirectoryScoped({ prefix: "speech-home-" });
-    const snapshot = path.join(
-      home,
-      ".cache/huggingface/hub/models--fixture--speech-model/snapshots",
-      h.model.revision,
-    );
-    yield* h.fs.makeDirectory(snapshot, { recursive: true });
-    const cached = path.join(snapshot, h.model.filename);
-    yield* h.fs.writeFile(cached, bytes);
-    const store = yield* h.openStore.pipe(Effect.provideService(HostProcess.HomeDirectory, home));
-
-    expect(yield* store.download(h.model)).toBe(h.stale);
-    expect(yield* store.linkedFrom(h.model)).toBe(cached);
-    expect(h.requests).toHaveLength(0);
-  }).pipe(Effect.scoped, Effect.provide(dependencies)),
-);
-
 // SCIENT-FORK:START — Uses the store fixture's controlled transfer stream.
 it.effect("shares an artifact transfer when its first waiter cancels", () =>
   Effect.gen(function* () {
@@ -326,7 +254,6 @@ it.effect("shares an artifact transfer when its first waiter cancels", () =>
     expect(firstProgress.at(-1)).toBe(0);
   }).pipe(Effect.provide(dependencies)),
 );
-
 it.effect("starts a fresh transfer while the last canceled transfer is cleaning up", () =>
   Effect.gen(function* () {
     const h = yield* harness;

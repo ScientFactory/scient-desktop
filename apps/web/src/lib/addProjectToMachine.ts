@@ -55,6 +55,18 @@ export function isDefaultCopiedFile(_path: string): boolean {
 }
 // SCIENT-FORK:END
 
+/**
+ * A complete read decodes a leading UTF-8 BOM away; it is the only way the text can come out
+ * exactly 3 bytes shorter than the bytes read, since decoding is strict.
+ */
+export function withDecodedBom(read: {
+  readonly contents: string;
+  readonly byteLength: number;
+}): string {
+  const missingBytes = read.byteLength - new TextEncoder().encode(read.contents).length;
+  return missingBytes === 3 ? `\uFEFF${read.contents}` : read.contents;
+}
+
 export interface AddProjectToMachineInput {
   readonly source: { readonly environmentId: EnvironmentId; readonly cwd: string };
   /** Where the source project sits below its repository root, or "". */
@@ -176,10 +188,11 @@ export async function addProjectToMachine(
         throw new Error(m(msg`${{ path: relativePath }}: The source file path changed.`));
       if (result.value.truncated || result.value.byteLength > COPYABLE_FILE_MAX_BYTES)
         throw new Error(m(msg`${{ path: relativePath }}: Too large to copy.`));
-      const bytes = new TextEncoder().encode(result.value.contents);
+      const contents = withDecodedBom(result.value);
+      const bytes = new TextEncoder().encode(contents);
       // The server decodes non-fatally but hashes original bytes. A size check
-      // alone misses equally sized UTF-8 replacement characters. Refuse BOM
-      // stripping too: this transfer must not silently change any source bytes.
+      // alone misses equally sized UTF-8 replacement characters. A BOM the read
+      // decoded away is restored first; any other change to the bytes is refused.
       if (
         bytes.byteLength !== result.value.byteLength ||
         bytes.includes(0) ||
@@ -191,7 +204,7 @@ export async function addProjectToMachine(
           ),
         );
       }
-      return { relativePath, contents: result.value.contents };
+      return { relativePath, contents };
     }),
   );
 

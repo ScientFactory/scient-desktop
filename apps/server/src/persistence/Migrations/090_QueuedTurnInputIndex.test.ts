@@ -35,7 +35,6 @@ layer("090_QueuedTurnInputIndex", (it) => {
       );
     }),
   );
-
   it.effect("re-guards the index on a database that ran the unguarded migration 90", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

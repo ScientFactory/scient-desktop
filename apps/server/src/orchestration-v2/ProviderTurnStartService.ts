@@ -133,7 +133,7 @@ import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import {
   isRestartNoteContinuation,
   pendingRestartCancelledBackgroundWork,
-  cohortWasStopped,
+  stoppedRunIdsOnProviderThread,
   pendingStoppedDelegatedTasks,
   restartCancelledBackgroundWorkNote,
   stoppedDelegatedTasksNote,
@@ -166,7 +166,7 @@ const NON_COMPLETING_TERMINAL_RUN_STATUSES: ReadonlySet<OrchestrationV2Run["stat
   "rolled_back",
 ]);
 
-export function abandonedProviderTurns(
+function abandonedProviderTurns(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "attempts" | "providerTurns">,
   run: Pick<OrchestrationV2Run, "ordinal">,
   providerThreadId: OrchestrationV2ProviderThread["id"],
@@ -754,9 +754,31 @@ export const layer: Layer.Layer<
           .filter((transfer) => transfer.type === "subagent_result")
           .map((transfer) => transfer.id),
       );
+      const forkTransferIds = new Set(
+        projection.contextTransfers
+          .filter(
+            (transfer) => transfer.type === "fork" && transfer.targetThreadId === input.threadId,
+          )
+          .map((transfer) => transfer.id),
+      );
+      const contextBoundary = contextBoundaryOrdinal(projection);
+      // Rewinding a fork to its start can swap in an empty native session, losing the turn that
+      // carried the source thread's history. Delivery skips a session that already holds it, and
+      // a later fresh-context run starts without it.
+      const isForkHistoryOfRewoundRun = (handoff: OrchestrationV2ContextHandoff) =>
+        run.freshContext !== true &&
+        handoff.transferId != null &&
+        forkTransferIds.has(handoff.transferId) &&
+        projection.runs.some(
+          (source) =>
+            source.id === handoff.targetRunId &&
+            source.status === "rolled_back" &&
+            source.ordinal >= contextBoundary,
+        );
       const isPendingForRun = (handoff: OrchestrationV2ContextHandoff, anyProviderThread = false) =>
         handoff.status === "ready" &&
         (handoff.targetRunId === run.id ||
+          isForkHistoryOfRewoundRun(handoff) ||
           ((anyProviderThread || handoff.toProviderThreadId === run.providerThreadId) &&
             projection.runs.some(
               (source) =>
@@ -783,6 +805,26 @@ export const layer: Layer.Layer<
                         message.id === source.userMessageId && isSlashCommandMessage(message),
                     ))),
             )));
+      // SCIENT-FORK:START — rolling back a run removes only the delivery that run made: one into a
+      // session it used or, when it recorded none, one recorded before the rollback.
+      const deliveryRolledBack = (handoff: OrchestrationV2ContextHandoff) => {
+        const target = projection.runs.find(
+          (source) => source.id === handoff.targetRunId && source.status === "rolled_back",
+        );
+        if (target === undefined) return false;
+        const targetNativeIds = projection.attempts
+          .filter((attempt) => attempt.runId === target.id)
+          .flatMap((attempt) =>
+            attempt.nativeThreadId === undefined ? [] : [attempt.nativeThreadId],
+          );
+        if (targetNativeIds.length > 0)
+          return targetNativeIds.includes(handoff.delivery?.nativeThreadId ?? "");
+        return (
+          target.completedAt === null ||
+          DateTime.toEpochMillis(handoff.updatedAt) <= DateTime.toEpochMillis(target.completedAt)
+        );
+      };
+      // SCIENT-FORK:END
       const isSideChatHandoff = (handoff: OrchestrationV2ContextHandoff) =>
         projection.thread.lineage.sideChat === true &&
         ContextHandoffService.isSideChatContextHandoff(handoff);
@@ -1558,11 +1600,7 @@ export const layer: Layer.Layer<
       });
       // The turn start context omits settled tasks, so read them only after a Stop disposed some.
       // A failed read fails the start: a turn that ran without the note would count as telling it.
-      const stoppedRunIds = projection.runs
-        .filter(
-          (source) => source.providerThreadId === run.providerThreadId && cohortWasStopped(source),
-        )
-        .map((source) => source.id);
+      const stoppedRunIds = stoppedRunIdsOnProviderThread(projection.runs, run.providerThreadId);
       const stoppedTasks =
         stoppedRunIds.length === 0 || compactionMessageIds().has(run.userMessageId)
           ? []
@@ -1646,9 +1684,7 @@ export const layer: Layer.Layer<
             handoff.delivery?.nativeThreadId === loadedProviderThread.nativeThreadRef?.nativeId &&
             handoff.delivery?.status !== "pending" &&
             // SCIENT-FORK:START — a rolled-back carrying run removed its delivered history.
-            !projection.runs.some(
-              (source) => source.id === handoff.targetRunId && source.status === "rolled_back",
-            ),
+            !deliveryRolledBack(handoff),
           // SCIENT-FORK:END
         );
         const deliveredItemIds = new Set(
@@ -2337,9 +2373,7 @@ export const layer: Layer.Layer<
           (handoff) =>
             handoff.toProviderThreadId === providerThread.id &&
             handoff.delivery?.nativeThreadId === providerThread.nativeThreadRef?.nativeId &&
-            projection.runs.some(
-              (source) => source.id === handoff.targetRunId && source.status === "rolled_back",
-            ),
+            deliveryRolledBack(handoff),
         );
         // SCIENT-FORK:END
         const rejectedHistory = yield* Effect.gen(function* () {

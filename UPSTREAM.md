@@ -732,11 +732,11 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
-`8816644c5722e854121b837b30a54d80be2d5661` is recorded in
-[the 2026-12-05 8816644c572 receipt](docs/internals/t3-upstream-sync-20261205-8816644c572.md), Scient PR #1238.
-Literal merge `89df49646316f1a6932edfa3ece54241e94d31e5` retains the 299 official commits after
-`74eaca7d5a7`, starting from owned base `1c2e6bc51c07eea29077441ba69bc0db658097b3`.
-It adds the redesigned Workflows page, hidden sidebar navigation entries and Linux AppImage links.
+`758c14b397b917d90c09ef0c86db0e12852f5c3f` is recorded in
+[the 2026-12-06 758c14b397b receipt](docs/internals/t3-upstream-sync-20261206-758c14b397b.md), Scient PR #1248.
+Literal merge `270df41f48b17b898eedbbf7366f383469e69389` retains the 269 official commits after
+`8816644c572`, starting from owned base `b527bebbbc728be66ff36f25053ec0543835eb94`.
+It adds a code viewer for file reads, previewed files in the draft and on-request oversized previews.
 
 The previous committed alignment through
 `0f7ae4e8aea9be49497376b6b3494519b5eb8b74` is recorded in

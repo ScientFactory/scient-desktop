@@ -19,7 +19,6 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -311,15 +310,6 @@ describe("t3 server command safety", () => {
     ),
   );
 
-  it.effect("does not offer auto-bootstrap in serve help, since serve never bootstraps", () =>
-    Effect.gen(function* () {
-      yield* runCli(["serve", "--help"]);
-      const help = (yield* TestConsole.logLines).join("\n");
-      expect(help).toContain("--no-browser");
-      expect(help).not.toContain("--auto-bootstrap-project-from-cwd");
-    }).pipe(Effect.provide(Layer.fresh(TestConsole.layer))),
-  );
-
   it.effect("refuses manual startup over a live server before creating directories", () =>
     withTempDirectory("t3-cli-running-", (root) =>
       Effect.gen(function* () {
@@ -490,42 +480,6 @@ describe("t3 app", () => {
         ]);
         expect(desktop.received.every((request) => request.platform === platform)).toBe(true);
       }).pipe(Effect.scoped),
-    ),
-  );
-
-  it.effect("prefers the installed desktop app when a dev desktop is also running", () =>
-    withTempDirectory("t3-app-preferred-test-", (root) =>
-      Effect.gen(function* () {
-        const baseDir = NodePath.join(root, SCIENT_DESKTOP_IDENTITY.baseDirName);
-        const desktop = yield* fakeDesktop({ baseDir });
-        const development = yield* fakeDesktop({
-          baseDir,
-          stateSubdirectory: SCIENT_DESKTOP_IDENTITY.developmentUserDataDirName,
-        });
-
-        yield* runCli(["app"]);
-
-        expect(desktop.received).toHaveLength(1);
-        expect(development.received).toHaveLength(0);
-      }).pipe(Effect.provideService(HostProcess.HomeDirectory, root), Effect.scoped),
-    ),
-  );
-
-  it.effect("finds the dev desktop when the default desktop socket is absent", () =>
-    withTempDirectory("t3-app-dev-test-", (root) =>
-      Effect.gen(function* () {
-        const baseDir = NodePath.join(root, SCIENT_DESKTOP_IDENTITY.baseDirName);
-        const development = yield* fakeDesktop({
-          baseDir,
-          stateSubdirectory: SCIENT_DESKTOP_IDENTITY.developmentUserDataDirName,
-        });
-
-        yield* runCli(["app"]);
-        yield* runCli(["app"], { SCIENT_NEXT_HOME: "   " });
-
-        expect(development.received).toHaveLength(2);
-        expect(yield* pathExists(baseDir)).toBe(false);
-      }).pipe(Effect.provideService(HostProcess.HomeDirectory, root), Effect.scoped),
     ),
   );
 

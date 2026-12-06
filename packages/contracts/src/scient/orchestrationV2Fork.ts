@@ -114,21 +114,6 @@ interface OrchestrationV2TurnItemBaseFields {
   readonly updatedAt: typeof Schema.DateTimeUtc;
 }
 
-/** Exact native Claude cursors are root assistant UUIDs, rather than native turn IDs. */
-export const OrchestrationV2ClaudeForkBoundaryEvidence = Schema.Struct({
-  kind: Schema.Literal("claude_root_assistant_uuid"),
-  sourceThreadId: ThreadId,
-  runId: RunId,
-  rootNodeId: NodeId,
-  assistantNodeId: NodeId,
-  assistantItemId: TurnItemId,
-  providerThreadId: ProviderThreadId,
-  providerTurnId: ProviderTurnId,
-  nativeMessageId: Schema.String.check(Schema.isUUID()),
-});
-export type OrchestrationV2ClaudeForkBoundaryEvidence =
-  typeof OrchestrationV2ClaudeForkBoundaryEvidence.Type;
-
 /** Inert presentation provenance; these origin IDs grant no execution ownership. */
 export const OrchestrationV2ForkInitialization = Schema.Struct({
   transferId: ContextTransferId,

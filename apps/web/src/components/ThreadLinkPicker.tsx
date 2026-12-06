@@ -1,4 +1,5 @@
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { CheckIcon, MessageSquareIcon } from "lucide-react";
 import { T, useGT, Var } from "gt-react";
@@ -46,7 +47,7 @@ export function ThreadLinkPicker({
   const matches = threadLinkMatcher(query);
   const { candidates, matchesElsewhere } = threadLinkCandidates(
     // SCIENT-FORK:START — historical null-project shells are decode-only, not linkable workspaces.
-    threads.flatMap((thread) =>
+    filterSearchableThreads(threads).flatMap((thread) =>
       thread.projectId === null ? [] : [{ ...thread, projectId: thread.projectId }],
     ),
     // SCIENT-FORK:END

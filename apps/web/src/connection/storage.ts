@@ -541,7 +541,7 @@ export interface CatalogBackend {
   // SCIENT-FORK:END
 }
 
-export function makeCatalogBackend(database: DatabaseHandle): CatalogBackend {
+function makeCatalogBackend(database: DatabaseHandle): CatalogBackend {
   const bridge = window.desktopBridge;
   if (bridge !== undefined) {
     return {

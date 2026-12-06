@@ -1,5 +1,4 @@
 import { assert, it } from "@effect/vitest";
-import { vi } from "vite-plus/test";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -89,28 +88,14 @@ type ClientPresenters = {
     items: OrchestrationV2ThreadProjection["visibleTurnItems"],
   ) => ReadonlyArray<ClientMessageEntry>;
 };
-// SCIENT-FORK:START — gt-react-native loads react-native, which the server's runner cannot
-// parse; the mobile presenter only needs English, which GT's own runtime renders.
-const mobileGT = vi.hoisted(() =>
-  require("node:module")
-    .createRequire(new URL("../../../mobile/package.json", import.meta.url))
-    .resolve("gt-react-native"),
-);
-const gtRuntime = vi.hoisted(() =>
-  require("node:module")
-    .createRequire(new URL("../../../../packages/client-runtime/package.json", import.meta.url))
-    .resolve("gt-i18n"),
-);
-vi.mock(mobileGT, async () => ({
-  ...(await import(gtRuntime)),
-  getCurrentMessages: () => undefined,
-}));
-// SCIENT-FORK:END
 // Load the actual client presenters under the test runner's client module resolution,
 // without compiling mobile/web sources as part of the server's NodeNext program.
 const loadClients = Effect.promise(async (): Promise<ClientPresenters> => {
   const webUrl = new URL("../../../web/src/session-logic.ts", import.meta.url).href;
-  const mobileUrl = new URL("../../../mobile/src/lib/threadActivity.ts", import.meta.url).href;
+  const mobileUrl = new URL(
+    "../../../../packages/client-runtime/src/work-log/threadFeed.ts",
+    import.meta.url,
+  ).href;
   const web: unknown = await import(webUrl);
   const mobile: unknown = await import(mobileUrl);
   assert.ok(

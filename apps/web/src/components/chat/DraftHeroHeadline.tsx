@@ -204,7 +204,7 @@ export function DraftHeroHeadline({
     }
     pendingScratchRef.current = null;
     if (!moveDraftToProject(draftId, project)) {
-      void openProjectDraft(scopeProjectRef(project.environmentId, project.id));
+      return openProjectDraft(scopeProjectRef(project.environmentId, project.id));
     }
   };
   const startScratch = async (): Promise<boolean> => {
@@ -219,7 +219,7 @@ export function DraftHeroHeadline({
       return false;
     }
     pendingScratchRef.current = null;
-    selectProject(project);
+    await selectProject(project);
     return true;
   };
 
@@ -247,7 +247,12 @@ export function DraftHeroHeadline({
         if (item.value === ADD_PROJECT_VALUE || item.value === NO_PROJECT_VALUE) {
           if (details.reason !== "item-press") return;
           if (item.value === ADD_PROJECT_VALUE) openAddProject();
-          else void startScratch();
+          else
+            void startScratch().then((started) => {
+              if (started) {
+                document.querySelector<HTMLElement>("[data-draft-project-trigger]")?.focus();
+              }
+            });
           return;
         }
         // SCIENT-FORK:END
@@ -255,7 +260,7 @@ export function DraftHeroHeadline({
         if (!entry || item.value === activeProjectKey) {
           return;
         }
-        selectProject(entry.targetProject);
+        void selectProject(entry.targetProject);
       }}
     >
       <Tooltip>

@@ -1,10 +1,18 @@
 import { ChevronRightIcon, FileQuestionIcon, type LucideIcon } from "lucide-react";
-import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
+import {
+  useEffect,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from "react";
+import { readFilePreviewSize } from "@t3tools/client-runtime/file-preview";
+import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "~/components/ui/collapsible";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { Spinner } from "~/components/ui/spinner";
 import { Button } from "~/components/ui/button";
 import { Toggle } from "~/components/ui/toggle";
@@ -137,6 +145,32 @@ export function FileSurfaceLoading(props: { readonly className?: string }) {
   );
 }
 
+interface FileDownloadSize {
+  readonly src?: string | undefined;
+  readonly sizeBytes?: number | undefined;
+}
+
+function FilePreviewDownloadSize({ src, sizeBytes }: FileDownloadSize) {
+  const messages = useMessages();
+  const locale = useFormattingLocale();
+  const [headerSize, setHeaderSize] = useState<number>();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read missing file metadata without downloading the body.
+  useEffect(() => {
+    if ((sizeBytes ?? 0) > 0 || !src) return;
+    const controller = new AbortController();
+    void readFilePreviewSize(src, controller.signal).then((size) => {
+      if (!controller.signal.aborted) setHeaderSize(size);
+    });
+    return () => controller.abort();
+  }, [src, sizeBytes]);
+  const size = (sizeBytes || headerSize) ?? 0;
+  return size > 0 ? (
+    <p className="text-xs text-muted-foreground tabular-nums">
+      {formatAttachmentSize(size, messages, locale)}
+    </p>
+  ) : null;
+}
+
 /**
  * The one centered state a file surface shows instead of a file: a failure, or
  * a file that has no preview. Calm by design: a muted icon, a short title and
@@ -147,7 +181,10 @@ export function FileSurfaceMessage(props: {
   readonly description?: ReactNode;
   readonly details?: string | null;
   readonly icon?: LucideIcon;
-  readonly onRetry?: () => void;
+  readonly onRetry?: (() => void) | undefined;
+  /** Replaces Try again for a file over the preview size limit; shows the file size. */
+  readonly onLoadAnyway?: (() => void) | undefined;
+  readonly downloadSize?: FileDownloadSize | undefined;
   readonly retrying?: boolean;
   /** "alert" announces a failure; "status" is for a neutral no-preview state. */
   readonly role?: "alert" | "status";
@@ -155,6 +192,7 @@ export function FileSurfaceMessage(props: {
 }) {
   const Icon = props.icon ?? FileQuestionIcon;
   const retrying = props.retrying ?? false;
+  const action = props.onLoadAnyway ?? props.onRetry;
   return (
     <div
       role={props.role ?? "status"}
@@ -169,10 +207,17 @@ export function FileSurfaceMessage(props: {
               {props.description}
             </p>
           ) : null}
+          {props.onLoadAnyway && props.downloadSize ? (
+            <FilePreviewDownloadSize key={props.downloadSize.src} {...props.downloadSize} />
+          ) : null}
         </div>
-        {props.onRetry || props.children ? (
+        {action || props.children ? (
           <div className="flex flex-wrap justify-center gap-2">
-            {props.onRetry ? (
+            {props.onLoadAnyway ? (
+              <Button type="button" size="xs" variant="outline" onClick={props.onLoadAnyway}>
+                <T>Load anyway</T>
+              </Button>
+            ) : props.onRetry ? (
               <Button
                 type="button"
                 size="xs"
@@ -220,7 +265,9 @@ export function FileSurfaceFailure(props: {
   readonly description: ReactNode;
   readonly details?: string | null;
   readonly icon?: LucideIcon;
-  readonly onRetry?: () => void;
+  readonly onRetry?: (() => void) | undefined;
+  readonly onLoadAnyway?: (() => void) | undefined;
+  readonly downloadSize?: FileDownloadSize | undefined;
   readonly retrying?: boolean;
   readonly children?: ReactNode;
 }) {

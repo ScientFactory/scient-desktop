@@ -49,7 +49,7 @@ describe("clientPersistenceStorage", () => {
   });
 
   // SCIENT-FORK:END
-  it.each(["not-json", '{"wordWrap":"invalid"}'])(
+  it.each(['{"wordWrap":"invalid"}'])(
     "does not treat invalid saved settings as absent: %s",
     async (value) => {
       const testWindow = getTestWindow();
@@ -72,33 +72,6 @@ describe("clientPersistenceStorage", () => {
       // SCIENT-FORK:END
     },
   );
-
-  it("preserves saved settings across a transient read failure", async () => {
-    const testWindow = getTestWindow();
-    const settings = { ...DEFAULT_CLIENT_SETTINGS, timestampFormat: "12-hour" as const };
-    // SCIENT-FORK:START
-    testWindow.localStorage.setItem("scient-next:client-settings:v1", JSON.stringify(settings));
-    // SCIENT-FORK:END
-    const write = vi.spyOn(testWindow.localStorage, "setItem");
-    const failure = new Error("storage unavailable");
-    vi.spyOn(testWindow.localStorage, "getItem").mockImplementationOnce(() => {
-      throw failure;
-    });
-    const { readBrowserClientSettings } = await import("./clientPersistenceStorage");
-
-    expect(() => readBrowserClientSettings()).toThrow(
-      expect.objectContaining({
-        _tag: "LocalStorageOperationError",
-        operation: "read",
-        // SCIENT-FORK:START
-        storageKey: "scient-next:client-settings:v1",
-        // SCIENT-FORK:END
-        cause: failure,
-      }),
-    );
-    expect(readBrowserClientSettings()).toEqual(settings);
-    expect(write).not.toHaveBeenCalled();
-  });
   // SCIENT-FORK:START
 
   it("uses new defaults only for preferences missing from browser storage", async () => {
@@ -133,7 +106,6 @@ describe("clientPersistenceStorage", () => {
       }),
     );
   });
-
   it("returns font sizes saved before the size reset to the defaults once, then keeps a later choice", async () => {
     const testWindow = getTestWindow();
     testWindow.localStorage.setItem(

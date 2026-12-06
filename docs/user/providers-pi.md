@@ -162,8 +162,8 @@ with the server user's permissions; use trusted workspaces and extensions.
 
 Scient applies the composer's permission mode through Pi's blocking tool hook: **Supervised** asks
 before commands, file changes, and extension tools while read-only tools continue, and
-**Auto-accept edits** allows Pi's edit and write tools but still asks before commands and extension
-tools. **Auto** is not offered for Pi, because Pi has no AI approval reviewer; a thread that stored
+**Auto-accept edits** allows verified workspace edits by Pi's built-in edit and write tools; other
+edits, commands, and extension tools still ask. **Auto** is not offered for Pi, because Pi has no AI approval reviewer; a thread that stored
 Auto before Pi support was added behaves and displays as **Supervised**. Changing the mode restarts
 the Pi session and resumes the same native conversation. Scient does not silently change a
 supervised task to **Full access**.

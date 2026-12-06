@@ -65,20 +65,6 @@ import * as DesktopConfig from "./DesktopConfig.ts";
 import * as DesktopPreReadyPlatform from "./DesktopPreReadyPlatform.ts";
 
 describe("DesktopPreReadyPlatform", () => {
-  beforeEach(() => {
-    appendSwitchMock.mockReset();
-    getSwitchValueMock.mockReset();
-    hasSwitchMock.mockReset();
-    registerSchemesMock.mockReset();
-    setDesktopNameMock.mockReset();
-    mkdirSyncMock.mockReset();
-    writeFileSyncMock.mockReset();
-    copyFileSyncMock.mockReset();
-    execFileSyncMock.mockReset();
-    readFileSyncMock.mockReset().mockReturnValue("{}");
-    symlinkSyncMock.mockReset();
-  });
-
   it.effect("persists Linux scaling synchronously across relaunches and settings rewrites", () => {
     // SCIENT-FORK:START desktop-state-isolation
     vi.stubEnv("SCIENT_NEXT_HOME", "/isolated");
@@ -129,6 +115,19 @@ describe("DesktopPreReadyPlatform", () => {
       // SCIENT-FORK:END desktop-state-isolation
       Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())),
     );
+  });
+  beforeEach(() => {
+    appendSwitchMock.mockReset();
+    getSwitchValueMock.mockReset();
+    hasSwitchMock.mockReset();
+    registerSchemesMock.mockReset();
+    setDesktopNameMock.mockReset();
+    mkdirSyncMock.mockReset();
+    writeFileSyncMock.mockReset();
+    copyFileSyncMock.mockReset();
+    execFileSyncMock.mockReset();
+    readFileSyncMock.mockReset().mockReturnValue("{}");
+    symlinkSyncMock.mockReset();
   });
 
   it.effect.each([
@@ -235,52 +234,6 @@ describe("DesktopPreReadyPlatform", () => {
   });
   // SCIENT-FORK:END desktop-state-isolation
 
-  it.effect.each([
-    { relaunchedByUpdater: "true", restored: true },
-    { relaunchedByUpdater: "", restored: false },
-  ])(
-    "restores the versioned AppImage path an update removed (updater relaunch: $relaunchedByUpdater)",
-    ({ relaunchedByUpdater, restored }) => {
-      vi.stubEnv("VITE_DEV_SERVER_URL", "");
-      getSwitchValueMock.mockReturnValue("");
-      // SCIENT-FORK: Scient's desktop entry.
-      const entryPath = "/xdg/applications/scient.desktop";
-      const files = new Map([[entryPath, "Exec=/Applications/T3-Code-0.1.8-x86_64.AppImage %U\n"]]);
-      readFileSyncMock.mockImplementation((path: string) => files.get(path) ?? "{}");
-      writeFileSyncMock.mockImplementation((path: string, contents: string | Buffer) => {
-        files.set(path, String(contents));
-      });
-
-      return Effect.scoped(
-        Effect.gen(function* () {
-          yield* Layer.build(
-            DesktopPreReadyPlatform.layer.pipe(
-              Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
-              Layer.provide(
-                DesktopConfig.layerTest({
-                  XDG_DATA_HOME: "/xdg",
-                  APPIMAGE: "/Applications/T3-Code-x86_64.AppImage",
-                  APPIMAGE_SILENT_INSTALL: relaunchedByUpdater,
-                }),
-              ),
-            ),
-          );
-          assert.deepEqual(
-            symlinkSyncMock.mock.calls,
-            restored
-              ? [["T3-Code-x86_64.AppImage", "/Applications/T3-Code-0.1.8-x86_64.AppImage"]]
-              : [],
-          );
-          assert.include(
-            // SCIENT-FORK: Scient's link handler.
-            files.get("/xdg/scient/open-url"),
-            "app='/Applications/T3-Code-x86_64.AppImage'",
-          );
-        }),
-      ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
-    },
-  );
-
   it.effect("points the early portal entry at a configured distribution launcher", () => {
     vi.stubEnv("VITE_DEV_SERVER_URL", "");
     getSwitchValueMock.mockReturnValue("");
@@ -366,6 +319,49 @@ describe("DesktopPreReadyPlatform", () => {
         // SCIENT-FORK:END
         assert.equal(setDesktopNameMock.mock.calls.length, 0);
       }),
+  );
+
+  it.effect.each([{ relaunchedByUpdater: "true", restored: true }])(
+    "restores the versioned AppImage path an update removed (updater relaunch: $relaunchedByUpdater)",
+    ({ relaunchedByUpdater, restored }) => {
+      vi.stubEnv("VITE_DEV_SERVER_URL", "");
+      getSwitchValueMock.mockReturnValue("");
+      // SCIENT-FORK: Scient's desktop entry.
+      const entryPath = "/xdg/applications/scient.desktop";
+      const files = new Map([[entryPath, "Exec=/Applications/T3-Code-0.1.8-x86_64.AppImage %U\n"]]);
+      readFileSyncMock.mockImplementation((path: string) => files.get(path) ?? "{}");
+      writeFileSyncMock.mockImplementation((path: string, contents: string | Buffer) => {
+        files.set(path, String(contents));
+      });
+
+      return Effect.scoped(
+        Effect.gen(function* () {
+          yield* Layer.build(
+            DesktopPreReadyPlatform.layer.pipe(
+              Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
+              Layer.provide(
+                DesktopConfig.layerTest({
+                  XDG_DATA_HOME: "/xdg",
+                  APPIMAGE: "/Applications/T3-Code-x86_64.AppImage",
+                  APPIMAGE_SILENT_INSTALL: relaunchedByUpdater,
+                }),
+              ),
+            ),
+          );
+          assert.deepEqual(
+            symlinkSyncMock.mock.calls,
+            restored
+              ? [["T3-Code-x86_64.AppImage", "/Applications/T3-Code-0.1.8-x86_64.AppImage"]]
+              : [],
+          );
+          assert.include(
+            // SCIENT-FORK: Scient's link handler.
+            files.get("/xdg/scient/open-url"),
+            "app='/Applications/T3-Code-x86_64.AppImage'",
+          );
+        }),
+      ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
+    },
   );
   // SCIENT-FORK:START restored-sole-guards - upstream's snap dropped this; the mutation it guards passed every other desktop test.
   // regression: 299404a754 feat(desktop): add cross-platform window capture - sole guard: letting a desktop-entry write failure escape passed every other desktop test

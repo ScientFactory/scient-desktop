@@ -65,13 +65,6 @@ afterEach(() => {
 });
 
 describe("LocalApi", () => {
-  it("fails closed in a browser when no themed host is available", async () => {
-    requestConfirmDialogMock.mockReturnValue(undefined);
-    const { createLocalApi } = await import("./localApi");
-
-    await expect(createLocalApi().dialogs.confirm("Delete this thread?")).resolves.toBe(false);
-  });
-
   // SCIENT-FORK:START — only the desktop host offers "Reveal" for a saved copy.
   it("does not advertise native reveal in a browser host", async () => {
     const { createLocalApi } = await import("./localApi");

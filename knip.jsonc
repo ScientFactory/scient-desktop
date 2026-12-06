@@ -13,6 +13,7 @@
         ".coderabbit.config.ts",
         ".github/scripts/thread-transfer-report.cjs",
         ".github/scripts/pr-limits.cjs",
+        ".github/scripts/test-delta.cjs",
       ],
       "vite": { "entry": [".github/**/*.test.cjs"] },
       "vitest": { "entry": [".github/**/*.test.cjs"] },
@@ -39,6 +40,7 @@
         "qualify-windows-install-folder.mjs",
         // SCIENT-FORK: run the same way.
         "qualify-windows-install-timing.mjs",
+        "mobile-behavior/fake-fx.ts",
         "mobile-behavior/run.ts",
         "mobile-native-client.ts",
         // e2e loads its config and the scenarios by path, and starts the app script.
@@ -68,9 +70,6 @@
         "generate-claude-connectors.mjs",
       ],
       "ignoreDependencies": ["esbuild"],
-      // knip-schemas.test.ts writes a throwaway project to .knip-test-*, which a
-      // knip run beside it in check:changed must not report.
-      "ignore": [".knip-test-*/**"],
     },
     "apps/server": {
       // Vite+ pack entries and the launcher used by installed background services.
@@ -105,6 +104,9 @@
         "src/provider/testFixtures/*.mjs",
         // graphqlgen reads its config.
         "graphql.config.ts",
+        // Retained donor `feedback` command: Scient holds agent feedback and does not register it.
+        // Kept unregistered so upstream changes still merge.
+        "src/cli/feedback.ts",
       ],
       // Example programs in skills: agents copy them into connector folders; nothing imports them.
       "ignore": ["src/scient/skills/built-ins/*/templates/**"],
@@ -190,6 +192,10 @@
         // and picks the project in a chip above the composer. Kept unmounted so upstream changes
         // still merge.
         "src/components/chat/DraftHeroProjectHeading.tsx",
+        // Retained donor telemetry export form (held in Diagnostics) and Files ancestor loader (unused
+        // by Scient's Files tree). Kept unmounted so upstream changes still merge.
+        "src/components/settings/TelemetryExportSettings.tsx",
+        "src/components/files/loadFileAncestors.ts",
       ],
       // UI component modules are copied and adapted as cohesive sets. Keep their
       // named subcomponents even before they have callers; the file audit still
@@ -234,6 +240,10 @@
       // `astro check` runs from the typecheck task in vite.config.ts, which knip does not read.
       // The build task in vite.config.ts depends on @t3tools/docs#build and copies its output.
       "ignoreDependencies": ["@astrojs/check", "@t3tools/docs"],
+    },
+    "apps/mobile-nitro": {
+      // A ui primitive the trial's thread and PR screens adopt next; nothing renders it yet.
+      "ignore": ["src/ui/EnvironmentConnectionNotice.tsx"],
     },
     "apps/mobile": {
       // Expo loads plugins and the fingerprint config by string; Metro embeds the browser entry in the native WebView.

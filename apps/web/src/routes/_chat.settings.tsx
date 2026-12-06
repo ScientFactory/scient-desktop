@@ -155,7 +155,9 @@ function SettingsContentLayout() {
   const { search, environment } = useSettingsScope();
   const [restoreSignal, setRestoreSignal] = useState(0);
   const contentResetKey =
-    pathname === "/settings/diagnostics" || pathname === "/settings/providers"
+    pathname === "/settings/diagnostics" ||
+    pathname === "/settings/providers" ||
+    pathname === "/settings/tools"
       ? `${environment?.environmentId}:${restoreSignal}`
       : settingsContentResetKey(search, restoreSignal);
 

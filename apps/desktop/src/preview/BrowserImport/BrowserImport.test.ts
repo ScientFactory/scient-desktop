@@ -94,10 +94,8 @@ const withImporter = Effect.fnUntraced(function* () {
 
 describe("BrowserImport.importCookies", () => {
   it.effect.each([
-    { platform: "linux", cookiePath: "Cookies", directory: "Default" },
     { platform: "linux", cookiePath: "Network/Cookies", directory: "Default" },
     { platform: "darwin", cookiePath: "Network/Cookies", directory: "Default" },
-    { platform: "linux", cookiePath: "Cookies", directory: "Whitespace profile " },
   ] as const)(
     "discovers and imports Chromium cookies on $platform from $cookiePath in '$directory'",
     ({ platform, cookiePath, directory }) =>

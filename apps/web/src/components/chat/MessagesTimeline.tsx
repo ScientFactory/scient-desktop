@@ -151,6 +151,7 @@ import {
   type WorkGroupViewState,
   type TimelineRow,
 } from "./timelineRowContext";
+import { McpServerIconsProvider } from "./McpServerIconsContext";
 import { TimelineRowTimestamp, ActivityShimmerOverlay } from "./TimelineRowParts";
 import {
   WorkGroupSection,
@@ -410,7 +411,11 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
   const find = useContext(ThreadFindTimelineContext);
   // Opening find announces its navigation through threadFindStore; a thread
   // shown with find already open restores before find reveals its match.
-  return <ConversationTimeline {...props} {...find} />;
+  return (
+    <McpServerIconsProvider environmentId={props.activeThreadEnvironmentId}>
+      <ConversationTimeline {...props} {...find} />
+    </McpServerIconsProvider>
+  );
 }
 
 const ConversationTimeline = memo(function ConversationTimeline({

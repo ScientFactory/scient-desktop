@@ -24,6 +24,7 @@ import * as ClaudeAdapterV2 from "../orchestration-v2/Adapters/ClaudeAdapterV2.t
 import * as CodexAdapterV2 from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import { LegacyV1ThreadImporter } from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
+import { McpSignIn } from "../mcpApps/McpSignIn.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import { ProviderAdapterRegistryV2 } from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import { ThreadImportService } from "../orchestration-v2/ThreadImportService.ts";
@@ -74,6 +75,7 @@ import { VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
 import { Workflows } from "../workflows/Workflows.ts";
 import { TaskFolders } from "../workspace/TaskFolders.ts";
 import { WorkspaceFileSystem } from "../workspace/WorkspaceFileSystem.ts";
+import { WorkspaceFolders } from "../workspace/WorkspaceFolders.ts";
 import { WorkspacePaths } from "../workspace/WorkspacePaths.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
@@ -155,6 +157,8 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(WorkspaceBindingResolver)({}),
   Layer.mock(WorkspaceFileSystem)({}),
   Layer.mock(WorkspacePaths)({}),
+  Layer.mock(WorkspaceFolders)({}),
+  Layer.mock(McpSignIn)({}),
   Layer.mock(AccountsService)({}),
   Layer.mock(OverleafSync)({}),
   Layer.mock(WhatsAppService)({}),

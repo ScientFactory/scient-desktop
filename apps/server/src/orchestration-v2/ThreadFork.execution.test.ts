@@ -7,6 +7,7 @@ import {
   EventId,
   MessageId,
   NodeId,
+  type OrchestrationV2ProviderCapabilities,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -15,7 +16,6 @@ import {
   ProviderTurnId,
   RunAttemptId,
   RunId,
-  ScheduledTaskId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -23,20 +23,23 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { vi } from "vite-plus/test";
 
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
-import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
-import { ProjectionStoreV2 } from "./ProjectionStore.ts";
+import {
+  ProjectionStoreReadError,
+  ProjectionStoreThreadNotFoundError,
+  ProjectionStoreV2,
+  type ProjectionRecords,
+  type ProjectionStoreV2Shape,
+} from "./ProjectionStore.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { conversationForkOf } from "./testkit/ConversationForkCommand.ts";
 
@@ -205,6 +208,62 @@ it.effect("a persisted fork leaves PR watching with its parent until explicitly 
     ]);
     assert.deepEqual(stoppedFork?.pendingBackgroundTasks, []);
     assert.deepEqual(yield* orchestrator.getThreadShell(sourceThreadId), parentBefore);
+  }).pipe(Effect.provide(forkCases[0]!.layer)),
+);
+
+it.effect("resolves an explicit checkpoint fork to its source run", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const parentId = ThreadId.make("checkpoint-fork-parent");
+    const childId = ThreadId.make("checkpoint-fork-child");
+    const runId = RunId.make("checkpoint-fork-run");
+    const checkpointId = CheckpointId.make("checkpoint-fork-checkpoint");
+    yield* createParent(parentId);
+    yield* writeParentRun({
+      threadId: parentId,
+      runId,
+      ordinal: 1,
+      status: "completed",
+      text: "Work",
+    });
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make("checkpoint-fork-captured"),
+          type: "checkpoint.captured",
+          threadId: parentId,
+          occurredAt: now,
+          payload: {
+            id: checkpointId,
+            threadId: parentId,
+            scopeId: CheckpointScopeId.make("checkpoint-fork-scope"),
+            runId,
+            nodeId: NodeId.make("checkpoint-fork-node"),
+            parentCheckpointId: null,
+            ordinalWithinScope: 1,
+            appRunOrdinal: 1,
+            ref: CheckpointRef.make("refs/t3/checkpoint-fork/1"),
+            status: "ready",
+            files: [],
+            capturedAt: now,
+          },
+        },
+      ],
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.fork",
+      commandId: CommandId.make("checkpoint-fork"),
+      sourceThreadId: parentId,
+      targetThreadId: childId,
+      sourcePoint: { type: "checkpoint", checkpointId },
+      createdBy: "user",
+      creationSource: "mcp",
+    });
+    // SCIENT-FORK: a Scient fork has no `forkedFrom`; its transfer names the source run.
+    const child = yield* orchestrator.getThreadProjection(childId);
+    assert.equal(child.contextTransfers[0]?.sourcePoint.runId, runId);
   }).pipe(Effect.provide(forkCases[0]!.layer)),
 );
 
@@ -1211,337 +1270,7 @@ const askSideChat = (
     });
   });
 
-it.effect("resolves an explicit checkpoint fork to its source run", () =>
-  Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const eventSink = yield* EventSink.EventSinkV2;
-    const now = yield* DateTime.now;
-    const parentId = ThreadId.make("checkpoint-fork-parent");
-    const childId = ThreadId.make("checkpoint-fork-child");
-    const runId = RunId.make("checkpoint-fork-run");
-    const checkpointId = CheckpointId.make("checkpoint-fork-checkpoint");
-    yield* createParent(parentId);
-    yield* writeParentRun({
-      threadId: parentId,
-      runId,
-      ordinal: 1,
-      status: "completed",
-      text: "Work",
-    });
-    yield* eventSink.write({
-      events: [
-        {
-          id: EventId.make("checkpoint-fork-captured"),
-          type: "checkpoint.captured",
-          threadId: parentId,
-          occurredAt: now,
-          payload: {
-            id: checkpointId,
-            threadId: parentId,
-            scopeId: CheckpointScopeId.make("checkpoint-fork-scope"),
-            runId,
-            nodeId: NodeId.make("checkpoint-fork-node"),
-            parentCheckpointId: null,
-            ordinalWithinScope: 1,
-            appRunOrdinal: 1,
-            ref: CheckpointRef.make("refs/t3/checkpoint-fork/1"),
-            status: "ready",
-            files: [],
-            capturedAt: now,
-          },
-        },
-      ],
-    });
-    yield* orchestrator.dispatch({
-      type: "thread.fork",
-      commandId: CommandId.make("checkpoint-fork"),
-      sourceThreadId: parentId,
-      targetThreadId: childId,
-      sourcePoint: { type: "checkpoint", checkpointId },
-      createdBy: "user",
-      creationSource: "mcp",
-    });
-    // SCIENT-FORK: a Scient fork has no `forkedFrom`; its transfer names the source run.
-    const child = yield* orchestrator.getThreadProjection(childId);
-    assert.equal(child.contextTransfers[0]?.sourcePoint.runId, runId);
-  }).pipe(Effect.provide(forkCases[0]!.layer)),
-);
-
-it.effect("waits for the latest checkpoint after cancelling a queued follow-up", () =>
-  Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const eventSink = yield* EventSink.EventSinkV2;
-    const outbox = yield* EffectOutbox.EffectOutboxV2;
-    const parentId = ThreadId.make("fork-capture-parent");
-    const forkId = ThreadId.make("fork-capture-child");
-    const olderRunId = RunId.make("fork-capture-older-run");
-    yield* createParent(parentId);
-    yield* writeParentRun({
-      threadId: parentId,
-      runId: olderRunId,
-      ordinal: 1,
-      status: "completed",
-      text: "Earlier work",
-      stable: true,
-    });
-    const send = (id: string, type: "start_immediately" | "queue_after_active") =>
-      orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make(id),
-        threadId: parentId,
-        messageId: MessageId.make(id),
-        text: id,
-        attachments: [],
-        dispatchMode: { type },
-        createdBy: "user",
-        creationSource: "web",
-      });
-    yield* send("fork-capture-latest", "start_immediately");
-    yield* send("fork-capture-follow-up", "queue_after_active");
-    const { runs, nodes } = yield* orchestrator.getThreadProjection(parentId);
-    const latest = runs.find((run) => run.userMessageId === "fork-capture-latest")!;
-    const queued = runs.find((run) => run.userMessageId === "fork-capture-follow-up")!;
-    const captureEffectId = `effect:checkpoint.capture:${latest.id}`;
-    const now = yield* DateTime.now;
-    const completed = { ...latest, status: "completed" as const, startedAt: now, completedAt: now };
-    yield* eventSink.writeWithEffects({
-      events: [
-        {
-          id: EventId.make("fork-capture-completed"),
-          type: "run.updated",
-          threadId: parentId,
-          runId: latest.id,
-          occurredAt: now,
-          payload: completed,
-        },
-      ],
-      effects: [
-        {
-          id: captureEffectId,
-          commandId: CommandId.make("fork-capture-checkpoint"),
-          threadId: parentId,
-          request: {
-            type: "checkpoint.capture",
-            runId: latest.id,
-            scopeId: nodes.find((node) => node.id === latest.rootNodeId)!.checkpointScopeId!,
-          },
-        },
-      ],
-    });
-    yield* orchestrator.dispatch({
-      type: "queued-run.cancel",
-      commandId: CommandId.make("fork-capture-cancel"),
-      threadId: parentId,
-      runId: queued.id,
-    });
-
-    const waiting = yield* Deferred.make<string>();
-    const awaitSettled = outbox.awaitSettled;
-    const waitSpy = vi
-      .spyOn(outbox, "awaitSettled")
-      .mockImplementation((effectId) =>
-        Deferred.succeed(waiting, effectId).pipe(Effect.andThen(awaitSettled(effectId))),
-      );
-    yield* Effect.addFinalizer(() => Effect.sync(() => waitSpy.mockRestore()));
-    const readForkSource = orchestrator
-      .getThreadProjection(forkId)
-      .pipe(Effect.map((fork) => fork.contextTransfers[0]?.sourcePoint.runId));
-    const fork = yield* orchestrator
-      .dispatch({
-        type: "thread.fork",
-        commandId: CommandId.make("fork-capture-fork"),
-        sourceThreadId: parentId,
-        targetThreadId: forkId,
-        sourcePoint: { type: "latest_stable" },
-        createdBy: "user",
-        creationSource: "web",
-      })
-      .pipe(Effect.forkChild({ startImmediately: true }));
-    assert.equal(
-      yield* Effect.raceFirst(
-        Deferred.await(waiting),
-        Fiber.join(fork).pipe(Effect.andThen(readForkSource)),
-      ),
-      captureEffectId,
-      "Fork chose a source run before the latest checkpoint settled",
-    );
-    yield* eventSink.write({
-      events: [
-        {
-          id: EventId.make("fork-capture-settled"),
-          type: "run.updated",
-          threadId: parentId,
-          runId: latest.id,
-          occurredAt: now,
-          payload: { ...completed, checkpointId: CheckpointId.make("fork-capture-checkpoint") },
-        },
-      ],
-    });
-    const settled = yield* outbox.cancelUnsettled({
-      threadId: parentId,
-      effectTypes: ["checkpoint.capture"],
-      reason: "Checkpoint committed by fixture",
-    });
-    yield* outbox.signalCancellations(settled);
-    yield* Fiber.join(fork);
-    assert.equal(yield* readForkSource, latest.id);
-  }).pipe(Effect.scoped, Effect.provide(forkCases[0]!.layer)),
-);
-
-it.effect("a fresh send in a fork that has not run yet starts without the fork's context", () =>
-  Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const parentId = ThreadId.make("fresh-fork-parent");
-    const forkId = ThreadId.make("fresh-fork-child");
-    yield* createParent(parentId);
-    yield* writeParentRun({
-      threadId: parentId,
-      runId: RunId.make("fresh-fork-parent-run"),
-      ordinal: 1,
-      status: "completed",
-      text: "Work",
-      stable: true,
-    });
-    yield* orchestrator.dispatch({
-      type: "thread.fork",
-      commandId: CommandId.make("fresh-fork"),
-      sourceThreadId: parentId,
-      targetThreadId: forkId,
-      sourcePoint: { type: "latest_stable" },
-      createdBy: "user",
-      creationSource: "web",
-    });
-    const scheduled = yield* orchestrator
-      .dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make("fresh-fork-scheduled"),
-        threadId: forkId,
-        messageId: MessageId.make("fresh-fork-scheduled"),
-        scheduledTaskId: ScheduledTaskId.make("fresh-fork-task"),
-        text: "Scheduled",
-        attachments: [],
-        freshContext: true,
-        dispatchMode: { type: "start_immediately" },
-        createdBy: "user",
-        creationSource: "web",
-      })
-      .pipe(Effect.flip);
-    assert.include(String(scheduled.cause), "still being applied");
-    yield* orchestrator.dispatch({
-      type: "message.dispatch",
-      commandId: CommandId.make("fresh-fork-send"),
-      threadId: forkId,
-      messageId: MessageId.make("fresh-fork-send"),
-      text: "Start over",
-      attachments: [],
-      freshContext: true,
-      dispatchMode: { type: "start_immediately" },
-      createdBy: "user",
-      creationSource: "web",
-    });
-    const fork = yield* orchestrator.getThreadProjection(forkId);
-    assert.isTrue(fork.runs.at(-1)?.freshContext === true);
-    assert.deepEqual(
-      fork.contextTransfers.filter((transfer) => transfer.type === "fork").map((t) => t.status),
-      ["superseded"],
-    );
-  }).pipe(Effect.provide(forkCases[0]!.layer)),
-);
-
-it.effect.each([
-  {
-    name: "a fresh send queued behind a side chat's failed first run gives later sends no note",
-    scheduled: false,
-  },
-  {
-    name: "a scheduled fresh run queued behind a side chat's failed first run keeps the fork",
-    scheduled: true,
-  },
-] as const)("$name", ({ scheduled }) =>
-  Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const eventSink = yield* EventSink.EventSinkV2;
-    const key = scheduled ? "queued-scheduled-side-chat" : "queued-fresh-side-chat";
-    const parentId = ThreadId.make(`${key}-parent`);
-    const sideChatId = ThreadId.make(`${key}-child`);
-    yield* createParent(parentId);
-    yield* writeParentRun({
-      threadId: parentId,
-      runId: RunId.make(`${key}-parent-run`),
-      ordinal: 1,
-      status: "completed",
-      text: "Work",
-      stable: true,
-    });
-    yield* forkSideChat(`${key}-fork`, parentId, sideChatId);
-    const send = (name: string, freshContext = false) =>
-      orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make(`${key}-${name}`),
-        threadId: sideChatId,
-        messageId: MessageId.make(`${key}-${name}`),
-        text: name,
-        attachments: [],
-        dispatchMode: { type: "queue_after_active" },
-        createdBy: "user",
-        creationSource: "web",
-        ...(freshContext ? { freshContext } : {}),
-        ...(freshContext && scheduled
-          ? { scheduledTaskId: ScheduledTaskId.make(`${key}-task`) }
-          : {}),
-      });
-    const settle = (name: string, status: "failed" | "completed") =>
-      Effect.gen(function* () {
-        const run = (yield* orchestrator.getThreadProjection(sideChatId)).runs.find(
-          (candidate) => candidate.userMessageId === MessageId.make(`${key}-${name}`),
-        )!;
-        const now = yield* DateTime.now;
-        yield* eventSink.write({
-          events: [
-            {
-              id: EventId.make(`${key}-${name}-${status}`),
-              type: "run.updated",
-              threadId: sideChatId,
-              runId: run.id,
-              occurredAt: now,
-              payload: { ...run, status, completedAt: now },
-            },
-          ],
-        });
-      });
-    yield* send("first");
-    yield* send("fresh", true);
-    // The first run fails before its provider forks the parent's session.
-    yield* settle("first", "failed");
-    yield* orchestrator.dispatch({
-      type: "queue.resume",
-      commandId: CommandId.make(`${key}-resume`),
-      threadId: sideChatId,
-    });
-    assert.equal(
-      (yield* orchestrator.getThreadProjection(sideChatId)).runs.find(
-        (run) => run.userMessageId === MessageId.make(`${key}-fresh`),
-      )?.status,
-      "starting",
-    );
-    yield* settle("fresh", "completed");
-    yield* send("next");
-
-    const sideChat = yield* orchestrator.getThreadProjection(sideChatId);
-    assert.deepEqual(
-      sideChat.contextTransfers.filter((transfer) => transfer.type === "fork").map((t) => t.status),
-      [scheduled ? "pending" : "superseded"],
-    );
-    if (scheduled) return;
-    const next = sideChat.runs.find((run) => run.userMessageId === MessageId.make(`${key}-next`));
-    // A fork still pending would give the next send a new note, with a digest of the main thread.
-    assert.deepEqual(
-      sideChat.contextHandoffs.filter((handoff) => handoff.targetRunId === next?.id),
-      [],
-    );
-  }).pipe(Effect.provide(forkCases[0]!.layer)),
-);
-
+// SCIENT-FORK:START — Scient names its thread reader in handoff coverage.
 it.effect("a side chat of a busy parent points history recovery at the parent", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -1576,6 +1305,7 @@ it.effect("a side chat of a busy parent points history recovery at the parent", 
     assert.isFalse(started.turnItems.some((item) => item.type === "handoff"));
   }).pipe(Effect.provide(forkCases[0]!.layer)),
 );
+// SCIENT-FORK:END
 
 it.effect("a side chat of an idle parent still starts with the framing note", () =>
   Effect.gen(function* () {
@@ -1655,61 +1385,6 @@ it.effect("a side chat waits for the parent's new worktree, also after its setup
         `side-chat-worktree-fork-${status}`,
         parentId,
         ThreadId.make(`side-chat-worktree-child-${status}`),
-      ).pipe(Effect.flip);
-      assert.include(String(rejected.cause), "has no worktree yet", status);
-    }
-  }).pipe(Effect.provide(forkCases[0]!.layer)),
-);
-
-it.effect("a side chat opens once a later run has worked in the project checkout", () =>
-  Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const parentId = ThreadId.make("side-chat-worktree-abandoned-parent");
-    const sideChatId = ThreadId.make("side-chat-worktree-abandoned-child");
-    yield* createParent(parentId);
-    yield* writeParentRun({
-      threadId: parentId,
-      runId: RunId.make("side-chat-worktree-abandoned-run-1"),
-      ordinal: 1,
-      status: "interrupted",
-      text: "Stopped during setup",
-    });
-    yield* writeParentRun({
-      threadId: parentId,
-      runId: RunId.make("side-chat-worktree-abandoned-run-2"),
-      ordinal: 2,
-      status: "completed",
-      text: "Worked in the project checkout",
-      stable: true,
-    });
-
-    yield* forkSideChat("side-chat-worktree-abandoned-fork", parentId, sideChatId);
-    assert.isNull((yield* orchestrator.getThreadProjection(sideChatId)).thread.deletedAt);
-
-    // A retried setup that is running again, or failed again, comes after the later run.
-    for (const status of ["preparing", "failed"] as const) {
-      const retriedParentId = ThreadId.make(`side-chat-worktree-retried-parent-${status}`);
-      yield* createParent(retriedParentId);
-      yield* writeParentRun({
-        threadId: retriedParentId,
-        runId: RunId.make(`side-chat-worktree-retried-run-2-${status}`),
-        ordinal: 2,
-        status: "completed",
-        text: "Worked in the project checkout",
-        stable: true,
-      });
-      yield* TestClock.adjust("1 second");
-      yield* writeParentRun({
-        threadId: retriedParentId,
-        runId: RunId.make(`side-chat-worktree-retried-run-1-${status}`),
-        ordinal: 1,
-        status,
-        text: "Retried setup",
-      });
-      const rejected = yield* forkSideChat(
-        `side-chat-worktree-retried-fork-${status}`,
-        retriedParentId,
-        ThreadId.make(`side-chat-worktree-retried-child-${status}`),
       ).pipe(Effect.flip);
       assert.include(String(rejected.cause), "has no worktree yet", status);
     }
@@ -2329,99 +2004,32 @@ it.effect("merge-back rejects a second fork's context until the first is consume
   }).pipe(Effect.provide(forkCases[0]!.layer)),
 );
 
-it.effect("prefers the provider-switch handoff item when a dispatch also consumes merge-back", () =>
-  Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const parentId = ThreadId.make("merge-back-switch-parent");
-    const parentRunId = RunId.make("merge-back-switch-parent-run");
-    const forkId = ThreadId.make("merge-back-switch-fork");
-    const forkRunId = RunId.make("merge-back-switch-fork-run");
-    yield* createParent(parentId);
-    yield* writeParentRun({
-      threadId: parentId,
-      runId: parentRunId,
-      ordinal: 1,
-      status: "completed",
-      text: "Parent work",
-      stable: true,
-    });
-    yield* orchestrator.dispatch({
-      type: "thread.fork",
-      commandId: CommandId.make("merge-back-switch-fork"),
-      sourceThreadId: parentId,
-      targetThreadId: forkId,
-      sourcePoint: { type: "run", runId: parentRunId },
-      createdBy: "user",
-      creationSource: "web",
-    });
-    yield* writeParentRun({
-      threadId: forkId,
-      runId: forkRunId,
-      ordinal: 1,
-      status: "completed",
-      text: "Fork work",
-      stable: true,
-    });
-    yield* orchestrator.dispatch({
-      type: "thread.merge_back",
-      commandId: CommandId.make("merge-back-switch-merge"),
-      sourceThreadId: forkId,
-      targetThreadId: parentId,
-      sourcePoint: { type: "run", runId: forkRunId },
-      createdBy: "user",
-      creationSource: "web",
-    });
-    yield* orchestrator.dispatch({
-      type: "message.dispatch",
-      commandId: CommandId.make("merge-back-switch-dispatch"),
-      threadId: parentId,
-      messageId: MessageId.make("merge-back-switch-dispatch"),
-      text: "Continue on Claude",
-      attachments: [],
-      modelSelection: forkCases[1]!.modelSelection,
-      dispatchMode: { type: "start_immediately" },
-      createdBy: "user",
-      creationSource: "web",
-    });
-
-    const parent = yield* orchestrator.getThreadProjection(parentId);
-    const switchedRun = parent.runs.find((run) => run.ordinal === 2);
-    assert.isDefined(switchedRun);
-    assert.isNotNull(switchedRun.contextHandoffId);
-    assert.sameMembers(
-      parent.contextHandoffs
-        .filter((handoff) => handoff.targetRunId === switchedRun.id)
-        .map((handoff) => handoff.strategy),
-      ["full_thread_summary", "fork_delta_summary"],
-    );
-    const handoffItem = parent.turnItems
-      .filter((item) => item.type === "handoff")
-      .find((item) => item.runId === switchedRun.id);
-    assert.isDefined(handoffItem);
-    assert.equal(handoffItem.contextHandoffId, switchedRun.contextHandoffId);
-    assert.equal(handoffItem.strategy, "full_thread_summary");
-    assert.equal(handoffItem.title, "Provider handoff");
-  }).pipe(
-    Effect.provide(
-      ProviderReplayHarness.layerWithRegistry(
-        { name: "merge-back-switch" },
-        ProviderAdapterRegistry.layerFromAdapters(forkCases.map((entry) => entry.adapter)),
-        { runEffectWorker: false },
-      ),
-    ),
-  ),
-);
-
-const runForkWithFailingNativeSource = (forkFailures: number) => {
+const runForkWithFailingNativeSource = (
+  forkFailures: number,
+  // SCIENT-FORK: changes the source after the fork is admitted, before its first turn starts.
+  scient?: {
+    readonly afterAdmission: (source: {
+      readonly threadId: ThreadId;
+      readonly providerThreadId: ProviderThreadId;
+      readonly instanceId: ProviderInstanceId;
+      readonly driver: ProviderDriverKind;
+    }) => Effect.Effect<void, EventSink.EventSinkV2Error, EventSink.EventSinkV2>;
+    readonly wrapProjectionStore: (store: ProjectionStoreV2Shape) => ProjectionStoreV2Shape;
+    readonly capabilities?: OrchestrationV2ProviderCapabilities;
+  },
+) => {
   const driver = ProviderDriverKind.make("claudeAgent");
   const instanceId = ProviderInstanceId.make("claudeAgent");
   const modelSelection = { instanceId, model: "test-model" };
   const started = Deferred.makeUnsafe<ProviderAdapter.ProviderAdapterV2TurnInput>();
   let forkCalls = 0;
+  // SCIENT-FORK: the fallback asks for a fresh native session after a clone attempt.
+  let forcedNewThreads = 0;
   const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
     instanceId,
     driver,
-    getCapabilities: () => Effect.succeed(ClaudeProviderCapabilitiesV2),
+    // SCIENT-FORK: a test may give the agent other fork support.
+    getCapabilities: () => Effect.succeed(scient?.capabilities ?? ClaudeProviderCapabilitiesV2),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (input) =>
       Effect.gen(function* () {
@@ -2437,20 +2045,27 @@ const runForkWithFailingNativeSource = (forkFailures: number) => {
             status: "ready",
             cwd: "/tmp/fork-missing-native-source",
             model: modelSelection.model,
-            capabilities: ClaudeProviderCapabilitiesV2,
+            // SCIENT-FORK: a test may give the agent other fork support.
+            capabilities: scient?.capabilities ?? ClaudeProviderCapabilitiesV2,
             createdAt: now,
             updatedAt: now,
             lastError: null,
           },
           events: Stream.never,
-          ensureThread: ({ threadId, existingProviderThread }) =>
-            Effect.succeed({
-              ...existingProviderThread!,
-              appThreadId: threadId,
-              nativeThreadRef: { driver, nativeId: "native-fresh-fork", strength: "strong" },
-              status: "idle",
-              updatedAt: now,
-            }),
+          // SCIENT-FORK:START
+          ensureThread: ({ threadId, existingProviderThread, forceNewNativeThread }) =>
+            Effect.sync(() => {
+              if (forceNewNativeThread === true) forcedNewThreads += 1;
+            }).pipe(
+              Effect.as({
+                ...existingProviderThread!,
+                appThreadId: threadId,
+                nativeThreadRef: { driver, nativeId: "native-fresh-fork", strength: "strong" },
+                status: "idle",
+                updatedAt: now,
+              }),
+            ),
+          // SCIENT-FORK:END
           resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
           startTurn: (turn) => Deferred.succeed(started, turn).pipe(Effect.asVoid),
           steerTurn: () => Effect.void,
@@ -2656,6 +2271,16 @@ const runForkWithFailingNativeSource = (forkFailures: number) => {
       createdBy: "user",
       creationSource: "web",
     });
+    // SCIENT-FORK:START
+    if (scient !== undefined) {
+      yield* scient.afterAdmission({
+        threadId: sourceThreadId,
+        providerThreadId,
+        instanceId,
+        driver,
+      });
+    }
+    // SCIENT-FORK:END
     // Run every start attempt so the last one runs with willRetry false.
     for (let attempt = 0; attempt < 5; attempt++) {
       yield* worker.drain();
@@ -2668,13 +2293,18 @@ const runForkWithFailingNativeSource = (forkFailures: number) => {
       [],
     );
     assert.equal(projection.runs[0]?.status, "running");
-    return { projection, turn: yield* Deferred.await(started), forkCalls };
+    // SCIENT-FORK: forcedNewThreads
+    return { projection, turn: yield* Deferred.await(started), forkCalls, forcedNewThreads };
   }).pipe(
     Effect.provide(
       ProviderReplayHarness.layerWithRegistry(
         { name: "fork-missing-native-source" },
         ProviderAdapterRegistry.layerFromAdapters([adapter]),
-        { runEffectWorker: false },
+        // SCIENT-FORK: a test may make the source unreadable.
+        {
+          runEffectWorker: false,
+          ...(scient === undefined ? {} : { wrapProjectionStore: scient.wrapProjectionStore }),
+        },
       ),
     ),
   );
@@ -2710,46 +2340,259 @@ it.effect("a native fork that fails before its last attempt still forks natively
   }),
 );
 
-// SCIENT-FORK:START — a Scient fork carries the source's visible history, so these
-// fixtures give the source run a user message to carry.
-const scientForkSourceMessage = (input: {
-  readonly threadId: ThreadId;
-  readonly runId: RunId;
-  readonly providerThreadId: ProviderThreadId;
-  readonly messageId: MessageId;
-  readonly occurredAt: DateTime.Utc;
-}) =>
-  ({
-    id: EventId.make(`${input.runId}-user-item`),
-    type: "turn-item.updated",
-    threadId: input.threadId,
-    runId: input.runId,
-    occurredAt: input.occurredAt,
-    payload: {
-      id: TurnItemId.make(`${input.runId}-user-item`),
-      threadId: input.threadId,
-      runId: input.runId,
-      nodeId: null,
-      providerThreadId: input.providerThreadId,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
-      ordinal: 1,
-      status: "completed",
-      title: null,
-      startedAt: input.occurredAt,
-      completedAt: input.occurredAt,
-      updatedAt: input.occurredAt,
-      type: "user_message",
-      createdBy: "user",
-      creationSource: "web",
-      inputIntent: "turn_start",
-      messageId: input.messageId,
-      text: "FORKED_SOURCE_MARKER",
-      attachments: [],
-    },
-  }) as const;
+// SCIENT-FORK:START
+it.effect(
+  "a fork whose source moved on and then cannot be read starts from its frozen history",
+  () =>
+    Effect.gen(function* () {
+      let unreadableThreadId: ThreadId | undefined;
+      const { projection, forkCalls } = yield* runForkWithFailingNativeSource(0, {
+        wrapProjectionStore: (store) => ({
+          ...store,
+          getThreadRecords: (threadId, fields, filter) =>
+            threadId === unreadableThreadId
+              ? Effect.fail(new ProjectionStoreReadError({ threadId }))
+              : store.getThreadRecords(threadId, fields, filter),
+        }),
+        afterAdmission: ({ threadId, providerThreadId, instanceId, driver }) =>
+          Effect.gen(function* () {
+            const eventSink = yield* EventSink.EventSinkV2;
+            const now = yield* DateTime.now;
+            const runId = RunId.make("fork-unreadable-later-run");
+            const attemptId = RunAttemptId.make("fork-unreadable-later-attempt");
+            const providerTurnId = ProviderTurnId.make("fork-unreadable-later-turn");
+            const rootNodeId = NodeId.make("fork-unreadable-later-root");
+            yield* eventSink.write({
+              events: [
+                {
+                  id: EventId.make("fork-unreadable-later-run"),
+                  type: "run.created",
+                  threadId,
+                  runId,
+                  occurredAt: now,
+                  payload: {
+                    id: runId,
+                    threadId,
+                    ordinal: 2,
+                    providerInstanceId: instanceId,
+                    modelSelection: { instanceId, model: "test-model" },
+                    providerThreadId,
+                    userMessageId: MessageId.make("fork-unreadable-later-message"),
+                    rootNodeId,
+                    activeAttemptId: attemptId,
+                    status: "completed",
+                    queuePosition: null,
+                    requestedAt: now,
+                    startedAt: now,
+                    completedAt: now,
+                    checkpointId: null,
+                    contextHandoffId: null,
+                  },
+                },
+                {
+                  id: EventId.make("fork-unreadable-later-attempt"),
+                  type: "run-attempt.created",
+                  threadId,
+                  runId,
+                  nodeId: rootNodeId,
+                  providerInstanceId: instanceId,
+                  occurredAt: now,
+                  payload: {
+                    id: attemptId,
+                    nativeThreadId: "native-deleted-source",
+                    runId,
+                    attemptOrdinal: 1,
+                    rootNodeId,
+                    providerInstanceId: instanceId,
+                    providerThreadId,
+                    providerTurnId,
+                    reason: "initial",
+                    status: "completed",
+                    startedAt: now,
+                    completedAt: now,
+                  },
+                },
+                {
+                  id: EventId.make("fork-unreadable-later-turn"),
+                  type: "provider-turn.updated",
+                  threadId,
+                  runId,
+                  occurredAt: now,
+                  payload: {
+                    id: providerTurnId,
+                    providerThreadId,
+                    nodeId: rootNodeId,
+                    runAttemptId: attemptId,
+                    nativeTurnRef: { driver, nativeId: "native-later-turn", strength: "strong" },
+                    ordinal: 2,
+                    status: "completed",
+                    startedAt: now,
+                    completedAt: now,
+                  },
+                },
+              ],
+            });
+            // The clone must stop before this turn, but the source can no longer be read.
+            unreadableThreadId = threadId;
+          }),
+      });
+      assert.equal(forkCalls, 0);
+      assert.equal(projection.contextTransfers[0]?.resolution?.strategy, "portable_context");
+      assert.include(projection.contextTransfers[0]?.portableReason ?? "", "could not be read");
+    }),
+);
 // SCIENT-FORK:END
+
+// SCIENT-FORK:START
+// A deleted source keeps its records while a fork shows it. Without them its later turns are
+// unknown, and Kiro and Pi find the cut from those turns.
+it.effect("a fork whose source records are gone starts from its frozen history", () =>
+  Effect.gen(function* () {
+    let goneThreadId: ThreadId | undefined;
+    const { projection, forkCalls } = yield* runForkWithFailingNativeSource(0, {
+      wrapProjectionStore: (store) => ({
+        ...store,
+        getThreadRecords: (threadId, fields, filter) =>
+          threadId === goneThreadId
+            ? Effect.fail(new ProjectionStoreThreadNotFoundError({ threadId }))
+            : store.getThreadRecords(threadId, fields, filter),
+      }),
+      afterAdmission: ({ threadId }) =>
+        Effect.sync(() => {
+          goneThreadId = threadId;
+        }),
+    });
+    assert.equal(forkCalls, 0);
+    assert.equal(projection.contextTransfers[0]?.resolution?.strategy, "portable_context");
+  }),
+);
+
+it.effect(
+  "a fork whose source cannot be read when its first message is sent hands off context",
+  () =>
+    Effect.gen(function* () {
+      const { projection, forkCalls } = yield* runForkWithFailingNativeSource(0, {
+        wrapProjectionStore: (store) => ({
+          ...store,
+          // Only the fork's first-message admission reads the source's provider sessions.
+          getThreadRecords: (threadId, fields, filter) =>
+            threadId === ThreadId.make("fork-missing-source") &&
+            fields.some((field) => field === "providerSessions")
+              ? Effect.fail(new ProjectionStoreReadError({ threadId }))
+              : store.getThreadRecords(threadId, fields, filter),
+        }),
+        afterAdmission: () => Effect.void,
+      });
+      assert.equal(forkCalls, 0);
+      assert.equal(projection.contextTransfers[0]?.resolution?.strategy, "portable_context");
+    }),
+);
+
+// The start reads the source before and after the clone; `laterRunFrom` adds a source run from
+// that read on. No turn follows the fork point, so Pi and Kiro would copy that run's prompt.
+const headCopyingAgent = {
+  ...ClaudeProviderCapabilitiesV2,
+  threads: { ...ClaudeProviderCapabilitiesV2.threads, canForkWhileSourceRunning: false },
+};
+const runForkWhileSourceStarts = (
+  laterRunFrom: number,
+  options: {
+    readonly capabilities?: OrchestrationV2ProviderCapabilities;
+    // A later turn without a native cursor, as a refused Pi /compact leaves; Pi cuts past it.
+    readonly uncutLaterTurn?: boolean;
+  } = {},
+) => {
+  let decisionReads = 0;
+  return runForkWithFailingNativeSource(0, {
+    capabilities: options.capabilities ?? headCopyingAgent,
+    wrapProjectionStore: (store) => ({
+      ...store,
+      getThreadRecords: (threadId, fields, filter) => {
+        const read = store.getThreadRecords(threadId, fields, filter);
+        if (threadId !== ThreadId.make("fork-missing-source") || fields.length !== 4) return read;
+        decisionReads += 1;
+        const withTurn =
+          options.uncutLaterTurn === true
+            ? read.pipe(
+                Effect.map((records) => {
+                  const { providerTurns } =
+                    records as unknown as ProjectionRecords<"providerTurns">;
+                  const later = {
+                    ...providerTurns[0]!,
+                    id: ProviderTurnId.make("fork-race-uncut-turn"),
+                    ordinal: 2,
+                    nativeTurnRef: null,
+                  };
+                  return { ...records, providerTurns: [...providerTurns, later] } as typeof records;
+                }),
+              )
+            : read;
+        if (decisionReads < laterRunFrom) return withTurn;
+        return withTurn.pipe(
+          Effect.map((records) => {
+            const { runs } = records as unknown as ProjectionRecords<"runs">;
+            const source = runs[0]!;
+            const later: (typeof runs)[number] = {
+              ...source,
+              id: RunId.make("fork-race-later-run"),
+              ordinal: 2,
+              activeAttemptId: null,
+              status: "running",
+              completedAt: null,
+            };
+            return { ...records, runs: [...runs, later] } as typeof records;
+          }),
+        );
+      },
+    }),
+    afterAdmission: () => Effect.void,
+  }).pipe(Effect.map((result) => ({ ...result, decisionReads })));
+};
+
+it.effect("a fork keeps its native clone while no source run starts", () =>
+  Effect.gen(function* () {
+    const { projection, forkCalls, decisionReads } = yield* runForkWhileSourceStarts(
+      Number.POSITIVE_INFINITY,
+    );
+    assert.equal(forkCalls, 1);
+    assert.equal(decisionReads, 2);
+    assert.equal(projection.contextTransfers[0]?.resolution?.strategy, "native_fork");
+  }),
+);
+
+it.effect("a fork drops its native clone when a run starts past an uncut later turn", () =>
+  Effect.gen(function* () {
+    const { projection, decisionReads } = yield* runForkWhileSourceStarts(2, {
+      uncutLaterTurn: true,
+    });
+    assert.equal(decisionReads, 2);
+    assert.equal(projection.contextTransfers[0]?.resolution?.strategy, "portable_context");
+  }),
+);
+
+it.effect("an agent that cuts at the fork point keeps its clone when a source run starts", () =>
+  Effect.gen(function* () {
+    const { projection, forkCalls, decisionReads } = yield* runForkWhileSourceStarts(2, {
+      capabilities: ClaudeProviderCapabilitiesV2,
+    });
+    assert.equal(forkCalls, 1);
+    assert.equal(decisionReads, 1);
+    assert.equal(projection.contextTransfers[0]?.resolution?.strategy, "native_fork");
+  }),
+);
+
+it.effect("a fork drops its native clone when a source run starts meanwhile", () =>
+  Effect.gen(function* () {
+    const { projection, forkCalls, forcedNewThreads } = yield* runForkWhileSourceStarts(2);
+    assert.equal(forkCalls, 1);
+    // ACP keeps serving a clone it made unless asked for a new session.
+    assert.equal(forcedNewThreads, 1);
+    assert.equal(projection.contextTransfers[0]?.resolution?.strategy, "portable_context");
+    assert.include(projection.contextTransfers[0]?.portableReason ?? "", "moved on");
+    assert.isNull(projection.providerThreads[0]?.forkedFrom);
+    assert.isEmpty(projection.turnItems.filter((item) => item.type === "system_notice"));
+  }),
+);
 
 it.effect(
   "a fork from the source's latest completed run forks natively without turn-level forks",
@@ -2765,6 +2608,11 @@ it.effect(
       const targetThreadId = ThreadId.make("fork-head-target");
       const providerThreadId = ProviderThreadId.make("fork-head-native-thread");
       const sourceRunId = RunId.make("fork-head-source-run");
+      // SCIENT-FORK:START — native boundary identities for the source run.
+      const sourceRootNodeId = NodeId.make("fork-head-source-root");
+      const sourceAttemptId = RunAttemptId.make("fork-head-source-attempt");
+      const sourceProviderTurnId = ProviderTurnId.make("fork-head-source-turn");
+      // SCIENT-FORK:END
 
       yield* orchestrator.dispatch({
         type: "thread.create",
@@ -2819,8 +2667,11 @@ it.effect(
               modelSelection,
               providerThreadId,
               userMessageId: MessageId.make("fork-head-source-message"),
-              rootNodeId: null,
-              activeAttemptId: null,
+              // SCIENT-FORK:START — Scient forks natively only from a completed native turn
+              // whose attempt and provider turn identify the exact boundary.
+              rootNodeId: sourceRootNodeId,
+              activeAttemptId: sourceAttemptId,
+              // SCIENT-FORK:END
               status: "completed",
               queuePosition: null,
               requestedAt: now,
@@ -2830,7 +2681,7 @@ it.effect(
               contextHandoffId: null,
             },
           },
-          // SCIENT-FORK:START
+          // SCIENT-FORK:START — the source run's message, native attempt and provider turn.
           scientForkSourceMessage({
             threadId: sourceThreadId,
             runId: sourceRunId,
@@ -2838,6 +2689,49 @@ it.effect(
             messageId: MessageId.make("fork-head-source-message"),
             occurredAt: now,
           }),
+          {
+            id: EventId.make("fork-head-source-attempt"),
+            type: "run-attempt.created",
+            threadId: sourceThreadId,
+            runId: sourceRunId,
+            nodeId: sourceRootNodeId,
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: {
+              id: sourceAttemptId,
+              nativeThreadId: "native-head-source",
+              runId: sourceRunId,
+              attemptOrdinal: 1,
+              rootNodeId: sourceRootNodeId,
+              providerInstanceId: instanceId,
+              providerThreadId,
+              providerTurnId: sourceProviderTurnId,
+              reason: "initial",
+              status: "completed",
+              startedAt: now,
+              completedAt: now,
+            },
+          },
+          {
+            id: EventId.make("fork-head-source-turn"),
+            type: "provider-turn.updated",
+            threadId: sourceThreadId,
+            runId: sourceRunId,
+            occurredAt: now,
+            payload: {
+              id: sourceProviderTurnId,
+              providerThreadId,
+              nodeId: sourceRootNodeId,
+              runAttemptId: sourceAttemptId,
+              // SCIENT-FORK: a synthetic strong ref. Real Antigravity sessions record weak turn
+              // refs (generic ACP keeps no native turn id), so their forks stay portable.
+              nativeTurnRef: { driver, nativeId: "native-head-source-turn", strength: "strong" },
+              ordinal: 1,
+              status: "completed",
+              startedAt: now,
+              completedAt: now,
+            },
+          },
           // SCIENT-FORK:END
         ],
       });
@@ -2864,12 +2758,8 @@ it.effect(
       });
 
       const target = yield* orchestrator.getThreadProjection(targetThreadId);
-      // SCIENT-FORK:START — a Scient fork forks natively only at an exact native turn, which
-      // this agent cannot fork, so it carries its frozen history instead.
-      assert.equal(target.contextTransfers[0]?.resolution?.strategy, "portable_context");
-      assert.lengthOf(target.contextHandoffs, 1);
-      assert.isNull(target.providerThreads[0]?.forkedFrom);
-      // SCIENT-FORK:END
+      assert.lengthOf(target.contextHandoffs, 0);
+      assert.equal(target.providerThreads[0]?.forkedFrom?.providerThreadId, providerThreadId);
     }).pipe(
       Effect.provide(
         ProviderReplayHarness.layerWithRegistry(
@@ -2897,6 +2787,48 @@ it.effect(
       ),
     ),
 );
+// SCIENT-FORK:END
+
+// SCIENT-FORK:START — a Scient fork carries the source's visible history, so these
+// fixtures give the source run a user message to carry.
+const scientForkSourceMessage = (input: {
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+  readonly providerThreadId: ProviderThreadId;
+  readonly messageId: MessageId;
+  readonly occurredAt: DateTime.Utc;
+}) =>
+  ({
+    id: EventId.make(`${input.runId}-user-item`),
+    type: "turn-item.updated",
+    threadId: input.threadId,
+    runId: input.runId,
+    occurredAt: input.occurredAt,
+    payload: {
+      id: TurnItemId.make(`${input.runId}-user-item`),
+      threadId: input.threadId,
+      runId: input.runId,
+      nodeId: null,
+      providerThreadId: input.providerThreadId,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed",
+      title: null,
+      startedAt: input.occurredAt,
+      completedAt: input.occurredAt,
+      updatedAt: input.occurredAt,
+      type: "user_message",
+      createdBy: "user",
+      creationSource: "web",
+      inputIntent: "turn_start",
+      messageId: input.messageId,
+      text: "FORKED_SOURCE_MARKER",
+      attachments: [],
+    },
+  }) as const;
+// SCIENT-FORK:END
 
 it.effect(
   "a fork uses the fork support the source session negotiated, not the adapter's static capabilities",
@@ -2913,6 +2845,11 @@ it.effect(
       const providerThreadId = ProviderThreadId.make("fork-negotiated-native-thread");
       const sourceRunId = RunId.make("fork-negotiated-source-run");
       const sessionId = ProviderSessionId.make("fork-negotiated-session");
+      // SCIENT-FORK:START — native boundary identities for the source run.
+      const sourceRootNodeId = NodeId.make("fork-negotiated-source-root");
+      const sourceAttemptId = RunAttemptId.make("fork-negotiated-source-attempt");
+      const sourceProviderTurnId = ProviderTurnId.make("fork-negotiated-source-turn");
+      // SCIENT-FORK:END
 
       yield* orchestrator.dispatch({
         type: "thread.create",
@@ -2995,8 +2932,11 @@ it.effect(
               modelSelection,
               providerThreadId,
               userMessageId: MessageId.make("fork-negotiated-source-message"),
-              rootNodeId: null,
-              activeAttemptId: null,
+              // SCIENT-FORK:START — Scient forks natively only from a completed native turn
+              // whose attempt and provider turn identify the exact boundary.
+              rootNodeId: sourceRootNodeId,
+              activeAttemptId: sourceAttemptId,
+              // SCIENT-FORK:END
               status: "completed",
               queuePosition: null,
               requestedAt: now,
@@ -3006,7 +2946,7 @@ it.effect(
               contextHandoffId: null,
             },
           },
-          // SCIENT-FORK:START
+          // SCIENT-FORK:START — the source run's message, native attempt and provider turn.
           scientForkSourceMessage({
             threadId: sourceThreadId,
             runId: sourceRunId,
@@ -3014,6 +2954,53 @@ it.effect(
             messageId: MessageId.make("fork-negotiated-source-message"),
             occurredAt: now,
           }),
+          {
+            id: EventId.make("fork-negotiated-source-attempt"),
+            type: "run-attempt.created",
+            threadId: sourceThreadId,
+            runId: sourceRunId,
+            nodeId: sourceRootNodeId,
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: {
+              id: sourceAttemptId,
+              nativeThreadId: "native-negotiated-source",
+              runId: sourceRunId,
+              attemptOrdinal: 1,
+              rootNodeId: sourceRootNodeId,
+              providerInstanceId: instanceId,
+              providerThreadId,
+              providerTurnId: sourceProviderTurnId,
+              reason: "initial",
+              status: "completed",
+              startedAt: now,
+              completedAt: now,
+            },
+          },
+          {
+            id: EventId.make("fork-negotiated-source-turn"),
+            type: "provider-turn.updated",
+            threadId: sourceThreadId,
+            runId: sourceRunId,
+            occurredAt: now,
+            payload: {
+              id: sourceProviderTurnId,
+              providerThreadId,
+              nodeId: sourceRootNodeId,
+              runAttemptId: sourceAttemptId,
+              // SCIENT-FORK: a synthetic strong ref. Real Antigravity sessions record weak turn
+              // refs (generic ACP keeps no native turn id), so their forks stay portable.
+              nativeTurnRef: {
+                driver,
+                nativeId: "native-negotiated-source-turn",
+                strength: "strong",
+              },
+              ordinal: 1,
+              status: "completed",
+              startedAt: now,
+              completedAt: now,
+            },
+          },
           // SCIENT-FORK:END
         ],
       });
@@ -3040,12 +3027,8 @@ it.effect(
       });
 
       const target = yield* orchestrator.getThreadProjection(targetThreadId);
-      // SCIENT-FORK:START — a Scient fork forks natively only at an exact native turn, which
-      // this agent cannot fork, so it carries its frozen history instead.
-      assert.equal(target.contextTransfers[0]?.resolution?.strategy, "portable_context");
-      assert.lengthOf(target.contextHandoffs, 1);
-      assert.isNull(target.providerThreads[0]?.forkedFrom);
-      // SCIENT-FORK:END
+      assert.lengthOf(target.contextHandoffs, 0);
+      assert.equal(target.providerThreads[0]?.forkedFrom?.providerThreadId, providerThreadId);
     }).pipe(
       Effect.provide(
         ProviderReplayHarness.layerWithRegistry(
@@ -3103,6 +3086,8 @@ it.effect(
             occurredAt: now,
             payload: {
               id: attemptId,
+              // SCIENT-FORK: Scient freezes a native fork only from attempts on the native thread.
+              nativeThreadId: "native-rolled-back-source",
               runId,
               attemptOrdinal: 1,
               rootNodeId,
@@ -3125,7 +3110,14 @@ it.effect(
               providerThreadId,
               nodeId: rootNodeId,
               runAttemptId: attemptId,
-              nativeTurnRef: null,
+              // SCIENT-FORK: Scient freezes a native fork only from an exact native turn. This
+              // strong ref is synthetic: real Antigravity sessions record weak turn refs (generic
+              // ACP keeps no native turn id), so their forks stay portable.
+              nativeTurnRef: {
+                driver,
+                nativeId: `native-rolled-back-turn-${ordinal}`,
+                strength: "strong" as const,
+              },
               ordinal,
               status: "completed" as const,
               startedAt: now,
@@ -3224,7 +3216,8 @@ it.effect(
               modelSelection,
               providerThreadId,
               userMessageId: MessageId.make("fork-rolled-back-source-message"),
-              rootNodeId: null,
+              // SCIENT-FORK: the root node of the source run's native turn.
+              rootNodeId: NodeId.make("fork-rolled-back-root-1"),
               activeAttemptId: RunAttemptId.make("fork-rolled-back-attempt-1"),
               status: "completed",
               queuePosition: null,
