@@ -19,6 +19,10 @@
       "types": "./src/scientOwnedProcessTree.ts",
       "import": "./src/scientOwnedProcessTree.ts"
     },
+    "./localeDirection": {
+      "types": "./src/localeDirection.ts",
+      "import": "./src/localeDirection.ts"
+    },
     "./scientAccountLinks": {
       "types": "./src/scientAccountLinks.ts",
       "import": "./src/scientAccountLinks.ts"

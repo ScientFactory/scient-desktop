@@ -1,0 +1,12 @@
+/*
+ * In a right-to-left interface, code, keyboard keys, sample output and diffs stay left to
+ * right, isolated from the Hebrew around them. An element under an explicit `dir` keeps the
+ * direction it was given: conversation and document content choose their own direction
+ * (scient-bidi.css). A left-to-right interface is not affected.
+ */
+@layer base {
+  :root[dir="rtl"] :is(pre, code, kbd, samp, diffs-container):not([dir], body [dir] *) {
+    direction: ltr;
+    unicode-bidi: isolate;
+  }
+}
