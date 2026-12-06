@@ -549,4 +549,144 @@ describe("Scient skill session planning", () => {
       ]);
     }),
   );
+
+  it.effect(
+    "filters disabledSkills and enabled native skill names case-insensitively and restores on re-enable",
+    () =>
+      Effect.gen(function* () {
+        const catalog: SkillCatalog = { releases: BUILT_IN_SKILL_RELEASES, diagnostics: [] };
+        const plannerLayer = ScientSkillSession.layer.pipe(
+          Layer.provide(
+            Layer.merge(
+              ScientSkillRegistry.layerFromCatalog(catalog, BUILT_IN_SKILL_DEFAULT_ACTIVE_BY_ID),
+              ScientSkillPolicy.layerFromSnapshot({
+                userSkills: [],
+                projectSkills: [],
+                trustedProjects: [],
+              }),
+            ),
+          ),
+        );
+        const planner = yield* ScientSkillSession.ScientSkillSessionPlanner.pipe(
+          Effect.provide(plannerLayer),
+        );
+
+        const filtered = yield* planner.resolve({
+          provider: ProviderDriverKind.make("codex"),
+          disabledSkills: ["Grill-Me"],
+          nativeSkillNames: ["REFERENCES"],
+        });
+        const filteredNames = filtered.skills.map((skill) => skill.name);
+        expect(filteredNames).not.toContain("grill-me");
+        expect(filteredNames).not.toContain("references");
+        expect(filteredNames).toContain("latex-authoring");
+        expect([...filtered.releases.values()].map((release) => release.name)).not.toContain(
+          "grill-me",
+        );
+        expect([...filtered.releases.values()].map((release) => release.name)).not.toContain(
+          "references",
+        );
+
+        const reenabled = yield* planner.resolve({
+          provider: ProviderDriverKind.make("codex"),
+          disabledSkills: [],
+          nativeSkillNames: [],
+        });
+        const reenabledNames = reenabled.skills.map((skill) => skill.name);
+        expect(reenabledNames).toContain("grill-me");
+        expect(reenabledNames).toContain("references");
+      }),
+  );
+
+  it.effect(
+    "invalidates the project skill cache on nested SKILL.md edits and atomic folder replacements",
+    () =>
+      Effect.gen(function* () {
+        const projectRoot = yield* Effect.promise(() => fixture("scient-project-cache-"));
+        yield* Effect.promise(() => initializeScientProject({ root: projectRoot }));
+        yield* Effect.promise(() => writeOwnedProjectSkill(projectRoot, "project-method"));
+
+        const plannerLayer = ScientSkillSession.layer.pipe(
+          Layer.provide(
+            Layer.merge(
+              ScientSkillRegistry.layerFromCatalog({ releases: [], diagnostics: [] }),
+              ScientSkillPolicy.layerFromSnapshot({
+                userSkills: [],
+                projectSkills: [],
+                trustedProjects: [],
+              }),
+            ),
+          ),
+        );
+        const planner = yield* ScientSkillSession.ScientSkillSessionPlanner.pipe(
+          Effect.provide(plannerLayer),
+        );
+
+        const first = yield* planner.resolve({
+          provider: ProviderDriverKind.make("codex"),
+          projectRoot,
+        });
+        expect(first.skills).toEqual([
+          expect.objectContaining({
+            name: "project-method",
+            description: "Applies this project's reviewed method.",
+          }),
+        ]);
+        const cached = yield* planner.resolve({
+          provider: ProviderDriverKind.make("codex"),
+          projectRoot,
+        });
+        expect(cached.skills[0]?.releaseKey).toBe(first.skills[0]?.releaseKey);
+
+        // Nested SKILL.md edit (parent .scient/skills mtime does NOT change)
+        const skillFile = NodePath.join(
+          projectRoot,
+          ".scient",
+          "skills",
+          "project-method",
+          "SKILL.md",
+        );
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(
+            skillFile,
+            "---\nname: project-method\ndescription: Updated nested description for cache bust.\n---\n\n# Updated\n",
+            "utf8",
+          ),
+        );
+        const afterNestedEdit = yield* planner.resolve({
+          provider: ProviderDriverKind.make("codex"),
+          projectRoot,
+        });
+        expect(afterNestedEdit.skills[0]?.description).toBe(
+          "Updated nested description for cache bust.",
+        );
+        expect(afterNestedEdit.skills[0]?.releaseKey).not.toBe(first.skills[0]?.releaseKey);
+
+        // Atomic folder replacement (temp folder swapped into place, keeping identical file size)
+        const stagedDir = NodePath.join(projectRoot, ".scient", "staged-project-method");
+        const backupDir = NodePath.join(projectRoot, ".scient", "old-project-method");
+        const liveDir = NodePath.join(projectRoot, ".scient", "skills", "project-method");
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(stagedDir, { recursive: true });
+          await NodeFSP.writeFile(
+            NodePath.join(stagedDir, "SKILL.md"),
+            "---\nname: project-method\ndescription: Replaced atomic description for cache bust\n---\n\n# Replaced\n",
+            "utf8",
+          );
+          await NodeFSP.rename(liveDir, backupDir);
+          await NodeFSP.rename(stagedDir, liveDir);
+          await NodeFSP.rm(backupDir, { recursive: true, force: true });
+        });
+        const afterAtomicReplace = yield* planner.resolve({
+          provider: ProviderDriverKind.make("codex"),
+          projectRoot,
+        });
+        expect(afterAtomicReplace.skills[0]?.description).toBe(
+          "Replaced atomic description for cache bust",
+        );
+        expect(afterAtomicReplace.skills[0]?.releaseKey).not.toBe(
+          afterNestedEdit.skills[0]?.releaseKey,
+        );
+      }),
+  );
 });

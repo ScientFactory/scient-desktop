@@ -1,6 +1,54 @@
 import type { ServerSettings, ThreadToolOverrides } from "@t3tools/contracts";
+// SCIENT-FORK:START — native-skill eligibility helpers shared by server and composer.
+import {
+  isProviderWorkspaceSnapshotPending,
+  type ServerProvider,
+  type ServerProviderSkill,
+} from "@t3tools/contracts";
+// SCIENT-FORK:END
 
 import { mergeProjectDisabledSkills } from "./projectSettings.ts";
+
+// SCIENT-FORK:START — shared native-skill eligibility for both server turn scope and composer dedupe.
+function isGlobalNativeProviderSkill(skill: Pick<ServerProviderSkill, "scope">): boolean {
+  const normalizedScope = skill.scope?.trim().toLowerCase();
+  return (
+    normalizedScope !== "repo" &&
+    normalizedScope !== "repository" &&
+    normalizedScope !== "project" &&
+    normalizedScope !== "workspace" &&
+    normalizedScope !== "local"
+  );
+}
+
+/**
+ * Native provider skills proven for `(provider, cwd)` for Scient dedupe:
+ * complete workspace snapshot -> snapshot skills; pending or absent -> global-scope skills only.
+ */
+function resolveProvenNativeProviderSkillsForCwd(
+  provider: ServerProvider | null | undefined,
+  cwd: string | null | undefined,
+): ReadonlyArray<ServerProviderSkill> {
+  if (!provider) return [];
+  const snapshot = cwd
+    ? provider.workspaceSnapshots?.find((entry) => entry.cwd === cwd)
+    : undefined;
+  if (snapshot !== undefined && !isProviderWorkspaceSnapshotPending(snapshot)) {
+    return snapshot.skills;
+  }
+  return provider.skills.filter(isGlobalNativeProviderSkill);
+}
+
+/** Enabled native skill names proven for `(provider, cwd)`; disabled native entries never occupy names. */
+export function enabledNativeProviderSkillNamesForCwd(
+  provider: ServerProvider | null | undefined,
+  cwd: string | null | undefined,
+): ReadonlyArray<string> {
+  return resolveProvenNativeProviderSkillsForCwd(provider, cwd)
+    .filter((skill) => skill.enabled)
+    .map((skill) => skill.name);
+}
+// SCIENT-FORK:END
 
 type EffectiveTools = Pick<ServerSettings, "disabledSkills" | "mcpServers">;
 type OverrideKind = keyof ThreadToolOverrides;

@@ -10,6 +10,9 @@ import {
   type ServerProviderSkill,
   type ServerProviderSlashCommand,
 } from "@t3tools/contracts";
+// SCIENT-FORK:START — filter effective composer skills by environment/project/thread disables.
+import { isSkillDisabled } from "@t3tools/shared/agentTools";
+// SCIENT-FORK:END
 import { Atom } from "effect/reactivity";
 
 import { deadlineStore } from "./clock.ts";
@@ -136,26 +139,45 @@ export function isGlobalProviderSkill(skill: Pick<ServerProviderSkill, "path" | 
   return source !== "repo" && source !== "project";
 }
 
+// SCIENT-FORK:START — merge the contextual Scient inventory into one provider's composer menu,
+// honoring environment -> project -> thread disabledSkills and proven enabled native names.
 /** Merge the contextual Scient inventory into one provider's composer menu. */
 export function mergeEffectiveProviderSkills(input: {
   readonly provider: ProviderDriverKind;
   readonly providerSkills: ReadonlyArray<ServerProviderSkill>;
   readonly inventory: ScientSkillInventory | null;
   readonly includeContextualProviderSkills?: boolean;
+  readonly disabledSkills?: ReadonlyArray<string>;
+  /** Proven enabled native skill names for the active workspace; defaults to enabled visibleProviderSkills. */
+  readonly occupiedNativeNames?: ReadonlyArray<string>;
 }): ReadonlyArray<ServerProviderSkill> {
   const { inventory, provider, providerSkills } = input;
-  const visibleProviderSkills = input.includeContextualProviderSkills
+  const disabledSkills = input.disabledSkills ?? [];
+  const baseProviderSkills = input.includeContextualProviderSkills
     ? providerSkills
     : providerSkills.filter(isGlobalProviderSkill);
+  const visibleProviderSkills =
+    disabledSkills.length === 0
+      ? baseProviderSkills
+      : baseProviderSkills.filter((skill) => !isSkillDisabled(disabledSkills, skill.name));
   if (!inventory?.supportedProviders.includes(provider)) return visibleProviderSkills;
 
-  // Provider-native behavior remains authoritative. A Scient skill with the
-  // same visible name is withheld so `$name` can never route ambiguously.
+  // Only proven enabled native skills suppress a same-named Scient skill.
   const occupiedNames = new Set(
-    visibleProviderSkills.map((skill) => skill.name.trim().toLowerCase()),
+    (
+      input.occupiedNativeNames ??
+      visibleProviderSkills.filter((skill) => skill.enabled).map((skill) => skill.name)
+    )
+      .filter((name) => !isSkillDisabled(disabledSkills, name))
+      .map((name) => name.trim().toLowerCase()),
   );
   const scientSkills = inventory.skills
-    .filter((skill) => skill.active && !occupiedNames.has(skill.name.trim().toLowerCase()))
+    .filter(
+      (skill) =>
+        skill.active &&
+        !isSkillDisabled(disabledSkills, skill.name) &&
+        !occupiedNames.has(skill.name.trim().toLowerCase()),
+    )
     .map((skill): ServerProviderSkill => ({
       name: skill.name,
       description: skill.description,
@@ -169,6 +191,7 @@ export function mergeEffectiveProviderSkills(input: {
     ? visibleProviderSkills
     : [...visibleProviderSkills, ...scientSkills];
 }
+// SCIENT-FORK:END
 
 function resolveProviderWorkspaceSnapshot(
   provider: ServerProvider,

@@ -2,6 +2,11 @@ import { expect, it } from "@effect/vitest";
 
 import type { McpCapability } from "../mcp/McpInvocationContext.ts";
 import { scientMcpInstructions } from "../mcp/ScientMcpProtocol.ts";
+import {
+  BUILT_IN_SKILL_DEFAULT_ACTIVE_BY_ID,
+  BUILT_IN_SKILL_RELEASES,
+} from "../scient/skills/BuiltInSkillReleases.ts";
+import { prepareScientSkillTurn } from "../scient/skills/ScientSkillInvocation.ts";
 import { buildCodexAdditionalContext } from "./CodexDeveloperInstructions.ts";
 import { buildScientAwareness } from "./ScientAwareness.ts";
 import { SCIENT_ORCHESTRATION_INSTRUCTIONS } from "./ScientProviderInstructions.ts";
@@ -40,6 +45,46 @@ it("Scient agent context matches the committed budget", () => {
     eagerComputeToolListJsonBytes: _eagerCompute,
     ...own
   } = budget;
+  const activeBuiltIns = BUILT_IN_SKILL_RELEASES.filter(
+    (release) => BUILT_IN_SKILL_DEFAULT_ACTIVE_BY_ID.get(release.id) !== false,
+  );
+  const builtInDescriptors = activeBuiltIns.map((release) => ({
+    releaseKey: `${release.id}@${release.version}#${release.digest}`,
+    id: release.id,
+    name: release.name,
+    description: release.description,
+    origin: release.origin,
+    activationScope: "user" as const,
+    invocationPolicy: release.defaultInvocationPolicy,
+  }));
+  const builtInReleases = new Map(
+    activeBuiltIns.map(
+      (release) => [`${release.id}@${release.version}#${release.digest}`, release] as const,
+    ),
+  );
+  const firstTurnSkillMap = prepareScientSkillTurn(
+    "Help with this manuscript.",
+    builtInDescriptors,
+    builtInReleases,
+    {
+      skillListToolName: "scient_skills_list",
+      skillLoadToolName: "scient_skill_load",
+      includeCatalogMarker: true,
+      catalogIndex: "full",
+    },
+  );
+  const warmTurnSkillMap = prepareScientSkillTurn(
+    "Help with this manuscript.",
+    builtInDescriptors,
+    builtInReleases,
+    {
+      skillListToolName: "scient_skills_list",
+      skillLoadToolName: "scient_skill_load",
+      includeCatalogMarker: true,
+      catalogIndex: "unchanged",
+    },
+  );
+
   const measured = {
     scientAwarenessAllCapabilitiesBytes: utf8Bytes(
       buildScientAwareness(ALL_AWARENESS_CAPABILITIES),
@@ -48,6 +93,8 @@ it("Scient agent context matches the committed budget", () => {
       scientMcpInstructions(ALL_GREETING_CAPABILITIES),
     ),
     scientOrchestrationBytes: utf8Bytes(SCIENT_ORCHESTRATION_INSTRUCTIONS),
+    scientSkillMapFirstTurnBytes: utf8Bytes(firstTurnSkillMap.runtimeInstruction ?? ""),
+    scientSkillMapWarmTurnBytes: utf8Bytes(warmTurnSkillMap.runtimeInstruction ?? ""),
     codexAdditionalContextAllCapabilitiesBytes: utf8Bytes(
       Object.values(
         buildCodexAdditionalContext(

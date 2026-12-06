@@ -84,8 +84,15 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
-import { prepareScientV2SkillScope } from "../scient/skills/ScientV2SkillTurn.ts";
+// SCIENT-FORK:START — effective skill scope, native skill inventory, and generation invalidation.
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { resolveAgentTools } from "../mcp/resolveAgentTools.ts";
+import {
+  invalidateDeliveredSkillIndex,
+  prepareScientV2SkillScope,
+} from "../scient/skills/ScientV2SkillTurn.ts";
 import { ScientSkillSessionPlanner } from "../scient/skills/ScientSkillSession.ts";
+// SCIENT-FORK:END
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ServerSettings from "../serverSettings.ts";
 import {
@@ -436,6 +443,9 @@ export const layer: Layer.Layer<
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const skillPlanner = yield* ScientSkillSessionPlanner;
+    // SCIENT-FORK:START — optional cached provider registry for non-blocking native skill dedupe.
+    const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+    // SCIENT-FORK:END
     const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
@@ -2811,20 +2821,49 @@ export const layer: Layer.Layer<
       // skill block. `message.dispatch` persisted the composer's explicit
       // selection on this run's user message; apply it to the exact text the
       // provider is about to receive, and narrow the turn's skill scope.
-      const preparedSkills = yield* prepareScientV2SkillScope({
-        threadId: projection.thread.id,
-        driver: session.driver,
-        mcpSessionInjection: session.mcpSessionInjection === true,
-        projectRoot: resolvedRuntimePolicy.cwd ?? undefined,
-        text: userText,
-        // A resumed prompt that never reached the provider keeps its own skill selection.
-        selectedScientSkillNames: providerMessage.selectedScientSkillNames ?? [],
-        messageId: providerMessage.id,
-      }).pipe(
-        Effect.provideService(ScientSkillSessionPlanner, skillPlanner),
-        Effect.provideService(McpProviderSessions.McpProviderSessions, mcpSessions),
+      if (
+        resumeFellBack ||
+        recoveryTurnItem !== undefined ||
+        (manualResume && carriesPendingContext)
+      ) {
+        invalidateDeliveredSkillIndex(projection.thread.id);
+      }
+      const effectiveDisabledSkills = yield* serverSettings.getSettings.pipe(
+        Effect.map(
+          (settings) =>
+            resolveAgentTools(
+              settings,
+              projection.thread.projectId,
+              projection.thread.toolOverrides,
+            ).disabledSkills,
+        ),
+        Effect.orElseSucceed(() => undefined),
       );
-      const skillUserText = preparedSkills.text;
+      const prepareTurnSkills = () => {
+        const base = prepareScientV2SkillScope({
+          threadId: projection.thread.id,
+          driver: session.driver,
+          providerInstanceId: run.providerInstanceId,
+          mcpSessionInjection: session.mcpSessionInjection === true,
+          projectRoot: resolvedRuntimePolicy.cwd ?? undefined,
+          text: userText,
+          // A resumed prompt that never reached the provider keeps its own skill selection.
+          selectedScientSkillNames: providerMessage.selectedScientSkillNames ?? [],
+          ...(effectiveDisabledSkills === undefined
+            ? {}
+            : { disabledSkills: effectiveDisabledSkills }),
+          messageId: providerMessage.id,
+        }).pipe(
+          Effect.provideService(ScientSkillSessionPlanner, skillPlanner),
+          Effect.provideService(McpProviderSessions.McpProviderSessions, mcpSessions),
+        );
+        return Option.isSome(providerRegistry)
+          ? base.pipe(
+              Effect.provideService(ProviderRegistry.ProviderRegistry, providerRegistry.value),
+            )
+          : base;
+      };
+      let preparedSkills = yield* prepareTurnSkills();
       // SCIENT-FORK:END
       const persistHandoff = Effect.fn("ProviderTurnStartService.persist")(function* (
         handoff: OrchestrationV2ContextHandoff,
@@ -2879,8 +2918,10 @@ export const layer: Layer.Layer<
               attachmentsDir: serverConfig.attachmentsDir,
               ...(runtimeInstruction === undefined ? {} : { runtimeInstruction }),
             }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
-          let preparedUserText = usesRuntimeInstruction ? preparedSkills.baseText : skillUserText;
-          // SCIENT-FORK:START — a turn that went out without its catalog text did not deliver the skill index.
+          // SCIENT-FORK:START — prepare skill-augmented input and track catalog drop on input limit fallback.
+          let preparedUserText = usesRuntimeInstruction
+            ? preparedSkills.baseText
+            : preparedSkills.text;
           let catalogDropped = compact;
           const dropCatalog = (fallback: string) => {
             catalogDropped = true;
@@ -2889,9 +2930,8 @@ export const layer: Layer.Layer<
               ? preparedSkills.runtimeInstructionWithoutCatalogMarker
               : undefined;
           };
-          // SCIENT-FORK:END
           let currentInput = compact
-            ? skillUserText
+            ? preparedSkills.text
             : yield* validateCurrent(preparedUserText).pipe(
                 Effect.catchTags({
                   ProviderCurrentInputError: (cause) => {
@@ -2902,6 +2942,7 @@ export const layer: Layer.Layer<
                   },
                 }),
               );
+          // SCIENT-FORK:END
           const prepareDelivery = () =>
             deliverContextHandoffs({
               handoffs: [...effectiveHandoffs, ...retryHandoff.handoffs],
@@ -3016,9 +3057,14 @@ export const layer: Layer.Layer<
                 : Effect.void,
             ),
           );
-          // SCIENT-FORK: the accepted prompt carried the skill list, unless it went without it.
-          if (!catalogDropped && !promptless && !goalCommand)
+          // SCIENT-FORK:START — an accepted prompt carried the skill list, unless it went without it;
+          // a completed compact turn invalidates any earlier skill-map delivery receipt.
+          if (compact) {
+            invalidateDeliveredSkillIndex(projection.thread.id);
+          } else if (!catalogDropped && !promptless && !goalCommand) {
             yield* preparedSkills.recordCatalogDelivered;
+          }
+          // SCIENT-FORK:END
           // Serialize acceptance writes against dropped-terminal restoration so neither overwrites the other.
           yield* inlineDeliveryLock.withPermits(1)(
             Effect.gen(function* () {
@@ -3169,6 +3215,10 @@ export const layer: Layer.Layer<
           });
           if (!recoveryWrite.committed) return undefined;
           resumeFellBack = true;
+          // SCIENT-FORK:START — a recovered fresh native session needs the full skill map.
+          invalidateDeliveredSkillIndex(projection.thread.id);
+          preparedSkills = yield* prepareTurnSkills();
+          // SCIENT-FORK:END
           effectiveHandoffs = withRecoveryHandoff(handoff);
           deliveryTarget = {
             providerThread: recoveredThread,
@@ -3278,7 +3328,7 @@ export const layer: Layer.Layer<
         message: {
           messageId: message.id,
           // SCIENT-FORK:START — the skill-prepared text is the turn's message.
-          text: skillUserText,
+          text: preparedSkills.text,
           // SCIENT-FORK:END
           attachments: providerMessage.attachments,
           createdBy: message.createdBy,

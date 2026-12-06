@@ -6,5 +6,7 @@
   "codexAdditionalContextAllCapabilitiesBytes": 11836,
   "scientAwarenessAllCapabilitiesBytes": 5810,
   "scientMcpInstructionsAllCapabilitiesBytes": 257,
-  "scientOrchestrationBytes": 4368
+  "scientOrchestrationBytes": 4368,
+  "scientSkillMapFirstTurnBytes": 7358,
+  "scientSkillMapWarmTurnBytes": 365
 }

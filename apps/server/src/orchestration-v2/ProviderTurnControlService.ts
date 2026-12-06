@@ -18,11 +18,14 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+// SCIENT-FORK:START — steering skill scope and cached native skill inventory.
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import {
   prepareScientV2SkillScopeForSteer,
   validateScientV2SteerInput,
 } from "../scient/skills/ScientV2SkillTurn.ts";
 import { ScientSkillSessionPlanner } from "../scient/skills/ScientSkillSession.ts";
+// SCIENT-FORK:END
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { ServerConfig } from "../config.ts";
 import {
@@ -145,6 +148,9 @@ export const layer: Layer.Layer<
     const eventSink = yield* EventSink.EventSinkV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const skillPlanner = yield* ScientSkillSessionPlanner;
+    // SCIENT-FORK:START — optional cached provider registry for non-blocking native skill dedupe.
+    const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+    // SCIENT-FORK:END
     const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const serverConfig = yield* ServerConfig;
@@ -473,12 +479,20 @@ export const layer: Layer.Layer<
             });
           }
           // SCIENT-FORK:START — skill scope and current-input check before the recheck.
-          const prepared = yield* prepareScientV2SkillScopeForSteer({
+          const prepareSteer = prepareScientV2SkillScopeForSteer({
             threadId: input.threadId,
-            session: loaded.session.value,
+            session: {
+              ...loaded.session.value,
+              providerInstanceId: run.providerInstanceId,
+            },
             message,
             skillPlanner,
           }).pipe(Effect.provideService(McpProviderSessions.McpProviderSessions, mcpSessions));
+          const prepared = yield* Option.isSome(providerRegistry)
+            ? prepareSteer.pipe(
+                Effect.provideService(ProviderRegistry.ProviderRegistry, providerRegistry.value),
+              )
+            : prepareSteer;
           let text = prepared.text;
           let catalogDropped = false;
           yield* validateScientV2SteerInput({
