@@ -43,7 +43,8 @@ it("fits a retried TIFF to the pane and follows later resizes", async () => {
     )
     .mockResolvedValueOnce(decoded);
   await using screen = await render(
-    <PreviewImageContent src="data:image/tiff,invalid" name="scan.tiff" />,
+    // SCIENT-FORK: Scient previews TIFFs with its own decoder; HEIC keeps this retry path.
+    <PreviewImageContent src="data:image/heic,invalid" name="scan.heic" />,
     { container: host },
   );
 

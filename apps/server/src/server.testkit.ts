@@ -1187,6 +1187,7 @@ export const buildAppUnderTest = (options?: {
             }),
             Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
               resolveTargets: () => Effect.succeed([]),
+              resolveSettledTargets: () => Effect.succeed([]),
             }),
           ),
         ),

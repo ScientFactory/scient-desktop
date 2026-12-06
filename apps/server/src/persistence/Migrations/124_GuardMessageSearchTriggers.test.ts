@@ -18,7 +18,8 @@ it.effect("refreshes installed search triggers on a profile already at migration
     yield* sql.unsafe(
       trigger!.sql
         .replace(/^\s*WHEN NOT json_valid\(new\.payload_json\) THEN NULL\s*$/mu, "")
-        .replace(/^\s*AND json_valid\((new|subagent_threads)\.payload_json\)\s*$/gmu, ""),
+        .replace(/^\s*AND json_valid\(new\.payload_json\)\s*$/gmu, "")
+        .replace(/json_valid\(excluded_threads\.payload_json\) IS 1/gu, "1"),
     );
     const time = "2026-11-28T00:00:00.000Z";
     const insertThread = (id: string, payload: string) => sql`
@@ -50,6 +51,8 @@ it.effect("refreshes installed search triggers on a profile already at migration
       [132, "ScheduledRunPromptIndex"],
       [133, "RunRestartContinuationIndex"],
       [134, "PendingSettleScripts"],
+      [135, "CleanMessageSearchIndex"],
+      [136, "WorkflowRunResultPreviews"],
     ]);
     yield* insertMessage("new", "unreadable");
     assert.deepEqual(

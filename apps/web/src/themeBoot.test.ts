@@ -17,7 +17,9 @@ import {
   toCanonicalThemeColor,
 } from "./themePalette";
 
-const THEME_STORAGE_KEY = "t3code:theme";
+// SCIENT-FORK:START
+const THEME_STORAGE_KEY = "scient-next:theme";
+// SCIENT-FORK:END
 
 const bootScript = (() => {
   const match = indexHtml.match(/<script>([\s\S]*?)<\/script>/);

@@ -5728,11 +5728,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // later read lists again.
   const untrackedListings = yield* Cache.makeWith(
     (key: string) => {
-      const [cwd = "", ...pathArgs] = key.split("\0");
+      const [cwd = "", configKey = "", ...pathArgs] = key.split("\0");
+      const gitConfigArgs = configKey === "" ? [] : configKey.split("\u0001");
       return executeGit(
         "GitVcsDriver.review.listUntracked",
         cwd,
-        ["ls-files", "--others", "--exclude-standard", "-z", "--", ...pathArgs],
+        [...gitConfigArgs, "ls-files", "--others", "--exclude-standard", "-z", "--", ...pathArgs],
         { maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
       );
     },
@@ -5778,7 +5779,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               () => listUntracked(false),
             ),
           )
-        : Cache.get(untrackedListings, [cwd, ...pathArgs].join("\0"))
+        : Cache.get(untrackedListings, [cwd, gitConfigArgs.join("\u0001"), ...pathArgs].join("\0"))
     ).pipe(
       Effect.catchTags({
         GitCommandError: (error) =>

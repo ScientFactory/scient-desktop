@@ -96,6 +96,9 @@ function renderDialog(prefill: Partial<LinkEnvironmentPrefill> = {}) {
   );
 }
 
+// SCIENT-FORK: Scient's CLI is `scient pair`.
+const PAIRING_CODE_PLACEHOLDER = "From Sharing & access there, or scient pair";
+
 const linkInput = () =>
   (mocks.link.mock.calls[0]![0] as { readonly input: Record<string, unknown> }).input;
 
@@ -103,7 +106,7 @@ describe("LinkEnvironmentDialog", () => {
   it("links a map machine at its reported address only if that address answers as it", async () => {
     await using _screen = await renderDialog();
 
-    await userEvent.fill(page.getByPlaceholder("From Sharing & access there, or t3 pair"), "CODE");
+    await userEvent.fill(page.getByPlaceholder(PAIRING_CODE_PLACEHOLDER), "CODE");
     await userEvent.click(page.getByRole("button", { name: "Link", exact: true }));
 
     await vi.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());
@@ -121,7 +124,7 @@ describe("LinkEnvironmentDialog", () => {
       page.getByPlaceholder("https://box.example.ts.net"),
       " https://vm.example.ts.net ",
     );
-    await userEvent.fill(page.getByPlaceholder("From Sharing & access there, or t3 pair"), "CODE");
+    await userEvent.fill(page.getByPlaceholder(PAIRING_CODE_PLACEHOLDER), "CODE");
     await userEvent.click(page.getByRole("button", { name: "Link", exact: true }));
 
     await vi.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());
@@ -136,10 +139,7 @@ describe("LinkEnvironmentDialog", () => {
     };
     {
       await using _screen = await renderDialog(saved);
-      await userEvent.fill(
-        page.getByPlaceholder("From Sharing & access there, or t3 pair"),
-        "CODE",
-      );
+      await userEvent.fill(page.getByPlaceholder(PAIRING_CODE_PLACEHOLDER), "CODE");
       await userEvent.click(page.getByRole("button", { name: "Link", exact: true }));
       await vi.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());
       expect(linkInput()).toMatchObject({
@@ -185,7 +185,7 @@ describe("LinkEnvironmentDialog", () => {
       page.getByPlaceholder("https://box.example.ts.net"),
       "https://other.example",
     );
-    await userEvent.fill(page.getByPlaceholder("From Sharing & access there, or t3 pair"), "CODE");
+    await userEvent.fill(page.getByPlaceholder(PAIRING_CODE_PLACEHOLDER), "CODE");
     await userEvent.click(page.getByRole("button", { name: "Link", exact: true }));
 
     await vi.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());

@@ -1244,6 +1244,11 @@ describe("sidebar thread card layout", () => {
       '[data-thread-item$="thread-working-solo"]',
     )!;
 
+    // SCIENT-FORK: Scient's sidebar mounts a row's body once the row nears the viewport.
+    await vi.waitFor(() => {
+      expect(withBadgeRow.dataset.sidebarRowBody).toBe("mounted");
+      expect(withoutBadgeRow.dataset.sidebarRowBody).toBe("mounted");
+    });
     const badge = withBadgeRow.querySelector('[role="img"][aria-label="4 subagents running"]');
     expect(badge).not.toBeNull();
     expect(badge?.textContent).toBe("4");

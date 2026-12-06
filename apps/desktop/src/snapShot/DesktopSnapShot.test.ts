@@ -490,7 +490,9 @@ const layerTest = (
           DesktopEnvironment.DesktopEnvironment,
           DesktopEnvironment.DesktopEnvironment.of({
             platform,
-            displayName: "T3 Code (Dev)",
+            // SCIENT-FORK:START scient-branding
+            displayName: "Scient (Dev)",
+            // SCIENT-FORK:END scient-branding
             stateDir: "/state",
             linuxDesktopEntryName: "com.t3tools.T3Code.desktop",
             appRoot: "/repo",

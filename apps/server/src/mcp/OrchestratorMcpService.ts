@@ -2195,7 +2195,10 @@ const make = Effect.gen(function* () {
     const owner = yield* threadManagement
       .findAppOwnedTaskThreadId(taskId)
       .pipe(Effect.mapError(threadManagementFailure));
-    if (owner !== null && owner !== scope.thread.threadId) {
+    // SCIENT-FORK:START — ID recovery: a task miss names the thread that owns the task, linked.
+    const ownerHint = yield* delegatedTaskOwnerHintFor(scope, taskId);
+    // SCIENT-FORK:END
+    if (owner !== null && owner !== scope.thread.threadId && ownerHint === "") {
       return yield* failure(
         "task_not_found",
         `Delegated task ${taskId} belongs to thread ${owner}, not thread ${scope.thread.threadId}. ` +
@@ -2216,9 +2219,6 @@ const make = Effect.gen(function* () {
       .join(", ");
     const more =
       open.length > MAX_LISTED_TASKS ? `, and ${open.length - MAX_LISTED_TASKS} more` : "";
-    // SCIENT-FORK:START — ID recovery: a task miss names the thread that owns the task.
-    const ownerHint = yield* delegatedTaskOwnerHintFor(scope, taskId);
-    // SCIENT-FORK:END
     return yield* failure(
       "task_not_found",
       `No delegated task with id ${taskId} exists on thread ${scope.thread.threadId}. ` +

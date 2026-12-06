@@ -775,51 +775,51 @@ describe("VcsStatusBroadcaster", () => {
       assert.isNull(refreshedStatus.pr);
       assert.equal(state.remoteStatusCalls, 3);
       assert.equal(state.remoteInvalidationCalls, 3);
-      it.effect("refreshes the cached snapshot after explicit invalidation", () => {
-        const state = {
-          currentLocalStatus: baseLocalStatus,
-          currentRemoteStatus: baseRemoteStatus,
-          localStatusCalls: 0,
-          remoteStatusCalls: 0,
-          localInvalidationCalls: 0,
-          remoteInvalidationCalls: 0,
-        };
+    }).pipe(Effect.provide(layerTestFor(state)));
+  });
 
-        return Effect.gen(function* () {
-          const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
-          const initial = yield* broadcaster.getStatus({ cwd: "/repo" });
+  it.effect("refreshes the cached snapshot after explicit invalidation", () => {
+    const state = {
+      currentLocalStatus: baseLocalStatus,
+      currentRemoteStatus: baseRemoteStatus,
+      localStatusCalls: 0,
+      remoteStatusCalls: 0,
+      localInvalidationCalls: 0,
+      remoteInvalidationCalls: 0,
+    };
 
-          state.currentLocalStatus = {
-            ...baseLocalStatus,
-            refName: "feature/updated-status",
-          };
-          state.currentRemoteStatus = {
-            ...baseRemoteStatus,
-            aheadCount: 2,
-          };
-          const { refsDigest: _refsDigest, ...refreshed } =
-            yield* broadcaster.refreshStatus("/repo");
-          // Explicit refresh publishes local state first and reads it again only when the
-          // remote fetch moved the refs, which it did not here.
-          assert.equal(state.localStatusCalls, 2);
-          assert.equal(state.remoteStatusCalls, 2);
-          const cached = yield* broadcaster.getStatus({ cwd: "/repo" });
+    return Effect.gen(function* () {
+      const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+      const initial = yield* broadcaster.getStatus({ cwd: "/repo" });
 
-          assert.deepStrictEqual(initial, { ...baseLocalStatus, ...baseRemoteStatus });
-          assert.deepStrictEqual(refreshed, {
-            ...state.currentLocalStatus,
-            ...state.currentRemoteStatus,
-          });
-          assert.deepStrictEqual(cached, {
-            ...state.currentLocalStatus,
-            ...state.currentRemoteStatus,
-          });
-          assert.equal(state.localStatusCalls, 2);
-          assert.equal(state.remoteStatusCalls, 2);
-          assert.equal(state.localInvalidationCalls, 2);
-          assert.equal(state.remoteInvalidationCalls, 3);
-        }).pipe(Effect.provide(layerTestFor(state)));
+      state.currentLocalStatus = {
+        ...baseLocalStatus,
+        refName: "feature/updated-status",
+      };
+      state.currentRemoteStatus = {
+        ...baseRemoteStatus,
+        aheadCount: 2,
+      };
+      const { refsDigest: _refsDigest, ...refreshed } = yield* broadcaster.refreshStatus("/repo");
+      // Explicit refresh publishes local state first and reads it again only when the
+      // remote fetch moved the refs, which it did not here.
+      assert.equal(state.localStatusCalls, 2);
+      assert.equal(state.remoteStatusCalls, 2);
+      const cached = yield* broadcaster.getStatus({ cwd: "/repo" });
+
+      assert.deepStrictEqual(initial, { ...baseLocalStatus, ...baseRemoteStatus });
+      assert.deepStrictEqual(refreshed, {
+        ...state.currentLocalStatus,
+        ...state.currentRemoteStatus,
       });
+      assert.deepStrictEqual(cached, {
+        ...state.currentLocalStatus,
+        ...state.currentRemoteStatus,
+      });
+      assert.equal(state.localStatusCalls, 2);
+      assert.equal(state.remoteStatusCalls, 2);
+      assert.equal(state.localInvalidationCalls, 2);
+      assert.equal(state.remoteInvalidationCalls, 3);
     }).pipe(Effect.provide(layerTestFor(state)));
   });
 

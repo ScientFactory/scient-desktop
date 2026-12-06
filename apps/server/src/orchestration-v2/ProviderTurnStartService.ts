@@ -795,6 +795,22 @@ export const layer: Layer.Layer<
                         message.id === source.userMessageId && isSlashCommandMessage(message),
                     ))),
             )));
+      // SCIENT-FORK:START — rolling back a run removes only the delivery that run made; a later
+      // run's re-delivery of the same handoff stays in its native session.
+      const deliveryRolledBack = (handoff: OrchestrationV2ContextHandoff) => {
+        const rolledBack = projection.runs.some(
+          (source) => source.id === handoff.targetRunId && source.status === "rolled_back",
+        );
+        if (!rolledBack) return false;
+        const targetNativeIds = projection.attempts
+          .filter((attempt) => attempt.runId === handoff.targetRunId)
+          .map((attempt) => attempt.nativeThreadId);
+        return (
+          targetNativeIds.every((id) => id === undefined) ||
+          targetNativeIds.includes(handoff.delivery?.nativeThreadId)
+        );
+      };
+      // SCIENT-FORK:END
       const isSideChatHandoff = (handoff: OrchestrationV2ContextHandoff) =>
         projection.thread.lineage.sideChat === true &&
         ContextHandoffService.isSideChatContextHandoff(handoff);
@@ -1654,9 +1670,7 @@ export const layer: Layer.Layer<
             handoff.delivery?.nativeThreadId === loadedProviderThread.nativeThreadRef?.nativeId &&
             handoff.delivery?.status !== "pending" &&
             // SCIENT-FORK:START — a rolled-back carrying run removed its delivered history.
-            !projection.runs.some(
-              (source) => source.id === handoff.targetRunId && source.status === "rolled_back",
-            ),
+            !deliveryRolledBack(handoff),
           // SCIENT-FORK:END
         );
         const deliveredItemIds = new Set(
@@ -2345,9 +2359,7 @@ export const layer: Layer.Layer<
           (handoff) =>
             handoff.toProviderThreadId === providerThread.id &&
             handoff.delivery?.nativeThreadId === providerThread.nativeThreadRef?.nativeId &&
-            projection.runs.some(
-              (source) => source.id === handoff.targetRunId && source.status === "rolled_back",
-            ),
+            deliveryRolledBack(handoff),
         );
         // SCIENT-FORK:END
         const rejectedHistory = yield* Effect.gen(function* () {

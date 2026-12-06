@@ -2773,19 +2773,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               type: "emit_inbound",
               label: "turn interrupted",
               frame: {
-                method: "item/plan/delta",
-                params: {
-                  threadId: nativeThreadId,
-                  turnId: nativeTurnId,
-                  itemId: "probe-plan",
-                  delta: "Partial plan",
-                },
-              },
-            },
-            {
-              type: "emit_inbound",
-              label: "turn interrupted",
-              frame: {
                 method: "turn/completed",
                 params: {
                   threadId: nativeThreadId,

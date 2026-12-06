@@ -247,7 +247,12 @@ export function DraftHeroHeadline({
         if (item.value === ADD_PROJECT_VALUE || item.value === NO_PROJECT_VALUE) {
           if (details.reason !== "item-press") return;
           if (item.value === ADD_PROJECT_VALUE) openAddProject();
-          else void startScratch();
+          else
+            void startScratch().then((started) => {
+              if (started) {
+                document.querySelector<HTMLElement>("[data-draft-project-trigger]")?.focus();
+              }
+            });
           return;
         }
         // SCIENT-FORK:END
