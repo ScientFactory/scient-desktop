@@ -474,7 +474,7 @@ export function PullRequestReviewOutcomeAvatarBadge({
       aria-hidden
       strokeWidth={3}
       className={cn(
-        "absolute -right-1 -bottom-1 size-3 text-background",
+        "absolute -end-1 -bottom-1 size-3 text-background",
         presentation.fillClassName,
         stale && "opacity-50",
       )}

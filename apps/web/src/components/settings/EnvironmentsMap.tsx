@@ -937,7 +937,7 @@ function FleetCanvas({
                   },
                 )}`}
         </p>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ms-auto flex items-center gap-2">
           {selected.size > 0 ? (
             <span className="flex items-center gap-1 text-2xs text-foreground">
               <span role="status" className="tabular-nums">
@@ -997,7 +997,7 @@ function FleetCanvas({
               }
             />
             <PopoverPopup align="end" width="sm" padding="compact">
-              <ul className="list-disc space-y-1 pl-4 text-xs text-muted-foreground">
+              <ul className="list-disc space-y-1 ps-4 text-xs text-muted-foreground">
                 <li>{gt`Select a machine to manage it.`}</li>
                 {sources.length === 0 ? null : (
                   <>
@@ -1050,7 +1050,7 @@ function FleetCanvas({
         {view === null ? null : (
           <div
             data-fleet-scene
-            className="absolute top-0 left-0 origin-top-left in-data-dragging:will-change-transform in-data-glide:transition-transform in-data-glide:duration-200 in-data-glide:ease-out motion-reduce:transition-none"
+            className="absolute top-0 start-0 origin-top-left in-data-dragging:will-change-transform in-data-glide:transition-transform in-data-glide:duration-200 in-data-glide:ease-out motion-reduce:transition-none"
             style={{
               width: layout.width,
               height: layout.height,
@@ -1522,7 +1522,7 @@ const FleetScene = memo(function FleetScene({
   });
   const nodeClass = (id: string) =>
     cn(
-      "absolute flex cursor-pointer items-center text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-pressed:ring-2 aria-pressed:ring-primary aria-pressed:ring-inset forced-colors:focus-visible:outline-2 forced-colors:aria-pressed:outline-2",
+      "absolute flex cursor-pointer items-center text-start outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-pressed:ring-2 aria-pressed:ring-primary aria-pressed:ring-inset forced-colors:focus-visible:outline-2 forced-colors:aria-pressed:outline-2",
       fade(nodeDimmed(id)),
       linkDrag?.overId === id && "ring-2 ring-primary ring-inset",
     );
@@ -1612,7 +1612,7 @@ const FleetScene = memo(function FleetScene({
       <svg
         width={layout.width}
         height={layout.height}
-        className="absolute top-0 left-0 overflow-visible"
+        className="absolute top-0 start-0 overflow-visible"
         fill="none"
         strokeLinecap="round"
       >
@@ -1894,7 +1894,7 @@ const FleetScene = memo(function FleetScene({
                 holdsSelection(stack) && "ring-2 ring-primary ring-inset forced-colors:outline-2",
               )}
             >
-              <span className="flex min-h-0 min-w-0 flex-1 flex-col justify-center px-2.5 pr-8">
+              <span className="flex min-h-0 min-w-0 flex-1 flex-col justify-center px-2.5 pe-8">
                 <span className="flex items-center gap-1.5">
                   <span className="truncate text-xs leading-4 font-semibold text-foreground">
                     {group ?? range}
@@ -2200,14 +2200,14 @@ const FleetScene = memo(function FleetScene({
                 <span
                   aria-hidden
                   className={cn(
-                    "absolute -right-1 -bottom-1 size-2.5 rounded-full border-2 border-card",
+                    "absolute -end-1 -bottom-1 size-2.5 rounded-full border-2 border-card",
                     node.enabled
                       ? connectionPhaseDotClassName(node.phase)
                       : "bg-muted-foreground/40",
                   )}
                 />
               </span>
-              <span className={cn("min-w-0 flex-1 pr-1.5", dimmed && "opacity-70")}>
+              <span className={cn("min-w-0 flex-1 pe-1.5", dimmed && "opacity-70")}>
                 <span className="line-clamp-2 text-xs leading-4 font-semibold [overflow-wrap:anywhere]">
                   {node.label}
                 </span>
@@ -2264,7 +2264,7 @@ const FleetScene = memo(function FleetScene({
             }}
             className="pointer-events-none absolute rounded-xl border-2 border-primary bg-primary/6"
           >
-            <span className="absolute -top-2 -left-2 flex size-4 items-center justify-center rounded-full bg-primary text-primary-foreground forced-colors:border">
+            <span className="absolute -top-2 -start-2 flex size-4 items-center justify-center rounded-full bg-primary text-primary-foreground forced-colors:border">
               <CheckIcon className="size-2.5" strokeWidth={3} />
             </span>
           </span>

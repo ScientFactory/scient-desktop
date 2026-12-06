@@ -38,7 +38,7 @@ export function ResizeSeparator({
         aria-hidden
         className={cn(
           "pointer-events-none absolute bg-transparent transition-colors duration-150 group-hover:bg-border group-focus-visible:bg-ring group-active:bg-primary/60",
-          vertical ? "inset-y-0 left-1/2 w-px" : "inset-x-0 top-1/2 h-px",
+          vertical ? "inset-y-0 start-1/2 w-px" : "inset-x-0 top-1/2 h-px",
         )}
       />
     </div>

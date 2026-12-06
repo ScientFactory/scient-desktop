@@ -560,7 +560,7 @@ export function ProviderRuntimeSection(props: {
                 style={{ width: `${progress}%` }}
               />
             </div>
-            <p className="text-right text-[11px] tabular-nums text-muted-foreground">{progress}%</p>
+            <p className="text-end text-[11px] tabular-nums text-muted-foreground">{progress}%</p>
           </div>
         ) : null}
         {localError ? (

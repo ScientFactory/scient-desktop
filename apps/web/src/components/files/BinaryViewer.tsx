@@ -440,13 +440,13 @@ export default function BinaryViewer(props: {
           >
             <thead className="sticky top-0 bg-background text-muted-foreground">
               <tr>
-                <th scope="col" className="px-3 py-2 text-left font-normal">
+                <th scope="col" className="px-3 py-2 text-start font-normal">
                   <T context="column header, file name">Name</T>
                 </th>
-                <th scope="col" className="px-3 py-2 text-right font-normal">
+                <th scope="col" className="px-3 py-2 text-end font-normal">
                   <T context="column header, file size">Size</T>
                 </th>
-                <th scope="col" className="px-3 py-2 text-right font-normal">
+                <th scope="col" className="px-3 py-2 text-end font-normal">
                   <T context="column header, last modified date">Modified</T>
                 </th>
               </tr>
@@ -460,7 +460,7 @@ export default function BinaryViewer(props: {
                   <td className="max-w-0 border-b border-border/60">
                     <button
                       type="button"
-                      className="flex w-full items-center gap-2 px-3 py-2 text-left hover:text-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      className="flex w-full items-center gap-2 px-3 py-2 text-start hover:text-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       onClick={() => {
                         flushSync(() => {
                           if (item.directory) setFolder(`${item.path}/`);
@@ -489,10 +489,10 @@ export default function BinaryViewer(props: {
                       ) : null}
                     </button>
                   </td>
-                  <td className="w-20 border-b border-border/60 px-3 py-2 text-right whitespace-nowrap text-muted-foreground tabular-nums">
+                  <td className="w-20 border-b border-border/60 px-3 py-2 text-end whitespace-nowrap text-muted-foreground tabular-nums">
                     {formatAttachmentSize(item.size, messages, locale)}
                   </td>
-                  <td className="w-28 border-b border-border/60 px-3 py-2 text-right whitespace-nowrap text-muted-foreground">
+                  <td className="w-28 border-b border-border/60 px-3 py-2 text-end whitespace-nowrap text-muted-foreground">
                     {formatArchiveModifiedDate(item.modified, locale)}
                   </td>
                 </tr>
@@ -522,7 +522,7 @@ export default function BinaryViewer(props: {
                   <th
                     key={name}
                     scope="col"
-                    className="border-r border-b border-border/60 px-3 py-2 text-left font-medium whitespace-nowrap"
+                    className="border-e border-b border-border/60 px-3 py-2 text-start font-medium whitespace-nowrap"
                   >
                     {name}
                   </th>
@@ -535,7 +535,7 @@ export default function BinaryViewer(props: {
                   {row.map((cell, column) => (
                     <td
                       key={column}
-                      className="max-w-80 min-w-32 border-r border-b border-border/60 px-3 py-1.5 align-top whitespace-pre-wrap break-words tabular-nums"
+                      className="max-w-80 min-w-32 border-e border-b border-border/60 px-3 py-1.5 align-top whitespace-pre-wrap break-words tabular-nums"
                     >
                       {cell}
                     </td>

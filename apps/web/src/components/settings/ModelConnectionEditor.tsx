@@ -735,12 +735,12 @@ export function ModelConnectionEditor({
                   if (open || !limitsInvalid) setAdvancedOpen(open);
                 }}
               >
-                <CollapsibleTrigger className="group inline-flex items-center gap-1 rounded-md py-1 pr-2 text-sm/4 font-medium text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring">
+                <CollapsibleTrigger className="group inline-flex items-center gap-1 rounded-md py-1 pe-2 text-sm/4 font-medium text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring">
                   <ChevronRightIcon className="size-4 text-icon-muted transition-transform duration-200 group-data-panel-open:rotate-90" />
                   <T context="advanced settings section">Advanced</T>
                 </CollapsibleTrigger>
                 <CollapsiblePanel keepMounted>
-                  <div className="mt-4 space-y-4 border-l border-border pl-4 text-sm">
+                  <div className="mt-4 space-y-4 border-s border-border ps-4 text-sm">
                     <Field label={gt`Display name`}>
                       <Input
                         maxLength={256}

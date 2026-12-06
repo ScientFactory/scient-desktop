@@ -17,7 +17,7 @@ import {
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export const PULL_REQUEST_ROW_CLASS =
-  "group/pr-row flex w-full items-center gap-2 rounded-md py-1 pr-1 text-left";
+  "group/pr-row flex w-full items-center gap-2 rounded-md py-1 pe-1 text-start";
 
 export const PULL_REQUEST_PAGE_ROW_CLASS =
   "min-w-0 flex-1 cursor-pointer px-3 py-2.5 focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring";
@@ -45,7 +45,7 @@ export function PullRequestRowGlyph({
       <span className="relative inline-flex">
         <PullRequestStateGlyph state={state} isDraft={isDraft} />
         {/* Offset the wrapper to keep the badge-sized tooltip trigger anchored. */}
-        <span className="absolute -right-1 -bottom-1 inline-flex">
+        <span className="absolute -end-1 -bottom-1 inline-flex">
           <PullRequestConflictGlyph
             state={state}
             isDraft={isDraft}
@@ -86,7 +86,7 @@ export function PullRequestRowLines({
           <span className="flex shrink-0 items-center gap-1 text-2xs">{signals}</span>
         ) : null}
         {status ? (
-          <span className="ml-auto flex shrink-0 items-center gap-1.5 text-2xs">{status}</span>
+          <span className="ms-auto flex shrink-0 items-center gap-1.5 text-2xs">{status}</span>
         ) : null}
       </span>
       <span
@@ -97,7 +97,7 @@ export function PullRequestRowLines({
       >
         {meta}
         {updatedAt ? (
-          <span className="ml-auto shrink-0 whitespace-nowrap tabular-nums">
+          <span className="ms-auto shrink-0 whitespace-nowrap tabular-nums">
             <RelativeTime timestamp={updatedAt} />
           </span>
         ) : null}

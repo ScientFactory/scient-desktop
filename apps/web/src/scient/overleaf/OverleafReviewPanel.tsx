@@ -125,7 +125,7 @@ function ChangeList(props: {
               <button
                 type="button"
                 disabled={path === null}
-                className="flex w-full min-w-0 items-center gap-2 rounded-md px-1 py-1 text-left text-sm hover:bg-accent/50 disabled:cursor-default disabled:hover:bg-transparent"
+                className="flex w-full min-w-0 items-center gap-2 rounded-md px-1 py-1 text-start text-sm hover:bg-accent/50 disabled:cursor-default disabled:hover:bg-transparent"
                 onClick={() =>
                   path !== null && props.onOpenFile(workspacePathOf(props.folder, path))
                 }
@@ -590,7 +590,7 @@ export function OverleafReviewPanel(props: {
                         <button
                           key={path}
                           type="button"
-                          className="truncate text-left text-sm hover:underline"
+                          className="truncate text-start text-sm hover:underline"
                           onClick={() => openFile(workspacePathOf(connection.folder, path))}
                         >
                           {path}

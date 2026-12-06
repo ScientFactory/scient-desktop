@@ -7,7 +7,7 @@ export const fileToolResultTextClassName =
 
 export const fileToolResultGridClassName = "grid grid-cols-[auto_minmax(0,1fr)] gap-x-3";
 
-export const fileToolResultLineNumberClassName = "text-right tabular-nums select-none";
+export const fileToolResultLineNumberClassName = "text-end tabular-nums select-none";
 
 export function FileToolResultPath(props: {
   readonly path: string;

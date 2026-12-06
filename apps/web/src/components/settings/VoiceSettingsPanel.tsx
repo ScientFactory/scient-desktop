@@ -386,7 +386,7 @@ function EngineCard(props: ModelCardProps) {
             <span className="text-sm font-medium leading-5">{model.name}</span>
             {props.recommendation ? (
               <ModelBadge
-                icon={<StarIcon className="mr-1 size-3" />}
+                icon={<StarIcon className="me-1 size-3" />}
                 label={
                   props.recommendation === "recommended"
                     ? gt`Recommended`
@@ -405,14 +405,14 @@ function EngineCard(props: ModelCardProps) {
             ) : null}
             {model.supportsStreaming ? (
               <ModelBadge
-                icon={<AudioLinesIcon className="mr-1 size-3" />}
+                icon={<AudioLinesIcon className="me-1 size-3" />}
                 label={gt`Live preview`}
                 tooltip={gt`Shows words in your draft as you speak, before the recording finishes.`}
               />
             ) : null}
             {model.supportsTranslation ? (
               <ModelBadge
-                icon={<LanguagesIcon className="mr-1 size-3" />}
+                icon={<LanguagesIcon className="me-1 size-3" />}
                 label={gt`Translate`}
                 tooltip={gt`Can write English text from speech in another language. Turn on Translate to English to use it.`}
               />

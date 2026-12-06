@@ -189,7 +189,7 @@ function WindowBar({
         <div className="absolute inset-x-0 inset-y-1.5 rounded-full bg-muted" />
         {remaining > 0 ? (
           <div
-            className="absolute inset-y-1.5 left-0 rounded-full"
+            className="absolute inset-y-1.5 start-0 rounded-full"
             style={{ width: `${remaining}%`, backgroundColor: color }}
           />
         ) : null}

@@ -32,7 +32,7 @@ export function LatexStatementTypeControl(props: {
       disabled={props.disabled || options.length === 1}
       chevron
       icon={
-        <span className="grid text-left">
+        <span className="grid text-start">
           <span className="col-start-1 row-start-1">
             {options.find((option) => option.value === props.environment)?.label}
           </span>

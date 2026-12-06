@@ -225,7 +225,7 @@ export function PreviewImageSurface({
         </div>
       ) : null}
       {statusLabel ? (
-        <div className="pointer-events-none absolute left-3 top-3 rounded-md border border-border/70 bg-popover/90 px-2 py-1 text-[11px] text-muted-foreground shadow-sm">
+        <div className="pointer-events-none absolute start-3 top-3 rounded-md border border-border/70 bg-popover/90 px-2 py-1 text-[11px] text-muted-foreground shadow-sm">
           {statusLabel}
         </div>
       ) : null}

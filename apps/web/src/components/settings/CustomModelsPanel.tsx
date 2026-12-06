@@ -580,7 +580,7 @@ export function EditableCustomModelsContent({
             })}
           </div>
           <div className="flex flex-wrap items-center gap-2 px-1 text-xs text-muted-foreground">
-            <span className="mr-auto">
+            <span className="me-auto">
               {keyMissing(connection)
                 ? gt`Key unavailable`
                 : accountFor(connection)

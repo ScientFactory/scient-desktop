@@ -108,7 +108,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
       data-sidebar-chrome-header=""
       // SCIENT-FORK:END
       className={cn(
-        "relative flex h-[var(--workspace-topbar-height)] shrink-0 flex-row items-center gap-2 pr-3",
+        "relative flex h-[var(--workspace-topbar-height)] shrink-0 flex-row items-center gap-2 pe-3",
         isElectron && "drag-region",
       )}
     >
@@ -152,7 +152,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
           ) : null}
         </div>
         {pillLabel ? (
-          <div className="ml-1 flex h-7 items-center">
+          <div className="ms-1 flex h-7 items-center">
             <Badge data-environment-identification="pill" size="sm" variant="secondary">
               {pillLabel}
             </Badge>
@@ -179,7 +179,7 @@ export function SidebarBrandWidthProbe({
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none invisible fixed top-0 left-0 flex w-max border-r border-transparent pr-3"
+      className="pointer-events-none invisible fixed top-0 start-0 flex w-max border-e border-transparent pe-3"
       ref={observeWidth}
     >
       <div className="ml-[var(--workspace-titlebar-content-left)] flex gap-1">
@@ -337,7 +337,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
 
   return (
     // Container width follows the sidebar resize, rather than the app window.
-    <div className="@container/sidebar-utilities pl-1">
+    <div className="@container/sidebar-utilities ps-1">
       <SidebarMenu className="flex-row items-center @max-[14rem]/sidebar-utilities:has-[[data-update-active]]:[&_[data-sidebar-utility=secondary]]:hidden @max-[14rem]/sidebar-utilities:has-[[data-update-active]]:[&_[data-sidebar-utility=overflow]]:block">
         {isOnUtilityPage ? (
           <SidebarMenuItem className="min-w-0 flex-1">
@@ -471,7 +471,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
       {utilities ? (
         <SidebarUtilityMenu />
       ) : (
-        <div className="pl-1">
+        <div className="ps-1">
           <SidebarMenu className="flex-row items-center">
             <SidebarThreadUndoNotice />
           </SidebarMenu>

@@ -484,7 +484,7 @@ function AbstractPreview(props: {
         ))}
       </div>
       {canExpand ? (
-        <div className="-ml-1 mt-1 flex items-center gap-1">
+        <div className="-ms-1 mt-1 flex items-center gap-1">
           {mode !== "compact" ? (
             <Button
               type="button"

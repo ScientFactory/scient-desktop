@@ -56,7 +56,7 @@ function SettingsPathTooltip(props: { label: string; action: "enable" | "install
     "inline-flex rounded bg-muted px-1 py-px text-2xs font-medium text-primary/80";
   const chevronClassName = "mx-0.5 inline size-3 align-[-0.1em] text-muted-foreground/70";
   return (
-    <span className="block text-left leading-snug [text-wrap:wrap]">
+    <span className="block text-start leading-snug [text-wrap:wrap]">
       <span className="block">
         {props.action === "enable" ? (
           <T>
@@ -92,7 +92,7 @@ function SettingsPathTooltip(props: { label: string; action: "enable" | "install
 const PICKER_TOOLTIP_SIDE = "left" as const;
 const PICKER_TOOLTIP_SIDE_OFFSET = 8;
 const PICKER_TOOLTIP_CLASS = "max-w-64";
-const SETTINGS_TOOLTIP_CLASS = "max-w-64 text-left";
+const SETTINGS_TOOLTIP_CLASS = "max-w-64 text-start";
 
 const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
   entry: ProviderInstanceEntry;
@@ -190,7 +190,7 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
           ) : isContextDisabled ? (
             <span className="flex items-center gap-1.5">
               <SplitIcon className="size-3.5 shrink-0 rotate-90 text-primary/80" aria-hidden />
-              <span className="min-w-0 text-left [text-wrap:wrap]">{tooltip}</span>
+              <span className="min-w-0 text-start [text-wrap:wrap]">{tooltip}</span>
             </span>
           ) : (
             tooltip
@@ -262,7 +262,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
           {selectedIndicatorTop !== null ? (
             <div
               data-model-picker-selected-indicator="true"
-              className="pointer-events-none absolute right-1 z-10 h-5 w-0.75 rounded-full bg-primary transition-[top] duration-200 ease-out"
+              className="pointer-events-none absolute end-1 z-10 h-5 w-0.75 rounded-full bg-primary transition-[top] duration-200 ease-out"
               style={{ top: selectedIndicatorTop }}
             />
           ) : null}

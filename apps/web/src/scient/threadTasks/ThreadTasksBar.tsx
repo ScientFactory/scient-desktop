@@ -137,7 +137,7 @@ export function ThreadTasksBar({ projection }: { readonly projection: ThreadStru
               <span className="shrink-0 text-muted-foreground">
                 <T>Tasks</T>
               </span>
-              <span className="min-w-0 flex-1 truncate text-left font-medium text-foreground/80">
+              <span className="min-w-0 flex-1 truncate text-start font-medium text-foreground/80">
                 {current?.text}
               </span>
             </ComposerBanner.Content>

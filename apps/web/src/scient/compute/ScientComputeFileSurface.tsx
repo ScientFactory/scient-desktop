@@ -604,13 +604,13 @@ function ComputeFileSurfaceContent(
           <div
             className={cn(
               "relative flex min-h-0 min-w-0 flex-1 flex-col",
-              showEditor && (isStacked ? "border-t border-border" : "border-l border-border"),
+              showEditor && (isStacked ? "border-t border-border" : "border-s border-border"),
             )}
           >
             {showEditor ? (
               <ResizeSeparator
                 orientation={isStacked ? "horizontal" : "vertical"}
-                className={cn("absolute", isStacked ? "inset-x-0 -top-1" : "inset-y-0 -left-1")}
+                className={cn("absolute", isStacked ? "inset-x-0 -top-1" : "inset-y-0 -start-1")}
                 tabIndex={0}
                 aria-label={gt`Resize ${{ language: props.language.displayName }} results`}
                 aria-valuemin={Math.round(MIN_COMPUTE_FILE_SPLIT * 100)}

@@ -129,7 +129,7 @@ export function WordsEditor(props: {
               <li
                 key={key}
                 dir="auto"
-                className="flex items-center gap-1 rounded-md border border-border/60 bg-muted/30 py-0.5 pl-2 pr-0.5 text-xs"
+                className="flex items-center gap-1 rounded-md border border-border/60 bg-muted/30 py-0.5 ps-2 pe-0.5 text-xs"
               >
                 <span className="font-medium">{preferred ?? term}</span>
                 {language !== "und" && (

@@ -274,7 +274,7 @@ export function DetailSection({
           </>
         ) : null}
         {status ? (
-          <span role="status" className="ml-3 font-normal text-muted-foreground">
+          <span role="status" className="ms-3 font-normal text-muted-foreground">
             {status}
           </span>
         ) : null}
@@ -293,7 +293,7 @@ export function CardRow({ children }: { readonly children: ReactNode }) {
 /** A row inside a card that belongs to the row above it. */
 function NestedRow({ children }: { readonly children: ReactNode }) {
   return (
-    <div className="flex min-h-11 items-center justify-between gap-3 py-2 pr-4 pl-8 text-sm">
+    <div className="flex min-h-11 items-center justify-between gap-3 py-2 pe-4 ps-8 text-sm">
       {children}
     </div>
   );
@@ -395,7 +395,7 @@ interface DetailGroup {
 function DetailGroupRow({ group }: { readonly group: DetailGroup }) {
   return (
     <Collapsible>
-      <CollapsibleTrigger className="group flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-sm transition-colors hover:bg-foreground/[0.035]">
+      <CollapsibleTrigger className="group flex w-full items-center justify-between gap-3 px-4 py-3 text-start text-sm transition-colors hover:bg-foreground/[0.035]">
         <span className="font-medium text-foreground">{group.label}</span>
         <span className="flex items-center gap-1.5 text-muted-foreground tabular-nums">
           {group.rows.length}
@@ -482,7 +482,7 @@ export function ConnectorToolsSection({
           type="button"
           disabled={locked}
           onClick={() => void actions.test()}
-          className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-sm transition-colors not-disabled:hover:bg-foreground/[0.035] disabled:cursor-default"
+          className="flex w-full items-center justify-between gap-3 px-4 py-3 text-start text-sm transition-colors not-disabled:hover:bg-foreground/[0.035] disabled:cursor-default"
         >
           <span className="font-medium text-foreground">
             {actions.busy === "test"

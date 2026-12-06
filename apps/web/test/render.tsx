@@ -6,7 +6,7 @@ import {
   type AnyRouter,
 } from "@tanstack/react-router";
 import { getTranslationsSnapshot, GTProvider } from "gt-react";
-import { act as reactAct, createContext, use, type ReactNode } from "react";
+import { act as reactAct, createContext, use, useEffect, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { vi } from "vite-plus/test";
 import { page, utils, type Locator, type LocatorSelectors } from "vite-plus/test/browser";
@@ -71,6 +71,22 @@ function createTestRouter(path: string): AnyRouter {
   });
 }
 
+// SCIENT-FORK:START — GT writes `<html dir>` from the locale when its provider mounts. A test that
+// set the interface direction before rendering keeps it: this effect runs after GT's.
+function KeepDocumentDirection({
+  direction,
+  children,
+}: {
+  readonly direction: string | null;
+  readonly children: ReactNode;
+}) {
+  useEffect(() => {
+    if (direction !== null) document.documentElement.dir = direction;
+  }, [direction]);
+  return children;
+}
+// SCIENT-FORK:END
+
 /**
  * Renders `ui` for one test. Acquire it with `await using` so the tree unmounts and the
  * container and router go away when the test ends, pass or fail.
@@ -90,10 +106,22 @@ export async function render(
   const routerElement = router && <RouterProvider router={router} />;
   // Loaded first, so GT's provider renders the language at once instead of its fallback.
   if (locale !== false) await getTranslationsSnapshot(locale);
+  // SCIENT-FORK: the direction the test set on the document before rendering, if any.
+  const testDirection = document.documentElement.getAttribute("dir");
   const wrap = (node: ReactNode) => {
     const routed = routerElement ? <RoutedUi value={node}>{routerElement}</RoutedUi> : node;
     // GT's hooks need its provider, as in the app.
-    return locale === false ? routed : <GTProvider locale={locale}>{routed}</GTProvider>;
+    return locale === false ? (
+      routed
+    ) : (
+      // SCIENT-FORK:START
+      <KeepDocumentDirection direction={testDirection}>
+        {/* SCIENT-FORK:END */}
+        <GTProvider locale={locale}>{routed}</GTProvider>
+        {/* SCIENT-FORK:START */}
+      </KeepDocumentDirection>
+      // SCIENT-FORK:END
+    );
   };
 
   let mounted = true;

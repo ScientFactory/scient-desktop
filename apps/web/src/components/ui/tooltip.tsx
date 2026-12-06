@@ -195,7 +195,7 @@ function TooltipPopup({
                   : "max-w-80",
             // Code dumps and paths use monospace text and break anywhere.
             variant === "code" || variant === "path"
-              ? "wrap-anywhere text-left font-mono text-[11px] leading-relaxed"
+              ? "wrap-anywhere text-start font-mono text-[11px] leading-relaxed"
               : "wrap-anywhere whitespace-normal leading-snug",
             variant === "path" && "data-open:pointer-events-auto",
             className,

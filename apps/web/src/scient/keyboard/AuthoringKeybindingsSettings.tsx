@@ -299,7 +299,7 @@ export function AuthoringKeybindingsSettings({
                       }
                     />
                   </div>
-                  <div className="border-t border-border/40 sm:border-t-0 sm:border-l sm:pl-3">
+                  <div className="border-t border-border/40 sm:border-t-0 sm:border-s sm:ps-3">
                     <SettingsRow
                       className={MATH_OPTION_ROW_CLASS}
                       title={gt`Shift+Enter adds a matrix row`}

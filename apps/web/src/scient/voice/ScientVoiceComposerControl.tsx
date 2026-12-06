@@ -151,7 +151,7 @@ interface VoiceModelSetupPickerProps {
 }
 
 const SETUP_OPTION_CLASS_NAME =
-  "group flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+  "group flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-start outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 const SETUP_OPTION_ICON_CLASS_NAME =
   "mt-0.5 size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground group-focus-visible:text-foreground";
 

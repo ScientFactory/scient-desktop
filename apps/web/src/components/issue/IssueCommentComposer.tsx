@@ -144,7 +144,7 @@ export function IssueCommentComposer({
                         type="button"
                         size="xs"
                         variant="ghost"
-                        className="mr-auto"
+                        className="me-auto"
                         disabled={locked}
                       />
                     }

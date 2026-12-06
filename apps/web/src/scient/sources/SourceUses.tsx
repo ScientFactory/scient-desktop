@@ -78,7 +78,7 @@ function Occurrence(props: {
   return onOpenFile ? (
     <button
       type="button"
-      className="w-full rounded-md px-2 py-1.5 text-left hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+      className="w-full rounded-md px-2 py-1.5 text-start hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
       onClick={() => onOpenFile(occurrence.path, occurrence.line)}
     >
       {details}
@@ -146,7 +146,7 @@ function SourceUsesResult(props: {
           {[...byDocument].map(([path, occurrences]) => (
             <li key={path}>
               <Collapsible>
-                <CollapsibleTrigger className="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-sm hover:bg-accent">
+                <CollapsibleTrigger className="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-start text-sm hover:bg-accent">
                   <ChevronRightIcon
                     className="size-3.5 shrink-0 text-muted-foreground in-data-panel-open:rotate-90"
                     aria-hidden
@@ -157,7 +157,7 @@ function SourceUsesResult(props: {
                   </span>
                 </CollapsibleTrigger>
                 <CollapsiblePanel animate={false}>
-                  <ul className="ml-5 space-y-0.5 py-0.5">
+                  <ul className="ms-5 space-y-0.5 py-0.5">
                     {occurrences.map((occurrence) => (
                       <li key={`${occurrence.line}:${occurrence.column}:${occurrence.citationKey}`}>
                         <Occurrence occurrence={occurrence} onOpenFile={props.onOpenFile} />
@@ -185,7 +185,7 @@ function SourceUsesResult(props: {
             <T context="noun, more information">Details</T>
           </CollapsibleTrigger>
           <CollapsiblePanel animate={false}>
-            <ul className="space-y-0.5 py-1 pl-4 text-xs text-muted-foreground">
+            <ul className="space-y-0.5 py-1 ps-4 text-xs text-muted-foreground">
               {uses.skipped.map((entry) => (
                 <li key={`${entry.path}:${entry.reason}`} className="break-words">
                   {entry.path}: {entry.reason}

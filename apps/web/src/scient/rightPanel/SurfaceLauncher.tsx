@@ -418,7 +418,7 @@ export function ScientSurfaceLauncher(props: ScientSurfaceLauncherProps) {
             type="button"
             aria-expanded={moreOpen}
             onClick={() => setMoreOpen((open) => !open)}
-            className="group flex h-14 w-full cursor-pointer items-center gap-3 rounded-lg border border-border/60 bg-card px-3 text-left text-[15px] text-card-foreground transition-colors hover:border-border hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            className="group flex h-14 w-full cursor-pointer items-center gap-3 rounded-lg border border-border/60 bg-card px-3 text-start text-[15px] text-card-foreground transition-colors hover:border-border hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
           >
             <span className="grid size-8 shrink-0 place-items-center rounded-md border border-border/70 bg-muted/50 text-[color-mix(in_srgb,var(--sidebar-icon-color)_70%,var(--card-foreground))] transition-colors group-hover:text-foreground [&_svg]:[stroke-width:1.75]">
               <Ellipsis className="size-4" />
