@@ -4768,6 +4768,87 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       }).pipe(Effect.scoped),
     );
 
+    it.effect(
+      "waits at shutdown for a released connector's removal, then retries it if it failed",
+      () =>
+        Effect.gen(function* () {
+          const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+          yield* setConnectors([connector("github", "GitHub"), connector("linear", "Linear")]);
+          yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+          const releaseReAdd = yield* Deferred.make<void>();
+          const removalSent = yield* Deferred.make<void>();
+          const closing = yield* Deferred.make<void>();
+          let linearCalls = 0;
+          const registration = [
+            add(server, "http://127.0.0.1:3773/mcp"),
+            reply("mcp.add", null),
+            add(github, "http://127.0.0.1:3773/mcp/connectors/connector-github"),
+            add(linear, "http://127.0.0.1:3773/mcp/connectors/connector-linear"),
+            reply("mcp.add", null),
+            reply("mcp.add", null),
+          ];
+          const { runtime, thread } = yield* resumed(
+            [
+              out("session.update", {
+                sessionID: SESSION,
+                permissions: [...t3Rules, allowed(github), allowed(linear)],
+              }),
+              reply("session.update", null),
+              // Turn 1 registers both connectors.
+              ...registration,
+              ...turn,
+              // Turn 2 adds them again; linear's re-add hangs past the startup cap.
+              ...registration,
+              ...turn,
+              // Unload removes what it can at once and does not wait behind linear's lock.
+              out("mcp.remove", { server, "location[directory]": WORK }),
+              reply("mcp.remove", null),
+              out("mcp.remove", { server: github, "location[directory]": WORK }),
+              reply("mcp.remove", null),
+              // The released re-add's own removal is still in flight when the session closes, and
+              // fails; shutdown waits for it, then removes linear itself.
+              out("mcp.remove", { server: linear, "location[directory]": WORK }),
+              reply("mcp.remove", { status: 500, body: { message: "busy" } }),
+              out("mcp.remove", { server: linear, "location[directory]": WORK }),
+              reply("mcp.remove", null),
+            ],
+            {
+              beforeResponse: (path) => {
+                if (!path.endsWith(linear)) return Effect.void;
+                linearCalls += 1;
+                if (linearCalls === 2) return Deferred.await(releaseReAdd);
+                if (linearCalls === 3) {
+                  return Deferred.succeed(removalSent, undefined).pipe(
+                    Effect.andThen(Deferred.await(closing)),
+                  );
+                }
+                return Effect.void;
+              },
+            },
+          );
+
+          const first = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+          const started1 = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
+          yield* TestClock.adjust("250 millis");
+          yield* Fiber.join(started1);
+          assert.equal((yield* Fiber.join(first))?.status, "completed");
+
+          const second = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+          const started2 = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
+          yield* TestClock.adjust("5 seconds");
+          yield* Fiber.join(started2);
+          assert.equal((yield* Fiber.join(second))?.status, "completed");
+
+          // No clock advance: unload must finish while linear's re-add still holds its lock.
+          yield* runtime.unloadThread!({ providerThread: thread });
+          assert.equal(linearCalls, 2);
+          yield* Deferred.succeed(releaseReAdd, undefined);
+          yield* Deferred.await(removalSent);
+          // Runs before the adapter's own finalizer: the removal answers only once closing began.
+          yield* Effect.addFinalizer(() => Deferred.succeed(closing, undefined));
+        }).pipe(Effect.scoped),
+    );
+
     it.effect("removes a released connector at shutdown while its re-add still hangs", () =>
       Effect.gen(function* () {
         const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
