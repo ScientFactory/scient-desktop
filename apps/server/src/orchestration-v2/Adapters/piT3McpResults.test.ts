@@ -1,6 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeCrypto from "node:crypto";
 import * as NodeModule from "node:module";
+import * as NodeOS from "node:os";
+import * as NodeURL from "node:url";
 import * as NodeVM from "node:vm";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -24,12 +26,12 @@ type Tool = {
 };
 type ToolHook = (
   event: { toolName: string; input: unknown },
-  context: { hasUI: boolean; ui: { confirm: () => Promise<boolean> } },
+  context: { cwd: string; hasUI: boolean; ui: { confirm: () => Promise<boolean> } },
 ) => Promise<unknown>;
 type ExtensionHook = (event: unknown, context?: unknown) => unknown;
 
 /** Only Pi's extension API and the MCP HTTP peer are substituted. */
-async function loadBridge(result: unknown, mode = "full-access") {
+async function loadBridge(result: unknown, mode = "full-access", cwd = process.cwd()) {
   const tools = new Map<string, Tool>();
   let hook: ToolHook | undefined;
   let extension = makePiMcpExtensionSource(SCIENT_ORCHESTRATION_INSTRUCTIONS);
@@ -37,7 +39,9 @@ async function loadBridge(result: unknown, mode = "full-access") {
     'import { stripFrontmatter, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";',
     'import * as NodeCrypto from "node:crypto";',
     'import * as NodeFSP from "node:fs/promises";',
+    'import * as NodeOS from "node:os";',
     'import * as NodePath from "node:path";',
+    'import * as NodeURL from "node:url";',
     'import { Type } from "typebox";',
   ]) {
     expect(extension.split(declaration)).toHaveLength(2);
@@ -53,7 +57,9 @@ async function loadBridge(result: unknown, mode = "full-access") {
     TextEncoder,
     NodeCrypto,
     NodeFSP,
+    NodeOS,
     NodePath,
+    NodeURL,
     stripFrontmatter: () => {
       throw new Error("The MCP result fixture must not read native skill files.");
     },
@@ -65,6 +71,8 @@ async function loadBridge(result: unknown, mode = "full-access") {
         T3_PI_RUNTIME_MODE: mode,
         PI_RUNTIME_GUIDANCE: runtimeGuidance,
       },
+      platform: NodePath.sep === "\\" ? "win32" : "posix",
+      cwd: () => cwd,
     },
     pi: {
       on: (name: string, handler: ExtensionHook) => {
@@ -73,6 +81,11 @@ async function loadBridge(result: unknown, mode = "full-access") {
       },
       registerCommand: () => undefined,
       registerTool: (tool: Tool) => tools.set(tool.name, tool),
+      getAllTools: () =>
+        ["edit", "bash"].map((name) => ({
+          name,
+          sourceInfo: { source: "builtin", path: `builtin:${name}` },
+        })),
     },
     fetch: async (_url: unknown, init: RequestInit) => {
       const request = JSON.parse(String(init.body)) as { id: number; method: string };
@@ -186,11 +199,17 @@ describe("native Pi MCP result fidelity", () => {
       blocked,
     })),
   )("$caseTitle", async ({ mode, toolName, hasUI, accepted, blocked }) => {
-    const bridge = await loadBridge({}, mode);
+    // Auto-accepted edits must land on a real file inside the workspace.
+    const cwd = await NodeFSP.realpath(
+      await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "pi-")),
+    );
+    await NodeFSP.writeFile(NodePath.join(cwd, "fixture.txt"), "fixture");
+    const bridge = await loadBridge({}, mode, cwd);
     let confirmations = 0;
     const decision = await bridge.hook(
-      { toolName, input: { command: "fixture" } },
+      { toolName, input: { command: "fixture", path: "fixture.txt" } },
       {
+        cwd,
         hasUI,
         ui: {
           confirm: async () => {
@@ -200,6 +219,7 @@ describe("native Pi MCP result fidelity", () => {
         },
       },
     );
+    await NodeFSP.rm(cwd, { recursive: true, force: true });
     expect(decision !== undefined).toBe(blocked);
     if (!hasUI) expect(confirmations).toBe(0);
   });

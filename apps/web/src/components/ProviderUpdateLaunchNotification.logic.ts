@@ -159,6 +159,7 @@ export function isProviderSettingsUpdateCandidate(
   );
 }
 
+// SCIENT-FORK: exported for Scient's Other updates list, which shows active updates too.
 export function hasOneClickUpdateProviderCandidate(
   candidate: ProviderUpdateCandidate,
   providers: ReadonlyArray<ServerProvider>,

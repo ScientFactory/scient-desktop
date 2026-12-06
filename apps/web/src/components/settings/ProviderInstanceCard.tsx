@@ -209,6 +209,7 @@ function nextConfigBlobWithValue(
   return base;
 }
 
+// SCIENT-FORK: exported for Scient's provider model display tests.
 export function deriveProviderModelsForDisplay(input: {
   readonly liveModels: ReadonlyArray<ServerProviderModel> | undefined;
   readonly customModels: ReadonlyArray<CustomModelDefinition>;

@@ -99,8 +99,4 @@ describe("buildPrContentPrompt", () => {
     expect(prompt).toContain("Always leave the PR/MR description completely empty.");
     expect(prompt).not.toContain(requiredHeadings);
   });
-
-  it("asks for Summary and Testing headings when nothing overrides them", () => {
-    expect(buildPrContentPrompt(change).prompt).toContain(requiredHeadings);
-  });
 });

@@ -1,5 +1,6 @@
 import "~/index.css";
 import { EnvironmentId, ProviderThreadId, ThreadId } from "@t3tools/contracts";
+import { Cause } from "effect";
 import { Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -89,7 +90,10 @@ it("finishes without a pasted address once the agent reports the browser reached
 
 it("keeps the paste field when the agent never reports the sign-in", async () => {
   using _fixture = setup();
-  fixture.complete.mockResolvedValue({ _tag: "Failure", cause: undefined });
+  fixture.complete.mockResolvedValue({
+    _tag: "Failure",
+    cause: Cause.fail(new Error("The agent did not report the sign-in.")),
+  });
   await using _screen = await render(action);
   await page.getByRole("button", { name: "Sign in to linear" }).click();
   await page.getByRole("button", { name: "Open sign-in page" }).click();

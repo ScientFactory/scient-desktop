@@ -43,7 +43,7 @@ async function renderPanel(
       respondingRequestIds={[]}
       answers={{}}
       questionIndex={0}
-      onToggleOption={() => {}}
+      onToggleOption={() => false}
       onAdvance={() => {}}
       onDismiss={() => {}}
     />,

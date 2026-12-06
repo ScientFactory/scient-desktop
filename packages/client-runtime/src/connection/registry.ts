@@ -948,8 +948,10 @@ export const make = Effect.gen(function* () {
     );
 
   // Plain HTTP routes are unusable from an HTTPS page, which blocks mixed content.
+  // SCIENT-FORK: typed so Scient's server tests, which load this file without DOM types, compile.
   const allowInsecureRoutes =
-    typeof globalThis.location === "undefined" || globalThis.location.protocol !== "https:";
+    (globalThis as { readonly location?: { readonly protocol: string } }).location?.protocol !==
+    "https:";
 
   /**
    * Learned routes reuse the active route's credential, so they do not revoke pull request routing
@@ -1206,8 +1208,13 @@ export const make = Effect.gen(function* () {
       ),
     ),
   );
+  // Mobile reports the status again on every foreground, mostly unchanged.
   yield* connectivity.changes.pipe(
-    Stream.runForEach((status) => SubscriptionRef.set(networkStatus, status)),
+    Stream.runForEach((status) =>
+      SubscriptionRef.updateSome(networkStatus, (current) =>
+        current === status ? Option.none() : Option.some(status),
+      ),
+    ),
     Effect.forkScoped,
   );
 

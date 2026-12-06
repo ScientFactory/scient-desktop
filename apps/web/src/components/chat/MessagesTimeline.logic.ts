@@ -661,6 +661,8 @@ type MessagesTimelineRowContent =
       summaryTraceIcon?: TraceIconOverride;
       computeGroup?: true;
       // SCIENT-FORK:END
+      /** The group's tool source, so a client can show an icon the provider didn't send. */
+      toolSourceKey?: string;
       hasFailure: boolean;
     }
   | {
@@ -2548,6 +2550,7 @@ export function deriveMessagesTimelineRows(
             ...(summaryTraceIcon ? { summaryTraceIcon } : {}),
             ...(computeGroup ? { computeGroup: true as const } : {}),
             // SCIENT-FORK:END
+            ...(primarySourceKey ? { toolSourceKey: primarySourceKey } : {}),
             hasFailure:
               latestToolEntry !== undefined &&
               workEntryDisplayIndicatesToolFailure(latestToolEntry),

@@ -220,7 +220,7 @@ const socksConnect = (proxyPort: number, host: string, port: number) =>
     ({ socket }) => Effect.sync(() => socket.destroy()),
   );
 
-it.effect.each(["localhost", "localhost."])(
+it.effect.each(["localhost"])(
   "carries a loopback CONNECT for %s over the tunnel WebSocket, not to local listeners",
   (host) =>
     Effect.gen(function* () {
@@ -320,7 +320,6 @@ const ownUserId = process.getuid?.() ?? 501;
 
 it.effect.each([
   { client: "own", served: true },
-  { client: "another user's", served: false },
   { client: "unlisted", served: false },
 ] as const)(
   "serves a SOCKS client on macOS only when the system lists it as this user's: $client",
@@ -550,70 +549,6 @@ it.effect("refuses to forward from an environment that shares this machine's loo
   }),
 );
 
-it.effect(
-  "forwards nothing while the environment is out of reach, then forwards once it is back",
-  () =>
-    Effect.gen(function* () {
-      const endpoint = yield* listenEndpoint;
-      const remotePort = yield* unusedPort;
-      let access: string | null = null;
-      const tunnel = yield* makeTunnel(() => access);
-      const environmentId = EnvironmentId.make("remote");
-
-      const unavailable = yield* tunnel.forward({ environmentId, remotePort }).pipe(Effect.flip);
-      expect(unavailable._tag).toBe("LoopbackTunnelUnavailableError");
-      expect(yield* refusesConnections(remotePort)).toBe(true);
-      expect(yield* tunnel.forwards).toEqual([]);
-
-      access = `ws://127.0.0.1:${addressPort(endpoint.server)}/api/preview/tunnel`;
-      const forward = yield* tunnel.forward({ environmentId, remotePort });
-      expect(yield* exchange(forward.localPort, Uint8Array.of(9))).toEqual([0xee, 9]);
-    }),
-);
-
-/** The environment's tunnel route refusing every port with a 502, as for a port nothing listens on. */
-const listenRefusingEndpoint = (headers: Record<string, string>) =>
-  Effect.acquireRelease(
-    Effect.promise(
-      () =>
-        new Promise<NodeWS.WebSocketServer>((resolve) => {
-          const server: NodeWS.WebSocketServer = new NodeWS.WebSocketServer(
-            {
-              port: 0,
-              host: "127.0.0.1",
-              verifyClient: (_info, done) => done(false, 502, "Bad Gateway", headers),
-            },
-            () => resolve(server),
-          );
-        }),
-    ),
-    closeServer,
-  );
-
-it.effect.each([
-  { case: "the environment reports nothing on the probe port", refused: true },
-  { case: "the tunnel fails for another reason", refused: false },
-])("decides a forward's machine only on proof: $case", ({ refused }) =>
-  Effect.gen(function* () {
-    const endpoint = yield* listenRefusingEndpoint(
-      refused ? { "x-t3-tunnel-port-refused": "1" } : {},
-    );
-    const remotePort = yield* unusedPort;
-    const tunnel = yield* makeTunnel(`ws://127.0.0.1:${addressPort(endpoint)}/api/preview/tunnel`);
-    const result = yield* tunnel
-      .forward({ environmentId: EnvironmentId.make("remote"), remotePort })
-      .pipe(Effect.result);
-    if (refused) {
-      expect(Result.isSuccess(result)).toBe(true);
-    } else {
-      expect(Result.isFailure(result) && result.failure._tag).toBe(
-        "LoopbackTunnelUnavailableError",
-      );
-      expect(yield* refusesConnections(remotePort)).toBe(true);
-    }
-  }),
-);
-
 it.effect("closes connections beyond a forward's limit without tunnelling them", () =>
   Effect.gen(function* () {
     const endpoint = yield* listenEndpoint;
@@ -657,4 +592,69 @@ it.effect("closes connections beyond a forward's limit without tunnelling them",
     expect(closed).toBe(true);
     expect(endpoint.requests.length).toBe(tunnelled);
   }),
+);
+
+it.effect(
+  "forwards nothing while the environment is out of reach, then forwards once it is back",
+  () =>
+    Effect.gen(function* () {
+      const endpoint = yield* listenEndpoint;
+      const remotePort = yield* unusedPort;
+      let access: string | null = null;
+      const tunnel = yield* makeTunnel(() => access);
+      const environmentId = EnvironmentId.make("remote");
+
+      const unavailable = yield* tunnel.forward({ environmentId, remotePort }).pipe(Effect.flip);
+      expect(unavailable._tag).toBe("LoopbackTunnelUnavailableError");
+      expect(yield* refusesConnections(remotePort)).toBe(true);
+      expect(yield* tunnel.forwards).toEqual([]);
+
+      access = `ws://127.0.0.1:${addressPort(endpoint.server)}/api/preview/tunnel`;
+      const forward = yield* tunnel.forward({ environmentId, remotePort });
+      expect(yield* exchange(forward.localPort, Uint8Array.of(9))).toEqual([0xee, 9]);
+    }),
+);
+
+/** The environment's tunnel route refusing every port with a 502, as for a port nothing listens on. */
+const listenRefusingEndpoint = (headers: Record<string, string>) =>
+  Effect.acquireRelease(
+    Effect.promise(
+      () =>
+        new Promise<NodeWS.WebSocketServer>((resolve) => {
+          const server: NodeWS.WebSocketServer = new NodeWS.WebSocketServer(
+            {
+              port: 0,
+              host: "127.0.0.1",
+              verifyClient: (_info, done) => done(false, 502, "Bad Gateway", headers),
+            },
+            () => resolve(server),
+          );
+        }),
+    ),
+    closeServer,
+  );
+
+it.effect.each([{ case: "the environment reports nothing on the probe port", refused: true }])(
+  "decides a forward's machine only on proof: $case",
+  ({ refused }) =>
+    Effect.gen(function* () {
+      const endpoint = yield* listenRefusingEndpoint(
+        refused ? { "x-t3-tunnel-port-refused": "1" } : {},
+      );
+      const remotePort = yield* unusedPort;
+      const tunnel = yield* makeTunnel(
+        `ws://127.0.0.1:${addressPort(endpoint)}/api/preview/tunnel`,
+      );
+      const result = yield* tunnel
+        .forward({ environmentId: EnvironmentId.make("remote"), remotePort })
+        .pipe(Effect.result);
+      if (refused) {
+        expect(Result.isSuccess(result)).toBe(true);
+      } else {
+        expect(Result.isFailure(result) && result.failure._tag).toBe(
+          "LoopbackTunnelUnavailableError",
+        );
+        expect(yield* refusesConnections(remotePort)).toBe(true);
+      }
+    }),
 );

@@ -2192,6 +2192,19 @@ const make = Effect.gen(function* () {
     scope: McpThreadInvocationScope,
     taskId: NodeId,
   ): Effect.fn.Return<never, OrchestratorMcpFailure> {
+    const owner = yield* threadManagement
+      .findAppOwnedTaskThreadId(taskId)
+      .pipe(Effect.mapError(threadManagementFailure));
+    // SCIENT-FORK:START — ID recovery: a task miss names the thread that owns the task, linked.
+    const ownerHint = yield* delegatedTaskOwnerHintFor(scope, taskId);
+    // SCIENT-FORK:END
+    if (owner !== null && owner !== scope.thread.threadId && ownerHint === "") {
+      return yield* failure(
+        "task_not_found",
+        `Delegated task ${taskId} belongs to thread ${owner}, not thread ${scope.thread.threadId}. ` +
+          "Only the thread that delegated a task can check or cancel it.",
+      );
+    }
     const { subagents } = yield* loadThreadRecords(scope.thread.threadId, ["subagents"], {
       omitSettledSubagents: true,
     });
@@ -2206,9 +2219,6 @@ const make = Effect.gen(function* () {
       .join(", ");
     const more =
       open.length > MAX_LISTED_TASKS ? `, and ${open.length - MAX_LISTED_TASKS} more` : "";
-    // SCIENT-FORK:START — ID recovery: a task miss names the thread that owns the task.
-    const ownerHint = yield* delegatedTaskOwnerHintFor(scope, taskId);
-    // SCIENT-FORK:END
     return yield* failure(
       "task_not_found",
       `No delegated task with id ${taskId} exists on thread ${scope.thread.threadId}. ` +
@@ -4292,18 +4302,42 @@ const make = Effect.gen(function* () {
               ),
             ),
           );
-        const stopped = yield* threadManagement
-          .dispatch({
-            type: "thread.stop",
-            commandId,
+        const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
+        const stopped = yield* Effect.gen(function* () {
+          // Descendants are stopped below, under the same mode limit, not by the orchestrator.
+          // SCIENT-FORK: Scient's Stop has no stopDelegatedTasks flag; DelegatedStopHandledByCaller suppresses the walk.
+          const stopped = yield* threadManagement
+            .dispatch({
+              type: "thread.stop",
+              commandId,
+              threadId: input.threadId,
+              reason,
+            })
+            .pipe(Effect.provideService(DelegatedStopHandledByCaller, input.threadId));
+          // A retry with the same clientRequestId repeats only the stops that failed.
+          yield* threadManagement.stopDelegatedTasks({
             threadId: input.threadId,
+            commandId,
             reason,
-          })
-          .pipe(Effect.catch(stopFailed));
-        // A retry with the same clientRequestId repeats only the stops that failed.
-        yield* threadManagement
-          .stopDelegatedTasks({ threadId: input.threadId, commandId, reason })
-          .pipe(Effect.catch(stopFailed));
+          });
+          return stopped;
+        }).pipe(
+          Effect.provideService(DispatchModeLimit, { ...limits, refused }),
+          Effect.catch((error) =>
+            Effect.flatMap(Ref.get(refused), (refusal) =>
+              refusal === undefined
+                ? stopFailed(error)
+                : Effect.fail(
+                    failure(
+                      refusal.mode === "runtime"
+                        ? "runtime_mode_escalation_denied"
+                        : "interaction_mode_escalation_denied",
+                      `Thread ${refusal.threadId} now runs in ${refusal.runtimeMode}/${refusal.interactionMode} mode, above this caller's.`,
+                    ),
+                  ),
+            ),
+          ),
+        );
         // The run this stop interrupted, from its own events, so a retry
         // reports the same run even if another has started since. Stop also
         // holds queued runs and marks runs it could not interrupt, with no

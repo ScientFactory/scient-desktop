@@ -455,6 +455,7 @@ interface PublishRepositoryDialogProps {
   readonly offeredProviders: OfferedSourceControlProviders | undefined;
 }
 
+// SCIENT-FORK: exported for Scient's publish-repository dialog tests.
 export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
   const gt = useGT();
   const messages = useMessages();

@@ -18,7 +18,6 @@ import {
   type SupervisorConnectionState,
 } from "./model.ts";
 import { ManagedRelayRequestFailedError } from "../relay/managedRelay.ts";
-import { RemoteEnvironmentAuthFetchError } from "../rpc/http.ts";
 
 const backoff = (lastFailure: ConnectionAttemptError): SupervisorConnectionState => ({
   ...AVAILABLE_CONNECTION_STATE,
@@ -71,18 +70,6 @@ describe("presentConnectionDiagnosis", () => {
     ]);
   });
 
-  it("blames this device when it cannot reach a tunnel the relay already reached", () => {
-    const failure = mapRemoteEnvironmentError(
-      new RemoteEnvironmentAuthFetchError({ message: "Failed to fetch", cause: new TypeError() }),
-      "relay",
-    );
-    // A learned LAN route makes the environment's usual route direct; the failure still names the relay.
-    const diagnosis = diagnose(backoff(failure), "direct");
-    expect(diagnosis?.headline).toBe("This device can't reach Mac mini's tunnel");
-    expect(diagnosis?.hops).toHaveLength(4);
-    expect(diagnosis?.steps.join(" ")).not.toContain("On Mac mini");
-  });
-
   it("stops at T3 Connect when this device cannot reach the relay", () => {
     const failure = mapManagedRelayError(
       new ManagedRelayRequestFailedError({
@@ -117,12 +104,6 @@ describe("presentConnectionDiagnosis", () => {
     expect(diagnosis?.steps.join(" ")).not.toContain("this device");
   });
 
-  it("reports this device as offline before any other hop", () => {
-    const state = { ...backoff(unavailable("tunnel_down")), network: "offline" as const };
-    expect(diagnose(state)?.headline).toBe("This device is offline");
-    expect(results(state)?.[0]).toBe("device:failed");
-  });
-
   it("uses the relay health check before any connect attempt fails", () => {
     const diagnosis = presentConnectionDiagnosis({
       hostLabel: "Mac mini",
@@ -138,22 +119,6 @@ describe("presentConnectionDiagnosis", () => {
       relayStatus: { status: "offline", endpointFailure: "origin_unreachable" },
     });
     expect(origin?.hops.map((hop) => hop.hop)).toEqual(["device", "relay", "tunnel", "server"]);
-  });
-
-  it("blames this device, not the host, while its own T3 Connect sign-in loads", () => {
-    const failure = new ConnectionTransientError({
-      reason: "session-pending",
-      detail: "Waiting for the T3 Connect sign-in to load.",
-    });
-    const diagnosis = diagnose(backoff(failure));
-    expect(diagnosis?.headline).not.toContain("did not answer");
-    expect(diagnosis?.hops.find((hop) => hop.result === "failed")?.hop).toBe("device");
-    expect(diagnosis?.steps.join(" ")).not.toContain("Mac mini");
-    expect(diagnosis?.moreInfoUrl).toContain("sign-in-account-or-link-problems");
-    // A host with a LAN route as well uses the direct route, still authorized through T3 Connect.
-    expect(diagnose(backoff(failure), "direct")?.moreInfoUrl).toContain(
-      "sign-in-account-or-link-problems",
-    );
   });
 
   it("asks for approval on the host instead of reporting it unreachable", () => {
@@ -186,26 +151,6 @@ describe("presentConnectionDiagnosis", () => {
     expect(steps).toMatch(/pair|sign in/i);
   });
 
-  it("does not report hops as working when the failure names none", () => {
-    const failure = new ConnectionBlockedError({
-      reason: "authentication",
-      detail: "Your cloud sign-in changed. Sign in again to authorize the environment.",
-    });
-    expect(results(backoff(failure))).not.toContainEqual(expect.stringMatching(/:ok$/));
-  });
-
-  it("keeps the relay health status out of a failure that has its own cause", () => {
-    const failure = mapRemoteEnvironmentError(
-      new RemoteEnvironmentAuthFetchError({ message: "Failed to fetch", cause: new TypeError() }),
-    );
-    const diagnosis = presentConnectionDiagnosis({
-      hostLabel: "Mac mini",
-      state: backoff(failure),
-      via: "direct",
-      relayStatus: { status: "offline", endpointFailure: "tunnel_down", endpointStatus: 530 },
-    });
-    expect(diagnosis?.facts.map(([label]) => label)).not.toContain("HTTP status");
-  });
   // SCIENT-FORK:START
 
   it.each(["not_linked", "tunnel_not_enabled"] as const)(

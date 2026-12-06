@@ -10,6 +10,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
+import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -54,6 +56,9 @@ it.effect("refreshes the instance's inventory after a chat sign-in finishes", ()
           Layer.mock(ProviderRegistry.ProviderRegistry)({
             refreshInstance: (id) => Deferred.succeed(refreshed, id).pipe(Effect.as([])),
           }),
+          // The upstream sign-in layer also reads thread shells and notices; this path needs neither.
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
+          Layer.mock(McpSignInNotices.McpSignInNotices)({}),
         ),
       ),
     );

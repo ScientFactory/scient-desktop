@@ -1,4 +1,5 @@
-import { readBinaryPreview } from "~/components/files/readBinaryPreview";
+import { BINARY_PREVIEW_MAX_BYTES } from "~/components/files/binaryPreviewProtocol";
+import { readBoundedDocument } from "~/components/files/readBoundedDocument";
 
 import { openTiffSource } from "./tiffSource";
 import { isTiffPreviewError, readTiffPlane, tiffPreviewError } from "./tiffPreview";
@@ -26,7 +27,9 @@ async function decode(request: TiffWorkerRequest, signal: AbortSignal) {
   if (opened?.src !== request.src) {
     opened = {
       src: request.src,
-      tiff: openTiffSource(request.src, readBinaryPreview),
+      tiff: openTiffSource(request.src, (src, readSignal) =>
+        readBoundedDocument(src, readSignal, BINARY_PREVIEW_MAX_BYTES),
+      ),
       display: new Map(),
     };
   }

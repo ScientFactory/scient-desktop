@@ -267,6 +267,7 @@ describe("OrchestratorMcpService task ID recovery", () => {
         providers: [provider(codexInstanceId, "codex", ["gpt-5.4"])],
         threads: {
           getThreadRecords: () => Effect.succeed(parentProjection([])),
+          findAppOwnedTaskThreadId: () => Effect.succeed(ownerThreadId),
           getThreadShell: (threadId) =>
             Effect.succeed(
               threadId === ownerThreadId

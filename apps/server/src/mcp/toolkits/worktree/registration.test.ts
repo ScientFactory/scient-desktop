@@ -74,6 +74,8 @@ import * as LegacyV1ThreadImporter from "../../../orchestration-v2/legacy/Legacy
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import * as ProjectFaviconResolver from "../../../project/ProjectFaviconResolver.ts";
 import * as WorkspacePaths from "../../../workspace/WorkspacePaths.ts";
+import * as WorkspaceFolders from "../../../workspace/WorkspaceFolders.ts";
+import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as WorkspaceFileSystem from "../../../workspace/WorkspaceFileSystem.ts";
 import * as TaskFolders from "../../../workspace/TaskFolders.ts";
 import * as FeedbackStore from "../../../feedback/FeedbackStore.ts";
@@ -111,6 +113,8 @@ const StubServicesLive = Layer.mergeAll(
   // Every MCP request asks which thread it serves, to list forge tools only where they work.
   Layer.mock(ProjectionStore.ProjectionStoreV2)({ getThreadShell: () => Effect.succeed(null) }),
   Layer.mock(DeviceService.DeviceService)({}),
+  Layer.mock(WorkspaceFolders.WorkspaceFolders)({}),
+  Layer.mock(McpSignIn.McpSignIn)({}),
   // SCIENT-FORK: the MCP layer registers WhatsApp tools.
   Layer.mock(WhatsAppService)({}),
   Layer.mock(ThreadManagementService.ThreadManagementService)({}),

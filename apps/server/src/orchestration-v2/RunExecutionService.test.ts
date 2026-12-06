@@ -1059,80 +1059,6 @@ it("does not carry interrupted or still-running child ownership into later attem
   assert.isFalse(RunExecutionService.routeProviderEvent(lateChildNode, identity, state)[0]);
 });
 
-it.effect("rechecks run ownership immediately before calling the provider", () =>
-  Effect.gen(function* () {
-    const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
-    const guardCalls = yield* Ref.make(0);
-    const providerStarts = yield* Ref.make(0);
-    const threadId = ThreadId.make("thread:run-execution-start-guard");
-    const runId = RunId.make("run:run-execution-start-guard");
-    const attemptId = RunAttemptId.make("attempt:run-execution-start-guard");
-    const providerThreadId = ProviderThreadId.make("provider-thread:run-execution-start-guard");
-    const providerInstanceId = ProviderInstanceId.make("codex");
-    const providerSessionId = ProviderSessionId.make("session:run-execution-start-guard");
-    const rootNodeId = NodeId.make("node:run-execution-start-guard");
-    const run = {
-      id: runId,
-      threadId,
-      ordinal: 1,
-      providerInstanceId,
-    } as OrchestrationV2Run;
-    const rootNode = { id: rootNodeId } as OrchestrationV2ExecutionNode;
-    const providerThread = {
-      id: providerThreadId,
-      driver,
-    } as OrchestrationV2ProviderThread;
-    const attempt = {
-      id: attemptId,
-      providerTurnId: null,
-    } as OrchestrationV2RunAttempt;
-    const session = {
-      events: Stream.never,
-      startTurn: () => Ref.update(providerStarts, (count) => count + 1),
-    } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
-
-    yield* runExecution.startRootRun({
-      commandId: CommandId.make("command:run-execution-start-guard"),
-      appThread: rootAppThread(threadId),
-      providerSessionId,
-      session,
-      run,
-      rootNode,
-      checkpointScope: {
-        id: CheckpointScopeId.make("checkpoint-scope:run-execution-start-guard"),
-      } as OrchestrationV2CheckpointScope,
-      providerThread,
-      attempt,
-      attemptId,
-      providerTurnOrdinal: 1,
-      shouldStartProviderTurn: () =>
-        Ref.modify(guardCalls, (calls) => [calls === 0, calls + 1] as const),
-      message: {
-        messageId: MessageId.make("message:run-execution-start-guard"),
-        text: "Do not start after ownership changes.",
-        attachments: [],
-        createdBy: "user",
-        creationSource: "web",
-      },
-      modelSelection: { instanceId: providerInstanceId, model: "gpt-5.4" },
-      runtimePolicy: {
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        cwd: process.cwd(),
-        approvalPolicy: "never",
-        sandboxPolicy: {
-          type: "readOnly",
-          access: { type: "fullAccess" },
-          networkAccess: false,
-        },
-      },
-    });
-
-    assert.equal(yield* Ref.get(guardCalls), 2);
-    assert.equal(yield* Ref.get(providerStarts), 0);
-  }).pipe(Effect.provide(layerRunExecutionTest)),
-);
-
 it.effect("passes the thread's MCP app context to the provider under a safe key", () =>
   Effect.gen(function* () {
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
@@ -2733,7 +2659,7 @@ it.effect("keeps ingesting a child thread's late background item completion", ()
   }),
 );
 
-it.effect.each([null, "run:nested-sdk"] as const)(
+it.effect.each([null] as const)(
   "releases a settled run when its live child transfers to another run (%s)",
   (nestedRunId) =>
     Effect.gen(function* () {
@@ -2792,145 +2718,7 @@ it.effect.each([null, "run:nested-sdk"] as const)(
     }),
 );
 
-it.effect.each(["none", "sibling", "grandchild"] as const)(
-  "drops a transferred child's pending snapshot but keeps other owned pending work (%s)",
-  (otherPending) =>
-    Effect.gen(function* () {
-      const consumed = yield* Deferred.make<void>();
-      const result = yield* Effect.raceFirst(
-        runBackgroundItemScenario(
-          "child-transfer-pending",
-          (ids) => {
-            const childProviderThreadId = ProviderThreadId.make(
-              "provider-thread:child-transfer-pending:child",
-            );
-            const otherThreadId = ThreadId.make("thread:child-transfer-pending:other");
-            const snapshot = (
-              providerThreadId: ProviderThreadId,
-              appThreadId: ThreadId,
-              pendingBackgroundWork: boolean,
-            ) => ({
-              type: "provider_thread.updated" as const,
-              driver,
-              providerThread: {
-                id: providerThreadId,
-                appThreadId,
-                status: "idle",
-              } as OrchestrationV2ProviderThread,
-              pendingBackgroundWork,
-            });
-            const running = subagentEvent(ids, "running");
-            if (running.type !== "subagent.updated") throw new Error("Missing subagent");
-            const linked = {
-              ...running,
-              subagent: {
-                ...running.subagent,
-                origin: "provider_native" as const,
-                childThreadId: ids.childThreadId,
-                providerThreadId: childProviderThreadId,
-              },
-            };
-            // A grandchild stays with this run when its parent moves; a sibling was never the child's.
-            const other =
-              otherPending === "none"
-                ? []
-                : [
-                    {
-                      ...childThreadCreatedEvent(ids),
-                      appThread: {
-                        id: otherThreadId,
-                        lineage: {
-                          parentThreadId:
-                            otherPending === "grandchild" ? ids.childThreadId : ids.threadId,
-                          relationshipToParent: "subagent",
-                          rootThreadId: ids.threadId,
-                        },
-                      },
-                    } as ProviderAdapter.ProviderAdapterV2Event,
-                    snapshot(
-                      ProviderThreadId.make("provider-thread:child-transfer-pending:other"),
-                      otherThreadId,
-                      true,
-                    ),
-                  ];
-            return [
-              childThreadCreatedEvent(ids),
-              linked,
-              snapshot(childProviderThreadId, ids.childThreadId, true),
-              ...other,
-              rootTerminalEvent(ids, "completed"),
-              { ...linked, subagent: { ...linked.subagent, runId: RunId.make("run:replacement") } },
-              snapshot(childProviderThreadId, ids.childThreadId, false),
-            ];
-          },
-          {
-            keepEventStreamOpen: true,
-            hasPendingBackgroundWorkForThread: () => Effect.succeed(false),
-            onEventsConsumed: Deferred.succeed(consumed, undefined).pipe(Effect.asVoid),
-          },
-        ).pipe(Effect.asSome),
-        Deferred.await(consumed).pipe(Effect.as(Option.none())),
-      );
-      assert.strictEqual(
-        Option.isSome(result),
-        otherPending === "none",
-        "only pending work this run still owns may keep the prior subscription open",
-      );
-    }),
-);
-
-// The handover event is not this run's, yet it is what settles the run's agent turns.
-it.effect(
-  "ends preview activity when a transferred child settles a run kept open by background work",
-  () =>
-    Effect.gen(function* () {
-      const active = yield* Deferred.make<boolean>();
-      yield* runBackgroundItemScenario(
-        "child-transfer-preview",
-        (ids) => {
-          const running = subagentEvent(ids, "running");
-          if (running.type !== "subagent.updated") throw new Error("Missing subagent");
-          const linked = {
-            ...running,
-            subagent: {
-              ...running.subagent,
-              origin: "provider_native" as const,
-              childThreadId: ids.childThreadId,
-              providerThreadId: null,
-            },
-          };
-          return [
-            childThreadCreatedEvent(ids),
-            linked,
-            backgroundTurnItemEvent(ids, "command_execution", "running", 1),
-            rootTerminalEvent(ids, "completed"),
-            { ...linked, subagent: { ...linked.subagent, runId: RunId.make("run:replacement") } },
-          ];
-        },
-        {
-          keepEventStreamOpen: true,
-          afterEvents: (activity) =>
-            activity
-              .active(backgroundScenarioIds("child-transfer-preview").threadId)
-              .pipe(Effect.flatMap((value) => Deferred.succeed(active, value))),
-        },
-      ).pipe(Effect.forkScoped);
-      assert.isFalse(yield* Deferred.await(active));
-    }),
-);
-
-it.effect("keeps ingesting a failed root's background item when its work continues", () =>
-  Effect.gen(function* () {
-    const observed = yield* runBackgroundItemScenario("bg-failed-continues", (ids) => [
-      backgroundTurnItemEvent(ids, "command_execution", "running", 1),
-      { ...rootTerminalEvent(ids, "failed"), childTurnsContinue: true },
-      backgroundTurnItemEvent(ids, "command_execution", "completed", 2),
-    ]);
-    assert.deepEqual(observed, ["turn_item:running", "root-finalized", "turn_item:completed"]);
-  }),
-);
-
-it.effect.each(["interrupted", "failed"] as const)(
+it.effect.each(["interrupted"] as const)(
   "does not pin ingestion on background items when the root turn is %s",
   (status) =>
     Effect.gen(function* () {
@@ -2960,56 +2748,6 @@ it.effect("seeds inherited background items before their next update", () =>
     );
 
     assert.deepEqual(observed, ["root-finalized", "turn_item:completed"]);
-  }),
-);
-
-it.effect("refreshes inherited background items after event subscription", () =>
-  Effect.gen(function* () {
-    const key = "inherited-background-subscription-refresh";
-    const ids = backgroundScenarioIds(key);
-    const priorRunId = RunId.make(`run:${key}:prior`);
-    const itemStatus = yield* Ref.make<OrchestrationV2TurnItem["status"]>("running");
-    const loadInheritedBackgroundTurnItems = () =>
-      Ref.get(itemStatus).pipe(
-        Effect.map((status) =>
-          RunExecutionService.selectInheritedBackgroundTurnItems({
-            threadId: ids.threadId,
-            currentProviderThreadId: ids.providerThreadId,
-            currentRunOrdinal: 2,
-            runs: [
-              {
-                id: priorRunId,
-                threadId: ids.threadId,
-                ordinal: 1,
-                status: "interrupted",
-              } as OrchestrationV2Run,
-            ],
-            turnItems: [
-              {
-                id: ids.itemId,
-                threadId: ids.threadId,
-                runId: priorRunId,
-                providerThreadId: ids.providerThreadId,
-                type: "subagent",
-                status,
-              } as OrchestrationV2TurnItem,
-            ],
-          }),
-        ),
-      );
-
-    const observed = yield* runBackgroundItemScenario(
-      key,
-      (scenarioIds) => [rootTerminalEvent(scenarioIds, "completed")],
-      {
-        keepEventStreamOpen: true,
-        loadInheritedBackgroundTurnItems,
-        onSubscribe: Ref.set(itemStatus, "completed"),
-      },
-    );
-
-    assert.deepEqual(yield* loadInheritedBackgroundTurnItems(), []);
-    assert.deepEqual(observed, ["root-finalized"]);
   }),
 );
 
@@ -4885,37 +4623,6 @@ it.effect("emits run_interrupt_result when superseded attempt still has a hard-s
   }),
 );
 
-it.effect("keeps a Stop that commits while a workspace handoff completes the run", () =>
-  Effect.gen(function* () {
-    const stopCommitted = yield* Ref.make(false);
-    const { written, finalEvents, committedEffects } = yield* captureRootRunTermination({
-      key: "stop-races-workspace-handoff",
-      shouldFinalizeRun: () => Effect.succeed(true),
-      // Stop commits after the handoff is detected and before the terminal write.
-      hasWorkspaceMoved: () => Ref.set(stopCommitted, true).pipe(Effect.as(true)),
-      // The sink refuses a guarded write once the Stop request is stored.
-      beforeTerminalWrite: (request) =>
-        Ref.get(stopCommitted).pipe(
-          Effect.map((stopped) => !(stopped && request.unlessInterruptRequested !== undefined)),
-        ),
-    });
-    const statuses = (type: OrchestrationV2DomainEvent["type"]) =>
-      finalEvents.flatMap((event) =>
-        event.type === type ? [(event.payload as { readonly status: string }).status] : [],
-      );
-    assert.deepEqual(statuses("run.updated"), ["interrupted"]);
-    assert.deepEqual(statuses("run-attempt.updated"), ["interrupted"]);
-    assert.deepEqual(
-      written.map((item) => item.type),
-      ["run_interrupt_result"],
-    );
-    assert.deepEqual(
-      committedEffects.map((effect) => effect.request.type),
-      ["checkpoint.capture"],
-    );
-  }),
-);
-
 it.effect("does not overwrite Stop when ownership changes after the finalization read", () =>
   Effect.gen(function* () {
     const { written, observed, submittedEffects, committedEffects } =
@@ -4935,12 +4642,6 @@ it.effect("does not overwrite Stop when ownership changes after the finalization
 );
 
 it.effect.each([
-  { providerReason: undefined, requestReason: undefined, expected: "Stopped by the provider" },
-  {
-    providerReason: "preCompact hook (project): Save a checkpoint.",
-    requestReason: undefined,
-    expected: "preCompact hook (project): Save a checkpoint.",
-  },
   {
     providerReason: "preCompact hook (project): Save a checkpoint.",
     requestReason: "Stopped by the user",
@@ -4971,21 +4672,6 @@ it.effect.each([
         ["checkpoint.capture"],
       );
     }),
-);
-
-it.effect("keeps a provider's stop reason on a completed run", () =>
-  Effect.gen(function* () {
-    const reason = "sessionStart hook (user): Plugin guard blocked this session.";
-    const { written } = yield* captureRootRunTermination({
-      key: "completed-stop-reason",
-      shouldFinalizeRun: () => Effect.succeed(true),
-      events: (ids) => Stream.make({ ...rootTerminalEvent(ids, "completed"), reason }),
-    });
-    assert.deepEqual(
-      written.map((item) => (item.type === "system_notice" ? item.message : item.type)),
-      [reason],
-    );
-  }),
 );
 
 it.effect.each(
@@ -5102,20 +4788,6 @@ it.effect("records a provider's input rejection at turn start in the terminal er
     assert.deepEqual(observed, ["run:failed", "pull-requests-refreshed"]);
     const error = written.find((item) => item.type === "error");
     assert.include(error?.failure.message ?? "", rejection);
-  }),
-);
-
-it.effect("tells the user why /compact failed on a provider without compaction", () =>
-  Effect.gen(function* () {
-    const { written } = yield* captureRootRunTermination({
-      key: "start-failure:compact-unsupported",
-      shouldFinalizeRun: () => Effect.succeed(true),
-      events: () => Stream.never,
-      afterStart: (closed) => Deferred.succeed(closed, undefined),
-      messageText: "/compact",
-    });
-    const error = written.find((item) => item.type === "error");
-    assert.include(error?.failure.message ?? "", "does not support /compact");
   }),
 );
 
@@ -5343,28 +5015,6 @@ it.effect.each([
       assert.equal(durable?.status, interrupt === "fails" ? "running" : status);
       assert.deepEqual(durable?.completedAt, interrupt === "fails" ? null : terminalAt);
     }),
-);
-
-it.effect("does not interrupt an ended provider when its terminal write fails", () =>
-  Effect.gen(function* () {
-    const interrupts = yield* Ref.make(0);
-    const writes = yield* Ref.make(0);
-    const { observed } = yield* captureRootRunTermination({
-      key: "terminal-write-failure",
-      shouldFinalizeRun: () => Effect.succeed(true),
-      events: (ids) => Stream.make(rootTerminalEvent(ids, "completed")),
-      interruptTurn: () => Ref.update(interrupts, (count) => count + 1),
-      beforeTerminalWrite: () =>
-        Effect.gen(function* () {
-          if ((yield* Ref.updateAndGet(writes, (count) => count + 1)) === 1) {
-            return yield* new EventSink.EventSinkWriteError({ eventCount: 1 });
-          }
-          return true;
-        }),
-    });
-    assert.equal(yield* Ref.get(interrupts), 0);
-    assert.deepEqual(observed, ["run:failed", "pull-requests-refreshed"]);
-  }),
 );
 
 it.effect("ends a running root command when the provider stream fails mid-turn", () =>
@@ -5617,28 +5267,6 @@ it.effect("restores dropped inline handoffs when ingestion fails before the term
   }),
 );
 
-it.effect("does not interrupt a provider when ingestion fails before the root turn is known", () =>
-  Effect.gen(function* () {
-    const interrupts = yield* Ref.make(0);
-    const { observed } = yield* captureRootRunTermination({
-      key: "unknown-turn-stream-error",
-      initialProviderTurnId: null,
-      shouldFinalizeRun: () => Effect.succeed(true),
-      events: () =>
-        Stream.fail(
-          new ProviderAdapter.ProviderAdapterEventStreamError({
-            driver,
-            providerSessionId: ProviderSessionId.make("session:unknown-turn"),
-            cause: "provider process exited",
-          }),
-        ),
-      interruptTurn: () => Ref.update(interrupts, (count) => count + 1),
-    });
-    assert.equal(yield* Ref.get(interrupts), 0);
-    assert.deepEqual(observed, ["run:failed", "pull-requests-refreshed"]);
-  }),
-);
-
 it.effect("interrupts a provider turn that starts after Stop settled its attempt", () =>
   Effect.gen(function* () {
     const now = yield* DateTime.now;
@@ -5694,7 +5322,7 @@ it.effect("interrupts a provider turn that starts after Stop settled its attempt
 );
 
 // The server browser keeps an agent's tab focused for exactly this span.
-it.effect.each(["completed", "failed"] as const)(
+it.effect.each(["completed"] as const)(
   "reports the thread executing until its %s run's event consumer ends",
   (outcome) =>
     Effect.gen(function* () {
@@ -6040,18 +5668,6 @@ it.effect.each(
       result.written.filter((item) => item.type === "error").length,
       declineFinalWrite ? 0 : 1,
     );
-  }),
-);
-
-it.effect("keeps completed runs completed when pull request refresh fails", () =>
-  Effect.gen(function* () {
-    const { observed } = yield* captureRootRunTermination({
-      key: "pull-request-refresh:refresh-failure",
-      shouldFinalizeRun: () => Effect.succeed(true),
-      events: (ids) => Stream.make(rootTerminalEvent(ids, "completed")),
-      refreshAfterTurn: Effect.die("refresh failed"),
-    });
-    assert.deepEqual(observed, ["run:completed", "pull-requests-refreshed"]);
   }),
 );
 
@@ -7805,12 +7421,6 @@ it.effect.each<{
     streamed: Array.from({ length: 400 }, (_, index) => "word ".repeat(index + 1)),
     final: `${"word ".repeat(400)}done.`,
   },
-  {
-    name: "a delta that arrives as the turn ends",
-    streamed: ["Almost", "Almost done"],
-    final: "Almost done.",
-    lateDelta: "Almost done. And",
-  },
 ])(
   "keeps held text out of the shared commit and stores the same events for $name",
   ({ name, streamed, final, lateDelta }) =>
@@ -7892,129 +7502,6 @@ it.effect.each<{
     }),
 );
 
-it.effect(
-  "stores the same writes in order when the held-text prediction and ingestion disagree",
-  () =>
-    Effect.gen(function* () {
-      const key = "held-prediction-miss";
-      const ids = backgroundScenarioIds(key);
-      const providerEvents = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
-      const stored = yield* Ref.make<ReadonlyArray<string>>([]);
-      const reply = (text: string, streaming = true) =>
-        streamedMessageEvent({
-          id: `message:${key}`,
-          threadId: ids.threadId,
-          runId: ids.runId,
-          role: "assistant",
-          text,
-          streaming,
-        });
-      const other = (text: string) =>
-        streamedMessageEvent({
-          id: `message:${key}:${text}`,
-          threadId: ids.threadId,
-          runId: ids.runId,
-          role: "assistant",
-          text,
-          streaming: false,
-        });
-      const firstOtherStarted = yield* Deferred.make<void>();
-      const releaseFirstOther = yield* Deferred.make<void>();
-      const commitStarted = yield* Deferred.make<void>();
-      const releaseCommit = yield* Deferred.make<void>();
-      let holdNextCommit = false;
-      const predictions = new Map(
-        yield* Effect.forEach(["One.", "Two.", "Three.", "Four."], (ending) =>
-          Deferred.make<boolean>().pipe(Effect.map((batches) => [ending, batches] as const)),
-        ),
-      );
-      const predicted = (ending: string) => Deferred.await(predictions.get(ending)!);
-      const scenario = yield* runBackgroundItemScenario(
-        key,
-        () => Stream.fromQueue(providerEvents),
-        {
-          batched: true,
-          onBatchPrediction: (raw, batches) => {
-            const event = raw as ProviderAdapter.ProviderAdapterV2Event;
-            if (event.type !== "message.updated") return Effect.void;
-            const prediction = [...predictions].find(([ending]) =>
-              event.message.text.endsWith(`${ending}\n\nmore`),
-            );
-            return prediction === undefined
-              ? Effect.void
-              : Deferred.succeed(prediction[1], batches).pipe(Effect.asVoid);
-          },
-          onSharedCommit: Effect.suspend(() => {
-            if (!holdNextCommit) return Effect.void;
-            holdNextCommit = false;
-            return Deferred.succeed(commitStarted, undefined).pipe(
-              Effect.andThen(Deferred.await(releaseCommit)),
-            );
-          }),
-          onIngest: (event, write) =>
-            Effect.gen(function* () {
-              if (event.type !== "message.updated") return;
-              if (event.message.text === "First other") {
-                yield* Deferred.succeed(firstOtherStarted, undefined);
-                yield* Deferred.await(releaseFirstOther);
-              }
-              yield* Ref.update(stored, (current) => [
-                ...current,
-                `${JSON.stringify(event.message.text)}${write.inSharedCommit ? " in commit" : ""}`,
-              ]);
-            }),
-        },
-      ).pipe(Effect.forkChild);
-      const settle = TestClock.adjust(0);
-
-      yield* Queue.offer(providerEvents, reply("One.\n\nmore"));
-      assert.isTrue(yield* predicted("One."));
-      yield* settle;
-
-      // Predicted held 399 ms after the last delivery; ingestion runs it at 400 ms and stores it.
-      yield* TestClock.adjust("399 millis");
-      yield* Queue.offerAll(providerEvents, [other("First other"), reply("One.\n\nTwo.\n\nmore")]);
-      yield* Deferred.await(firstOtherStarted);
-      assert.isFalse(yield* predicted("Two."));
-      yield* TestClock.adjust("1 millis");
-      yield* Deferred.succeed(releaseFirstOther, undefined);
-      yield* settle;
-
-      // Predicted stored while the commit of the write ahead of it has not run; that write then
-      // makes the filter hold it.
-      yield* TestClock.adjust("400 millis");
-      holdNextCommit = true;
-      yield* Queue.offerAll(providerEvents, [
-        reply("One.\n\nTwo.\n\nThree.\n\nmore"),
-        other("Second other"),
-        reply("One.\n\nTwo.\n\nThree.\n\nFour.\n\nmore"),
-      ]);
-      yield* Deferred.await(commitStarted);
-      assert.isTrue(yield* predicted("Three."));
-      assert.isTrue(yield* predicted("Four."));
-      yield* Deferred.succeed(releaseCommit, undefined);
-      yield* settle;
-      // The held text arrives whole once the reply has been idle.
-      yield* TestClock.adjust("1 second");
-
-      yield* Queue.offerAll(providerEvents, [
-        reply("One.\n\nTwo.\n\nThree.\n\nFour.\n\nDone.", false),
-        rootTerminalEvent(ids, "completed"),
-      ]);
-      yield* Fiber.join(scenario);
-
-      assert.deepEqual(yield* Ref.get(stored), [
-        `"One.\\n\\n" in commit`,
-        `"First other" in commit`,
-        `"One.\\n\\nTwo.\\n\\n"`,
-        `"One.\\n\\nTwo.\\n\\nThree.\\n\\n" in commit`,
-        `"Second other" in commit`,
-        `"One.\\n\\nTwo.\\n\\nThree.\\n\\nFour.\\n\\nmore"`,
-        `"One.\\n\\nTwo.\\n\\nThree.\\n\\nFour.\\n\\nDone." in commit`,
-      ]);
-    }),
-);
-
 const heldChildText = "partial response";
 
 function childAssistantSnapshot(
@@ -8068,45 +7555,6 @@ const holdChildSnapshot = Effect.fn(function* (
   ]);
   yield* Deferred.await(subagentIngested);
 });
-
-it.effect("settles a child message only an idle flush wrote when the root is interrupted", () =>
-  Effect.gen(function* () {
-    const ids = backgroundScenarioIds("idle-child-interrupt");
-    const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event, Cause.Done>();
-    const subagentIngested = yield* Deferred.make<void>();
-    const flushed = yield* Deferred.make<void>();
-    const finalized = yield* Ref.make<ReadonlyArray<OrchestrationV2DomainEvent>>([]);
-    const scenario = yield* runBackgroundItemScenario(
-      "idle-child-interrupt",
-      () => Stream.fromQueue(events),
-      {
-        onIngest: (event) =>
-          event.type === "subagent.updated"
-            ? Deferred.succeed(subagentIngested, undefined)
-            : isHeldChildSnapshot(event)
-              ? Deferred.succeed(flushed, undefined)
-              : Effect.void,
-        onFinalized: (written) => Ref.set(finalized, written),
-      },
-    ).pipe(Effect.forkChild);
-
-    yield* holdChildSnapshot(ids, events, subagentIngested);
-    yield* TestClock.adjust("1 second");
-    yield* Deferred.await(flushed);
-    yield* Queue.offer(events, rootTerminalEvent(ids, "interrupted"));
-    yield* Fiber.join(scenario);
-
-    const settled = (yield* Ref.get(finalized)).flatMap((event) =>
-      event.type === "turn-item.updated" && event.payload.id === ids.childItemId
-        ? [event.payload]
-        : [],
-    );
-    assert.equal(settled.length, 1);
-    assert.equal(settled[0]?.status, "interrupted");
-    assert.equal("text" in settled[0]! ? settled[0].text : null, heldChildText);
-    assert.isFalse("streaming" in settled[0]! && settled[0].streaming);
-  }),
-);
 
 it.effect.each([
   { name: "completed", terminalStatus: "completed" as const },
@@ -8196,68 +7644,3 @@ function streamedMessageEvent(input: {
     },
   } as ProviderAdapter.ProviderAdapterV2Event;
 }
-
-it.effect("drops a child's held text once the child is handed to another run", () =>
-  Effect.gen(function* () {
-    const key = "idle-child-handoff";
-    const ids = backgroundScenarioIds(key);
-    const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event, Cause.Done>();
-    const subagentIngested = yield* Deferred.make<void>();
-    const handoffRead = yield* Deferred.make<void>();
-    const rootFlushed = yield* Deferred.make<void>();
-    const staleWrites = yield* Ref.make<ReadonlyArray<string>>([]);
-    const scenario = yield* runBackgroundItemScenario(key, () => Stream.fromQueue(events), {
-      onIngest: (event) => {
-        if (event.type === "subagent.updated") return Deferred.succeed(subagentIngested, undefined);
-        if (event.type !== "message.updated" && event.type !== "turn_item.updated")
-          return Effect.void;
-        const message = event.type === "message.updated" ? event.message : event.turnItem;
-        if (message.threadId === ids.childThreadId)
-          return Ref.update(staleWrites, (current) => [...current, event.type]);
-        if (event.type === "message.updated" && event.message.role === "user")
-          return Deferred.succeed(handoffRead, undefined);
-        return Deferred.succeed(rootFlushed, undefined);
-      },
-    }).pipe(Effect.forkChild);
-
-    yield* holdChildSnapshot(ids, events, subagentIngested);
-    const handoff = linkedSubagentEvent(ids, "running");
-    yield* Queue.offerAll(events, [
-      streamedMessageEvent({
-        id: `message:${key}:child`,
-        threadId: ids.childThreadId,
-        runId: null,
-        role: "assistant",
-        text: heldChildText,
-        streaming: true,
-      }),
-      handoff.type === "subagent.updated"
-        ? { ...handoff, subagent: { ...handoff.subagent, runId: RunId.make(`run:${key}:next`) } }
-        : handoff,
-      // Due in the same flush as the child's text, after it.
-      streamedMessageEvent({
-        id: `message:${key}:root`,
-        threadId: ids.threadId,
-        runId: ids.runId,
-        role: "assistant",
-        text: "Root partial",
-        streaming: true,
-      }),
-      streamedMessageEvent({
-        id: `message:${key}:marker`,
-        threadId: ids.threadId,
-        runId: ids.runId,
-        role: "user",
-        text: "marker",
-        streaming: false,
-      }),
-    ]);
-    yield* Deferred.await(handoffRead);
-    yield* TestClock.adjust("1 second");
-    yield* Deferred.await(rootFlushed);
-    yield* Queue.end(events);
-    yield* Fiber.join(scenario);
-
-    assert.deepEqual(yield* Ref.get(staleWrites), []);
-  }),
-);

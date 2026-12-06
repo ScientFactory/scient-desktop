@@ -599,15 +599,16 @@ highlighting; Markdown, HTML, Mermaid, CSV, and TSV offer rendered and raw views
 playback controls. Supported Office documents, notebooks, archives, fonts and SQLite files
 have read-only previews. A notebook shows its saved cells and outputs; opening it does not
 execute its code or load external chart data. Large text files load indexed pages as you
-scroll; save the original file when you need it outside Scient.
+scroll; save the original file when you need it outside Scient. When a remote
+attachment is larger than the preview download limit, select **Load anyway** to preview it.
 
 On web and desktop, files open beside the conversation with the same controls as a workspace
 file: a header row with the view toggle, **Copy contents** and **Save file**. On mobile, documents
 open in the same file screen as workspace files; its menu holds **Copy contents**, **Save or
 share** and **Open in file viewer**. Pictures, videos and PDFs keep their native viewers, and
 other document formats such as Word or Pages open in the device's own viewer when it has one.
-If nothing on the device can show a format, save or share it to open it elsewhere. A ZIP up to
-50 MB opens as a folder list on every surface; on mobile, select a file inside it to preview,
+If nothing on the device can show a format, save or share it to open it elsewhere. A ZIP opens as a
+folder list on every surface; on mobile, select a file inside it to preview,
 save, or add it to chat.
 
 When a preview asks for a file password, enter it and select **Unlock**. Scient uses the password on your device. Web and desktop can unlock supported PDF, ZIP, Office, and OpenDocument files. The mobile app can unlock ZIP attachments, and Android can unlock PDFs. Ebooks protected by DRM need a compatible reader.

@@ -6,12 +6,7 @@ import * as Layer from "effect/Layer";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as ElectronDialog from "../../electron/ElectronDialog.ts";
 import * as DesktopSnapShot from "../../snapShot/DesktopSnapShot.ts";
-import {
-  setupSnapShot,
-  previewSnapShotConfig,
-  applySnapShotConfig,
-  snapShotRelativeFrame,
-} from "./snapShot.ts";
+import { previewSnapShotConfig, applySnapShotConfig, setupSnapShot } from "./snapShot.ts";
 
 describe("window capture IPC", () => {
   const configPreview = {
@@ -99,20 +94,4 @@ describe("window capture IPC", () => {
       ),
     );
   });
-});
-
-it("normalizes Wayland attachment coordinates without trusting Electron's screen origin", () => {
-  const frame = { x: 100, y: 300, width: 200, height: 100 };
-  const bounds = { x: 0, y: 0, width: 1000, height: 600 };
-  assert.deepEqual(snapShotRelativeFrame(frame, bounds, 1.25), {
-    x: 0.125,
-    y: 0.625,
-    width: 0.25,
-    height: 125 / 600,
-  });
-  assert.deepEqual(
-    snapShotRelativeFrame(frame, { ...bounds, x: -3840, y: 900 }, 1.25),
-    snapShotRelativeFrame(frame, bounds, 1.25),
-  );
-  assert.isUndefined(snapShotRelativeFrame(frame, { ...bounds, width: 0 }, 1));
 });

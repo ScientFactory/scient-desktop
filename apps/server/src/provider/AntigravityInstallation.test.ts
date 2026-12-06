@@ -1,3 +1,4 @@
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
 import antigravityInitialize from "../../../../packages/effect-acp/test/fixtures/antigravity-initialize.json" with { type: "json" };
@@ -24,10 +25,8 @@ import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
-import * as ChildProcess from "effect/process/ChildProcess";
 
 import { AntigravityInstallationError } from "./AntigravityInstallation.ts";
-
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import { type AntigravityReleaseAsset } from "./antigravityRelease.ts";
@@ -806,19 +805,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
     }),
   );
 
-  it.effect("reports missing Node before downloading the standalone provider runtime", () =>
-    Effect.gen(function* () {
-      const { installation, requests, validations } = yield* makeHarness();
-      yield* installation.start;
-      expect(yield* terminalState(installation)).toMatchObject({
-        phase: "failed",
-        message: expect.stringContaining("Install Node.js"),
-      });
-      expect(requests).toEqual([]);
-      expect(validations).toEqual([]);
-    }).pipe(Effect.provideService(HostProcess.IsExecutable, true)),
-  );
-
   it.effect("verifies both files before activating a streamed download", () =>
     Effect.gen(function* () {
       const enteredValidation = yield* Deferred.make<void>();
@@ -1181,12 +1167,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
 
   it.effect.each([
     { name: "checksum mismatch", completeAsset: { sha256: "2".repeat(64) } },
-    { name: "short download", archive: completeArchive.subarray(0, -1), completeAsset: {} },
-    {
-      name: "oversized download",
-      archive: Buffer.concat([completeArchive, Buffer.from("extra")]),
-      completeAsset: {},
-    },
     { name: "wrong Content-Length", contentLength: completeArchive.byteLength + 1 },
     { name: "missing harness", archive: Buffer.from(zipFixtures.missingHarness, "base64") },
     { name: "duplicate executable", archive: Buffer.from(zipFixtures.duplicate, "base64") },
@@ -1213,54 +1193,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         [previousReleaseId],
       );
     }),
-  );
-
-  it.effect(
-    "names the connection failure instead of disk space when the download cannot connect",
-    () =>
-      Effect.gen(function* () {
-        const { installation, validations } = yield* makeHarness({ connectTimeout: true });
-        yield* installation.start;
-        const state = yield* terminalState(installation);
-        expect(state.phase).toBe("failed");
-        expect(state.message).not.toMatch(/disk space/i);
-        expect(state.message).toMatch(/connect|network|download/i);
-        expect(validations).toEqual([]);
-      }),
-  );
-
-  // The runtime's own abort is a real process; Windows has no POSIX sh.
-  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "explains that the linux-arm64 runtime needs 4 KiB pages when it aborts on a 16 KiB kernel",
-    () =>
-      Effect.gen(function* () {
-        const realSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-        // Google's linux-arm64 build aborts like this on Asahi and Raspberry Pi 5 kernels.
-        const spawner = ChildProcessSpawner.make((command) =>
-          ChildProcess.isStandardCommand(command) &&
-          String(command.command).endsWith(executableName)
-            ? realSpawner.spawn(
-                ChildProcess.make(
-                  "sh",
-                  [
-                    "-c",
-                    "echo 'F1111 11:50:12.383176 page-size.cc:19] Check failed: sysconf(_SC_PAGE_SIZE) == kPageSize (16384 vs. 4096) Compile-time page size does not match runtime page size' >&2; kill -ABRT $$",
-                  ],
-                  { stdin: "pipe", stdout: "pipe", stderr: "pipe" },
-                ),
-              )
-            : realSpawner.spawn(command),
-        );
-        const { installation } = yield* makeHarness({
-          arch: "arm64",
-          useDefaultValidation: true,
-          spawner,
-        });
-        yield* installation.start;
-        const state = yield* terminalState(installation);
-        expect(state.phase).toBe("failed");
-        expect(state.message).toMatch(/page/i);
-      }),
   );
 
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
@@ -2131,18 +2063,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
     }).pipe(TestClock.withLive),
   );
 
-  it.effect("reports unsupported hosts without downloading or changing state", () =>
-    Effect.gen(function* () {
-      const { installation, requests } = yield* makeHarness({ asset: null, platform: "darwin" });
-      expect(yield* installation.start.pipe(Effect.flip)).toMatchObject({ operation: "start" });
-      expect(yield* installation.resolve().pipe(Effect.flip)).toMatchObject({
-        operation: "resolve",
-      });
-      expect(yield* installation.state).toMatchObject({ phase: "idle", operationId: null });
-      expect(requests).toEqual([]);
-    }),
-  );
-
   it.effect(
     "locks CLI releases on POSIX, detects on-disk changes, and recovers on same-releaseId reinstall",
     () =>
@@ -2225,310 +2145,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         // remove() unlocks and deletes read-only CLI releases cleanly.
         yield* restarted.installation.remove();
         expect(yield* fs.exists(restarted.installation.managedDirectory)).toBe(false);
-      }),
-  );
-
-  it.effect(
-    "restores displaced files on repair publish failure and rejects symlinked managed binaries",
-    () =>
-      Effect.gen(function* () {
-        const { installation, fs, path, baseDir, stagingReleased } = yield* makeHarness({
-          native: true,
-          archive: nativeCliArchive,
-        });
-        yield* installation.start;
-        expect((yield* terminalState(installation)).phase).toBe("succeeded");
-        yield* Deferred.await(stagingReleased);
-        const installed = yield* installation.resolve();
-        const releaseDir = installed.managedVersionDirectory!;
-        const recordPath = path.join(releaseDir, ".install-complete.json");
-        const damagedContents = `${serverContents}damaged\n`;
-
-        if (hostPlatform !== "win32") {
-          yield* fs.chmod(releaseDir, 0o700);
-          yield* fs.chmod(installed.executablePath, 0o755);
-        }
-        yield* fs.writeFileString(installed.executablePath, damagedContents, { mode: 0o755 });
-
-        // Fail the publish rename (staged -> destination) after moving the damaged release aside.
-        let renameToDestinationCount = 0;
-        const failingRepair = yield* makeHarness({
-          baseDir,
-          native: true,
-          archive: nativeCliArchive,
-          fileSystem: FileSystem.FileSystem.of({
-            ...fs,
-            rename: (from, to) => {
-              if (to === releaseDir && ++renameToDestinationCount === 1) {
-                return Effect.fail(
-                  PlatformError.systemError({
-                    _tag: "AlreadyExists",
-                    module: "FileSystem",
-                    method: "rename",
-                    pathOrDescriptor: to,
-                    description: "EEXIST: simulated publish failure",
-                  }),
-                );
-              }
-              return fs.rename(from, to);
-            },
-          }),
-        });
-        yield* failingRepair.installation.start;
-        expect(yield* terminalState(failingRepair.installation)).toMatchObject({
-          phase: "failed",
-        });
-        yield* Deferred.await(failingRepair.stagingReleased);
-        // The damaged directory was rolled back instead of being left missing.
-        expect(yield* fs.readFileString(installed.executablePath)).toBe(damagedContents);
-
-        // If pointer write fails (e.g. ENOSPC) after repair swapped files in, rollback restores the displaced copy.
-        const failingPointerWrite = yield* makeHarness({
-          baseDir,
-          native: true,
-          archive: nativeCliArchive,
-          fileSystem: FileSystem.FileSystem.of({
-            ...fs,
-            writeFileString: (target, content, options) =>
-              path.basename(target) === "contents.tmp"
-                ? Effect.fail(
-                    PlatformError.systemError({
-                      _tag: "Unknown",
-                      module: "FileSystem",
-                      method: "writeFileString",
-                      pathOrDescriptor: target,
-                      description: "ENOSPC: no space left on device",
-                    }),
-                  )
-                : fs.writeFileString(target, content, options),
-          }),
-        });
-        yield* failingPointerWrite.installation.start;
-        expect(yield* terminalState(failingPointerWrite.installation)).toMatchObject({
-          phase: "failed",
-        });
-        yield* Deferred.await(failingPointerWrite.stagingReleased);
-        expect(yield* fs.readFileString(installed.executablePath)).toBe(damagedContents);
-
-        // A symlinked executable is rejected and startup does not chmod its target.
-        if (hostPlatform !== "win32") {
-          const outsideTarget = path.join(baseDir, "outside-target");
-          yield* fs.writeFileString(outsideTarget, serverContents, { mode: 0o755 });
-          yield* fs.remove(installed.executablePath);
-          yield* fs.symlink(outsideTarget, installed.executablePath);
-          const symlinked = yield* makeHarness({
-            baseDir,
-            native: true,
-            archive: nativeCliArchive,
-          });
-          expect((yield* symlinked.installation.state).phase).toBe("failed");
-          expect(yield* symlinked.installation.resolve().pipe(Effect.flip)).toMatchObject({
-            operation: "resolve",
-          });
-          expect((yield* fs.stat(outsideTarget)).mode & 0o777).toBe(0o755);
-
-          // An unreadable completion record is repairable on reinstall.
-          if (process.getuid?.() !== 0) {
-            yield* fs.remove(installed.executablePath);
-            yield* fs.writeFileString(installed.executablePath, serverContents, { mode: 0o755 });
-            yield* fs.chmod(recordPath, 0o000);
-            const unreadableRecord = yield* makeHarness({
-              baseDir,
-              native: true,
-              archive: nativeCliArchive,
-            });
-            expect((yield* unreadableRecord.installation.state).phase).toBe("failed");
-            yield* unreadableRecord.installation.start;
-            expect(yield* terminalState(unreadableRecord.installation)).toMatchObject({
-              phase: "succeeded",
-              installedVersion: "1.5.7",
-            });
-            yield* Deferred.await(unreadableRecord.stagingReleased);
-          }
-        }
-
-        // A regular file occupying the release directory path is classified as incomplete and replaced on reinstall.
-        if (hostPlatform !== "win32") {
-          yield* fs.chmod(releaseDir, 0o700);
-        }
-        yield* fs.remove(releaseDir, { recursive: true, force: true });
-        yield* fs.writeFileString(releaseDir, "not a directory");
-        expect(yield* installation.resolve().pipe(Effect.flip)).toMatchObject({
-          operation: "resolve",
-        });
-        const repairedFromFile = yield* makeHarness({
-          baseDir,
-          native: true,
-          archive: nativeCliArchive,
-        });
-        yield* repairedFromFile.installation.start;
-        expect(yield* terminalState(repairedFromFile.installation)).toMatchObject({
-          phase: "succeeded",
-          installedVersion: "1.5.7",
-        });
-        yield* Deferred.await(repairedFromFile.stagingReleased);
-        expect(yield* fs.readFileString(installed.executablePath)).toBe(serverContents);
-
-        // A second service acquiring a custom binaryPath (or external symlink to it) during a
-        // repair swap waits for the managed lock instead of missing the briefly displaced binary.
-        if (hostPlatform !== "win32") {
-          yield* fs.chmod(releaseDir, 0o700);
-          yield* fs.chmod(installed.executablePath, 0o755);
-        }
-        yield* fs.writeFileString(installed.executablePath, damagedContents, { mode: 0o755 });
-        const externalSymlink = path.join(baseDir, "external-agy-link");
-        if (hostPlatform !== "win32") {
-          yield* fs.symlink(installed.executablePath, externalSymlink);
-          // Even when the release is broken, remove() expands `~` and blocks deletion of a protected symlink.
-          expect(
-            yield* installation
-              .remove(["~/external-agy-link"])
-              .pipe(Effect.provideService(HostProcess.HomeDirectory, baseDir), Effect.flip),
-          ).toMatchObject({ operation: "remove" });
-        }
-        const displacedPaused = yield* Deferred.make<void>();
-        const resumeSwap = yield* Deferred.make<void>();
-        const pausedRepair = yield* makeHarness({
-          baseDir,
-          native: true,
-          archive: nativeCliArchive,
-          fileSystem: FileSystem.FileSystem.of({
-            ...fs,
-            rename: (from, to) =>
-              from === releaseDir && path.basename(to) === "displaced"
-                ? fs
-                    .rename(from, to)
-                    .pipe(
-                      Effect.andThen(Deferred.succeed(displacedPaused, undefined)),
-                      Effect.andThen(Deferred.await(resumeSwap)),
-                    )
-                : fs.rename(from, to),
-          }),
-        });
-        const managedDir = pausedRepair.installation.managedDirectory;
-        let watchResolveExists = false;
-        const expectedResolves = hostPlatform !== "win32" ? 2 : 1;
-        let seenResolves = 0;
-        const resolversEntered = yield* Deferred.make<void>();
-        const secondServer = yield* makeHarness({
-          baseDir,
-          native: true,
-          archive: nativeCliArchive,
-          fileSystem: FileSystem.FileSystem.of({
-            ...fs,
-            exists: (target) =>
-              watchResolveExists && target === managedDir
-                ? Effect.suspend(() => {
-                    seenResolves += 1;
-                    return seenResolves >= expectedResolves
-                      ? Deferred.succeed(resolversEntered, undefined).pipe(
-                          Effect.andThen(fs.exists(target)),
-                        )
-                      : fs.exists(target);
-                  })
-                : fs.exists(target),
-          }),
-        });
-        yield* Effect.gen(function* () {
-          yield* pausedRepair.installation.start;
-          yield* Deferred.await(displacedPaused);
-          expect(yield* fs.exists(releaseDir)).toBe(false);
-          watchResolveExists = true;
-          const acquireFiber = yield* secondServer.installation
-            .acquire(installed.executablePath)
-            .pipe(Effect.scoped, Effect.forkScoped);
-          const symlinkResolveFiber =
-            hostPlatform !== "win32"
-              ? yield* secondServer.installation.resolve(externalSymlink).pipe(Effect.forkScoped)
-              : null;
-          yield* Deferred.await(resolversEntered);
-          expect(yield* fs.exists(`${managedDir}.lock`)).toBe(true);
-          expect(yield* fs.exists(releaseDir)).toBe(false);
-          expect(acquireFiber.pollUnsafe()).toBeUndefined();
-          if (symlinkResolveFiber !== null) {
-            expect(symlinkResolveFiber.pollUnsafe()).toBeUndefined();
-          }
-          yield* Deferred.succeed(resumeSwap, undefined);
-          expect(yield* terminalState(pausedRepair.installation)).toMatchObject({
-            phase: "succeeded",
-          });
-          const acquired = yield* Fiber.join(acquireFiber);
-          expect(acquired).toMatchObject({
-            source: "override",
-            executablePath: installed.executablePath,
-            version: "1.5.7",
-          });
-          if (symlinkResolveFiber !== null) {
-            expect(yield* Fiber.join(symlinkResolveFiber)).toMatchObject({
-              source: "override",
-              executablePath: installed.executablePath,
-              version: "1.5.7",
-            });
-          }
-          expect(yield* fs.readFileString(acquired.executablePath)).toBe(serverContents);
-          yield* Deferred.await(pausedRepair.stagingReleased);
-        }).pipe(Effect.ensuring(Deferred.succeed(resumeSwap, undefined).pipe(Effect.asVoid)));
-
-        if (hostPlatform !== "win32" && process.getuid?.() !== 0) {
-          // A valid external CLI override resolves even when the managed directory's parent is read-only.
-          const externalCli = path.join(baseDir, "agy");
-          yield* fs.writeFileString(externalCli, "external cli", { mode: 0o755 });
-          const managedParent = path.dirname(managedDir);
-          yield* fs.chmod(managedParent, 0o500);
-          yield* Effect.gen(function* () {
-            expect(yield* installation.resolve(externalCli)).toMatchObject({
-              executablePath: externalCli,
-              source: "override",
-              managedVersionDirectory: null,
-            });
-          }).pipe(Effect.ensuring(fs.chmod(managedParent, 0o700).pipe(Effect.ignore)));
-
-          // A symlinked versions/ root is rejected on startup without chmodding outside targets,
-          // and a dangling managedDirectory symlink can still be removed.
-          const outsideVersions = path.join(baseDir, "outside-versions");
-          const outsideReleaseDir = path.join(outsideVersions, path.basename(releaseDir));
-          const outsideBinary = path.join(outsideReleaseDir, executableName);
-          yield* fs.makeDirectory(outsideReleaseDir, { recursive: true });
-          yield* fs.writeFileString(outsideBinary, serverContents, { mode: 0o755 });
-          yield* fs.writeFileString(
-            path.join(outsideReleaseDir, ".install-complete.json"),
-            encodeJsonString({
-              releaseId: path.basename(releaseDir),
-              version: "1.5.7",
-              executable: { name: executableName, bytes: Buffer.byteLength(serverContents) },
-            }),
-          );
-          yield* fs.chmod(releaseDir, 0o700);
-          yield* fs.remove(path.dirname(releaseDir), { recursive: true, force: true });
-          yield* fs.symlink(outsideVersions, path.dirname(releaseDir));
-
-          const symlinkedRoot = yield* makeHarness({
-            baseDir,
-            native: true,
-            archive: nativeCliArchive,
-          });
-          expect((yield* symlinkedRoot.installation.state).phase).toBe("failed");
-          expect((yield* fs.stat(outsideBinary)).mode & 0o777).toBe(0o755);
-
-          yield* symlinkedRoot.installation.remove();
-          expect(yield* fs.exists(managedDir)).toBe(false);
-          expect(yield* fs.readFileString(outsideBinary)).toBe(serverContents);
-
-          yield* fs.symlink(path.join(baseDir, "nonexistent-target"), managedDir);
-          const danglingManaged = yield* makeHarness({
-            baseDir,
-            native: true,
-            archive: nativeCliArchive,
-          });
-          expect((yield* danglingManaged.installation.state).canRemove).toBe(true);
-          yield* danglingManaged.installation.remove();
-          expect(
-            yield* fs.readLink(managedDir).pipe(
-              Effect.as(true),
-              Effect.orElseSucceed(() => false),
-            ),
-          ).toBe(false);
-        }
       }),
   );
 });

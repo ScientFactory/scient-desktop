@@ -26,13 +26,11 @@ import {
   makeDevelopmentCommandScript,
   makeDevelopmentCodeSigningCommand,
   hasValidDevelopmentCodeIdentity,
-  makeDevelopmentEnvironmentScript,
   makeDevelopmentLauncherScript,
   developmentBootstrapConfig,
   developmentBootstrapEnvironment,
   developmentBootstrapPackageName,
   resolveDevelopmentCodeSigningIdentity,
-  resolveElectronBinaryPath,
   resolveDevelopmentAppDisplayName,
   resolveMacBundleInfoPlistStrings,
   resolveMacLauncherPaths,
@@ -53,25 +51,6 @@ describe("electron development launcher", () => {
     );
   });
   // SCIENT-FORK:END scient-dev-app
-
-  it("uses captured values only as fallbacks for a live runner environment", () => {
-    const environmentScript = makeDevelopmentEnvironmentScript({
-      VITE_DEV_SERVER_URL: "http://127.0.0.1:8526",
-      T3CODE_PORT: "16566",
-      T3CODE_HOME: "/tmp/t3",
-      T3CODE_OTLP_PROTOCOL: "http/protobuf",
-    });
-
-    assert.include(
-      environmentScript,
-      "if [ -z \"${VITE_DEV_SERVER_URL:-}\" ]; then export VITE_DEV_SERVER_URL='http://127.0.0.1:8526'; fi",
-    );
-    assert.include(
-      environmentScript,
-      "if [ -z \"${T3CODE_OTLP_PROTOCOL:-}\" ]; then export T3CODE_OTLP_PROTOCOL='http/protobuf'; fi",
-    );
-    assert.notInclude(environmentScript, "\nexport VITE_DEV_SERVER_URL=");
-  });
 
   it("keeps the launcher script free of volatile environment values", () => {
     const script = makeDevelopmentLauncherScript({
@@ -220,26 +199,6 @@ describe("electron development launcher", () => {
     assert.include(script, NodePath.resolve("/repo", ".scient-next", "local-dev-app.log"));
   });
   // SCIENT-FORK:END scient-dev-app
-
-  it("repairs Electron before loading the package entrypoint", () => {
-    const calls = [];
-    const electronPath = resolveElectronBinaryPath({
-      ensureRuntime: () => {
-        calls.push("ensure");
-      },
-      createRequire: () => (specifier) => {
-        calls.push(`require:${specifier}`);
-        return "/repo/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron";
-      },
-      moduleUrl: import.meta.url,
-    });
-
-    assert.equal(
-      electronPath,
-      "/repo/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron",
-    );
-    assert.deepEqual(calls, ["ensure", "require:electron"]);
-  });
 
   it("keeps the native Electron executable name inside the branded macOS bundle", () => {
     const paths = resolveMacLauncherPaths(

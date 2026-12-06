@@ -300,7 +300,12 @@ it("offers model setup for text sent before the screen updates", async () => {
   const element = editor.element() as HTMLElement & { readonly editor: Editor };
   element.editor.commands.insertContent("Plan the assay");
   element.dispatchEvent(
-    new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    new KeyboardEvent("keydown", {
+      key: "Enter",
+      code: "Enter",
+      bubbles: true,
+      cancelable: true,
+    }),
   );
   await expect.element(note).toBeVisible();
   await expect.element(editor).toHaveTextContent("Plan the assay");

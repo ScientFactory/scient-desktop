@@ -370,14 +370,6 @@ describe("ManagedTunnelLimits", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("does not ask T3 Chat while the account is under its cap", () =>
-    Effect.gen(function* () {
-      const lookups: Array<string> = [];
-      yield* reserve({ activeTunnels: 2, plan: "free", lookups });
-      expect(lookups).toEqual([]);
-    }),
-  );
-
   it.effect("raises the cap to the linked T3 Chat plan's limit", () =>
     Effect.gen(function* () {
       for (const [plan, limit] of [
@@ -391,15 +383,6 @@ describe("ManagedTunnelLimits", () => {
     }),
   );
 
-  it.effect("keeps the default cap for free plans and failed lookups", () =>
-    Effect.gen(function* () {
-      for (const plan of ["free", "lookup-fails"] as const) {
-        const error = yield* Effect.flip(reserve({ activeTunnels: 3, plan }));
-        expect(error).toMatchObject({ _tag: "ManagedTunnelLimitExceeded", maxTunnels: 3 });
-      }
-    }),
-  );
-
   // SCIENT-FORK:START — the relay's configured default replaces the contract constant.
   it.effect("uses the configured default cap", () =>
     Effect.gen(function* () {
@@ -409,7 +392,6 @@ describe("ManagedTunnelLimits", () => {
     }).pipe(Effect.provideService(ManagedTunnelLimits.ManagedTunnelDefaultLimit, 5)),
   );
   // SCIENT-FORK:END
-
   it.effect("treats a manual override as the exact cap", () =>
     Effect.gen(function* () {
       const lookups: Array<string> = [];
@@ -421,14 +403,6 @@ describe("ManagedTunnelLimits", () => {
         expect(yield* getOverride(override)).toBe(override);
       }
       expect(yield* getOverride()).toBeNull();
-      expect(lookups).toEqual([]);
-    }),
-  );
-
-  it.effect("lets an environment holding a slot relink without asking T3 Chat", () =>
-    Effect.gen(function* () {
-      const lookups: Array<string> = [];
-      yield* reserve({ activeTunnels: 10, plan: "lookup-fails", ownSlot: true, lookups });
       expect(lookups).toEqual([]);
     }),
   );

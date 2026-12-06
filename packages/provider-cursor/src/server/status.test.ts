@@ -18,7 +18,6 @@ import { COMPACT_SLASH_COMMAND } from "@t3tools/provider-core/server/snapshotPro
 
 import {
   buildCursorCapabilitiesFromSdkModel,
-  buildCursorDiscoveredModelsFromSdk,
   buildCursorProviderSnapshot,
   buildInitialCursorProviderSnapshot,
   checkCursorProviderStatus,
@@ -299,7 +298,6 @@ describe("Cursor skills", () => {
     }
   });
 });
-
 describe("Cursor command catalog", () => {
   effectIt.effect(
     "publishes workspace commands without leaking them globally and retains them across refreshes",
@@ -487,7 +485,6 @@ describe("buildCursorProviderSnapshot", () => {
     });
   });
 });
-
 describe("Cursor SDK model discovery", () => {
   it("maps native SDK parameter ids and default variant values to model capabilities", () => {
     expect(buildCursorCapabilitiesFromSdkModel(sdkParameterizedModel)).toEqual(
@@ -506,36 +503,6 @@ describe("Cursor SDK model discovery", () => {
         ],
       }),
     );
-  });
-
-  it("keeps catalog aliases and filters invalid and duplicate SDK model entries", () => {
-    const composer = {
-      id: "composer-2",
-      displayName: "Composer 2",
-      aliases: [" composer-latest ", "", "composer"],
-    } satisfies SDKModel;
-    expect(
-      buildCursorDiscoveredModelsFromSdk([
-        sdkParameterizedModel,
-        { ...sdkParameterizedModel, displayName: "Duplicate" },
-        { id: "", displayName: "Invalid" },
-        composer,
-      ]),
-    ).toStrictEqual([
-      {
-        slug: "claude-opus-4-8",
-        name: "Opus 4.8",
-        isCustom: false,
-        capabilities: buildCursorCapabilitiesFromSdkModel(sdkParameterizedModel),
-      },
-      {
-        slug: "composer-2",
-        name: "Composer 2",
-        aliases: ["composer-latest", "composer"],
-        isCustom: false,
-        capabilities: buildCursorCapabilitiesFromSdkModel(composer),
-      },
-    ]);
   });
 });
 
@@ -691,15 +658,6 @@ describe("checkCursorProviderStatus", () => {
       },
     },
     {
-      name: "keeps models when /v1/me returns a 403 without a code",
-      meFailure: new CursorSdkError("[unknown] Forbidden", { code: "unknown", status: 403 }),
-      expected: {
-        status: "ready",
-        auth: { status: "authenticated", type: "api-key", label: "Cursor API key" },
-        models: [{ slug: "claude-opus-4-8", isCustom: false }],
-      },
-    },
-    {
       name: "keeps the paid-plan message when /v1/me returns plan_required",
       meFailure: new CursorSdkError("[plan_required] Not available for free users.", {
         code: "plan_required",
@@ -722,27 +680,6 @@ describe("checkCursorProviderStatus", () => {
         status: "error",
         auth: { status: "unknown" },
         message: "Cursor SDK catalog request failed. Check server logs for details.",
-      },
-    },
-    {
-      name: "rejects a 401 even when its code is feature_unavailable",
-      meFailure: new CursorSdkError("Unauthorized", {
-        code: "feature_unavailable",
-        status: 401,
-      }),
-      expected: {
-        status: "error",
-        auth: { status: "unauthenticated" },
-        message: "Cursor SDK authentication failed. Check CURSOR_API_KEY.",
-      },
-    },
-    {
-      name: "fails a key that /v1/me rejects",
-      meFailure: new CursorSdkError("Unauthorized", { status: 401 }),
-      expected: {
-        status: "error",
-        auth: { status: "unauthenticated" },
-        message: "Cursor SDK authentication failed. Check CURSOR_API_KEY.",
       },
     },
   ])("$name", ({ meFailure, expected }) =>

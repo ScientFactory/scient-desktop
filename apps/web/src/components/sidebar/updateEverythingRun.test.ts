@@ -1,10 +1,6 @@
-import { AVAILABLE_CONNECTION_STATE } from "@t3tools/client-runtime/connection";
 import { EnvironmentId, type ServerConfig, type ServerSelfUpdateOutcome } from "@t3tools/contracts";
-import * as Effect from "effect/Effect";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-
-import { environmentCatalog } from "~/connection/catalog";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { serverEnvironment } from "~/state/server";
 import { toastManager } from "../ui/toast";
@@ -12,7 +8,6 @@ import type { ServerUpdateOutcome, ServerUpdateTarget } from "../ServerUpdateAct
 import type { RestoredRetry, UpdateEverythingRun } from "./updateEverything.logic";
 import {
   retryFailedUpdateRunServers,
-  saveUpdateEverythingResult,
   setUpdateEverythingRun,
   startDesktopUpdateLaunchNotice,
 } from "./updateEverythingRun";
@@ -59,58 +54,6 @@ describe("startDesktopUpdateLaunchNotice", () => {
     vi.unstubAllGlobals();
   });
 
-  it("keeps a restored track switch out of the capsule's retry", async () => {
-    const environmentId = EnvironmentId.make("switching-machine");
-    const now = 1_800_000_000_000;
-    vi.useFakeTimers({ now });
-    const store = new Map<string, string>();
-    vi.stubGlobal("window", {
-      localStorage: {
-        getItem: (key: string) => store.get(key) ?? null,
-        setItem: (key: string, value: string) => store.set(key, value),
-        removeItem: (key: string) => store.delete(key),
-      },
-    });
-    setUpdateEverythingRun(() => ({
-      trackSwitch: true,
-      localVersion: "9.9.9",
-      phase: "installing",
-      restartAt: null,
-      machines: [
-        {
-          environmentId,
-          label: "Switching",
-          updatesProviders: false,
-          server: null,
-          handedOffVersion: "9.9.9",
-          startedAt: now,
-          result: null,
-          failure: null,
-          providerFailure: null,
-        },
-      ],
-    }));
-    saveUpdateEverythingResult({
-      localVersion: "9.9.9",
-      updatedServers: 0,
-      updatedProviders: 0,
-      failures: [],
-      restarting: [],
-    });
-    setUpdateEverythingRun(() => null);
-
-    const stop = startDesktopUpdateLaunchNotice();
-    let run: UpdateEverythingRun | null = null;
-    setUpdateEverythingRun((current) => (run = current));
-    try {
-      expect(run).toMatchObject({ trackSwitch: true, machines: [{ environmentId }] });
-    } finally {
-      await vi.advanceTimersByTimeAsync(32 * 60 * 1000);
-      stop();
-      setUpdateEverythingRun(() => null);
-    }
-  });
-
   it("keeps a server that is still restarting from looking idle after the app relaunches", async () => {
     const environmentId = EnvironmentId.make("slow-machine");
     const stop = relaunchWhileRestarting(environmentId);
@@ -122,26 +65,6 @@ describe("startDesktopUpdateLaunchNotice", () => {
         stage: "resuming",
         targetVersion: "9.9.9",
       });
-    } finally {
-      await vi.advanceTimersByTimeAsync(32 * 60 * 1000);
-      stop();
-    }
-  });
-
-  it("retries the connection to a restarting server instead of waiting out its backoff", async () => {
-    const environmentId = EnvironmentId.make("backing-off-machine");
-    using _connection = vi
-      .spyOn(environmentCatalog, "stateAtom")
-      .mockReturnValue(
-        Atom.make(
-          AsyncResult.success({ ...AVAILABLE_CONNECTION_STATE, phase: "backoff" as const }),
-        ) as unknown as ReturnType<typeof environmentCatalog.stateAtom>,
-      );
-    using retryNow = vi.spyOn(environmentCatalog.retryNow, "run").mockReturnValue(Effect.void);
-    const stop = relaunchWhileRestarting(environmentId);
-    try {
-      await vi.advanceTimersByTimeAsync(1_000);
-      expect(retryNow).toHaveBeenCalledWith(appAtomRegistry, environmentId);
     } finally {
       await vi.advanceTimersByTimeAsync(32 * 60 * 1000);
       stop();

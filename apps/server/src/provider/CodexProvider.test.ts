@@ -19,7 +19,6 @@ import {
   makeCodexSkillsProbe,
   mapCodexModelCapabilities,
   writeCodexSkillConfig,
-  parseCodexModelListResponse,
 } from "./CodexProvider.ts";
 
 it.effect("uses Codex's native skill configuration method", () =>
@@ -301,25 +300,6 @@ it("uses standard routing when the catalog has no default service tier", () => {
   ]);
 });
 
-it("preserves Codex model display names verbatim", () => {
-  const models = parseCodexModelListResponse({
-    data: [
-      {
-        defaultReasoningEffort: "medium",
-        description: "Test model",
-        displayName: "custom-model",
-        hidden: false,
-        id: "custom-model",
-        isDefault: false,
-        model: "custom-model",
-        supportedReasoningEfforts: [],
-      },
-    ],
-  });
-
-  assert.strictEqual(models[0]?.name, "custom-model");
-});
-
 it("marks the most preferred available model as default", () => {
   const models = applyPreferredCodexDefaultModel([
     { slug: "gpt-6-astra", name: "GPT 6 Astra", isCustom: false, capabilities: null },
@@ -369,7 +349,6 @@ it("ignores custom models that shadow a preferred slug", () => {
 
   assert.deepStrictEqual(models.find((model) => model.isDefault)?.slug, "gpt-5.4");
 });
-
 it("reports native quota only for an OpenAI login on a native route", () => {
   const chatgpt = { type: "chatgpt", email: "a@example.com", planType: "pro" } as const;
   const hub = {

@@ -54,6 +54,13 @@ export interface McpPluginKeyPolicy {
  * freeze their toolbox per turn).
  */
 export const MCP_TOOL_EXPOSURE_HEADER = "t3-tool-exposure";
+/** Sent on Codex's direct-only MCP registration so `tools/list` returns only its direct pair. */
+export const MCP_DIRECT_TOOLS_HEADER = "t3-direct-tools";
+/** @public SCIENT-FORK: upstream's Codex adapter imports it; Scient's uses its own tool names. */
+export const CODEX_DIRECT_ONLY_T3_TOOLS = ["t3_thread_wait", "delegate_task"] as const;
+export const CODEX_DIRECT_ONLY_T3_TOOL_SET: ReadonlySet<string> = new Set(
+  CODEX_DIRECT_ONLY_T3_TOOLS,
+);
 
 export type McpToolExposureMode = "deferred" | "deferred-proxy";
 
@@ -123,6 +130,11 @@ export interface McpProviderSessionConfig {
   readonly hasPendingWake?: Effect.Effect<boolean>;
   /** The user's servers and skill switches; absent means none. */
   readonly tools?: McpProviderSessionTools;
+  /**
+   * Labs MCP gateway: whether T3 must sign this routed server in again before it can serve it.
+   * Its failed startup then gets a Sign in card, which a plain gateway refusal never shows.
+   */
+  readonly gatewaySignInRequired?: (server: string) => Effect.Effect<boolean>;
 }
 
 // SCIENT-FORK: resolve managed connectors only for the lifetime of their session credential.

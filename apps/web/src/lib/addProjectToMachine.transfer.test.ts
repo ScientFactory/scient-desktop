@@ -138,7 +138,6 @@ describe("ignored-file transfer preflight", () => {
   it.each([
     ["non-NUL Latin-1", new Uint8Array([0x63, 0x61, 0x66, 0xe9])],
     ["incomplete equal-byte-count UTF-8", new Uint8Array([0xf0, 0x90, 0x80])],
-    ["UTF-8 BOM stripped by the read decoder", new Uint8Array([0xef, 0xbb, 0xbf, 0x61])],
     ["NUL bytes", new Uint8Array([0x61, 0, 0x62])],
   ] as const)("refuses %s before clone or write", async (_label, bytes) => {
     const snapshot = readBytes(bytes);
@@ -151,6 +150,7 @@ describe("ignored-file transfer preflight", () => {
   it.each([
     ["valid multilingual UTF-8", "שלום café 🧪\r\n"],
     ["a literal replacement character", "valid \uFFFD text"],
+    ["a leading BOM the read decoder strips", "\uFEFFSYNTHETIC=value\n"],
     ["an interior BOM character", "before\uFEFFafter"],
     ["an empty file", ""],
     ["exactly 1 MiB", "x".repeat(COPYABLE_FILE_MAX_BYTES)],

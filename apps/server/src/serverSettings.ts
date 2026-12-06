@@ -58,7 +58,8 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
-// SCIENT-FORK:START — agent feedback stays off in Scient.
+// SCIENT-FORK:START — agent feedback and the MCP gateway stay off in Scient.
+import { withScientLabsOff } from "./scient/ScientMcpGatewayGate.ts";
 import { withScientAgentFeedbackOff } from "./scient/ScientAgentFeedbackGate.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — scoped native hints and authoritative settings metadata fallback.
@@ -68,6 +69,7 @@ import {
   acquireSettingsMetadataChanges,
 } from "./settingsDirectoryWatch.ts";
 // SCIENT-FORK:END
+import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
 import * as ServerConfig from "./config.ts";
 import { type DeepPartial, deepMerge } from "@t3tools/shared/Struct";
@@ -260,6 +262,7 @@ export function redactServerSettingsForClient(
             ),
           ),
         }),
+    observability: mapObservabilityUrls(shaped.observability, redactConfiguredUrl),
     secretProviders: withoutUnknownSecretProviderConfigs(shaped),
     // Older clients decode only "cliproxy" sources and reject the whole settings payload otherwise.
     usageLimitSources: client.httpUsageLimitSources
@@ -270,6 +273,29 @@ export function redactServerSettingsForClient(
           ),
         ),
   });
+}
+
+const mapObservabilityUrls = (
+  observability: ServerSettings["observability"],
+  f: (url: string, key: keyof ServerSettings["observability"]) => string,
+): ServerSettings["observability"] => ({
+  otlpTracesUrl: f(observability.otlpTracesUrl, "otlpTracesUrl"),
+  otlpMetricsUrl: f(observability.otlpMetricsUrl, "otlpMetricsUrl"),
+  otlpLogsUrl: f(observability.otlpLogsUrl, "otlpLogsUrl"),
+});
+
+/** A client shown a saved OTLP URL redacted can send that form back; it keeps the saved URL. */
+function withEchoedObservabilityUrls(
+  current: ServerSettings,
+  next: ServerSettings,
+): ServerSettings {
+  return {
+    ...next,
+    observability: mapObservabilityUrls(next.observability, (url, key) => {
+      const saved = current.observability[key];
+      return url !== saved && url === redactConfiguredUrl(saved) ? saved : url;
+    }),
+  };
 }
 
 /** A client shown a reference as a saved secret sends that marker back; it keeps the reference. */
@@ -572,7 +598,8 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   const writeSemaphore = yield* Semaphore.make(1);
   // SCIENT-FORK: serialize thread filing with catalog edits.
   const sectionSettings = yield* makeThreadSectionSettingsGate();
-  // SCIENT-FORK:START — agent feedback reads as off, as in the live service.
+  // SCIENT-FORK:START — agent feedback reads as off, as in the live service. The MCP gateway is
+  // left as saved so upstream's gateway tests still cover it; the live service keeps it off.
   const toTestEffective = (settings: ServerSettings) =>
     withScientAgentFeedbackOff(resolveTextGenerationProvider(settings));
   const getSettings = Ref.get(currentSettingsRef).pipe(Effect.map(toTestEffective));
@@ -586,7 +613,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
         Effect.flatMap(update),
         Effect.flatMap(normalizeServerSettings),
         Effect.tap((nextSettings) => Ref.set(currentSettingsRef, nextSettings)),
-        // SCIENT-FORK: agent feedback reads as off, as in the live service.
+        // SCIENT-FORK: agent feedback and the MCP gateway read as off, as in the live service.
         Effect.map(toTestEffective),
       ),
     );
@@ -731,8 +758,8 @@ export const readServerSettingsFromDisk = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const { settings: managed } = yield* ManagedPolicy.ManagedPolicy;
   const raw = yield* fs.readFileString(settingsPath).pipe(Effect.option);
-  // SCIENT-FORK: agent feedback stays off in Scient; see ScientAgentFeedbackGate.
-  return withScientAgentFeedbackOff(
+  // SCIENT-FORK: agent feedback and the MCP gateway stay off in Scient; see ScientMcpGatewayGate.
+  return withScientLabsOff(
     managed.applyLocks(
       Option.isNone(raw) ? managed.defaults : decodeSettingsFile(raw.value, managed).settings,
     ),
@@ -750,15 +777,19 @@ const isLegacyProviderConfig = Schema.is(Schema.Record(Schema.String, Schema.Unk
 
 /**
  * An MCP server written the way other agents' configs and server docs write one, as
- * `{command, args, env}` or `{url, headers, oauth}`, read as T3's shape. Its env, headers and
- * OAuth client secret count as secrets, so the load moves them to the secret store and rewrites
- * the entry.
+ * `{command, args, env}` or `{url, headers, oauth}`, read as T3's shape. Headers (often a login)
+ * and the OAuth client secret read as sensitive: clients see them redacted, and saving the
+ * redacted entry moves the value to the secret store.
  */
 function readMcpServerSnippet(entry: unknown): unknown {
   if (!Predicate.isObject(entry) || "transport" in entry) return entry;
-  const variables = (values: unknown) =>
+  const variables = (values: unknown, sensitive?: true) =>
     Predicate.isObject(values)
-      ? Object.entries(values).map(([name, value]) => ({ name, value }))
+      ? Object.entries(values).map(([name, value]) => ({
+          name,
+          value,
+          ...(sensitive && { sensitive }),
+        }))
       : values;
   const enabled = "enabled" in entry ? { enabled: entry.enabled } : {};
   if (typeof entry.command === "string") {
@@ -773,10 +804,10 @@ function readMcpServerSnippet(entry: unknown): unknown {
     const transport = {
       type: "http",
       url,
-      headers: variables(entry.headers),
+      headers: variables(entry.headers, true),
       oauth:
         Predicate.isObject(oauth) && typeof oauth.clientSecret === "string"
-          ? { ...oauth, clientSecret: { value: oauth.clientSecret } }
+          ? { ...oauth, clientSecret: { value: oauth.clientSecret, sensitive: true } }
           : oauth,
     };
     return { ...enabled, transport: withoutUndefined(transport) };
@@ -1318,8 +1349,8 @@ const make = Effect.gen(function* () {
   } = yield* ManagedPolicy.ManagedPolicy;
   // Locks are laid over every settings value that leaves this service, never persisted.
   const toEffective = (settings: ServerSettings) =>
-    // SCIENT-FORK:START — agent feedback stays off in Scient, whatever is saved or locked.
-    withScientAgentFeedbackOff(
+    // SCIENT-FORK:START — agent feedback and the MCP gateway stay off in Scient, whatever is saved or locked.
+    withScientLabsOff(
       // SCIENT-FORK:END
       resolveTextGenerationProvider(
         managedProviders.applyLimits(managed.applyLocks(settings)),
@@ -1996,7 +2027,10 @@ const make = Effect.gen(function* () {
           // a removed provider's reference is cleared below rather than restored by persistence.
           const updated = withoutRedirectedSecrets(
             current,
-            withEchoedSecretReferences(current, yield* update(current)),
+            withEchoedObservabilityUrls(
+              current,
+              withEchoedSecretReferences(current, yield* update(current)),
+            ),
           );
           // Vet before secrets: a variable the policy hides from clients is not one they removed.
           const vetted = managed.vetWrite(current, yield* normalizeServerSettings(updated), patch);
@@ -2102,9 +2136,7 @@ const make = Effect.gen(function* () {
           (error) => options?.allowUnresolvedSecrets === true && error.operation === "read-secret",
           () =>
             getSettingsFromCache.pipe(
-              Effect.map((settings) =>
-                withScientAgentFeedbackOff(resolveTextGenerationProvider(settings)),
-              ),
+              Effect.map((settings) => withScientLabsOff(resolveTextGenerationProvider(settings))),
             ),
         ),
         Effect.flatMap(use),

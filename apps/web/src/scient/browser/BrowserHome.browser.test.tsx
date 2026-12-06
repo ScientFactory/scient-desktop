@@ -154,7 +154,7 @@ it("keeps a shortcut lit under its stronger menu button, and while the menu is o
   const tile = page.getByRole("button", { name: "Calendar", exact: true });
   const options = page.getByRole("button", { name: "Calendar options" });
   const background = (element: Element) => getComputedStyle(element).backgroundColor;
-  const lit = cssColor("var(--accent)");
+  const lit = cssColor("var(--contrast-accent)");
 
   await tile.hover();
   expect(background(tile.element())).toBe(lit);

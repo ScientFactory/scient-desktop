@@ -606,7 +606,7 @@
     "reason": "T3's agent feedback (#35871) is held off in Scient by apps/server/src/scient/ScientAgentFeedbackGate.ts: no capability, no Labs switch, no CLI command, and agents never get the tool. Rebrand this text before enabling it."
   },
   {
-    "path": "apps/mobile/src/lib/threadActivity.ts",
+    "path": "packages/client-runtime/src/work-log/threadFeed.ts",
     "line": "return resolve(msg(\"Feedback for the T3 team\"));",
     "rules": ["bare-t3"],
     "kind": "dormant-service",
