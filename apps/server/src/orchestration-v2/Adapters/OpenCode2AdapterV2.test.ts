@@ -4699,6 +4699,75 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         }).pipe(Effect.scoped),
     );
 
+    it.effect("unloads at once beside a hanging re-add, and the re-add removes its entry", () =>
+      Effect.gen(function* () {
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        yield* setConnectors([connector("github", "GitHub"), connector("linear", "Linear")]);
+        yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+        const releaseReAdd = yield* Deferred.make<void>();
+        const removedLinear = yield* Deferred.make<void>();
+        let linearCalls = 0;
+        const registration = [
+          add(server, "http://127.0.0.1:3773/mcp"),
+          reply("mcp.add", null),
+          add(github, "http://127.0.0.1:3773/mcp/connectors/connector-github"),
+          add(linear, "http://127.0.0.1:3773/mcp/connectors/connector-linear"),
+          reply("mcp.add", null),
+          reply("mcp.add", null),
+        ];
+        const { runtime, thread } = yield* resumed(
+          [
+            out("session.update", {
+              sessionID: SESSION,
+              permissions: [...t3Rules, allowed(github), allowed(linear)],
+            }),
+            reply("session.update", null),
+            // Turn 1 registers both connectors.
+            ...registration,
+            ...turn,
+            // Turn 2 adds them again; linear's re-add hangs past the startup cap.
+            ...registration,
+            ...turn,
+            // Unload removes what it can at once and does not wait behind linear's lock.
+            out("mcp.remove", { server, "location[directory]": WORK }),
+            reply("mcp.remove", null),
+            out("mcp.remove", { server: github, "location[directory]": WORK }),
+            reply("mcp.remove", null),
+            // The released re-add removes linear itself once it finishes.
+            out("mcp.remove", { server: linear, "location[directory]": WORK }),
+            reply("mcp.remove", null),
+          ],
+          {
+            beforeResponse: (path) => {
+              if (!path.endsWith(linear)) return Effect.void;
+              linearCalls += 1;
+              if (linearCalls === 2) return Deferred.await(releaseReAdd);
+              if (linearCalls === 3) return Deferred.succeed(removedLinear, undefined);
+              return Effect.void;
+            },
+          },
+        );
+
+        const first = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+        const started1 = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
+        yield* TestClock.adjust("250 millis");
+        yield* Fiber.join(started1);
+        assert.equal((yield* Fiber.join(first))?.status, "completed");
+
+        const second = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+        const started2 = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
+        yield* TestClock.adjust("5 seconds");
+        yield* Fiber.join(started2);
+        assert.equal((yield* Fiber.join(second))?.status, "completed");
+
+        // No clock advance: unload must finish while linear's re-add still holds its lock.
+        yield* runtime.unloadThread!({ providerThread: thread });
+        assert.equal(linearCalls, 2);
+        yield* Deferred.succeed(releaseReAdd, undefined);
+        yield* Deferred.await(removedLinear);
+      }).pipe(Effect.scoped),
+    );
+
     it.effect("starts no registration tracking for a turn without connectors", () =>
       Effect.gen(function* () {
         const mcpSessions = yield* McpProviderSessions.McpProviderSessions;

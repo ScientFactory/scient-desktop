@@ -1021,23 +1021,25 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
     // and bound late connector registration.
     const mcpStateLock = Semaphore.makeUnsafe(1);
     const mcpGenerations = new WeakMap<ThreadState, number>();
-    const mcpEntryOwners = new Map<string, number>();
+    // The newest claim on each (directory, name): an add's token, or a release whose removal an
+    // add still in flight under the entry lock must perform when it finishes.
+    const mcpEntryOwners = new Map<
+      string,
+      { readonly token: number; readonly released: boolean }
+    >();
     const mcpEntryLocks = new Map<string, Semaphore.Semaphore>();
     let nextMcpEntryOwner = 0;
     let adapterClosed = false;
     const mcpEntryKey = (entry: { readonly name: string; readonly directory: string }) =>
       `${entry.directory}\u0000${entry.name}`;
-    const withMcpEntryLock = <A, E, R>(
-      entry: { readonly name: string; readonly directory: string },
-      effect: Effect.Effect<A, E, R>,
-    ) => {
+    const mcpEntryLock = (entry: { readonly name: string; readonly directory: string }) => {
       const key = mcpEntryKey(entry);
       let entryLock = mcpEntryLocks.get(key);
       if (entryLock === undefined) {
         entryLock = Semaphore.makeUnsafe(1);
         mcpEntryLocks.set(key, entryLock);
       }
-      return entryLock.withPermits(1)(effect);
+      return entryLock;
     };
     // SCIENT-FORK:END
     const childOwners = new Map<string, ThreadState>();
@@ -4741,14 +4743,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
     const strandedUserMcp: Array<{ readonly name: string; readonly directory: string }> = [];
 
     // SCIENT-FORK:START — stop late connector registrations before removing tracked servers.
+    // Never waits behind a hanging add: an add holding the entry lock sees the release and
+    // removes the entry itself when it finishes, so unload stays prompt and cleanup still runs.
     const removeMcpSerialized = (entry: { readonly name: string; readonly directory: string }) =>
-      withMcpEntryLock(
-        entry,
-        Effect.suspend(() => {
-          mcpEntryOwners.set(mcpEntryKey(entry), ++nextMcpEntryOwner);
-          return removeMcp(entry).pipe(Effect.asVoid);
-        }),
-      );
+      Effect.suspend(() => {
+        mcpEntryOwners.set(mcpEntryKey(entry), { token: ++nextMcpEntryOwner, released: true });
+        return mcpEntryLock(entry).withPermitsIfAvailable(1)(removeMcp(entry));
+      }).pipe(Effect.asVoid);
 
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
@@ -4943,7 +4944,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
         const connectorScope = currentScope;
         const connectorEntries = wanted.connectors.map((connector) => {
           const ownerToken = ++nextMcpEntryOwner;
-          mcpEntryOwners.set(mcpEntryKey(connector), ownerToken);
+          mcpEntryOwners.set(mcpEntryKey(connector), { token: ownerToken, released: false });
           return { connector, ownerToken };
         });
         const connectorFibers = yield* Effect.forEach(
@@ -4951,38 +4952,46 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
           ({ connector, ownerToken }) =>
             // The remote add, its ownership check and any stale removal share one per-entry
             // lock, so an older generation's removal can never land after a newer add.
-            withMcpEntryLock(
-              connector,
-              Effect.gen(function* () {
-                const key = mcpEntryKey(connector);
-                if (mcpEntryOwners.get(key) !== ownerToken) return;
-                const added = yield* addMcp(
-                  connector,
-                  connector.url,
-                  `Could not add the ${connector.displayName} connector to OpenCode.`,
-                  "30 seconds",
-                );
-                if (!added || mcpEntryOwners.get(key) !== ownerToken) return;
-                const active = yield* mcpStateLock.withPermits(1)(
-                  Effect.sync(() => {
-                    if (!isCurrentGeneration()) return false;
-                    hold(connector);
-                    registered.add(connector.name);
-                    return true;
-                  }),
-                );
-                if (!active) {
-                  if (!adapterClosed) {
-                    mcpEntryOwners.delete(key);
-                    yield* removeMcp(connector);
+            mcpEntryLock(connector)
+              .withPermits(1)(
+                Effect.gen(function* () {
+                  const key = mcpEntryKey(connector);
+                  if (mcpEntryOwners.get(key)?.token !== ownerToken) return;
+                  const added = yield* addMcp(
+                    connector,
+                    connector.url,
+                    `Could not add the ${connector.displayName} connector to OpenCode.`,
+                    "30 seconds",
+                  );
+                  const owner = mcpEntryOwners.get(key);
+                  if (owner?.token !== ownerToken) {
+                    // Released while this add ran: its removal was left to this fiber. A timed-out
+                    // add may still land, so remove either way; a newer add needs no removal.
+                    if (owner?.released === true && !adapterClosed) yield* removeMcp(connector);
+                    return;
                   }
-                  return;
-                }
-                if (startupSettled) {
-                  yield* mcpStateLock.withPermits(1)(settleLocked);
-                }
-              }),
-            ).pipe(Effect.forkIn(connectorScope, { startImmediately: true })),
+                  if (!added) return;
+                  const active = yield* mcpStateLock.withPermits(1)(
+                    Effect.sync(() => {
+                      if (!isCurrentGeneration()) return false;
+                      hold(connector);
+                      registered.add(connector.name);
+                      return true;
+                    }),
+                  );
+                  if (!active) {
+                    if (!adapterClosed) {
+                      mcpEntryOwners.delete(key);
+                      yield* removeMcp(connector);
+                    }
+                    return;
+                  }
+                  if (startupSettled) {
+                    yield* mcpStateLock.withPermits(1)(settleLocked);
+                  }
+                }),
+              )
+              .pipe(Effect.forkIn(connectorScope, { startImmediately: true })),
         );
         if (connectorFibers.length > 0) {
           yield* Fiber.awaitAll(connectorFibers).pipe(
