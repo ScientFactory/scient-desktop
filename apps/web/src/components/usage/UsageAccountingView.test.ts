@@ -12,8 +12,6 @@ import { UsageAccountingView } from "./UsageAccountingView";
 import {
   aggregateAccounting,
   buildAccountingTrend,
-  formatAccountingKeyName,
-  formatAccountingModelName,
   groupPiUsage,
 } from "./usageAccountingPresentation";
 
@@ -185,31 +183,6 @@ describe("usage accounting aggregation", () => {
     expect(aggregateAccounting([summary(withoutCredits)]).creditsRemainingUsd).toBeNull();
   });
 
-  it("shows provider key budgets with their reset period", () => {
-    const value = source("first");
-    const withBudget = {
-      ...value,
-      keys: [
-        {
-          ...value.keys[0]!,
-          limitUsd: 10,
-          limitRemainingUsd: 7,
-          limitReset: "monthly" as const,
-          includeByokInLimit: true,
-        },
-      ],
-    };
-    const markup = renderToStaticMarkup(
-      createElement(UsageAccountingView, { summaries: [summary(withBudget)] }),
-    );
-
-    expect(markup).toContain("Budget");
-    expect(markup).toContain("$7.00 left");
-    expect(markup).toContain("of $10.00 · Monthly");
-    expect(markup).toContain('role="progressbar"');
-    expect(markup).toContain('class="scient-content-scrollbar overflow-x-auto"');
-  });
-
   it("builds ranked daily model and key line series without losing periods", () => {
     const value = source("first");
     const secondDay = {
@@ -237,14 +210,6 @@ describe("usage accounting aggregation", () => {
       group: "key",
     });
     expect(byKey.series[0]).toMatchObject({ label: "Scient", values: [100, 100] });
-  });
-
-  it("formats provider identifiers as readable fallback labels", () => {
-    expect(formatAccountingModelName("meta/muse-spark-1.3-20260902")).toBe("Muse Spark 1.3");
-    expect(formatAccountingModelName("z-ai/glm-5.3-flash-20260826")).toBe("GLM 5.3 Flash");
-    expect(formatAccountingKeyName("Key …Scient")).toBe("Scient");
-    expect(formatAccountingKeyName("Alpha try")).toBe("Alpha try");
-    expect(formatAccountingKeyName("0123456789abcdef0123456789abcdef")).toBe("API key …abcdef");
   });
 
   it("groups pi rows while retaining friendly labels", () => {

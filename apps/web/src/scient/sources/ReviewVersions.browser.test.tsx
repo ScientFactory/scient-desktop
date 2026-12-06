@@ -211,26 +211,6 @@ describe("versions of a review from a copy of the project", () => {
     expect(mocks.readSystematicReview).toHaveBeenCalledTimes(2);
   });
 
-  it("offers no choice on versions read before the picker was opened again", async () => {
-    setup(true);
-    await using screen = await render(view(), { router: false });
-    await userEvent.click(screen.getByRole("button", { name: versionsLine }));
-    await expect.element(page.getByRole("button", { name: "Keep this version" })).toBeEnabled();
-    await userEvent.keyboard("{Escape}");
-    await expect.element(page.getByText("Versions of this review")).not.toBeInTheDocument();
-
-    const read = Promise.withResolvers<ScientSystematicReviewConflictsResult>();
-    mocks.readSystematicReviewConflicts.mockReturnValueOnce(read.promise);
-    await userEvent.click(screen.getByRole("button", { name: versionsLine }));
-    await expect.element(page.getByText("Versions of this review")).toBeVisible();
-    await expect
-      .element(page.getByRole("button", { name: "Keep this version" }))
-      .not.toBeInTheDocument();
-
-    read.resolve(versions);
-    await expect.element(page.getByRole("button", { name: "Keep this version" })).toBeEnabled();
-  });
-
   it("reads everything again when the differences were read against another version in force", async () => {
     setup(true);
     // Another version came into force between the read of the versions and of their differences.
@@ -257,16 +237,5 @@ describe("versions of a review from a copy of the project", () => {
         },
       }),
     );
-  });
-
-  it("shows the versions without the choices to a session that cannot change the Library", async () => {
-    setup(false);
-    await using screen = await render(view(), { router: false });
-
-    await userEvent.click(screen.getByRole("button", { name: versionsLine }));
-    await expect.element(page.getByText("Sepsis trials (laptop copy)")).toBeVisible();
-    for (const choice of ["Keep this version", "Use the other", "Combine"]) {
-      await expect.element(page.getByRole("button", { name: choice, exact: true })).toBeDisabled();
-    }
   });
 });

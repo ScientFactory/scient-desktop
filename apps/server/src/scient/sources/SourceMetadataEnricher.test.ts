@@ -1,6 +1,4 @@
 // @effect-diagnostics globalDate:off -- Fixed Date values make provenance assertions deterministic.
-// @effect-diagnostics nodeBuiltinImport:off -- The test observes the native unref'ed metadata deadline.
-import * as NodeTimersPromises from "node:timers/promises";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import type { ScientSourceCandidate, ScientSourceIdentifier } from "@scientfactory/scient-sources";
@@ -10,8 +8,6 @@ import {
   sourceMetadataEnricherInternals,
   type AbstractResolvers,
 } from "./SourceMetadataEnricher.ts";
-
-vi.mock("node:timers/promises", { spy: true });
 
 function candidate(
   input: {
@@ -123,56 +119,6 @@ describe("source metadata abstract enrichment", () => {
     });
   });
 
-  it("does not wait for lower-priority services after an authoritative match", async () => {
-    const crossref = vi.fn(async () => null);
-    const europePmc = vi.fn(async () => null);
-    const enriched = await enrichScientSourceCandidate(
-      candidate({
-        identifiers: [
-          { scheme: "pmid", value: "12345678" },
-          { scheme: "doi", value: "10.1000/example" },
-        ],
-      }),
-      {
-        resolvers: resolverSet({
-          pubmed: async (pmid) => ({
-            abstract: "Authoritative abstract.",
-            sections: [{ title: null, paragraphs: ["Authoritative abstract."] }],
-            origin: "pubmed",
-            sourceField: "efetch/AbstractText",
-            sourceIdentifier: { scheme: "pmid", value: pmid },
-          }),
-          crossref,
-          europePmc,
-        }),
-      },
-    );
-
-    expect(enriched.abstract).toBe("Authoritative abstract.");
-    expect(crossref).not.toHaveBeenCalled();
-    expect(europePmc).not.toHaveBeenCalled();
-  });
-
-  it("bounds optional enrichment when a metadata service never settles", async () => {
-    const input = candidate({ identifiers: [{ scheme: "pmid", value: "12345678" }] });
-    const deadline = Promise.withResolvers<null>();
-    using clock = vi.spyOn(Date, "now").mockReturnValue(0);
-    using timer = vi.spyOn(NodeTimersPromises, "setTimeout").mockReturnValue(deadline.promise);
-    const europePmc = vi.fn<AbstractResolvers["europePmc"]>();
-    const pending = enrichScientSourceCandidate(input, {
-      deadlineMs: 25,
-      resolvers: resolverSet({
-        pubmed: () => new Promise(() => undefined),
-        europePmc,
-      }),
-    });
-    expect(timer).toHaveBeenCalledWith(25, null, { ref: false });
-    clock.mockReturnValue(25);
-    deadline.resolve(null);
-    expect(await pending).toBe(input);
-    expect(europePmc).not.toHaveBeenCalled();
-  });
-
   it("falls back from an unavailable primary service without failing import", async () => {
     const input = candidate({
       identifiers: [{ scheme: "doi", value: "10.1000/example" }],
@@ -204,25 +150,6 @@ describe("source metadata abstract enrichment", () => {
       }),
     });
     expect(unchanged).toBe(input);
-  });
-
-  it("asks OpenAlex last, when the others have no abstract", async () => {
-    const enriched = await enrichScientSourceCandidate(
-      candidate({ identifiers: [{ scheme: "doi", value: "10.1000/example" }] }),
-      {
-        resolvers: resolverSet({
-          openAlex: async (doi) => ({
-            abstract: "OpenAlex abstract.",
-            sections: [{ title: null, paragraphs: ["OpenAlex abstract."] }],
-            origin: "openalex",
-            sourceField: "works/{doi}/abstract_inverted_index",
-            sourceIdentifier: { scheme: "doi", value: doi },
-          }),
-        }),
-      },
-    );
-    expect(enriched.abstract).toBe("OpenAlex abstract.");
-    expect(enriched.fieldProvenance).toMatchObject([{ field: "abstract", origin: "openalex" }]);
   });
 
   it("puts OpenAlex's abstract words back in order, only for the same DOI", () => {

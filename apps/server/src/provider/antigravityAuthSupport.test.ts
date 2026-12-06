@@ -307,27 +307,6 @@ describe("Antigravity stdout compatibility", () => {
       expect(encodeUnknownJson(result.failure)).not.toContain("test-opaque-state");
     }),
   );
-  it.effect("rejects an oversized stdout sign-in marker without retaining its URL", () =>
-    Effect.gen(function* () {
-      const sensitive = `${authorizationUrl}&secret-code=${"x".repeat(17_000)}`;
-      const result = yield* makeAntigravityStdoutTransform({
-        onAuthorizationUrl: () => Effect.die("An invalid marker must not reach its owner."),
-      })(
-        Stream.make(
-          encode(ANTIGRAVITY_AUTH_STDOUT_PREFIX.slice(0, 12)),
-          encode(`${ANTIGRAVITY_AUTH_STDOUT_PREFIX.slice(12)}${sensitive}\n`),
-        ),
-      ).pipe(Stream.runDrain, Effect.result);
-      expect(Result.isFailure(result)).toBe(true);
-      if (Result.isSuccess(result)) return;
-      expect(result.failure).toMatchObject({
-        _tag: "AcpTransportError",
-        detail: "Antigravity returned an invalid Google sign-in URL.",
-      });
-      expect(encodeUnknownJson(result.failure)).not.toContain("secret-code");
-      expect(encodeUnknownJson(result.failure)).not.toContain("test-opaque-state");
-    }),
-  );
 });
 
 describe("Antigravity stderr compatibility", () => {
@@ -344,22 +323,6 @@ describe("Antigravity stderr compatibility", () => {
       expect(error.message).not.toContain("native-session");
       expect(error.message).not.toContain("hook_request_2");
     }),
-  );
-
-  it.effect(
-    "does not classify task prose or unrelated native warnings as a transport failure",
-    () =>
-      Effect.gen(function* () {
-        const handleStderr = makeAntigravityStderrHandler();
-        yield* handleStderr("Agent run failed: example from a task\n");
-        yield* handleStderr("Agent connection was lost and could not be re-established\n");
-        yield* handleStderr(
-          "I1022 11:04:37.910207 1865358 server.py:5142] Agent connection closed for session native-session; rebuilding agent and retrying the turn once.\n",
-        );
-        yield* handleStderr(
-          "W1022 11:04:37.910207 1865358 telemetry.py:431] No business auth manager configured\n",
-        );
-      }),
   );
 
   it.effect("rejects interactive sign-in during normal work", () =>

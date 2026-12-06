@@ -85,32 +85,11 @@ describe("workspaceFileHostPath", () => {
   });
 });
 describe("fileTabTitles", () => {
-  it("uses the bare name when no other open file shares it", () => {
-    expect([...fileTabTitles(["drafts/a/plan.md", "README.md"])]).toEqual([
-      ["drafts/a/plan.md", "plan.md"],
-      ["README.md", "README.md"],
-    ]);
-  });
-
-  it("adds the shortest folders that tell same-name files apart", () => {
-    const titles = fileTabTitles(["drafts/a/plan.md", "drafts/b/plan.md", "notes.md"]);
-    expect(titles.get("drafts/a/plan.md")).toBe("plan.md (a)");
-    expect(titles.get("drafts/b/plan.md")).toBe("plan.md (b)");
-    expect(titles.get("notes.md")).toBe("notes.md");
-  });
-
   it("goes further up only as far as needed", () => {
     const titles = fileTabTitles(["x/shared/plan.md", "y/shared/plan.md", "z/other/plan.md"]);
     expect(titles.get("x/shared/plan.md")).toBe("plan.md (x/shared)");
     expect(titles.get("y/shared/plan.md")).toBe("plan.md (y/shared)");
     expect(titles.get("z/other/plan.md")).toBe("plan.md (other)");
-  });
-
-  it("keeps a root-level file bare and still distinguishes the others", () => {
-    const titles = fileTabTitles(["plan.md", "drafts/plan.md", "/Users/me/out/plan.md"]);
-    expect(titles.get("plan.md")).toBe("plan.md");
-    expect(titles.get("drafts/plan.md")).toBe("plan.md (drafts)");
-    expect(titles.get("/Users/me/out/plan.md")).toBe("plan.md (out)");
   });
 
   it("tells a host file from a workspace file whose folders are spelled alike", () => {

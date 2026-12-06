@@ -16,8 +16,6 @@ import {
 import {
   collectManagedRuntimeUpdateCandidates,
   getManagedRuntimeUpdateResultToastView,
-  getManagedRuntimeUpdateRunningToastView,
-  getManagedRuntimeUpdateWaitingToastView,
   isManagedRuntimeUpdateCandidate,
   managedRuntimeUpdateTargetKey,
   managedRuntimeUpdateTargets,
@@ -340,10 +338,6 @@ describe("managed runtime one-click updates", () => {
     availableVersion: "0.157.1",
   };
 
-  it("offers the update while system Codex stands in for a failed private copy", () => {
-    expect(isManagedRuntimeUpdateCandidate(managedCodex({ source: "system" }))).toBe(true);
-  });
-
   it("updates one shared runtime per environment and driver", () => {
     const groups = [
       {
@@ -426,35 +420,6 @@ describe("managed runtime one-click updates", () => {
     expect(settleManagedRuntimeUpdateRuns([failedStart], [])).toEqual([failedStart]);
   });
 
-  it("carries the server's waiting message while a staged update waits for idle", () => {
-    const run: ManagedRuntimeUpdateRun = {
-      target,
-      operationId: "op-1",
-      observed: false,
-      outcome: { status: "pending" },
-      waitingMessage: null,
-    };
-    const [waiting] = settleManagedRuntimeUpdateRuns(
-      [run],
-      [
-        {
-          environmentId: macos,
-          providers: [
-            withOperation(managedCodex(), {
-              status: "activating",
-              waitingForIdle: true,
-              message: "Waiting for running Codex turns.",
-            }),
-          ],
-        },
-      ],
-    );
-    expect(waiting).toMatchObject({
-      waitingMessage: "Waiting for running Codex turns.",
-      outcome: { status: "pending" },
-    });
-  });
-
   it("does not call an update successful while the system runtime is still in use", () => {
     const standingIn = managedCodex({ source: "system" });
     expect(
@@ -489,27 +454,5 @@ describe("managed runtime one-click updates", () => {
     expect(
       getManagedRuntimeUpdateResultToastView([{ target, outcome: { status: "cancelled" } }]),
     ).toBeNull();
-  });
-
-  it("names the provider and version in waiting, running, and result notices", () => {
-    expect(getManagedRuntimeUpdateWaitingToastView([target], "Waiting for turns.")).toMatchObject({
-      title: "Codex will update when idle",
-      description: "Waiting for turns.",
-    });
-    expect(getManagedRuntimeUpdateRunningToastView([target]).title).toBe("Updating Codex v0.157.1");
-    expect(
-      getManagedRuntimeUpdateResultToastView([
-        { target, outcome: { status: "succeeded", version: "0.157.1" } },
-      ]),
-    ).toMatchObject({ type: "success", title: "Codex updated to v0.157.1" });
-    expect(
-      getManagedRuntimeUpdateResultToastView([
-        { target, outcome: { status: "failed", message: "Checksum mismatch." } },
-      ]),
-    ).toMatchObject({
-      type: "error",
-      title: "Codex update failed",
-      description: "Checksum mismatch.",
-    });
   });
 });

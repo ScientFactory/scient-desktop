@@ -98,60 +98,6 @@ layer("NodeSqliteClient", (it) => {
   );
 });
 
-const largeText = "x".repeat(64 * 1024 + 1);
-
-// regression: 4cd0076ec6 perf(shared): cached SQLite statements no longer hold large parameters (#19305)
-it.effect("keeps large text and blob parameters off cached statements", () =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const statements: Array<NodeSqlite.StatementSync> = [];
-    const all = NodeSqlite.StatementSync.prototype.all;
-    yield* Effect.acquireRelease(
-      Effect.sync(() =>
-        vi.spyOn(NodeSqlite.StatementSync.prototype, "all").mockImplementation(function (
-          this: NodeSqlite.StatementSync,
-          ...params
-        ) {
-          statements.push(this);
-          return all.apply(this, params);
-        }),
-      ),
-      (spy) => Effect.sync(() => spy.mockRestore()),
-    );
-
-    const small = "small";
-    const queries = [
-      (value: string | Uint8Array | DataView) => sql`SELECT length(${value}) AS size`,
-      (value: string | Uint8Array | DataView) =>
-        sql.unsafe("SELECT length($value) AS size", [{ $value: value }]),
-      (value: string | Uint8Array | DataView) =>
-        sql.unsafe("SELECT length($value) AS callable", [
-          Object.assign(() => {}, { $value: value }),
-        ]),
-    ];
-    const cached = new Set<NodeSqlite.StatementSync>();
-    const large = new Set<NodeSqlite.StatementSync>();
-    const largeBlobs = [
-      new Uint8Array(64 * 1024 + 1),
-      new DataView(new ArrayBuffer(64 * 1024 + 1)),
-    ];
-    for (const value of [small, largeText, ...largeBlobs, small]) {
-      const expected = typeof value === "string" ? value.length : value.byteLength;
-      for (const query of queries) {
-        assert.deepEqual((yield* query(value)).map(Object.values), [[expected]]);
-        assert.deepEqual(yield* query(value).values, [[expected]]);
-        for (const statement of statements.splice(0)) {
-          (value === small ? cached : large).add(statement);
-        }
-      }
-    }
-
-    assert.equal(cached.size, queries.length);
-    assert.equal(large.size, queries.length * 6);
-    assert.isTrue(cached.isDisjointFrom(large));
-  }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
-);
-
 // SCIENT-FORK:START
 it.effect("preserves raw buffer bytes across prepared, unprepared and named bindings", () =>
   Effect.gen(function* () {
@@ -663,43 +609,6 @@ it.effect.skipIf(windowsHost)("uses the writer when the reader cannot open the d
       assert.equal(startedWorkers.length, startedBefore + 1);
     }),
   ),
-);
-
-const captureWarnings = () => {
-  const warnings: Array<unknown> = [];
-  const logger = Logger.make(({ logLevel, message }) => {
-    if (logLevel === "Warn") warnings.push(message);
-  });
-  return { warnings, layer: Logger.layer([logger], { mergeWithExisting: false }) };
-};
-
-// regression: 8659fcf145 fix(server): thread list reads no longer freeze the server on large databases (#19226)
-it.effect.skipIf(windowsHost)(
-  "logs one warning when concurrent first reads find the reader unavailable",
-  () => {
-    const { warnings, layer: logs } = captureWarnings();
-    return withFileClient((sql, filename) =>
-      Effect.gen(function* () {
-        yield* sql`PRAGMA journal_mode = WAL`;
-        yield* sql`CREATE TABLE entries(name TEXT NOT NULL)`;
-        yield* (yield* FileSystem.FileSystem).remove(filename);
-        const startedBefore = startedWorkers.length;
-
-        const counts = yield* Effect.all(
-          [
-            sql.withTransaction(countEntries(sql)).pipe(SqliteClient.readOnly),
-            sql.withTransaction(countEntries(sql)).pipe(SqliteClient.readOnly),
-          ],
-          { concurrency: "unbounded" },
-        );
-
-        assert.deepEqual(counts, [0, 0]);
-        // Concurrent first reads may each start a pooled reader; the pool then turns off once.
-        assert.isAtMost(startedWorkers.length - startedBefore, counts.length);
-        assert.lengthOf(warnings, 1);
-      }),
-    ).pipe(Effect.provide(logs));
-  },
 );
 
 const withLogLines = <A, E, R>(

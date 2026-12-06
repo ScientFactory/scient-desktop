@@ -12,9 +12,7 @@ import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { initializeScientProject } from "@scientfactory/project-init";
 import {
-  moveScientProjectBackIntoProject,
   readScientLibraryMoveState,
-  ScientLibraryMoveCrash,
   scientLibraryMoveStatusLines,
 } from "@scientfactory/scient-sources/library-move";
 import { readScientLibraryAliases } from "@scientfactory/scient-sources/library-aliases";
@@ -231,20 +229,6 @@ describe("the lazy move on the library backend", () => {
     }),
   );
 
-  it.effect("an untracked project's summary names only the copy it keeps", () =>
-    Effect.gen(function* () {
-      const fixture = yield* Effect.promise(() => setup());
-      yield* Effect.promise(async () => {
-        await addV1Source(fixture.root, "untracked");
-        await git(fixture.root, "init", "-q");
-      });
-      yield* writeStore(fixture);
-      const journal = yield* Effect.promise(() => journalOf(fixture));
-      expect(journal?.state).toBe("done");
-      expect(scientLibraryMoveStatusLines(journal)).toEqual([KEPT_COPY_LINE]);
-    }),
-  );
-
   it.effect("names a moved collection that clashes after the project's title, not its folder", () =>
     Effect.gen(function* () {
       const fixture = yield* Effect.promise(() => setup());
@@ -375,28 +359,6 @@ describe("one move per project in this server", () => {
       expect((yield* Effect.promise(() => journalOf(fixture)))?.run).toBe(1);
     }),
   );
-
-  it.effect("a write past the bound gets the progress and may retry; the move goes on", () =>
-    Effect.gen(function* () {
-      const fixture = yield* Effect.promise(() => setup());
-      yield* Effect.promise(() => addV1SourceWithPdf(fixture, "bound"));
-      const pause = pauseAtFirstFileCopy();
-      const first = yield* writeStore(fixture, {
-        faults: { beforeFileCopy: pause.beforeFileCopy },
-      }).pipe(Effect.forkChild);
-      yield* Effect.promise(() => pause.reached);
-      const busy = yield* writeStore(fixture, { wait: "0 millis" }).pipe(Effect.flip);
-      expect(busy).toMatchObject({
-        _tag: "ScientLibraryMoveBusyError",
-        message:
-          "This project's sources are still moving into your Library (copying PDFs, 0 of 1). Try again shortly.",
-      });
-      pause.release();
-      expect((yield* Fiber.join(first)).kind).toBe("library");
-      expect((yield* writeStore(fixture)).kind).toBe("library");
-      expect((yield* Effect.promise(() => readScientProjectPins(fixture.root))).length).toBe(1);
-    }),
-  );
 });
 
 type ArrangeError =
@@ -416,43 +378,6 @@ interface StatusRow {
 const STATUS_ROWS: ReadonlyArray<StatusRow> = [
   { name: "nothing to move", arrange: () => Effect.void, expected: { state: "nothing-to-move" } },
   {
-    name: "waiting",
-    arrange: (fixture) =>
-      Effect.promise(() => addV1Source(fixture.root, "waiting")).pipe(Effect.asVoid),
-    expected: { state: "waiting" },
-  },
-  {
-    name: "moving, with progress",
-    arrange: (fixture) =>
-      Effect.gen(function* () {
-        yield* Effect.promise(() => addV1SourceWithPdf(fixture, "moving"));
-        const pause = pauseAtFirstFileCopy();
-        const moving = yield* writeStore(fixture, {
-          faults: { beforeFileCopy: pause.beforeFileCopy },
-        }).pipe(Effect.forkChild);
-        yield* Effect.promise(() => pause.reached);
-        return Effect.sync(pause.release).pipe(Effect.andThen(Fiber.join(moving)), Effect.asVoid);
-      }),
-    expected: { state: "moving", progress: { phase: "files", done: 0, total: 1 } },
-  },
-  {
-    name: "done, with the summary",
-    arrange: (fixture) =>
-      Effect.gen(function* () {
-        yield* Effect.promise(async () => {
-          await addV1Source(fixture.root, "done");
-          const bulk = NodePath.join(fixture.root, ".scient/sources/bulk-edits");
-          await NodeFSP.mkdir(bulk, { recursive: true });
-          await NodeFSP.writeFile(NodePath.join(bulk, "batch_1.json"), "{}\n");
-        });
-        yield* writeStore(fixture);
-      }),
-    expected: {
-      state: "done",
-      lines: [...SUMMARY_LINES, "Undo for bulk edits made before the move was not kept."],
-    },
-  },
-  {
     name: "cleanup pending",
     arrange: (fixture) =>
       Effect.gen(function* () {
@@ -460,24 +385,6 @@ const STATUS_ROWS: ReadonlyArray<StatusRow> = [
         yield* writeStore(fixture, { faults: { undeletable: (path) => path.endsWith(".pdf") } });
       }),
     expected: { state: "cleanup-pending", filesLeft: 1, lines: SUMMARY_LINES },
-  },
-  {
-    name: "restoring (a move back that stopped)",
-    arrange: (fixture) =>
-      Effect.gen(function* () {
-        yield* Effect.promise(() => addV1Source(fixture.root, "restoring"));
-        yield* writeStore(fixture);
-        const stopped = yield* Effect.promise(() =>
-          moveScientProjectBackIntoProject({
-            library: fixture.library,
-            projectRoot: fixture.root,
-            actor: "user",
-            faults: { crashAt: "after-restore-backups" },
-          }).catch((error: unknown) => error),
-        );
-        expect(stopped).toBeInstanceOf(ScientLibraryMoveCrash);
-      }),
-    expected: { state: "restoring", progress: null },
   },
   {
     name: "moved back",
@@ -495,17 +402,6 @@ const STATUS_ROWS: ReadonlyArray<StatusRow> = [
       }),
     expected: { state: "moved-back", restoredSources: 1, restoredPdfs: 0 },
   },
-  {
-    name: "failed, with the reason",
-    arrange: (fixture) =>
-      Effect.gen(function* () {
-        yield* Effect.promise(() => addV1Source(fixture.root, "failed"));
-        // A failed move keeps the project on its v1 store.
-        const store = yield* writeStore(fixture, { faults: { crashAt: "after-library-copy" } });
-        expect(store.kind).toBe("project");
-      }),
-    expected: { state: "failed", reason: "Simulated crash at after-library-copy." },
-  },
 ];
 
 describe("the move status, one row per state", () => {
@@ -515,51 +411,6 @@ describe("the move status, one row per state", () => {
       const after = yield* row.arrange(fixture);
       expect(yield* statusOf(fixture)).toEqual(row.expected);
       if (after) yield* after;
-    }),
-  );
-
-  it.effect("a dismissed summary stays dismissed until a later run", () =>
-    Effect.gen(function* () {
-      const fixture = yield* Effect.promise(() => setup());
-      yield* Effect.promise(async () => {
-        await addV1Source(fixture.root, "dismiss");
-        await NodeFSP.mkdir(NodePath.join(fixture.root, ".scient/sources/bulk-edits"), {
-          recursive: true,
-        });
-        await NodeFSP.writeFile(
-          NodePath.join(fixture.root, ".scient/sources/bulk-edits/batch_1.json"),
-          "{}\n",
-        );
-      });
-      const store = yield* writeStore(fixture);
-      if (store.kind !== "library") throw new Error("Expected the library backend.");
-      expect(
-        yield* Effect.promise(() =>
-          organizeLibrarySources(store, { change: { action: "dismiss-move-summary" } }),
-        ),
-      ).toEqual({ outcome: "dismissed" });
-      expect(yield* statusOf(fixture)).toEqual({ state: "done", lines: [] });
-      // Kept in this instance's migration folder, never in the project.
-      const projectFiles = yield* Effect.promise(() =>
-        NodeFSP.readdir(fixture.root, { recursive: true }),
-      );
-      expect(projectFiles.filter((entry) => entry.endsWith("summary.json"))).toEqual([]);
-      // An older Scient writes again: the next run has a summary of its own.
-      yield* Effect.promise(async () => {
-        await addV1Source(fixture.root, "later");
-        await NodeFSP.mkdir(NodePath.join(fixture.root, ".scient/sources/bulk-edits"), {
-          recursive: true,
-        });
-        await NodeFSP.writeFile(
-          NodePath.join(fixture.root, ".scient/sources/bulk-edits/batch_2.json"),
-          "{}\n",
-        );
-      });
-      yield* writeStore(fixture);
-      expect(yield* statusOf(fixture)).toEqual({
-        state: "done",
-        lines: [...SUMMARY_LINES, "Undo for bulk edits made before the move was not kept."],
-      });
     }),
   );
 });

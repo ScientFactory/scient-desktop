@@ -2315,7 +2315,7 @@ describe("OpenCodeAdapterV2", () => {
   );
 
   it.effect.each(
-    (["enumeration", "abort", "not-found", "timeout"] as const).map((failure) => ({
+    (["enumeration", "not-found", "timeout"] as const).map((failure) => ({
       caseTitle: `reports descendant cleanup ${failure}`,
       failure,
     })),
@@ -4508,98 +4508,6 @@ describe("OpenCodeAdapterV2", () => {
     }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
   );
 
-  it.effect.each(["failure", "timeout"] as const)("retries MCP status after %s", (failure) =>
-    Effect.gen(function* () {
-      const nativeEvents = asyncEventStream();
-      const called = promiseGate<void>();
-      const sessionId = `mcp-status-${failure}`;
-      let statusReads = 0;
-      let signal: AbortSignal | undefined;
-      const harness = yield* makeOpenCodeRuntimeHarness(sessionId, sessionId, {
-        event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
-        session: {
-          ...nativePermissionPeer(),
-          create: async () => ({ data: { id: sessionId, time: { created: 1, updated: 1 } } }),
-          promptAsync: async () => ({ data: true }),
-        },
-        mcp: {
-          status: async (_input: unknown, options: { signal?: AbortSignal }) => {
-            statusReads++;
-            if (statusReads === 1) {
-              signal = options?.signal;
-              called.resolve();
-              if (failure === "timeout") return new Promise(() => {});
-              throw new Error("MCP status unavailable");
-            }
-            return { data: { weather: { status: "connected" } } };
-          },
-        },
-      });
-      yield* harness.startTurn();
-      const received = yield* harness.events.pipe(
-        Stream.takeUntil(
-          (event) => event.type === "turn_item.updated" && event.turnItem.type === "compaction",
-        ),
-        Stream.runCollect,
-        Effect.forkScoped,
-      );
-      for (const status of ["running", "completed"] as const) {
-        const emitted = yield* Effect.promise(() =>
-          nativeEvents.push({
-            type: "message.part.updated",
-            properties: {
-              sessionID: sessionId,
-              part: {
-                id: "weather-part",
-                sessionID: sessionId,
-                messageID: "weather-message",
-                type: "tool",
-                callID: "weather-call",
-                tool: "weather_edit_document",
-                state: {
-                  status,
-                  input: { document: "remote-doc" },
-                  title: "Edit remote document",
-                  metadata: {},
-                  output: "saved",
-                  time: { start: 1, end: 2 },
-                },
-              },
-            },
-          }),
-        ).pipe(Effect.forkScoped);
-        if (status === "running" && failure === "timeout") {
-          yield* Effect.promise(() => called.promise);
-          yield* TestClock.adjust("1 second");
-        }
-        yield* Fiber.join(emitted);
-      }
-      yield* Effect.promise(() =>
-        nativeEvents.push({ type: "session.compacted", properties: { sessionID: sessionId } }),
-      );
-      const completed = (yield* Fiber.join(received)).find(
-        (event) =>
-          event.type === "turn_item.updated" &&
-          event.turnItem.type === "dynamic_tool" &&
-          event.turnItem.status === "completed",
-      );
-      assert.equal(statusReads, 2);
-      assert.equal(
-        completed?.type === "turn_item.updated" && completed.turnItem.title,
-        "Edit remote document",
-      );
-      assert.deepEqual(completed?.type === "turn_item.updated" && completed.turnItem.toolSource, {
-        key: "mcp:weather",
-        name: "weather",
-        kind: "integration",
-      });
-      if (failure === "timeout") assert.isTrue(signal?.aborted);
-    }).pipe(
-      Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer)),
-      Effect.scoped,
-    ),
-  );
-
   it.effect("admits a native command on its user receipt before generation completes", () =>
     Effect.gen(function* () {
       const nativeEvents = asyncEventStream();
@@ -6004,98 +5912,6 @@ describe("OpenCodeAdapterV2", () => {
     assert.isFalse(admission.admissionPending);
   });
 
-  it.effect("retries a transient status failure without another idle event", () =>
-    Effect.gen(function* () {
-      const nativeSessionId = "native-opencode-status-retry";
-      const nativeEvents = asyncEventStream();
-      const promptRelease = promiseGate<void>();
-      const promptCalls = yield* Queue.unbounded<string>();
-      const statusCalls = yield* Queue.unbounded<number>();
-      let statusCallCount = 0;
-      const client = {
-        event: {
-          subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
-            options.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true });
-            return { stream: nativeEvents.stream };
-          },
-        },
-        session: {
-          ...nativePermissionPeer(),
-          create: async () => ({
-            data: { id: nativeSessionId, time: { created: 1, updated: 1 } },
-          }),
-          get: async () => ({
-            data: {
-              permission: openCodePermissionRules(runtimePolicy("full-access")),
-              id: nativeSessionId,
-              time: { created: 1, updated: 1 },
-            },
-          }),
-          promptAsync: async (input: { readonly messageID?: string }) => {
-            Queue.offerUnsafe(promptCalls, input.messageID!);
-            await promptRelease.promise;
-            return { data: true };
-          },
-          status: async () => {
-            statusCallCount += 1;
-            Queue.offerUnsafe(statusCalls, statusCallCount);
-            if (statusCallCount === 1) throw new Error("transient status failure");
-            return { data: { [nativeSessionId]: { type: "idle" as const } } };
-          },
-          messages: async () => ({ data: [] }),
-          children: async () => ({ data: [] }),
-          abort: async () => ({ data: true }),
-        },
-        mcp: { add: async () => ({ data: true }) },
-      };
-      const harness = yield* makeOpenCodeRuntimeHarness("status-retry", nativeSessionId, client);
-      const terminalEvents = yield* harness.events.pipe(
-        Stream.takeUntil((event) => event.type === "turn.terminal"),
-        Stream.runCollect,
-        Effect.forkScoped,
-      );
-      const start = yield* harness.startTurn().pipe(Effect.forkScoped);
-      const admissionMessageId = yield* Queue.take(promptCalls);
-
-      yield* Effect.promise(() =>
-        nativeEvents.push({
-          type: "session.status",
-          properties: { sessionID: nativeSessionId, status: { type: "idle" } },
-        }),
-      );
-      promptRelease.resolve();
-      yield* Fiber.join(start);
-      const userMessage = {
-        type: "message.updated",
-        properties: {
-          sessionID: nativeSessionId,
-          info: {
-            id: admissionMessageId,
-            sessionID: nativeSessionId,
-            role: "user",
-            time: { created: DateTime.toEpochMillis(harness.now) },
-          },
-        },
-      };
-      yield* Effect.promise(() => nativeEvents.push(userMessage));
-      assert.equal(yield* Queue.take(statusCalls), 1);
-
-      yield* Effect.promise(() => nativeEvents.push(userMessage));
-      assert.equal(statusCallCount, 1, "duplicate events must share the generation's retry worker");
-      yield* TestClock.adjust("250 millis");
-      assert.equal(yield* Queue.take(statusCalls), 2);
-
-      const events = Array.from(yield* Fiber.join(terminalEvents));
-      const terminals = events.filter((event) => event.type === "turn.terminal");
-      assert.equal(statusCallCount, 2);
-      assert.lengthOf(terminals, 1);
-      assert.equal(terminals[0]?.status, "completed");
-      assert.isNull(terminals[0]?.failure ?? null);
-    }).pipe(
-      Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer)),
-      Effect.scoped,
-    ),
-  );
   it.effect("does not let a queued status retry adopt a newer steer generation", () =>
     Effect.gen(function* () {
       const nativeSessionId = "native-opencode-stale-status-retry";

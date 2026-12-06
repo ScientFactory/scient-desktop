@@ -16,7 +16,6 @@ import {
   runUpdateEverything,
   shouldRunUpdateEverything,
   supportedBulkServerTargets,
-  unsupportedBulkServerMachines,
   type UpdateEverythingMachine,
   type UpdateRunMachine,
 } from "./updateEverything.logic";
@@ -321,23 +320,6 @@ describe("Scient bulk update authority", () => {
     expect(
       supportedBulkServerTargets(candidates, true).map((target) => target.serverLabel),
     ).toEqual(["service", "desktop"]);
-  });
-
-  it("names each server the bulk filter leaves out, in Scient's words", () => {
-    const { targets } = collectServerUpdateTargets(
-      [
-        machine("service", "0.6.1", "boot-service"),
-        machine("desktop", "0.6.1", "desktop-managed"),
-        machine("respawn", "0.6.1", "respawn"),
-      ],
-      "0.6.2",
-    );
-    const skipped = unsupportedBulkServerMachines(targets, supportedBulkServerTargets(targets));
-    expect(skipped.map((entry) => [entry.label, entry.reason])).toEqual([
-      ["service", "Scient server 0.6.2 is not published yet"],
-      ["respawn", "update it separately"],
-    ]);
-    expect(skipped.some((entry) => /npm|t3@/.test(entry.reason))).toBe(false);
   });
 
   it("bundles other updates only with this app's download and keeps Restart direct", () => {

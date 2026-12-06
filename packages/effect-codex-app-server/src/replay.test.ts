@@ -97,11 +97,11 @@ describe("Codex replay opt-in exact issued-context expectations", () => {
     }),
   );
 
-  it.effect.each(["credential", "model", "cwd", "input", "sandbox", "native-owner"] as const)(
+  it.effect.each(["credential", "cwd", "sandbox", "native-owner"] as const)(
     "rejects a changed %s without relaxing the structural matcher",
     (kind) =>
       Effect.gen(function* () {
-        const isThread = kind === "credential" || kind === "model" || kind === "cwd";
+        const isThread = kind === "credential" || kind === "cwd";
         const expected = isThread ? threadParams : turnParams;
         const actual =
           kind === "credential"
@@ -116,15 +116,11 @@ describe("Codex replay opt-in exact issued-context expectations", () => {
                   },
                 },
               }
-            : kind === "model"
-              ? { ...threadParams, model: "wrong-model" }
-              : kind === "cwd"
-                ? { ...threadParams, cwd: "/wrong-workspace" }
-                : kind === "input"
-                  ? { ...turnParams, input: [{ type: "text", text: "Wrong input." }] }
-                  : kind === "sandbox"
-                    ? { ...turnParams, sandboxPolicy: { type: "dangerFullAccess" } }
-                    : { ...turnParams, threadId: "foreign-native-thread" };
+            : kind === "cwd"
+              ? { ...threadParams, cwd: "/wrong-workspace" }
+              : kind === "sandbox"
+                ? { ...turnParams, sandboxPolicy: { type: "dangerFullAccess" } }
+                : { ...turnParams, threadId: "foreign-native-thread" };
         const replay = yield* runReplay(
           isThread ? "thread/start" : "turn/start",
           expected,

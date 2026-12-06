@@ -103,7 +103,7 @@ function appendUnavailableDynamicModelSelection(
   return [...options, { slug, name: slug, isCustom: false, isUnavailable: true }];
 }
 
-export function toAppModelOption(
+function toAppModelOption(
   model: ServerProvider["models"][number],
   driverKind: ProviderDriverKind,
 ): AppModelOption {

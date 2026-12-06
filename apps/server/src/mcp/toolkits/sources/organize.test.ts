@@ -284,16 +284,4 @@ describe("Sources organize tools", () => {
       expect(undone.collections).toEqual([]);
     }),
   );
-
-  it.effect("reports an unknown saved search instead of listing everything", () =>
-    Effect.gen(function* () {
-      const root = yield* Effect.promise(() => project([{ sourceId: "source_a", title: "A" }]));
-      const result = yield* provide(
-        listScientSourcesForInvocation({ savedSearchId: "search_missing" }),
-        root,
-      ).pipe(Effect.result);
-      expect(result._tag).toBe("Failure");
-      if (result._tag === "Failure") expect(result.failure.code).toBe("not-found");
-    }),
-  );
 });

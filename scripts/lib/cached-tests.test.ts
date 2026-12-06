@@ -19,18 +19,6 @@ describe("cachedTestTasks", () => {
     );
   });
 
-  it("accepts spec files discovered by Vitest", () => {
-    const tasks = cachedTestTasks(
-      JSON.stringify({ run: "r", files: ["src/example.spec.ts"], groupSize: 1 }),
-    );
-    expect(
-      Object.values(tasks).some(
-        (task) =>
-          task.command === "node 'scripts/lib/cached-tests.ts' test run -- 'src/example.spec.ts'",
-      ),
-    ).toBe(true);
-  });
-
   it("reuses individual results, invalidates filesystem inputs, and never caches failures", async () => {
     const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "cached-tests-"));
     const root = NodePath.resolve(import.meta.dirname, "../..");

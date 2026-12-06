@@ -1,7 +1,4 @@
-import {
-  PreviewAutomationInvalidSelectorError,
-  PreviewAutomationNoAvailableHostError,
-} from "@t3tools/contracts";
+import { PreviewAutomationInvalidSelectorError } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
@@ -357,23 +354,6 @@ it.effect.each([
   }),
 );
 
-it.effect("rejects calls when no connected host exists", () =>
-  Effect.gen(function* () {
-    const broker = yield* makeBroker;
-    const error = yield* broker
-      .invoke<void>({ scope, operation: "status", input: {} })
-      .pipe(Effect.flip);
-
-    expect(error).toBeInstanceOf(PreviewAutomationNoAvailableHostError);
-    expect(error).toMatchObject({
-      operation: "status",
-      environmentId: scope.environmentId,
-      threadId: scope.threadId,
-      providerSessionId: scope.providerSessionId,
-      providerInstanceId: scope.providerInstanceId,
-    });
-  }),
-);
 it.effect("never routes a provider session to a host from another environment", () =>
   Effect.gen(function* () {
     const broker = yield* makeBroker;

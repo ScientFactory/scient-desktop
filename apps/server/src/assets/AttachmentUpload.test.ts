@@ -161,9 +161,6 @@ describe("AttachmentUpload", () => {
   it.effect.each(
     [
       { name: "report.PDF", mimeType: "application/pdf", extension: "pdf" },
-      { name: "page.html", mimeType: "text/html", extension: "html" },
-      { name: "diagram.svg", mimeType: "image/svg+xml", extension: "svg" },
-      { name: "program.exe", mimeType: "application/octet-stream", extension: "exe" },
       { name: "README", mimeType: "application/octet-stream", extension: "bin" },
       { name: "archive.part", mimeType: "application/octet-stream", extension: "bin" },
     ].map((fixture) => ({

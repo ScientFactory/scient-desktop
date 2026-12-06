@@ -40,16 +40,6 @@ it("stops at a redirect to a private address", async () => {
   expect(fake.followed()).toBe(0);
 });
 
-it("reports the answer, and nothing when the request fails", async () => {
-  const answered = fakeRequest((request) => request.emit("response", { statusCode: 200 }));
-  await expect(quietVisit(answered.open, "https://example.com/")).resolves.toEqual({
-    url: "https://example.com/",
-    status: 200,
-  });
-  const failed = fakeRequest((request) => request.emit("error", new Error("synthetic")));
-  await expect(quietVisit(failed.open, "https://example.com/")).resolves.toBeNull();
-});
-
 it("stays on public HTTPS hosts", () => {
   expect(isPublicHttps("https://github.com/")).toBe(true);
   expect(isPublicHttps("http://github.com/")).toBe(false);

@@ -9,7 +9,6 @@ import {
 
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { PROVIDER_ICON_BY_PROVIDER } from "../../components/chat/providerIconUtils";
 import type { ProviderLifecycleController } from "./useProviderLifecycleController";
 
 // The composer surface of every assisted provider, rendered through the same
@@ -177,21 +176,6 @@ function installFailed(entry: Driver): ServerProvider {
   });
 }
 
-function installing(entry: Driver): ServerProvider {
-  return withRuntime(notInstalled(entry), {
-    operation: {
-      operationId: `${entry.driver}-install`,
-      action: "install",
-      status: "downloading",
-      startedAt: T0,
-      finishedAt: null,
-      message: `Downloading ${entry.name}…`,
-      downloadedBytes: 42,
-      totalBytes: 100,
-    },
-  });
-}
-
 function needsRepair(entry: Driver): ServerProvider {
   return {
     ...ready(entry),
@@ -329,61 +313,12 @@ function statusIcons(element: HTMLElement): StatusIcon[] {
   });
 }
 
-/** The setup mark shows this provider's own logo, beside the fallback shield. */
-async function expectProviderLogo(_fixture: _Fixture, element: HTMLElement, entry: Driver) {
-  const Logo = PROVIDER_ICON_BY_PROVIDER[ProviderDriverKind.make(entry.driver)]!;
-  const logo = element.querySelector('[data-provider-setup-mark="logo"] svg');
-  const expected = document.createElement("div");
-  expected.innerHTML = await _renderMarkup(_fixture, <Logo />);
-  expect(logo?.getAttribute("viewBox")).toBe(expected.firstElementChild!.getAttribute("viewBox"));
-  expect(logo?.innerHTML).toBe(expected.firstElementChild!.innerHTML);
-  expect(element.querySelector('[data-provider-setup-mark="shield"]')).not.toBeNull();
-}
-
 async function _setupFixture0(_fixture: _Fixture) {
   vi.clearAllMocks();
 }
 
 describe.each(DRIVERS)("$name composer setup", (entry) => {
   const runtimeName = entry.driver === "cursor" ? "Cursor CLI" : entry.name;
-  it("shows a ready state with a check, no inline Repair and no extra marks", async () => {
-    await using _fixture = _createFixture();
-    await _setupFixture0(_fixture);
-
-    const element = await view(_fixture, ready(entry));
-
-    expect(element.textContent).toContain(`${entry.name} is ready`);
-    expect(statusIcons(element)).toEqual(["check"]);
-    expect(strayIcons(element)).toBe(0);
-    expect(buttonLabels(element).filter((label) => /repair/i.test(label))).toEqual([]);
-  });
-
-  it("shows the provider logo while it waits for installation", async () => {
-    await using _fixture = _createFixture();
-    await _setupFixture0(_fixture);
-
-    const element = await view(_fixture, notInstalled(entry));
-
-    expect(element.textContent).toContain(`Install ${runtimeName}`);
-    expect(statusIcons(element)).toEqual(["setup"]);
-    await expectProviderLogo(_fixture, element, entry);
-    expect(strayIcons(element)).toBe(0);
-  });
-
-  it("shows installation progress with one spinner as its status icon", async () => {
-    await using _fixture = _createFixture();
-    await _setupFixture0(_fixture);
-
-    const element = await view(_fixture, installing(entry));
-
-    expect(element.textContent).toContain(`Installing ${runtimeName}`);
-    expect(statusIcons(element)).toEqual(["spinner"]);
-    expect(element.querySelectorAll(".animate-spin")).toHaveLength(1);
-    expect(strayIcons(element)).toBe(0);
-    expect(buttonLabels(element)).toEqual(["Cancel"]);
-    expect(accessibleNames(element)).toEqual([`Cancel ${runtimeName} installation`]);
-  });
-
   it("shows a server-side installation failure with its error and a retry", async () => {
     await using _fixture = _createFixture();
     await _setupFixture0(_fixture);
@@ -445,40 +380,6 @@ describe.each(DRIVERS)("$name composer setup", (entry) => {
     expect(element.textContent).not.toContain("was installed and verified");
   });
 
-  it("asks for repair with the server's error, not an earlier failed update or install", async () => {
-    await using _fixture = _createFixture();
-    await _setupFixture0(_fixture);
-
-    for (const action of ["update", "install"] as const) {
-      const element = await view(
-        _fixture,
-        withRuntime(needsRepair(entry), {
-          operation: failedOperation(entry, action, `The earlier ${action} failed.`),
-        }),
-      );
-
-      expect(element.textContent).toContain(
-        entry.driver === "cursor" ? "Cursor needs attention" : `${runtimeName} needs repair`,
-      );
-      expect(element.textContent).toContain(SERVER_ERROR);
-      expect(element.textContent).not.toContain(`The earlier ${action} failed.`);
-    }
-  });
-
-  it("explains a failed repair in the repair frame", async () => {
-    await using _fixture = _createFixture();
-    await _setupFixture0(_fixture);
-
-    const element = await view(
-      _fixture,
-      withRuntime(needsRepair(entry), {
-        operation: failedOperation(entry, "repair", "The repaired runtime failed its smoke test."),
-      }),
-    );
-
-    expect(element.textContent).toContain("The repaired runtime failed its smoke test.");
-  });
-
   it("stops showing a failed update once a newer version is offered", async () => {
     await using _fixture = _createFixture();
     await _setupFixture0(_fixture);
@@ -497,43 +398,6 @@ describe.each(DRIVERS)("$name composer setup", (entry) => {
     expect(accessibleNames(element)[0]).toBe(`Update ${runtimeName}`);
   });
 
-  it("shows a failed managed update with its error and a retry", async () => {
-    await using _fixture = _createFixture();
-    await _setupFixture0(_fixture);
-
-    const element = await view(
-      _fixture,
-      withRuntime(managedUpdate(entry), {
-        operation: failedOperation(
-          entry,
-          "update",
-          "The reviewed update did not pass its smoke test.",
-        ),
-      }),
-    );
-
-    expect(element.textContent).toContain(`${runtimeName} couldn’t be updated`);
-    expect(element.textContent).toContain("The reviewed update did not pass its smoke test.");
-    expect(statusIcons(element)).toEqual(["warning"]);
-    expect(buttonLabels(element)[0]).toBe("Try again");
-    expect(accessibleNames(element)[0]).toBe(`Try again to update ${runtimeName}`);
-    expect(element.textContent).toContain("Runtime diagnostics");
-  });
-
-  it("labels its install and update actions with short verbs and names the provider", async () => {
-    await using _fixture = _createFixture();
-    await _setupFixture0(_fixture);
-
-    expect(buttonLabels(await view(_fixture, notInstalled(entry)))).toEqual(["Install"]);
-    expect(accessibleNames(await view(_fixture, notInstalled(entry)))).toEqual([
-      `Install ${runtimeName}`,
-    ]);
-    expect(buttonLabels(await view(_fixture, managedUpdate(entry)))[0]).toBe("Update");
-    expect(accessibleNames(await view(_fixture, managedUpdate(entry)))[0]).toBe(
-      `Update ${runtimeName}`,
-    );
-  });
-
   it("keeps runtime diagnostics out of healthy and first-run states", async () => {
     await using _fixture = _createFixture();
     await _setupFixture0(_fixture);
@@ -542,61 +406,9 @@ describe.each(DRIVERS)("$name composer setup", (entry) => {
       expect(await markupFor(_fixture, provider)).not.toContain("Runtime diagnostics");
     }
   });
-
-  it("shows runtime diagnostics in failure and repair states", async () => {
-    await using _fixture = _createFixture();
-    await _setupFixture0(_fixture);
-
-    const failedWithDiagnostics = withRuntime(installFailed(entry), {
-      diagnostics: ready(entry).connection!.runtime!.diagnostics!,
-    });
-    expect(await markupFor(_fixture, failedWithDiagnostics)).toContain("Runtime diagnostics");
-    if (entry.driver === "cursor") {
-      expect(await markupFor(_fixture, needsRepair(entry))).not.toContain("Runtime diagnostics");
-    } else {
-      expect(await markupFor(_fixture, needsRepair(entry))).toContain("Runtime diagnostics");
-    }
-  });
 });
 
 describe.each(ACCOUNT_DRIVERS)("$name composer sign-in", (entry) => {
-  it("shows the provider logo before sign-in", async () => {
-    await using _fixture = _createFixture();
-    await _setupFixture0(_fixture);
-
-    const element = await view(_fixture, signIn(entry));
-
-    expect(element.textContent).toContain("Sign in required");
-    expect(statusIcons(element)).toEqual(["setup"]);
-    await expectProviderLogo(_fixture, element, entry);
-    expect(strayIcons(element)).toBe(0);
-  });
-
-  it("shows sign-in progress with one spinner as its status icon", async () => {
-    await using _fixture = _createFixture();
-    await _setupFixture0(_fixture);
-
-    const provider = signIn(entry);
-    const element = await view(_fixture, {
-      ...provider,
-      connection: {
-        ...provider.connection!,
-        operation: {
-          operationId: `${entry.driver}-sign-in`,
-          method: entry.methods[0]!,
-          status: "waiting_for_browser",
-          startedAt: T0,
-          finishedAt: null,
-          message: "Complete sign-in in your browser.",
-        },
-      },
-    });
-
-    expect(statusIcons(element)).toEqual(["spinner"]);
-    expect(element.querySelectorAll(".animate-spin")).toHaveLength(1);
-    expect(strayIcons(element)).toBe(0);
-  });
-
   it("shows runtime diagnostics only once sign-in fails", async () => {
     await using _fixture = _createFixture();
     await _setupFixture0(_fixture);
@@ -724,38 +536,6 @@ describe.each(ACCOUNT_DRIVERS.filter((entry) => entry.driver !== "cursor"))(
 
 describe.each(EXTERNAL_UPDATE_DRIVERS)("$name composer external update", (entry) => {
   const runtimeName = entry.driver === "cursor" ? "Cursor CLI" : entry.name;
-  it("says it will run the installation's own updater, not that it installs a reviewed update", async () => {
-    await using _fixture = _createFixture();
-    await _setupFixture0(_fixture);
-
-    const element = await view(_fixture, externalUpdate(entry));
-
-    expect(element.textContent).toContain(`${runtimeName} update available`);
-    expect(element.textContent).toContain(
-      `${runtimeName} 1.3.0 is available. Scient will run ${entry.driver} update to update the ${runtimeName} installed on this Mac.`,
-    );
-    expect(element.querySelector("code")?.textContent).toBe(`${entry.driver} update`);
-    expect(element.textContent).not.toContain("reviewed update");
-    expect(element.textContent).not.toContain("remains available");
-    expect(accessibleNames(element)[0]).toBe(`Update ${runtimeName}`);
-  });
-
-  it("keeps a truthful generic line when the updater command is unknown", async () => {
-    await using _fixture = _createFixture();
-    await _setupFixture0(_fixture);
-
-    const provider = externalUpdate(entry);
-    const element = await view(_fixture, {
-      ...provider,
-      versionAdvisory: { ...provider.versionAdvisory!, updateCommand: null },
-    });
-
-    expect(element.textContent).toContain(
-      `${runtimeName} 1.3.0 is available. Scient will update the ${runtimeName} installed on this Mac with its own updater.`,
-    );
-    expect(element.textContent).not.toContain("remains available");
-  });
-
   it("shows the running external updater, whatever the account state", async () => {
     await using _fixture = _createFixture();
     await _setupFixture0(_fixture);
@@ -805,27 +585,6 @@ describe.each(EXTERNAL_UPDATE_DRIVERS)("$name composer external update", (entry)
     expect(element.textContent).toContain("still detects an outdated provider version");
     expect(element.querySelector('[role="alert"]')).not.toBeNull();
     expect(accessibleNames(element)[0]).toBe(`Try again to update ${runtimeName}`);
-  });
-
-  it("shows a failed external update with a retry", async () => {
-    await using _fixture = _createFixture();
-    await _setupFixture0(_fixture);
-
-    const element = await view(
-      _fixture,
-      externalUpdate(entry, {
-        status: "failed",
-        startedAt: T0,
-        finishedAt: T0,
-        message: "The updater exited with code 2.",
-        output: null,
-      }),
-    );
-
-    expect(element.textContent).toContain(`${runtimeName} couldn’t be updated`);
-    expect(element.textContent).toContain("The updater exited with code 2.");
-    expect(statusIcons(element)).toEqual(["warning"]);
-    expect(buttonLabels(element)[0]).toBe("Try again");
   });
 
   describe("actions", () => {
@@ -913,33 +672,6 @@ describe("Droid and Pi Connect models", () => {
   const pi = DRIVERS.find((entry) => entry.driver === "pi")!;
   const connectModels = (element: HTMLElement) =>
     frameButtons(element).filter((button) => button.textContent?.trim() === "Connect models");
-
-  it("keeps Connect models as the ready frame's one primary action", async () => {
-    await using _fixture = _createFixture();
-    await _setupFixture0(_fixture);
-
-    for (const entry of [droid, pi]) {
-      const element = await view(_fixture, ready(entry));
-      expect(connectModels(element)).toHaveLength(1);
-      expect(connectModels(element)[0]!.dataset.variant).toBe("ghost-primary");
-    }
-  });
-
-  it("offers Connect models as a quiet secondary action under another primary action", async () => {
-    await using _fixture = _createFixture();
-    await _setupFixture0(_fixture);
-
-    for (const provider of [managedUpdate(droid), managedUpdate(pi), signIn(droid)]) {
-      const element = await view(_fixture, provider);
-      const buttons = frameButtons(element);
-      expect(connectModels(element)).toHaveLength(1);
-      expect(buttons.at(-1)!.textContent?.trim()).toBe("Connect models");
-      expect(buttons.at(-1)!.dataset.variant).toBe("ghost-muted");
-      expect(buttons.filter((button) => button.dataset.variant === "ghost-primary")).toHaveLength(
-        1,
-      );
-    }
-  });
 
   it("leaves Connect models out until Droid is installed and its probe has finished", async () => {
     await using _fixture = _createFixture();

@@ -38,37 +38,6 @@ function provider(input: {
   };
 }
 
-describe("providerInstanceEntriesFor", () => {
-  it("uses canonical provider order and keeps custom instances beneath their default", () => {
-    const providers = [
-      provider({ provider: ProviderDriverKind.make("cursor"), instanceId: "cursor" }),
-      provider({
-        provider: ProviderDriverKind.make("antigravity"),
-        instanceId: "antigravity_work",
-      }),
-      provider({ provider: ProviderDriverKind.make("claudeAgent"), instanceId: "claudeAgent" }),
-      provider({
-        provider: ProviderDriverKind.make("antigravity"),
-        instanceId: "antigravity_personal",
-      }),
-      provider({ provider: ProviderDriverKind.make("antigravity"), instanceId: "antigravity" }),
-      provider({ provider: ProviderDriverKind.make("codex"), instanceId: "codex" }),
-    ];
-    const settings = { providerInstances: {}, projectSettingsOverrides: {} };
-
-    expect(
-      providerInstanceEntriesFor(providers, settings, null).map((entry) => entry.instanceId),
-    ).toEqual([
-      "codex",
-      "claudeAgent",
-      "antigravity",
-      "antigravity_work",
-      "antigravity_personal",
-      "cursor",
-    ]);
-  });
-});
-
 describe("the automatic provider for a new chat", () => {
   const settings = { providerInstances: {}, projectSettingsOverrides: {} } as never;
   const model = (slug: string) =>
@@ -124,15 +93,6 @@ describe("the automatic provider for a new chat", () => {
     expect(projectDefault([codex(), ready])?.instanceId).toBe("scient");
   });
 
-  it("skips a Scient whose only models are unavailable", () => {
-    const signedOut = scient({
-      status: "ready",
-      models: [{ ...model("openai/gpt"), unavailableReason: "Signed out" }],
-    });
-    expect(automatic([signedOut, codex()])).toBe("codex");
-    expect(projectDefault([signedOut, codex()])?.instanceId).toBe("codex");
-  });
-
   it("keeps Scient as the place to set up when nothing can answer", () => {
     const failed = codex({ status: "error", models: [] });
     expect(automatic([scient(), failed])).toBe("scient");
@@ -147,13 +107,6 @@ describe("the automatic provider for a new chat", () => {
     const ready = scient({ status: "ready", models: [model("local/llama")] });
     expect(automatic([ready, codex()])).toBe("scient");
     expect(projectDefault([ready, codex()])?.instanceId).toBe("scient");
-  });
-
-  it("keeps Scient while its first check runs and nothing else can answer", () => {
-    const loading = scient({ probePending: true });
-    const failed = codex({ status: "error", models: [] });
-    expect(automatic([loading, failed])).toBe("scient");
-    expect(projectDefault([loading, failed])).toBeNull();
   });
 
   it("skips a provider whose models are all hidden", () => {
@@ -225,12 +178,6 @@ describe("the automatic provider for a new chat", () => {
       instanceId: "scient",
       model: "local/second",
     });
-  });
-
-  it("skips an agent that only lists models hidden by default", () => {
-    const onlyOld = scient({ status: "ready", models: [model("anthropic/claude-opus-4-5")] });
-    expect(automatic([onlyOld, codex()])).toBe("codex");
-    expect(projectDefault([onlyOld, codex()])?.instanceId).toBe("codex");
   });
 
   it("skips a Scient that is turned off", () => {

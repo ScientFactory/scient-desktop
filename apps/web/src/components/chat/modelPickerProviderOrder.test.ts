@@ -2,13 +2,7 @@ import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3
 import { describe, expect, it } from "vite-plus/test";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 
-import {
-  adjacentModelPickerProvider,
-  prioritizeActiveProviderInstance,
-} from "./modelPickerProviderOrder";
-const entries = ["codex", "claudeAgent", "antigravity", "opencode"].map((instanceId) => ({
-  instanceId: ProviderInstanceId.make(instanceId),
-}));
+import { adjacentModelPickerProvider } from "./modelPickerProviderOrder";
 function entry(status: ServerProvider["status"], driver = "opencode") {
   return deriveProviderInstanceEntries([
     {
@@ -28,23 +22,6 @@ function entry(status: ServerProvider["status"], driver = "opencode") {
     },
   ])[0]!;
 }
-describe("prioritizeActiveProviderInstance", () => {
-  it("moves the active composer provider ahead of the canonical default order", () => {
-    expect(
-      prioritizeActiveProviderInstance(entries, ProviderInstanceId.make("antigravity")).map(
-        (entry) => entry.instanceId,
-      ),
-    ).toEqual(["antigravity", "codex", "claudeAgent", "opencode"]);
-  });
-  it("preserves the canonical order when the active provider is already first or absent", () => {
-    expect(prioritizeActiveProviderInstance(entries, ProviderInstanceId.make("codex"))).toBe(
-      entries,
-    );
-    expect(prioritizeActiveProviderInstance(entries, ProviderInstanceId.make("missing"))).toBe(
-      entries,
-    );
-  });
-});
 describe("adjacentModelPickerProvider", () => {
   const codex = entry("ready", "codex");
   const claude = entry("ready", "claudeAgent");

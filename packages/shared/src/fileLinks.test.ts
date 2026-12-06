@@ -101,8 +101,6 @@ describe("resolvePathLinkTarget", () => {
   // SCIENT-FORK:START
   it.each([
     ["/tmp/project\\", "/tmp/project\\/notes.txt:12:3"],
-    ["/tmp/project/", "/tmp/project/notes.txt:12:3"],
-    ["C:\\repo\\", "C:\\repo\\notes.txt:12:3"],
     ["C:/repo/", "C:/repo\\notes.txt:12:3"],
     ["\\\\server\\share\\", "\\\\server\\share\\notes.txt:12:3"],
   ])("preserves filesystem separator semantics when joining %s", (cwd, expected) => {

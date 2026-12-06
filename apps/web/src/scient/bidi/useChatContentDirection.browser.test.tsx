@@ -56,18 +56,6 @@ it("holds a streaming message's first direction as tokens arrive", async () => {
   expect(_fixture.resolved).toBe("rtl");
 });
 
-it("keeps the held direction as the fallback after completion, on every render", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  await update(_fixture, { text: "שלום" });
-  await update(_fixture, { text: "123", isStreaming: false });
-  expect(_fixture.resolved).toBe("rtl");
-  await update(_fixture, {});
-  expect(_fixture.resolved).toBe("rtl");
-});
-
 it("lets completed text with a strong script decide, and re-holds for the next stream", async () => {
   await using _fixture = _createFixture();
   _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

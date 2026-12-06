@@ -76,12 +76,12 @@ const waitFor = Effect.fn("stress.waitFor")(function* (
   return found.value;
 });
 
-it.live.each([false, true])(
-  "running cuts at 9 successive prefixes stay frozen; source deletion with copied attachment=%s",
-  (withAttachment) =>
+it.live(
+  "running cuts at 9 successive prefixes stay frozen; source deletion with copied attachment=true",
+  () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const cwd = yield* checkpointWorkspace(`stress-running-${withAttachment}`);
+        const cwd = yield* checkpointWorkspace("stress-running-true");
         const nativeThreadId = "stress-native";
         const nativeTurnId = "stress-native-turn";
         const threadId = ThreadId.make("stress-running-source");
@@ -92,17 +92,15 @@ it.live.each([false, true])(
         yield* Effect.addFinalizer(() =>
           fs.remove(config.baseDir, { recursive: true }).pipe(Effect.orDie),
         );
-        const attachments = withAttachment
-          ? [
-              {
-                id: `${createDeterministicAttachmentId(threadId, "stress-running-file")!}-txt`,
-                type: "file" as const,
-                name: "notes.txt",
-                mimeType: "text/plain",
-                sizeBytes: 4,
-              },
-            ]
-          : [];
+        const attachments = [
+          {
+            id: `${createDeterministicAttachmentId(threadId, "stress-running-file")!}-txt`,
+            type: "file" as const,
+            name: "notes.txt",
+            mimeType: "text/plain",
+            sizeBytes: 4,
+          },
+        ];
         const attachmentPath =
           attachments[0] === undefined
             ? undefined

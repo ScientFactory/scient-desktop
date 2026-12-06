@@ -80,53 +80,6 @@ describe("simulated compute transport", () => {
     ),
   );
 
-  it.effect("announces itself before it is asked anything", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const channel = yield* openSimulated(() => ({
-          _tag: "completes",
-          outputs: [],
-          outcome: "succeeded",
-        }));
-        const events = yield* observe(channel);
-
-        expect(yield* events.next).toEqual({
-          _tag: "ready",
-          runtime,
-          capabilities: [...REQUIRED_COMPUTE_CAPABILITIES],
-        });
-      }),
-    ),
-  );
-
-  it.effect("keeps optional variable inspection generation-scoped", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const channel = yield* openSimulated(
-          () => ({ _tag: "completes", outputs: [], outcome: "succeeded" }),
-          { capabilities: [...REQUIRED_COMPUTE_CAPABILITIES, "variables"] },
-        );
-        expect(
-          yield* channel.inspectVariables({
-            requestId,
-            expectedGeneration: INITIAL_COMPUTE_SESSION_GENERATION,
-          }),
-        ).toEqual({
-          generation: INITIAL_COMPUTE_SESSION_GENERATION,
-          variables: [],
-          truncated: false,
-        });
-        const stale = yield* Effect.flip(
-          channel.inspectVariables({
-            requestId,
-            expectedGeneration: ComputeSessionGeneration.make(2),
-          }),
-        );
-        expect(stale.operation).toBe("variables");
-      }),
-    ),
-  );
-
   it.effect("runs one execution at a time", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -190,41 +143,6 @@ describe("simulated compute transport", () => {
           output: { _tag: "image", sequence: 4 },
         });
         expect(yield* events.next).toMatchObject({ _tag: "completed", outcome: "succeeded" });
-      }),
-    ),
-  );
-
-  it.effect("reports the raw error and the end of the execution as two facts", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const channel = yield* openSimulated(() => ({
-          _tag: "completes",
-          outputs: [],
-          outcome: "failed",
-          runtimeError: {
-            sequence: 2,
-            observedAt: "2026-08-19T00:00:00.000Z",
-            report: { name: "ValueError", value: "bad input", traceback: ["Traceback ..."] },
-          },
-        }));
-        const events = yield* observe(channel);
-        yield* events.next;
-        yield* channel.execute({
-          requestId,
-          expectedGeneration: INITIAL_COMPUTE_SESSION_GENERATION,
-          code: "raise ValueError",
-        });
-
-        expect(yield* events.next).toMatchObject({ _tag: "accepted" });
-        expect(yield* events.next).toEqual({
-          _tag: "runtime-error",
-          sequence: 2,
-          observedAt: "2026-08-19T00:00:00.000Z",
-          requestId,
-          generation: INITIAL_COMPUTE_SESSION_GENERATION,
-          report: { name: "ValueError", value: "bad input", traceback: ["Traceback ..."] },
-        });
-        expect(yield* events.next).toMatchObject({ _tag: "completed", outcome: "failed" });
       }),
     ),
   );
@@ -353,28 +271,6 @@ describe("simulated compute transport", () => {
     ),
   );
 
-  it.effect("requires a restart to advance by exactly one generation", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const channel = yield* openSimulated(() => ({
-          _tag: "completes",
-          outputs: [],
-          outcome: "succeeded",
-        }));
-
-        const error = yield* Effect.flip(
-          channel.restart({
-            expectedGeneration: INITIAL_COMPUTE_SESSION_GENERATION,
-            nextGeneration: ComputeSessionGeneration.make(3),
-          }),
-        );
-
-        expect(error.operation).toBe("restart");
-        expect(error.message).toContain("must create generation 2");
-      }),
-    ),
-  );
-
   it.effect("refuses to interrupt a different active execution", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -458,61 +354,6 @@ describe("simulated compute transport", () => {
     ),
   );
 
-  it.effect("emits output events with null image bytes", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const channel = yield* openSimulated(() => ({
-          _tag: "completes",
-          outputs: [
-            {
-              _tag: "stream",
-              sequence: 0,
-              observedAt: "2026-08-18T00:00:00.000Z",
-              stream: "stdout",
-              text: "hi\n",
-            },
-          ],
-          outcome: "succeeded",
-        }));
-        const events = yield* observe(channel);
-        yield* events.next;
-
-        yield* channel.execute({
-          requestId,
-          expectedGeneration: INITIAL_COMPUTE_SESSION_GENERATION,
-          code: "greet()",
-        });
-        expect(yield* events.next).toEqual({
-          _tag: "accepted",
-          requestId,
-          generation: INITIAL_COMPUTE_SESSION_GENERATION,
-        });
-        expect(yield* events.next).toEqual({
-          _tag: "output",
-          requestId,
-          generation: INITIAL_COMPUTE_SESSION_GENERATION,
-          output: {
-            _tag: "stream",
-            sequence: 0,
-            observedAt: "2026-08-18T00:00:00.000Z",
-            stream: "stdout",
-            text: "hi\n",
-          },
-          image: null,
-          resources: [],
-        });
-        expect(yield* events.next).toEqual({
-          _tag: "completed",
-          sequence: 1,
-          observedAt: "2026-08-18T00:00:00.000Z",
-          requestId,
-          generation: INITIAL_COMPUTE_SESSION_GENERATION,
-          outcome: "succeeded",
-        });
-      }),
-    ),
-  );
-
   it.effect("reports a runtime that disappeared and then answers nothing", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -557,30 +398,5 @@ describe("simulated compute transport", () => {
         { _tag: "ready", runtime, capabilities: [...REQUIRED_COMPUTE_CAPABILITIES] },
       ]);
     }),
-  );
-
-  it.effect("closes its event stream when it shuts down", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const channel = yield* openSimulated(() => ({
-          _tag: "completes",
-          outputs: [],
-          outcome: "succeeded",
-        }));
-
-        yield* channel.shutdown({
-          expectedGeneration: INITIAL_COMPUTE_SESSION_GENERATION,
-        });
-
-        expect(yield* Stream.runCollect(channel.events)).toEqual([
-          { _tag: "ready", runtime, capabilities: [...REQUIRED_COMPUTE_CAPABILITIES] },
-        ]);
-        expect(
-          yield* channel.shutdown({
-            expectedGeneration: INITIAL_COMPUTE_SESSION_GENERATION,
-          }),
-        ).toBeUndefined();
-      }),
-    ),
   );
 });

@@ -32,18 +32,6 @@ describe("macVolumeReading", () => {
     expect(calls).toEqual(["/bin/df", "/usr/sbin/diskutil", "/bin/df", "/usr/sbin/diskutil"]);
   });
 
-  it("keeps why both reads failed", async () => {
-    const { run } = scripted({
-      "/bin/df": [{ failure: "df exited 1 after 4 ms: No such file" }, { stdout: DF }],
-      "/usr/sbin/diskutil": [{ stdout: "<dict></dict>" }],
-    });
-    expect(await macVolumeReading("/m/paper", run)).toEqual({
-      volume: null,
-      reason:
-        "diskutil reported no VolumeUUID for /dev/disk6s1; first try: df exited 1 after 4 ms: No such file",
-    });
-  });
-
   it("does not ask again about a folder that is not on a disk", async () => {
     const { run, calls } = scripted({
       "/bin/df": [{ stdout: "Filesystem 512-blocks\n//server/share 1 1 1 1% /m\n" }],

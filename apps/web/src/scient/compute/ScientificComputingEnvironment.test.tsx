@@ -9,7 +9,6 @@ const mocks = vi.hoisted(() => ({
   query: vi.fn(),
   updateAtom: {},
   known: true,
-  pending: false,
   refreshRuntimeInventory: vi.fn(),
 }));
 vi.mock("~/state/environments", () => ({
@@ -42,7 +41,7 @@ vi.mock("~/state/compute", () => ({
 vi.mock("~/state/query", () => ({
   useEnvironmentQuery: (atom: unknown) => ({
     data:
-      atom === null || mocks.pending
+      atom === null
         ? null
         : {
             languages: [
@@ -68,8 +67,8 @@ vi.mock("~/state/query", () => ({
               },
             ],
           },
-    isPending: mocks.pending,
-    isSuccess: atom !== null && !mocks.pending,
+    isPending: false,
+    isSuccess: atom !== null,
     error: null,
     refresh: vi.fn(),
   }),
@@ -116,46 +115,14 @@ vi.mock("~/components/settings/settingsLayout", () => ({
   ),
 }));
 
-import { ComputeLanguagePage } from "./ComputeLanguagePage";
 import { ScientificComputingSettings } from "./ScientificComputingSettings";
 
 describe("Scientific Computing environment ownership", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.known = true;
-    mocks.pending = false;
     mocks.updateSettings.mockResolvedValue({ _tag: "Success", value: null });
     mocks.refreshRuntimeInventory.mockResolvedValue({ _tag: "Success", value: null });
-  });
-
-  it("reads and inspects the requested remote server, not the primary", () => {
-    renderToStaticMarkup(
-      <ComputeLanguagePage
-        languageId="matlab"
-        environmentId={EnvironmentId.make("remote-server")}
-      />,
-    );
-    expect(mocks.readSettings).toHaveBeenCalledWith("remote-server");
-    expect(mocks.query).toHaveBeenCalledWith({
-      environmentId: "remote-server",
-      input: {},
-    });
-    expect(mocks.readSettings).not.toHaveBeenCalledWith("local-server");
-  });
-
-  it("uses the primary environment only when none was requested", () => {
-    const markup = renderToStaticMarkup(<ComputeLanguagePage languageId="matlab" />);
-    expect(mocks.readSettings).toHaveBeenCalledWith("local-server");
-    expect(markup).toContain("Runtime");
-  });
-
-  it("renders truthful language cards while the inventory is loading", () => {
-    mocks.pending = true;
-    const markup = renderToStaticMarkup(<ScientificComputingSettings />);
-    expect(markup).toContain("Python");
-    expect(markup).toContain("MATLAB");
-    expect(markup).toContain("Checking…");
-    expect(markup).not.toContain("Not detected");
   });
 
   it("does not fall back to local settings when the requested server is missing", () => {

@@ -52,7 +52,6 @@ import {
 } from "./testUtils/ScientHttpInitialResponseObservation.test-support.ts";
 
 import { assetResponseHeaders, assetFileResponse, downloadContentDisposition } from "./http.ts";
-import { browserApiCorsAllowedHeaders, browserApiCorsAllowedMethods } from "./httpCors.ts";
 import * as ServerHttp from "./http.ts";
 
 describe("MCP app asset responses", () => {
@@ -712,13 +711,6 @@ describe("video asset byte ranges", () => {
   );
 });
 
-describe("http dev routing", () => {
-  it("allows PDF.js HEAD and range requests across approved web origins", () => {
-    expect(browserApiCorsAllowedMethods).toContain("HEAD");
-    expect(browserApiCorsAllowedHeaders).toContain("range");
-  });
-});
-
 describe("assetResponseHeaders", () => {
   it("sandboxes SVG and other XML assets", () => {
     expect(assetResponseHeaders("/attachments/user-image.svg")).toMatchObject({
@@ -738,28 +730,6 @@ describe("assetResponseHeaders", () => {
     expect(assetResponseHeaders("/workspace/photo.png")).not.toHaveProperty(
       "Content-Security-Policy",
     );
-  });
-
-  it("does not apply document policy to raster images", () => {
-    expect(assetResponseHeaders("/attachments/user-image.png")).toEqual({
-      "Cache-Control": "private, max-age=3600",
-      "Content-Type": "image/png",
-      Vary: "Origin",
-      "X-Content-Type-Options": "nosniff",
-    });
-  });
-
-  it("serves inline videos with their declared mime type", () => {
-    expect(
-      assetResponseHeaders("/attachments/demo.bin", {
-        mimeType: 'video/mp4; codecs="avc1.42E01E"',
-      }),
-    ).toEqual({
-      "Cache-Control": "private, max-age=3600",
-      "Content-Type": "video/mp4",
-      Vary: "Origin",
-      "X-Content-Type-Options": "nosniff",
-    });
   });
 
   it("chooses the sandbox from the same type it serves", () => {

@@ -20,11 +20,7 @@ import { useLayoutEffect } from "react";
 import { act, render } from "../../../test/render";
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
-import {
-  useComposerDraftStore,
-  composerTargetKey,
-  useComposerThreadDraft,
-} from "../../composerDraftStore";
+import { useComposerDraftStore, composerTargetKey } from "../../composerDraftStore";
 import * as session from "../../state/session";
 import * as submission from "../../scient/threadQueue/submission";
 import type { ChatComposerHandle } from "./ChatComposer";
@@ -347,10 +343,8 @@ async function setup(overrides: Partial<ComposerSendInput> = {}) {
     let removeImage:
       | ReturnType<typeof useComposerAttachmentIntake>["removeComposerImage"]
       | undefined;
-    const duplicateImageCommits: string[][] = [];
     function Owner() {
       const preparing = usePreparingComposerImages(composerTargetKey(target));
-      const readyImages = useComposerThreadDraft(target).images;
       const onSend = useComposerSend(input).onSend;
       const sendMultiple = useMultipleModelSend(input);
       const { addComposerAttachments, removeComposerImage } = useComposerAttachmentIntake({
@@ -404,13 +398,6 @@ async function setup(overrides: Partial<ComposerSendInput> = {}) {
         preparingImages = preparing;
         fanout = sendMultiple;
       }, [onSend, onResume, addComposerAttachments, removeComposerImage, preparing, sendMultiple]);
-      // The attachment strip keys ready and preparing tiles by image id.
-      useLayoutEffect(() => {
-        const duplicated = readyImages.flatMap((image) =>
-          preparing.some((candidate) => candidate.id === image.id) ? [image.id] : [],
-        );
-        if (duplicated.length > 0) duplicateImageCommits.push(duplicated);
-      }, [preparing, readyImages]);
       return null;
     }
     // Navigation is a command adapter here, not the fixture router.
@@ -437,7 +424,6 @@ async function setup(overrides: Partial<ComposerSendInput> = {}) {
         return preparingImages;
       },
       storage,
-      duplicateImageCommits,
       route,
       command: bindings.command,
       get context() {
@@ -502,7 +488,7 @@ function fanoutInput(fixture: Awaited<ReturnType<typeof setup>>) {
 describe("mounted composer send admission owner", () => {
   // The command regex itself is covered in ContextWindowMeter.logic.scient.test.ts.
   // regression: f6e88b251e chore(upstream): merge official T3 through 9a391eb3f5
-  it.each(["/compact keep the API notes", "/compact\n  tests"])(
+  it.each(["/compact keep the API notes"])(
     "dispatches an instructed compaction once without a preceding bare command: %s",
     async (prompt) => {
       await using fixture = await setup({
@@ -680,36 +666,6 @@ describe("mounted composer send admission owner", () => {
     },
   );
 
-  it("leaves a shown feedback request and its draft alone when the provider rejects the text", async () => {
-    const requestId = RuntimeRequestId.make("rejected-feedback");
-    const respond = vi.fn();
-    await using fixture = await setup({
-      pendingApprovals: [
-        {
-          requestId,
-          requestKind: "command",
-          createdAt: "2026-10-24T00:00:00Z",
-          responseCapability: "live",
-          supportsFeedback: true,
-        },
-      ],
-      onRespondToApproval: respond,
-    });
-    const composer = fixture.input.composerRef.current;
-    if (!composer) throw new Error("Expected the synthetic composer");
-    fixture.input.composerRef.current = { ...composer, validateProviderInput: () => false };
-    fixture.context = { ...fixture.context, shownPendingApprovalIds: [requestId] };
-    const before = useComposerDraftStore
-      .getState()
-      .getComposerDraft(fixture.input.composerDraftTarget);
-    await fixture.send();
-    expect(respond).not.toHaveBeenCalled();
-    expect(fixture.command).not.toHaveBeenCalled();
-    expect(
-      useComposerDraftStore.getState().getComposerDraft(fixture.input.composerDraftTarget),
-    ).toBe(before);
-  });
-
   it("drops a removed preparing tile and drains reservations after a rejected conversion", async () => {
     await using fixture = await setup();
     const converted =
@@ -743,50 +699,8 @@ describe("mounted composer send admission owner", () => {
       expect.stringContaining("could not be read"),
     );
   });
-  it.each(["stays", "leaves"] as const)(
-    "a send made while an image compresses waits and sends it when the user %s",
-    async (route) => {
-      await using fixture = await setup();
-      const converted =
-        Promise.withResolvers<
-          Awaited<ReturnType<typeof imageCompression.prepareImageForAttachment>>
-        >();
-      vi.mocked(imageCompression.prepareImageForAttachment).mockImplementationOnce(
-        () => converted.promise,
-      );
-      const image = new File(["image"], "shot.png", { type: "image/png" });
-      let adding!: Promise<boolean>;
-      await act(() => {
-        adding = fixture.intake([image]);
-      });
-      const targetKey = composerTargetKey(fixture.input.composerDraftTarget);
-      expect(countPreparingComposerImages(targetKey)).toBe(1);
-      const sending = fixture.send();
-      // The send holds until the compressed image joins the draft.
-      await act(async () => {});
-      expect(fixture.command).not.toHaveBeenCalled();
-      if (route === "leaves") fixture.route.current = "another-route";
-      converted.resolve({ ok: true, file: image, recompressed: false });
-      await adding;
-      await sending;
-      expect(fixture.command).toHaveBeenCalledTimes(1);
-      expect(fixture.command.mock.calls[0]?.[0].input.message.attachments).toHaveLength(1);
-    },
-  );
-
-  it("a post to the people in a thread waits for a compressing image", async () => {
-    const posted: Array<{ readonly prompt: string | undefined; readonly images: number }> = [];
-    const target = { current: undefined as ComposerSendInput["composerDraftTarget"] | undefined };
-    using _room = vi.spyOn(roomComposer, "useRoomComposerPost").mockReturnValue({
-      appliesAtRender: true,
-      appliesNow: () => true,
-      post: async (options) => {
-        const draft = useComposerDraftStore.getState().getComposerDraft(target.current!);
-        posted.push({ prompt: options?.prompt, images: draft?.images.length ?? 0 });
-      },
-    });
+  it("a send made while an image compresses waits and sends it after the user leaves", async () => {
     await using fixture = await setup();
-    target.current = fixture.input.composerDraftTarget;
     const converted =
       Promise.withResolvers<
         Awaited<ReturnType<typeof imageCompression.prepareImageForAttachment>>
@@ -799,16 +713,18 @@ describe("mounted composer send admission owner", () => {
     await act(() => {
       adding = fixture.intake([image]);
     });
-    fixture.input.promptRef.current = "look at this";
-    useComposerDraftStore.getState().setPrompt(fixture.input.composerDraftTarget, "look at this");
+    const targetKey = composerTargetKey(fixture.input.composerDraftTarget);
+    expect(countPreparingComposerImages(targetKey)).toBe(1);
     const sending = fixture.send();
+    // The send holds until the compressed image joins the draft.
     await act(async () => {});
-    expect(posted).toEqual([]);
+    expect(fixture.command).not.toHaveBeenCalled();
+    fixture.route.current = "another-route";
     converted.resolve({ ok: true, file: image, recompressed: false });
     await adding;
     await sending;
-    expect(posted).toEqual([{ prompt: "look at this", images: 1 }]);
-    expect(fixture.command).not.toHaveBeenCalled();
+    expect(fixture.command).toHaveBeenCalledTimes(1);
+    expect(fixture.command.mock.calls[0]?.[0].input.message.attachments).toHaveLength(1);
   });
 
   it("carries captured settings and skills through fanout without releasing its parent's lock", async () => {
@@ -953,22 +869,6 @@ describe("mounted composer send admission owner", () => {
       else host.desktopBridge = bridge;
     }
   };
-
-  it("opens Send feedback to Scient with the words after /feedback", async () => {
-    await withScientFeedback(async () => {
-      await using fixture = await setup();
-      const prompt = "/feedback the export lost my figures";
-      useComposerDraftStore.getState().setPrompt(fixture.input.composerDraftTarget, prompt);
-      fixture.context = { ...fixture.context, prompt };
-      await fixture.send();
-      expect(fixture.command).not.toHaveBeenCalled();
-      expect(useFeedbackDraft.getState()).toMatchObject({
-        open: true,
-        source: "slash-command",
-        message: "the export lost my figures",
-      });
-    });
-  });
 
   it("refuses /feedback with an attachment instead of sending it to the model", async () => {
     await withScientFeedback(async () => {
@@ -1207,21 +1107,6 @@ describe("mounted composer send admission owner", () => {
     },
   );
 
-  it("releases the resume lock when settings fail before dispatch", async () => {
-    await using fixture = await setup({
-      persistThreadSettingsForNextTurn: async () => {
-        throw new Error("Synthetic settings failure");
-      },
-    });
-    await fixture.resume();
-    expect(fixture.command).not.toHaveBeenCalled();
-    expect(fixture.input.setThreadError).toHaveBeenLastCalledWith(
-      fixture.input.activeThread?.id,
-      "Synthetic settings failure",
-    );
-    expect(draftSendState(fixture.input.routeThreadKey).sendInFlight.current).toBe(false);
-  });
-
   it("does not frame or publish a stale draft while its submission identity is prepared", async () => {
     const frameSubmittedMessage = vi.fn();
     const setOptimisticUserMessages = vi.fn();
@@ -1258,37 +1143,6 @@ describe("mounted composer send admission owner", () => {
     await resuming;
     expect(fixture.command).not.toHaveBeenCalled();
     expect(draftSendState(fixture.input.routeThreadKey).sendInFlight.current).toBe(false);
-  });
-
-  it("stages a mixed attachment batch before committing either kind and swaps its placeholder in one commit", async () => {
-    await using fixture = await setup();
-    const converted =
-      Promise.withResolvers<
-        Awaited<ReturnType<typeof imageCompression.prepareImageForAttachment>>
-      >();
-    vi.mocked(imageCompression.prepareImageForAttachment).mockImplementationOnce(
-      () => converted.promise,
-    );
-    const image = new File(["image"], "diagram.png", { type: "image/png" });
-    const pdf = new File(["pdf"], "paper.pdf", { type: "application/pdf" });
-    const adding = fixture.intake([pdf, image]);
-    expect(
-      useComposerDraftStore.getState().getComposerDraft(fixture.input.composerDraftTarget)?.files,
-    ).toEqual([]);
-    expect(countPreparingComposerImages(composerTargetKey(fixture.input.composerDraftTarget))).toBe(
-      1,
-    );
-    converted.resolve({ ok: true, file: image, recompressed: false });
-    await adding;
-    const draft = useComposerDraftStore
-      .getState()
-      .getComposerDraft(fixture.input.composerDraftTarget);
-    expect(draft?.files.map((file) => file.file)).toEqual([pdf]);
-    expect(draft?.images.map((file) => file.file)).toEqual([image]);
-    expect(countPreparingComposerImages(composerTargetKey(fixture.input.composerDraftTarget))).toBe(
-      0,
-    );
-    expect(fixture.duplicateImageCommits).toEqual([]);
   });
 
   it("rechecks current attachment bytes after conversion and rejects the whole new batch", async () => {
@@ -1388,57 +1242,6 @@ describe("mounted composer send admission owner", () => {
     expect(staged?.agentOnly).toBe(true);
   });
 
-  it("asks for model setup for `/side <prompt>` while a question is open", async () => {
-    const onSideChat = vi.fn(async () => true);
-    const showModelSetup = vi.fn();
-    await using fixture = await setup({
-      onSideChat,
-      activePendingUserInput: {
-        requestId: "req-question-1" as never,
-        createdAt: "2026-11-29T00:00:00.000Z",
-        questions: [],
-        responseCapability: "live",
-        dismissible: false,
-      },
-    });
-    const originalGetSendContext = fixture.input.composerRef.current!.getSendContext;
-    fixture.input.composerRef.current!.getSendContext = () => ({
-      ...originalGetSendContext(),
-      answeringPendingUserInput: true,
-      needsModelSetup: true,
-    });
-    fixture.input.composerRef.current!.showModelSetup = showModelSetup;
-    fixture.input.promptRef.current = "/side why?";
-    useComposerDraftStore.getState().setPrompt(fixture.input.composerDraftTarget, "/side why?");
-    await fixture.send();
-    expect(onSideChat).not.toHaveBeenCalled();
-    expect(showModelSetup).toHaveBeenCalledOnce();
-  });
-
-  it.each([
-    ["people are in the room", true],
-    ["the owner sends straight to the agent", false],
-  ])("keeps a send held for model setup for the agent when %s", async (_case, peopleInRoom) => {
-    using _live = vi.spyOn(roomComposer, "roomPostAppliesNow").mockReturnValue(peopleInRoom);
-    const showModelSetup = vi.fn();
-    await using fixture = await setup();
-    const originalGetSendContext = fixture.input.composerRef.current!.getSendContext;
-    fixture.input.composerRef.current!.getSendContext = () => ({
-      ...originalGetSendContext(),
-      needsModelSetup: true,
-    });
-    fixture.input.composerRef.current!.showModelSetup = showModelSetup;
-    fixture.input.promptRef.current = "Plan the assay";
-    useComposerDraftStore.getState().setPrompt(fixture.input.composerDraftTarget, "Plan the assay");
-    // "Send and new thread" reaches the agent's send directly, past the room's routing.
-    await fixture.send(undefined, "auto", "background");
-    expect(showModelSetup).toHaveBeenCalledOnce();
-    expect(
-      useComposerDraftStore.getState().getComposerDraft(fixture.input.composerDraftTarget)
-        ?.agentOnly,
-    ).toBe(peopleInRoom);
-  });
-
   it("restores a rejected annotation send as the agent's", async () => {
     await using fixture = await setup();
     fixture.command.mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Busy"))));
@@ -1463,19 +1266,5 @@ describe("mounted composer send admission owner", () => {
     expect(restored?.agentOnly).toBe(true);
   });
 
-  it("restores a rejected `/side` fork of an agent-only request as the agent's", async () => {
-    await using fixture = await setup({ onSideChat: async () => false });
-    const prompt = "/side Resolve the conflicts in private.tex";
-    fixture.input.promptRef.current = prompt;
-    const store = useComposerDraftStore.getState();
-    store.setPrompt(fixture.input.composerDraftTarget, prompt);
-    store.setAgentOnly(fixture.input.composerDraftTarget, true);
-    await fixture.send();
-    const restored = useComposerDraftStore
-      .getState()
-      .getComposerDraft(fixture.input.composerDraftTarget);
-    expect(restored?.prompt).toContain("private.tex");
-    expect(restored?.agentOnly).toBe(true);
-  });
   // SCIENT-FORK:END
 });

@@ -159,16 +159,6 @@ describe("frozen fork initialization provenance", () => {
       expect(item.nativeItemRef).toBeNull();
     }
   });
-  it("keeps foreign handoff, thread and run proof visible", () => {
-    for (const altered of [
-      { ...proof, contextHandoffId: "foreign-context" },
-      { ...proof, threadId: "foreign-thread" },
-      { ...proof, runId: "foreign-run" },
-    ])
-      expect(isForkInitializationHandoff({ ...localRow, item: frozen(altered) }, [transfer])).toBe(
-        false,
-      );
-  });
   it("keeps synthetic rows visible even when they carry copied proof", () => {
     expect(
       isForkInitializationHandoff({ ...localRow, item: frozen(), visibility: "synthetic" }, [

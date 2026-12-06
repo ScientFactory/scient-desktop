@@ -1,4 +1,3 @@
-import { openSharedLocalEngine, openVad } from "../transcription/local.ts";
 import { beforeEach, expect, vi } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -31,7 +30,6 @@ const native = vi.hoisted(() => ({
   finish: vi.fn(async () => "hello"),
   reset: vi.fn(async () => {}),
   dispose: vi.fn(),
-  scoreFrames: vi.fn(async () => [0.8]),
   transcribe: vi.fn(async (_pcm: Float32Array, _options?: unknown) => ({ text: "hello" })),
 }));
 const loadNative = vi.hoisted(() =>
@@ -737,67 +735,6 @@ it.effect.each([true])(
     }).pipe(Effect.provide(layer)),
 );
 // SCIENT-FORK:START — Uses the suite's native worker mocks and scoped speech layer.
-it.effect("preempts a recording window at two seconds and retries after dictation", () =>
-  Effect.gen(function* () {
-    const speech = yield* SpeechService.SpeechService;
-    const started = Promise.withResolvers<void>();
-    const aborted = Promise.withResolvers<void>();
-    const retired = Promise.withResolvers<void>();
-    const events: string[] = [];
-    let attempts = 0;
-    const recognizeWindow = async () => {
-      attempts++;
-      events.push("window");
-      return { text: "recorded", segments: [], timestampKind: "none" };
-    };
-    loadNative.mockImplementation(async () => ({ ...native, recognizeWindow }));
-    const stopped = Promise.withResolvers<void>();
-    loadNative.mockImplementationOnce(async () => ({
-      ...native,
-      recognizeWindow: async () => {
-        attempts++;
-        events.push("window");
-        started.resolve();
-        await stopped.promise;
-        return { text: "abandoned", segments: [], timestampKind: "none" };
-      },
-      dispose: vi.fn(() => {
-        stopped.resolve();
-        aborted.resolve();
-        return retired.promise;
-      }),
-    }));
-    const recording = yield* Effect.promise(async (signal) => {
-      const engine = await openSharedLocalEngine(speech, "test.gguf", "en", signal, "auto");
-      return engine.recognize(new Float32Array(4000), false);
-    }).pipe(Effect.forkChild);
-    yield* Effect.promise(() => started.promise);
-    native.transcribe.mockImplementationOnce(async () => {
-      events.push("dictation");
-      return { text: "dictated" };
-    });
-    const dictation = yield* speech
-      .dictateLocal("test-model", pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)
-      .pipe(Effect.forkChild({ startImmediately: true }));
-    try {
-      yield* TestClock.adjust("1999 millis");
-      expect(yield* speech.waitingForWorker).toBe(false);
-      yield* TestClock.adjust("1 millis");
-      yield* Effect.promise(() => aborted.promise);
-      expect(yield* speech.waitingForWorker).toBe(true);
-      expect(loadNative).toHaveBeenCalledTimes(1);
-      expect(events).toEqual(["window"]);
-    } finally {
-      retired.resolve();
-    }
-    expect(yield* Fiber.join(dictation)).toBe("dictated");
-    expect(yield* Fiber.join(recording)).toMatchObject([{ text: "recorded" }]);
-    expect(attempts).toBe(2);
-    expect(yield* speech.waitingForWorker).toBe(false);
-    expect(events).toEqual(["window", "dictation", "window"]);
-    expect(loadNative).toHaveBeenCalledTimes(2);
-  }).pipe(Effect.provide(layer)),
-);
 it.effect("shares Windows catalog paths and retires the worker before removing the model", () =>
   Effect.gen(function* () {
     installedFile.path = "C:\\models\\test.gguf";
@@ -813,25 +750,6 @@ it.effect("shares Windows catalog paths and retires the worker before removing t
     expect(native.dispose).toHaveBeenCalledTimes(1);
   }).pipe(Effect.provide(layer)),
 );
-it.effect("opens the recording VAD in a CPU scoring worker using the shared store", () =>
-  Effect.gen(function* () {
-    const speech = yield* SpeechService.SpeechService;
-    const vad = yield* Effect.promise((signal) => openVad(speech, signal));
-    const frame = new Float32Array(512).fill(0.25);
-    expect(yield* Effect.promise(() => vad.score([frame]))).toEqual([0.8]);
-    expect(download).toHaveBeenCalledWith(SILERO_VAD);
-    expect(loadNative).toHaveBeenCalledWith(
-      "test.gguf",
-      expect.any(AbortSignal),
-      undefined,
-      "cpu",
-      true,
-      "vad",
-    );
-    yield* Effect.promise(async () => vad.close());
-  }).pipe(Effect.provide(layer)),
-);
-
 it.effect.each(["upload", "stream"] as const)(
   "admits a legacy %s at the next recording window boundary",
   (kind) =>

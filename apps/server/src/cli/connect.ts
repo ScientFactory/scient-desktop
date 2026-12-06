@@ -884,31 +884,31 @@ export const connectSubcommands = [
 
 // SCIENT-FORK:START — `up` stays dormant with the service lifecycle, so this connect
 // links only and leaves the service to the onboarding offer's gate.
-export const reportServiceOnboarding = Effect.fn("cli.connect.report_service_onboarding")(
-  function* (outcome: CliService.ServiceOnboardingOutcome) {
-    if (outcome === "pending") {
-      yield* Console.log(
-        "\nBackground service restarting\n\nThe server establishes the Scient Connect link once it is back. Check the log above if it does not come back.",
-      );
-      return;
-    }
-    if (outcome === "ready") {
-      const platform = yield* HostProcess.Platform;
-      yield* Console.log(
-        platform === "darwin"
-          ? "\n✓ Background service ready\n\nScient is set to run while you are logged in to this Mac. The server establishes the Scient Connect link on startup."
-          : "\n✓ Background service ready\n\nScient is set to keep running after you log out. The server establishes the Scient Connect link on startup.",
-      );
-      return;
-    }
-    // Recovery stays on this installation and resolved profile.
-    const config = yield* ServerConfig.ServerConfig;
-    const serveCommand = yield* resolveCliCommand(["serve", "--base-dir", config.baseDir]);
+const reportServiceOnboarding = Effect.fn("cli.connect.report_service_onboarding")(function* (
+  outcome: CliService.ServiceOnboardingOutcome,
+) {
+  if (outcome === "pending") {
     yield* Console.log(
-      `\nNext\n  Start the server with \`${serveCommand}\` to make this machine reachable.\n  It checks that other devices can reach this machine when it starts.`,
+      "\nBackground service restarting\n\nThe server establishes the Scient Connect link once it is back. Check the log above if it does not come back.",
     );
-  },
-);
+    return;
+  }
+  if (outcome === "ready") {
+    const platform = yield* HostProcess.Platform;
+    yield* Console.log(
+      platform === "darwin"
+        ? "\n✓ Background service ready\n\nScient is set to run while you are logged in to this Mac. The server establishes the Scient Connect link on startup."
+        : "\n✓ Background service ready\n\nScient is set to keep running after you log out. The server establishes the Scient Connect link on startup.",
+    );
+    return;
+  }
+  // Recovery stays on this installation and resolved profile.
+  const config = yield* ServerConfig.ServerConfig;
+  const serveCommand = yield* resolveCliCommand(["serve", "--base-dir", config.baseDir]);
+  yield* Console.log(
+    `\nNext\n  Start the server with \`${serveCommand}\` to make this machine reachable.\n  It checks that other devices can reach this machine when it starts.`,
+  );
+});
 
 export const scientConnectCommand = Command.make("connect", {
   ...projectLocationFlags,

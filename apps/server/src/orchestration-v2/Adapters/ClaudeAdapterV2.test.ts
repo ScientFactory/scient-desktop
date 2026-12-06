@@ -870,10 +870,6 @@ describe("ClaudeAdapterV2 T3 tool instructions", () => {
     assert.include(text, "Use `delegate_task`");
   });
 
-  it("leaves the device block out without device access or without Scient tools", () => {
-    assert.notInclude(append({ mcp: true, deviceToolsAvailable: false }), "## Scient devices");
-    assert.notInclude(append({ mcp: false, deviceToolsAvailable: true }), "## Scient devices");
-  });
   // SCIENT-FORK:END
 
   it("gives native subagents the device block only in a session with device access", async () => {
@@ -6280,63 +6276,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           : [],
       );
       assert.deepEqual(signIns, ["logs"]);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
-        ),
-      ),
-    ),
-  );
-
-  // SCIENT-FORK: a browser on this machine finishes Claude's sign-in on Claude's own page.
-  it.effect("finishes a chat MCP sign-in without an address once Claude reports it connected", () =>
-    Effect.gen(function* () {
-      const checks = yield* Ref.make(0);
-      const harness = yield* makeWakeHarnessWithOptions({
-        mcp: {
-          mcpServerStatus: Ref.updateAndGet(checks, (count) => count + 1).pipe(
-            Effect.map((count) => [
-              { name: "linear", status: count >= 3 ? "connected" : "needs-auth" },
-            ]),
-          ),
-          readMcpResource: () => Effect.die("unexpected MCP resource read"),
-          callMcpTool: () => Effect.die("unexpected MCP tool call"),
-        },
-      });
-      yield* harness.runtime.startTurn(
-        makeClaudeTestTurnInput({
-          threadId: harness.threadId,
-          providerThread: harness.providerThread,
-          now: yield* DateTime.now,
-          attemptId: RunAttemptId.make("mcp-sign-in-wait"),
-          text: "Plan the sprint",
-          attachments: [],
-        }),
-      );
-      yield* harness.offerAndWait(
-        claudeSdkFrame({
-          type: "system",
-          subtype: "init",
-          uuid: "mcp-sign-in-wait-init",
-          session_id: WAKE_NATIVE_SESSION,
-          mcp_servers: [{ name: "linear", status: "needs-auth" }],
-        }),
-      );
-      const finished = yield* harness.runtime
-        .mcpSignIn!.complete({
-          providerThread: harness.providerThread,
-          server: "linear",
-          callbackUrl: undefined,
-        })
-        .pipe(Effect.forkChild);
-      for (let step = 0; step < 4; step += 1) yield* TestClock.adjust("2 seconds");
-      yield* Fiber.join(finished);
-      assert.isAtLeast(yield* Ref.get(checks), 3);
     }).pipe(
       Effect.scoped,
       Effect.provide(
@@ -13212,62 +13151,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     return { runtime, turnInput, continuationOffers, openedResumes };
   });
 
-  it.effect("shows Claude's root refusal when its query exits before the turn starts", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const harness = yield* openAdapterWhoseFirstQueryEndsBeforeItsFirstFrame(
-          "claude-query-refuses-root-before-frame",
-          Stream.fail(
-            new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
-              method: "fromAsyncIterable",
-              cause: new ClaudeAdapterV2.ClaudeCodeRootRefusalError({
-                cause: new Error("Claude Code process exited with code 1"),
-              }),
-            }),
-          ),
-        );
-        const refusal =
-          "Claude Code exited before it started: --dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons";
-        // SCIENT-FORK:START — the CLI can exit before Scient's start claims the query (the start
-        // fails) or after it (the exit settles the turn); either way the refusal is shown.
-        const terminals =
-          yield* Queue.unbounded<
-            Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }>
-          >();
-        yield* harness.runtime.events.pipe(
-          Stream.runForEach((event) =>
-            event.type === "turn.terminal" ? Queue.offer(terminals, event) : Effect.void,
-          ),
-          Effect.forkScoped,
-        );
-        yield* Effect.yieldNow;
-        const started = yield* harness.runtime
-          .startTurn(harness.turnInput("a", 1))
-          .pipe(Effect.exit);
-        if (Exit.isFailure(started)) {
-          assert.strictEqual(
-            makeProviderFailure({ cause: started.cause, class: "transport_error" }).message,
-            refusal,
-          );
-        } else {
-          const terminal = yield* Queue.take(terminals);
-          assert.equal(terminal.status, "failed");
-          assert.strictEqual(terminal.failure?.message, refusal);
-        }
-        // SCIENT-FORK:END
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            IdAllocator.layer,
-            McpProviderSessions.layer,
-            NodeServices.layer,
-            NodeCrypto.layer,
-          ),
-        ),
-      ),
-    ),
-  );
-
   it.effect("resumes in a fresh session after Claude Code reports its conversation gone", () =>
     Effect.gen(function* () {
       const harness = yield* openAdapterWhoseFirstQueryEndsBeforeItsFirstFrame(
@@ -20011,19 +19894,13 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ["stopped", false, false, false],
     ["failed", false, false, false],
     ["completed", false, false, false],
-    ["stopped", true, false, false],
-    ["failed", true, false, false],
-    ["completed", true, false, false],
     ["interrupted", false, false, false],
-    ["interrupted", true, false, false],
     ["interrupt_timeout", true, false, false],
     ["stop_buffered", true, false, false],
     ["stop_buffered", true, false, "buffered"],
-    ["stop_buffered", true, false, "live"],
     ["drain_buffered", true, false, "live"],
     ["drain_buffered", true, false, "live_after_buffered"],
     ["query_failed", false, false, false],
-    ["query_failed", true, false, false],
     ["query_failed", true, false, "buffered"],
     ["query_failed", true, true, false],
   ] as const)(

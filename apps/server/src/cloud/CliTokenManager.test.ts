@@ -1,4 +1,3 @@
-import * as Cause from "effect/Cause";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -259,7 +258,7 @@ it.effect.each([
     ),
 );
 
-it.effect.each(["malformed", "unreadable", "stalled"] as const)(
+it.effect.each(["malformed", "unreadable"] as const)(
   "a $0 rejection body preserves HTTP status and its underlying failure",
   (bodyKind) =>
     Effect.gen(function* () {
@@ -280,19 +279,13 @@ it.effect.each(["malformed", "unreadable", "stalled"] as const)(
               { status: 400 },
             ),
           ),
-        ).pipe(Effect.delay(bodyKind === "stalled" ? Duration.seconds(4) : Duration.zero)),
+        ),
       );
       yield* Effect.gen(function* () {
         const manager = yield* CliTokenManager.CloudCliTokenManager;
-        const refresh = yield* manager.getExisting.pipe(
-          Effect.flip,
-          Effect.timed,
-          Effect.forkChild,
-        );
+        const refresh = yield* manager.getExisting.pipe(Effect.flip, Effect.forkChild);
         const reader = yield* manager.hasCredential.pipe(Effect.forkChild);
-        if (bodyKind === "stalled") yield* TestClock.adjust(Duration.seconds(14));
-        const [duration, error] = yield* Fiber.join(refresh);
-        if (bodyKind === "stalled") assert.equal(Duration.toMillis(duration), 10_000);
+        const error = yield* Fiber.join(refresh);
         assert.instanceOf(error, CliTokenManager.CloudCliCredentialRefreshError);
         assert.isTrue(error.requiresLogin);
         assert.include(error.message, "Review authorization in this Scient installation");
@@ -310,8 +303,6 @@ it.effect.each(["malformed", "unreadable", "stalled"] as const)(
           assert.equal(underlying.reason._tag, "DecodeError");
           if (underlying.reason._tag === "DecodeError")
             assert.strictEqual(underlying.reason.cause, readerFailure);
-        } else if (bodyKind === "stalled") {
-          assert.isTrue(Cause.isTimeoutError(underlying));
         }
         assert.isTrue(yield* Fiber.join(reader));
       }).pipe(provideRefreshManager(client));

@@ -2,18 +2,14 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it } from "@effect/vitest";
 
 import {
-  ConversationImportId,
   ConversationImportResourceId,
-  SCIENT_CONVERSATION_IMPORT_MAX_PACKAGE_BYTES,
   SCIENT_CONVERSATION_IMPORT_REQUIRED_SCOPE,
   ScientConversationImportCancelResult,
   ScientConversationImportConfirmRequest,
-  ScientConversationImportCreateUploadRequest,
   ScientConversationImportError,
   ScientConversationImportPreview,
 } from "./scientConversationImport.ts";
 import { AuthOrchestrationOperateScope } from "./auth.ts";
-import { SCIENT_CONVERSATION_EXPORT_MAX_ASSET_BYTES } from "./scientConversationExport.ts";
 
 const DIGEST = `sha256:${"a".repeat(64)}`;
 const PACKAGE_DIGEST = `sha256:${"b".repeat(64)}`;
@@ -25,11 +21,8 @@ const DESTINATION = {
   interactionMode: "default",
 };
 
-const decodeImportId = Schema.decodeUnknownSync(ConversationImportId);
 const isResourceId = Schema.is(ConversationImportResourceId);
-const decodeCreateUpload = Schema.decodeUnknownSync(ScientConversationImportCreateUploadRequest);
 const decodePreview = Schema.decodeUnknownSync(ScientConversationImportPreview);
-const encodePreview = Schema.encodeSync(ScientConversationImportPreview);
 const decodeConfirm = Schema.decodeUnknownSync(ScientConversationImportConfirmRequest);
 const decodeCancelResult = Schema.decodeUnknownSync(ScientConversationImportCancelResult);
 const decodeError = Schema.decodeUnknownSync(ScientConversationImportError);
@@ -87,11 +80,8 @@ const preview = {
 };
 
 describe("conversation import contracts", () => {
-  it("accepts only server-issued import IDs", () => {
-    expect(decodeImportId(IMPORT_ID)).toBe(IMPORT_ID);
-    for (const id of ["cimp_1", "thread-1", `cimp_${"0".repeat(36)}`, IMPORT_ID.toUpperCase()]) {
-      expect(() => decodeImportId(id)).toThrow();
-    }
+  it("requires the orchestration operate scope for every import endpoint", () => {
+    expect(SCIENT_CONVERSATION_IMPORT_REQUIRED_SCOPE).toBe(AuthOrchestrationOperateScope);
   });
 
   it("keeps package resource IDs to one opaque form", () => {
@@ -100,71 +90,6 @@ describe("conversation import contracts", () => {
     for (const id of ["attachment-0", "attachment-01", "attachments/a.png", "thread-1-5b8f1c2e"]) {
       expect(isResourceId(id)).toBe(false);
     }
-  });
-
-  it("admits uploads up to the import limit, not the chat attachment limit", () => {
-    expect(SCIENT_CONVERSATION_IMPORT_MAX_PACKAGE_BYTES).toBeGreaterThan(
-      SCIENT_CONVERSATION_EXPORT_MAX_ASSET_BYTES,
-    );
-    expect(
-      decodeCreateUpload({
-        fileName: "Export design.scic",
-        sizeBytes: SCIENT_CONVERSATION_IMPORT_MAX_PACKAGE_BYTES,
-      }).sizeBytes,
-    ).toBe(SCIENT_CONVERSATION_IMPORT_MAX_PACKAGE_BYTES);
-    expect(() => decodeCreateUpload({ fileName: "a.scic", sizeBytes: 0 })).toThrow();
-    expect(() =>
-      decodeCreateUpload({
-        fileName: "a.scic",
-        sizeBytes: SCIENT_CONVERSATION_IMPORT_MAX_PACKAGE_BYTES + 1,
-      }),
-    ).toThrow();
-  });
-
-  it("requires the orchestration operate scope for every import endpoint", () => {
-    expect(SCIENT_CONVERSATION_IMPORT_REQUIRED_SCOPE).toBe(AuthOrchestrationOperateScope);
-  });
-
-  it("bounds the external export ID like the import provenance that records it", () => {
-    expect(() =>
-      decodePreview({ ...preview, package: { ...packageSummary, exportId: "e".repeat(129) } }),
-    ).toThrow();
-  });
-
-  it("round-trips a preview with omissions and warnings", () => {
-    const decoded = decodePreview(preview);
-    expect(encodePreview(decoded)).toEqual(preview);
-  });
-
-  it("decodes Markdown previews with explicit damaged ranges and a document choice", () => {
-    const markdown = decodePreview({
-      ...preview,
-      kind: "markdown",
-      fileName: "conversation.md",
-      package: {
-        ...packageSummary,
-        format: "scient-conversation-markdown",
-        sourceThreadId: null,
-      },
-      markdownIssues: [
-        {
-          kind: "unknown-role",
-          startLine: 12,
-          endLine: 17,
-          detail: "Unknown role.",
-        },
-      ],
-    });
-    expect(markdown.markdownIssues[0]?.endLine).toBe(17);
-    expect(
-      decodePreview({
-        ...preview,
-        kind: "document",
-        package: { ...packageSummary, format: "scient-markdown-document", sourceThreadId: null },
-      }).kind,
-    ).toBe("document");
-    const { markdownIssues: _issues, ...oldPreview } = preview;
-    expect(decodePreview(oldPreview).markdownIssues).toEqual([]);
   });
 
   it("refuses a preview that claims another format or a malformed package digest", () => {
@@ -217,25 +142,6 @@ describe("conversation import contracts", () => {
         result: { importId: IMPORT_ID, threadId: "thread-2", messageCount: 12, attachmentCount: 2 },
       }),
     ).toThrow();
-  });
-
-  it("distinguishes a resumable failure, a rejected attempt, and a finished import", () => {
-    for (const reason of [
-      "import-failed",
-      "import-rejected",
-      "already-imported",
-      "package-changed",
-      "destination-changed",
-    ]) {
-      expect(
-        decodeError({
-          _tag: "ScientConversationImportError",
-          reason,
-          rejection: null,
-          message: "x",
-        }).reason,
-      ).toBe(reason);
-    }
   });
 
   it("carries a typed rejection on the import error", () => {

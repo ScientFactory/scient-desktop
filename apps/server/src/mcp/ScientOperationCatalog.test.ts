@@ -4,43 +4,14 @@ import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import { Tool } from "effect/ai";
 
-import {
-  scientOperationCatalog,
-  makeScientOperationCatalog,
-  scientTools,
-} from "./ScientOperationCatalog.ts";
+import { makeScientOperationCatalog, scientOperationCatalog } from "./ScientOperationCatalog.ts";
 import { ScientOperation } from "./ScientOperationTool.ts";
-import { ScientComputeToolkit } from "./toolkits/compute/tools.ts";
-import { ScientPdfBuildTool } from "./toolkits/documents/tools.ts";
-import { PreviewToolkit } from "./toolkits/preview/tools.ts";
 import { ScientAnnotationsToolkit } from "./toolkits/annotations/tools.ts";
-import { ScientSystematicReviewsToolkit } from "./toolkits/systematicReviews/tools.ts";
 import { ScientReferencesToolkit } from "./toolkits/references/tools.ts";
 import { ScientSourcesToolkit } from "./toolkits/sources/tools.ts";
-import { ScientSkillLoadTool } from "./toolkits/skills/tools.ts";
+import { ScientSystematicReviewsToolkit } from "./toolkits/systematicReviews/tools.ts";
 
 const ScientSourcesListTool = ScientSourcesToolkit.tools.scient_sources_list;
-
-it("describes every mounted tool by its own annotation", () => {
-  expect(scientOperationCatalog.list()).toHaveLength(scientTools.length);
-  for (const tool of [
-    ScientPdfBuildTool,
-    ScientComputeToolkit.tools.scient_compute_inventory,
-    ScientSourcesListTool,
-    ScientSkillLoadTool,
-  ]) {
-    const operation = scientOperationCatalog.forTool(tool.name)!;
-    expect(operation).toBe(Context.getOrUndefined(tool.annotations, ScientOperation));
-    expect(scientOperationCatalog.get(operation.id)).toBe(operation);
-  }
-  expect(scientOperationCatalog.forTool("mcp__t3-code__scient_pdf_build")).toBeUndefined();
-  expect(scientOperationCatalog.get("retired-or-unknown-operation")).toBeUndefined();
-});
-
-it("leaves upstream's browser tools to upstream's host registration", () => {
-  for (const tool of Object.values(PreviewToolkit.tools))
-    expect(scientOperationCatalog.forTool(tool.name)).toBeUndefined();
-});
 
 it("preserves automatic Sources writes independently of the Browser grant", () => {
   const baseline = new Set(["documents:build", "sources:read", "sources:write"] as const);

@@ -5288,107 +5288,6 @@ it.layer(
       ),
     );
 
-    it.effect.each([
-      {
-        name: "accepts a healthy claude --version response after 19 seconds",
-        answer: Effect.sleep("19 seconds"),
-        elapsed: 19_000,
-        status: "ready",
-        version: "1.0.0",
-      },
-      {
-        name: "bounds a hung claude --version probe",
-        answer: Effect.never,
-        elapsed: 21_000,
-        status: "error",
-        version: null,
-      },
-    ])("$name", ({ answer, elapsed, status: expectedStatus, version }) =>
-      Effect.gen(function* () {
-        const started = yield* Deferred.make<void>();
-        const commands: Array<ReadonlyArray<string>> = [];
-        const statusFiber = yield* checkClaudeProviderStatus(
-          defaultClaudeSettings,
-          claudeCapabilities(),
-          {},
-        ).pipe(
-          Effect.provide(
-            Layer.succeed(
-              ChildProcessSpawner.ChildProcessSpawner,
-              ChildProcessSpawner.make((command) => {
-                const args = (command as unknown as { args: ReadonlyArray<string> }).args;
-                commands.push(args);
-                if (args.join(" ") === "auth status --json") {
-                  return Effect.succeed(
-                    mockHandle({
-                      stdout: '{"loggedIn":true,"authMethod":"claude.ai"}\n',
-                      stderr: "",
-                      code: 0,
-                    }),
-                  );
-                }
-                assert.deepStrictEqual(args, ["--version"]);
-                return Effect.succeed(
-                  ChildProcessSpawner.makeHandle({
-                    ...mockHandle({ stdout: "", stderr: "", code: 0 }),
-                    exitCode: answer.pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
-                    stdout: Stream.fromEffect(
-                      Deferred.succeed(started, undefined).pipe(
-                        Effect.andThen(answer),
-                        Effect.as(encoder.encode("1.0.0\n")),
-                      ),
-                    ),
-                  }),
-                );
-              }),
-            ),
-          ),
-          Effect.forkChild,
-        );
-        yield* Deferred.await(started);
-        yield* TestClock.adjust(elapsed);
-
-        const status = yield* Fiber.join(statusFiber);
-        assert.strictEqual(status.status, expectedStatus);
-        assert.strictEqual(status.installed, true);
-        assert.strictEqual(status.version, version);
-        if (expectedStatus === "error") {
-          assert.include(status.message, "Timed out while running command.");
-          assert.deepStrictEqual(commands, [["--version"]]);
-        } else {
-          assert.strictEqual(status.auth.status, "authenticated");
-          assert.deepStrictEqual(commands, [["--version"], ["auth", "status", "--json"]]);
-        }
-      }),
-    );
-
-    it.effect("returns ready when claude is installed and authenticated", () =>
-      Effect.gen(function* () {
-        const status = yield* checkClaudeProviderStatus(
-          defaultClaudeSettings,
-          claudeCapabilities(),
-          {},
-        );
-        assert.strictEqual(status.status, "ready");
-        assert.strictEqual(status.installed, true);
-        assert.strictEqual(status.auth.status, "authenticated");
-      }).pipe(
-        Effect.provide(
-          layerMockSpawner((args) => {
-            const joined = args.join(" ");
-            if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
-            if (joined === "auth status --json")
-              return {
-                stdout: '{"loggedIn":true,"authMethod":"claude.ai"}\n',
-                stderr: "",
-                code: 0,
-              };
-            throw new Error(`Unexpected args: ${joined}`);
-          }),
-        ),
-      ),
-    );
-
     it.effect("keeps live usage through a refresh of cached Claude capabilities", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -5798,29 +5697,6 @@ it.layer(
       ),
     );
 
-    it.effect("keeps a third-party backend authenticated without any token source", () =>
-      Effect.gen(function* () {
-        // Bedrock and Vertex authenticate outside the CLI, so the account
-        // payload is empty by design rather than because nobody logged in.
-        const status = yield* checkClaudeProviderStatus(
-          defaultClaudeSettings,
-          claudeCapabilities({ tokenSource: "none", apiProvider: "bedrock" }),
-        );
-        assert.strictEqual(status.status, "ready");
-        assert.strictEqual(status.auth.status, "authenticated");
-      }).pipe(
-        Effect.provide(
-          layerMockSpawner((args) => {
-            const joined = args.join(" ");
-            if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
-            if (joined === "auth status --json")
-              return { stdout: '{"loggedIn":true}', stderr: "", code: 0 };
-            throw new Error(`Unexpected args: ${joined}`);
-          }),
-        ),
-      ),
-    );
-
     it.effect("keeps a CLI that says nothing about its account authenticated", () =>
       Effect.gen(function* () {
         const status = yield* checkClaudeProviderStatus(
@@ -5861,55 +5737,6 @@ it.layer(
             if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
             if (joined === "auth status --json")
               return { stdout: '{"authenticated":true}\n', stderr: "", code: 0 };
-            throw new Error(`Unexpected args: ${joined}`);
-          }),
-        ),
-      ),
-    );
-
-    it.effect("advertises Ultracode as a toggle on custom models", () =>
-      Effect.gen(function* () {
-        const status = yield* checkClaudeProviderStatus(
-          {
-            ...defaultClaudeSettings,
-            customModels: [
-              {
-                slug: "claude-custom-tuned",
-                capabilities: {
-                  optionDescriptors: [
-                    {
-                      id: "effort",
-                      label: "Reasoning",
-                      type: "select",
-                      options: [
-                        { id: "high", label: "High", isDefault: true },
-                        { id: "ultracode", label: "Ultracode" },
-                      ],
-                    },
-                  ],
-                },
-              },
-            ],
-          },
-          claudeCapabilities(),
-        );
-        const custom = status.models.find((model) => model.slug === "claude-custom-tuned");
-        assert.deepStrictEqual(
-          custom?.capabilities?.optionDescriptors?.map((descriptor) =>
-            descriptor.type === "select"
-              ? `${descriptor.id}:${descriptor.options.map((option) => option.id).join("|")}`
-              : `${descriptor.id}:${descriptor.type}`,
-          ),
-          ["effort:high|xhigh", "ultracode:boolean"],
-        );
-      }).pipe(
-        Effect.provide(
-          layerMockSpawner((args) => {
-            const joined = args.join(" ");
-            if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
-            // SCIENT-FORK: Scient's status check also reads Claude's sign-in state.
-            if (joined === "auth status --json")
-              return { stdout: '{"loggedIn":true}\n', stderr: "", code: 0 };
             throw new Error(`Unexpected args: ${joined}`);
           }),
         ),

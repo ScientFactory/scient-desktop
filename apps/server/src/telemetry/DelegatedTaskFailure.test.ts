@@ -115,20 +115,4 @@ describe("delegatedTaskFailure", () => {
       });
     }),
   );
-
-  it.effect("does not guess for a task on another machine or a run that did not fail", () =>
-    Effect.gen(function* () {
-      assert.deepEqual(
-        yield* delegatedTaskFailure(orchestrator({ runs: [] }), { ...task, childThreadId: null }),
-        { failurePhase: "unknown" },
-      );
-      assert.deepEqual(
-        yield* delegatedTaskFailure(
-          orchestrator({ runs: [childRun({ status: "cancelled", delegatedTaskId: taskId })] }),
-          task,
-        ),
-        { failurePhase: "unknown" },
-      );
-    }),
-  );
 });

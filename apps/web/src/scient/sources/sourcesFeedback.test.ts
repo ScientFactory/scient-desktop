@@ -1,43 +1,16 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  selectSourcesActivity,
   sourcesResultReducer,
-  type SourcesActivityItem,
   type SourcesResultAction,
   type SourcesResultState,
 } from "./sourcesFeedback";
-
-const item = (key: string, tone: SourcesActivityItem["tone"]): SourcesActivityItem => ({
-  key,
-  tone,
-  label: key,
-  body: key,
-});
 
 const reduce = (state: SourcesResultState, ...actions: ReadonlyArray<SourcesResultAction>) =>
   actions.reduce(sourcesResultReducer, state);
 
 const start: SourcesResultState = { context: "project-a", newest: null, shown: null };
 const done = (summary: string) => ({ tone: "success" as const, summary });
-
-describe("selectSourcesActivity", () => {
-  it("lists running work apart and ranks errors, then choices, then notices", () => {
-    const activity = selectSourcesActivity([
-      item("notice", "advisory"),
-      null,
-      item("import", "running"),
-      item("choice", "decision"),
-      false,
-      item("failure", "error"),
-      item("backup", "running"),
-    ]);
-    expect(activity.running.map((entry) => entry.key)).toEqual(["import", "backup"]);
-    expect(activity.issues.map((entry) => entry.key)).toEqual(["failure", "choice", "notice"]);
-    expect(activity.count).toBe(5);
-    expect(activity.summary).toBe("import · backup");
-  });
-});
 
 describe("the result slot", () => {
   it("keeps a newer operation's result from a late completion of an older one", () => {

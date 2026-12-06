@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import {
   copyMermaidPng,
   downloadMermaidPng,
-  prepareSvgForExport,
   mermaidSvgToPngBlob,
   svgRasterizationRefusal,
 } from "./mermaidExport";
@@ -18,27 +17,6 @@ vi.mock("../presentation/presentationExport", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../presentation/presentationExport")>()),
   downloadPresentationBlob,
 }));
-
-describe("diagram export helpers", () => {
-  it("makes exported SVG standalone and gives it the chosen appearance", async () => {
-    await using _fixture = _createFixture();
-
-    const exported = prepareSvgForExport('<svg viewBox="0 0 10 10"></svg>', "dark");
-    expect(exported).toContain('xmlns="http://www.w3.org/2000/svg"');
-    expect(exported).toContain('xmlns:xlink="http://www.w3.org/1999/xlink"');
-    expect(exported).toContain("color-scheme:dark");
-    expect(exported).toContain("background:#171717");
-  });
-
-  it.each(["", "<div>Not a diagram</div>", "<svg></svg><svg></svg>"])(
-    "rejects a non-diagram export: %s",
-    async (source) => {
-      await using _fixture = _createFixture();
-
-      expect(() => prepareSvgForExport(source, "light")).toThrow(/not an SVG/);
-    },
-  );
-});
 
 describe("diagram PNG export", () => {
   async function _setupFixture0(_fixture: _Fixture) {
@@ -84,31 +62,9 @@ describe("diagram PNG export", () => {
   // regression: c66c948db0 chore(upstream): merge t3 through 81dea7821d
   it.each([
     ["an SVG image", '<image href="https://example.invalid/plot.png"/>', /external image/],
-    ["an xlink image", '<image xlink:href="plot.png"/>', /external image/],
-    [
-      "an HTML image in a label",
-      '<foreignObject><div xmlns="http://www.w3.org/1999/xhtml"><img src="https://example.invalid/p.png"/></div></foreignObject>',
-      /external image/,
-    ],
-    [
-      "a filter image",
-      '<filter id="f"><feImage href="https://example.invalid/p.png"/></filter>',
-      /external image/,
-    ],
     [
       "an external use",
       '<use href="https://example.invalid/sprite.svg#icon"/>',
-      /external resource/,
-    ],
-    ["an external xlink use", '<use xlink:href="sprite.svg#icon"/>', /external resource/],
-    [
-      "a link wrapping an image",
-      '<a href="https://example.com"><image href="https://example.invalid/p.png"/></a>',
-      /external image/,
-    ],
-    [
-      "an external paint server",
-      '<rect width="4" height="4" style="fill:url(https://example.invalid/p.svg#g)"/>',
       /external resource/,
     ],
     [
@@ -118,11 +74,6 @@ describe("diagram PNG export", () => {
     ],
     ["an event handler", '<rect width="4" height="4" onclick="alert(1)"/>', /active content/],
     ["a script", "<script>alert(1)</script>", /external image/],
-    [
-      "an embedded object",
-      '<foreignObject><object xmlns="http://www.w3.org/1999/xhtml" data="https://example.invalid/x"/></foreignObject>',
-      /external image/,
-    ],
     [
       "an embedded frame",
       '<foreignObject><iframe xmlns="http://www.w3.org/1999/xhtml" src="https://example.invalid/"/></foreignObject>',

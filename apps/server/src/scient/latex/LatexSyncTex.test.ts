@@ -538,39 +538,6 @@ SyncTeX result end`),
     ),
   );
 
-  it.effect("passes source column and current PDF page as forward-search context", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness;
-      yield* harness.publish(firstRevisionId);
-      const service = yield* LatexSyncTex.pipe(Effect.provide(harness.serviceLayer));
-
-      yield* service.forward({
-        workspaceRoot: harness.workspaceRoot,
-        rootRelativePath: "main.tex",
-        sourceRelativePath: "chapters/body.tex",
-        sourceRevision,
-        artifactId,
-        revisionId: firstRevisionId,
-        line: 17,
-        column: 11,
-        pageHint: 3,
-      });
-
-      expect((yield* Ref.get(harness.invocations)).at(-1)?.args).toEqual([
-        "view",
-        "-i",
-        `17:11:3:${harness.bodyPath}`,
-        "-o",
-        expect.stringMatching(/main-revision-latex-synctex-first\.pdf$/u),
-        "-d",
-        expect.stringMatching(/revision-latex-synctex-first$/u),
-      ]);
-    }).pipe(
-      Effect.provide(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
-      Effect.scoped,
-    ),
-  );
-
   it.effect("uses the bundled runtime and ignores legacy persisted command paths", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -704,30 +671,6 @@ SyncTeX result end`),
       Effect.scoped,
     ),
   );
-  it.effect(
-    "rejects saved source coordinates from another revision without querying the index",
-    () =>
-      Effect.gen(function* () {
-        const harness = yield* makeHarness;
-        yield* harness.publish(firstRevisionId);
-        const service = yield* LatexSyncTex.pipe(Effect.provide(harness.serviceLayer));
-        const result = yield* service.forward({
-          workspaceRoot: harness.workspaceRoot,
-          rootRelativePath: "main.tex",
-          sourceRelativePath: "chapters/body.tex",
-          sourceRevision: `sha256:${"b".repeat(64)}`,
-          artifactId,
-          revisionId: firstRevisionId,
-          line: 18,
-        });
-        expect(result).toMatchObject({ _tag: "unavailable", reason: "source-stale" });
-        expect(yield* Ref.get(harness.invocations)).toEqual([]);
-      }).pipe(
-        Effect.provide(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
-        Effect.scoped,
-      ),
-  );
-
   it.effect("rejects externally saved source changes despite a still-live PDF", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness;

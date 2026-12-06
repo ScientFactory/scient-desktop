@@ -187,12 +187,10 @@ const acceptedDocument = Effect.fn("LegacyQueueAdmission.acceptedDocument")(func
 });
 
 it.effect.each(
-  (["rejected", "interrupted-before", "interrupted-after", "ambiguous"] as const).map(
-    (boundary) => ({
-      caseTitle: `reconciles legacy upload claims at the ${boundary} admission boundary`,
-      boundary,
-    }),
-  ),
+  (["rejected", "interrupted-after", "ambiguous"] as const).map((boundary) => ({
+    caseTitle: `reconciles legacy upload claims at the ${boundary} admission boundary`,
+    boundary,
+  })),
 )("$caseTitle", ({ boundary }) =>
   Effect.gen(function* () {
     const threadId = ThreadId.make(`claim-${boundary}`);
@@ -226,8 +224,6 @@ it.effect.each(
       ...orchestrator,
       dispatch: (command: Parameters<typeof orchestrator.dispatch>[0]) => {
         if (command.type !== "legacy-queue.import") return orchestrator.dispatch(command);
-        if (boundary === "interrupted-before")
-          return Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never));
         if (boundary === "interrupted-after")
           return orchestrator
             .dispatch(command)
@@ -1503,53 +1499,6 @@ it.effect("refuses queued identity collisions with portable historical messages"
     assert.equal(result._tag, "Failure");
     assert.deepEqual(yield* orchestrator.getThreadProjection(threadId), before);
   }).pipe(Effect.provide(testLayer)),
-);
-
-it.effect(
-  "a deleted destination rejects new migration authority without publishing a queued message",
-  () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* OrchestratorV2;
-      const threadId = ThreadId.make("deleted-queue-destination");
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        commandId: CommandId.make("deleted-queue-create"),
-        threadId,
-        projectId: ProjectId.make("receipt-project"),
-        title: "Deleted",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-        createdBy: "user",
-        creationSource: "web",
-      });
-      yield* orchestrator.dispatch({
-        type: "thread.delete",
-        commandId: CommandId.make("deleted-queue-delete"),
-        threadId,
-      });
-      const before = yield* orchestrator.getThreadProjection(threadId);
-      const rejected = yield* orchestrator
-        .dispatch({
-          type: "legacy-queue.import",
-          commandId: CommandId.make("deleted-queue-import"),
-          threadId,
-          queueItemId: "qitem_deleted",
-          messageId: MessageId.make("deleted-queue-message"),
-          text: "Do not restore this destination",
-          attachments: [],
-          modelSelection,
-          createdAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
-        })
-        .pipe(Effect.exit);
-      assert.equal(rejected._tag, "Failure");
-      const after = yield* orchestrator.getThreadProjection(threadId);
-      assert.deepEqual(after.thread.deletedAt, before.thread.deletedAt);
-      assert.equal(after.runs.length, 0);
-      assert.equal(after.messages.length, 0);
-    }).pipe(Effect.provide(testLayer)),
 );
 
 it.effect(

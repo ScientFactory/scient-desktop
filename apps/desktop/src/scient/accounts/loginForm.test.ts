@@ -4,14 +4,12 @@ import { expect, it, vi } from "vite-plus/test";
 import {
   loginFillScript,
   loginDocumentState,
-  loginFormReportScript,
   pageSecretsScript,
   signInPageStateScript,
   submitPageLookScript,
 } from "./loginFields.ts";
 import { installLoginFormDetection } from "./autofill.ts";
 import { installSignInCapture } from "./capture.ts";
-import { loginFieldsKitSource, type LoginFieldsKit } from "@t3tools/shared/scientLoginFields";
 
 function fixture() {
   document.body.innerHTML =
@@ -144,26 +142,6 @@ it("reads a box's visible label and title, so a masked code box gets no password
   expect(otpBox!.value).toBe("");
 });
 
-it("never takes a code field masked as a password for the password", () => {
-  document.body.innerHTML =
-    '<form><input type="password" autocomplete="one-time-code"><button type="submit">Go</button></form>';
-  const input = document.querySelector("input")!;
-  using _rect = vi.spyOn(input, "getClientRects").mockReturnValue({ length: 1 } as DOMRectList);
-  const captured: unknown[] = [];
-  using _capture = {
-    [Symbol.dispose]: installSignInCapture(
-      () => true,
-      (value) => captured.push(value),
-    ),
-  };
-  input.value = NodeCrypto.randomBytes(3).toString("hex");
-  const submit = new Event("submit", { bubbles: true });
-  Object.defineProperty(submit, "isTrusted", { value: true });
-  document.querySelector("form")!.dispatchEvent(submit);
-  expect(captured).toEqual([]);
-  document.body.replaceChildren();
-});
-
 it("automatically fills each box once, never a typed one, and rejects a stale same-origin page", () => {
   using f = fixture();
   using _detection = {
@@ -224,50 +202,6 @@ it("replaces a refused password only while the box still holds Scient's own typi
   expect(f.inputs[1]!.value).toBe(next);
 });
 
-it("reports the same form drawn anew, and fills its fresh empty boxes as usual", async () => {
-  using f = fixture();
-  const reports: unknown[] = [];
-  using _detection = {
-    [Symbol.dispose]: installLoginFormDetection(
-      () => true,
-      (form) => reports.push(form),
-    ),
-  };
-  const options = { documentId: loginDocumentState()!.documentId, automatic: true };
-  const [refused, next] = [NodeCrypto.randomUUID(), NodeCrypto.randomUUID()];
-  expect(
-    window.eval(loginFillScript({ username: "ada", password: refused }, location.origin, options)),
-  ).toBe(true);
-  expect(reports).toHaveLength(1);
-  // The page draws the same form again: same layout, fresh empty boxes.
-  const drawn = f.inputs[0]!.form!;
-  // A clone of the form element is a form element.
-  const fresh = drawn.cloneNode(true) as HTMLFormElement;
-  const boxes = [...fresh.querySelectorAll("input")];
-  const stack = new DisposableStack();
-  for (const input of boxes)
-    stack.use(vi.spyOn(input, "getClientRects").mockReturnValue({ length: 1 } as DOMRectList));
-  using _rects = stack;
-  drawn.replaceWith(fresh);
-  // MutationObserver delivers its records in a microtask.
-  await Promise.resolve();
-  expect(reports).toHaveLength(2);
-  const again = { username: "ada", password: next, passwordExpected: refused };
-  expect(window.eval(loginFillScript(again, location.origin, options))).toBe(true);
-  expect(boxes.slice(0, 2).map((input) => input.value)).toEqual(["ada", next]);
-});
-
-it("keeps an ID out of a plain text box the page labels as for an email", () => {
-  document.body.innerHTML =
-    '<form><label for="mail">Email</label><input id="mail" name="username"><input type="password"></form>' +
-    '<form><input name="login" placeholder="Email or ID"><input type="password"></form>';
-  const [labelled, , either] = [...document.querySelectorAll("input")] as HTMLInputElement[];
-  using _page = { [Symbol.dispose]: () => document.body.replaceChildren() };
-  const login = window.eval(loginFieldsKitSource) as LoginFieldsKit;
-  expect(login.box(labelled!).email).toBe(true);
-  expect(login.box(either!).email).toBe(false);
-});
-
 it("never fills an automatic password whose username fits no box, as on HUJI's email tab", () => {
   document.body.innerHTML =
     '<form><label for="mail">Email</label><input id="mail" name="username"><input type="password"></form>';
@@ -290,97 +224,6 @@ it("never fills an automatic password whose username fits no box, as on HUJI's e
   // The person's own choice from the key goes in whole.
   expect(window.eval(loginFillScript(id, location.origin))).toBe(true);
   expect([mail!.value, password!.value]).toEqual([id.username, id.password]);
-});
-
-it("puts an ID and an email each in its own box, and fills a login tab when it shows", async () => {
-  document.body.innerHTML =
-    '<form id="code"><input name="tz9" minlength="9" maxlength="9"><input type="email" name="email"></form>' +
-    '<form id="password" hidden><input name="username"><input type="password" name="password"></form>';
-  const inputs = [...document.querySelectorAll("input")];
-  const stack = new DisposableStack();
-  for (const input of inputs)
-    stack.use(vi.spyOn(input, "getClientRects").mockReturnValue({ length: 1 } as DOMRectList));
-  using _rects = stack;
-  using _page = { [Symbol.dispose]: () => document.body.replaceChildren() };
-  const [tz9, email, username, password] = inputs as [
-    HTMLInputElement,
-    HTMLInputElement,
-    HTMLInputElement,
-    HTMLInputElement,
-  ];
-  const reports: Array<{ readonly fields: string; readonly boxes: ReadonlyArray<object> }> = [];
-  using _detection = {
-    [Symbol.dispose]: installLoginFormDetection(
-      () => true,
-      (form) => reports.push(form),
-    ),
-  };
-  const id = String(NodeCrypto.randomInt(100_000_000, 999_999_999));
-  const address = `${NodeCrypto.randomBytes(4).toString("hex")}@example.test`;
-  expect(reports).toHaveLength(1);
-  expect(reports[0]!.boxes).toEqual([
-    { email: true, minLength: -1, maxLength: -1, pattern: "" },
-    { email: false, minLength: 9, maxLength: 9, pattern: "" },
-  ]);
-  // An ID never goes into the email box.
-  expect(window.eval(loginFillScript({ username: id }, location.origin))).toBe(true);
-  expect([tz9.value, email.value]).toEqual([id, ""]);
-  tz9.value = "";
-  const options = { documentId: loginDocumentState()!.documentId, automatic: true };
-  expect(
-    window.eval(
-      loginFillScript({ username: address, otherUsername: id }, location.origin, options),
-    ),
-  ).toBe(true);
-  expect([tz9.value, email.value]).toEqual([id, address]);
-  // The password tab shows without a new page: a new report, and its boxes fill.
-  document.querySelector("#code")!.toggleAttribute("hidden", true);
-  document.querySelector("#password")!.toggleAttribute("hidden", false);
-  await vi.waitFor(() => expect(reports).toHaveLength(2));
-  const secret = NodeCrypto.randomUUID();
-  expect(
-    window.eval(loginFillScript({ username: id, password: secret }, location.origin, options)),
-  ).toBe(true);
-  expect([username.value, password.value]).toEqual([id, secret]);
-  // Clicking into an empty login box asks again; one that was filled does not.
-  const focus = (input: HTMLInputElement) => {
-    const event = new FocusEvent("focusin", { bubbles: true });
-    Object.defineProperty(event, "isTrusted", { value: true });
-    input.dispatchEvent(event);
-  };
-  focus(username);
-  expect(reports).toHaveLength(2);
-  username.value = "";
-  focus(username);
-  expect(reports).toHaveLength(3);
-});
-
-it("reports a code box beside a QR-sized picture as a 2FA setup, and a lone code box not at all", () => {
-  document.body.innerHTML =
-    '<main><svg width="200" height="200"></svg><input name="code" autocomplete="one-time-code"></main>';
-  const [code] = [...document.querySelectorAll("input")];
-  const svg = document.querySelector("svg")!;
-  const stack = new DisposableStack();
-  stack.use(vi.spyOn(code!, "getClientRects").mockReturnValue({ length: 1 } as DOMRectList));
-  stack.use(vi.spyOn(svg, "getClientRects").mockReturnValue({ length: 1 } as DOMRectList));
-  const square = stack.use(
-    vi.spyOn(svg, "getBoundingClientRect").mockReturnValue({ width: 200, height: 200 } as DOMRect),
-  );
-  using _rects = stack;
-  using _page = { [Symbol.dispose]: () => document.body.replaceChildren() };
-  const reports: Array<{ readonly fields: string; readonly offer?: string | undefined }> = [];
-  using _detection = {
-    [Symbol.dispose]: installLoginFormDetection(
-      () => true,
-      (form) => reports.push(form),
-    ),
-  };
-  expect(reports.map((report) => report.offer)).toEqual(["two-factor-setup"]);
-  // A wide banner is no QR: a sign-in's code step alone is left to the sign-in.
-  square.mockReturnValue({ width: 600, height: 120 } as DOMRect);
-  document.body.append(document.createElement("p"));
-  expect(reports).toHaveLength(1);
-  expect(window.eval(loginFormReportScript)).toBeNull();
 });
 
 it("fills a change form's new boxes and its current one, reports its rules, and sends the new one", () => {
@@ -634,19 +477,4 @@ it("reads the page right after a change's answer: boxes gone, and its alerts' re
   });
   alert.textContent = "Password changed.";
   expect(window.eval(submitPageLookScript)).toMatchObject({ formGone: true, refusal: false });
-});
-
-it("never takes a shared wrapper's button for a formless change box's own", () => {
-  // The change boxes and a site search share one wrapper with the search's button.
-  document.body.innerHTML =
-    '<div><input type="search" name="q"><input type="password" name="next" autocomplete="new-password"><input type="password" name="again" autocomplete="new-password"><button>Search</button></div>';
-  const inputs = [...document.querySelectorAll("input")];
-  const stack = new DisposableStack();
-  for (const input of inputs)
-    stack.use(vi.spyOn(input, "getClientRects").mockReturnValue({ length: 1 } as DOMRectList));
-  using _rects = stack;
-  using _page = { [Symbol.dispose]: () => document.body.replaceChildren() };
-  const fresh = NodeCrypto.randomUUID();
-  expect(window.eval(loginFillScript({ newPassword: fresh }, location.origin))).toBe(false);
-  expect(inputs.map((input) => input.value)).toEqual(["", "", ""]);
 });

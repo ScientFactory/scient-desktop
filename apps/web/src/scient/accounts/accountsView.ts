@@ -1184,7 +1184,7 @@ const SIGN_IN_OUTCOME_LABELS: Readonly<
 };
 
 /** One line of an account's activity; `where` names the conversation. */
-export function activityLine(
+function activityLine(
   entry: AccountActivityEntry,
   where: string | undefined,
   resolve: MessageResolver = m,

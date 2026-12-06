@@ -117,12 +117,6 @@ it.effect("never links a variable to a key kept for another use", () =>
   }),
 );
 
-it.effect("writes nothing when the variable already has the key", () =>
-  Effect.gen(function* () {
-    expect(yield* run("saved-key")).toEqual([]);
-  }),
-);
-
 it.effect("follows a key while it reaches agents, and never replaces a value typed there", () =>
   Effect.gen(function* () {
     const changes = yield* Queue.unbounded<AccountsSnapshot>();

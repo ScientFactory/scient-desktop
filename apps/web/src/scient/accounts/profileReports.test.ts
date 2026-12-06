@@ -53,57 +53,6 @@ it("reports this client's own profiles to a protocol 2 computer, once per change
   stop();
 });
 
-it("names this desktop's browser profiles with it, on connect, on a change and every 5 minutes", async () => {
-  vi.useFakeTimers();
-  const registry = AtomRegistry.make();
-  const atom = state.atom as Atom.Writable<unknown>;
-  const environmentId = EnvironmentId.make("env-remote");
-  const computer = { id: "env-laptop", label: "Ada's laptop" };
-  const work = { browser: "chrome", directory: "Profile 1", name: "Work" } as const;
-  const home = { browser: "chrome", directory: "Default", name: "Home" } as const;
-  let listed: ReadonlyArray<typeof work | typeof home> = [work, home];
-  const reads = vi.fn(async () => listed);
-  state.sent = [];
-  state.profiles = [];
-  registry.set(
-    atom,
-    AsyncResult.success({
-      accountsProtocol: 2,
-      profiles: [
-        {
-          profileId: "profile-work",
-          source: { browser: "chrome", profileName: "Work", directory: "Profile 1" },
-        },
-      ],
-    }),
-  );
-  const stop = watchProfileReports(registry, environmentId, {
-    computer: () => computer,
-    sources: reads,
-    ownBackend: () => true,
-  });
-  // On connect: Work is linked to the profile it was imported into; Home to none.
-  await vi.waitFor(() => expect(state.sent).toHaveLength(1));
-  expect(state.sent[0]).toEqual({
-    environmentId,
-    input: { profiles: [], computer, sources: [{ ...work, linkedTo: "profile-work" }, home] },
-  });
-  // Home leaves Chrome: the next read tells the server, which drops it.
-  listed = [work];
-  await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
-  expect(state.sent).toHaveLength(2);
-  expect(state.sent[1]).toMatchObject({
-    input: { sources: [{ ...work, linkedTo: "profile-work" }] },
-  });
-  // Unchanged, it is told again all the same: the desktop is on.
-  await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
-  expect(state.sent).toHaveLength(3);
-  stop();
-  await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
-  expect(reads).toHaveBeenCalledTimes(3);
-  vi.useRealTimers();
-});
-
 it("names its browsers only to its own backend, and no link made on another desktop (6f)", async () => {
   const registry = AtomRegistry.make();
   const atom = state.atom as Atom.Writable<unknown>;

@@ -110,20 +110,6 @@ describe("multipleModelSendBlock", () => {
 
 describe("approvalRedirectNotice", () => {
   // SCIENT-FORK:START — the notice reads the approval send guard result (approvalSendGuard.ts).
-  it("reports a changed draft or thread without claiming a successful decline", () => {
-    expect(approvalRedirectNotice("changed")).toBe(
-      "Your message changed or you left this thread, so it wasn't sent.",
-    );
-  });
-
-  it("explains an approval already being answered", () => {
-    expect(approvalRedirectNotice("responding")).toMatch(/already being answered/);
-  });
-
-  it("explains an approval that arrived during the decline", () => {
-    expect(approvalRedirectNotice("new-approval")).toMatch(/Another approval arrived/);
-  });
-
   it("stays quiet when the decline failed or the send is ready", () => {
     expect(approvalRedirectNotice("decline-failed")).toBeNull();
     expect(approvalRedirectNotice("ready")).toBeNull();

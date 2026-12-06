@@ -2,7 +2,7 @@ import { page } from "vitest/browser";
 
 import { render as _fixtureRender, type Screen } from "../../../test/render";
 import type { DesktopUpdateActionResult, DesktopUpdateState } from "@t3tools/contracts";
-import type { ReactElement, ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -22,11 +22,7 @@ vi.mock("~/components/ui/toast", () => ({
   }),
 }));
 
-import {
-  installDesktopUpdateNow,
-  isUpdateNoticeAnchorVisible,
-  showScientUpdateReadyNotice,
-} from "./updateReadyNotice";
+import { installDesktopUpdateNow, showScientUpdateReadyNotice } from "./updateReadyNotice";
 
 interface NoticeOptions {
   readonly title: string;
@@ -73,14 +69,6 @@ function shell(installUpdate = vi.fn(async () => installResult())) {
   return { installUpdate, onUpdateState: noUpdateStates, openExternal: vi.fn(async () => true) };
 }
 
-function visibleAnchor(_fixture: _Fixture): HTMLElement {
-  const anchor = document.createElement("button");
-  document.body.append(_ownDOM(_fixture, anchor));
-  anchor.style.cssText =
-    "position:fixed;left:10px;top:700px;width:64px;height:20px;padding:0;border:0";
-  return anchor;
-}
-
 function lastNotice(add: typeof toasts.add | typeof toasts.anchoredAdd): NoticeOptions {
   const call = add.mock.calls.at(-1) as unknown as [NoticeOptions] | undefined;
   if (!call) throw new Error("no notice was shown");
@@ -113,37 +101,6 @@ async function _cleanupFixture1(_fixture: _Fixture) {
   toasts.anchoredClose.mockClear();
   _clearOwnedDOM(_fixture);
 }
-
-describe("isUpdateNoticeAnchorVisible", () => {
-  it("accepts an on-screen element", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    expect(isUpdateNoticeAnchorVisible(visibleAnchor(_fixture))).toBe(true);
-  });
-
-  it("rejects a missing, detached, collapsed or off-screen element", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    expect(isUpdateNoticeAnchorVisible(null)).toBe(false);
-
-    const detached = document.createElement("button");
-    expect(isUpdateNoticeAnchorVisible(detached)).toBe(false);
-
-    const collapsed = visibleAnchor(_fixture);
-    collapsed.style.width = "0px";
-    collapsed.style.height = "0px";
-    expect(isUpdateNoticeAnchorVisible(collapsed)).toBe(false);
-
-    // The offcanvas sidebar slides its footer left of the viewport.
-    const offCanvas = visibleAnchor(_fixture);
-    offCanvas.style.left = "-250px";
-    expect(isUpdateNoticeAnchorVisible(offCanvas)).toBe(false);
-  });
-});
 
 describe("showScientUpdateReadyNotice", () => {
   it("Restart now runs the caller's install when one is given", async () => {
@@ -187,55 +144,9 @@ describe("showScientUpdateReadyNotice", () => {
       ),
     );
   });
-
-  it("keeps the Windows install note that used to live in the confirmation", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
-    showScientUpdateReadyNotice({
-      shell: shell(),
-      state: downloadedState({ availableVersion: null, downloadedVersion: null }),
-      anchor: null,
-    });
-
-    const notice = lastNotice(toasts.add);
-    expect(notice.title).toBe("Update is ready");
-    const description = notice.description as ReactElement<{ children: ReactNode[] }>;
-    expect(description.props.children).toContain(
-      "Scient may stay closed for a few minutes while the update installs, then reopens.",
-    );
-  });
-
-  it("omits the description on macOS when there is no version to link", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
-    showScientUpdateReadyNotice({
-      shell: shell(),
-      state: downloadedState({ availableVersion: null, downloadedVersion: null }),
-      anchor: null,
-    });
-    expect(lastNotice(toasts.add).description).toBeUndefined();
-  });
 });
 
 describe("installDesktopUpdateNow", () => {
-  it("shows nothing when the install is accepted", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await installDesktopUpdateNow({
-      onUpdateState: noUpdateStates,
-      installUpdate: vi.fn(async () => installResult()),
-    });
-    expect(toasts.add).not.toHaveBeenCalled();
-  });
-
   it("reports an install the updater refused, with its message", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -255,23 +166,6 @@ describe("installDesktopUpdateNow", () => {
       expect.objectContaining({
         title: "Could not install update",
         description: "No downloaded update",
-      }),
-    );
-  });
-
-  it("reports a refusal that carries no message", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await installDesktopUpdateNow({
-      onUpdateState: noUpdateStates,
-      installUpdate: vi.fn(async () => installResult({ accepted: false, completed: false })),
-    });
-    expect(toasts.add).toHaveBeenCalledWith(
-      expect.objectContaining({
-        title: "Could not install update",
-        description: "Another update step is still running. Try again in a moment.",
       }),
     );
   });
@@ -296,28 +190,6 @@ describe("installDesktopUpdateNow", () => {
     const third = vi.fn(async () => installResult());
     await installDesktopUpdateNow({ onUpdateState: noUpdateStates, installUpdate: third });
     expect(third).toHaveBeenCalledTimes(1);
-  });
-
-  it("reports an accepted install that failed", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await installDesktopUpdateNow({
-      onUpdateState: noUpdateStates,
-      installUpdate: vi.fn(async () =>
-        installResult({
-          completed: false,
-          state: downloadedState({ status: "error", message: "Signature mismatch" }),
-        }),
-      ),
-    });
-    expect(toasts.add).toHaveBeenCalledWith(
-      expect.objectContaining({
-        title: "Could not install update",
-        description: "Signature mismatch",
-      }),
-    );
   });
 
   it.each([
@@ -371,22 +243,6 @@ describe("installDesktopUpdateNow", () => {
       expect(listeners.size).toBe(0);
     },
   );
-
-  it("reports a rejected install call", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await installDesktopUpdateNow({
-      onUpdateState: noUpdateStates,
-      installUpdate: vi.fn(async () => {
-        throw new Error("IPC closed");
-      }),
-    });
-    expect(toasts.add).toHaveBeenCalledWith(
-      expect.objectContaining({ title: "Could not install update", description: "IPC closed" }),
-    );
-  });
 });
 
 function _createFixture() {

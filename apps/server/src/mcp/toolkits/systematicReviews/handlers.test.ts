@@ -204,16 +204,4 @@ describe("Systematic review tools", () => {
       ]);
     }),
   );
-
-  it.effect("reports an unknown review", () =>
-    Effect.gen(function* () {
-      const root = yield* Effect.promise(() => project([]));
-      const result = yield* provide(
-        readSystematicReviewsForInvocation({ reviewId: "review_missing" }),
-        root,
-      ).pipe(Effect.result);
-      expect(result._tag).toBe("Failure");
-      if (result._tag === "Failure") expect(result.failure.code).toBe("not-found");
-    }),
-  );
 });

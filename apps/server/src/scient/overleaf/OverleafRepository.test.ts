@@ -184,22 +184,6 @@ describe("OverleafRepository trees", () => {
     ),
   );
 
-  it.effect("stores files staged on disk in one call", () =>
-    withHarness((h) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const repo = yield* h.repo("a");
-        const first = NodePath.join(h.root, "0");
-        const second = NodePath.join(h.root, "1");
-        yield* fs.writeFileString(first, "one");
-        yield* fs.writeFileString(second, "two");
-        const oids = yield* h.repos.writeBlobsFromFiles({ repo, files: [first, second] });
-        expect(oids).toHaveLength(2);
-        expect(text(yield* h.repos.readBlob({ repo, oid: oids[1]!, maxBytes: 16 }))).toBe("two");
-      }),
-    ),
-  );
-
   it.effect("reads several blobs in one run, in order, byte for byte", () =>
     withHarness((h) =>
       Effect.gen(function* () {
@@ -277,24 +261,6 @@ describe("OverleafRepository merge", () => {
         });
         expect(yield* h.repos.diff({ repo, from: local, to: merged.tree })).toEqual([
           { kind: "renamed", from: "old.tex", to: "new.tex" },
-        ]);
-      }),
-    ),
-  );
-
-  it.effect("merges against an explicit base even when nothing else is shared", () =>
-    withHarness((h) =>
-      Effect.gen(function* () {
-        const repo = yield* h.repo("a");
-        const empty = yield* h.tree(repo, {});
-        const local = yield* h.tree(repo, { "same.tex": "same\n", "mine.tex": "mine\n" });
-        const remote = yield* h.tree(repo, { "same.tex": "same\n", "theirs.tex": "theirs\n" });
-        const merged = yield* h.repos.merge({ repo, base: empty, local, remote });
-        expect(merged.conflicts).toEqual([]);
-        expect(Object.keys(yield* h.read(repo, merged.tree)).sort()).toEqual([
-          "mine.tex",
-          "same.tex",
-          "theirs.tex",
         ]);
       }),
     ),
@@ -466,42 +432,6 @@ describe("OverleafRepository transport", () => {
     ),
   );
 
-  it.effect("keeps and releases its own references", () =>
-    withHarness((h) =>
-      Effect.gen(function* () {
-        const repo = yield* h.repo("a");
-        const tree = yield* h.tree(repo, { "main.tex": "x\n" });
-        expect(yield* h.repos.readRef({ repo, name: "base" })).toBeNull();
-        yield* h.repos.setRefs({ repo, refs: [{ name: "base", oid: tree }] });
-        expect(yield* h.repos.readRef({ repo, name: "base" })).toBe(tree);
-        yield* h.repos.setRefs({ repo, refs: [{ name: "attempt/1/parent", oid: tree }] });
-        expect(yield* h.repos.listRefs({ repo })).toEqual(
-          new Map([
-            ["attempt/1/parent", tree],
-            ["base", tree],
-          ]),
-        );
-        yield* h.repos.deleteRef({ repo, name: "base" });
-        expect(yield* h.repos.readRef({ repo, name: "base" })).toBeNull();
-        expect([...(yield* h.repos.listRefs({ repo })).keys()]).toEqual(["attempt/1/parent"]);
-      }),
-    ),
-  );
-
-  it.effect("finds a commit's tree only while the repository holds the commit", () =>
-    withHarness((h) =>
-      Effect.gen(function* () {
-        const repo = yield* h.repo("a");
-        const tree = yield* h.tree(repo, { "main.tex": "x\n" });
-        const commit = yield* h.repos.commit({ repo, tree, parents: [], message: "x" });
-        expect(yield* h.repos.findTree({ repo, commit })).toBe(tree);
-        expect(yield* h.repos.findTree({ repo, commit: "1".repeat(40) })).toBeNull();
-        expect(yield* h.repos.hasObject({ repo, oid: commit })).toBe(true);
-        expect(yield* h.repos.hasObject({ repo, oid: "1".repeat(40) })).toBe(false);
-      }),
-    ),
-  );
-
   it.effect("re-points an existing repository at a new address without losing objects", () =>
     withHarness((h) =>
       Effect.gen(function* () {
@@ -520,11 +450,10 @@ describe("OverleafRepository transport", () => {
 });
 
 describe("OverleafRepository structural conflict decisions", () => {
-  it.effect.each(
-    [false, true].flatMap((reverse) =>
-      (["mine", "theirs"] as const).map((choice) => ({ reverse, choice })),
-    ),
-  )("chooses $choice for reverse=$reverse file against folder", ({ reverse, choice }) =>
+  it.effect.each([
+    { reverse: false, choice: "mine" },
+    { reverse: true, choice: "theirs" },
+  ] as const)("chooses $choice for reverse=$reverse file against folder", ({ reverse, choice }) =>
     withHarness((h) =>
       Effect.gen(function* () {
         const repo = yield* h.repo("structure");

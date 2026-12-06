@@ -18,8 +18,7 @@ work. The full product suite also runs for documentation-only changes so every p
 is present and the repository cannot merge around its own branch policy.
 
 Release-note changes run the full lanes like any other change. The Web suite validates the
-shipped catalog (`releaseNotes/model.test.ts`) and renders it in Chromium
-(`ScientReleaseNotes.browser.test.tsx`).
+shipped catalog (`releaseNotes/model.test.ts`).
 
 For every pull request, merge-queue candidate (`merge_group`), and push to `main`, [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) runs these quality
 gates (a queue candidate or main push may reuse an exact earlier qualification, described below):

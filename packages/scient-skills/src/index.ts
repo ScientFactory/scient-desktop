@@ -37,7 +37,6 @@ export {
   MAX_RELEASE_BYTES,
   MAX_RELEASE_FILES,
   MAX_RESOURCE_BYTES,
-  parseSkillReleaseManifest,
   personalSkillReleaseFromFiles,
   readSkillResource,
 } from "./release.ts";

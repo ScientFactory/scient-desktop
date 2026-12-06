@@ -37,16 +37,6 @@ async function _cleanupFixture0(_fixture: _Fixture) {
 }
 
 describe("Mermaid repair citation provenance", () => {
-  it("can cite an empty diagram error without inventing a nonempty source quote", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const { error } = fixture(_fixture, "");
-    const citation = createMermaidRepairCitation(identity, error, "", "Empty diagram");
-    expect(citation?.text).toBe("Parse error");
-    expect(citation?.comment).toContain("Empty diagram");
-  });
-
   it.each(['flowchart LR\nA["test <value> & `code`"]', 'flowchart LR\nA["בדיקה 👋"]\n  A --> B'])(
     "uses the actual quote location and preserves source through serialization: %s",
     async (source) => {

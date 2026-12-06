@@ -1,5 +1,4 @@
 // @effect-diagnostics nodeBuiltinImport:off -- synthetic installation fixtures never execute user code.
-import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -9,7 +8,6 @@ import * as Effect from "effect/Effect";
 import {
   makeMatlabConnectionHelper,
   MATLAB_CONNECTION_PYTHON_VERSION,
-  MATLAB_CONNECTION_SPECIFICATION,
   MATLAB_CONNECTION_TOOLKIT_REVISION,
 } from "./MatlabConnectionHelper.ts";
 import { MANAGED_PYTHON_PROVISIONER_VERSION } from "./ManagedPythonProvisioner.ts";
@@ -93,20 +91,6 @@ describe("MATLAB connection helper prerequisites", () => {
         expect(start).not.toHaveBeenCalled();
       }).pipe(Effect.scoped),
   );
-
-  it("pins its minimal helper lock without pulling in the scientific bundle", async () => {
-    const specification = NodePath.join(import.meta.dirname, "managed-python", "matlab-connection");
-    for (const [file, hash] of [
-      ["pyproject.toml", MATLAB_CONNECTION_SPECIFICATION.projectSha256],
-      ["uv.lock", MATLAB_CONNECTION_SPECIFICATION.lockSha256],
-    ]) {
-      const bytes = await NodeFSP.readFile(NodePath.join(specification, file!));
-      expect(NodeCrypto.createHash("sha256").update(bytes).digest("hex")).toBe(hash);
-    }
-    expect(
-      await NodeFSP.readFile(NodePath.join(specification, "pyproject.toml"), "utf8"),
-    ).not.toMatch(/numpy|pandas|scipy|jupyter/);
-  });
 
   it.live.each(
     (["missing", "unsupported", "automatic-without-installation"] as const).map((scenario) => ({

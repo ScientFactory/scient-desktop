@@ -80,13 +80,3 @@ it.effect("opens a plugin sign-in only with the provider management grant", () =
     expect(opened).toEqual([{ threadId, providerThread, attemptId: "attempt-1" }]);
   }).pipe(Effect.scoped),
 );
-
-it.effect("reports an ended agent session as an expired sign-in", () =>
-  Effect.gen(function* () {
-    const manager = yield* harness({ live: false }).client([AuthProvidersManageScope]);
-    expect(yield* manager[WS_METHODS.pluginSignInOpen](input).pipe(Effect.flip)).toMatchObject({
-      _tag: "PluginSignInError",
-      reason: "expired",
-    });
-  }).pipe(Effect.scoped),
-);

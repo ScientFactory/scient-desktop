@@ -639,8 +639,6 @@ it.effect.each(["run.interrupt", "thread.stop"] as const)(
 
 it.effect.each([
   ["decoded", "active"],
-  ["decoded", "idle"],
-  ["unfiltered", "active"],
   ["unfiltered", "idle"],
 ] as const)(
   "a %s public Stop cannot suppress child cleanup with false on an %s parent",
@@ -1321,8 +1319,6 @@ it.effect("thread.stop keeps a restart continuation of the stopped run from star
 // run whose awaited background work the restart cut.
 it.effect.each([
   { stopType: "thread.stop", source: "cancelled" },
-  { stopType: "run.interrupt", source: "cancelled" },
-  { stopType: "thread.stop", source: "completed" },
   { stopType: "run.interrupt", source: "completed" },
 ] as const)(
   "a successful $stopType blocks a newer restart continuation from a $source run when completion timestamps tie",

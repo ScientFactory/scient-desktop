@@ -47,7 +47,7 @@ const EMPTY_ENTRY: LatexBuildStatus = {
   requesting: false,
 };
 
-export function latexBuildKey(target: LatexBuildTarget): string {
+function latexBuildKey(target: LatexBuildTarget): string {
   return `${target.environmentId}\0${target.cwd}\0${target.relativePath}`;
 }
 

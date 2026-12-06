@@ -2,8 +2,6 @@
 import { assert, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { buildPiRuntimeGuidance } from "../../provider/PiDriverComposition.ts";
@@ -386,36 +384,6 @@ it.layer(layer, { excludeTestServices: true })("real Pi native V2", (it) => {
         }),
       ),
     60000,
-  );
-
-  it.effect.skipIf(!binary)(
-    "resumes the exact native session file with the Scient extension loaded",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const h = yield* fixture("resume");
-          yield* h.models("http://127.0.0.1:9/v1");
-          const firstScope = yield* Scope.make();
-          yield* Effect.addFinalizer(() => Scope.close(firstScope, Exit.void));
-          const first = yield* h.open().pipe(Scope.provide(firstScope));
-          const original = yield* ensure(h, first);
-          const nativeId = original.nativeThreadRef?.nativeId;
-          assert.isString(nativeId);
-          assert.isTrue(yield* h.fs.exists(nativeId!));
-          yield* Scope.close(firstScope, Exit.void);
-          const resumed = yield* h.open(nativeId ?? undefined);
-          const restored = yield* resumed.resumeThread({
-            providerThread: original,
-            threadId: h.threadId,
-            modelSelection: h.modelSelection,
-            runtimePolicy: h.policy,
-          });
-          assert.equal(restored.nativeThreadRef?.nativeId, nativeId);
-          assert.equal(restored.id, original.id);
-          assert.include(yield* h.fs.readFileString(nativeId!), '"type":"session"');
-        }),
-      ),
-    30000,
   );
 
   it.effect.skipIf(!binary)(

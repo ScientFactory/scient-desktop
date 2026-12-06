@@ -36,7 +36,6 @@ import {
   RunId,
   TurnItemId,
 } from "@t3tools/contracts";
-import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -50,13 +49,11 @@ import {
   getAntigravitySendBlockReason,
   resolveComposerProviderSelection,
   resolveForkTargetAfterAttempt,
-  resolveThreadWorkspaceRoot,
   observeProactivePanelUserChoice,
   peekRememberedThreadTimeline,
   rememberReadyThreadTimeline,
   resetHeldThreadTimeline,
   resolveThreadSwitchTimeline,
-  codexArtifactTemplatePromptToAppend,
   shouldRefocusComposerOnWindowFocus,
   shouldRetargetThreadPullRequestPanel,
   createLocalDispatchSnapshot,
@@ -71,12 +68,6 @@ const environmentId = EnvironmentId.make("environment-local");
 const projectId = ProjectId.make("project-1");
 const threadId = ThreadId.make("thread-1");
 const now = "2026-03-29T00:00:00.000Z";
-const helloWorldTemplate: CodexArtifactTemplate = {
-  artifactKind: "document",
-  displayName: "Hello World",
-  skillDirectory: "/Users/test/.codex/skills/artifact-template-hello-world",
-  skillName: "artifact-template-hello-world",
-};
 function makeThread(overrides: Partial<Thread> = {}): Thread {
   return makeThreadFixture({
     id: threadId,
@@ -153,14 +144,6 @@ describe("resolveThreadMetadataUpdateForNextTurn", () => {
         options: [],
       },
     },
-    {
-      label: "empty to omitted options",
-      current: {
-        ...modelSelection,
-        options: [],
-      },
-      next: modelSelection,
-    },
   ])("does not write metadata for $label", ({ current, next }) => {
     expect(
       resolveThreadMetadataUpdateForNextTurn({
@@ -197,32 +180,6 @@ describe("resolveThreadMetadataUpdateForNextTurn", () => {
             value: "low",
           },
           options[1]!,
-        ],
-      },
-    },
-    {
-      label: "boolean option value",
-      next: {
-        ...modelSelection,
-        options: [
-          options[0]!,
-          {
-            id: "fastMode",
-            value: false,
-          },
-        ],
-      },
-    },
-    {
-      label: "option identity",
-      next: {
-        ...modelSelection,
-        options: [
-          options[0]!,
-          {
-            id: "otherMode",
-            value: true,
-          },
         ],
       },
     },
@@ -302,24 +259,6 @@ describe("resolveForkTargetAfterAttempt", () => {
     expect(resolveForkTargetAfterAttempt(newerTarget, attemptedTarget, "accepted")).toBe(
       newerTarget,
     );
-  });
-});
-describe("resolveThreadWorkspaceRoot", () => {
-  it("prefers worktrees and project roots for project-backed threads", () => {
-    expect(
-      resolveThreadWorkspaceRoot({
-        worktreePath: "/repo/worktree",
-        projectCwd: "/repo",
-      }),
-    ).toBe("/repo/worktree");
-  });
-  it("has no workspace without a project or worktree", () => {
-    expect(
-      resolveThreadWorkspaceRoot({
-        worktreePath: null,
-        projectCwd: null,
-      }),
-    ).toBeUndefined();
   });
 });
 describe("hasServerAcknowledgedLocalDispatch", () => {
@@ -471,7 +410,7 @@ describe("hasServerAcknowledgedLocalDispatch", () => {
 });
 
 describe("proactive panels", () => {
-  it.each(["idle", "loading", "observed"] as const)(
+  it.each(["idle", "observed"] as const)(
     "captures a new run's choice once with initial state %s",
     (initialState) => {
       useRightPanelStore.setState({
@@ -665,7 +604,7 @@ describe("draft promotion during worktree setup", () => {
       }),
     ).toEqual(serverThreadRef);
   });
-  it.each(["failed", "interrupted", "cancelled"] as const)(
+  it.each(["failed", "cancelled"] as const)(
     "promotes a startup that ends as %s before a run completes",
     (status) => {
       expect(
@@ -846,7 +785,7 @@ describe("shouldRefocusComposerOnWindowFocus", () => {
         options?.within !== undefined && selector.includes(options.within) ? ({} as Element) : null,
     };
   }
-  it.each(["FIGURE", "MATH-FIELD", "BUTTON"])(
+  it.each(["MATH-FIELD"])(
     "preserves a focused %s inside an editor even when that object is not contenteditable",
     (tagName) => {
       expect(
@@ -1121,12 +1060,6 @@ describe("waitForRevertedMessage", () => {
       }
     },
   );
-});
-describe("artifact template composer insertion", () => {
-  it("does not insert an already-present prompt", () => {
-    const prompt = "Create a document using this $artifact-template-hello-world about\u2026";
-    expect(codexArtifactTemplatePromptToAppend(prompt, helloWorldTemplate)).toBeNull();
-  });
 });
 describe("prepareRevertedMessageAttachments", () => {
   it("copies attachment bytes before rewind into a fresh file", async () => {

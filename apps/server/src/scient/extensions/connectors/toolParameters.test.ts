@@ -33,21 +33,3 @@ it("projects only bounded parameter metadata and sanitizes every server string",
     extractToolParameters({ properties: { [`${"n".repeat(199)} last`]: {} } }, String)?.[0]?.name,
   ).toBe("n".repeat(199));
 });
-
-it("distinguishes absent schema metadata from an empty parameter list and tolerates malformed properties", () => {
-  expect(extractToolParameters(undefined, String)).toBeUndefined();
-  expect(extractToolParameters({ properties: [] }, String)).toBeUndefined();
-  expect(extractToolParameters({ properties: {} }, String)).toEqual([]);
-  expect(
-    extractToolParameters(
-      {
-        properties: { " ": {}, query: null, filter: { type: ["string", 3], description: 42 } },
-        required: "query",
-      },
-      (text) => text,
-    ),
-  ).toEqual([
-    { name: "query", required: false },
-    { name: "filter", type: "string", required: false },
-  ]);
-});

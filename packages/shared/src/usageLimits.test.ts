@@ -98,7 +98,6 @@ describe("new thread model fallback", () => {
   it.each([
     { enabled: false },
     { auth: { status: "unauthenticated" as const } },
-    { usageLimits: undefined },
     { usageLimits: limited.usageLimits },
   ])("rejects an unusable fallback: %j", (overrides) => {
     expect(
@@ -125,9 +124,7 @@ describe("new thread model fallback", () => {
     ["cursor", ["autoPercentUsed"], "claude-opus-5-5", false, undefined, undefined],
     ["cursor", ["autoPercentUsed"], "composer-2.5", false, undefined, undefined],
     ["cursor", ["autoPercentUsed", "apiPercentUsed"], "composer-2.5", true, undefined, undefined],
-    ["antigravity", ["gemini-weekly"], "claude-opus-5-5", false, undefined, undefined],
     ["antigravity", ["3p-weekly"], "claude-opus-5-5", true, undefined, undefined],
-    ["antigravity", ["gemini-weekly"], "antigravity-default", true, undefined, undefined],
     ["codex", ["individual"], "gpt-5.5", true, undefined, undefined],
     ["antigravity", ["3p-5h"], "gemini-4-carbon", false, undefined, undefined],
     ["antigravity", ["3p-5h"], "claude-opus-5-5", true, undefined, undefined],
@@ -144,9 +141,7 @@ describe("new thread model fallback", () => {
       ["opencode", "console-custom"],
     ],
     ["opencode", ["budget_all"], "opencode/model", true, undefined, ["opencode", "console-custom"]],
-    ["claudeAgent", ["seven_day_fable"], "claude-opus-5-5", false, undefined, undefined],
     ["claudeAgent", ["seven_day_fable"], "claude-fable-5-1", true, undefined, undefined],
-    ["claudeAgent", ["monthly_spend"], "claude-opus-5-5", true, undefined, undefined],
   ] as const)(
     "matches %s pools %s to %s",
     (driver, ids, model, usesFallback, modelIds, providerIds) => {

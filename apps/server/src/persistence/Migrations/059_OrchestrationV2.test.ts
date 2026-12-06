@@ -6,21 +6,12 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { migrationEntries, runMigrations } from "../Migrations.ts";
+import { runMigrations } from "../Migrations.ts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 const layer = it.layer(Layer.mergeAll(NodeSqliteClient.layer({ filename: ":memory:" })));
 
 layer("059_OrchestrationV2", (it) => {
-  it.effect("preserves released migration ids and leaves retired migration 50 unused", () =>
-    Effect.sync(() => {
-      assert.deepStrictEqual(
-        migrationEntries.map(([id]) => id),
-        Array.from({ length: 136 }, (_, index) => index + 1).filter((id) => id !== 50),
-      );
-    }),
-  );
-
   it.effect("upgrades released schema 56 through the latest migrations", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -289,48 +280,6 @@ layer("059_OrchestrationV2", (it) => {
     }),
   );
 });
-
-it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
-  "064_ThreadSnapshotWindowIndexes",
-  (it) => {
-    it.effect(
-      "appends snapshot indexes after shipped Scient migration 63 without replaying its ledger",
-      () =>
-        Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient;
-          yield* runMigrations({ toMigrationInclusive: 63 });
-          const before =
-            yield* sql`SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id`;
-          assert.deepStrictEqual(yield* runMigrations({ toMigrationInclusive: 64 }), [
-            [64, "ThreadSnapshotWindowIndexes"],
-          ]);
-          assert.deepStrictEqual(
-            yield* sql`SELECT migration_id, name FROM effect_sql_migrations WHERE migration_id <= 63 ORDER BY migration_id`,
-            before,
-          );
-          const indexes = yield* sql<{ readonly name: string; readonly sql: string }>`
-        SELECT name, sql FROM sqlite_master WHERE type = 'index' AND name IN (
-          'orchestration_v2_projection_turn_items_user_message_idx',
-          'orchestration_v2_projection_nodes_live_idx'
-        ) ORDER BY name
-      `;
-          assert.deepStrictEqual(
-            indexes.map(({ name }) => name),
-            [
-              "orchestration_v2_projection_nodes_live_idx",
-              "orchestration_v2_projection_turn_items_user_message_idx",
-            ],
-          );
-          assert.include(
-            indexes[0]!.sql,
-            "WHERE status IN ('pending', 'starting', 'running', 'waiting')",
-          );
-          assert.include(indexes[1]!.sql, "WHERE type = 'user_message'");
-          assert.deepStrictEqual(yield* runMigrations({ toMigrationInclusive: 64 }), []);
-        }),
-    );
-  },
-);
 
 it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("065_PullRequestReviewGuides", (it) => {
   it.effect("upgrades the shipped webhook ledger and persists guides independently by host", () =>

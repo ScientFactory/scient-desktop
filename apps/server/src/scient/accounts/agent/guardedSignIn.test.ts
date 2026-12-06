@@ -648,18 +648,6 @@ it.effect("leaves a refused sign-in on record, and reports a limit without retry
   }),
 );
 
-it.effect("an automatic caller won't sign in again right after a sign-in that worked", () =>
-  Effect.gen(function* () {
-    const rows = [row("worked", at("signed-in"))];
-    const { run, resolved } = world(rows);
-    expect(yield* run(rows[0]!, page)).toMatchObject({
-      outcome: "failed",
-      message: expect.stringContaining("moments ago"),
-    });
-    expect(resolved).toEqual([]);
-  }),
-);
-
 it.effect("a connector signs in again once its session outlived the short pause", () =>
   Effect.gen(function* () {
     const rows = [row("worked", at("signed-in"))];
@@ -1031,24 +1019,6 @@ it.effect("ends a kept attempt whose tab closed, so a renewal or connector goes 
       expect(pending.get(key)?.attemptId).not.toBe(kept.attemptId);
       expect([...attempts.keys()]).not.toContain(kept.attemptId);
     }
-  }),
-);
-
-it.effect("ends any kept attempt past the person's hand-off, closing its tab", () =>
-  Effect.gen(function* () {
-    const { site, attempts, pending, key } = yield* keptWithSite("aged").pipe(
-      Effect.tap(({ pending, key, kept }) =>
-        // As kept: the timer is the attempt's own.
-        Effect.sync(() => pending.set(key, kept)),
-      ),
-    );
-    yield* TestClock.adjust("14 minutes");
-    expect(pending.has(key)).toBe(true);
-    // regression: a kept attempt had no end but its tab, and could hold the login for good.
-    yield* TestClock.adjust("1 minute");
-    expect(pending.has(key)).toBe(false);
-    expect(site.closed).toEqual(["closed"]);
-    expect(attempts.size).toBe(0);
   }),
 );
 

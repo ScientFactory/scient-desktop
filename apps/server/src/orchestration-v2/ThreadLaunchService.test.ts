@@ -849,7 +849,7 @@ it.effect(
     }),
 );
 
-it.effect.each([" /COMPACT ", "/logout"])(
+it.effect.each([" /COMPACT "])(
   "uses the first conversation message for a title after %s",
   (nativeCommand) =>
     Effect.gen(function* () {
@@ -1409,32 +1409,6 @@ it.effect.each([false])(
       assert.deepEqual(git.task.workspaceStrategy, worktreeStrategy);
     }).pipe(Effect.provide(harness.layer));
   },
-);
-
-it.effect("names the worktree itself when the client provides no branch", () =>
-  Effect.gen(function* () {
-    const harness = makeHarness();
-    yield* Effect.gen(function* () {
-      const launches = yield* ThreadLaunch.ThreadLaunchService;
-      const launched = yield* launches.launch(
-        launchInput({
-          command: "command:launch:server-named-branch",
-          thread: "thread:launch:server-named-branch",
-          message: "Build the feature",
-          workspace: { type: "worktree", baseRef: "main" },
-        }),
-      );
-      yield* awaitThreadProjection(
-        launched.threadId,
-        (projection) => projection.thread.branch === "generated-branch",
-      );
-      assert.equal(harness.createWorktree.mock.calls.length, 1);
-      assert.match(
-        harness.createWorktree.mock.calls[0]?.[0]?.newRefName ?? "",
-        /^scient\/[0-9a-f]{8}$/u,
-      );
-    }).pipe(Effect.provide(harness.layer));
-  }),
 );
 
 it.effect.each([

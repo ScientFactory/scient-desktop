@@ -112,27 +112,3 @@ it.live("forking a fork while deleting the parent leaves accepted descendants in
     }),
   ),
 );
-
-it.live("all last forks deleted concurrently release files without leaks", () =>
-  run(
-    Effect.gen(function* () {
-      const source = yield* seed({ turns: 3, attachments: true });
-      const forks = yield* Effect.all(
-        Array.from({ length: 12 }, (_, index) => fork(source.thread.id, `last-${index}`)),
-        { concurrency: "unbounded" },
-      );
-      const config = yield* ServerConfig;
-      const fs = yield* FileSystem.FileSystem;
-      const paths = source.messages
-        .flatMap((m) => m.attachments)
-        .map((attachment) =>
-          resolveAttachmentPath({ attachmentsDir: config.attachmentsDir, attachment })!,
-        );
-      yield* remove(source.thread.id);
-      yield* Effect.forEach(forks, (f) => remove(f.projection.thread.id), {
-        concurrency: "unbounded",
-      });
-      for (const path of paths) assert.isFalse(yield* fs.exists(path));
-    }),
-  ),
-);

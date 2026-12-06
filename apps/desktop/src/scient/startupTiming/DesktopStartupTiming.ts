@@ -21,7 +21,7 @@ export type LaunchKind = "first-after-install" | "first-after-update" | "later" 
  * settings) comes either from a build older than the record or from a first launch that stopped
  * before its backend was ready, so the kind is unknown.
  */
-export function classifyLaunch(input: {
+function classifyLaunch(input: {
   readonly lastStartedVersion: string | null;
   readonly appVersion: string;
   readonly ranBefore: boolean;
@@ -83,7 +83,7 @@ export class DesktopStartupTiming extends Context.Service<
   }
 >()("@t3tools/desktop/scient/startupTiming/DesktopStartupTiming") {}
 
-export const makeStartupTiming = (input: {
+const makeStartupTiming = (input: {
   readonly launchKind: LaunchKind;
   readonly platform: NodeJS.Platform;
   readonly architecture: string;

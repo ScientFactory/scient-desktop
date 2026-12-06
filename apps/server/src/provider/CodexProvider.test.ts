@@ -315,15 +315,6 @@ it("marks the most preferred available model as default", () => {
   );
 });
 
-it("prefers Sol 6.1 over Astra 6 when both are available", () => {
-  const models = applyPreferredCodexDefaultModel([
-    { slug: "gpt-6-astra", name: "GPT 6 Astra", isCustom: false, capabilities: null },
-    { slug: "gpt-6.1-sol", name: "GPT 6.1 Sol", isCustom: false, capabilities: null },
-  ]);
-
-  assert.deepStrictEqual(models.find((model) => model.isDefault)?.slug, "gpt-6.1-sol");
-});
-
 it("ranks qualified Codex models while preserving their wire ids", () => {
   const models = applyPreferredCodexDefaultModel([
     {

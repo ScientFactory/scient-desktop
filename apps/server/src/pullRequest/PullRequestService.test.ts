@@ -883,37 +883,6 @@ it.effect("keeps healthy author options and marks a failed repository as incompl
 );
 
 it.effect.each(["labels", "authors"] as const)(
-  "reports %s filter-option failures instead of returning an empty answer",
-  (kind) =>
-    Effect.gen(function* () {
-      const service = yield* makeService({
-        projects: [
-          project({
-            id: "p1",
-            title: "broken",
-            workspaceRoot: "/a",
-            repository: "pingdotgg/broken",
-          }),
-        ],
-        providers: [
-          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-            listRepositoryLabels: () => Effect.fail(requestFailed),
-            searchRepositoryAuthors: () => Effect.fail(requestFailed),
-          }),
-        ],
-      });
-
-      const error = yield* Effect.flip(service.filterOptions({ kind }));
-
-      expect(error).toMatchObject({
-        _tag: "PullRequestOperationError",
-        operation: "filterOptions",
-        detail: requestFailed.detail,
-      });
-    }),
-);
-
-it.effect.each(["labels", "authors"] as const)(
   "prefers unusable-host guidance when every %s option search fails",
   (kind) =>
     Effect.gen(function* () {

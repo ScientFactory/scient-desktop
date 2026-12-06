@@ -158,7 +158,7 @@ const REFRESH_AHEAD_MS = 24 * 60 * 60 * 1000;
  * is cancelled (open SSE streams included). A full connector answers busy
  * instead of queueing.
  */
-export const MAX_IN_FLIGHT_PER_CONNECTOR = 32;
+const MAX_IN_FLIGHT_PER_CONNECTOR = 32;
 /** Days a removed connector can still be brought back with Undo. */
 const REMOVED_HISTORY_DAYS = 30;
 const MAX_SERVER_NAME_BASE = 44;

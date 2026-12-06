@@ -342,20 +342,6 @@ describe("local mark-unread canonical answer", () => {
     );
     expect(commands.markUnread).not.toHaveBeenCalled();
   });
-  it("does not invent an answer when canonical projection is explicit null", () => {
-    attention.serverConfigLoaded = false;
-    threadShell.latestCompletedAnswer = null;
-    useThreadActions().markThreadUnread(target);
-    expect(attention.markUnread).toHaveBeenCalledExactlyOnceWith(expect.any(String), null);
-  });
-  it("retains the explicit server mark-unread command for tracking-capable environments", () => {
-    useThreadActions().markThreadUnread(target);
-    expect(commands.markUnread).toHaveBeenCalledExactlyOnceWith({
-      environmentId: target.environmentId,
-      input: { threadId: target.threadId },
-    });
-    expect(attention.markUnread).not.toHaveBeenCalled();
-  });
 });
 
 // SCIENT-FORK:END

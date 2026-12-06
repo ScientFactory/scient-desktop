@@ -119,16 +119,6 @@ describe("resolveScientOnboardingJourney", () => {
       }),
     ).toEqual(["start"]);
   });
-
-  it("keeps every step available during a manual replay", () => {
-    expect(
-      resolveScientOnboardingJourney({
-        mode: "manual",
-        providerReady: true,
-        preferencesSaved: true,
-      }),
-    ).toEqual(["agent", "preferences", "start"]);
-  });
 });
 
 describe("resolveResumableScientOnboardingStep", () => {

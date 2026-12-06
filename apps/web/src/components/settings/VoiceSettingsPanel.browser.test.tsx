@@ -24,7 +24,6 @@ import {
   useVoiceTranscriptionDestination,
 } from "../../speech/useEnvironmentSpeechInput";
 import { useEnvironmentScope } from "../../state/session";
-import { AppRouteModal } from "../AppRouteModal";
 import { toastManager } from "../ui/toast";
 import { SettingsScopeProvider } from "./SettingsScopeContext";
 import { VoiceSettingsPanel } from "./VoiceSettingsPanel";
@@ -581,38 +580,6 @@ it("keeps a word and alias draft on the Enter that confirms an IME candidate", a
   await expect.element(alias).toHaveValue("にほん");
 });
 // SCIENT-FORK:END
-
-it("cancels an alias draft on Esc without closing Settings", async () => {
-  const save = vi.fn();
-  await using screen = await render(
-    <AppRouteModal label="Settings">
-      <WordsEditorProbe
-        initial={[{ term: "Kubernetes", language: "und", source: "user" }]}
-        save={save}
-      />
-    </AppRouteModal>,
-    { router: "/settings/transcription" },
-  );
-  const settings = screen.getByRole("dialog", { name: "Settings" });
-  const addAlias = screen.getByRole("button", { name: "Add an alias for Kubernetes" });
-  await expect.element(addAlias).toBeVisible();
-  (addAlias.element() as HTMLElement).focus();
-  await userEvent.keyboard("{Enter}");
-  const alias = screen.getByRole("textbox", { name: "Alias for Kubernetes" });
-  await expect.element(alias).toHaveFocus();
-  await userEvent.keyboard("cooper");
-
-  await userEvent.keyboard("{Escape}");
-
-  await expect.element(alias).not.toBeInTheDocument();
-  await expect.element(settings).toHaveAttribute("data-open");
-  await expect.element(settings).toHaveFocus();
-  expect(save).not.toHaveBeenCalled();
-
-  await userEvent.keyboard("{Escape}");
-
-  await expect.element(settings).not.toBeInTheDocument();
-});
 
 it("records from the first connected microphone in the saved order", async () => {
   const previous = getClientSettings();

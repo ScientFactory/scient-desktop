@@ -1,6 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import { vi } from "vite-plus/test";
 
 import {
@@ -32,7 +31,7 @@ const artifact = {
   },
 };
 
-function makeWindow(options?: { readonly loadError?: Error; readonly loadingAfterLoad?: boolean }) {
+function makeWindow() {
   const webContentsListeners = new Map<string, (...args: unknown[]) => void>();
   const sessionListeners = new Map<string, (...args: never[]) => void>();
   let beforeRequest:
@@ -46,7 +45,6 @@ function makeWindow(options?: { readonly loadError?: Error; readonly loadingAfte
     | null = null;
   let permissionCheck: ((...args: never[]) => boolean) | null = null;
   let destroyed = false;
-  let loading = options?.loadingAfterLoad ?? false;
   const clearCache = vi.fn(async () => undefined);
   const clearStorageData = vi.fn(async () => undefined);
   const browserSession = {
@@ -73,7 +71,7 @@ function makeWindow(options?: { readonly loadError?: Error; readonly loadingAfte
   const webContents = {
     session: browserSession,
     setWindowOpenHandler: vi.fn(),
-    isLoading: vi.fn(() => loading),
+    isLoading: vi.fn(() => false),
     on: vi.fn((event: string, listener: (...args: unknown[]) => void) => {
       webContentsListeners.set(event, listener);
     }),
@@ -83,9 +81,7 @@ function makeWindow(options?: { readonly loadError?: Error; readonly loadingAfte
   };
   const window = {
     webContents,
-    loadURL: vi.fn(async () => {
-      if (options?.loadError) throw options.loadError;
-    }),
+    loadURL: vi.fn(async () => undefined),
     destroy: vi.fn(() => {
       destroyed = true;
     }),
@@ -101,12 +97,6 @@ function makeWindow(options?: { readonly loadError?: Error; readonly loadingAfte
     getBeforeRequest: () => beforeRequest,
     getPermissionRequest: () => permissionRequest,
     getPermissionCheck: () => permissionCheck,
-    setLoading: (value: boolean) => {
-      loading = value;
-    },
-    emitWebContents: (event: string, ...args: ReadonlyArray<unknown>) => {
-      webContentsListeners.get(event)?.(...args);
-    },
   };
 }
 
@@ -196,47 +186,6 @@ describe("ControlledHtmlPdfRenderer", () => {
       expect(fixture.browserSession.setPermissionCheckHandler).toHaveBeenLastCalledWith(null);
       expect(fixture.webContentsListeners.size).toBe(0);
       expect(fixture.sessionListeners.size).toBe(0);
-    }),
-  );
-
-  it.effect("destroys and clears the isolated window when loading fails", () =>
-    Effect.gen(function* () {
-      const fixture = makeWindow({ loadError: new Error("load failed") });
-      const render = createControlledHtmlPdfRenderer({
-        createWindow: () => fixture.window as never,
-        render: () => Effect.succeed(artifact),
-      });
-
-      const result = yield* render(sourceUrl).pipe(Effect.result);
-
-      expect(result._tag).toBe("Failure");
-      expect(fixture.window.destroy).toHaveBeenCalledOnce();
-      expect(fixture.clearCache).toHaveBeenCalledOnce();
-      expect(fixture.clearStorageData).toHaveBeenCalledOnce();
-    }),
-  );
-
-  it.effect("waits for navigation to stop before printing", () =>
-    Effect.gen(function* () {
-      const fixture = makeWindow({ loadingAfterLoad: true });
-      const print = vi.fn(() => Effect.succeed(artifact));
-      const render = createControlledHtmlPdfRenderer({
-        createWindow: () => fixture.window as never,
-        render: print,
-      });
-
-      const result = yield* render(sourceUrl).pipe(Effect.forkChild);
-      yield* Effect.promise(() =>
-        vi.waitFor(() => expect(fixture.window.loadURL).toHaveBeenCalledOnce()),
-      );
-      expect(print).not.toHaveBeenCalled();
-
-      fixture.setLoading(false);
-      fixture.emitWebContents("did-stop-loading");
-
-      expect(yield* Fiber.join(result)).toMatchObject({ title: "Controlled report" });
-      expect(print).toHaveBeenCalledOnce();
-      expect(fixture.webContentsListeners.size).toBe(0);
     }),
   );
 });

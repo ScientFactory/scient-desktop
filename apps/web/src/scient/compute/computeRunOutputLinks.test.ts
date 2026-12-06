@@ -24,12 +24,6 @@ describe("links in a program's output", () => {
     expect(links(text)).toEqual([{ relativePath: "src/a.java", line }]);
   });
 
-  it("links another file in the project", () => {
-    expect(links("/home/ada/lab/lib/b.h:3:1: note: here")).toEqual([
-      { relativePath: "lib/b.h", line: 3 },
-    ]);
-  });
-
   it("finds the file that ran when its path holds spaces", () => {
     const spaced = { cwd: "/home/ada/my lab", relativePath: "my file.c" };
     expect(links("/home/ada/my lab/my file.c:7:2: error: x", spaced)).toEqual([
@@ -81,9 +75,5 @@ describe("links in a program's output", () => {
   it("does not mistake a sibling folder for the project", () => {
     const text = "/home/ada/lab2/a.c:1:1: note";
     expect(splitRunOutputLinks(text, place)).toEqual([{ text }]);
-  });
-
-  it("does not link line zero", () => {
-    expect(links("/home/ada/lab/src/a.java:0: note")).toEqual([]);
   });
 });

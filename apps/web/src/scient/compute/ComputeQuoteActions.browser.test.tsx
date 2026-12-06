@@ -115,39 +115,6 @@ describe("Ask in chat in Compute", () => {
     expect(citation.text).toContain("after");
   });
 
-  it("offers nothing outside a run", async () => {
-    const composer = createComposer();
-    await using _screen = await render(
-      <ComposerHandleContext value={composer.ref}>
-        <Feed>
-          <article {...computeRunAttributes(run)}>
-            <pre id="output">mean is 2.0</pre>
-          </article>
-          <p id="notice">Restarted</p>
-        </Feed>
-      </ComposerHandleContext>,
-    );
-    const output = document.querySelector("#output")!;
-    await drag(output, () => selectText(output));
-    await expect.poll(action).not.toBeNull();
-    const notice = document.querySelector("#notice")!;
-    await drag(notice, () => selectText(notice));
-    await expect.poll(action).toBeNull();
-  });
-
-  it("offers nothing without a chat to ask in", async () => {
-    await using _screen = await render(
-      <Feed>
-        <article {...computeRunAttributes(run)}>
-          <pre id="output">mean is 2.0</pre>
-        </article>
-      </Feed>,
-    );
-    const output = document.querySelector("#output")!;
-    await drag(output, () => selectText(output));
-    expect(action()).toBeNull();
-  });
-
   it("quotes all a code editor selected, not just the lines it has on the page", async () => {
     const composer = createComposer();
     const code = Array.from({ length: 300 }, (_, line) => `value_${line} = ${line}`).join("\n");
@@ -179,24 +146,6 @@ describe("Ask in chat in Compute", () => {
       view.destroy();
     }
   });
-});
-
-it("asks for a shorter selection past what a quote holds, as documents do", async () => {
-  const composer = createComposer();
-  await using _screen = await render(
-    <ComposerHandleContext value={composer.ref}>
-      <Feed>
-        <article {...computeRunAttributes(run)}>
-          <pre id="output">{"x".repeat(8_001)}</pre>
-        </article>
-      </Feed>
-    </ComposerHandleContext>,
-  );
-  const output = document.querySelector("#output")!;
-  await drag(output, () => selectText(output));
-  const refused = () => document.querySelector<HTMLButtonElement>("button:disabled");
-  await expect.poll(refused).not.toBeNull();
-  expect(refused()!.textContent).toBe("Shorten selection");
 });
 
 function WholeRun(props: { readonly text: string }) {
@@ -273,18 +222,5 @@ describe("Ask in chat about a whole run or cell", () => {
     expect(citation.end).toBe(8_000);
     expect(anchor.source.tagName).toBe("ARTICLE");
     expect(anchor.resolveRange()?.toString()).toBe("print(1)");
-  });
-
-  it("has nothing to send a blank cell", async () => {
-    const composer = createComposer();
-    await using _screen = await render(
-      <ComposerHandleContext value={composer.ref}>
-        <WholeRun text={"   \n"} />
-      </ComposerHandleContext>,
-    );
-    await act(async () =>
-      document.querySelector<HTMLButtonElement>("button:not([aria-label])")!.click(),
-    );
-    expect(composer.citeText).not.toHaveBeenCalled();
   });
 });

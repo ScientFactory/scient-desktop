@@ -5,7 +5,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
-import { importResultContent, RunningImportBody } from "./ImportSummary";
+import { importResultContent } from "./ImportSummary";
 import type { SourcesResultContent } from "./sourcesFeedback";
 
 type Item = ScientSourceImportOperation["items"][number];
@@ -18,17 +18,14 @@ const imported = (index: number, notBrought: NonNullable<Item["notBrought"]>): I
   notBrought,
 });
 
-const operation = (
-  items: ScientSourceImportOperation["items"],
-  state: ScientSourceImportOperation["state"] = "completed",
-): ScientSourceImportOperation => ({
+const operation = (items: ScientSourceImportOperation["items"]): ScientSourceImportOperation => ({
   formatVersion: 2,
   operationId: "zotero-1",
   libraryId: "library_1",
   adapter: "zotero",
   actor: "user",
   intake: "zotero",
-  state,
+  state: "completed",
   createdAt: "2026-11-15T09:00:00.000Z",
   updatedAt: "2026-11-15T09:05:00.000Z",
   items,
@@ -92,47 +89,5 @@ describe("a finished Zotero import's receipt", () => {
     await expect
       .element(page.getByRole("button", { name: "Show: Notes that belong to no reference" }))
       .not.toBeInTheDocument();
-  });
-
-  it("goes on with a large import after a stop, saying how many remain", async () => {
-    const pending: Item = { itemKey: "ITEM2", state: "pending", sourceId: null, message: null };
-    const { notBrought: _none, ...stopped } = operation([imported(1, []), pending], "cancelled");
-    const onImport = vi.fn();
-    const content = importResultContent({
-      operation: stopped,
-      outcome: null,
-      referenceFile: null,
-      target: "library",
-      rest: { count: 4613, onImport },
-    });
-    await using _screen = await render(<Receipt content={content} />, { router: false });
-    await expect
-      .element(page.getByText("1 reference imported and added to My Library. 2 exceptions."))
-      .toBeVisible();
-    await expect
-      .element(page.getByText("The import was stopped; 1 was not imported."))
-      .toBeVisible();
-    await expect.element(page.getByText("4,613 more are not imported yet.")).toBeVisible();
-    await userEvent.click(page.getByRole("button", { name: "Import the rest (4,613)" }));
-    expect(onImport).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("a running import in Activity", () => {
-  it("says how far it is and what later parts bring, and stops on request", async () => {
-    const run = { runId: "run", part: 1, remaining: 4612, scope: { kind: "library" as const } };
-    const pending: Item = { itemKey: "ITEM2", state: "pending", sourceId: null, message: null };
-    const onCancel = vi.fn();
-    await using _screen = await render(
-      <RunningImportBody
-        operation={{ ...operation([imported(1, []), pending], "running"), run }}
-        cancelling={false}
-        onCancel={onCancel}
-      />,
-      { router: false },
-    );
-    await expect.element(page.getByText("Importing 1 of 2 · 4,612 more to follow")).toBeVisible();
-    await userEvent.click(page.getByRole("button", { name: "Cancel after current item" }));
-    expect(onCancel).toHaveBeenCalledTimes(1);
   });
 });

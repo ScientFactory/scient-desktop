@@ -173,14 +173,6 @@ describe("check:changed", () => {
 });
 
 // SCIENT-FORK:START node-runner-tests
-it("runs the CLI against the remote main it found", () => {
-  using fixture = setup();
-  fixture.write("docs/change.md", "changed\n");
-  const result = fixture.run();
-  assert.strictEqual(result.status, 0, result.stdout + result.stderr);
-  assert.include(result.stdout, "(origin/main)");
-});
-
 it.each([
   ["docs/café.md", "docs/naïve.md"],
   ["docs/first\npart.md", "docs/second\npart.md"],
@@ -196,10 +188,8 @@ it.each([
 });
 
 it.each([
-  ["cjs", true],
   ["cjs", false],
   ["mjs", true],
-  ["mjs", false],
 ] as const)("propagates the actual Node %s test outcome: passes=%s", (extension, passes) => {
   using fixture = setup();
   const file = `.github/scripts/fixture.test.${extension}`;

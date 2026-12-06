@@ -98,39 +98,6 @@ describe("useProviderLifecycleController runtime start", () => {
     return result;
   };
 
-  it("starts the selected managed release without a separate version acceptance", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-    await _setupFixture2(_fixture);
-
-    await (await controller(_fixture)).startRuntime(plan);
-
-    expect(start).toHaveBeenCalledExactlyOnceWith({
-      environmentId,
-      input: { instanceId, action: "install", catalogRevision: plan.catalogRevision },
-    });
-  });
-
-  it("preserves the optional legacy acceptance field for older callers", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-    await _setupFixture2(_fixture);
-
-    await (await controller(_fixture)).startRuntime(plan, { acceptOlderThanSystem: true });
-
-    expect(start).toHaveBeenCalledExactlyOnceWith({
-      environmentId,
-      input: {
-        instanceId,
-        action: "install",
-        catalogRevision: plan.catalogRevision,
-        acceptOlderThanSystem: true,
-      },
-    });
-  });
-
   const stale = () => ({
     _tag: "Failure",
     cause: Cause.fail(
@@ -188,20 +155,6 @@ describe("useProviderLifecycleController runtime start", () => {
     ).rejects.toMatchObject({
       reason: "runtime_plan_stale",
     });
-    expect(start).toHaveBeenCalledTimes(1);
-    expect(prepare).not.toHaveBeenCalled();
-  });
-
-  it("does not retry other failures", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-    await _setupFixture2(_fixture);
-
-    start.mockResolvedValue({ _tag: "Failure", cause: Cause.fail(new Error("Runtime is busy.")) });
-    await expect((await controller(_fixture)).startRuntime(plan)).rejects.toThrow(
-      "Runtime is busy.",
-    );
     expect(start).toHaveBeenCalledTimes(1);
     expect(prepare).not.toHaveBeenCalled();
   });

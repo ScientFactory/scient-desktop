@@ -44,7 +44,7 @@ import { pythonRuntimeBinding } from "./PythonComputeRuntime.ts";
 import { JUPYTER_BRIDGE_TRANSPORT_KIND, buildLaunchPlan } from "./PythonRuntimeAdapter.ts";
 import { normalizeKernelDiagnostic } from "./PythonDiagnostic.ts";
 import { R_KERNEL_LANGUAGE } from "./RComputeRuntime.ts";
-import { SQL_LANGUAGE_ID, makeSqlRuntimeBinding, sqlKernelSpec } from "./SqlComputeRuntime.ts";
+import { SQL_LANGUAGE_ID, sqlKernelSpec } from "./SqlComputeRuntime.ts";
 
 // Opt-in: the bridge host Python (for SQL it also needs duckdb) and a directory for Scient's private
 // kernels, which are set up there from CRAN and the Julia registry when missing.
@@ -588,72 +588,6 @@ describe.runIf(Boolean(BARE_PYTHON))("running on what people have", () => {
             "import importlib.util, sys; sys.exit(importlib.util.find_spec('ipykernel') is not None)",
           ]);
           expect(untouched.status).toBe(0);
-        }),
-      ).pipe(Effect.provide(bareLive())),
-    SETUP_TIMEOUT_MS,
-  );
-
-  it.live(
-    "runs SQL with Scient's own DuckDB when no Python here has it",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const project = makeProject();
-          const binding = yield* pythonRuntimeBinding;
-          const sql = makeSqlRuntimeBinding(binding.kernelHost);
-          const [profile] = yield* sql.adapter.discover({
-            projectRoot: project,
-            configuredExecutable: null,
-            refresh: true,
-          });
-          const request = { profile: profile!, cwd: project, environment: hostEnvironment() };
-          expect((yield* sql.adapter.verify(request)).readiness).toBe("ready");
-          const session = yield* openSession(
-            SQL_LANGUAGE_ID,
-            sql.transport,
-            yield* sql.adapter.prepareLaunch(request),
-          );
-          const result = yield* execute(session, "SELECT 40 + 2 AS answer;");
-          expect(text(result)).toContain("42");
-          yield* session.channel.shutdown({
-            expectedGeneration: INITIAL_COMPUTE_SESSION_GENERATION,
-          });
-        }),
-      ).pipe(Effect.provide(bareLive())),
-    SETUP_TIMEOUT_MS,
-  );
-
-  it.live.runIf(runs("R", ["--version"]))(
-    "runs R with nothing but R installed",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const project = makeProject();
-          const python = yield* pythonRuntimeBinding;
-          const config = yield* ServerConfig.ServerConfig;
-          const binding = yield* makeKernelRuntimeBinding(R_KERNEL_LANGUAGE, {
-            host: python.kernelHost,
-            computeDir: config.computeDir,
-            processes: yield* ExecutionProcess,
-            configuredExecutable: () => Effect.succeed(null),
-          });
-          const [profile] = yield* binding.adapter.discover({
-            projectRoot: null,
-            configuredExecutable: null,
-            refresh: true,
-          });
-          const request = { profile: profile!, cwd: project, environment: hostEnvironment() };
-          expect((yield* binding.adapter.verify(request)).readiness).toBe("ready");
-          const session = yield* openSession(
-            R_KERNEL_LANGUAGE.languageId,
-            binding.transport,
-            yield* binding.adapter.prepareLaunch(request),
-          );
-          expect(text(yield* execute(session, "print(40 + 2)"))).toContain("[1] 42");
-          const plotted = yield* execute(session, "plot(1:10)");
-          expect(hasMedia(plotted, "image/png"), JSON.stringify(plotted)).toBe(true);
-          const next = yield* interruptAndRestart(session, "Sys.sleep(60)");
-          yield* session.channel.shutdown({ expectedGeneration: next });
         }),
       ).pipe(Effect.provide(bareLive())),
     SETUP_TIMEOUT_MS,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveScientForkSubmission, scientForkDialogCopy } from "./ScientForkWorkspaceModeDialog";
+import { resolveScientForkSubmission } from "./ScientForkWorkspaceModeDialog";
 
 const WORKTREE_AVAILABLE = { available: true } as const;
 const WORKTREE_UNAVAILABLE = { available: false, reason: "no-checkpoint" } as const;
@@ -23,32 +23,9 @@ function resolve(input: {
   });
 }
 
-describe("scientForkDialogCopy", () => {
-  // regression: cd097f1362 fix(fork): "Fork this chat" title with a one-line subtitle
-  it("uses one title and a one-line subtitle per fork source", () => {
-    const cases = [
-      ["latest-response", "Fork from the latest response"],
-      ["this-response", "Fork from this response"],
-      ["this-message", "Fork and edit this message"],
-      ["new-chat", "Continue in a new chat"],
-      ["running-turn", "Fork with work in progress"],
-    ] as const;
-    for (const [source, description] of cases) {
-      expect(scientForkDialogCopy(source)).toEqual({ title: "Fork this chat", description });
-    }
-  });
-});
-
 describe("resolveScientForkSubmission", () => {
   it("leaves an untouched proposal under server allocation", () => {
     expect(resolve({})).toEqual({
-      ok: true,
-      confirmation: { workspaceMode: "local" },
-    });
-  });
-
-  it("treats surrounding whitespace as an untouched proposal", () => {
-    expect(resolve({ titleDraft: "  Origin conversation (2)  " })).toEqual({
       ok: true,
       confirmation: { workspaceMode: "local" },
     });

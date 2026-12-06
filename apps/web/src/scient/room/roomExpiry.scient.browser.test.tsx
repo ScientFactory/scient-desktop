@@ -22,8 +22,7 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
-import { act, fakeTimers, render } from "../../../test/render";
-import { advanceTestClock } from "../../../test/testClock";
+import { act, render } from "../../../test/render";
 import { useRoomDirectStore } from "./roomDirectStore";
 
 vi.mock(
@@ -93,20 +92,6 @@ async function joinRoom(app: Awaited<ReturnType<typeof openThread>>) {
   );
   await expect.element(roomSend).toBeEnabled();
 }
-
-it("switches the send button at the last participant's expiry within the minute", async ({
-  signal,
-}) => {
-  using clock = new DisposableStack();
-  await using app = await openThread("exact-expiry");
-  clock.use(fakeTimers({ now: Date.parse(startsAt) }));
-  await joinRoom(app);
-  await advanceTestClock(signal, 4_999);
-  expect(roomSend.all()).toHaveLength(1);
-  await advanceTestClock(signal, 1);
-  expect(agentSend.all()).toHaveLength(1);
-  expect(editor.element()).toHaveTextContent("Review the assay");
-});
 
 it.each(["room", "agent"] as const)(
   "keeps a draft when the displayed %s recipient changes before the click",

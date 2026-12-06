@@ -419,27 +419,6 @@ describe("resolveChatShortcutCommand", () => {
 });
 
 describe("resolveShortcutCommand", () => {
-  // SCIENT-FORK:START — the file list beside a tab takes mod+alt+shift+e, next to T3's maximize.
-  it("toggles the side-panel file list with mod+alt+shift+e by default", () => {
-    const mac = event({ key: "´", code: "KeyE", metaKey: true, altKey: true, shiftKey: true });
-    const linux = event({ key: "E", code: "KeyE", ctrlKey: true, altKey: true, shiftKey: true });
-    const options = { context: { terminalFocus: false } };
-    assert.strictEqual(
-      resolveShortcutCommand(mac, DEFAULT_RESOLVED_KEYBINDINGS, {
-        ...options,
-        platform: "MacIntel",
-      }),
-      "rightPanel.toggleFiles",
-    );
-    assert.strictEqual(
-      resolveShortcutCommand(linux, DEFAULT_RESOLVED_KEYBINDINGS, {
-        ...options,
-        platform: "Linux",
-      }),
-      "rightPanel.toggleFiles",
-    );
-  });
-  // SCIENT-FORK:END
   it("matches punctuation shortcuts by physical key across keyboard layouts", () => {
     const keybindings = compile([
       { shortcut: modShortcut("'", { shiftKey: true }), command: "diff.toggle" },

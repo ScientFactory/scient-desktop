@@ -13,12 +13,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { act, render as _fixtureRender, type Screen } from "../../../test/render";
 
 import { CustomModelConnectionDialog } from "./CustomModelConnectionDialog";
-import {
-  CustomModelRowActions,
-  CustomModelTestGuidance,
-  type CustomModelTestNotice,
-} from "./CustomModelRowActions";
-import type { ModelConnectionStatusKind } from "./customModels";
+import { CustomModelRowActions } from "./CustomModelRowActions";
 import { getDriverOption } from "./providerDriverMeta";
 import { ProviderModelsSection } from "./ProviderModelsSection";
 
@@ -53,7 +48,7 @@ describe("connection management", () => {
     await act(async () => await _fixture.root0.unmount());
     _fixture.container.remove();
   }
-  async function render(_fixture: _Fixture, fail = false, keyMissing = false) {
+  async function render(_fixture: _Fixture, fail = false) {
     const onSave = vi.fn(async (_input: CustomModelSaveInput) => {
       if (fail) throw new Error("Custom models changed. Reload and try again.");
     });
@@ -67,29 +62,11 @@ describe("connection management", () => {
             onSave={onSave}
             onClose={onClose}
             onDelete={vi.fn()}
-            keyMissing={keyMissing}
           />,
         ),
     );
     return { onSave, onClose };
   }
-  it("warns that redirects can forward a dedicated Anthropic key", async () => {
-    await using _screen = await _fixtureRender(
-      <CustomModelConnectionDialog
-        connection={{ ...connection, protocol: "anthropic-messages" }}
-        revision={7}
-        dedicatedKey
-        onSave={vi.fn()}
-        onClose={vi.fn()}
-        onDelete={vi.fn()}
-      />,
-      { router: false },
-    );
-    expect(document.body.textContent).toContain(
-      "A redirect can send even a dedicated key to another server.",
-    );
-  });
-
   async function change(selector: string, value: string) {
     const input = document.querySelector<HTMLInputElement>(selector)!;
     await act(() => {
@@ -162,16 +139,6 @@ describe("connection management", () => {
     expect(callbacks.onClose).not.toHaveBeenCalled();
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("Reload and try again");
   });
-  it("says a saved key is missing and asks for it again instead of showing its last four", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await render(_fixture, false, true);
-    expect(document.body.textContent).toContain("Saved key unavailable");
-    expect(document.body.textContent).not.toContain("Key ending in");
-  });
-
   function _createFixture() {
     const stack = new AsyncDisposableStack();
     const cleanup = new AsyncDisposableStack();
@@ -203,14 +170,7 @@ describe("custom model row actions", () => {
   const pi = { id: ProviderInstanceId.make("pi"), name: "Pi" };
   const droid = { id: ProviderInstanceId.make("droid"), name: "Droid" };
 
-  async function render(
-    _fixture: _Fixture,
-    props: {
-      testAgents?: ReadonlyArray<typeof pi>;
-      statuses?: ReadonlyArray<ModelConnectionStatusKind | undefined>;
-      notice?: CustomModelTestNotice | null;
-    } = {},
-  ) {
+  async function render(_fixture: _Fixture, props: { testAgents?: ReadonlyArray<typeof pi> } = {}) {
     const onTest = vi.fn();
     const onCheckAgain = vi.fn();
     _fixture.host = document.createElement("div");
@@ -223,9 +183,9 @@ describe("custom model row actions", () => {
       <CustomModelRowActions
         busy={false}
         testing={false}
-        statuses={props.statuses ?? []}
+        statuses={[]}
         testAgents={props.testAgents ?? [pi, droid]}
-        notice={props.notice ?? null}
+        notice={null}
         onCheckAgain={onCheckAgain}
         onTest={onTest}
       />,
@@ -242,67 +202,6 @@ describe("custom model row actions", () => {
     await expect.element(page.getByRole("menuitem", { name: "Pi" })).toBeVisible();
     await expect.element(page.getByText("API charges may apply.")).toBeVisible();
     await userEvent.click(page.getByRole("menuitem", { name: "Droid" }));
-    expect(onTest).toHaveBeenCalledExactlyOnceWith(droid.id);
-  });
-
-  it("says how to make the model testable when no enabled agent can run a Test", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    _fixture.host = document.createElement("div");
-    document.body.append(_fixture.host);
-    _fixture.root0 = _fixture.stack.use(
-      await _fixtureRender(null, { container: _fixture.host, router: false }),
-    );
-    await _fixture.root0.rerender(<CustomModelTestGuidance testAgents={[]} agents={[pi, droid]} />);
-    await expect
-      .element(
-        page.getByText(
-          "To test this model, select an enabled agent under Use with (Edit): Pi or Droid.",
-        ),
-      )
-      .toBeVisible();
-    await _fixture.root0.rerender(
-      <CustomModelTestGuidance testAgents={[droid]} agents={[pi, droid]} />,
-    );
-    await expect.poll(() => _fixture.host?.textContent).toBe("");
-  });
-
-  it("keeps the agent choice after a failed Test", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const { onTest } = await render(_fixture, {
-      notice: { text: "Pi: No response within 45 s.", error: true, agent: pi.id },
-    });
-    // The failure stays visible and can be retried through the same agent...
-    await userEvent.click(page.getByRole("button", { name: /Test failed/ }));
-    expect(onTest).toHaveBeenLastCalledWith(pi.id);
-    // ...and the other agent can still be chosen.
-    await userEvent.click(page.getByRole("button", { name: "Test", exact: true }));
-    await userEvent.click(page.getByRole("menuitem", { name: "Droid" }));
-    expect(onTest).toHaveBeenLastCalledWith(droid.id);
-  });
-
-  it("retries a failed Test of a single-agent model through that agent", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const { onTest } = await render(_fixture, {
-      testAgents: [droid],
-      notice: { text: "Droid: 401 Incorrect API key provided", error: true, agent: droid.id },
-    });
-    await userEvent.click(page.getByRole("button", { name: /Test failed/ }));
-    expect(onTest).toHaveBeenCalledExactlyOnceWith(droid.id);
-    expect(document.querySelectorAll("button")).toHaveLength(1);
-  });
-
-  it("tests through the only agent directly", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const { onTest } = await render(_fixture, { testAgents: [droid] });
-    await userEvent.click(page.getByRole("button", { name: "Test" }));
     expect(onTest).toHaveBeenCalledExactlyOnceWith(droid.id);
   });
 

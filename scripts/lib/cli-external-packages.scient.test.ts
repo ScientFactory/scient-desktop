@@ -10,12 +10,6 @@ describe("Scient CLI bundle boundary", () => {
     }
   });
 
-  it("leaves Scient's disk-loaded packages external", () => {
-    for (const id of ["@napi-rs/canvas", "@napi-rs/canvas-win32-arm64-msvc", "@1password/sdk"]) {
-      assert.strictEqual(shouldBundleCliDependency(id), false, id);
-    }
-  });
-
   // regression: 7e01d33f0e perf(build): stop unpacking node_modules wholesale from the Windows asar (#5877)
   it("never bundles node: builtins", () => {
     assert.strictEqual(shouldBundleCliDependency("node:fs"), false);

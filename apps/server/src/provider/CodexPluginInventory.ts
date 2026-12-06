@@ -49,7 +49,7 @@ const CODEX_MCP_SERVER_PAGE_LIMIT = 100;
 /** Bounds starting the app-server and one mutation request. */
 const CODEX_ACTION_TIMEOUT = Duration.seconds(30);
 /** Workspace plugin listings that may run at once per instance, each with its own app-server. */
-export const CODEX_WORKSPACE_LISTING_CONCURRENCY = 2;
+const CODEX_WORKSPACE_LISTING_CONCURRENCY = 2;
 /** Bounds a misbehaving cursor; 1000 configured servers is far past any real setup. */
 const CODEX_MCP_SERVER_MAX_PAGES = 10;
 /** How long Codex keeps its sign-in callback listener open. */
@@ -288,7 +288,7 @@ export const requestCodexMcpServers = Effect.fn("requestCodexMcpServers")(functi
  * Runs one inventory request, bounded, without letting it fail. `undefined`
  * means "not listed completely this time", which keeps the last inventory.
  */
-export const optionalCodexInventory = <A, E, R>(
+const optionalCodexInventory = <A, E, R>(
   label: string,
   request: Effect.Effect<A, E, R>,
 ): Effect.Effect<A | undefined, never, R> =>

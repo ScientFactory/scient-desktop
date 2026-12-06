@@ -209,12 +209,12 @@ export async function resolveNativeFilePublicationHelperPath(
 }
 
 /** How long a pass is used before it is checked again, in the background. */
-export const HELPER_RECHECK_MS = 10 * 60_000;
+const HELPER_RECHECK_MS = 10 * 60_000;
 /**
  * How long a refusal stands before an ordinary ask checks again. On Windows a check launches
  * PowerShell, so without it every save would wait for one before being refused.
  */
-export const HELPER_REFUSAL_RECHECK_MS = 60_000;
+const HELPER_REFUSAL_RECHECK_MS = 60_000;
 interface HelperCheck {
   readonly result: Promise<string | undefined>;
   /** Holds every caller until it settles. */

@@ -55,9 +55,9 @@ export const ompStartFailedDetail = (target: OmpTarget): string =>
  */
 const OMP_VERSION_PROBE_TIMEOUT = "20 seconds";
 // rpc-ui, not rpc: only it gives the agent its `ask` tool, and the UI requests it sends are the same.
-export const OMP_RPC_ARGS = ["--mode", "rpc-ui", "--approval-mode", "yolo"] as const;
+const OMP_RPC_ARGS = ["--mode", "rpc-ui", "--approval-mode", "yolo"] as const;
 
-export const ompRpcArgs = (
+const ompRpcArgs = (
   sessionDir?: string,
   extraArgs: ReadonlyArray<string> = [],
 ): ReadonlyArray<string> => [

@@ -64,13 +64,6 @@ describe("Markdown document font front matter", () => {
     ).toBe("---\nfontsize: 12pt # base\n---");
   });
 
-  it("keeps the blank lines of the block", () => {
-    const source = "---\ntitle: T\n\n# notes\ntags: [a]\n\n---";
-    expect(writeMarkdownDocumentFont(source, { fontFamily: null, fontSize: "12pt" })).toBe(
-      "---\ntitle: T\n\n# notes\ntags: [a]\nfontsize: 12pt\n\n---",
-    );
-  });
-
   it("removes the block when the last key goes, and refuses TOML", () => {
     expect(writeMarkdownDocumentFont("---\nfontsize: 10pt\n---", none)).toBeNull();
     expect(

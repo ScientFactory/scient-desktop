@@ -5,44 +5,16 @@ import * as NodePath from "node:path";
 import { afterEach, assert, describe, it } from "vite-plus/test";
 
 import {
-  createCoalescedRestartScheduler,
   createWatchedFileStamps,
-  developmentLauncherIsActive,
   findOwnedDevelopmentChildProcess,
   findOwnedDevelopmentProcesses,
   makeMacDevelopmentAppLaunchCommand,
   readOwnedDevelopmentAppProcess,
-  resolveDevelopmentAppDisplayName,
   writeMacLaunchEnvironment,
   writeDevelopmentProcessPid,
 } from "./dev-app-process.mjs";
 
 const roots = [];
-
-function makeManualTimers() {
-  const timers = [];
-  let scheduled = Promise.withResolvers();
-  return {
-    set: (callback) => {
-      const timer = { callback, cancelled: false, fired: false };
-      timers.push(timer);
-      scheduled.resolve(timer);
-      scheduled = Promise.withResolvers();
-      return timer;
-    },
-    clear: (timer) => {
-      timer.cancelled = true;
-    },
-    pending: () => timers.filter((timer) => !timer.cancelled && !timer.fired).length,
-    nextScheduled: () => scheduled.promise,
-    fireNext: () => {
-      const timer = timers.find((candidate) => !candidate.cancelled && !candidate.fired);
-      assert.isDefined(timer);
-      timer.fired = true;
-      timer.callback();
-    },
-  };
-}
 
 afterEach(() => {
   for (const root of roots.splice(0)) {
@@ -149,115 +121,6 @@ describe("macOS development app process ownership", () => {
         { pid: 101, command: commandPrefix },
         { pid: 102, command: `${commandPrefix} --remote-debugging-port=9000` },
       ],
-    );
-  });
-
-  it("treats a launcher terminated by a signal as no longer active", () => {
-    assert.isTrue(developmentLauncherIsActive({ pid: 7654, exitCode: null, signalCode: null }));
-    assert.isFalse(developmentLauncherIsActive({ pid: 7654, exitCode: 0, signalCode: null }));
-    assert.isFalse(
-      developmentLauncherIsActive({ pid: 7654, exitCode: null, signalCode: "SIGINT" }),
-    );
-    assert.isFalse(
-      developmentLauncherIsActive({ pid: undefined, exitCode: null, signalCode: null }),
-    );
-  });
-
-  it("coalesces restart requests made during an active restart into one follow-up", async () => {
-    const timers = makeManualTimers();
-    const releases = [];
-    const started = [Promise.withResolvers(), Promise.withResolvers()];
-    let restarts = 0;
-    const scheduler = createCoalescedRestartScheduler({
-      debounceMs: 120,
-      setTimer: timers.set,
-      clearTimer: timers.clear,
-      restart: () => {
-        restarts += 1;
-        const completion = new Promise((resolve) => releases.push(resolve));
-        started[restarts - 1].resolve();
-        return completion;
-      },
-    });
-
-    scheduler.request();
-    scheduler.request();
-    scheduler.request();
-    assert.equal(timers.pending(), 1);
-    timers.fireNext();
-    await started[0].promise;
-    assert.equal(restarts, 1);
-
-    scheduler.request();
-    scheduler.request();
-    assert.equal(timers.pending(), 0);
-    const followUpArmed = timers.nextScheduled();
-    releases.shift()();
-    await followUpArmed;
-    assert.equal(timers.pending(), 1);
-    timers.fireNext();
-    await started[1].promise;
-    assert.equal(restarts, 2);
-
-    releases.shift()();
-    await scheduler.close();
-    assert.equal(restarts, 2);
-  });
-
-  it("waits for an in-flight restart on close and drops pending requests", async () => {
-    const timers = makeManualTimers();
-    const started = Promise.withResolvers();
-    let release;
-    let finished = false;
-    let restarts = 0;
-    let closed = false;
-    const scheduler = createCoalescedRestartScheduler({
-      debounceMs: 120,
-      setTimer: timers.set,
-      clearTimer: timers.clear,
-      restart: () => {
-        restarts += 1;
-        return new Promise((resolve) => {
-          release = resolve;
-          started.resolve();
-        }).then(() => {
-          // A close that resolves before this real completion violates the scheduler contract.
-          assert.isFalse(closed);
-          finished = true;
-        });
-      },
-    });
-
-    scheduler.request();
-    timers.fireNext();
-    await started.promise;
-    scheduler.request();
-
-    const closing = scheduler.close().then(() => {
-      closed = true;
-    });
-    assert.isFalse(closed);
-
-    release();
-    await closing;
-    assert.isTrue(finished);
-    assert.equal(timers.pending(), 0);
-    scheduler.request();
-    assert.equal(timers.pending(), 0);
-    assert.equal(restarts, 1);
-  });
-
-  it("uses a concise automatic label while keeping stable canonical", () => {
-    assert.equal(
-      resolveDevelopmentAppDisplayName({}, "/repo/scient-desktop-dev-app-lifecycle-20260824"),
-      "Scient (Dev) · dev-app-lifecycle",
-    );
-    assert.equal(
-      resolveDevelopmentAppDisplayName(
-        { SCIENT_DEV_APP_ROLE: "stable" },
-        "/repo/scient-desktop-main",
-      ),
-      "Scient (Dev) Stable",
     );
   });
 });

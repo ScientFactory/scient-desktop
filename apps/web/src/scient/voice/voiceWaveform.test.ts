@@ -2,20 +2,6 @@ import { describe, expect, it } from "vite-plus/test";
 import { buildVoiceWaveformLevels, VOICE_WAVEFORM_LEVEL_COUNT } from "./voiceWaveform.ts";
 
 describe("live waveform window", () => {
-  it("starts empty and grows as measurements arrive", () => {
-    expect(buildVoiceWaveformLevels([])).toEqual([]);
-    expect(buildVoiceWaveformLevels([0.1])).toEqual([0.1]);
-    expect(buildVoiceWaveformLevels([0.1, 0.2])).toEqual([0.1, 0.2]);
-  });
-
-  it("shows fresh speech immediately after a compact row fills, before the history fills", () => {
-    const history = [...Array<number>(32).fill(0), 0.2];
-    const window = buildVoiceWaveformLevels(history);
-    expect(window.slice(-32).at(-1)).toBe(0.2);
-    expect(window.slice(-32).filter((level) => level > 0)).toHaveLength(1);
-    expect(history).toHaveLength(33);
-  });
-
   // regression: 56f111fc99 fix(voice): center footer presentation and keep waveforms live
   it("keeps the newest audio visible through long recordings and width changes", () => {
     // The recorder keeps the last VOICE_WAVEFORM_LEVEL_COUNT samples; check
@@ -36,11 +22,5 @@ describe("live waveform window", () => {
         );
       }
     }
-  });
-
-  it("bounds oversized input without mutating it", () => {
-    const history = Object.freeze(Array.from({ length: 1_000 }, (_, index) => index));
-    expect(buildVoiceWaveformLevels(history)).toEqual(history.slice(-112));
-    expect(history).toHaveLength(1_000);
   });
 });

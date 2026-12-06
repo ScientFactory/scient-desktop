@@ -28,10 +28,7 @@ import {
   assistedClaudeConnectionMethods,
   makeClaudeInstanceConnectionActions,
 } from "../../scient/providerLifecycle/ClaudeConnectionActions.ts";
-export {
-  assistedClaudeConnectionMethods,
-  invalidateClaudeCapabilitiesAfterAccountChange,
-} from "../../scient/providerLifecycle/ClaudeConnectionActions.ts";
+export { assistedClaudeConnectionMethods } from "../../scient/providerLifecycle/ClaudeConnectionActions.ts";
 // SCIENT-FORK:END
 import { makeClaudeManagedRuntimeResolution } from "../../scient/providerLifecycle/ClaudeManagedRuntimeActions.ts";
 import { makeClaudeVoiceTranscriptCorrection } from "../../scient/voice/ClaudeVoiceTranscriptCorrection.ts";

@@ -100,7 +100,7 @@ const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
 
 // SCIENT-FORK:START — a draft's reserved id does not exist yet, and asking the server for it
 // would mark the thread deleted before its first send creates it.
-export function useActiveRunStop(
+function useActiveRunStop(
   ref: ScopedThreadRef | null,
   shell: EnvironmentThreadShell | null,
 ): RunStopPresentation | null {

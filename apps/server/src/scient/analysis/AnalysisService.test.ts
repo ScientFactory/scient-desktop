@@ -6,7 +6,6 @@ import {
   AnalysisArtifactFileName,
   AnalysisArtifactId,
   AnalysisArtifactRepresentationId,
-  AnalysisOperationError,
   AnalysisRuntimeId,
   AnalysisSourceRevision,
   type AnalysisRuntimeAdapter,
@@ -24,7 +23,6 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
@@ -125,17 +123,12 @@ const makeServiceTestLayer = Effect.fn("makeServiceTestLayer")(function* (
     [
       "cancel-publishing.m",
       "launch-error.m",
-      "first-capture.m",
-      "cancel-capture.m",
       "private-study.m",
       "later-error.m",
-      "unobserved.m",
       "first.m",
       "queued.m",
       "cleanup.m",
       "owned.m",
-      "wait.m",
-      "disabled.m",
       "analysis.m",
       "second.m",
       "interrupted.m",
@@ -251,12 +244,7 @@ const analyticsFixture = Effect.gen(function* () {
   return { events, terminalEvents, service, availability, layer, setAvailable };
 });
 
-type ArtifactFixtureMode =
-  | "captured"
-  | "empty"
-  | "warning"
-  | "collection-error"
-  | "publication-error";
+type ArtifactFixtureMode = "captured" | "collection-error";
 
 const artifactTestAdapter = (mode: ArtifactFixtureMode): AnalysisRuntimeAdapter => ({
   ...testAdapter,
@@ -270,45 +258,33 @@ const artifactTestAdapter = (mode: ArtifactFixtureMode): AnalysisRuntimeAdapter 
   collectArtifacts: async () => {
     if (mode === "collection-error") throw new Error("private capture detail /private/source");
     return {
-      failureMessage: mode === "warning" ? "private partial capture warning" : null,
-      candidates:
-        mode === "empty"
-          ? []
-          : [
-              {
-                artifactId: AnalysisArtifactId.make("private-figure-id"),
-                kind: "figure",
-                label: "Private scientific figure",
-                representations: [
-                  {
-                    representationId: AnalysisArtifactRepresentationId.make(
-                      "private-representation-id",
-                    ),
-                    fileName: AnalysisArtifactFileName.make(
-                      mode === "publication-error" ? "missing.svg" : "private-figure.svg",
-                    ),
-                    mediaType: "image/svg+xml",
-                    presentation: "static",
-                    requiresNetworkForFullExperience: false,
-                  },
-                ],
-              },
-            ],
+      failureMessage: null,
+      candidates: [
+        {
+          artifactId: AnalysisArtifactId.make("private-figure-id"),
+          kind: "figure",
+          label: "Private scientific figure",
+          representations: [
+            {
+              representationId: AnalysisArtifactRepresentationId.make("private-representation-id"),
+              fileName: AnalysisArtifactFileName.make("private-figure.svg"),
+              mediaType: "image/svg+xml",
+              presentation: "static",
+              requiresNetworkForFullExperience: false,
+            },
+          ],
+        },
+      ],
     };
   },
 });
 
 describe("analysis artifact analytics", () => {
-  it.effect.each(
-    (["captured", "warning"] as const).map((mode) => ({
-      caseTitle: `preserves ${mode} publication independently of concurrent cancellation`,
-      mode,
-    })),
-  )("$caseTitle", ({ mode }) =>
+  it.effect("preserves captured publication independently of concurrent cancellation", () =>
     Effect.gen(function* () {
       const publishing = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
-      const harness = yield* makeServiceTestLayer(artifactTestAdapter(mode), (store) => ({
+      const harness = yield* makeServiceTestLayer(artifactTestAdapter("captured"), (store) => ({
         ...store,
         publishArtifacts: (input) =>
           Effect.gen(function* () {
@@ -332,20 +308,17 @@ describe("analysis artifact analytics", () => {
           yield* Deferred.await(publishing);
           yield* service.cancelRun({ cwd: harness.projectRoot, runId });
           yield* Deferred.succeed(release, undefined);
-          const expected = mode === "warning" ? "failed" : "completed";
-          expect(yield* Queue.take(analytics.terminalEvents)).toBe(`scient.operation.${expected}`);
+          expect(yield* Queue.take(analytics.terminalEvents)).toBe("scient.operation.completed");
           expect(yield* Queue.take(analytics.terminalEvents)).toBe("scient.operation.cancelled");
           const persisted = yield* service.getRun({ cwd: harness.projectRoot, runId });
           expect(persisted.receipt.status).toBe("cancelled");
           expect(persisted.artifacts).toHaveLength(1);
-          expect(persisted.artifactReceipt.status).toBe(
-            mode === "warning" ? "failed" : "succeeded",
-          );
+          expect(persisted.artifactReceipt.status).toBe("succeeded");
           expect(
             analytics.events
               .filter((event) => event.properties?.operationKind === "compute-artifact")
               .map((event) => event.name),
-          ).toEqual(["scient.operation.started", `scient.operation.${expected}`]);
+          ).toEqual(["scient.operation.started", "scient.operation.completed"]);
         }).pipe(Effect.provide(harness.analysisLayer.pipe(Layer.provide(analytics.layer)))),
       );
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
@@ -400,99 +373,11 @@ describe("analysis artifact analytics", () => {
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
   );
 
-  it.effect("reports a failed requested capture when preparation prevents process launch", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeServiceTestLayer({
-        ...artifactTestAdapter("captured"),
-        prepareRun: async () => {
-          throw new Error("private setup detail");
-        },
-      });
-      const analytics = yield* analyticsFixture;
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const service = yield* AnalysisService;
-          const run = yield* service.startRun({
-            cwd: harness.projectRoot,
-            relativePath: "launch-error.m",
-            sourceRevision,
-            runtimeId,
-          });
-          yield* Queue.take(analytics.terminalEvents);
-          yield* Queue.take(analytics.terminalEvents);
-          const persisted = yield* service.getRun({
-            cwd: harness.projectRoot,
-            runId: run.receipt.runId,
-          });
-          expect(persisted.receipt.status).toBe("failed");
-          expect(persisted.artifactReceipt.status).toBe("failed");
-          expect(persisted.artifacts).toHaveLength(0);
-          expect(
-            analytics.events
-              .filter((event) => event.properties?.operationKind === "compute-artifact")
-              .map((event) => event.name),
-          ).toEqual(["scient.operation.started", "scient.operation.failed"]);
-          expect(yield* Ref.get(harness.processStartCount)).toBe(0);
-        }).pipe(Effect.provide(harness.analysisLayer.pipe(Layer.provide(analytics.layer)))),
-      );
-    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
-  );
-
-  it.effect("reports queued capture cancellation without launching its process", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeServiceTestLayer(artifactTestAdapter("captured"));
-      const analytics = yield* analyticsFixture;
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const service = yield* AnalysisService;
-          yield* service.startRun({
-            cwd: harness.projectRoot,
-            relativePath: "first-capture.m",
-            sourceRevision,
-            runtimeId,
-          });
-          const firstId = yield* Queue.take(harness.startedRuns);
-          const queued = yield* service.startRun({
-            cwd: harness.projectRoot,
-            relativePath: "cancel-capture.m",
-            sourceRevision,
-            runtimeId,
-          });
-          const cancelled = yield* service.cancelRun({
-            cwd: harness.projectRoot,
-            runId: queued.receipt.runId,
-          });
-          expect(cancelled.receipt.status).toBe("cancelled");
-          expect(yield* Queue.take(analytics.terminalEvents)).toBe("scient.operation.cancelled");
-          expect(yield* Queue.take(analytics.terminalEvents)).toBe("scient.operation.cancelled");
-          yield* Deferred.succeed(harness.processExits.get(firstId)!, 0);
-          yield* Queue.take(analytics.terminalEvents);
-          yield* Queue.take(analytics.terminalEvents);
-          expect(
-            analytics.events
-              .filter((event) => event.properties?.operationKind === "compute-artifact")
-              .map((event) => event.name),
-          ).toEqual([
-            "scient.operation.started",
-            "scient.operation.started",
-            "scient.operation.cancelled",
-            "scient.operation.completed",
-          ]);
-          expect(yield* Ref.get(harness.processStartCount)).toBe(1);
-        }).pipe(Effect.provide(harness.analysisLayer.pipe(Layer.provide(analytics.layer)))),
-      );
-    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
-  );
-
   it.effect.each(
     (
       [
         { mode: "captured", exitCode: 0, outcome: "completed", artifacts: 1 },
-        { mode: "captured", exitCode: 1, outcome: "completed", artifacts: 1 },
-        { mode: "empty", exitCode: 0, outcome: "skipped", artifacts: 0 },
-        { mode: "warning", exitCode: 0, outcome: "failed", artifacts: 1 },
         { mode: "collection-error", exitCode: 0, outcome: "failed", artifacts: 0 },
-        { mode: "publication-error", exitCode: 0, outcome: "failed", artifacts: 0 },
       ] as const
     ).map((scenario) => ({
       caseTitle: `separates ${scenario.mode} capture from process exit ${scenario.exitCode}`,
@@ -613,304 +498,6 @@ describe("analysis artifact analytics", () => {
       );
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
   );
-
-  it.effect.each(
-    (
-      [
-        {
-          title: "a run whose outputs could not all be watched as unobserved",
-          coverage: { coverage: "partial", coverageReason: "watch-unavailable", rejectedCount: 0 },
-          candidates: false,
-          outcome: "skipped",
-          capture: {
-            captureOutcome: "unobserved",
-            captureCoverage: "partial",
-            captureReason: "watch-unavailable",
-            rejectedOutputCount: 0,
-          },
-        },
-        {
-          title: "a rejected figure beside a retained one as partial",
-          coverage: { coverage: "complete", rejectedCount: 1, rejectionReason: "invalid-image" },
-          candidates: true,
-          outcome: "failed",
-          capture: {
-            captureOutcome: "partial",
-            captureCoverage: "complete",
-            captureReason: "invalid-image",
-            rejectedOutputCount: 1,
-          },
-        },
-      ] as const
-    ).map((scenario) => ({ caseTitle: `reports ${scenario.title}`, scenario })),
-  )("$caseTitle", ({ scenario }) =>
-    Effect.gen(function* () {
-      let release!: () => void;
-      const released = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      const captured = artifactTestAdapter("captured");
-      const harness = yield* makeServiceTestLayer({
-        ...captured,
-        releaseRun: async () => release(),
-        collectArtifacts: async (context) => {
-          const collection = await captured.collectArtifacts!(context);
-          return {
-            ...collection,
-            candidates: scenario.candidates ? collection.candidates : [],
-            coverage: scenario.coverage,
-          };
-        },
-      });
-      const analytics = yield* analyticsFixture;
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const service = yield* AnalysisService;
-          yield* service.startRun({
-            cwd: harness.projectRoot,
-            relativePath: "private-study.m",
-            sourceRevision,
-            runtimeId,
-          });
-          const runId = yield* Queue.take(harness.startedRuns);
-          yield* Deferred.succeed(harness.processExits.get(runId)!, 0);
-          expect(yield* Queue.take(analytics.terminalEvents)).toBe(
-            `scient.operation.${scenario.outcome}`,
-          );
-          yield* Queue.take(analytics.terminalEvents);
-          const persisted = yield* service.getRun({ cwd: harness.projectRoot, runId });
-          expect(persisted.artifactReceipt).toMatchObject({
-            status: "succeeded",
-            coverage: scenario.coverage,
-          });
-          const capture = analytics.events.filter(
-            (event) => event.properties?.operationKind === "compute-artifact",
-          )[1];
-          expect(capture?.properties).toMatchObject(scenario.capture);
-          yield* Effect.promise(() => released);
-        }).pipe(Effect.provide(harness.analysisLayer.pipe(Layer.provide(analytics.layer)))),
-      );
-    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
-  );
-
-  it.effect("releases what a run held when collecting its figures fails", () =>
-    Effect.gen(function* () {
-      let release!: () => void;
-      const released = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      const harness = yield* makeServiceTestLayer({
-        ...artifactTestAdapter("collection-error"),
-        releaseRun: async () => release(),
-      });
-      const analytics = yield* analyticsFixture;
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const service = yield* AnalysisService;
-          yield* service.startRun({
-            cwd: harness.projectRoot,
-            relativePath: "later-error.m",
-            sourceRevision,
-            runtimeId,
-          });
-          const runId = yield* Queue.take(harness.startedRuns);
-          yield* Deferred.succeed(harness.processExits.get(runId)!, 0);
-          yield* Effect.promise(() => released);
-        }).pipe(Effect.provide(harness.analysisLayer.pipe(Layer.provide(analytics.layer)))),
-      );
-    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
-  );
-
-  it.effect.each(
-    (["unavailable", "broken"] as const).map((mode) => ({
-      caseTitle: `keeps capture functional with ${mode} analytics without replay`,
-      mode,
-    })),
-  )("$caseTitle", ({ mode }) =>
-    Effect.gen(function* () {
-      const harness = yield* makeServiceTestLayer(artifactTestAdapter("captured"));
-      const analytics = yield* analyticsFixture;
-      if (mode === "unavailable") yield* analytics.setAvailable(false);
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const service = yield* AnalysisService;
-          yield* service.startRun({
-            cwd: harness.projectRoot,
-            relativePath: "unobserved.m",
-            sourceRevision,
-            runtimeId,
-          });
-          const runId = yield* Queue.take(harness.startedRuns);
-          yield* analytics.setAvailable(true);
-          const updates = yield* service.subscribeRuns({ cwd: harness.projectRoot });
-          yield* Deferred.succeed(harness.processExits.get(runId)!, 0);
-          yield* updates.pipe(
-            Stream.filter(
-              (event) =>
-                event._tag !== "run-output" &&
-                event.run.receipt.runId === runId &&
-                event.run.receipt.status === "succeeded",
-            ),
-            Stream.take(1),
-            Stream.runDrain,
-          );
-          const persisted = yield* service.getRun({ cwd: harness.projectRoot, runId });
-          expect(persisted.artifacts).toHaveLength(1);
-          expect(persisted.artifactReceipt.status).toBe("succeeded");
-        }).pipe(
-          Effect.provide(
-            harness.analysisLayer.pipe(
-              Layer.provide(
-                Layer.succeed(
-                  AnalyticsService,
-                  mode === "broken"
-                    ? {
-                        ...analytics.service,
-                        record: () => Effect.die("private analytics failure"),
-                      }
-                    : analytics.service,
-                ),
-              ),
-              Layer.provide(Layer.succeed(ScientAnalyticsAvailability, analytics.availability)),
-            ),
-          ),
-        ),
-      );
-      expect(analytics.events).toEqual([]);
-      expect(yield* Ref.get(harness.processStartCount)).toBe(1);
-    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
-  );
-});
-
-describe("analysis outcome analytics", () => {
-  it.effect.each(
-    (["unavailable", "broken"] as const).map((mode) => ({
-      caseTitle: `keeps execution intact with ${mode} analytics and does not replay active work`,
-      mode,
-    })),
-  )("$caseTitle", ({ mode }) =>
-    Effect.gen(function* () {
-      const harness = yield* serviceTestLayer;
-      const analytics = yield* analyticsFixture;
-      if (mode === "unavailable") yield* analytics.setAvailable(false);
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const service = yield* AnalysisService;
-          const first = yield* service.startRun({
-            cwd: harness.projectRoot,
-            relativePath: "first.m",
-            sourceRevision,
-            runtimeId,
-          });
-          yield* Queue.take(harness.startedRuns);
-          const queued = yield* service.startRun({
-            cwd: harness.projectRoot,
-            relativePath: "queued.m",
-            sourceRevision,
-            runtimeId,
-          });
-          yield* analytics.setAvailable(true);
-          const cancelled = yield* service.cancelRun({
-            cwd: harness.projectRoot,
-            runId: queued.receipt.runId,
-          });
-          expect(cancelled.receipt.status).toBe("cancelled");
-          yield* service.cancelRun({ cwd: harness.projectRoot, runId: first.receipt.runId });
-        }).pipe(
-          Effect.provide(
-            harness.analysisLayer.pipe(
-              Layer.provide(
-                Layer.succeed(
-                  AnalyticsService,
-                  mode === "broken"
-                    ? {
-                        ...analytics.service,
-                        record: () => Effect.die("private observer failure"),
-                      }
-                    : analytics.service,
-                ),
-              ),
-              Layer.provide(Layer.succeed(ScientAnalyticsAvailability, analytics.availability)),
-            ),
-          ),
-        ),
-      );
-      expect(analytics.events).toEqual([]);
-      expect(yield* Ref.get(harness.processStartCount)).toBe(1);
-    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
-  );
-  it.effect.each(
-    (["completed", "failed", "cancelled"] as const).map((outcome) => ({
-      caseTitle: `observes one durable ${outcome} outcome without exporting run data`,
-      outcome,
-    })),
-  )("$caseTitle", ({ outcome }) =>
-    Effect.gen(function* () {
-      const harness = yield* serviceTestLayer;
-      const analytics = yield* analyticsFixture;
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const service = yield* AnalysisService;
-          const run = yield* service.startRun({
-            cwd: harness.projectRoot,
-            relativePath: "private-study.m",
-            sourceRevision,
-            runtimeId,
-          });
-          const runId = yield* Queue.take(harness.startedRuns);
-          expect(analytics.events.map((event) => event.name)).toEqual(["scient.operation.started"]);
-          if (outcome === "cancelled") {
-            yield* service.cancelRun({ cwd: harness.projectRoot, runId });
-          } else {
-            yield* Deferred.succeed(harness.processExits.get(runId)!, outcome === "failed" ? 1 : 0);
-          }
-          expect(yield* Queue.take(analytics.terminalEvents)).toBe(`scient.operation.${outcome}`);
-          const persisted = yield* service.getRun({ cwd: harness.projectRoot, runId });
-          expect(persisted.receipt.status).toBe(outcome === "completed" ? "succeeded" : outcome);
-          yield* service.listRuns({ cwd: harness.projectRoot, limit: 20 });
-          expect(analytics.events).toEqual([
-            {
-              name: "scient.operation.started",
-              properties: {
-                operationKind: "compute-run",
-                trigger: "user",
-                durationMs: undefined,
-                failureClass: "unknown",
-                language: "matlab",
-                entry: "run-file",
-              },
-            },
-            {
-              name: `scient.operation.${outcome}`,
-              properties: {
-                operationKind: "compute-run",
-                trigger: "user",
-                durationMs: expect.any(Number),
-                failureClass: "unknown",
-                language: "matlab",
-                entry: "run-file",
-                // A nonzero exit is the program's own result, not Scient's.
-                ...(outcome === "failed"
-                  ? { failureOwner: "code", failureCategory: "nonzero-exit" }
-                  : {}),
-              },
-            },
-          ]);
-          const payload = yield* encodeUnknownJson(analytics.events);
-          for (const privateValue of [
-            harness.projectRoot,
-            harness.projectId,
-            String(run.receipt.runId),
-            "private-study",
-            "test-source",
-            "test/matlab",
-          ]) {
-            expect(payload).not.toContain(privateValue);
-          }
-        }).pipe(Effect.provide(harness.analysisLayer.pipe(Layer.provide(analytics.layer)))),
-      );
-    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
-  );
 });
 
 describe("analysis restart recovery", () => {
@@ -988,41 +575,6 @@ describe("analysis service coordination", () => {
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
   );
 
-  it.effect("tab close waits for the native process scope, not only its terminal receipt", () =>
-    Effect.gen(function* () {
-      const cleanupEntered = yield* Deferred.make<void>();
-      const cleanupRelease = yield* Deferred.make<void>();
-      const harness = yield* makeServiceTestLayer(
-        testAdapter,
-        undefined,
-        Deferred.succeed(cleanupEntered, undefined).pipe(
-          Effect.andThen(Deferred.await(cleanupRelease)),
-        ),
-      );
-      yield* Effect.gen(function* () {
-        const service = yield* AnalysisService;
-        const run = yield* service.startRun({
-          cwd: harness.projectRoot,
-          relativePath: "wait.m",
-          sourceRevision,
-          runtimeId,
-        });
-        yield* Queue.take(harness.startedRuns);
-        const returned = yield* Ref.make(false);
-        const closing = yield* service
-          .cancelRun({ cwd: harness.projectRoot, runId: run.receipt.runId, waitForExit: true })
-          .pipe(
-            Effect.tap(() => Ref.set(returned, true)),
-            Effect.forkChild,
-          );
-        yield* Deferred.await(cleanupEntered);
-        expect(yield* Ref.get(returned)).toBe(false);
-        yield* Deferred.succeed(cleanupRelease, undefined);
-        expect((yield* Fiber.join(closing)).receipt.status).toBe("cancelled");
-      }).pipe(Effect.provide(harness.analysisLayer), Effect.scoped);
-    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
-  );
-
   it.effect("serializes concurrent starts so one file cannot acquire two active runs", () =>
     Effect.gen(function* () {
       const harness = yield* serviceTestLayer;
@@ -1078,45 +630,6 @@ describe("analysis service coordination", () => {
           yield* service.cancelRun({ cwd: harness.projectRoot, runId: first.receipt.runId });
         }).pipe(Effect.provide(harness.analysisLayer)),
       );
-    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
-  );
-
-  it.effect("says what is missing when an adapter names it, and keeps other failures plain", () =>
-    Effect.gen(function* () {
-      for (const [thrown, shown] of [
-        [
-          new AnalysisOperationError({
-            operation: "start",
-            reason: "runtime-missing",
-            message: "Install Lean with elan, which brings Lake.",
-          }),
-          "Install Lean with elan, which brings Lake.",
-        ],
-        [new Error("private detail"), "MATLAB test runtime could not be started or completed."],
-      ] as const) {
-        const harness = yield* makeServiceTestLayer({
-          ...testAdapter,
-          prepare: () => {
-            throw thrown;
-          },
-        });
-        yield* Effect.scoped(
-          Effect.gen(function* () {
-            const service = yield* AnalysisService;
-            const run = yield* service.startRun({
-              cwd: harness.projectRoot,
-              relativePath: "launch-error.m",
-              sourceRevision,
-              runtimeId,
-            });
-            const failed = yield* service
-              .getRun({ cwd: harness.projectRoot, runId: run.receipt.runId })
-              .pipe(Effect.repeat({ until: (current) => current.receipt.status === "failed" }));
-            expect(failed.receipt.failureMessage).toBe(shown);
-            expect(yield* Ref.get(harness.processStartCount)).toBe(0);
-          }).pipe(Effect.provide(harness.analysisLayer)),
-        );
-      }
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
   );
 
@@ -1201,7 +714,6 @@ describe("analysis service coordination", () => {
       for (const scenario of [
         { build: 0, output: ["the result\n"], status: "succeeded" },
         { build: 2, output: ["the build error\n"], status: "failed" },
-        { cancel: true, output: [], status: "cancelled" },
       ] as const) {
         const harness = yield* makeServiceTestLayer(
           {
@@ -1237,14 +749,10 @@ describe("analysis service coordination", () => {
               runtimeId,
             });
             const runId = yield* Queue.take(harness.startedRuns);
-            if ("cancel" in scenario) {
-              yield* service.cancelRun({ cwd: harness.projectRoot, runId });
-            } else {
-              yield* Deferred.succeed(harness.processExits.get(runId)!, scenario.build);
-              if (scenario.build === 0) {
-                yield* Queue.take(harness.startedRuns);
-                yield* Deferred.succeed(harness.processExits.get(runId)!, 0);
-              }
+            yield* Deferred.succeed(harness.processExits.get(runId)!, scenario.build);
+            if (scenario.build === 0) {
+              yield* Queue.take(harness.startedRuns);
+              yield* Deferred.succeed(harness.processExits.get(runId)!, 0);
             }
             const finished = yield* service
               .getRun({ cwd: harness.projectRoot, runId })

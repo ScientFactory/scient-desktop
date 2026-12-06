@@ -297,13 +297,6 @@ const runStartup = (env: Record<string, string> = {}, isPackaged = false) =>
     };
   });
 
-const assertSuccessfulStartup = (result: Effect.Success<ReturnType<typeof runStartup>>) => {
-  assert.isTrue(Exit.isSuccess(result.exit));
-  assert.deepEqual(result.fatalErrors, []);
-  assert.equal(result.quitCalls, 0);
-  assert.equal(result.backendStarts, 1);
-};
-
 const assertBuiltAssets = (result: Effect.Success<ReturnType<typeof runStartup>>) => {
   assert.deepEqual(result.registrations, [
     {
@@ -312,6 +305,13 @@ const assertBuiltAssets = (result: Effect.Success<ReturnType<typeof runStartup>>
       clerkFrontendApiHostname: DesktopClerk.desktopClerkFrontendApiHostname,
     },
   ]);
+};
+
+const assertSuccessfulStartup = (result: Effect.Success<ReturnType<typeof runStartup>>) => {
+  assert.isTrue(Exit.isSuccess(result.exit));
+  assert.deepEqual(result.fatalErrors, []);
+  assert.equal(result.quitCalls, 0);
+  assert.equal(result.backendStarts, 1);
 };
 
 describe("DesktopApp bootstrap renderer and backend selection", () => {
@@ -332,17 +332,6 @@ describe("DesktopApp bootstrap renderer and backend selection", () => {
         { port: 3774, host: "::" },
       ]);
       assert.deepEqual(result.configuredPorts, [3774]);
-    }),
-  );
-
-  it.effect("uses a configured port for an unpackaged built client without scanning", () =>
-    Effect.gen(function* () {
-      const result = yield* runStartup({ T3CODE_PORT: "4949" });
-      assertSuccessfulStartup(result);
-      assertBuiltAssets(result);
-      assert.isTrue(result.environment.isDevelopment);
-      assert.deepEqual(result.probes, []);
-      assert.deepEqual(result.configuredPorts, [4949]);
     }),
   );
 

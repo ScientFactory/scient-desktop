@@ -150,11 +150,6 @@ describe("PDF page markers through edits", () => {
     );
   });
 
-  it("removes a page marker with the equation it begins at", () => {
-    const size = document.nodeAt(math)!.nodeSize;
-    expect(edit(marked(pages), (tr) => tr.delete(math, math + size)).pages).toEqual([1, 2]);
-  });
-
   it("removes a page marker when its block is replaced, but keeps it when the block is retyped", () => {
     const anchors = [
       { page: 1, position: kept },

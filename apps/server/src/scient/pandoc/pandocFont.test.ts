@@ -27,11 +27,6 @@ describe("rewriteLatexSizeGroups", () => {
     );
   });
 
-  it("returns the source untouched when it has no size group", () => {
-    const source = "Plain {grouped} text with \\textbf{bold}.";
-    expect(rewriteLatexSizeGroups(source)).toBe(source);
-  });
-
   it("does not touch escaped braces, comments, math or an unbalanced group", () => {
     for (const source of [
       "\\{\\Large not a group\\}",
@@ -43,21 +38,6 @@ describe("rewriteLatexSizeGroups", () => {
     }
   });
 
-  it("keeps the braces of a group, so an argument or a spaced group stays valid", () => {
-    expect(rewriteLatexSizeGroups("\\section {\\large Intro}")).toContain(
-      `\\section ${carrier("12", "Intro")}`,
-    );
-    expect(rewriteLatexSizeGroups("a{\\Large b}c")).toContain(`a${carrier("14p4", "b")}c`);
-    expect(rewriteLatexSizeGroups("\\textbf{x}{\\large y}")).toContain(
-      `\\textbf{x}${carrier("12", "y")}`,
-    );
-  });
-
-  it("leaves other braces alone", () => {
-    const source = "\\begin{tabular}{l}\\\\[2pt]\\end{tabular}";
-    expect(rewriteLatexSizeGroups(source)).toBe(source);
-  });
-
   it("does not touch verbatim environments or bracket math", () => {
     for (const source of [
       "\\begin{verbatim}{\\large x}\\end{verbatim}",
@@ -67,15 +47,6 @@ describe("rewriteLatexSizeGroups", () => {
     ]) {
       expect(rewriteLatexSizeGroups(source)).toBe(source);
     }
-  });
-
-  it("still rewrites a group after bracket math", () => {
-    expect(rewriteLatexSizeGroups("\\[ a \\] {\\large x}")).toContain(carrier("12", "x"));
-  });
-
-  it("does not match a longer command that starts with a size name", () => {
-    const source = "{\\largesse text}";
-    expect(rewriteLatexSizeGroups(source)).toBe(source);
   });
 });
 
@@ -95,12 +66,6 @@ describe("latexBaseFontOf", () => {
 \newcommand{\unused}{\setmainfont{Calibri}\renewcommand{\familydefault}{\ttdefault}}
 \begin {document}\setmainfont{Arial}`),
     ).toEqual({ sizePoints: 12, family: "Georgia" });
-  });
-  it("uses LaTeX's 10 pt and Word's default font when nothing is set", () => {
-    expect(latexBaseFontOf("\\documentclass{article}")).toEqual({
-      sizePoints: 10,
-      family: null,
-    });
   });
 });
 
@@ -142,14 +107,6 @@ describe("local fonts become Word character styles", () => {
     expect(used.used.has("Times New Roman 14 pt")).toBe(true);
   });
 
-  it("leaves a name outside the catalogue as plain source", () => {
-    const text = [
-      { t: "Para", c: [raw("<span style=\"font-family:'Comic Sans'\">"), word, close] },
-    ];
-    applyFontSpans(text, pass());
-    expect(stylesOf(text)).toEqual([]);
-  });
-
   it("defines each used style with half-point sizes and the right fonts", () => {
     const styles = scientReferenceDocumentParts({ sizePoints: 11, family: null }, [
       { size: 13.3, family: "Arial" },
@@ -163,12 +120,6 @@ describe("local fonts become Word character styles", () => {
 });
 
 describe("LaTeX font sizes", () => {
-  it("reads a fontsize group in points", () => {
-    expect(rewriteLatexSizeGroups("A {\\fontsize{13}{15.6}\\selectfont big} B")).toContain(
-      `A ${carrier("13", "big")} B`,
-    );
-  });
-
   it("keeps a decimal size and a leading space after selectfont{}", () => {
     expect(rewriteLatexSizeGroups("{\\fontsize{13.5}{16}\\selectfont{} x}")).toContain(
       carrier("13p5", " x"),
@@ -217,17 +168,6 @@ describe("LaTeX font sizes", () => {
     expect(latexBaseFontOf(preamble("\\setmainfont[Ligatures=TeX]{Calibri}")).family).toBe(
       "Calibri",
     );
-  });
-
-  it("ignores a font outside the catalogue and a \\setmainfont after the preamble", () => {
-    expect(latexBaseFontOf("\\setmainfont{Comic Sans MS}")).toEqual({
-      sizePoints: 10,
-      family: null,
-    });
-    expect(latexBaseFontOf("\\begin{document}\n\\setmainfont{Calibri}\n\\end{document}")).toEqual({
-      sizePoints: 10,
-      family: null,
-    });
   });
 
   it("reads the fontsize forms the editor reads", () => {

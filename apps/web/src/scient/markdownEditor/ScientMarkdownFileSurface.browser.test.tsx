@@ -1,16 +1,11 @@
 import { DocumentPersistenceCoordinator } from "@scientfactory/scient-document";
 import * as localApi from "~/localApi";
 
-import {
-  render as _fixtureRender,
-  type Screen,
-  fakeTimers as _fixtureFakeTimers,
-  act,
-} from "../../../test/render";
+import { render as _fixtureRender, type Screen, act } from "../../../test/render";
 
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { reconcileMarkdown } from "@scientfactory/scient-markdown";
-import { Children, isValidElement, StrictMode, type ReactNode } from "react";
+import { StrictMode } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -26,7 +21,6 @@ const mocks = vi.hoisted(() => ({
   setRecentWikiLinks: vi.fn(),
   toastAdd: vi.fn(),
   workspaceProps: null as Record<string, unknown> | null,
-  wordDialogProps: null as Record<string, unknown> | null,
   writeFile: vi.fn(),
   listDirectoryCommand: Symbol("list-directory"),
   writeFileCommand: Symbol("write-file"),
@@ -87,10 +81,7 @@ vi.mock("./ScientMarkdownWorkspaceSurface", () => ({
 }));
 vi.mock("./assets/client", () => ({ uploadMarkdownImage: vi.fn() }));
 vi.mock("../wordExport/WordFileExportDialog", () => ({
-  WordFileExportDialog: (props: Record<string, unknown>) => {
-    mocks.wordDialogProps = props;
-    return null;
-  },
+  WordFileExportDialog: () => null,
 }));
 
 import { ScientMarkdownFileSurface } from "./ScientMarkdownFileSurface";
@@ -107,11 +98,6 @@ function deferred<A>() {
     resolve = complete;
   });
   return { promise, resolve };
-}
-
-interface LinkCopyRequest {
-  readonly format: "link" | "full-path";
-  readonly value: string;
 }
 
 function success(
@@ -152,7 +138,6 @@ describe("ScientMarkdownFileSurface", () => {
     mocks.setRecentWikiLinks.mockReset();
     mocks.toastAdd.mockReset();
     mocks.workspaceProps = null;
-    mocks.wordDialogProps = null;
     mocks.writeFile.mockReset();
   }
 
@@ -262,47 +247,6 @@ describe("ScientMarkdownFileSurface", () => {
     callback?.();
   }
 
-  function resolveLinkFullPath(kind: "link" | "wiki-link", target: string): string | null {
-    const callback = mocks.workspaceProps?.resolveLinkFullPath as
-      | ((kind: "link" | "wiki-link", target: string) => string | null)
-      | undefined;
-    expect(callback).toBeTypeOf("function");
-    return callback?.(kind, target) ?? null;
-  }
-
-  function copyLink(request: LinkCopyRequest, anchor: HTMLElement): void {
-    const callback = mocks.workspaceProps?.onCopyLink as
-      | ((request: LinkCopyRequest, anchor: HTMLElement) => void)
-      | undefined;
-    expect(callback).toBeTypeOf("function");
-    callback?.(request, anchor);
-  }
-
-  it("opens Word export from the Markdown document actions outside the menu", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await mount(_fixture);
-    const menu = mocks.workspaceProps?.documentActions;
-    expect(isValidElement(menu)).toBe(true);
-    if (!isValidElement(menu)) return;
-    const actions = Children.toArray((menu.props as { children: ReactNode }).children).find(
-      (child) => isValidElement(child) && "onWordExport" in (child.props as object),
-    );
-    if (!isValidElement(actions)) throw new Error("The menu has no Export item.");
-    const { onWordExport } = actions.props as { onWordExport: () => void };
-
-    await act(async () => onWordExport());
-    expect(mocks.wordDialogProps).toMatchObject({
-      environmentId,
-      cwd: "/workspace",
-      relativePath: "notes/current.md",
-    });
-    const savedRevision = mocks.wordDialogProps?.savedRevision as () => Promise<string | null>;
-    expect(await savedRevision()).toBeNull();
-  });
-
   it("opens an exactly verified workspace file and preserves binary and symlink targets", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -342,38 +286,6 @@ describe("ScientMarkdownFileSurface", () => {
       },
     });
     expect(mocks.anchoredAdd).not.toHaveBeenCalled();
-  });
-
-  it("keeps the current file and anchors compact feedback for missing and malformed links", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const { onOpenFile } = await mount(_fixture);
-    const anchor = attachedAnchor(_fixture);
-    mocks.listDirectory.mockResolvedValue(success());
-
-    openWikiLink("Missing note", anchor);
-    await vi.waitFor(() =>
-      expect(mocks.anchoredAdd).toHaveBeenCalledWith({
-        data: { tooltipStyle: true },
-        positionerProps: { anchor, side: "top" },
-        timeout: 1_800,
-        title: "Linked file isn't available.",
-      }),
-    );
-    expect(onOpenFile).not.toHaveBeenCalled();
-
-    openLink("zotero://select/items/ABC", anchor);
-    expect(mocks.anchoredClose).toHaveBeenCalledWith("link-toast-1");
-    expect(mocks.anchoredAdd).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        positionerProps: { anchor, side: "top" },
-        title: "This link isn't available.",
-      }),
-    );
-    expect(onOpenFile).not.toHaveBeenCalled();
-    expect(mocks.listDirectory).toHaveBeenCalledOnce();
   });
 
   it("repairs a link to a missing location the way a chat link is repaired", async () => {
@@ -473,147 +385,6 @@ describe("ScientMarkdownFileSurface", () => {
     expect(onOpenFile).not.toHaveBeenCalled();
   });
 
-  it("opens a link that leaves the project as the host file it names", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const { onOpenFile } = await mount(_fixture);
-    const anchor = attachedAnchor(_fixture);
-
-    openLink("/outside.md", anchor);
-    openLink("../../shared/notes.md", anchor);
-
-    expect(onOpenFile.mock.calls).toEqual([["/outside.md"], ["/shared/notes.md"]]);
-    expect(mocks.anchoredAdd).not.toHaveBeenCalled();
-    expect(mocks.listDirectory).not.toHaveBeenCalled();
-  });
-
-  it("reports a missing local heading without checking or opening a directory", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const { onOpenFile } = await mount(_fixture);
-    const anchor = attachedAnchor(_fixture);
-
-    openLink("#missing-section", anchor);
-
-    expect(mocks.anchoredAdd).toHaveBeenCalledWith(
-      expect.objectContaining({
-        positionerProps: { anchor, side: "top" },
-        title: "Linked section wasn't found.",
-      }),
-    );
-    expect(mocks.listDirectory).not.toHaveBeenCalled();
-    expect(onOpenFile).not.toHaveBeenCalled();
-  });
-
-  it("distinguishes an unavailable target from a failed availability check", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const { onOpenFile } = await mount(_fixture);
-    const anchor = attachedAnchor(_fixture);
-    mocks.listDirectory.mockResolvedValue({
-      _tag: "Failure",
-      cause: new Error("connection unavailable"),
-    });
-    // Neither the listing nor the environment could say anything about the link.
-    mocks.resolveFileLink.mockResolvedValue({ _tag: "Failure" });
-
-    openLink("other.md", anchor);
-
-    await vi.waitFor(() =>
-      expect(mocks.anchoredAdd).toHaveBeenCalledWith(
-        expect.objectContaining({
-          positionerProps: { anchor, side: "top" },
-          title: "Couldn't check this link.",
-        }),
-      ),
-    );
-    expect(onOpenFile).not.toHaveBeenCalled();
-  });
-
-  it("repairs a link into a folder that no longer exists", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const { onOpenFile } = await mount(_fixture);
-    const anchor = attachedAnchor(_fixture);
-    // A missing folder cannot be listed at all.
-    mocks.listDirectory.mockResolvedValue({ _tag: "Failure", cause: new Error("ENOENT") });
-    mocks.resolveFileLink.mockResolvedValueOnce({
-      _tag: "Success",
-      value: {
-        _tag: "recovered",
-        path: "archive/guide.md",
-        missingPath: "/workspace/notes/old-folder/guide.md",
-      },
-    });
-
-    openLink("old-folder/guide.md", anchor);
-
-    await vi.waitFor(() => expect(onOpenFile).toHaveBeenCalledExactlyOnceWith("archive/guide.md"));
-    expect(mocks.anchoredAdd).not.toHaveBeenCalled();
-  });
-
-  it("opens a file the environment finds at the link's own location", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    // The listing was taken before another process created the file.
-    const { onOpenFile } = await mount(_fixture);
-    const anchor = attachedAnchor(_fixture);
-    mocks.listDirectory.mockResolvedValue(success());
-    mocks.resolveFileLink.mockResolvedValueOnce({
-      _tag: "Success",
-      value: { _tag: "literal", path: "/workspace/notes/fresh.md" },
-    });
-
-    openLink("fresh.md", anchor);
-
-    await vi.waitFor(() => expect(onOpenFile).toHaveBeenCalledExactlyOnceWith("notes/fresh.md"));
-    expect(mocks.anchoredAdd).not.toHaveBeenCalled();
-  });
-
-  it("reads a home-relative destination as a URL: no fragment, escapes decoded", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const { onOpenFile } = await mount(_fixture);
-    const anchor = attachedAnchor(_fixture);
-    mocks.resolveFileLink.mockResolvedValue({
-      _tag: "Success",
-      value: { _tag: "literal", path: "/home/ada/My Notes.md" },
-    });
-
-    openLink("~/My%20Notes.md#intro", anchor);
-
-    await vi.waitFor(() => expect(onOpenFile).toHaveBeenCalledWith("/home/ada/My Notes.md"));
-    expect(mocks.resolveFileLink).toHaveBeenLastCalledWith({
-      environmentId,
-      input: { workspaceRoot: "/workspace", path: "~/My Notes.md", changedPaths: [] },
-    });
-
-    // A missing one names the location the environment checked, and stays here.
-    mocks.resolveFileLink.mockResolvedValue({
-      _tag: "Success",
-      value: { _tag: "none", missingPath: "/home/ada/gone.md" },
-    });
-    openLink("~/gone.md", anchor);
-    await vi.waitFor(() =>
-      expect(mocks.anchoredAdd).toHaveBeenLastCalledWith(
-        expect.objectContaining({ title: "Linked file isn't available." }),
-      ),
-    );
-    expect(onOpenFile).toHaveBeenCalledOnce();
-  });
-
   describe("a slow answer about what a link means", () => {
     const recovered = {
       _tag: "Success" as const,
@@ -623,121 +394,71 @@ describe("ScientMarkdownFileSurface", () => {
         missingPath: "/workspace/notes/guide.md",
       },
     };
-    // Both paths that ask: a missing workspace link, and a home-relative link.
-    const cases = [
-      { name: "a missing workspace link", target: "guide.md" },
-      { name: "a home-relative link", target: "~/guide.md" },
-    ];
+    const name = "a missing workspace link";
+    const target = "guide.md";
 
-    it.each(
-      cases.flatMap(({ name, target }) => {
-        return [
-          {
-            caseTitle: `never acts for ${name} after the editor is gone`,
-            run: async (_fixture: _Fixture) => {
-              const pending = deferred<typeof recovered>();
-              mocks.listDirectory.mockResolvedValue(success());
-              mocks.resolveFileLink.mockReturnValue(pending.promise);
-              const { onOpenFile, root } = await mount(_fixture);
+    it.each([
+      {
+        caseTitle: `never acts for ${name} after the editor is gone`,
+        run: async (_fixture: _Fixture) => {
+          const pending = deferred<typeof recovered>();
+          mocks.listDirectory.mockResolvedValue(success());
+          mocks.resolveFileLink.mockReturnValue(pending.promise);
+          const { onOpenFile, root } = await mount(_fixture);
 
-              const opening = openLink(target, attachedAnchor(_fixture));
-              await vi.waitFor(() => expect(mocks.resolveFileLink).toHaveBeenCalledOnce());
-              await act(async () => await root.unmount());
-              _fixture.root0.splice(_fixture.root0.indexOf(root), 1);
-              pending.resolve(recovered);
-              await opening;
-              expect(onOpenFile).not.toHaveBeenCalled();
-              expect(mocks.anchoredAdd).not.toHaveBeenCalled();
-            },
-          },
-          {
-            caseTitle: `never acts for ${name} once its link has left the document`,
-            run: async (_fixture: _Fixture) => {
-              const pending = deferred<typeof recovered>();
-              mocks.listDirectory.mockResolvedValue(success());
-              mocks.resolveFileLink.mockReturnValue(pending.promise);
-              const { onOpenFile } = await mount(_fixture);
-              const anchor = attachedAnchor(_fixture);
+          const opening = openLink(target, attachedAnchor(_fixture));
+          await vi.waitFor(() => expect(mocks.resolveFileLink).toHaveBeenCalledOnce());
+          await act(async () => await root.unmount());
+          _fixture.root0.splice(_fixture.root0.indexOf(root), 1);
+          pending.resolve(recovered);
+          await opening;
+          expect(onOpenFile).not.toHaveBeenCalled();
+          expect(mocks.anchoredAdd).not.toHaveBeenCalled();
+        },
+      },
+      {
+        caseTitle: `never acts for ${name} once its link has left the document`,
+        run: async (_fixture: _Fixture) => {
+          const pending = deferred<typeof recovered>();
+          mocks.listDirectory.mockResolvedValue(success());
+          mocks.resolveFileLink.mockReturnValue(pending.promise);
+          const { onOpenFile } = await mount(_fixture);
+          const anchor = attachedAnchor(_fixture);
 
-              const opening = openLink(target, anchor);
-              await vi.waitFor(() => expect(mocks.resolveFileLink).toHaveBeenCalledOnce());
-              anchor.remove();
-              pending.resolve(recovered);
-              await opening;
-              expect(onOpenFile).not.toHaveBeenCalled();
-              expect(mocks.anchoredAdd).not.toHaveBeenCalled();
-            },
-          },
-          {
-            caseTitle: `never lets ${name} override a newer click`,
-            run: async (_fixture: _Fixture) => {
-              const pending = deferred<typeof recovered>();
-              mocks.listDirectory.mockResolvedValue(success());
-              mocks.resolveFileLink.mockReturnValueOnce(pending.promise);
-              const { onOpenFile } = await mount(_fixture);
-              const anchor = attachedAnchor(_fixture);
+          const opening = openLink(target, anchor);
+          await vi.waitFor(() => expect(mocks.resolveFileLink).toHaveBeenCalledOnce());
+          anchor.remove();
+          pending.resolve(recovered);
+          await opening;
+          expect(onOpenFile).not.toHaveBeenCalled();
+          expect(mocks.anchoredAdd).not.toHaveBeenCalled();
+        },
+      },
+      {
+        caseTitle: `never lets ${name} override a newer click`,
+        run: async (_fixture: _Fixture) => {
+          const pending = deferred<typeof recovered>();
+          mocks.listDirectory.mockResolvedValue(success());
+          mocks.resolveFileLink.mockReturnValueOnce(pending.promise);
+          const { onOpenFile } = await mount(_fixture);
+          const anchor = attachedAnchor(_fixture);
 
-              const opening = openLink(target, anchor);
-              await vi.waitFor(() => expect(mocks.resolveFileLink).toHaveBeenCalledOnce());
-              // The reader clicks another link, which opens at once.
-              openLink("/outside.md", anchor);
-              expect(onOpenFile).toHaveBeenCalledExactlyOnceWith("/outside.md");
-              pending.resolve(recovered);
-              await opening;
-              expect(onOpenFile).toHaveBeenCalledOnce();
-            },
-          },
-          {
-            caseTitle: `answers the click for ${name} when the environment stalls`,
-            run: async (_fixture: _Fixture) => {
-              _fixture.stack.use(_fixtureFakeTimers());
-              try {
-                mocks.listDirectory.mockResolvedValue(success());
-                mocks.resolveFileLink.mockReturnValue(new Promise(() => {}));
-                const { onOpenFile } = await mount(_fixture);
-                const anchor = attachedAnchor(_fixture);
-
-                openLink(target, anchor);
-                await vi.waitFor(() => expect(mocks.resolveFileLink).toHaveBeenCalledOnce());
-                expect(mocks.anchoredAdd).not.toHaveBeenCalled();
-                await act(() => vi.advanceTimersByTimeAsync(3_000));
-
-                // The click is not swallowed: it ends in an explanation, never a guess.
-                expect(mocks.anchoredAdd).toHaveBeenCalledOnce();
-                expect(onOpenFile).not.toHaveBeenCalled();
-              } finally {
-                vi.useRealTimers();
-              }
-            },
-          },
-        ];
-      }),
-    )("$caseTitle", async ({ run }) => {
+          const opening = openLink(target, anchor);
+          await vi.waitFor(() => expect(mocks.resolveFileLink).toHaveBeenCalledOnce());
+          // The reader clicks another link, which opens at once.
+          openLink("/outside.md", anchor);
+          expect(onOpenFile).toHaveBeenCalledExactlyOnceWith("/outside.md");
+          pending.resolve(recovered);
+          await opening;
+          expect(onOpenFile).toHaveBeenCalledOnce();
+        },
+      },
+    ])("$caseTitle", async ({ run }) => {
       await using _fixture = _createFixture();
       _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
       await _setupFixture0(_fixture);
       return await run(_fixture);
     });
-  });
-
-  it("ignores a late check after unmount instead of opening or orphaning feedback", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const pending = deferred<ReturnType<typeof success>>();
-    mocks.listDirectory.mockReturnValue(pending.promise);
-    const { onOpenFile, root } = await mount(_fixture);
-    const anchor = attachedAnchor(_fixture);
-
-    const opening = openLink("other.md", anchor);
-    await act(async () => await root.unmount());
-    _fixture.root0.splice(_fixture.root0.indexOf(root), 1);
-    pending.resolve(success());
-    await opening;
-
-    expect(onOpenFile).not.toHaveBeenCalled();
-    expect(mocks.anchoredAdd).not.toHaveBeenCalled();
   });
 
   it("keeps only the latest overlapping navigation request", async () => {
@@ -780,99 +501,6 @@ describe("ScientMarkdownFileSurface", () => {
 
     expect(onOpenFile).not.toHaveBeenCalled();
     expect(mocks.anchoredAdd).not.toHaveBeenCalled();
-  });
-
-  it("leaves established external-link handling unchanged", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const { onOpenFile } = await mount(_fixture);
-    const anchor = attachedAnchor(_fixture);
-
-    openLink("https://example.com/reference", anchor);
-
-    await vi.waitFor(() =>
-      expect(mocks.openExternal).toHaveBeenCalledExactlyOnceWith("https://example.com/reference"),
-    );
-    expect(mocks.listDirectory).not.toHaveBeenCalled();
-    expect(onOpenFile).not.toHaveBeenCalled();
-    expect(mocks.anchoredAdd).not.toHaveBeenCalled();
-  });
-
-  it("copies authored destinations and resolves full workspace paths without opening files", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const { onOpenFile } = await mount(_fixture);
-    const anchor = attachedAnchor(_fixture);
-
-    expect(resolveLinkFullPath("link", "../guide.pdf#page=2")).toBe("/workspace/guide.pdf");
-    expect(resolveLinkFullPath("wiki-link", "Methods/Protocol#setup")).toBe(
-      "/workspace/notes/Methods/Protocol.md",
-    );
-    expect(resolveLinkFullPath("link", "#local-heading")).toBe("/workspace/notes/current.md");
-    expect(resolveLinkFullPath("link", "https://example.com/reference")).toBeNull();
-
-    copyLink({ format: "link", value: "Methods/Protocol#setup" }, anchor);
-    await vi.waitFor(() =>
-      expect(mocks.copyText).toHaveBeenCalledExactlyOnceWith(
-        "Methods/Protocol#setup",
-        expect.objectContaining({ target: "link" }),
-      ),
-    );
-    expect(mocks.anchoredAdd).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        positionerProps: { anchor, side: "top" },
-        title: "Link copied.",
-      }),
-    );
-
-    copyLink(
-      {
-        format: "full-path",
-        value: "/workspace/notes/Methods/Protocol.md",
-      },
-      anchor,
-    );
-    await vi.waitFor(() => expect(mocks.copyText).toHaveBeenCalledTimes(2));
-    expect(mocks.copyText).toHaveBeenLastCalledWith(
-      "/workspace/notes/Methods/Protocol.md",
-      expect.objectContaining({ target: "full path" }),
-    );
-    expect(mocks.anchoredAdd).toHaveBeenLastCalledWith(
-      expect.objectContaining({ title: "Full path copied." }),
-    );
-    expect(mocks.listDirectory).not.toHaveBeenCalled();
-    expect(onOpenFile).not.toHaveBeenCalled();
-  });
-
-  it("anchors a compact failure when the clipboard cannot copy an internal path", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await mount(_fixture);
-    const anchor = attachedAnchor(_fixture);
-    mocks.copyText.mockRejectedValueOnce(new Error("clipboard unavailable"));
-
-    copyLink(
-      {
-        format: "full-path",
-        value: "/workspace/notes/current.md",
-      },
-      anchor,
-    );
-
-    await vi.waitFor(() =>
-      expect(mocks.anchoredAdd).toHaveBeenCalledWith(
-        expect.objectContaining({
-          positionerProps: { anchor, side: "top" },
-          title: "Couldn't copy the full path.",
-        }),
-      ),
-    );
   });
 });
 

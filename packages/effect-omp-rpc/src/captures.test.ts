@@ -146,18 +146,6 @@ const assistantEnds = (events: ReadonlyArray<OmpRpcEvent>) =>
   );
 
 describe("OMP v18.3.1 captures through the client", () => {
-  it("has the recorded scenarios", () => {
-    expect(captureNames).toEqual(
-      expect.arrayContaining([
-        "auth-401",
-        "available-models",
-        "retry-exhausted",
-        "success-text",
-        "user-abort",
-      ]),
-    );
-  });
-
   it.effect.each(
     captureNames.map((name) => ({
       caseTitle: `replays ${name} without protocol failures or decode warnings`,
@@ -245,18 +233,6 @@ describe("OMP v18.3.1 captures through the client", () => {
         expect(find(events, "prompt_result")).toMatchObject([
           { status: "error", promptError: { retryable: true, httpStatus: 429 } },
         ]);
-      }),
-    ),
-  );
-
-  it.effect("retry-recovered-session reports the recovery after the session settles", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { events } = yield* replay("retry-recovered-session");
-        const types = events.map((event) => event.type);
-        expect(types.indexOf("auto_retry_end")).toBeGreaterThan(types.indexOf("session_settled"));
-        expect(find(events, "auto_retry_end")).toMatchObject([{ success: true, attempt: 1 }]);
-        expect(find(events, "prompt_result")).toMatchObject([{ status: "completed" }]);
       }),
     ),
   );

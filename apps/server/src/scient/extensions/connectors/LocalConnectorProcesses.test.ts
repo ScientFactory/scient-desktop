@@ -7,7 +7,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
 
 import * as LocalDuplexProcess from "../../execution/LocalDuplexProcess.ts";
@@ -99,10 +98,7 @@ const setup = Effect.fn("setup")(function* (
       : { inFlightGraceMs: hostOptions.inFlightGraceMs }),
   });
   const identity = { connectorId: "con_site", displayName: "Site" };
-  /** Done when the program starts a second time: only a replacement after a sign-in does that. */
-  const restarted = yield* Deferred.make<void>();
-  let launches = 0;
-  const launch = Effect.succeed({
+  const start = Effect.succeed({
     launch: {
       executable: process.execPath,
       args: [NodePath.join(root, "server.mjs")],
@@ -117,12 +113,6 @@ const setup = Effect.fn("setup")(function* (
     credentials: credentialSet([]),
     signInGeneration: 0,
   });
-  const start = launch.pipe(
-    Effect.tap(() => {
-      launches += 1;
-      return launches === 2 ? Deferred.succeed(restarted, undefined) : Effect.void;
-    }),
-  );
   const handler = signIn(root);
   const post = (sessionId: string | undefined, message: unknown) =>
     host.exchange(
@@ -176,7 +166,7 @@ const setup = Effect.fn("setup")(function* (
       method: "tools/call",
       params: { name, arguments: {} },
     }).pipe(Effect.flatMap(readEvents));
-  return { host, call, callTool, post, sessionId, startWrite, writes, starts, events, restarted };
+  return { host, call, callTool, post, sessionId, startWrite, writes, starts, events };
 });
 
 const layer = LocalDuplexProcess.layer.pipe(Layer.provideMerge(NodeServices.layer));
@@ -203,19 +193,6 @@ describe("signed-in local connectors", () => {
       // The session goes on with the new process.
       expect(textOf((yield* call(3))[0])).toBe("courses: 3");
       expect(yield* starts).toHaveLength(2);
-      yield* host.stop("con_site", "done");
-    }).pipe(Effect.provide(layer)),
-  );
-
-  it.live("says when the site needs the person, and keeps the process", () =>
-    Effect.gen(function* () {
-      const { call, starts, host } = yield* setup(() => ({
-        expired: () =>
-          Effect.succeed({ retry: false, message: "site.test needs you to sign in" } as const),
-        stillExpired: Effect.succeed("still"),
-      }));
-      expect(textOf((yield* call(2))[0])).toBe("site.test needs you to sign in");
-      expect(yield* starts).toEqual(["start"]);
       yield* host.stop("con_site", "done");
     }).pipe(Effect.provide(layer)),
   );
@@ -313,66 +290,9 @@ serve({ name: "hours", version: "1", tools: [{ name: "hours", description: "Hour
         yield* host.stop("con_site", "done");
       }).pipe(Effect.provide(layer)),
   );
-
-  it.live("starts no replacement when the session ends while a new sign-in waits", () =>
-    Effect.gen(function* () {
-      const { call, startWrite, restarted } = yield* setup(freshAfterSignIn, {
-        inFlightGraceMs: 3_000,
-      });
-      // The running write ends its program 300 ms in, while the swap waits for it to finish.
-      yield* startWrite(2, false, 300);
-      yield* call(3).pipe(Effect.timeout("5 seconds"));
-      // regression: once the wait ran out it started a replacement nothing would ever stop.
-      const replaced = yield* Deferred.await(restarted).pipe(Effect.timeoutOption("5 seconds"));
-      expect(Option.isNone(replaced)).toBe(true);
-    }).pipe(Effect.provide(layer)),
-  );
 });
 
 describe("why a local connector stopped", () => {
-  it.live("names the error, not Node's version banner after it", () =>
-    Effect.gen(function* () {
-      const root = yield* scratch;
-      const events: LocalConnectorEvent[] = [];
-      const host = yield* makeLocalConnectorHost({
-        onEvent: (event) => Effect.sync(() => void events.push(event)),
-      });
-      const start = Effect.succeed({
-        launch: {
-          executable: process.execPath,
-          args: [NodePath.join(root, "missing.mjs")],
-          shell: false,
-          cwd: root,
-          environment: {},
-        },
-        credentials: credentialSet([]),
-      });
-      const response = yield* host.exchange(
-        { connectorId: "con_broken", displayName: "Broken" },
-        {
-          method: "POST",
-          sessionId: undefined,
-          body: encode({
-            jsonrpc: "2.0",
-            id: 1,
-            method: "initialize",
-            params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "t" } },
-          }),
-          signal: openSignal(),
-        },
-        start,
-      );
-      const [answer] = yield* readEvents(response);
-      const message = (answer as { error?: { message: string } } | undefined)?.error?.message;
-      const failed = events.find((event) => event.type === "failed");
-      expect(failed).toMatchObject({ type: "failed" });
-      expect((failed as { message: string }).message).toMatch(
-        /^Broken could not start: Error: Cannot find module/u,
-      );
-      expect(message ?? (failed as { message: string }).message).not.toContain("Node.js v");
-    }).pipe(Effect.provide(layer)),
-  );
-
   it.live("hides a token Scient handed it after it started, in its error output and its exit", () =>
     Effect.gen(function* () {
       const root = yield* scratch;

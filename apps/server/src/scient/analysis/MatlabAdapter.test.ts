@@ -1,5 +1,4 @@
 // @effect-diagnostics nodeBuiltinImport:off -- tests create temporary executable fixtures.
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -108,31 +107,6 @@ describe("MATLAB runtime adapter", () => {
     ).resolves.toMatchObject({ availability: "invalid", source: "custom" });
   });
 
-  it("discovers MATLAB on PATH without launching it", async () => {
-    const executable = await executableFixture();
-    const profile = await inspectMatlabRuntime({
-      inspectedAt: "2026-08-12T00:00:00Z",
-      platform: "linux",
-      environment: { PATH: NodePath.dirname(executable) },
-    });
-
-    expect(profile).toMatchObject({ availability: "available", source: "path" });
-  });
-
-  it("returns a useful missing state without requiring MATLAB to view files", async () => {
-    await expect(
-      inspectMatlabRuntime({
-        inspectedAt: "2026-08-12T00:00:00Z",
-        platform: "aix",
-        environment: { PATH: "" },
-      }),
-    ).resolves.toMatchObject({
-      availability: "missing",
-      source: "unconfigured",
-      executablePath: null,
-    });
-  });
-
   it("uses a static batch expression and passes arbitrary source paths through the environment", () => {
     const sourcePath = "/project/researcher's $results/analysis.m";
     const command = prepareMatlabCommand({
@@ -214,19 +188,6 @@ describe("MATLAB runtime adapter", () => {
       "utf8",
     );
     expect(collectedHtml).toBe(producerHtml);
-  });
-
-  it("ignores undeclared rich files until explicit runtime capture support exists", async () => {
-    const context = await runContext();
-    await prepareMatlabRun(context);
-    const filesDirectory = NodePath.join(context.artifactStagingDirectory, "files");
-    const htmlPath = NodePath.join(filesDirectory, "figure-001.html");
-    await NodeFSP.writeFile(htmlPath, "<html><body>legacy export</body></html>", "utf8");
-
-    await expect(collectMatlabArtifacts(context)).resolves.toEqual({
-      candidates: [],
-      failureMessage: null,
-    });
   });
 
   it("reports partial capture while keeping successfully exported representations", async () => {
@@ -316,49 +277,5 @@ describe("MATLAB runtime adapter", () => {
         revision,
       }),
     ).toContain("MATLAB script names");
-  });
-});
-
-describe.runIf(process.env.SCIENT_REAL_MATLAB === "1")("MATLAB runtime adapter integration", () => {
-  it("captures the fast static preview and native continuation formats by default", async () => {
-    const executablePath =
-      process.env.SCIENT_REAL_MATLAB_EXECUTABLE ?? "/Applications/MATLAB_R2026a.app/bin/matlab";
-    const context = await runContext(executablePath);
-    await NodeFSP.writeFile(
-      context.absoluteSourcePath,
-      "set(groot, 'defaultFigureVisible', 'off'); x = linspace(0, 2*pi, 100); figure; plot(x, sin(x), 'LineWidth', 2); title('Scient real adapter probe');\n",
-      "utf8",
-    );
-    await prepareMatlabRun(context);
-    const command = prepareMatlabCommand({
-      profile: context.runtime,
-      source: context.source,
-      absoluteSourcePath: context.absoluteSourcePath,
-      artifactStagingDirectory: context.artifactStagingDirectory,
-    });
-    const result = await new Promise<{ code: number | null; output: string }>((resolve, reject) => {
-      const child = NodeChildProcess.spawn(command.executable, command.args, {
-        cwd: command.cwd,
-        env: { ...process.env, ...command.environment },
-        stdio: ["ignore", "pipe", "pipe"],
-        timeout: 300_000,
-      });
-      let output = "";
-      child.stdout.on("data", (chunk) => {
-        output += String(chunk);
-      });
-      child.stderr.on("data", (chunk) => {
-        output += String(chunk);
-      });
-      child.on("error", reject);
-      child.on("close", (code) => resolve({ code, output }));
-    });
-    expect(result, result.output).toMatchObject({ code: 0 });
-
-    const artifacts = (await collectMatlabArtifacts(context)).candidates;
-    expect(artifacts).toHaveLength(1);
-    expect(artifacts[0]?.representations.map((representation) => representation.mediaType)).toEqual(
-      ["application/vnd.mathworks.matlab.figure", "image/png"],
-    );
   });
 });

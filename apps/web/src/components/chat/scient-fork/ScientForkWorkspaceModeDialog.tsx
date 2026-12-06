@@ -37,7 +37,7 @@ export type ScientForkSource =
   | "running-turn";
 
 /** One title for every fork; a one-line subtitle says where it starts. */
-export function scientForkDialogCopy(
+function scientForkDialogCopy(
   source: ScientForkSource,
   resolve: MessageResolver = m,
 ): {

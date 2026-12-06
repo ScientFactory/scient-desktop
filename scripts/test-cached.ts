@@ -138,7 +138,6 @@ const run = NodeCrypto.randomBytes(16).toString("hex");
 // `vp run` with auto-input tracking cannot run under an outer cached `vp run` file tracker.
 const DEFAULT_UNCACHED_TESTS = [
   "scripts/lib/cached-tests.test.ts",
-  "scripts/lib/cached-tests.scient.test.ts",
   "scripts/test-affected.test.ts",
 ];
 const requestDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cached-tests-"));

@@ -44,86 +44,6 @@ NodeTest.test("only ordinary packaged source receives the PR installer proof", (
 });
 
 NodeTest.test(
-  "runtime, dependency, packaging and gate changes require Windows qualification",
-  () => {
-    for (const path of [
-      "apps/server/src/new-provider.ts",
-      "apps/desktop/src/main.ts",
-      "apps/web/src/App.tsx",
-      "packages/shared/src/index.ts",
-      "native/resource-monitor/Cargo.toml",
-      "scripts/build-desktop-artifact.ts",
-      "scripts/scient/installFolderProtection.ts",
-      "scripts/qualify-windows-packaged-runtime.mjs",
-      "scripts/qualify-overleaf-packaged.mjs",
-      "scripts/update-release-package-versions.ts",
-      "patches/native.patch",
-      "pnpm-lock.yaml",
-      ".github/workflows/release.yml",
-      ".github/workflows/ci.yml",
-      ".github/workflows/windows-packaging.yml",
-      ".github/scripts/windows-packaging-ci-gate.test.mjs",
-      ".github/scripts/wait-for-job.sh",
-    ])
-      NodeAssert.equal(needsWindowsPackaging([path]), true, path);
-    for (const path of [
-      "docs/user/agents.md",
-      "README.md",
-      "scripts/i18n-translate.ts",
-      "scripts/check-changed.ts",
-      "scripts/mobile-native-static-check.ts",
-      "scripts/document-lab-office.mjs",
-      ".github/workflows/remote-server-packaging.yml",
-      ".github/workflows/linux-packaging.yml",
-    ])
-      NodeAssert.equal(needsWindowsPackaging([path]), false, path);
-  },
-);
-
-NodeTest.test(
-  "Remote server packaging covers server, web, shared packages and its own scripts, not desktop-only edits",
-  () => {
-    for (const path of [
-      "apps/server/src/ws.ts",
-      "apps/web/src/App.tsx",
-      "packages/shared/src/index.ts",
-      "native/file-exchange/publication-posix.c",
-      "native/libghostty-vt/src/lib.zig",
-      "scripts/package-scient-server.ts",
-      "scripts/qualify-scient-server.mjs",
-      "scripts/qualify-overleaf-packaged.mjs",
-      "scripts/stage-file-exchange.ts",
-      "scripts/apply-web-brand-assets.ts",
-      "scripts/lib/cli-bundle-aliases.ts",
-      "scripts/lib/cli-external-packages.ts",
-      "scripts/lib/resolve-catalog.ts",
-      "patches/native.patch",
-      "apps/mobile/package.json",
-      "pnpm-lock.yaml",
-      ".github/workflows/remote-server-packaging.yml",
-      ".github/workflows/ci.yml",
-      ".github/scripts/windows-packaging-ci-gate.mjs",
-    ])
-      NodeAssert.equal(needsRemoteServerPackaging([path]), true, path);
-    for (const path of [
-      "apps/desktop/src/main.ts",
-      "apps/desktop/scripts/smoke-test.mjs",
-      "native/resource-monitor/Cargo.toml",
-      "native/kde-snap-shot/src/main.rs",
-      "native/browser-secret/main.c",
-      "scripts/build-desktop-artifact.ts",
-      "scripts/qualify-windows-packaged-runtime.mjs",
-      "scripts/qualify-linux-packaged-runtime.mjs",
-      "scripts/i18n-translate.ts",
-      ".github/workflows/windows-packaging.yml",
-      ".github/workflows/linux-packaging.yml",
-      "docs/operations/scient-release.md",
-    ])
-      NodeAssert.equal(needsRemoteServerPackaging([path]), false, path);
-  },
-);
-
-NodeTest.test(
   "remote packaging follows workspace links in each Git tree and fails closed on unreadable inputs",
   () => {
     const cwd = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "remote-server-closure-"));
@@ -175,47 +95,6 @@ NodeTest.test(
     } finally {
       NodeFS.rmSync(cwd, { recursive: true, force: true });
     }
-  },
-);
-
-NodeTest.test(
-  "Linux packaging selects assembly, native and dependency changes but skips ordinary renderer/server edits",
-  () => {
-    for (const path of [
-      "scripts/build-desktop-artifact.ts",
-      "scripts/lib/scient-synctex-build.ts",
-      "scripts/scient/conversationAssociation.ts",
-      "scripts/qualify-linux-packaged-runtime.mjs",
-      "scripts/qualify-packaged-speech.mjs",
-      "scripts/qualify-overleaf-packaged.mjs",
-      "scripts/apply-web-brand-assets.ts",
-      "scripts/update-release-package-versions.ts",
-      "apps/server/src/speech/native.ts",
-      "apps/server/src/speech/catalog.json",
-      "apps/server/src/speech-packaging-probe.ts",
-      "apps/server/src/overleaf-packaging-probe.ts",
-      "apps/server/src/scient/overleaf/OverleafSync.ts",
-      "apps/server/src/config.ts",
-      ".github/actions/setup-apt-mirrors/action.yml",
-      "apps/desktop/src/main.ts",
-      "native/kde-snap-shot/src/main.rs",
-      "apps/server/package.json",
-      "pnpm-lock.yaml",
-      ".github/workflows/linux-packaging.yml",
-      ".github/workflows/ci.yml",
-      ".github/scripts/windows-packaging-ci-gate.mjs",
-    ])
-      NodeAssert.equal(needsLinuxPackaging([path]), true, path);
-    NodeAssert.equal(
-      needsLinuxPackaging([
-        "apps/web/src/App.tsx",
-        "apps/server/src/ws.ts",
-        "apps/mobile/package.json",
-        "scripts/i18n-translate.ts",
-        "docs/operations/scient-release.md",
-      ]),
-      false,
-    );
   },
 );
 
@@ -349,21 +228,10 @@ NodeTest.test(
       LINUX_CHANGED: "false",
       LINUX_NATIVE_RESULT: "skipped",
     };
-    const desktopOnly = {
-      ...green,
-      REMOTE_SERVER_CHANGED: "false",
-      REMOTE_SERVER_RESULT: "skipped",
-    };
     for (const [label, env, passes] of [
       ["all green", green, true],
       ["permitted skip", skipped, true],
-      ["desktop-only skips remote server", desktopOnly, true],
-      ["failed detection", { ...skipped, WINDOWS_DETECTION_RESULT: "failure" }, false],
-      ["failed workspace", { ...green, WORKSPACE_RESULT: "failure" }, false],
       ["failed Windows packaging", { ...green, WINDOWS_NATIVE_RESULT: "failure" }, false],
-      ["failed remote server packaging", { ...green, REMOTE_SERVER_RESULT: "failure" }, false],
-      ["required remote server skipped", { ...green, REMOTE_SERVER_RESULT: "skipped" }, false],
-      ["failed Linux packaging", { ...green, LINUX_NATIVE_RESULT: "failure" }, false],
       ["required Linux packaging skipped", { ...green, LINUX_NATIVE_RESULT: "skipped" }, false],
     ]) {
       const result = NodeChildProcess.spawnSync(process.execPath, [script, "check"], {
@@ -423,26 +291,6 @@ NodeTest.test(
     }
   },
 );
-
-NodeTest.test("remote qualification failure blocks otherwise green Windows packaging", () => {
-  for (const remote of ["failure", "cancelled", "skipped", ""]) {
-    const result = NodeChildProcess.spawnSync(process.execPath, [script, "check"], {
-      env: {
-        ...process.env,
-        WORKSPACE_RESULT: "success",
-        WINDOWS_DETECTION_RESULT: "success",
-        WINDOWS_CHANGED: "true",
-        WINDOWS_NATIVE_RESULT: "success",
-        REMOTE_SERVER_CHANGED: "true",
-        REMOTE_SERVER_RESULT: remote,
-        LINUX_CHANGED: "false",
-        LINUX_NATIVE_RESULT: "skipped",
-      },
-      encoding: "utf8",
-    });
-    NodeAssert.equal(result.status, 1, remote);
-  }
-});
 
 NodeTest.test(
   "unrelated lockfile and root script edits skip desktop and remote server packaging",

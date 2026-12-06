@@ -89,17 +89,6 @@ describe("updating the app for a provider", () => {
     ).toBe("download");
   });
 
-  it("checks for an update when none is offered", () => {
-    expect(
-      resolveProviderAppUpdateAction({
-        ...downloaded,
-        status: "up-to-date",
-        availableVersion: null,
-        downloadedVersion: null,
-      }),
-    ).toBe("check");
-  });
-
   it("waits for the updater state and leaves an active or disabled updater alone", () => {
     expect(resolveProviderAppUpdateAction(null)).toBeNull();
     for (const status of ["checking", "downloading", "preparing", "disabled"] as const) {

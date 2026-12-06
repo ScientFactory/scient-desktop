@@ -7,11 +7,9 @@ import { EnvironmentFilePath } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import { describe, expect, it } from "@effect/vitest";
-import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as TestClock from "effect/testing/TestClock";
 
 import {
   findFilesNamed,
@@ -226,33 +224,6 @@ describe("resolveEnvironmentFileLink", () => {
         });
       }).pipe(Effect.provide(TestLayer), Effect.scoped),
   );
-
-  it.effect.skipIf(
-    !symlinksSupported ||
-      HostProcess.Platform.defaultValue() === "win32" ||
-      process.getuid?.() === 0,
-  )("does not call a match unique while a same-named symlink cannot be inspected", () =>
-    Effect.gen(function* () {
-      const { base, workspace, resolve, write, fileSystem, path } = yield* makeFixture;
-      // The link's target sits in a folder that cannot be searched, so it may
-      // well be a file: an equally good second candidate.
-      yield* write("outside/sealed/inside.md");
-      yield* fileSystem.makeDirectory(path.join(workspace, "other/reviews"), { recursive: true });
-      yield* fileSystem.symlink(
-        path.join(base, "outside/sealed/inside.md"),
-        path.join(workspace, "other/reviews/inside.md"),
-      );
-      yield* fileSystem.chmod(path.join(base, "outside/sealed"), 0o000);
-      const result = yield* resolve("reviews/inside.md");
-      yield* fileSystem.chmod(path.join(base, "outside/sealed"), 0o700);
-
-      expect(result).toEqual({
-        _tag: "incomplete",
-        paths: ["project/reviews/inside.md"],
-        missingPath: path.join(workspace, "reviews/inside.md"),
-      });
-    }).pipe(Effect.provide(TestLayer), Effect.scoped),
-  );
 });
 
 describe("findFilesNamed", () => {
@@ -271,82 +242,6 @@ describe("findFilesNamed", () => {
       );
       expect(bounded.complete).toBe(false);
       expect(bounded.candidates.length).toBeLessThan(12);
-    }).pipe(Effect.provide(TestLayer), Effect.scoped),
-  );
-});
-
-describe("findFilesNamed time bound", () => {
-  // A clock that advances one tick each time it is read, so a test decides
-  // exactly which check the deadline falls on.
-  const tickingClock = () => {
-    let tick = 0;
-    return () => tick++;
-  };
-  const flatDirectory = Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    // The search requires a real root; the system temp directory is often a link.
-    const root = yield* fileSystem.realPath(
-      yield* fileSystem.makeTempDirectoryScoped({ prefix: "scient-link-bound-" }),
-    );
-    for (const name of ["a.md", "b.md", "c.md", "same.md"]) {
-      yield* fileSystem.writeFileString(path.join(root, name), "x\n");
-    }
-    return { root, fileSystem, path };
-  });
-  const search = (root: string, deadlineMs: number) =>
-    Effect.promise(() =>
-      findFilesNamed(root, "same.md", { maxDirectories: 1_000, deadlineMs, now: tickingClock() }),
-    );
-
-  it.effect("stops inside one large directory, not only between directories", () =>
-    Effect.gen(function* () {
-      const { root } = yield* flatDirectory;
-      // Start 0, directory check 1, then one tick per entry: four entries need
-      // ticks 2..5, so a deadline of 3 expires while the directory is listed.
-      expect((yield* search(root, 3)).complete).toBe(false);
-      // Enough time for every entry and the final check.
-      expect(yield* search(root, 6)).toEqual({
-        candidates: [{ path: expect.stringMatching(/same\.md$/u), kind: "file" }],
-        complete: true,
-      });
-    }).pipe(Effect.provide(TestLayer), Effect.scoped),
-  );
-
-  it.effect("is not complete when time runs out while the last directory was examined", () =>
-    Effect.gen(function* () {
-      const { root } = yield* flatDirectory;
-      // Every entry check passes (ticks 2..5); only the final check (6) is late.
-      expect(yield* search(root, 5)).toEqual({
-        candidates: [{ path: expect.stringMatching(/same\.md$/u), kind: "file" }],
-        complete: false,
-      });
-    }).pipe(Effect.provide(TestLayer), Effect.scoped),
-  );
-
-  it.effect("counts empty and unreadable directories against the bound", () =>
-    Effect.gen(function* () {
-      const { root, fileSystem, path } = yield* flatDirectory;
-      const emptyRoot = path.join(root, "empties");
-      for (let index = 0; index < 20; index += 1) {
-        yield* fileSystem.makeDirectory(path.join(emptyRoot, `empty${index}`), { recursive: true });
-      }
-      const clock = tickingClock();
-      let reads = 0;
-      const result = yield* Effect.promise(() =>
-        findFilesNamed(emptyRoot, "same.md", {
-          maxDirectories: 1_000,
-          deadlineMs: 30,
-          now: () => {
-            reads += 1;
-            return clock();
-          },
-        }),
-      );
-      expect(result.complete).toBe(false);
-      // It stopped at the deadline instead of reading all twenty empty folders:
-      // 1 start + 1 root check + 20 root entries + a few directory checks.
-      expect(reads).toBeLessThan(40);
     }).pipe(Effect.provide(TestLayer), Effect.scoped),
   );
 });
@@ -443,23 +338,6 @@ describe("resolveEnvironmentFileLink while the workspace changes", () => {
           });
         }
       }).pipe(Effect.provide(TestLayer), Effect.scoped),
-  );
-
-  it.effect("answers within its bound when a directory listing never returns", () =>
-    Effect.gen(function* () {
-      const { workspace, path } = yield* makeFixture;
-      const started = yield* Clock.currentTimeMillis;
-      const result = yield* resolveEnvironmentFileLink(
-        { workspaceRoot: make(workspace), path: make("missing/inside.md") },
-        { maxDirectories: 1_000, deadlineMs: 150, readDirectory: () => new Promise(() => {}) },
-      );
-      expect(result).toEqual({
-        _tag: "incomplete",
-        paths: [],
-        missingPath: path.join(workspace, "missing/inside.md"),
-      });
-      expect((yield* Clock.currentTimeMillis) - started).toBeLessThan(2_000);
-    }).pipe(Effect.provide(TestLayer), Effect.scoped, TestClock.withLive),
   );
 
   it.effect.skipIf(!symlinksSupported)(

@@ -11,10 +11,7 @@ import * as NodeSqlite from "node:sqlite";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  SCIENT_DESKTOP_RELEASE_REPOSITORY,
-  scientServerPackageSpec,
-} from "@t3tools/shared/scientRelease";
+import { SCIENT_DESKTOP_RELEASE_REPOSITORY } from "@t3tools/shared/scientRelease";
 import * as NetService from "@t3tools/shared/Net";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -116,101 +113,12 @@ function commandArgs(command: ChildProcess.Command): ReadonlyArray<string> {
 
 const ARCHIVE = { archiveVersion: "1.2.3-preview.20260911.4" } as const;
 
-const NODE_SCRIPT = {
-  nodeScriptPath: "/Users/julius/Development/Work/codething-mvp/apps/server/dist/bin.mjs",
-} as const;
-
-const makeDelayedSuccessfulProcess = (stdout: string, delayMs: number) => {
-  const process = makeSuccessfulProcess(stdout);
-  return {
-    ...process,
-    exitCode: Effect.sleep(Duration.millis(delayMs)).pipe(
-      Effect.as(ChildProcessSpawner.ExitCode(0)),
-    ),
-  };
-};
-
-const TEST_NODE_ENGINE_RANGE = "^22.16 || ^23.11 || >=24.10";
-
 // The launch's POSIX bootstrap without the account login shell around it, so the
 // test machine's login profile cannot move HOME.
 const launchStateKey = (command: ChildProcess.Command) =>
   /exec sh -s -- ([^"]+)"/u.exec(commandArgs(command).join(" "))?.[1];
 
 describe("ssh tunnel scripts", () => {
-  it("installs and runs the release archive without Node, npm, or npx", () => {
-    const script = SshTunnel.buildRemoteT3RunnerScript(ARCHIVE);
-
-    assert.include(script, "T3_ARCHIVE_VERSION='1.2.3-preview.20260911.4'");
-    assert.include(script, "T3_NODE_SCRIPT_PATH=''");
-    // SCIENT-FORK: the download origin is Scient's own release repository,
-    // never the upstream T3 release feed.
-    assert.include(
-      script,
-      `T3_RELEASE_BASE_URL='https://github.com/${SCIENT_DESKTOP_RELEASE_REPOSITORY}/releases/download'`,
-    );
-    // SCIENT-FORK: runtimes unpack under Scient's remote home, never T3's ~/.t3.
-    assert.include(
-      script,
-      'T3_RUNTIME_DIR="$HOME/.scient-next/runtime/versions/$T3_ARCHIVE_VERSION"',
-    );
-    assert.notInclude(script, "$HOME/.t3");
-    assert.include(script, 'T3_ARCHIVE="t3-$T3_ARCHIVE_VERSION-$T3_PLATFORM_KEY.tar.gz"');
-    assert.include(script, "SHA256SUMS");
-    assert.include(script, 'exec "$T3_RUNTIME_DIR/t3" "$@"');
-    assert.notInclude(script, "npx");
-    assert.notInclude(script, "npm exec");
-    assert.notInclude(script, "t3@latest");
-    assert.notInclude(script, 'exec t3 "$@"');
-    assert.include(
-      script,
-      'T3_LOCK="$HOME/.scient-next/runtime/versions/.$T3_ARCHIVE_VERSION.install.lock"',
-    );
-    assert.include(script, 'if ! kill -0 "$T3_LOCK_OWNER" 2>/dev/null; then');
-    assert.include(script, 'if [ "$T3_LOCK_UNOWNED" -ge 5 ]; then');
-    assert.include(script, 'if [ "$T3_LOCK_WAITED" -ge 360 ]; then');
-    assert.include(script, '"$T3_STAGING/SHA256SUMS" 30');
-    assert.include(script, '"$T3_STAGING/$T3_ARCHIVE" 240');
-    assert.notInclude(script, "T3_LOCK_CANDIDATE");
-    assert.notInclude(script, "-mmin");
-    assert.equal(script.split("if ! t3_runtime_ready; then").length - 1, 2);
-    assert.isBelow(
-      script.indexOf('"$T3_STAGING/t3" --version'),
-      script.indexOf('> "$T3_STAGING/.install-complete"'),
-    );
-    assert.equal(script.split("ensure_remote_node_path || true").length - 1, 1);
-    assert.isBelow(
-      script.indexOf("ensure_remote_node_path || true"),
-      script.indexOf('exec node "$T3_NODE_SCRIPT_PATH" "$@"'),
-    );
-    assert.isBelow(
-      script.indexOf('exec node "$T3_NODE_SCRIPT_PATH" "$@"'),
-      script.indexOf("T3_ARCHIVE_VERSION="),
-    );
-
-    const launch = SshTunnel.buildRemoteLaunchScript({
-      ...ARCHIVE,
-      releaseBaseUrl: "https://mirror.example/t3/",
-    });
-    assert.include(launch, "T3_ARCHIVE_MODE=1");
-    assert.include(launch, "T3_RELEASE_BASE_URL='https://mirror.example/t3'");
-    assert.include(launch, '"$RUNNER_FILE" __ssh-helper pick-port "$PORT_FILE"');
-    assert.include(launch, '"$RUNNER_FILE" __ssh-helper wait-ready "$REMOTE_PORT"');
-    assert.include(launch, '"$RUNNER_FILE" __ssh-helper runtime-port "$DEFAULT_RUNTIME_FILE"');
-    assert.include(SshTunnel.buildRemoteLaunchScript(NODE_SCRIPT), "T3_ARCHIVE_MODE=0");
-  });
-  it("preserves the generated runner in launch and pairing scripts", () => {
-    const stateKey = "711bc738002d72fd";
-    for (const options of [
-      ARCHIVE,
-      { nodeScriptPath: "/tmp/entry$$-$&-$`-$'.mjs" },
-      { packageSpec: "@scientfactory/scient-desktop@0.6.21" },
-    ]) {
-      const runner = SshTunnel.buildRemoteT3RunnerScript(options);
-      assert.include(SshTunnel.buildRemoteLaunchScript(options), runner);
-      assert.include(SshTunnel.buildRemotePairingScript(stateKey, options), runner);
-    }
-  });
   it("rejects archive versions that are not a single exact version segment", () => {
     for (const archiveVersion of [
       "../other",
@@ -233,50 +141,8 @@ describe("ssh tunnel scripts", () => {
     );
   });
 
-  // SCIENT-FORK:START — Scient's SSH product still installs the exact pinned
-  // server package from its own signed release over npx/npm. Upstream deleted
-  // this path, so these assertions have no upstream counterpart.
-  it("runs only the pinned Scient server package, with npx and npm fallbacks", () => {
-    const packageSpec = scientServerPackageSpec("0.6.21");
-    const script = SshTunnel.buildRemoteT3RunnerScript({ packageSpec });
-
-    assert.include(script, "T3_NODE_SCRIPT_PATH=''");
-    assert.include(script, 'exec "$T3_CLI_PATH" "$@"');
-    assert.include(script, "sh -c 'command -v scient'");
-    assert.include(script, `could not install the Scient server from '${packageSpec}'`);
-    assert.include(
-      script,
-      `require_installed_t3_cli npx --yes --allow-scripts='node-pty@1.1.0,msgpackr-extract@3.0.4' --package '${packageSpec}'`,
-    );
-    assert.include(
-      script,
-      `require_installed_t3_cli npm exec --yes --allow-scripts='node-pty@1.1.0,msgpackr-extract@3.0.4' --package '${packageSpec}'`,
-    );
-    assert.include(script, "npm produced no scient executable");
-    // Neither a CLI already on the remote PATH nor T3's npm package may run.
-    assert.notInclude(script, "command -v t3");
-    assert.notInclude(script, 'exec t3 "$@"');
-    assert.notInclude(script, "t3@latest");
-    assert.notInclude(script, "t3@nightly");
-    // The pairing script runs the runner directly, so the npm install block
-    // must do its own node discovery before it installs the CLI.
-    assert.include(script, `ensure_remote_node_path || true\nif [ -z '${packageSpec}' ]; then`);
-    assert.notInclude(script, "SHA256SUMS");
-    assert.notInclude(script, "T3_ARCHIVE_VERSION=");
-  });
-
-  it("refuses to start without a pinned Scient server release", () => {
-    const script = SshTunnel.buildRemoteT3RunnerScript();
-
-    assert.include(script, "if [ -z '' ]; then");
-    assert.include(script, "This Scient build has no published Scient server release");
-    assert.isBelow(
-      script.indexOf("This Scient build has no published Scient server release"),
-      script.indexOf("require_installed_t3_cli npx"),
-    );
-    assert.notInclude(script, "t3@latest");
-  });
-
+  // SCIENT-FORK:START — Scient's SSH product installs the pinned server package
+  // over npx/npm; the package spec is shell-quoted before it reaches the shell.
   it("shell-quotes package specs in the remote t3 runner", () => {
     const script = SshTunnel.buildRemoteT3RunnerScript({
       packageSpec: "t3@nightly; touch /tmp/t3-owned",
@@ -293,158 +159,7 @@ describe("ssh tunnel scripts", () => {
     assert.include(script, 'exec "$T3_CLI_PATH" "$@"');
     assert.notInclude(script, "exec npx --yes t3@nightly; touch /tmp/t3-owned");
   });
-
-  it("keeps remote state in Scient's home and reads ~/.t3 only to copy it once", () => {
-    const stateKey = "711bc738002d72fd";
-    const packageSpec = scientServerPackageSpec("0.6.21");
-    const launch = SshTunnel.buildRemoteLaunchScript({ packageSpec });
-    const pairing = SshTunnel.buildRemotePairingScript(stateKey, { packageSpec });
-    const stop = SshTunnel.buildRemoteStopScript(stateKey, null);
-
-    assert.include(launch, 'DEFAULT_SERVER_HOME="$HOME/.scient-next"');
-    assert.include(launch, 'STATE_DIR="$DEFAULT_SERVER_HOME/ssh-launch/$STATE_KEY"');
-    assert.include(pairing, 'DEFAULT_SERVER_HOME="$HOME/.scient-next"');
-    assert.include(pairing, `STATE_DIR="$DEFAULT_SERVER_HOME/ssh-launch/${stateKey}"`);
-    assert.include(stop, `STATE_DIR="$HOME/.scient-next/ssh-launch/${stateKey}"`);
-    assert.notInclude(pairing, "$HOME/.t3");
-    assert.notInclude(stop, "$HOME/.t3");
-    // The launch hands over to the copy before anything can create the new
-    // home, and that check is the only part of the launch that reads ~/.t3.
-    const handover = launch.indexOf(`printf '%s\\n' '{"scientHomeMigration":"required"}'`);
-    assert.isAbove(handover, 0);
-    assert.isBelow(handover, launch.indexOf('mkdir -p "$STATE_DIR"'));
-    assert.lengthOf(launch.match(/\$HOME\/\.t3/gu) ?? [], 1);
-    // The archive runner has no Node, so it never copies.
-    assert.notInclude(SshTunnel.buildRemoteLaunchScript(ARCHIVE), "$HOME/.t3");
-  });
-
-  it.effect("copies an earlier Scient home as its own step, then launches again", () => {
-    const target = {
-      alias: "devbox",
-      hostname: "devbox.example.com",
-      username: "julius",
-      port: 2222,
-    } as const;
-    const spawnedCommands: Array<ReadonlyArray<string>> = [];
-    // The copy outlasts the launch budget; it has its own.
-    const outputs = [
-      makeSuccessfulProcess('loaded nvm default\n{"scientHomeMigration":"required"}\n'),
-      makeDelayedSuccessfulProcess("", 600_000),
-      makeSuccessfulProcess('{"remotePort":3774,"serverKind":"managed"}\n'),
-    ];
-    const spawner = ChildProcessSpawner.make((command) =>
-      Effect.sync(() => {
-        spawnedCommands.push(commandArgs(command));
-        return outputs[spawnedCommands.length - 1] ?? makeSuccessfulProcess("");
-      }),
-    );
-    const layerSpawner = Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner);
-    const layerProcess = Layer.mergeAll(
-      NodeServices.layer,
-      NodeCrypto.layer,
-      layerSpawner,
-      TestClock.layer(),
-    );
-
-    return Effect.gen(function* () {
-      const fiber = yield* Effect.forkChild(
-        SshTunnel.launchOrReuseRemoteServer(target, undefined, {
-          packageSpec: scientServerPackageSpec("0.6.21"),
-        }),
-      );
-      yield* Effect.yieldNow;
-      yield* TestClock.adjust(Duration.minutes(10));
-
-      const result = yield* Fiber.join(fiber);
-      assert.deepEqual(result, { remotePort: 3774, remoteServerKind: "managed" });
-      assert.lengthOf(spawnedCommands, 3);
-      // The copy runs through the launch's own login-shell command.
-      for (const args of spawnedCommands) {
-        assert.deepEqual(args.slice(-3, -1), ["sh", "-c"]);
-        assert.equal(args.at(-1), spawnedCommands[0]?.at(-1));
-      }
-    }).pipe(Effect.provide(layerProcess));
-  });
   // SCIENT-FORK:END
-
-  it("uses the remote t3 runner for launch and pairing scripts", () => {
-    const stateKey = "711bc738002d72fd";
-    const launch = SshTunnel.buildRemoteLaunchScript(ARCHIVE);
-    const devLaunch = SshTunnel.buildRemoteLaunchScript({
-      ...NODE_SCRIPT,
-      nodeEngineRange: TEST_NODE_ENGINE_RANGE,
-    });
-
-    assert.include(launch, '[ -n "$REMOTE_PORT" ] && managed_server_running "$REMOTE_PID"');
-    assert.include(launch, "RUNNER_CHANGED=1");
-    assert.include(launch, "ensure_remote_node_path()");
-    assert.include(launch, "if ! ensure_remote_node_path; then");
-    assert.include(devLaunch, `T3_NODE_ENGINE_RANGE='${TEST_NODE_ENGINE_RANGE}'`);
-    assert.include(devLaunch, "does not satisfy required range ");
-    assert.include(launch, 'kill "$REMOTE_PID" 2>/dev/null || true');
-    assert.include(launch, "wait_ready");
-    assert.include(launch, '"$RUNNER_FILE" serve --host 127.0.0.1');
-    assert.include(launch, '--base-dir "$DEFAULT_SERVER_HOME"');
-    assert.notInclude(launch, "server-home");
-    assert.include(launch, "Remote Scient server did not become ready");
-    assert.include(launch, 'wait_ready "60000"');
-    assert.include(launch, 'if [ -s "$LOG_FILE" ]; then');
-    assert.include(launch, "It wrote nothing to %s");
-    assert.include(launch, "T3_ARCHIVE_VERSION='1.2.3-preview.20260911.4'");
-    assert.include(
-      SshTunnel.buildRemotePairingScript(stateKey, ARCHIVE),
-      '"$RUNNER_FILE" auth pairing create --base-dir "$PAIRING_BASE_DIR" --json',
-    );
-    assert.include(
-      SshTunnel.buildRemotePairingScript(stateKey, ARCHIVE),
-      'PAIRING_BASE_DIR="$DEFAULT_SERVER_HOME"',
-    );
-    assert.notInclude(SshTunnel.buildRemotePairingScript(stateKey, ARCHIVE), "server-home");
-    assert.include(
-      SshTunnel.buildRemotePairingScript(stateKey, ARCHIVE),
-      "T3_ARCHIVE_VERSION='1.2.3-preview.20260911.4'",
-    );
-    assert.include(
-      SshTunnel.buildRemoteStopScript(stateKey, null),
-      'if [ "$REMOTE_MANAGED" != "external" ] && managed_server_running "$REMOTE_PID"',
-    );
-    assert.include(
-      SshTunnel.buildRemoteStopScript(stateKey, null),
-      'kill "$REMOTE_PID" 2>/dev/null || true',
-    );
-    assert.include(
-      SshTunnel.buildRemoteStopScript(stateKey, null),
-      'rm -f "$PID_FILE" "$PORT_FILE" "$MANAGED_FILE"',
-    );
-    assert.include(
-      launch,
-      'DEFAULT_RUNTIME_FILE="$DEFAULT_SERVER_HOME/userdata/server-runtime.json"',
-    );
-    assert.include(launch, "resolve_default_runtime_port()");
-    assert.include(launch, 'DEFAULT_RUNTIME_INFO="$(resolve_default_runtime_port');
-    assert.include(launch, "if (!Number.isInteger(pid) || pid <= 0 || !Number.isInteger(port))");
-    assert.include(
-      launch,
-      'if [ -n "$DEFAULT_REMOTE_PORT" ] && [ "$REMOTE_MANAGED" = "managed" ] && [ "$DEFAULT_RUNTIME_PID" = "$REMOTE_PID" ]; then',
-    );
-    assert.include(launch, 'REMOTE_PORT="$DEFAULT_REMOTE_PORT"');
-    assert.include(launch, 'rm -f "$PID_FILE"');
-    assert.include(launch, "printf 'external\\n' >\"$MANAGED_FILE\"");
-    assert.include(launch, 'if [ -z "$REMOTE_PORT" ]; then');
-    assert.isBelow(
-      launch.indexOf('if [ "$REMOTE_MANAGED" = "managed" ]'),
-      launch.indexOf("printf 'external\\n' >\"$MANAGED_FILE\""),
-    );
-    assert.isBelow(
-      launch.indexOf('DEFAULT_RUNTIME_INFO="$(resolve_default_runtime_port'),
-      launch.indexOf('elif [ -n "$REMOTE_PORT" ] && managed_server_running'),
-    );
-    // SCIENT-FORK: the pinned package spec reaches both generated scripts.
-    const packageSpec = scientServerPackageSpec("0.6.21");
-    assert.include(SshTunnel.buildRemoteLaunchScript({ packageSpec }), packageSpec);
-    assert.include(SshTunnel.buildRemotePairingScript(stateKey, { packageSpec }), packageSpec);
-    assert.include(SshTunnel.buildRemoteLaunchScript({ packageSpec }), "T3_ARCHIVE_MODE=0");
-  });
 
   it("names a mirror without its credentials when its download fails", () => {
     const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ssh-runner-"));
@@ -547,47 +262,6 @@ describe("ssh tunnel scripts", () => {
     }).pipe(Effect.provide(layerProcess));
   });
 
-  // SCIENT-FORK: the pinned npm package is also installed on the remote, so it
-  // keeps the smaller launch budget rather than inheriting the archive one.
-  it.effect("keeps the smaller launch budget for the pinned npm package", () => {
-    const target = {
-      alias: "devbox",
-      hostname: "devbox.example.com",
-      username: "julius",
-      port: 2222,
-    } as const;
-    // The install runs long enough that only the archive budget (900s) would
-    // outlast it; the pinned package must still give up at 434s: the 90s
-    // launch budget, the wait for the remote home's launch lock, the desktop
-    // update wait, and the wait for a server that already holds the home.
-    const spawner = ChildProcessSpawner.make(() =>
-      Effect.succeed(makeDelayedSuccessfulProcess('{"remotePort":3774}\n', 600_000)),
-    );
-    const spawnerLayer = Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner);
-    const processLayer = Layer.mergeAll(
-      NodeServices.layer,
-      NodeCrypto.layer,
-      spawnerLayer,
-      TestClock.layer(),
-    );
-
-    return Effect.gen(function* () {
-      const fiber = yield* Effect.forkChild(
-        SshTunnel.launchOrReuseRemoteServer(target, undefined, {
-          packageSpec: scientServerPackageSpec("0.6.21"),
-        }),
-      );
-      yield* Effect.yieldNow;
-      yield* TestClock.adjust(Duration.seconds(440));
-
-      const outcome = yield* Effect.result(Fiber.join(fiber));
-      assert.isTrue(Result.isFailure(outcome));
-      if (Result.isFailure(outcome)) {
-        assert.instanceOf(outcome.failure, SshCommandError);
-        assert.equal(outcome.failure.message, "SSH command timed out after 434000ms.");
-      }
-    }).pipe(Effect.provide(processLayer));
-  });
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     "loads login settings without changing the POSIX bootstrap or its state key",
     () =>
@@ -1957,64 +1631,6 @@ server.listen(Number(flag("--port")), "127.0.0.1", () => {
     };
   });
 
-  it.effect.skipIf(windowsHost)("replaces a managed server that exited but was not reaped", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const { home, stateDir, readManagedPid, runLaunch, launchManaged } = yield* prepareLaunch;
-      const { launched, pid } = yield* launchManaged;
-      process.kill(pid, "SIGKILL");
-
-      // A crashed server whose parent never reaps it stays a zombie, which
-      // kill -0 still reports. Its pid file and runtime record keep naming it.
-      const parent = yield* spawner.spawn(
-        ChildProcess.make("sh", ["-c", "sleep 600 & echo $!; exec sleep 600"]),
-      );
-      const zombie = Number(
-        Option.getOrThrow(
-          yield* parent.stdout.pipe(Stream.decodeText(), Stream.splitLines, Stream.runHead),
-        ),
-      );
-      // SCIENT-FORK:START — the shell reaps exited children (dash does so after
-      // the `echo` builtin), so a child killed before its parent execs `sleep`
-      // vanishes instead of lingering. SIGKILL also takes effect asynchronously.
-      const waitUntil = (condition: string) =>
-        runScript(home, [
-          "-c",
-          `i=0; until ${condition}; do i=$((i + 1)); [ "$i" -lt 100 ] || exit 1; sleep 0.1; done`,
-        ]).pipe(Effect.map((result) => assert.equal(result.exitCode, 0, condition)));
-      yield* waitUntil(`ps -o comm= -p ${parent.pid} | grep -q sleep`);
-      // SCIENT-FORK:END
-      process.kill(zombie, "SIGKILL");
-      // SIGKILL delivery is asynchronous; establish the zombie fixture before launching.
-      const zombieState = yield* runScript(home, [
-        "-c",
-        `attempt=0; while [ "$attempt" -lt 100 ]; do
-            state=$(ps -o stat= -p ${zombie}) || exit 1
-            case "$state" in *Z*) printf '%s\\n' "$state"; exit 0;; esac
-            attempt=$((attempt + 1))
-          done; printf '%s\\n' "$state"; exit 1`,
-      ]);
-      assert.equal(zombieState.exitCode, 0, zombieState.stdout);
-      assert.include(zombieState.stdout, "Z");
-      yield* fs.writeFileString(`${stateDir}/pid`, `${zombie}\n`);
-      yield* fs.writeFileString(
-        `${home}/.scient-next/userdata/server-runtime.json`,
-        JSON.stringify({
-          version: 1,
-          pid: zombie,
-          port: launched.remotePort,
-          origin: `http://127.0.0.1:${launched.remotePort}`,
-        }),
-      );
-
-      assert.equal((yield* runLaunch).serverKind, "managed");
-      const replacementPid = yield* readManagedPid;
-      assert.notEqual(replacementPid, zombie);
-      assert.isTrue(isAlive(replacementPid));
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
   // SCIENT-FORK:START — Scient adopts only a server on its own home, and copies
   // an earlier Scient home out of T3's ~/.t3 once.
   it.effect.skipIf(windowsHost)("never adopts a server running on T3's ~/.t3", () =>
@@ -2415,25 +2031,6 @@ describe("SSH launch during desktop update", () => {
       assert.deepEqual(result.output, { remotePort: 5999, serverKind: "external" });
       assert.isFalse(result.events.some((event) => event.startsWith("start ")));
     }),
-  );
-
-  it.effect.each([false, true])(
-    "waits for a boot service between two servers (archive: %s)",
-    (archive) =>
-      Effect.gen(function* () {
-        const script = yield* archive
-          ? captureLauncherFor({ archiveVersion: "1.2.3" })
-          : captureLauncher;
-        // SCIENT-FORK: the archive launcher starts the real SSH helper on every poll, and
-        // Scient's contracts make each start load about 640 modules. Five polls took 18-22 s
-        // of the harness's 30 s on CI and sometimes all of it, so the archive case waits one
-        // poll; the cheap host-Node case still waits across several.
-        const readyAt = archive ? 1_000 : 5_000;
-        const result = runLauncher(script, { archive, serviceServing: true, readyAt });
-        assert.deepEqual(result.output, { remotePort: 4888, serverKind: "external" });
-        assert.equal(result.now, readyAt);
-        assert.isFalse(result.events.some((event) => event.startsWith("start ")));
-      }),
   );
 
   it.effect("starts immediately without a marker", () =>

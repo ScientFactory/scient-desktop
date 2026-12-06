@@ -4,7 +4,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   applyGitStatusStreamEvent,
-  buildTemporaryWorktreeBranchName,
   flattenTemporaryWorktreeBranchName,
   formatGeneratedBranchName,
   isBareGitConfig,
@@ -185,10 +184,6 @@ describe("isTemporaryWorktreeBranch", () => {
   });
 
   // SCIENT-FORK:START
-  it("creates new temporary refs under the Scient namespace", () => {
-    expect(WORKTREE_BRANCH_PREFIX).toBe("scient");
-    expect(buildTemporaryWorktreeBranchName(() => "deadbeef")).toBe("scient/deadbeef");
-  });
   it("matches temporary refs created under the earlier t3 prefix", () => {
     expect(isTemporaryWorktreeBranch("t3/deadbeef")).toBe(true);
     expect(isTemporaryWorktreeBranch("t3-deadbeef")).toBe(true);

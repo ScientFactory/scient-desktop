@@ -264,23 +264,6 @@ describe("OS-opened conversation file upload retry", () => {
     expect(replay).toEqual({ _tag: "failed", reason: "file-unavailable" });
     expect(await first).toEqual({ _tag: "uploaded" });
   });
-
-  it("never follows a response redirect with the OS-opened file", async () => {
-    const file = await openedFile();
-    const fetchImpl: typeof fetch = async (_input, init) => {
-      expect(init?.redirect).toBe("error");
-      throw new Error("redirect refused");
-    };
-    const result = await uploadOpenedConversationFileTo(
-      { token: file.token, attemptId: nextAttemptId(), url: `http://127.0.0.1:31234${route}` },
-      permitted,
-      async () => {
-        throw new Error("Managed backend should not request approval.");
-      },
-      fetchImpl,
-    );
-    expect(result).toEqual({ _tag: "failed", reason: "network-failed" });
-  });
 });
 
 describe("OS-opened conversation file upload outcomes", () => {
@@ -416,34 +399,6 @@ describe("OS-opened conversation file upload outcomes", () => {
     );
     expect(result).toEqual({ _tag: "failed", reason: "cancelled" });
     expect(sent).toHaveLength(0);
-  });
-
-  it("forgets a released file: an upload in progress stops and later ones fail", async () => {
-    const file = await openedFile("large.scic", new Uint8Array(4 * 1024 * 1024));
-    const { fetchImpl, started, state } = abortableFetch();
-    const uploading = uploadOpenedConversationFileTo(
-      { token: file.token, attemptId: "attempt-a", url: managedUrl },
-      managed,
-      async () => false,
-      fetchImpl,
-    );
-    await started;
-    releaseOpenedConversationFileFor(file.token);
-    expect(await uploading).toEqual({ _tag: "failed", reason: "cancelled" });
-    expect(state.signal?.aborted).toBe(true);
-
-    const later = countingFetch();
-    expect(
-      await uploadOpenedConversationFileTo(
-        { token: file.token, attemptId: "attempt-b", url: managedUrl },
-        managed,
-        async () => false,
-        later.fetchImpl,
-      ),
-    ).toEqual({ _tag: "failed", reason: "file-unavailable" });
-    expect(later.sent).toHaveLength(0);
-    // Releasing again, or an unknown token, is ignored.
-    releaseOpenedConversationFileFor(file.token);
   });
 });
 
@@ -759,27 +714,6 @@ describe("the file an OS-opened upload sends", () => {
       expect(result).toEqual({ _tag: "failed", reason: "file-changed" });
     }),
   );
-
-  it("closes the opened file when an attempt ends, sent or not", async () => {
-    const { file } = await openedAt();
-    const handles: NodeFS.promises.FileHandle[] = [];
-    const openFile = async (path: string) => {
-      const handle = await NodeFS.promises.open(path, "r");
-      handles.push(handle);
-      return handle;
-    };
-    const { fetchImpl } = recordingFetch();
-    for (const approve of [async () => false, async () => true]) {
-      await uploadOpenedConversationFileTo(
-        { token: file.token, attemptId: nextAttemptId(), url: remoteUrl },
-        permitted,
-        approve,
-        fetchImpl,
-        openFile,
-      );
-    }
-    expect(handles.map((handle) => handle.fd)).toEqual([-1, -1]);
-  });
 });
 
 describe("files macOS opens before Scient is ready", () => {

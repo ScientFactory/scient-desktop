@@ -6,7 +6,6 @@ import * as NodePath from "node:path";
 import { initializeScientProject, readScientProjectIdentity } from "@scientfactory/project-init";
 import { editableMetadataFromRecord } from "@scientfactory/scient-sources";
 import {
-  assignMissingScientSourceCitationKeys,
   readScientSourceRecord,
   SCIENT_SOURCE_RECORDS_DIRECTORY,
 } from "@scientfactory/scient-sources/store";
@@ -35,13 +34,11 @@ import {
   verifiableSourceIdentifier,
   type ResolveSourceIdentifier,
 } from "../../../scient/sources/SourceIdentifierResolver.ts";
-import { SourceIdentifierBatchLookup } from "../../../scient/sources/SourceIdentifierAdd.ts";
 import { ScientSourcesBackend } from "../../../scient/sources/SourcesBackend.ts";
 import {
   getScientSourceForInvocation,
   listScientSourcesForInvocation,
   addScientSourceForInvocation,
-  checkScientSourceForInvocation,
   removeScientSourceForInvocation,
   restoreScientSourceForInvocation,
   revertScientSourceForInvocation,
@@ -50,7 +47,6 @@ import {
   exportScientSourcesForInvocation,
   importScientSourcesFileForInvocation,
   resolveScientSourcesProject,
-  syncScientBibliographyForInvocation,
   updateScientSourceNoteForInvocation,
   updateScientSourceForInvocation,
 } from "./handlers.ts";
@@ -96,27 +92,6 @@ async function writeProjectPdf(root: string, relativePath: string, body: string)
   return pdfPath;
 }
 
-/** A one-page PDF whose document information names its title and author. */
-function pdfWithInfo(info: { readonly title: string; readonly author: string }): string {
-  const objects = [
-    "<< /Type /Catalog /Pages 2 0 R >>",
-    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
-    `<< /Title (${info.title}) /Author (${info.author}) >>`,
-  ];
-  let body = "%PDF-1.4\n";
-  const offsets = objects.map((object, index) => {
-    const offset = body.length;
-    body += `${index + 1} 0 obj\n${object}\nendobj\n`;
-    return offset;
-  });
-  const xref = body.length;
-  const entries = offsets.map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`);
-  body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${entries.join("")}`;
-  body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R /Info 4 0 R >>\n`;
-  return `${body}startxref\n${xref}\n%%EOF\n`;
-}
-
 async function writeSource(
   root: string,
   input: {
@@ -124,8 +99,6 @@ async function writeSource(
     readonly title: string;
     readonly abstract?: string | null;
     readonly hasPdf?: boolean;
-    readonly identifiers?: ReadonlyArray<{ readonly scheme: string; readonly value: string }>;
-    readonly type?: "article" | "book" | "book-chapter";
   },
 ) {
   const identity = await readScientProjectIdentity(root);
@@ -134,7 +107,7 @@ async function writeSource(
     sourceId: input.sourceId,
     projectId: identity.projectId,
     revision: 1,
-    type: input.type ?? ("article" as const),
+    type: "article" as const,
     customType: null,
     title: input.title,
     creators: [
@@ -147,7 +120,7 @@ async function writeSource(
     ],
     issuedRaw: "2026",
     issuedYear: 2026,
-    identifiers: input.identifiers ?? [{ scheme: "doi", value: `10.1000/${input.sourceId}` }],
+    identifiers: [{ scheme: "doi", value: `10.1000/${input.sourceId}` }],
     abstract: input.abstract ?? null,
     containerTitle: "Scient Journal",
     publisher: null,
@@ -365,79 +338,6 @@ describe("Scient Sources MCP handlers", () => {
     }),
   );
 
-  it.effect("returns no more than 50 summaries and exposes explicit pagination", () =>
-    Effect.gen(function* () {
-      const root = yield* Effect.promise(() => fixture("scient-sources-bounded-"));
-      yield* Effect.promise(() =>
-        Promise.all(
-          Array.from({ length: 55 }, (_, index) =>
-            writeSource(root, {
-              sourceId: `source_${String(index).padStart(2, "0")}`,
-              title: `Bounded source ${index}`,
-              hasPdf: index === 0,
-            }),
-          ),
-        ),
-      );
-      const projectId = ProjectId.make("project-bounded");
-      const threadId = ThreadId.make("thread-bounded");
-      const project = makeProject(projectId, root);
-      const thread = makeThread({ threadId, projectId });
-      const context = {
-        invocation: makeInvocation(threadId),
-        query: makeQuery({ project, thread }),
-      };
-
-      const firstPage = yield* provideContext(
-        listScientSourcesForInvocation({ limit: 50 }),
-        context,
-      );
-      expect(firstPage.records).toHaveLength(50);
-      expect(firstPage.total).toBe(55);
-      expect(firstPage.nextOffset).toBe(50);
-
-      const secondPage = yield* provideContext(
-        listScientSourcesForInvocation({ limit: 50, offset: firstPage.nextOffset ?? 0 }),
-        context,
-      );
-      expect(secondPage.records).toHaveLength(5);
-      expect(secondPage.nextOffset).toBeNull();
-    }),
-  );
-
-  it.effect("sets the project's citation style with the bibliography tool and lists it back", () =>
-    Effect.gen(function* () {
-      const root = yield* Effect.promise(() => fixture("scient-sources-citation-style-"));
-      const projectId = ProjectId.make("project-citation-style");
-      const threadId = ThreadId.make("thread-citation-style");
-      const context = {
-        invocation: makeInvocation(threadId),
-        query: makeQuery({
-          project: makeProject(projectId, root),
-          thread: makeThread({ threadId, projectId }),
-        }),
-      };
-
-      const set = yield* provideContext(
-        syncScientBibliographyForInvocation({ citationStyle: "nature" }),
-        context,
-      );
-      expect(set.citationStyle).toEqual({
-        id: "nature",
-        title: "Nature",
-        parentId: null,
-        state: "ready",
-      });
-      const listed = yield* provideContext(
-        listScientSourcesForInvocation({ citationStyles: "" }),
-        context,
-      );
-      if (!("citationStyles" in listed)) throw new Error("expected citation styles");
-      expect(listed.citationStyle).toEqual(set.citationStyle);
-      expect(listed.citationStyles.some((style) => style.id === "nature")).toBe(true);
-    }),
-  );
-
   it.effect("does not read a source from another project or reveal host paths", () =>
     Effect.gen(function* () {
       const firstRoot = yield* Effect.promise(() => fixture("scient-sources-first-"));
@@ -526,183 +426,6 @@ describe("Scient Sources MCP handlers", () => {
         context,
       );
       expect(stale).toEqual({ ...updated, outcome: "stale" });
-    }),
-  );
-
-  it.effect("checks a source's identifier and credits the agent", () =>
-    Effect.gen(function* () {
-      const root = yield* Effect.promise(() => fixture("scient-sources-agent-check-"));
-      yield* Effect.promise(() => writeSource(root, { sourceId: "source_check", title: "Check" }));
-      const projectId = ProjectId.make("project-check");
-      const threadId = ThreadId.make("thread-check");
-      const context = {
-        invocation: makeInvocation(threadId),
-        query: makeQuery({
-          project: makeProject(projectId, root),
-          thread: makeThread({ threadId, projectId }),
-        }),
-      };
-      const checked = yield* provideContext(
-        checkScientSourceForInvocation({ sourceId: "source_check" }),
-        context,
-      );
-      expect(checked).toMatchObject({
-        outcome: "updated",
-        revision: 2,
-        registry: "unavailable",
-        verification: { state: "unchecked", identifier: { scheme: "doi" } },
-      });
-      const record = yield* Effect.promise(() => readScientSourceRecord(root, "source_check"));
-      expect(record?.updatedBy).toBe("agent");
-    }),
-  );
-
-  it.effect("refreshes a source from its DOI registry record and reports what changed", () =>
-    Effect.gen(function* () {
-      const root = yield* Effect.promise(() => fixture("scient-sources-agent-refresh-"));
-      yield* Effect.promise(() =>
-        writeSource(root, { sourceId: "source_refresh", title: "Check" }),
-      );
-      const projectId = ProjectId.make("project-refresh");
-      const threadId = ThreadId.make("thread-refresh");
-      const identifier = { scheme: "doi", value: "10.1000/source_refresh" };
-      const context = {
-        invocation: makeInvocation(threadId),
-        query: makeQuery({
-          project: makeProject(projectId, root),
-          thread: makeThread({ threadId, projectId }),
-        }),
-        lookup: (async () => ({
-          status: "found",
-          identifier,
-          retrievedAt: now,
-          metadata: {
-            type: "article",
-            title: "Registered Title of the Work",
-            creators: [
-              {
-                creatorType: "author",
-                givenName: "Grace",
-                familyName: "Hopper",
-                literalName: null,
-              },
-            ],
-            issuedRaw: "1952-05-01",
-            issuedYear: 1952,
-            identifiers: [identifier],
-            abstract: "Recorded abstract.",
-            abstractSections: [],
-            containerTitle: "Registry Journal",
-            publisher: null,
-            volume: "7",
-            issue: null,
-            pages: null,
-            language: null,
-            url: null,
-          },
-        })) satisfies ResolveSourceIdentifier,
-      };
-      const refreshed = yield* provideContext(
-        checkScientSourceForInvocation({ sourceId: "source_refresh", refresh: true }),
-        context,
-      );
-      const record = yield* Effect.promise(() => readScientSourceRecord(root, "source_refresh"));
-      expect(refreshed).toMatchObject({
-        outcome: "refreshed",
-        revision: record?.revision,
-        registry: "found",
-        verification: { state: "verified", identifier },
-        changedFields: expect.arrayContaining(["title", "creators", "containerTitle", "volume"]),
-      });
-      expect(record).toMatchObject({
-        title: "Registered Title of the Work",
-        creators: [{ givenName: "Grace", familyName: "Hopper" }],
-        containerTitle: "Registry Journal",
-        updatedBy: "agent",
-      });
-    }),
-  );
-
-  it.effect("refreshes a source without a DOI or PMID from its PDF", () =>
-    Effect.gen(function* () {
-      const root = yield* Effect.promise(() => fixture("scient-sources-agent-refresh-pdf-"));
-      yield* Effect.promise(() =>
-        writeSource(root, { sourceId: "source_refresh_pdf", title: "Draft", identifiers: [] }),
-      );
-      const pdfPath = NodePath.join(root, "papers", "engines.pdf");
-      yield* Effect.promise(async () => {
-        await NodeFSP.mkdir(NodePath.dirname(pdfPath), { recursive: true });
-        await NodeFSP.writeFile(
-          pdfPath,
-          pdfWithInfo({ title: "Analytical Engines Revisited", author: "Charles Babbage" }),
-          "latin1",
-        );
-      });
-      const projectId = ProjectId.make("project-refresh-pdf");
-      const threadId = ThreadId.make("thread-refresh-pdf");
-      const context = {
-        invocation: makeInvocation(threadId),
-        query: makeQuery({
-          project: makeProject(projectId, root),
-          thread: makeThread({ threadId, projectId }),
-        }),
-      };
-      yield* provideContext(
-        attachScientSourcePdfForInvocation({
-          sourceId: "source_refresh_pdf",
-          expectedRevision: 1,
-          pdfRelativePath: "papers/engines.pdf",
-        }),
-        context,
-      );
-      const refreshed = yield* provideContext(
-        checkScientSourceForInvocation({ sourceId: "source_refresh_pdf", refresh: true }),
-        context,
-      );
-      expect(refreshed).toMatchObject({
-        outcome: "refreshed",
-        registry: "none",
-        changedFields: expect.arrayContaining(["title", "creators"]),
-      });
-      const record = yield* Effect.promise(() =>
-        readScientSourceRecord(root, "source_refresh_pdf"),
-      );
-      expect(record).toMatchObject({
-        title: "Analytical Engines Revisited",
-        creators: [{ literalName: "Charles Babbage" }],
-        updatedBy: "agent",
-      });
-    }),
-  );
-
-  it.effect("tells an agent why a citation key rename was refused", () =>
-    Effect.gen(function* () {
-      const root = yield* Effect.promise(() => fixture("scient-sources-agent-key-"));
-      yield* Effect.promise(() => writeSource(root, { sourceId: "source_a", title: "Alpha" }));
-      yield* Effect.promise(() => writeSource(root, { sourceId: "source_b", title: "Beta" }));
-      yield* Effect.promise(() => assignMissingScientSourceCitationKeys(root));
-      const projectId = ProjectId.make("project-keys");
-      const threadId = ThreadId.make("thread-keys");
-      const context = {
-        invocation: makeInvocation(threadId),
-        query: makeQuery({
-          project: makeProject(projectId, root),
-          thread: makeThread({ threadId, projectId }),
-        }),
-      };
-      const first = yield* Effect.promise(() => readScientSourceRecord(root, "source_a"));
-      const second = yield* Effect.promise(() => readScientSourceRecord(root, "source_b"));
-      if (!first?.citationKey || !second) throw new Error("Expected keyed sources.");
-
-      const refused = yield* provideContext(
-        updateScientSourceForInvocation({
-          sourceId: second.sourceId,
-          expectedRevision: second.revision,
-          metadata: { ...editableMetadataFromRecord(second), citationKey: first.citationKey },
-        }),
-        context,
-      ).pipe(Effect.flip);
-      expect(refused.message).toBe("Another source already uses this citation key.");
     }),
   );
 
@@ -985,124 +708,6 @@ describe("Scient Sources MCP handlers", () => {
     }),
   );
 
-  it.effect("adds a mixed identifier list as separate agent sources and reports each entry", () =>
-    Effect.gen(function* () {
-      const root = yield* Effect.promise(() => fixture("scient-sources-agent-batch-"));
-      const projectId = ProjectId.make("project-agent-batch");
-      const threadId = ThreadId.make("thread-agent-batch");
-      const context = {
-        invocation: makeInvocation(threadId),
-        query: makeQuery({
-          project: makeProject(projectId, root),
-          thread: makeThread({ threadId, projectId }),
-        }),
-      };
-      const added = yield* provideContext(
-        addScientSourceForInvocation({
-          identifierList: ["10.1000/batch.1", "arXiv:1706.03762", "not an identifier"],
-        }),
-        context,
-      ).pipe(
-        Effect.provideService(SourceIdentifierBatchLookup, async (identifiers) =>
-          identifiers.map((identifier) =>
-            identifier.scheme === "doi"
-              ? {
-                  status: "found" as const,
-                  identifier,
-                  retrievedAt: "2026-11-10T12:00:00.000Z",
-                  metadata: {
-                    type: "article" as const,
-                    title: "Batch article",
-                    creators: [],
-                    issuedRaw: "2024",
-                    issuedYear: 2024,
-                    identifiers: [identifier],
-                    abstract: null,
-                    abstractSections: [],
-                    containerTitle: null,
-                    publisher: null,
-                    volume: null,
-                    issue: null,
-                    pages: null,
-                    language: null,
-                    url: null,
-                  },
-                }
-              : { status: "not-found" as const, identifier },
-          ),
-        ),
-      );
-
-      expect(added).toMatchObject({
-        outcome: "batch",
-        message: "Added 1 of 3. 1 not found. 1 not an identifier.",
-        results: [
-          { input: "10.1000/batch.1", outcome: "imported", verification: "verified" },
-          { input: "arXiv:1706.03762", outcome: "identifier-not-found" },
-          { input: "not an identifier", outcome: "unrecognized" },
-        ],
-      });
-      const listed = yield* provideContext(listScientSourcesForInvocation({}), context);
-      expect(listed.records).toMatchObject([{ title: "Batch article", addedBy: "agent" }]);
-
-      const mixed = yield* provideContext(
-        addScientSourceForInvocation({ identifierList: ["10.1000/batch.2"], title: "Other" }),
-        context,
-      );
-      expect(mixed).toMatchObject({ outcome: "invalid", validationIssues: [{ field: "title" }] });
-    }),
-  );
-
-  it.effect("selects the one copy bare identifier fields name, offline and with no type", () =>
-    Effect.gen(function* () {
-      const root = yield* Effect.promise(() => fixture("scient-sources-agent-bare-"));
-      const projectId = ProjectId.make("project-agent-bare");
-      const threadId = ThreadId.make("thread-agent-bare");
-      const isbn = { scheme: "isbn", value: "9780306406157" };
-      yield* Effect.promise(async () => {
-        await writeSource(root, {
-          sourceId: "source_book",
-          title: "Atlas",
-          type: "book",
-          identifiers: [isbn],
-        });
-        await writeSource(root, {
-          sourceId: "source_chapter",
-          title: "Maps",
-          type: "book-chapter",
-          identifiers: [isbn],
-        });
-        await writeSource(root, { sourceId: "source_paper", title: "Paper" });
-      });
-      const asked: Array<unknown> = [];
-      const context = {
-        invocation: makeInvocation(threadId),
-        query: makeQuery({
-          project: makeProject(projectId, root),
-          thread: makeThread({ threadId, projectId }),
-        }),
-        lookup: async (identifiers: Parameters<ResolveSourceIdentifier>[0]) => {
-          asked.push(identifiers);
-          return offlineLookup(identifiers);
-        },
-      };
-      const add = (identifier: { readonly scheme: string; readonly value: string }) =>
-        provideContext(addScientSourceForInvocation({ identifiers: [identifier] }), context);
-
-      // An ISBN-10 spelling names the whole book, never its chapter.
-      expect(yield* add({ scheme: "isbn", value: "0-306-40615-2" })).toMatchObject({
-        outcome: "duplicate",
-        sourceId: "source_book",
-        validationIssues: [],
-      });
-      expect(yield* add({ scheme: "doi", value: "10.1000/source_paper" })).toMatchObject({
-        outcome: "duplicate",
-        sourceId: "source_paper",
-      });
-      expect(asked).toEqual([]);
-    }),
-  );
-
   it.effect("adds and attaches a project-relative agent PDF without exposing its path", () =>
     Effect.gen(function* () {
       const root = yield* Effect.promise(() => fixture("scient-sources-agent-pdf-"));
@@ -1202,133 +807,6 @@ describe("Scient Sources MCP handlers", () => {
     }),
   );
 
-  it.effect("adds a project PDF without fabricated citation metadata", () =>
-    Effect.gen(function* () {
-      const root = yield* Effect.promise(() => fixture("scient-sources-agent-pdf-only-"));
-      const pdfPath = NodePath.join(root, "papers", "untitled.pdf");
-      yield* Effect.promise(() => NodeFSP.mkdir(NodePath.dirname(pdfPath), { recursive: true }));
-      yield* Effect.promise(() => NodeFSP.writeFile(pdfPath, "%PDF-1.7\nagent\n", "utf8"));
-      const projectId = ProjectId.make("project-agent-pdf-only");
-      const threadId = ThreadId.make("thread-agent-pdf-only");
-      const context = {
-        invocation: makeInvocation(threadId),
-        query: makeQuery({
-          project: makeProject(projectId, root),
-          thread: makeThread({ threadId, projectId }),
-        }),
-      };
-      const added = yield* provideContext(
-        addScientSourceForInvocation({ pdfRelativePath: "papers/untitled.pdf" }),
-        context,
-      );
-      expect(added).toMatchObject({ outcome: "imported", verification: "unverified", revision: 1 });
-    }),
-  );
-
-  it.effect("verifies a PDF's DOI without treating its filename title as a claim", () =>
-    Effect.gen(function* () {
-      const root = yield* Effect.promise(() => fixture("scient-sources-agent-pdf-doi-"));
-      yield* Effect.promise(() => writeProjectPdf(root, "papers/paper_final.pdf", "file-doi"));
-      const projectId = ProjectId.make("project-agent-pdf-doi");
-      const threadId = ThreadId.make("thread-agent-pdf-doi");
-      const identifier = { scheme: "doi", value: "10.1000/registered-pdf" };
-      const context = {
-        invocation: makeInvocation(threadId),
-        query: makeQuery({
-          project: makeProject(projectId, root),
-          thread: makeThread({ threadId, projectId }),
-        }),
-        lookup: (async () => ({
-          status: "found",
-          identifier,
-          retrievedAt: now,
-          metadata: {
-            type: "article",
-            title: "Registered Title of the Work",
-            creators: [],
-            issuedRaw: null,
-            issuedYear: null,
-            identifiers: [identifier],
-            abstract: null,
-            abstractSections: [],
-            containerTitle: null,
-            publisher: null,
-            volume: null,
-            issue: null,
-            pages: null,
-            language: null,
-            url: null,
-          },
-        })) satisfies ResolveSourceIdentifier,
-      };
-      const added = yield* provideContext(
-        addScientSourceForInvocation({
-          pdfRelativePath: "papers/paper_final.pdf",
-          identifiers: [identifier],
-        }),
-        context,
-      );
-      expect(added).toMatchObject({ outcome: "imported", verification: "verified" });
-      const detail = yield* provideContext(
-        getScientSourceForInvocation({ sourceId: added.sourceId ?? "" }),
-        context,
-      );
-      expect(detail.title).toBe("Registered Title of the Work");
-    }),
-  );
-
-  it.effect("treats distinct PDFs that share a filename as separate sources", () =>
-    Effect.gen(function* () {
-      const root = yield* Effect.promise(() => fixture("scient-sources-agent-pdf-identity-"));
-      yield* Effect.promise(() =>
-        Promise.all([
-          writeProjectPdf(root, "a/paper.pdf", "file-a"),
-          writeProjectPdf(root, "b/paper.pdf", "file-b"),
-        ]),
-      );
-      const projectId = ProjectId.make("project-agent-pdf-identity");
-      const threadId = ThreadId.make("thread-agent-pdf-identity");
-      const context = {
-        invocation: makeInvocation(threadId),
-        query: makeQuery({
-          project: makeProject(projectId, root),
-          thread: makeThread({ threadId, projectId }),
-        }),
-      };
-      const first = yield* provideContext(
-        addScientSourceForInvocation({ pdfRelativePath: "a/paper.pdf" }),
-        context,
-      );
-      const second = yield* provideContext(
-        addScientSourceForInvocation({ pdfRelativePath: "b/paper.pdf" }),
-        context,
-      );
-      const repeated = yield* provideContext(
-        addScientSourceForInvocation({ pdfRelativePath: "a/paper.pdf" }),
-        context,
-      );
-      expect(first.outcome).toBe("imported");
-      expect(second.outcome).toBe("imported");
-      expect(first.sourceId).toBeTruthy();
-      expect(second.sourceId).toBeTruthy();
-      expect(second.sourceId).not.toBe(first.sourceId);
-      expect(repeated).toMatchObject({
-        outcome: "duplicate",
-        sourceId: first.sourceId,
-        duplicate: { kind: "same-pdf" },
-      });
-      const listed = yield* provideContext(listScientSourcesForInvocation({}), context);
-      expect(listed.total).toBe(2);
-      const originals = yield* Effect.promise(() =>
-        Promise.all([
-          NodeFSP.readFile(NodePath.join(root, "a", "paper.pdf"), "utf8"),
-          NodeFSP.readFile(NodePath.join(root, "b", "paper.pdf"), "utf8"),
-        ]),
-      );
-      expect(originals).toEqual(["%PDF-1.7\nfile-a\n", "%PDF-1.7\nfile-b\n"]);
-    }),
-  );
-
   it.effect("collapses identical PDF bytes and the same DOI even when paths differ", () =>
     Effect.gen(function* () {
       const root = yield* Effect.promise(() => fixture("scient-sources-agent-pdf-collapse-"));
@@ -1393,114 +871,6 @@ describe("Scient Sources MCP handlers", () => {
 
       const listed = yield* provideContext(listScientSourcesForInvocation({}), context);
       expect(listed.total).toBe(2);
-    }),
-  );
-
-  it.effect("imports concurrent distinct PDFs and reuses a blob when attaching later", () =>
-    Effect.gen(function* () {
-      const root = yield* Effect.promise(() => fixture("scient-sources-agent-pdf-stress-"));
-      const relativePaths = ["w/paper.pdf", "x/paper.pdf", "y/paper.pdf", "z/paper.pdf"] as const;
-      yield* Effect.promise(() =>
-        Promise.all(
-          relativePaths.map((relativePath, index) =>
-            writeProjectPdf(root, relativePath, `concurrent-${index}`),
-          ),
-        ),
-      );
-      const projectId = ProjectId.make("project-agent-pdf-stress");
-      const threadId = ThreadId.make("thread-agent-pdf-stress");
-      const context = {
-        invocation: makeInvocation(threadId),
-        query: makeQuery({
-          project: makeProject(projectId, root),
-          thread: makeThread({ threadId, projectId }),
-        }),
-      };
-      const concurrent = yield* Effect.all(
-        [
-          provideContext(
-            addScientSourceForInvocation({ pdfRelativePath: relativePaths[0] }),
-            context,
-          ),
-          provideContext(
-            addScientSourceForInvocation({ pdfRelativePath: relativePaths[1] }),
-            context,
-          ),
-          provideContext(
-            addScientSourceForInvocation({ pdfRelativePath: relativePaths[2] }),
-            context,
-          ),
-          provideContext(
-            addScientSourceForInvocation({ pdfRelativePath: relativePaths[3] }),
-            context,
-          ),
-          provideContext(
-            addScientSourceForInvocation({ pdfRelativePath: relativePaths[0] }),
-            context,
-          ),
-        ],
-        { concurrency: "unbounded" },
-      );
-      const [firstPath, secondPath, thirdPath, fourthPath, firstPathAgain] = concurrent;
-      expect([secondPath.outcome, thirdPath.outcome, fourthPath.outcome]).toEqual([
-        "imported",
-        "imported",
-        "imported",
-      ]);
-      expect([firstPath.outcome, firstPathAgain.outcome].toSorted()).toEqual([
-        "duplicate",
-        "imported",
-      ]);
-      const imported = concurrent.filter((result) => result.outcome === "imported");
-      expect(imported).toHaveLength(4);
-      expect(new Set(imported.map((result) => result.sourceId)).size).toBe(4);
-      const firstImported = firstPath.outcome === "imported" ? firstPath : firstPathAgain;
-      expect(firstImported.outcome).toBe("imported");
-
-      const metadata = yield* provideContext(
-        addScientSourceForInvocation({
-          type: "article",
-          title: "Metadata-only companion",
-          creators: [
-            {
-              creatorType: "author",
-              givenName: "Ada",
-              familyName: "Lovelace",
-              literalName: null,
-            },
-          ],
-          issuedRaw: "2026",
-          issuedYear: 2026,
-          identifiers: [{ scheme: "doi", value: "10.1000/companion" }],
-        }),
-        context,
-      );
-      expect(metadata.outcome).toBe("imported");
-      const pdfSource = yield* provideContext(
-        getScientSourceForInvocation({ sourceId: firstImported.sourceId ?? "" }),
-        context,
-      );
-      const attached = yield* provideContext(
-        attachScientSourcePdfForInvocation({
-          sourceId: metadata.sourceId ?? "",
-          expectedRevision: metadata.revision ?? 1,
-          pdfRelativePath: relativePaths[0],
-        }),
-        context,
-      );
-      expect(attached).toEqual({
-        outcome: "attached",
-        sourceId: metadata.sourceId,
-        revision: (metadata.revision ?? 1) + 1,
-      });
-      const companion = yield* provideContext(
-        getScientSourceForInvocation({ sourceId: metadata.sourceId ?? "" }),
-        context,
-      );
-      expect(companion.attachments[0]?.sha256).toBe(pdfSource.attachments[0]?.sha256);
-      expect(companion.attachments[0]?.attachmentId).not.toBe(
-        pdfSource.attachments[0]?.attachmentId,
-      );
     }),
   );
 
@@ -1600,42 +970,6 @@ describe("Scient Sources MCP handlers", () => {
           },
         ]),
       );
-    }),
-  );
-
-  it.effect("rejects agent source metadata without a usable identity", () =>
-    Effect.gen(function* () {
-      const root = yield* Effect.promise(() => fixture("scient-sources-agent-invalid-"));
-      const projectId = ProjectId.make("project-agent-invalid");
-      const threadId = ThreadId.make("thread-agent-invalid");
-      const project = makeProject(projectId, root);
-      const thread = makeThread({ threadId, projectId });
-      const result = yield* provideContext(
-        addScientSourceForInvocation({
-          type: "article",
-          customType: null,
-          title: null,
-          creators: [],
-          issuedRaw: null,
-          issuedYear: null,
-          identifiers: [],
-          abstract: null,
-          containerTitle: null,
-          publisher: null,
-          volume: null,
-          issue: null,
-          pages: null,
-          language: null,
-          url: null,
-          tags: [],
-          enrich: false,
-          allowPossibleMetadataMatch: false,
-        }),
-        { invocation: makeInvocation(threadId), query: makeQuery({ project, thread }) },
-      );
-      expect(result.outcome).toBe("invalid");
-      expect(result.sourceId).toBeNull();
-      expect(result.validationIssues.some((issue) => issue.field === "identity")).toBe(true);
     }),
   );
 

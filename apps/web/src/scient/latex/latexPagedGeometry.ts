@@ -34,21 +34,6 @@ export const pagedLayoutProgress = new WeakMap<EditorView, PagedLayoutProgress>(
 export function pagedLayoutSettled(view: EditorView): boolean {
   return pagedLayoutProgress.get(view)?.pending === false;
 }
-/**
- * A receipt that `block` (a content-visibility: auto block) is laid out as rendered: the
- * browser reported it rendered, and a pass that began after that report has completed with
- * nothing pending. A block the browser still skips, or has not reported since revealing it,
- * keeps its estimated height and may move what follows once it is reported.
- */
-export function pagedLayoutIncludesRendered(view: EditorView, block: Element): boolean {
-  const progress = pagedLayoutProgress.get(view);
-  const report = progress?.visibility.get(block);
-  return (
-    progress?.pending === false &&
-    report?.skipped === false &&
-    report.reveal <= progress.laidOutReveals
-  );
-}
 export function visualPageAt(state: EditorState, position: number): number | null {
   const geometry = latexPagedKey.getState(state)?.geometry;
   if (!geometry?.length) return null;

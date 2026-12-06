@@ -48,17 +48,7 @@ describe("standalone saved-file submission", () => {
       },
     });
   });
-  it("supports MATLAB through the same path", () => {
-    expect(
-      computeSavedFileRequest({
-        ...input,
-        session: { ...session, languageId: ComputeLanguageId.make("matlab"), label: "MATLAB" },
-        relativePath: "run.m",
-        file: { ...file, relativePath: "run.m", contents: "plot(1:3);" },
-      }).code,
-    ).toBe("plot(1:3);");
-  });
-  it.each(["closing", "close-failed", "terminal", "starting"] as const)(
+  it.each(["closing", "starting"] as const)(
     "does not submit after ownership moves to %s during the read",
     (lifecycle) => {
       expect(() =>

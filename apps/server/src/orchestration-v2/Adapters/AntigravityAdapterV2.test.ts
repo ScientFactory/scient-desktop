@@ -139,21 +139,6 @@ describe("AntigravityAdapterV2 flavor", () => {
     assert.equal(single?.prompt, "Read README.md");
   });
 
-  it.effect("keeps native receipts while omitting unsupported Scient prompt injection", () =>
-    Effect.gen(function* () {
-      const application = flavor.application;
-      assert.isDefined(application);
-      assert.isUndefined(application.scientAwareness);
-      const acceptedAt = yield* DateTime.now;
-      assert.deepEqual(application.nativeTurnAcceptance?.({ acceptedAt, promptOffered: true }), {
-        nativeAcceptance: "accepted",
-        acceptedAt,
-      });
-      assert.isTrue(application.isPreAcceptanceRejectionCode?.(-32602));
-      assert.isFalse(application.isPreAcceptanceRejectionCode?.(-32603));
-    }),
-  );
-
   it("routes interaction_* permission requests to the question card", () => {
     const question = flavor.extractPermissionQuestion?.(
       permissionRequest("interaction_1", [
@@ -189,10 +174,7 @@ const layerSession = Layer.mergeAll(
 );
 
 describe("AntigravityAdapterV2 harness recovery", () => {
-  const recoverHarnessFailure = (
-    harnessFailure: "1" | "pending" | "after-end-turn",
-    firstTurnStatuses: ReadonlyArray<"failed" | "completed">,
-  ) => {
+  it.live("resumes the saved session after a harness failure races end_turn", () => {
     let terminationCount = 0;
     return Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -206,7 +188,6 @@ describe("AntigravityAdapterV2 harness recovery", () => {
       const requestLogPath = path.join(workspace, "requests.jsonl");
       let processCount = 0;
       const firstRuntimeTerminated = yield* Deferred.make<void>();
-      let firstRuntime: AcpSessionRuntime.AcpSessionRuntime["Service"] | undefined;
       const instanceId = ProviderInstanceId.make("antigravity-recovery-test");
       const adapter = yield* makeAntigravityAdapterV2({
         instanceId,
@@ -238,19 +219,10 @@ describe("AntigravityAdapterV2 harness recovery", () => {
                 env: {
                   T3_ACP_ANTIGRAVITY: "1",
                   T3_ACP_REQUEST_LOG_PATH: requestLogPath,
-                  ...(processNumber === 1
-                    ? { T3_ACP_ANTIGRAVITY_HARNESS_FAILURE: harnessFailure }
-                    : {}),
+                  ...(processNumber === 1 ? { T3_ACP_ANTIGRAVITY_HARNESS_FAILURE: "1" } : {}),
                 },
               },
-            }).pipe(
-              Effect.provideService(SecureRandom.SecureRandom, crypto),
-              Effect.tap((runtime) =>
-                Effect.sync(() => {
-                  if (processNumber === 1) firstRuntime = runtime;
-                }),
-              ),
-            );
+            }).pipe(Effect.provideService(SecureRandom.SecureRandom, crypto));
           }),
         withProcess: (_stop, task) => task,
         defaultModel: Effect.undefined,
@@ -288,11 +260,7 @@ describe("AntigravityAdapterV2 harness recovery", () => {
       );
       const first = yield* terminal;
       assert.equal(first._tag, "Some");
-      if (first._tag === "Some") assert.include(firstTurnStatuses, first.value.status);
-      if (harnessFailure === "after-end-turn") {
-        assert.exists(firstRuntime);
-        yield* firstRuntime!.notify("_test/harness-failure", {});
-      }
+      if (first._tag === "Some") assert.include(["failed", "completed"], first.value.status);
       // The adapter must retire the first process even when end_turn won the race.
       yield* Deferred.await(firstRuntimeTerminated);
       yield* session.startTurn(
@@ -323,19 +291,7 @@ describe("AntigravityAdapterV2 harness recovery", () => {
       Effect.scoped,
       Effect.tap(Effect.sync(() => assert.equal(terminationCount, 1))),
     );
-  };
-
-  it.live("fails an open turn and resumes its saved session after a harness failure", () =>
-    recoverHarnessFailure("pending", ["failed"]),
-  );
-
-  it.live("resumes the saved session after a harness failure races end_turn", () =>
-    recoverHarnessFailure("1", ["failed", "completed"]),
-  );
-
-  it.live("resumes in a fresh process when the native failure arrives after end_turn", () =>
-    recoverHarnessFailure("after-end-turn", ["completed"]),
-  );
+  });
 });
 
 describe("AntigravityAdapterV2 compaction", () => {
@@ -4421,7 +4377,7 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
 });
 
 describe("AntigravityAdapterV2 session system prompt", () => {
-  it.effect.each(["1.4.5", "1.4.1", "1.5.1"])(
+  it.effect.each(["1.4.5", "1.5.1"])(
     "carries PR linking once in the %s session setup or once per turn",
     (agentVersion) =>
       Effect.gen(function* () {

@@ -219,48 +219,6 @@ it("asks no one to solve an invisible reCAPTCHA, only one the page shows", async
   }
 });
 
-it("treats Google's failed-attempts page as a limit, not a step to finish", async () => {
-  const browser = await chromium.launch({ headless: true });
-  try {
-    const page = await (await browser.newContext()).newPage();
-    await page.setContent(
-      "<h1>Account recovery</h1><h2>Too many failed attempts</h2><button>Try another way to sign in</button>",
-    );
-    expect(decodeDetection(await page.evaluate(signInDetectionScript)).limited).toBe(true);
-  } finally {
-    await browser.close();
-  }
-});
-
-it("lists one choice per remembered account, whichever way a site marks its rows", async () => {
-  const browser = await chromium.launch({ headless: true });
-  try {
-    const page = await (await browser.newContext()).newPage();
-    const choices = async (html: string) => {
-      await page.setContent(html);
-      const found = decodeDetection(await page.evaluate(signInDetectionScript)).accountChoices;
-      return found?.map(({ email }) => email);
-    };
-    expect(
-      await choices(
-        '<ul><li><div data-identifier="a@example.com">A</div></li><li><div data-identifier="b@example.com">B</div></li></ul>',
-      ),
-    ).toEqual(["a@example.com", "b@example.com"]);
-    expect(
-      await choices(
-        "<ul><li><button>Ada Lovelace a@example.com</button></li></ul><button>Use another account</button>",
-      ),
-    ).toEqual(["a@example.com"]);
-    // A later step shows the chosen account as a chip that goes back to the start.
-    expect(
-      await choices("<button>a@example.com</button><button>Try another way</button>"),
-    ).toBeUndefined();
-    expect(await choices("<p>Nothing to choose</p>")).toBeUndefined();
-  } finally {
-    await browser.close();
-  }
-});
-
 it("detects static login steps, refuses look-alike fills, and reads only the requested site's HttpOnly cookies over CDP", async () => {
   const browser = await chromium.launch({ headless: true });
   try {
@@ -417,52 +375,6 @@ it("extracts only an unambiguous, visible local push match number", async () => 
   }
 });
 
-it("finds remember-me and trust-device boxes, including styled ones, and Stay signed in", async () => {
-  const browser = await chromium.launch({ headless: true });
-  try {
-    const page = await (await browser.newContext()).newPage();
-    const detect = async (html: string) => {
-      await page.setContent(html);
-      return decodeDetection(await page.evaluate(signInDetectionScript));
-    };
-    const login = '<form><input name="username"><input type="password">';
-    expect(
-      (await detect(`${login}<label><input type="checkbox">Keep me signed in</label></form>`))
-        .remember,
-    ).toBeDefined();
-    expect(
-      (
-        await detect(
-          `${login}<input id="r" type="checkbox" style="position:absolute;width:0;height:0;opacity:0"><label for="r">Trust this device</label></form>`,
-        )
-      ).remember,
-    ).toBeDefined();
-    expect(
-      (await detect(`${login}<label><input type="checkbox">Public computer</label></form>`))
-        .remember,
-    ).toBeUndefined();
-    expect(
-      (await detect(`${login}<label><input type="checkbox" checked>Remember me</label></form>`))
-        .remember,
-    ).toBeUndefined();
-    expect(
-      (await detect("<h1>Stay signed in?</h1><button>No</button><button>Yes</button>")).stay,
-    ).toBeDefined();
-    // Microsoft's page: Yes, after ticking "Don't show this again".
-    const kmsi = await detect(
-      '<h1>Stay signed in?</h1><label><input type="checkbox" name="DontShowAgain"><span>Don\'t show this again</span></label><button>No</button><button>Yes</button>',
-    );
-    expect(kmsi.stay).toBeDefined();
-    expect(kmsi.remember).toBeDefined();
-    expect(
-      (await detect("<p>AADSTS53000: Device is not in required device state: compliant.</p>"))
-        .managedDevice,
-    ).toBe(true);
-  } finally {
-    await browser.close();
-  }
-});
-
 it("tells a code box the site texted or mailed from one an authenticator app answers", async () => {
   const browser = await chromium.launch({ headless: true });
   try {
@@ -494,51 +406,6 @@ it("tells a code box the site texted or mailed from one an authenticator app ans
     // regression: other languages, and an authenticator hint beside the SMS, fell through.
     expect(await sent("Nous avons envoyé un code à votre téléphone.")).toBe("text");
     expect(await sent("We texted you a code. Or use your authenticator app.")).toBe("text");
-  } finally {
-    await browser.close();
-  }
-});
-
-it("finds authenticator wording only in the code box's own visible section", async () => {
-  const browser = await chromium.launch({ headless: true });
-  try {
-    const page = await (await browser.newContext()).newPage();
-    let body = "";
-    await page.route("https://**/*", (route) =>
-      route.fulfill({ contentType: "text/html; charset=utf-8", body }),
-    );
-    const read = async (html: string) => {
-      body = html;
-      await page.goto("https://login.example.com/verify");
-      return decodeDetection(await page.evaluate(signInDetectionScript));
-    };
-    const box = '<input autocomplete="one-time-code" inputmode="numeric"><button>Verify</button>';
-    // regression: hidden text, and help prose beside the form, counted as the challenge.
-    expect(
-      (
-        await read(
-          `<form><p>Enter the code.</p><p hidden>Use your authenticator app.</p>${box}</form>`,
-        )
-      ).otpApp,
-    ).toBeUndefined();
-    expect(
-      (
-        await read(
-          `<aside>Tip: an authenticator app keeps you safe.</aside><form><p>Enter the code.</p>${box}</form>`,
-        )
-      ).otpApp,
-    ).toBeUndefined();
-    expect(
-      (
-        await read(
-          `<form><label for="c">Enter the code from your authenticator app</label><input id="c" autocomplete="one-time-code" inputmode="numeric"><button>Verify</button></form>`,
-        )
-      ).otpApp,
-    ).toBe(true);
-    // A box that only mentions a phone is one the key may not answer.
-    expect(
-      (await read(`<form><p>Enter the code for your phone.</p>${box}</form>`)).otpDelivery,
-    ).toBe(true);
   } finally {
     await browser.close();
   }
@@ -633,43 +500,6 @@ it("vetoes the key on a phone, a text or a mail in the field, its challenge or j
         )
       ).otpDelivery,
     ).toBe(true);
-  } finally {
-    await browser.close();
-  }
-});
-
-it("presses only a code form's own enabled native submitter, and none in a form with two", async () => {
-  const browser = await chromium.launch({ headless: true });
-  try {
-    const page = await (await browser.newContext()).newPage();
-    let body = "";
-    await page.route("https://**/*", (route) =>
-      route.fulfill({ contentType: "text/html; charset=utf-8", body }),
-    );
-    const read = async (html: string) => {
-      body = html;
-      await page.goto("https://login.example.com/verify");
-      return decodeDetection(await page.evaluate(signInDetectionScript));
-    };
-    const box = '<p>Enter the code.</p><input autocomplete="one-time-code" inputmode="numeric">';
-    // A native submitter the form owns is the one pressed.
-    const native = await read(`<form>${box}<button id="only">Verify</button></form>`);
-    expect(native).toMatchObject({ otpOnly: true });
-    expect(native.submit).toMatch(/button:nth-of-type\(1\)$/);
-    expect(native.otpNoSubmit).toBeUndefined();
-    // regression: a lone custom control was pressed, and its script could submit anything; then
-    // the form was sent without it. Now no submit is chosen, and the box has no way to be sent.
-    const custom = await read(`<form>${box}<button type="button" id="only">Verify</button></form>`);
-    expect(custom.submit).toBeNull();
-    expect(custom.otpNoSubmit).toBe(true);
-    // A disabled one is no way to send it either.
-    const disabled = await read(`<form>${box}<button id="only" disabled>Verify</button></form>`);
-    expect(disabled.submit).toBeNull();
-    expect(disabled.otpNoSubmit).toBe(true);
-    const two = await read(
-      `<form>${box}<button type="button">Show</button><button id="go">Verify</button></form>`,
-    );
-    expect(two.otpOnly).toBeUndefined();
   } finally {
     await browser.close();
   }

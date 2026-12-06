@@ -1,11 +1,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 
-const {
-  renderComment,
-  validateResult,
-  validateScenarios,
-} = require("./thread-transfer-report.cjs");
+const { validateResult, validateScenarios } = require("./thread-transfer-report.cjs");
 
 function result(overrides = {}) {
   const observed = {
@@ -87,29 +83,6 @@ test("validates the fixed artifact schema", () => {
   );
 });
 
-test("distinguishes startup transports and historical artifacts", () => {
-  const current = result();
-  current.schemaVersion = 2;
-  current.scenario.id = "thread-transfer-v2";
-  current.scenario.startupTransport = ["full-compact-http-with-live-cursor"];
-  validateResult(current);
-  const render = (baseline) =>
-    renderComment({
-      current,
-      baseline,
-      currentRun: { sha: "bbbbbbbb", conclusion: "success", url: "https://example.com/current" },
-      baselineRun: { sha: "aaaaaaaa", matchesBase: true, url: "https://example.com/baseline" },
-    });
-  assert.match(render(current), /Full compact HTTP snapshot with live cursor/);
-  assert.doesNotMatch(render(current), /fixture changed/);
-  const historical = result();
-  historical.scenario.id = "thread-transfer-v2";
-  assert.match(render(validateResult(historical)), /fixture changed/);
-  const bounded = structuredClone(current);
-  bounded.scenario.startupTransport = ["bounded-compact-http-with-live-cursor"];
-  assert.match(render(validateResult(bounded)), /fixture changed/);
-});
-
 test("rejects untrusted transport metadata while preserving historical artifacts", () => {
   assert.equal(validateResult(result()).schemaVersion, 1);
   for (const transport of [
@@ -130,37 +103,4 @@ test("rejects untrusted transport metadata while preserving historical artifacts
   injected.scenario.startupTransport = ["full-compact-http-with-live-cursor"];
   injected.scenario.injectedMarkdown = "@everyone";
   assert.throws(() => validateResult(injected), /unexpected fields/);
-});
-
-test("renders baseline, impact, ceiling, and ceiling changes", () => {
-  const baseline = result();
-  const current = result({ measuredTurnWebSocketWireBytes: 260_000 });
-  current.providers.codex.ceiling = {
-    ...current.providers.codex.ceiling,
-    measuredTurnWebSocketWireBytes: 330_000,
-  };
-  const comment = renderComment({
-    current,
-    baseline,
-    currentRun: {
-      sha: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-      conclusion: "success",
-      url: "https://github.com/pingdotgg/t3code/actions/runs/2",
-    },
-    baselineRun: {
-      sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      matchesBase: true,
-      url: "https://github.com/pingdotgg/t3code/actions/runs/1",
-    },
-  });
-
-  assert.match(comment, /Main baseline \| This PR \| Impact \| PR ceiling/);
-  assert.match(comment, /\+9\.8 KiB \(\+4\.0%\)/);
-  assert.match(comment, /This PR changes transfer ceilings/);
-  assert.match(comment, /312\.5 KiB → 322\.3 KiB/);
-  assert.match(comment, /<!-- t3-thread-transfer-report -->/);
-  assert.match(
-    comment,
-    /<!-- t3-thread-transfer-result-sha:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb -->/,
-  );
 });

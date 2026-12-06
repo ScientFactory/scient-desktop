@@ -24,7 +24,6 @@ import { makeProviderInstanceRegistry } from "../ProviderInstanceRegistry.ts";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 
-const instanceId = ProviderInstanceId.make("cursor-scient-composition");
 const noApiKeyId = ProviderInstanceId.make("cursor-no-api-key");
 const legacyTokenId = ProviderInstanceId.make("cursor-legacy-token");
 const apiKeyId = ProviderInstanceId.make("cursor-api-key");
@@ -63,38 +62,6 @@ const testLayer = Layer.mergeAll(
 );
 
 it.layer(testLayer)("CursorDriver app composition", (it) => {
-  it.effect("registers Scient runtime actions and decorates the live registry snapshot", () =>
-    Effect.gen(function* () {
-      const configMap: ProviderInstanceConfigMap = {
-        [instanceId]: {
-          driver: ProviderDriverKind.make("cursor"),
-          displayName: "Cursor account",
-          enabled: true,
-          environment: [{ name: "CURSOR_API_KEY", value: "", sensitive: true }],
-          config: CursorDriver.defaultConfig(),
-        },
-      };
-      const { registry } = yield* makeProviderInstanceRegistry<
-        CursorDriverEnv | CursorDriverCompositionEnv
-      >({
-        drivers: [CursorDriver],
-        configMap,
-      });
-
-      const instance = yield* registry.getInstance(instanceId);
-      expect(instance).toBeDefined();
-      expect(instance?.managedRuntimeActions).toBeDefined();
-      expect(instance?.connectionActions?.methods).toEqual(["cursor_browser"]);
-
-      const snapshot = yield* instance!.snapshot.getSnapshot;
-      expect(snapshot.connection?.runtime).toBeDefined();
-      expect(snapshot.connection?.methods).toEqual(["cursor_browser"]);
-      expect(snapshot.connection?.canDisconnect).toBe(false);
-      expect(Array.isArray(snapshot.connection?.runtime?.actions)).toBe(true);
-      expect(snapshot.connection?.runtime?.source).toBeDefined();
-    }).pipe(Effect.scoped),
-  );
-
   it.effect("offers browser sign-in unless an explicit API key is configured", () =>
     Effect.gen(function* () {
       const makeEntry = (environment: ReadonlyArray<{ name: string; value: string }>) => ({

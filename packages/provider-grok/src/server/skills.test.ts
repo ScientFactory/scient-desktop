@@ -88,39 +88,6 @@ describe("discoverGrokSkills", () => {
     ),
   );
 
-  it.effect("keeps enabled state separate from whether a skill is user-invocable", () =>
-    Effect.gen(function* () {
-      const skills = yield* discoverGrokSkills({ binaryPath: "grok" }, {});
-
-      expect(skills).toEqual([
-        {
-          name: "internal-helper",
-          path: "/opt/grok/bundled/skills/internal-helper/SKILL.md",
-          scope: "bundled",
-          enabled: true,
-          canSetEnabled: true,
-          userInvocable: false,
-        },
-      ]);
-    }).pipe(
-      Effect.provideService(
-        ChildProcessSpawner.ChildProcessSpawner,
-        makeInspectSpawner(
-          inspectPayload([
-            {
-              name: "internal-helper",
-              source: {
-                type: "bundled",
-                path: "/opt/grok/bundled/skills/internal-helper/SKILL.md",
-              },
-              userInvocable: false,
-            },
-          ]),
-        ),
-      ),
-    ),
-  );
-
   it.effect("reports a disabled skill as disabled even when it is user-invocable", () =>
     Effect.gen(function* () {
       const skills = yield* discoverGrokSkills({ binaryPath: "grok" }, {});

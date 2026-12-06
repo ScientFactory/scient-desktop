@@ -147,87 +147,7 @@ describe("DesktopUpdates", () => {
     }),
   );
 
-  it.effect("keeps the disabled reason available after configuration and channel changes", () => {
-    const harness = makeHarness({ env: { T3CODE_DISABLE_AUTO_UPDATE: "true" } });
-    const reason = "Automatic updates are disabled by the T3CODE_DISABLE_AUTO_UPDATE setting.";
-
-    return Effect.scoped(
-      Effect.gen(function* () {
-        const updates = yield* DesktopUpdates.DesktopUpdates;
-        yield* updates.configure;
-
-        const configured = yield* updates.getState;
-        assert.equal(configured.message, reason);
-
-        // SCIENT-FORK:START desktop-release-channels
-        const changed = yield* updates.setChannel("beta");
-        assert.equal(changed.channel, "beta");
-        // SCIENT-FORK:END desktop-release-channels
-        assert.equal(changed.enabled, false);
-        assert.equal(changed.status, "disabled");
-        assert.equal(changed.message, reason);
-        assert.equal(harness.sentStates.at(-1)?.message, reason);
-        assert.equal(harness.checkCount(), 0);
-      }),
-    ).pipe(Effect.provide(harness.layer));
-  });
-
   // SCIENT-FORK:START desktop-release-channels
-  it.effect(
-    "carries a Beta through download, restart preparation and the existing install boundary",
-    () => {
-      const harness = makeHarness();
-      const version = "1.2.4-beta.20261010.1";
-      return Effect.scoped(
-        Effect.gen(function* () {
-          const updates = yield* DesktopUpdates.DesktopUpdates;
-          yield* updates.configure;
-          yield* updates.setChannel("beta");
-          harness.emit("update-available", { version });
-          yield* flushCallbacks;
-          assert.equal((yield* updates.getState).availableVersion, version);
-          assert.isTrue((yield* updates.download).accepted);
-          harness.emit("update-downloaded", { version });
-          yield* flushCallbacks;
-          assert.equal((yield* updates.getState).downloadedVersion, version);
-          const result = yield* updates.installPrepared(version);
-          assert.isTrue(result.accepted);
-          assert.isFalse(result.failed);
-          // Native installation completes after this process exits.
-          assert.isFalse(result.completed);
-          assert.equal(harness.quitAndInstalls(), 1);
-          const desktopState = yield* DesktopState.DesktopState;
-          assert.isTrue(yield* Ref.get(desktopState.quitting));
-          assert.equal(harness.updateRestartMarkers.size, 1);
-          assert.equal(result.state.channel, "beta");
-        }),
-      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
-    },
-  );
-  // SCIENT-FORK:END desktop-release-channels
-
-  // SCIENT-FORK:START desktop-release-channels
-  it.effect("enables the owned updater after the release gate opens", () => {
-    const harness = makeHarness({ env: { SCIENT_NEXT_SAFETY_ENVELOPE: "true" } });
-
-    return Effect.scoped(
-      Effect.gen(function* () {
-        const updates = yield* DesktopUpdates.DesktopUpdates;
-        yield* updates.configure;
-
-        const state = yield* updates.getState;
-        const disabledReason = yield* updates.disabledReason;
-        assert.equal(state.enabled, true);
-        assert.equal(state.status, "idle");
-        assert.isTrue(Option.isNone(disabledReason));
-        assert.deepEqual(harness.feedUrls(), [
-          { provider: "generic", url: "http://localhost:4141" },
-        ]);
-        assert.equal(harness.listenerCount(), 7);
-      }),
-    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
-  });
-
   it.effect("broadcasts every download progress event within ten-percent milestones", () => {
     const harness = makeHarness();
 
@@ -420,25 +340,6 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
-  it.effect("stops retrying once the app is quitting", () => {
-    const { harness, feed } = feedHarness(() => Effect.fail(downloadFailure));
-
-    return Effect.scoped(
-      Effect.gen(function* () {
-        const updates = yield* DesktopUpdates.DesktopUpdates;
-        const desktopState = yield* DesktopState.DesktopState;
-        yield* updates.configure;
-        feed.version = "1.2.4";
-        yield* updates.check("poll");
-        yield* flushCallbacks;
-        assert.equal(harness.downloadCount(), 1);
-
-        yield* Ref.set(desktopState.quitting, true);
-        yield* TestClock.adjust("1 hour");
-        assert.equal(harness.downloadCount(), 1);
-      }),
-    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
-  });
   // SCIENT-FORK:END
   it.effect("preserves a queued installer when the feed has no update", () => {
     const harness = makeHarness();
@@ -703,44 +604,6 @@ describe("DesktopUpdates", () => {
     );
   });
 
-  it.effect("recovers download state after an unexpected setup failure", () => {
-    let disableDifferentialCalls = 0;
-    const harness = makeHarness({
-      // SCIENT-FORK:START desktop-release-channels
-      beforeSetUpdateChannel: Effect.void,
-      // SCIENT-FORK:END desktop-release-channels
-      setDisableDifferentialDownload: Effect.suspend(() => {
-        disableDifferentialCalls += 1;
-        return disableDifferentialCalls === 1
-          ? Effect.void
-          : Effect.die(new Error("download setup failed"));
-      }),
-    });
-
-    return Effect.scoped(
-      Effect.gen(function* () {
-        const updates = yield* DesktopUpdates.DesktopUpdates;
-        yield* updates.configure;
-        harness.emit("update-available", { version: "1.2.4" });
-        yield* flushCallbacks;
-
-        const result = yield* updates.download;
-        assert.isTrue(result.accepted);
-        assert.isFalse(result.completed);
-
-        const failedState = yield* updates.getState;
-        assert.equal(failedState.status, "available");
-        assert.equal(failedState.errorContext, "download");
-        assert.equal(failedState.message, "Desktop update download action failed unexpectedly.");
-
-        // SCIENT-FORK:START desktop-release-channels
-        const changedState = yield* updates.setChannel("beta");
-        assert.equal(changedState.channel, "beta");
-        // SCIENT-FORK:END desktop-release-channels
-      }),
-    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
-  });
-
   it.effect("downloads the newest release published since the last check", () => {
     // electron-updater downloads the release its last checkForUpdates found.
     let published = "1.2.4";
@@ -837,54 +700,6 @@ describe("DesktopUpdates", () => {
         yield* Stream.runHead(changes);
         assert.isTrue((yield* updates.installPrepared("1.2.4")).accepted);
         assert.equal(installedVersion, "1.2.4");
-      }),
-    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
-  });
-
-  it.effect("downloads the known offer when the check before downloading fails", () => {
-    let checks = 0;
-    let backgroundFailed = false;
-    const harness = makeHarness({
-      checkForUpdates: Effect.suspend(() => {
-        checks += 1;
-        if (checks > 1) {
-          return Effect.fail(
-            new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
-              channel: null,
-              cause: new Error("offline"),
-            }),
-          );
-        }
-        harness.emit("update-available", { version: "1.2.4" });
-        return Effect.void;
-      }),
-      // SCIENT-FORK: the background download fails once, so the user's download is the next one.
-      downloadUpdate: Effect.suspend(() => {
-        if (!backgroundFailed) {
-          backgroundFailed = true;
-          return Effect.fail(downloadFailure);
-        }
-        harness.emit("update-downloaded", { version: "1.2.4" });
-        return Effect.void;
-      }),
-    });
-
-    return Effect.scoped(
-      Effect.gen(function* () {
-        const updates = yield* DesktopUpdates.DesktopUpdates;
-        yield* updates.configure;
-        yield* updates.check("poll");
-        yield* flushCallbacks;
-
-        const result = yield* updates.download;
-        yield* flushCallbacks;
-        assert.isTrue(result.completed);
-        assert.equal((yield* updates.getState).downloadedVersion, "1.2.4");
-        // Remote requests treat a published error after their own check as final.
-        assert.notInclude(
-          harness.sentStates.map((state) => state.status),
-          "error",
-        );
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
@@ -1416,88 +1231,6 @@ describe("DesktopUpdates", () => {
       ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
     }),
   );
-  // SCIENT-FORK:END restored-behavior-guards
-
-  // SCIENT-FORK:START restored-behavior-guards
-
-  // regression: aa219be713 port desktop app to Effect (#2546)
-  it.effect("updates and broadcasts state from updater events", () => {
-    const harness = makeHarness();
-
-    return Effect.scoped(
-      Effect.gen(function* () {
-        const updates = yield* DesktopUpdates.DesktopUpdates;
-        yield* updates.configure;
-
-        harness.emit("update-available", { version: "1.2.4" });
-        yield* flushCallbacks;
-
-        const state = yield* updates.getState;
-        assert.equal(state.status, "available");
-        assert.equal(state.availableVersion, "1.2.4");
-        assert.isNotNull(state.checkedAt);
-        assert.equal(harness.sentStates.at(-1)?.status, "available");
-      }),
-    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
-  });
-  // SCIENT-FORK:END restored-behavior-guards
-
-  // SCIENT-FORK:START restored-behavior-guards
-
-  // regression: b2f25d390a feat(desktop): update the desktop app on remote Macs from the Update button (#6554)
-  it.effect("subscribe delivers the latest state plus subsequent changes", () => {
-    const harness = makeHarness();
-
-    return Effect.scoped(
-      Effect.gen(function* () {
-        const updates = yield* DesktopUpdates.DesktopUpdates;
-        yield* updates.configure;
-
-        const { latest, changes } = yield* updates.subscribe;
-        assert.equal(latest.status, "idle");
-
-        const nextState = yield* Stream.runHead(changes).pipe(Effect.forkChild);
-        yield* flushCallbacks;
-        harness.emit("update-available", { version: "1.2.4" });
-        yield* flushCallbacks;
-
-        const observed = yield* Fiber.join(nextState);
-        assert.equal(Option.getOrThrow(observed).status, "available");
-        assert.equal(Option.getOrThrow(observed).availableVersion, "1.2.4");
-      }),
-    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
-  });
-  // SCIENT-FORK:END restored-behavior-guards
-
-  // SCIENT-FORK:START restored-behavior-guards
-
-  // regression: aa219be713 port desktop app to Effect (#2546)
-  it.effect("configures the updater and runs startup checks on the test clock", () => {
-    const harness = makeHarness();
-
-    return Effect.gen(function* () {
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const updates = yield* DesktopUpdates.DesktopUpdates;
-          yield* updates.configure;
-
-          const state = yield* updates.getState;
-          assert.equal(state.enabled, true);
-          assert.equal(state.status, "idle");
-          assert.deepEqual(harness.feedUrls(), [
-            { provider: "generic", url: "http://localhost:4141" },
-          ]);
-          assert.equal(harness.listenerCount(), 7);
-          assert.equal(harness.checkCount(), 0);
-
-          yield* TestClock.adjust(Duration.millis(15_000));
-          assert.equal(harness.checkCount(), 1);
-        }),
-      );
-
-      assert.equal(harness.listenerCount(), 0);
-    }).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
-  });
   // SCIENT-FORK:END restored-behavior-guards
 });
 

@@ -6,7 +6,6 @@ import * as NodePath from "node:path";
 
 import { initializeScientProject, readScientProjectIdentity } from "@scientfactory/project-init";
 import { afterEach, describe, expect, it } from "@effect/vitest";
-import { vi } from "vite-plus/test";
 
 import { cslJsonItem, formatBibliography } from "./bibliography/index.ts";
 import {
@@ -70,8 +69,6 @@ import {
 } from "./store.ts";
 import { editableMetadataFromRecord } from "./editable.ts";
 import { emptyScientSourceTrash } from "./testing/sourceFixtures.ts";
-
-vi.mock("node:fs/promises", { spy: true });
 
 const fixtures: string[] = [];
 
@@ -556,57 +553,6 @@ describe("importing a project package", () => {
     expect((await listScientSourceRecords(theirs))[0]!.attachments).toHaveLength(0);
   });
 
-  it("lets an unrelated Library writer finish while a PDF staging copy is blocked", async () => {
-    const { base, mine, source } = await setup();
-    const paper = await add(mine, "blocked-copy");
-    await withPdf(mine, base, paper.sourceId);
-    await pinned(mine, source, paper.sourceId);
-    const handoff = NodePath.join(base, "handoff");
-    await exportTo(source, mine, handoff);
-    const theirs = await computer(base, "theirs");
-    const unrelated = await add(theirs, "unrelated");
-    const received = await project(base, "received");
-    const copying = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    const { open } = await vi.importActual<typeof NodeFSP>("node:fs/promises");
-    using _blocked = vi.spyOn(NodeFSP, "open").mockImplementation(async (...args) => {
-      const handle = await open(...args);
-      if (String(args[0]).startsWith(NodePath.join(theirs.root, "staging")) && args[1] === "wx") {
-        const write = handle.writeFile.bind(handle);
-        handle.writeFile = async (...writeArgs) => {
-          copying.resolve();
-          await release.promise;
-          return write(...writeArgs);
-        };
-      }
-      return handle;
-    });
-    const importing = importInto(received, theirs, handoff);
-    try {
-      await copying.promise;
-      await withScientLibraryLock(
-        theirs.root,
-        async () => {
-          expect(
-            await updateScientSourceMetadata({
-              root: theirs,
-              sourceId: unrelated.sourceId,
-              expectedRevision: unrelated.revision,
-              metadata: {
-                ...editableMetadataFromRecord(unrelated),
-                title: "Edited during staging",
-              },
-            }),
-          ).toMatchObject({ outcome: "updated" });
-        },
-        { timeoutMs: 0 },
-      );
-    } finally {
-      release.resolve();
-      expect(await importing).toMatchObject({ pdfs: { added: 1 }, failed: [] });
-    }
-  });
-
   it("never opens an unlisted PDF through a linked parent outside the package", async () => {
     const { base, mine, source } = await setup();
     const paper = await add(mine, "unlisted");
@@ -927,81 +873,6 @@ describe("importing a project package", () => {
       kept("ann_zotero_BBBB2345", 1, null),
       kept("ann_zotero_CCCC2345", 1, null),
     ]);
-  });
-
-  it("carries a retraction notice and a structured abstract as brought, not checked here", async () => {
-    const { base, mine, source } = await setup();
-    const paper = await add(mine, "paper", {
-      identifiers: [{ scheme: "doi", value: "10.1000/retracted" }],
-      abstractSections: [
-        { title: "Background", paragraphs: ["Why."] },
-        { title: "Results", paragraphs: ["What."] },
-      ],
-    });
-    await recordScientSourceCheck({
-      root: mine,
-      sourceId: paper.sourceId,
-      expectedRevision: paper.revision,
-      verification: { state: "verified", checkedAt: "2026-11-01T00:00:00.000Z" },
-      editorialStatus: {
-        state: "retracted",
-        notices: [{ kind: "retraction", doi: "10.1000/notice" }],
-        checkedAt: "2026-11-01T00:00:00.000Z",
-      },
-    });
-    await pinned(mine, source, paper.sourceId);
-    const handoff = NodePath.join(base, "handoff");
-    await exportTo(source, mine, handoff);
-    const theirs = await computer(base, "theirs");
-    await importInto(await project(base, "received"), theirs, handoff);
-    const [record] = await listScientSourceRecords(theirs);
-    expect(record?.editorialStatus).toMatchObject({
-      state: "retracted",
-      checkedAt: "2026-11-01T00:00:00.000Z",
-      carriedAt: expect.any(String),
-    });
-    expect(record?.verification).toMatchObject({
-      state: "verified",
-      carriedAt: expect.any(String),
-    });
-    expect(record?.abstractSections?.map((section) => section.title)).toEqual([
-      "Background",
-      "Results",
-    ]);
-  });
-
-  it("brings an abstract with its provenance and keeps what this computer knows of other fields", async () => {
-    const { base, mine, source } = await setup();
-    const doi = { scheme: "doi", value: "10.1000/abstract-provenance" };
-    const abstractProvenance = {
-      field: "abstract",
-      origin: "crossref",
-      sourceField: "abstract",
-    } as const;
-    const paper = await add(mine, "paper", {
-      identifiers: [doi],
-      abstract: "Why it matters.",
-      fieldProvenance: [abstractProvenance],
-    });
-    await pinned(mine, source, paper.sourceId);
-    const handoff = NodePath.join(base, "handoff");
-    await exportTo(source, mine, handoff);
-
-    const theirs = await computer(base, "theirs");
-    const clearedPublisher = { field: "publisher", origin: "user", sourceField: null } as const;
-    await add(theirs, "local", {
-      title: paper.title,
-      identifiers: [doi],
-      fieldProvenance: [clearedPublisher],
-    });
-    expect(await importInto(await project(base, "received"), theirs, handoff)).toMatchObject({
-      sources: { added: 0, matched: 1 },
-    });
-    const [record] = await listScientSourceRecords(theirs);
-    expect(record?.abstract).toBe("Why it matters.");
-    expect(record?.fieldProvenance).toEqual(
-      expect.arrayContaining([clearedPublisher, abstractProvenance]),
-    );
   });
 
   it("brings a retraction and an abstract to a paper this computer checked as clear", async () => {

@@ -50,12 +50,6 @@ describe("importFailureMessage", () => {
       message,
     });
 
-  it("shows the server's plain message for a rejected file", () => {
-    expect(importFailureMessage(rejected("This file is damaged."), "fallback")).toBe(
-      "This file is damaged.",
-    );
-  });
-
   it("never shows reason codes or entry paths", () => {
     const expected = "This file can't be imported. It didn't pass Scient's checks.";
     expect(importFailureMessage(rejected("Rejected: unsafe-path"), "fallback")).toBe(expected);

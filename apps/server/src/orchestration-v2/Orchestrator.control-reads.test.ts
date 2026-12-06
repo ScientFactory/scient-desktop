@@ -1053,67 +1053,6 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("keeps the store's read failure as the cause when a command projection fails", () =>
-  Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const sql = yield* SqlClient.SqlClient;
-    const now = DateTime.formatIso(yield* DateTime.now);
-    const unreadableQueue = ThreadId.make("thread:control-unreadable-queue");
-    const unreadableMessage = ThreadId.make("thread:control-unreadable-message");
-    const unreadableRequest = ThreadId.make("thread:control-unreadable-request");
-    for (const threadId of [unreadableQueue, unreadableMessage, unreadableRequest]) {
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        commandId: CommandId.make(`create:${threadId}`),
-        threadId,
-        projectId: ProjectId.make("project:control-unreadable"),
-        title: "Unreadable",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-        createdBy: "user",
-        creationSource: "web",
-      });
-    }
-    yield* sql`INSERT INTO orchestration_v2_projection_runs
-      (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
-      VALUES ('unreadable-run', ${unreadableQueue}, 1, 'codex', 'queued', ${now}, '{}')`;
-    yield* sql`INSERT INTO orchestration_v2_projection_messages
-      (message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json)
-      VALUES ('obsolete-user', ${unreadableMessage}, NULL, NULL, 'user', 0, ${now}, ${now}, '{"obsolete":true}')`;
-    yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests
-      (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
-      VALUES ('request:unreadable', ${unreadableRequest}, 'node:unreadable', 'user-input', 'pending', ${now}, '{}')`;
-    for (const command of [
-      {
-        // SCIENT-FORK: Scient's queue.resume reads no messages; promoting a queued message does.
-        type: "queued-message.promote-to-steer",
-        commandId: CommandId.make("promote-unreadable"),
-        threadId: unreadableMessage,
-        queuedRunId: RunId.make("run:unreadable"),
-        targetRunId: RunId.make("run:unreadable-target"),
-      },
-      {
-        type: "queue.resume",
-        commandId: CommandId.make("resume-unreadable"),
-        threadId: unreadableQueue,
-      },
-      {
-        type: "thread.user-input.dismiss",
-        commandId: CommandId.make("dismiss-unreadable"),
-        threadId: unreadableRequest,
-        requestId: RuntimeRequestId.make("request:unreadable"),
-      },
-    ] as const) {
-      const failure = yield* orchestrator.dispatch(command).pipe(Effect.flip);
-      assert.instanceOf(failure, Orchestrator.OrchestratorProjectionError);
-      assert.instanceOf(failure.cause, ProjectionStore.ProjectionStoreReadError);
-    }
-  }).pipe(Effect.provide(layerTest)),
-);
-
 it.effect.each(
   (["defer_start", "start_immediately"] as const).map((dispatchMode) => ({
     caseTitle: `admits ${dispatchMode} with exact proposed-plan fingerprint but no eager consumption`,

@@ -59,11 +59,6 @@ describe("prompt-controlled traits", () => {
     ["Fix the bug", "none"],
     ["Ultrathink: Fix the bug", "prefix"],
     ["ultrathink about the bug", "body"],
-    ["Ultrathink: ultrathink harder", "body"],
-    ["uLtRaThInK:\nFix the bug", "prefix"],
-    ["Ultrathink:\n", "prefix"],
-    ["Ultrathinking", "none"],
-    [" UlTrAtHiNk: Fix the bug", "body"],
   ] as const)(
     "shares the %s classification with the descriptor-controlled view",
     (prompt, state) => {

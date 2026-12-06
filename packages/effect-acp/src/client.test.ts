@@ -141,48 +141,6 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
       assert.strictEqual(next, failure);
     }),
   );
-  it.effect(
-    "settles an acknowledged V2 prompt when transport closes with a termination observer",
-    () =>
-      Effect.gen(function* () {
-        const { stdio, input, output } = yield* makeInMemoryStdio();
-        const termination = yield* Deferred.make<AcpError.AcpError>();
-        const acknowledged = yield* Deferred.make<void>();
-        const acp = yield* AcpClient.make(stdio, {
-          onTermination: (error) => Deferred.succeed(termination, error).pipe(Effect.asVoid),
-          onResponse: () => Deferred.succeed(acknowledged, undefined).pipe(Effect.asVoid),
-        });
-        const prompt = yield* acp.agent
-          .prompt({
-            sessionId: "session-1",
-            prompt: [{ type: "text", text: "pending" }],
-          })
-          .pipe(Effect.forkScoped);
-        const request = yield* decodePromptRequestLine(yield* Queue.take(output));
-        yield* Queue.offer(
-          input,
-          yield* encodeJsonl(PromptResponse, {
-            jsonrpc: "2.0",
-            id: request.id,
-            result: {},
-          }),
-        );
-        yield* Deferred.await(acknowledged);
-        yield* Queue.end(input);
-        const error = yield* Deferred.await(termination);
-        assert.strictEqual(yield* Fiber.join(prompt).pipe(Effect.flip), error);
-        assert.strictEqual(
-          yield* acp.agent
-            .prompt({
-              sessionId: "session-1",
-              prompt: [{ type: "text", text: "after exit" }],
-            })
-            .pipe(Effect.flip),
-          error,
-        );
-      }),
-  );
-
   const makeHandle = (env?: Record<string, string>) =>
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;

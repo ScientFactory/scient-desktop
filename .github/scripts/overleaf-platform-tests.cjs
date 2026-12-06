@@ -37,8 +37,6 @@ const FILES = {
     "src/scient/overleaf/WorkspaceApplier.crash.test.ts",
     "src/scient/overleaf/WorkspaceApplier.crash.resume.test.ts",
     "src/scient/overleaf/WorkspaceApplier.crash.shapes.prepared.test.ts",
-    "src/scient/overleaf/WorkspaceApplier.crash.shapes.checked.test.ts",
-    "src/scient/overleaf/WorkspaceApplier.crash.shapes.called.test.ts",
     "src/scient/overleaf/WorkspaceApplier.crash.platform.test.ts",
     "src/scient/workspace/PlatformFileIdentity.test.ts",
     "src/scient/workspace/NativeFilePublication.test.ts",

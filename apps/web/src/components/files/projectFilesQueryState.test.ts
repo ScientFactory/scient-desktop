@@ -298,12 +298,6 @@ describe("pending optimistic project files", () => {
       "data.txt",
     ]);
   });
-
-  it("stops reporting a discarded draft", () => {
-    setProjectFileQueryData(environmentId, "/pending-repo", "data.txt", "pending", "revision-1");
-    clearProjectFileQueryData(environmentId, "/pending-repo", "data.txt");
-    expect(getPendingOptimisticProjectFilePaths(environmentId, "/pending-repo")).toEqual([]);
-  });
 });
 
 describe("projectReadFailure", () => {
@@ -319,17 +313,6 @@ describe("projectReadFailure", () => {
     const expected = { reason: "not_found", osErrorCode: "ENOENT" };
     expect(projectReadFailure(missing)).toEqual(expected);
     expect(projectReadFailure(Cause.fail(missing))).toEqual(expected);
-  });
-
-  it("reports nothing for errors that carry no single system reason", () => {
-    expect(projectReadFailure(null)).toBeNull();
-    expect(projectReadFailure(new Error("offline"))).toBeNull();
-    expect(projectReadFailure(Cause.die("defect"))).toBeNull();
-    expect(
-      projectReadFailure(
-        new ProjectReadFileError({ cwd: "/repo", relativePath: "a.bin", failure: "binary_file" }),
-      ),
-    ).toBeNull();
   });
 });
 

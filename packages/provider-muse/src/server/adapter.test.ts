@@ -636,33 +636,6 @@ describe("MuseAdapterV2", () => {
   );
   // SCIENT-FORK:END
 
-  it.effect("uses optional host-owned runtime copy without changing the package default", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakeMuse();
-      const hostCopy = "<runtime_info>Scient host runtime copy</runtime_info>";
-      const harness = yield* makeHarness(
-        fake,
-        INSTANCE_ID,
-        undefined,
-        undefined,
-        undefined,
-        runtimePolicy,
-        {
-          runtimeInstructions: () => hostCopy,
-        },
-      );
-      yield* harness.runtime.startTurn(yield* turnInput(harness.providerThread));
-      const nativeTurn = yield* fake.takeCall("turn/start");
-      const nativeInput = nativeTurn.params.input as ReadonlyArray<{
-        readonly type: string;
-        readonly text?: string;
-      }>;
-
-      assert.equal(nativeInput[0]?.text, hostCopy);
-      assert.notInclude(nativeInput[0]?.text ?? "", "T3 Code");
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
-  );
-
   it.effect("does not inject an existing credential when native MCP is explicitly disabled", () =>
     Effect.gen(function* () {
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;

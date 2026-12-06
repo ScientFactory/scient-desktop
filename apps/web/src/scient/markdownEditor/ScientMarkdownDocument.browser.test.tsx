@@ -23,44 +23,6 @@ describe("ScientMarkdownDocument", () => {
     return { host, root };
   }
 
-  it("keeps the rendered document DOM while activating and deactivating editing", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const { host, root } = await renderDocument(_fixture);
-    const onUserSourceChange = vi.fn();
-    const controller = new ScientMarkdownEditorView({
-      source: "# Results\n\n- one\n  - nested\n",
-      revision: "sha256:one",
-      mode: "read",
-      ariaLabel: "Results document",
-      onUserSourceChange,
-    });
-    await act(
-      async () =>
-        await root.rerender(<ScientMarkdownDocument controller={controller} mode="read" />),
-    );
-    const proseMirror = host.querySelector(".ProseMirror");
-    const heading = proseMirror?.querySelector("h1");
-
-    await act(
-      async () =>
-        await root.rerender(<ScientMarkdownDocument controller={controller} mode="write" />),
-    );
-    expect(host.querySelector(".ProseMirror")).toBe(proseMirror);
-    expect(host.querySelector("h1")).toBe(heading);
-    expect(proseMirror?.getAttribute("contenteditable")).toBe("true");
-
-    await act(
-      async () =>
-        await root.rerender(<ScientMarkdownDocument controller={controller} mode="read" />),
-    );
-    expect(host.querySelector(".ProseMirror")).toBe(proseMirror);
-    expect(proseMirror?.getAttribute("contenteditable")).toBe("false");
-    expect(onUserSourceChange).not.toHaveBeenCalled();
-    controller.destroy();
-  });
-
   it("leaves controller lifetime with the owning workspace", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));

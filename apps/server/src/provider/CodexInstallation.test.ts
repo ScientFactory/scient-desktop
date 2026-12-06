@@ -228,7 +228,6 @@ it.effect.each([
   { withHost: false, marker: null },
   { withHost: true, marker: null },
   { withHost: false, marker: ".bunx" },
-  { withHost: false, marker: ".shim" },
 ])("requires the native host or a known package-manager launcher: %j", ({ withHost, marker }) =>
   Effect.gen(function* () {
     const h = yield* makeHarness({

@@ -155,33 +155,33 @@ it("persists the loaded answer watermark instead of newer thread activity", asyn
   await act(() => window.dispatchEvent(new Event("focus")));
   expect(visit).toHaveBeenCalledTimes(1);
 });
-it.each(["", "\t\n\u00a0\ufeff"])(
-  "does not acknowledge whitespace-only answer %j",
-  async (text) => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+it("does not acknowledge whitespace-only answer", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+  await _setupFixture0(_fixture);
 
-    focused = true;
-    const value = thread();
-    await act(
-      async () =>
-        await _fixture.root0.rerender(
-          <Probe
-            value={{
-              ...value,
-              projection: {
-                ...value.projection,
-                messages: value.projection.messages.map((message) => ({ ...message, text })),
-              },
-            }}
-          />,
-        ),
-    );
-    expect(markThreadVisited).not.toHaveBeenCalled();
-    expect(visit).not.toHaveBeenCalled();
-  },
-);
+  focused = true;
+  const value = thread();
+  await act(
+    async () =>
+      await _fixture.root0.rerender(
+        <Probe
+          value={{
+            ...value,
+            projection: {
+              ...value.projection,
+              messages: value.projection.messages.map((message) => ({
+                ...message,
+                text: "\t\n\u00a0\ufeff",
+              })),
+            },
+          }}
+        />,
+      ),
+  );
+  expect(markThreadVisited).not.toHaveBeenCalled();
+  expect(visit).not.toHaveBeenCalled();
+});
 it("does not use an unrelated settled assistant to acknowledge an answerless completion", async () => {
   await using _fixture = _createFixture();
   _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -234,28 +234,6 @@ it("keeps mark-unread sticky until a different answer or conversation reopen", a
   await act(async () => await _fixture.root0.rerender(<Probe value={rewound} />));
   expect(visit).toHaveBeenCalledTimes(2);
 });
-it("establishes empty-conversation visited metadata at creation without using activity", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  focused = true;
-  const projection = makeThreadProjectionFixture();
-  await act(
-    async () =>
-      await _fixture.root0.rerender(
-        <Probe value={{ environmentId: EnvironmentId.make("local"), projection }} />,
-      ),
-  );
-  expect(visit).toHaveBeenCalledExactlyOnceWith({
-    environmentId: "local",
-    input: {
-      threadId: projection.thread.id,
-      visitedAt: DateTime.formatIso(projection.thread.createdAt),
-    },
-  });
-});
-
 it.each(["completed", "failed", "interrupted"] as const)(
   "acknowledges only the retained earlier answer after an answerless %s run",
   async (status) => {

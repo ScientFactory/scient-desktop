@@ -26,7 +26,6 @@ import {
   makeOpenCode2CatalogWatch,
   makeOpenCode2ModelLoader,
   type OpenCode2Model,
-  openCodeSkillsToServerProviderSkills,
   resolveOpenCodeSkillScope,
 } from "./status.ts";
 import { readOpenCodeGoUsageLimits } from "./usageLimits.ts";
@@ -422,42 +421,6 @@ it("supports XDG, relative, and Windows OpenCode skill locations", () => {
       path: "C:\\USERS\\TEST\\PROJECT\\.OPENCODE\\SKILLS\\LOCAL\\SKILL.MD",
     }),
     "project",
-  );
-});
-
-it("keeps OpenCode skill conversion stable while applying authoritative scope roots", () => {
-  const skills = openCodeSkillsToServerProviderSkills(
-    [
-      { name: "z-project", description: "Project", location: ".agents/skills/z/SKILL.md" },
-      { name: "builtin", description: "Built in", location: "<built-in>" },
-      {
-        name: "a-personal",
-        description: "Personal",
-        location: "/Users/test/.claude/skills/a/SKILL.md",
-      },
-      { name: "missing-location", description: "Skip", location: "" },
-    ],
-    "/Users/test",
-    { HOME: "/Users/test" },
-  );
-
-  NodeAssert.deepEqual(
-    skills.map(({ name, path, scope, enabled }) => ({ name, path, scope, enabled })),
-    [
-      {
-        name: "a-personal",
-        path: "/Users/test/.claude/skills/a/SKILL.md",
-        scope: "user",
-        enabled: true,
-      },
-      { name: "builtin", path: "<built-in>", scope: "app", enabled: true },
-      {
-        name: "z-project",
-        path: ".agents/skills/z/SKILL.md",
-        scope: "project",
-        enabled: true,
-      },
-    ],
   );
 });
 

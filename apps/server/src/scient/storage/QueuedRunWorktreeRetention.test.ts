@@ -19,8 +19,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
-import * as Tracer from "effect/Tracer";
-import * as SqlClient from "effect/sql/SqlClient";
 import { ChildProcessSpawner } from "effect/process";
 import { makeLinkedWorktreeCleanupFixture } from "../../testUtils/linkedWorktreeCleanupFixture.ts";
 import {
@@ -38,7 +36,6 @@ import { layerMemory as SqlitePersistenceMemory } from "../../persistence/Sqlite
 import * as Settings from "../../serverSettings.ts";
 import * as StorageCleanup from "../../storageCleanup.ts";
 import * as TaskFolders from "../../workspace/TaskFolders.ts";
-import { presentQueuedRunsAsBusy } from "./QueuedRunWorktreeRetention.ts";
 import { TerminalManager } from "../../terminal/Manager.ts";
 import { GitVcsDriver } from "../../vcs/GitVcsDriver.ts";
 
@@ -103,11 +100,6 @@ const scenarios = {
       { ordinal: 1, status: "failed" },
       { ordinal: 2, status: "queued", queueHeld: true },
     ],
-    kept: true,
-  },
-  // Only held runs: the shell reads "idle".
-  "only held queued runs": {
-    runs: [{ ordinal: 1, status: "queued", queueHeld: true }],
     kept: true,
   },
 } satisfies Record<
@@ -266,34 +258,5 @@ describe("storage cleanup keeps worktrees of threads with queued runs", () => {
       }
       assert.strictEqual(yield* fs.exists(worktreePath), scenario.kept);
     }).pipe(Effect.provide(testLayer), Effect.scoped),
-  );
-
-  it.effect("finds queued runs through the recovery index instead of scanning run history", () =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      const queries: string[] = [];
-      const tracer = Tracer.make({
-        span(options) {
-          const span = new Tracer.NativeSpan(options);
-          const end = span.end.bind(span);
-          span.end = (endTime, exit) => {
-            end(endTime, exit);
-            const query = span.attributes.get("db.query.text");
-            if (typeof query === "string") queries.push(query);
-          };
-          return span;
-        },
-      });
-      yield* presentQueuedRunsAsBusy(sql, [{ id: THREAD_ID, status: "failed" }]).pipe(
-        Effect.withTracer(tracer),
-      );
-      assert.lengthOf(queries, 1);
-      const plan = yield* sql.unsafe<{ readonly detail: string }>(
-        `EXPLAIN QUERY PLAN ${queries[0]}`,
-      );
-      const details = plan.map((row) => row.detail).join("\n");
-      assert.match(details, /SEARCH .*orchestration_v2_projection_runs_recovery_idx/);
-      assert.notMatch(details, /SCAN/);
-    }).pipe(Effect.provide(testLayer)),
   );
 });

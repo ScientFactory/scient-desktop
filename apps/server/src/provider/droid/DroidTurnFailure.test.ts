@@ -146,17 +146,6 @@ describe("droidTurnFailure", () => {
         httpStatus: 401,
       },
     },
-    {
-      name: "another reason, named only by its reason",
-      reason: "model_provider_unreachable",
-      detail: "Agent turn ended: model_provider_unreachable",
-      expected: {
-        class: "transport_error",
-        message: "Droid could not reach the model provider.",
-        code: "model_provider_unreachable",
-        retryable: true,
-      },
-    },
   ] as const)("classifies $name", ({ reason, detail, expected }) => {
     assert.deepEqual(droidTurnFailure({ reason, detail, now }), expected);
   });

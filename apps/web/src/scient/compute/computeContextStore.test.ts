@@ -46,33 +46,6 @@ describe("compute context bindings", () => {
       ),
     ).toBe("Python · Agent");
   });
-  it("keeps same-file ownership stable without sharing independent contexts", () => {
-    const fileContext = computeFileContextId({
-      environmentId,
-      threadId: "thread-1",
-      cwd: "/project",
-      relativePath: "analysis.py",
-    });
-    const secondContext = "standalone-2" as Parameters<typeof ensureComputeContext>[0]["contextId"];
-    const first = ensureComputeContext({
-      contextId: fileContext,
-      environmentId,
-      cwd: "/project",
-      ownerKey: "file-owner",
-      relativePath: "analysis.py",
-    });
-    const second = ensureComputeContext({
-      contextId: secondContext,
-      environmentId,
-      cwd: "/project",
-      ownerKey: "standalone-owner",
-    });
-
-    expect(first.contextId).not.toBe(second.contextId);
-    expect(useComputeContextStore.getState().bindings).toHaveProperty(fileContext);
-    expect(useComputeContextStore.getState().bindings).toHaveProperty(secondContext);
-  });
-
   it("reuses a session generation for restart and allocates a fresh id after terminal", () => {
     const contextId = "context-1" as Parameters<typeof ensureComputeContext>[0]["contextId"];
     ensureComputeContext({

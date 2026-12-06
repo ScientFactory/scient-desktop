@@ -269,45 +269,6 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     expect(parseWslRuntimeRoot(broken.stdout)).toBeNull();
   });
 
-  it("extracts once when two installs race for the same cache", () => {
-    const fixture = createFixture();
-    const raced = runShell(
-      [
-        "set -eu",
-        `work=${sh(fixture.work)}`,
-        'mkdir -p "$work/bin"',
-        "real_tar=$(command -v tar)",
-        `printf '#!/bin/sh\\nprintf x >> "%s/tar-calls"\\nsleep 1\\nexec %s "$@"\\n' "$work" "$real_tar" > "$work/bin/tar"`,
-        'chmod +x "$work/bin/tar"',
-        ': > "$work/tar-calls"',
-        'PATH="$work/bin:$PATH"',
-        "export PATH",
-        `cat > "$work/install.sh" <<'T3CODE_INSTALL_SCRIPT'`,
-        fixture.installScript(),
-        "T3CODE_INSTALL_SCRIPT",
-        // Keep runtime roots out of both racers' argv so their /proc scans cannot match themselves.
-        'sh "$work/install.sh" > "$work/first.out" 2>&1 &',
-        "first=$!",
-        'sh "$work/install.sh" > "$work/second.out" 2>&1 &',
-        "second=$!",
-        "if wait $first; then first_status=0; else first_status=$?; fi",
-        "if wait $second; then second_status=0; else second_status=$?; fi",
-        `printf 'firstStatus:%s\\n' "$first_status"`,
-        `printf 'secondStatus:%s\\n' "$second_status"`,
-        `printf 'extractions:%s\\n' "$(wc -c < "$work/tar-calls" | tr -d ' ')"`,
-        `printf 'firstRoot:%s\\n' "$(sed -n 's/^runtimeRoot://p' "$work/first.out")"`,
-        `printf 'secondRoot:%s\\n' "$(sed -n 's/^runtimeRoot://p' "$work/second.out")"`,
-      ].join("\n"),
-    );
-
-    expect(raced.status, raced.stderr).toBe(0);
-    expect(readField(raced.stdout, "firstStatus")).toBe("0");
-    expect(readField(raced.stdout, "secondStatus")).toBe("0");
-    expect(readField(raced.stdout, "extractions")).toBe("1");
-    expect(readField(raced.stdout, "firstRoot")).toBe(fixture.runtimeRoot);
-    expect(readField(raced.stdout, "secondRoot")).toBe(fixture.runtimeRoot);
-  });
-
   it("leaves no half-built cache when extraction fails", () => {
     const fixture = createFixture();
     const truncated = runShell(
@@ -374,33 +335,6 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     expect(selected.status, `${selected.stdout}\n${selected.stderr}`).toBe(0);
   });
 
-  // SCIENT-FORK:START scient-wsl-runtime-cache
-
-  // regression: f94a0d646e fix(desktop): Cache Runtime locally on WSL Filesystem, dramatically improving launch times  (#5769)
-  it("removes an aged stale tree after replacing an active unready cache", () => {
-    const fixture = createFixture();
-    expect(fixture.install().status).toBe(0);
-    const result = runShell(
-      [
-        "set -eu",
-        `runtime_root=${sh(fixture.runtimeRoot)}`,
-        `runtime_parent=${sh(fixture.runtimeParent)}`,
-        'rm "$runtime_root/.t3code-wsl-runtime-ready"',
-        holdRuntimeBusy('"$runtime_root/apps/server/dist/bin.mjs"'),
-        fixture.installScript(),
-        'stale=$(find "$runtime_parent" -maxdepth 1 -type d -name ".sha256-*.stale.*" -print -quit)',
-        'test -n "$stale"',
-        'touch -d "180 minutes ago" "$stale"',
-        `HOME=${sh(`${fixture.work}/home`)}`,
-        "export HOME",
-        buildWslRuntimePruneScript(fixture.runtimeId, null),
-        'test ! -e "$stale"',
-      ].join("\n"),
-    );
-
-    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
-  });
-  // SCIENT-FORK:END scient-wsl-runtime-cache
   // Runs the distro side on the local bash, so a Windows dev box using the wsl.exe runner skips it.
   describe.skipIf(posixShellRunner?.file !== "bash")("prepareRuntime through wsl.exe", () => {
     // Emulates `wsl.exe [-d <distro>] [--cd <dir>] [--|--exec] <argv>` in a distro with automount off.

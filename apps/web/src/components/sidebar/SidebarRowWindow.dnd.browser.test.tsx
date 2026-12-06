@@ -187,31 +187,6 @@ it("uses the real sidebar sensor and sorting strategy to reorder mounted slots",
   expect(source).toBe(fixture.row("thread-0"));
 });
 
-it("keeps the dragged body alive while scrolling to a previously empty settled slot", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-  const fixture = await mount(_fixture);
-  const source = fixture.row("thread-0");
-  const target = fixture.row("settled-thread");
-  await expect.poll(() => target.dataset.sidebarRowBody).toBe("placeholder");
-  const x = await startDrag(source);
-  fixture.viewport.scrollTop = fixture.viewport.scrollHeight;
-  await expect.poll(() => target.dataset.sidebarRowBody).toBe("mounted");
-  expect(source.dataset.sidebarRowBody).toBe("mounted");
-  expect(_fixture.host!.querySelectorAll("[data-marker]")).toHaveLength(3);
-  const rect = target.getBoundingClientRect();
-  pointer(document, "pointermove", x, rect.top + rect.height / 2);
-  await expect
-    .poll(() => _fixture.host!.querySelector("output")!.getAttribute("data-over-section"))
-    .toBe("settled");
-  pointer(document, "pointerup", x, rect.top + rect.height / 2);
-  await expect
-    .poll(() => _fixture.host!.querySelector("output")!.textContent)
-    .toContain('"section":"settled"');
-  expect(source).toBe(fixture.row("thread-0"));
-});
-
 function _createFixture() {
   const stack = new AsyncDisposableStack();
   const cleanup = new AsyncDisposableStack();

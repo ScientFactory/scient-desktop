@@ -24,7 +24,7 @@ const TOOL_TIMEOUT_MS = 30_000;
  * result. The server stops a conversion at its own limit and says why; this
  * leaves two minutes on top for the reading and the transfer.
  */
-export const WORD_EXPORT_TIMEOUT_MS = SCIENT_WORD_CONVERSION_TIMEOUT_MS + 120_000;
+const WORD_EXPORT_TIMEOUT_MS = SCIENT_WORD_CONVERSION_TIMEOUT_MS + 120_000;
 
 export const getEnvironmentWordExportTool = Effect.fn(
   "clientRuntime.state.getEnvironmentWordExportTool",

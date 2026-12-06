@@ -398,7 +398,7 @@ export async function withdrawFromMain(
 }
 
 /** The take-back command as a withdrawal sees it: persisted only on a Success. */
-export const takeBackVia =
+const takeBackVia =
   (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
   async (sites: ReadonlyArray<string>) =>
     (

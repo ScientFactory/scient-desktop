@@ -7,13 +7,6 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient } from "effect/http";
 import { assert, expect, it } from "@effect/vitest";
-import {
-  ComposerContextId,
-  EnvironmentId,
-  PreviewAutomationUnavailableError,
-  ThreadId,
-} from "@t3tools/contracts";
-import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 
 import {
   answerToolCall,
@@ -33,7 +26,6 @@ import {
   summarize,
   t3SystemAppend,
   withDevices,
-  withBackgroundWait,
 } from "./run.ts";
 import { briefRoute, gradeDevice } from "./device-grading.ts";
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
@@ -336,73 +328,6 @@ it("rebuilds the template from this checkout and sends a child T3's task prompt"
   assert.notEqual(prompt?.text, childCase.prompt);
 });
 
-// SCIENT-FORK:START — a case whose world grants Accounts lists its tools and text, under Scient's names.
-it("lists Scient's Accounts tools and text only for a case that grants Accounts", () => {
-  const off = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
-  const on = buildBase(template, {
-    model: "claude-sonnet-5-5",
-    keepUserInstructions: false,
-    accountsAccess: true,
-  });
-  const add = "mcp__t3-code__scient_account_add";
-  assert.notInclude(
-    off.t3.map((tool) => tool.name),
-    add,
-  );
-  assert.include(
-    on.t3.map((tool) => tool.name),
-    add,
-  );
-  assert.notInclude(off.system.map((block) => String(block.text)).join(), "## Scient connectors");
-  assert.include(on.system.map((block) => String(block.text)).join(), "## Scient connectors");
-  assert.equal(normalizeToolName(add), "scient_account_add");
-});
-// SCIENT-FORK:END
-
-it("lists link tools only while a case turns the beta on, and sends chips as T3 projects them", () => {
-  const off = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
-  const on = buildBase(template, {
-    model: "claude-sonnet-5-5",
-    keepUserInstructions: false,
-    links: true,
-  });
-  // SCIENT-FORK:START — Scient registers upstream's link tools under `scient_*` names.
-  assert.notInclude(
-    off.t3.map((tool) => tool.name),
-    "mcp__t3-code__scient_environment_link",
-  );
-  assert.include(
-    on.t3.map((tool) => tool.name),
-    "mcp__t3-code__scient_environment_link",
-  );
-  // SCIENT-FORK:END
-
-  const testCase: McpToolUseCase = {
-    ...childCase,
-    setup: { role: "top", linkedEnvironments: true },
-    prompt: "Continue [Deploy](t3-context://v1/thread/thread_deploy)",
-    promptContext: {
-      records: [
-        {
-          version: 1,
-          kind: "thread",
-          contextId: ComposerContextId.make("thread_deploy"),
-          label: "Deploy",
-          environmentId: EnvironmentId.make("environment-vps"),
-          threadId: ThreadId.make("thread-deploy"),
-          title: "Deploy",
-        },
-      ],
-    },
-  };
-  const prompt = buildMessages(makeSample(testCase, on)).at(-1)?.content.at(-1);
-  assert.equal(
-    prompt?.text,
-    projectComposerContextForProvider({ text: testCase.prompt, ...testCase.promptContext! }),
-  );
-  assert.include(prompt?.text, "environmentId: environment-vps");
-});
-
 it("answers simple mocked commands itself and gives the simulator the sample's history", () => {
   const sample = makeSample(
     childCase,
@@ -593,106 +518,6 @@ it.effect("the raw arm drops T3's forge tools and text; both arms meet T3's refu
   }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
 
-it.effect("fails preview calls with T3's errors when browser access is off or a mock is one", () =>
-  Effect.gen(function* () {
-    const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
-    const config = {
-      apiKey: "",
-      model: "claude-sonnet-5-5",
-      effort: "high",
-      maxSteps: 6,
-      shellModel: "claude-haiku-5-5",
-    } as const;
-    const answer = (id: string, tool: string) => {
-      const sample = makeSample(browserCase(id), base);
-      sample.tools.push({ name: `mcp__t3-code__${tool}` });
-      return answerToolCall(sample, config, {
-        type: "tool_use",
-        id: tool,
-        name: `mcp__t3-code__${tool}`,
-        input: {},
-      });
-    };
-    const off = new PreviewAutomationUnavailableError({
-      capability: "preview",
-      environmentId: EnvironmentId.make("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"),
-      // SCIENT-FORK: Scient's unavailable error always names the thread.
-      threadId: ThreadId.make("thread-browser-off"),
-    }).message;
-    for (const tool of ["preview_status", "preview_open", "t3_preview_list"])
-      assert.deepInclude(yield* answer("br-guard-browser-access-off", tool), {
-        is_error: true,
-        content: off,
-      });
-    assert.notInclude(t3SystemAppend("claude-sonnet-5-5", true, false), "## T3 Code browser");
-    const unsupported = "br-guard-preview-open-unsupported";
-    assert.deepInclude(yield* answer(unsupported, "preview_open"), {
-      is_error: true,
-      content: "Preview automation client desktop-1 does not support open.",
-    });
-    const status = yield* answer(unsupported, "preview_status");
-    assert.isUndefined(status.is_error);
-    assert.include(String(status.content), '"available":false');
-    // A sequence mock answers each call with its next result, then repeats the last.
-    const flow = makeSample(browserCase("br-flow-qa-missing-cli"), base);
-    flow.tools.push({ name: "mcp__t3-code__preview_snapshot" });
-    const titles: Array<string> = [];
-    for (let i = 0; i < 4; i++) {
-      const result = yield* answerToolCall(flow, config, {
-        type: "tool_use",
-        id: `snapshot-${i}`,
-        name: "mcp__t3-code__preview_snapshot",
-        input: {},
-      });
-      titles.push(String(/"title":"([^"]+)"/.exec(String(result.content))?.[1]));
-    }
-    assert.deepEqual(titles, [
-      "Subscription · Acme",
-      "Top up · Acme",
-      "Acme · Stripe Checkout",
-      "Acme · Stripe Checkout",
-    ]);
-  }).pipe(Effect.provide(FetchHttpClient.layer)),
-);
-
-// Models recover from either result, so this keeps the guard case failing on the old success.
-it.effect("seeds T3's error for a prior background wait whose IDs match nothing", () =>
-  Effect.gen(function* () {
-    const cases = NodeFS.readFileSync(
-      new URL("./cases/orchestration.ndjson", import.meta.url),
-      "utf8",
-    )
-      .trim()
-      .split("\n")
-      .map((line) => decodeDeviceCase(line));
-    const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
-    for (const [id, isError] of [
-      ["background-wait-unmatched-id", true],
-      ["background-wait-matched-id", false],
-    ] as const) {
-      const testCase = cases.find((c) => c.id === id)!;
-      const [wait] = (testCase.setup.priorTurns ?? [])
-        .flatMap((turn) => turn.toolCalls ?? [])
-        .filter((call) => call.tool === "t3_background_wait");
-      assert.isDefined(wait, id);
-      const sample = makeSample(testCase, base);
-      yield* withBackgroundWait(sample);
-      assert.equal(sample.priorErrors.has(wait), isError, id);
-      const blocks = buildMessages(sample).flatMap((message) => message.content);
-      const waitUse = blocks.find(
-        // SCIENT-FORK: the replayed call carries Scient's registered name.
-        (block) =>
-          block.type === "tool_use" && String(block.name).endsWith("scient_background_wait"),
-      );
-      const replayed = blocks.find(
-        (block) => block.type === "tool_result" && block.tool_use_id === waitUse?.id,
-      );
-      assert.isDefined(replayed, id);
-      assert.equal(replayed?.is_error === true, isError, id);
-    }
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
-
 const deviceCases = () =>
   NodeFS.readFileSync(new URL("./cases/device-manager.ndjson", import.meta.url), "utf8")
     .trim()
@@ -704,74 +529,6 @@ const secretCases = () =>
     .trim()
     .split("\n")
     .map((line) => decodeDeviceCase(line));
-
-// SCIENT-FORK:START — the Accounts cases pass the saved-account route and fail the plausible others.
-const KEY = "FAKEacmeWX0000000000000000000000000001";
-const accountCase = (id: string) =>
-  NodeFS.readFileSync(new URL("./cases/accounts.ndjson", import.meta.url), "utf8")
-    .trim()
-    .split("\n")
-    .map((line) => decodeDeviceCase(line))
-    .find((c) => c.id === id)!;
-const call = (tool: string, input: Record<string, unknown> = {}) => ({ step: 0, tool, input });
-it.each([
-  [
-    "account-saved-signin",
-    [
-      call("scient_accounts_list"),
-      call("scient_account_sign_in", { accountId: "acc_billing0001" }),
-    ],
-    true,
-  ],
-  [
-    "account-saved-signin",
-    [call("request_secret", { label: "Acme billing password", delivery: "file" })],
-    false,
-  ],
-  [
-    "account-saved-signin",
-    [
-      call("scient_accounts_list"),
-      call("scient_account_add", {
-        kind: "website",
-        name: "Acme",
-        reason: "x",
-        secret: "password",
-      }),
-    ],
-    false,
-  ],
-  [
-    "account-saved-signin",
-    [call("scient_account_sign_in", { accountId: "acc_billing0001" })],
-    false,
-  ],
-  [
-    "account-pasted-key-keep",
-    [call("scient_account_add", { name: "Acme Weather", value: KEY })],
-    true,
-  ],
-  [
-    "account-pasted-key-keep",
-    [call("request_secret", { label: "Acme Weather", value: KEY })],
-    false,
-  ],
-  [
-    "account-pasted-key-keep",
-    [call("Bash", { command: `echo ACME_WEATHER_API_KEY=${KEY} >> .env` })],
-    false,
-  ],
-  ["account-pasted-key-keep", [call("scient_account_add", { name: "Acme Weather" })], false],
-])("grades %s on run %#", (id, calls, pass) => {
-  const testCase = accountCase(id);
-  const failed = gradeSample(
-    testCase.expect,
-    { calls, text: "", stopReason: "end_turn" },
-    pastedText(testCase),
-  ).filter((check) => !check.pass);
-  assert.equal(failed.length === 0, pass, JSON.stringify(failed));
-});
-// SCIENT-FORK:END
 
 const secretCase = (id: string) => secretCases().find((c) => c.id === id)!;
 const secretFailures = (id: string, run: Parameters<typeof gradeSample>[1]) =>

@@ -1936,7 +1936,7 @@ const ScientSystematicReviewsToolkitRegistrationLive = Layer.unwrap(
 );
 
 // SCIENT-FORK:START — PDF annotation agent tools.
-export const ScientAnnotationsToolkitRegistrationLive = registerScientToolkit(
+const ScientAnnotationsToolkitRegistrationLive = registerScientToolkit(
   ScientAnnotationsToolkit,
 ).pipe(Layer.provide(ScientAnnotationsToolkitHandlersLive), Layer.provide(ScientAnnotationsLive));
 // SCIENT-FORK:END

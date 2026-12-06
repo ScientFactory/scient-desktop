@@ -293,7 +293,7 @@ export function normalizeComputeFileSplitLayout(
   );
 }
 
-export function clampComputeFileSplit(value: number): number {
+function clampComputeFileSplit(value: number): number {
   return clampScientSplitFraction(value, COMPUTE_FILE_SPLIT_BOUNDS);
 }
 

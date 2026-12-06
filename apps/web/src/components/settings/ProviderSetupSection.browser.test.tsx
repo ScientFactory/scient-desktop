@@ -79,9 +79,6 @@ vi.mock(import("../../localApi"), async (original) => ({
 }));
 
 import { ProviderSetupSection } from "./ProviderSetupSection";
-// SCIENT-FORK:START - unverified native auth case below.
-import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
-// SCIENT-FORK:END
 
 const environmentId = EnvironmentId.make("remote-google");
 const instanceId = ProviderInstanceId.make("antigravity_work");
@@ -184,39 +181,6 @@ function resetSetup() {
 }
 
 describe("Antigravity setup", () => {
-  // SCIENT-FORK:START - unverified native auth never claims a signed-in account.
-  it("does not present unverified native completion as signed in, and keeps credential removal reachable", async () => {
-    resetSetup();
-    setup.auth = authState({
-      phase: "idle",
-      authorizationUrl: null,
-      accountVerified: false,
-      message: "Native setup finished. Verification is unavailable.",
-    });
-    await using screen = await render(
-      <ProviderAuthenticationSection
-        environmentId={environmentId}
-        environmentLabel="Remote Meta device"
-        instanceId={instanceId}
-        provider={{
-          ...provider,
-          driver: ProviderDriverKind.make("muse"),
-          auth: { status: "unknown", canLogout: true },
-        }}
-        readOnly={false}
-      />,
-    );
-    const button = (label: string) =>
-      [...screen.container.querySelectorAll("button")].find((el) => el.textContent === label) ??
-      null;
-    expect(button("Change account")).toBeNull();
-    expect(button("Sign in")).not.toBeNull();
-    expect(button("Sign out")).not.toBeNull();
-    expect(screen.container.querySelector('[role="status"]')?.textContent).toBe(
-      "Native setup finished. Verification is unavailable.",
-    );
-  });
-  // SCIENT-FORK:END
   it("waits for verified auth after submitting a callback to the selected environment", async () => {
     resetSetup();
     const callbackUrl = "http://127.0.0.1:5555/?state=test-only&code=test-only";

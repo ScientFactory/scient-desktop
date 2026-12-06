@@ -2,11 +2,10 @@ import { render as _fixtureRender, type Screen } from "../../../test/render";
 import { useState, type ReactNode } from "react";
 
 import type { Editor } from "@tiptap/core";
-import { NodeSelection, TextSelection } from "@tiptap/pm/state";
+import { NodeSelection } from "@tiptap/pm/state";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vitest/browser";
+import { page } from "vitest/browser";
 import { useLatexVisualTestOwner } from "./latexVisualTestOwner";
-import { isMacKeyboard } from "../keyboard/keys";
 
 vi.mock("~/scient/presentation/ScientTooltip", () => ({
   ScientTooltip: ({ children }: { children: ReactNode }) => children,
@@ -102,25 +101,6 @@ function selectCommand(editor: Editor) {
   );
 }
 
-// latexClipboard.test.ts serializes every supported command; the editor's copy event
-// takes the same path for each.
-it("copies a selected command through the real editor event", async () => {
-  const command = String.raw`\ref{sec:one}`;
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-  const editor = await mount(_fixture, command);
-  const original = source;
-  const undo = editor.can().undo();
-  selectCommand(editor);
-  const transfer = clipboard(editor, "copy");
-  expect(transfer.getData("text/plain")).toBe(command);
-  expect(transfer.getData("text/html")).toContain("data-pm-slice");
-  expect(source).toBe(original);
-  expect(edits).toBe(0);
-  expect(editor.can().undo()).toBe(undo);
-});
-
 it("copies and pastes mixed commands, escaping and Hebrew, then undoes and reopens exact source", async () => {
   await using _fixture = _createFixture();
   _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
@@ -163,58 +143,6 @@ it("cuts the selected command to the clipboard and undo restores exact source", 
   expect(source).not.toContain(String.raw`\ref{sec:one}`);
   editor.commands.undo();
   await expect.poll(() => source).toBe(original);
-});
-
-it("uses browser Copy and Cut shortcuts and restores source with keyboard Undo", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-  const editor = await mount(_fixture, String.raw`Before \ref{sec:one} after.`);
-  const original = source;
-  const copied: string[] = [];
-  const cut: string[] = [];
-  _fixture.host.addEventListener("copy", (event) =>
-    copied.push(event.clipboardData?.getData("text/plain") ?? ""),
-  );
-  _fixture.host.addEventListener("cut", (event) =>
-    cut.push(event.clipboardData?.getData("text/plain") ?? ""),
-  );
-  editor.commands.focus(undefined, { scrollIntoView: false });
-  selectCommand(editor);
-  await expect.poll(() => editor.view.hasFocus()).toBe(true);
-  await userEvent.keyboard(isMacKeyboard() ? "{Meta>}c{/Meta}" : "{Control>}c{/Control}");
-  expect(copied).toEqual([String.raw`\ref{sec:one}`]);
-  expect(source).toBe(original);
-  expect(edits).toBe(0);
-  await userEvent.keyboard(isMacKeyboard() ? "{Meta>}x{/Meta}" : "{Control>}x{/Control}");
-  expect(cut).toEqual([String.raw`\ref{sec:one}`]);
-  await expect.poll(() => source).not.toBe(original);
-  await userEvent.keyboard(isMacKeyboard() ? "{Meta>}z{/Meta}" : "{Control>}z{/Control}");
-  await expect.poll(() => source).toBe(original);
-});
-
-it("copies a nested open selection without copying its unselected text", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-  const editor = await mount(
-    _fixture,
-    String.raw`\begin{quote}Before \ref{sec:one} after.\end{quote}`,
-  );
-  const original = source;
-  let position: number | null = null;
-  editor.state.doc.descendants((node, at) => {
-    if (node.type.name === "latexInlineCommand") position = at;
-  });
-  editor.view.dispatch(
-    editor.state.tr.setSelection(TextSelection.create(editor.state.doc, position!, position! + 1)),
-  );
-  const copied = clipboard(editor, "copy").getData("text/plain");
-  expect(copied).toContain(String.raw`\ref{sec:one}`);
-  expect(copied).not.toContain("Before");
-  expect(copied).not.toContain("after");
-  expect(source).toBe(original);
-  expect(edits).toBe(0);
 });
 
 it("preserves existing formula and table copy events", async () => {

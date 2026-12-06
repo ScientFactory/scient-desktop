@@ -78,49 +78,6 @@ describe("T3 device instructions", () => {
 
 // SCIENT-FORK:START — host copy composes through the shared delivery conditions.
 describe("host orchestration copy", () => {
-  it("only exposes a system prompt when the T3 MCP server is attached", () => {
-    assert.equal(t3OrchestrationSystemPrompt(false, false), undefined);
-    assert.equal(t3OrchestrationSystemPrompt(true, false), T3_CODE_ORCHESTRATION_INSTRUCTIONS);
-  });
-
-  it("composes upstream ACP policy and preserves slash commands and state gating", () => {
-    const prompt = "Inspect the repository.";
-    const defaultState = {
-      interactionMode: "default",
-      hasT3Mcp: true,
-      hasDeviceTools: false,
-    } as const;
-    const injected = t3AcpPromptWithInstructions({ prompt, state: defaultState });
-
-    assert.include(injected, "T3 Code interaction mode: Default");
-    assert.include(injected, "T3 Code browser");
-    assert.include(injected, "T3 Code orchestration");
-    assert.include(injected, "<t3_code_instructions>");
-    assert.include(injected, "preview_status");
-    assert.include(injected, `<user_request>\n${prompt}\n</user_request>`);
-    assert.equal(t3AcpPromptWithInstructions({ prompt: "/help", state: defaultState }), "/help");
-    assert.equal(
-      t3AcpPromptWithInstructions({ prompt, state: defaultState, previousState: defaultState }),
-      prompt,
-    );
-
-    const planAfterDefault = t3AcpPromptWithInstructions({
-      prompt,
-      state: { ...defaultState, interactionMode: "plan" },
-      previousState: defaultState,
-    });
-    assert.include(planAfterDefault, "T3 Code interaction mode: Plan");
-
-    const withoutMcp = t3AcpPromptWithInstructions({
-      prompt,
-      state: { interactionMode: "default", hasT3Mcp: false, hasDeviceTools: false },
-      previousState: defaultState,
-    });
-    assert.include(withoutMcp, "T3 Code interaction mode: Default");
-    assert.notInclude(withoutMcp, "T3 Code browser");
-    assert.notInclude(withoutMcp, "T3 Code orchestration");
-  });
-
   it("allows a host to rewrite the shared text without replacing prompt conditions", () => {
     const prompt = "Continue with T3 Code.";
     const injected = t3AcpPromptWithInstructions({

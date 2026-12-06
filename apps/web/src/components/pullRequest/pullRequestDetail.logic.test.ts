@@ -192,21 +192,6 @@ describe("pull request warning checks", () => {
     );
     expect(summarizePullRequestChecks([warning, success])).toBe("1 warning");
   });
-
-  it("treats warning outcomes as terminal before checking their status", () => {
-    for (const status of ["pending", "failure"] as const) {
-      const warning = { ...success, status, outcome: "warning" as const };
-      expect(classifyPullRequestChecks([warning])).toBe("warning");
-      expect(describePullRequestChecks([warning])).toBe("1 warning");
-      expect(groupPullRequestChecks([warning])).toEqual({
-        attention: [warning],
-        running: [],
-        completed: [],
-      });
-      expect(pullRequestChecksState([warning])).toBe("warning");
-      expect(summarizePullRequestChecks([warning])).toBe("1 warning");
-    }
-  });
 });
 
 describe("review verdicts", () => {

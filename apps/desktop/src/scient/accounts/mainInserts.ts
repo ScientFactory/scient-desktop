@@ -84,9 +84,6 @@ export function markOwnWrites(session: CookieSession, cookies: ReadonlyArray<Ses
     mark(own, writeId(cookie, cookie.value, cookie.expires === undefined));
 }
 
-/** Own writes marked and not yet seen inserted. */
-export const pendingOwnWrites = (session: CookieSession) => changesFor(session).own.ids.size;
-
 /** A number that changes whenever anything changes the session's jar. */
 export const jarGeneration = (session: CookieSession) => changesFor(session).generation;
 

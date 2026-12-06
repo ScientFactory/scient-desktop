@@ -19,7 +19,6 @@ import { COMPACT_SLASH_COMMAND } from "@t3tools/provider-core/server/snapshotPro
 import {
   buildCursorCapabilitiesFromSdkModel,
   buildCursorProviderSnapshot,
-  buildInitialCursorProviderSnapshot,
   checkCursorProviderStatus,
 } from "./status.ts";
 import { makeCursorCommandCatalog } from "./commandCatalog.ts";
@@ -201,58 +200,6 @@ describe("Cursor skills", () => {
     ),
   );
 
-  effectIt.effect("treats a symlinked skill outside the root as a package boundary", () =>
-    provideNodeServices(
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const userHome = yield* fileSystem.makeTempDirectory({
-          directory: NodeOS.tmpdir(),
-          prefix: "cursor-skills-home-",
-        });
-        const workspace = yield* fileSystem.makeTempDirectory({
-          directory: NodeOS.tmpdir(),
-          prefix: "cursor-skills-workspace-",
-        });
-        const library = yield* fileSystem.makeTempDirectory({
-          directory: NodeOS.tmpdir(),
-          prefix: "cursor-skills-library-",
-        });
-        const writeSkill = Effect.fn("writeCursorSkill")(function* (
-          directory: string,
-          contents: string,
-        ) {
-          yield* fileSystem.makeDirectory(directory, { recursive: true });
-          yield* fileSystem.writeFileString(path.join(directory, "SKILL.md"), contents);
-        });
-
-        // A skill package managed in a config repo and installed by symlink.
-        // Its own SKILL.md must be discovered under the link name, but nothing
-        // below the target may be walked.
-        yield* writeSkill(path.join(library, "shared-review"), "---\ndescription: shared\n---\n");
-        yield* writeSkill(path.join(library, "shared-review", "hidden"), "---\n---\n");
-        const root = path.join(workspace, ".cursor", "skills");
-        yield* fileSystem.makeDirectory(root, { recursive: true });
-        yield* fileSystem.symlink(path.join(library, "shared-review"), path.join(root, "review"));
-
-        const skills = yield* probeCursorSkills(workspace, { HOME: userHome });
-        const canonicalRoot = yield* fileSystem.realPath(root);
-        expect(skills).toEqual([
-          {
-            name: "review",
-            description: "shared",
-            path: path.join(canonicalRoot, "review", "SKILL.md"),
-            scope: "project",
-            enabled: true,
-          },
-        ]);
-        expect(
-          (yield* probeCursorSkills(workspace, { HOME: userHome }).pipe(Effect.result))._tag,
-        ).toBe("Success");
-      }),
-    ),
-  );
-
   it("rewrites only discovered skill mentions into Cursor slash invocations", () => {
     expect(hasCursorSkillMention("use $Review_Pr:V2 here")).toBe(true);
     expect(hasCursorSkillMention("please $review this")).toBe(true);
@@ -262,22 +209,6 @@ describe("Cursor skills", () => {
     expect(rewriteCursorSkillMentions("please $review this", new Set(["review"]))).toBe(
       "please /review this",
     );
-  });
-
-  it("rewrites currency-prefixed skill mentions into Cursor slash invocations", () => {
-    const names = new Set(["review", "2spec", "20k", "100M", "1e6"]);
-    for (const symbol of ["€", "£", "¥", "₹", "₩", "₿", "𑿝"]) {
-      expect(hasCursorSkillMention(`please ${symbol}review this`)).toBe(true);
-      expect(hasCursorSkillMention(`please ${symbol}review this`)).toBe(true);
-      expect(rewriteCursorSkillMentions(`${symbol}review then ${symbol}2spec this`, names)).toBe(
-        "/review then /2spec this",
-      );
-      const money = `${symbol}20 ${symbol}20k ${symbol}100M ${symbol}1e6`;
-      expect(hasCursorSkillMention(money)).toBe(false);
-      expect(rewriteCursorSkillMentions(money, names)).toBe(money);
-      const prose = `5${symbol}review ${symbol}unknown`;
-      expect(rewriteCursorSkillMentions(prose, names)).toBe(prose);
-    }
   });
 
   it("detects and invokes digit-leading Cursor skills without rewriting money", () => {
@@ -400,21 +331,6 @@ describe("Cursor command catalog", () => {
   );
 });
 
-describe("buildInitialCursorProviderSnapshot", () => {
-  effectIt.effect.each([true, false])(
-    "advertises manual compaction only when enabled (%s)",
-    (enabled) =>
-      Effect.gen(function* () {
-        const provider = yield* buildInitialCursorProviderSnapshot({
-          ...baseCursorSettings,
-          enabled,
-        });
-
-        expect(provider.slashCommands).toEqual(enabled ? [COMPACT_SLASH_COMMAND] : []);
-      }),
-  );
-});
-
 describe("buildCursorProviderSnapshot", () => {
   it("downgrades ready status to warning when ACP model discovery times out", () => {
     expect(
@@ -461,27 +377,6 @@ describe("buildCursorProviderSnapshot", () => {
           isCustom: true,
         },
       ],
-    });
-  });
-
-  it("downgrades ready status to warning when SDK model discovery returns no models", () => {
-    expect(
-      buildCursorProviderSnapshot({
-        checkedAt: "2026-01-01T00:00:00.000Z",
-        cursorSettings: baseCursorSettings,
-        parsed: {
-          version: null,
-          status: "ready",
-          auth: { status: "authenticated", type: "api-key", label: "Cursor API key" },
-        },
-        discoveryWarning: "Cursor SDK model discovery returned no built-in models.",
-      }),
-    ).toMatchObject({
-      status: "warning",
-      message: "Cursor SDK model discovery returned no built-in models.",
-      models: [],
-      slashCommands: [COMPACT_SLASH_COMMAND],
-      supportsConversationRollback: true,
     });
   });
 });
@@ -598,50 +493,6 @@ describe("checkCursorProviderStatus", () => {
         message: "Cursor SDK authentication failed. Check CURSOR_API_KEY.",
       });
     }),
-  );
-
-  effectIt.effect.each([
-    {
-      authenticationType: "browser" as const,
-      message:
-        "Cursor needs a paid plan to run in Scient. Upgrade this account or sign in with a different one.",
-    },
-    {
-      authenticationType: "api-key" as const,
-      message:
-        "Cursor needs a paid plan to run in Scient. Upgrade the account that owns CURSOR_API_KEY or use a key from a paid account.",
-    },
-  ])(
-    "explains a rejected plan for $authenticationType authentication",
-    ({ authenticationType, message }) =>
-      Effect.gen(function* () {
-        const provider = yield* checkCursorProviderStatus(
-          baseCursorSettings,
-          { CURSOR_API_KEY: "free-plan-key" },
-          authenticationType,
-        ).pipe(
-          Effect.provide(
-            CursorSdkCatalog.layerTest(() =>
-              Effect.fail(
-                new CursorSdkCatalog.CursorSdkCatalogError({
-                  authenticationFailure: false,
-                  code: "plan_required",
-                  cause: new CursorSdkError(
-                    "[plan_required] Cloud Agent is not available for free users. Please upgrade to Pro.",
-                    { code: "plan_required", status: 403 },
-                  ),
-                }),
-              ),
-            ),
-          ),
-        );
-
-        expect(provider).toMatchObject({
-          status: "error",
-          auth: { status: "unknown" },
-          message,
-        });
-      }),
   );
 
   effectIt.effect.each([

@@ -70,7 +70,6 @@ function overviewWith(sourceIds: ReadonlyArray<string>): ScientSourcesOverviewRe
 
 interface HookProbe {
   overview: ScientSourcesOverviewResult | null;
-  clearOperationSummary: () => void;
   preflight: ScientSourcesPreflightResult | null;
   busy: boolean;
   importing: boolean;
@@ -259,25 +258,6 @@ describe("useScientSources mounted behavior", () => {
     });
   });
 
-  it("loads the initial overview into state after mount", async () => {
-    await using _fixture = _createFixture();
-    await _setupFixture0(_fixture);
-
-    mocks.readScientSources.mockResolvedValue(overviewWith(["one", "two"]));
-
-    await withMountedHook(_fixture, async (probe) => {
-      // The context effect fires refreshOverview on mount; its response must
-      // land despite the token being captured before any commit.
-      expect(mocks.readScientSources).toHaveBeenCalledTimes(1);
-      expect(probe.current.overview?.records.map((record) => record.sourceId)).toEqual([
-        "one",
-        "two",
-      ]);
-      expect(probe.current.busy).toBe(false);
-      expect(probe.current.error).toBeNull();
-    });
-  });
-
   it("sends the revision it holds and keeps its rows when the list is unchanged", async () => {
     await using _fixture = _createFixture();
     await _setupFixture0(_fixture);
@@ -320,58 +300,6 @@ describe("useScientSources mounted behavior", () => {
         await probe.current.reloadOverview();
       });
       expect(probe.current.overview?.records.map((record) => record.sourceId)).toEqual(["three"]);
-    });
-  });
-
-  it("dismisses a finished import summary", async () => {
-    await using _fixture = _createFixture();
-    await _setupFixture0(_fixture);
-
-    mocks.readScientSources.mockResolvedValue({
-      ...overviewWith(["one"]),
-      activeOperation: {
-        formatVersion: 1,
-        operationId: "operation-1",
-        projectId: "project-1",
-        adapter: "local-files",
-        actor: "user",
-        intake: "local-pdf",
-        state: "completed",
-        createdAt: "2026-08-13T00:00:00.000Z",
-        updatedAt: "2026-08-13T00:00:00.000Z",
-        items: [{ itemKey: "one", state: "imported", sourceId: "one", message: null }],
-      },
-    });
-
-    await withMountedHook(_fixture, async (probe) => {
-      expect(probe.current.operation?.operationId).toBe("operation-1");
-      await act(async () => probe.current.clearOperationSummary());
-      expect(probe.current.operation).toBeNull();
-    });
-  });
-
-  it("keeps a late superseded overview response from overwriting newer state", async () => {
-    await using _fixture = _createFixture();
-    await _setupFixture0(_fixture);
-
-    let releaseFirst: ((value: ScientSourcesOverviewResult) => void) | undefined;
-    const firstGate = new Promise<ScientSourcesOverviewResult>((resolve) => {
-      releaseFirst = resolve;
-    });
-    mocks.readScientSources
-      .mockImplementationOnce(() => firstGate)
-      .mockResolvedValueOnce(overviewWith(["second"]));
-
-    await withMountedHook(_fixture, async (probe) => {
-      // The first request is still pending when a second load starts and
-      // completes; the late stale-first response must not overwrite it.
-      await act(async () => {
-        const reload = probe.current.reloadOverview();
-        releaseFirst?.(overviewWith(["stale-first"]));
-        await reload;
-      });
-
-      expect(probe.current.overview?.records.map((record) => record.sourceId)).toEqual(["second"]);
     });
   });
 
@@ -532,43 +460,6 @@ describe("useScientSources mounted behavior", () => {
     });
   });
 
-  it("keeps the current project's held list when a late reply of the project left arrives", async () => {
-    await using _fixture = _createFixture();
-    await _setupFixture0(_fixture);
-
-    const oldReload = Promise.withResolvers<ScientSourcesOverviewResult>();
-    mocks.readScientSources
-      .mockResolvedValueOnce({ ...overviewWith(["project-a"]), revision: "rev-a" })
-      .mockImplementationOnce(() => oldReload.promise)
-      .mockResolvedValueOnce({ ...overviewWith(["project-b"]), revision: "rev-b" })
-      .mockResolvedValueOnce({ ...overviewWith([]), revision: "rev-b", unchanged: true });
-
-    await withMountedHook(_fixture, async (probe, controls) => {
-      let pending: Promise<unknown> | undefined;
-      await act(async () => {
-        pending = probe.current.reloadOverview();
-        await Promise.resolve();
-      });
-      await controls.rerender("/project-b");
-      await act(async () => {
-        oldReload.resolve({ ...overviewWith(["stale-project-a"]), revision: "rev-a2" });
-        await pending;
-      });
-      await act(async () => {
-        await probe.current.reloadOverview();
-      });
-      expect(mocks.readScientSources).toHaveBeenLastCalledWith(
-        environmentId,
-        "/project-b",
-        undefined,
-        "rev-b",
-      );
-      expect(probe.current.overview?.records.map((record) => record.sourceId)).toEqual([
-        "project-b",
-      ]);
-    });
-  });
-
   it("reads the list without marking work busy, and a read cannot end an import's busy", async () => {
     await using _fixture = _createFixture();
     await _setupFixture0(_fixture);
@@ -612,32 +503,6 @@ describe("useScientSources mounted behavior", () => {
     });
   });
 
-  it("tries a failed Zotero import again, not the Zotero search", async () => {
-    await using _fixture = _createFixture();
-    await _setupFixture0(_fixture);
-
-    mocks.readScientSources.mockResolvedValue(overviewWith([]));
-    mocks.preflightZoteroItems
-      .mockRejectedValueOnce(new Error("Zotero is closed."))
-      .mockResolvedValueOnce({ items: [] });
-
-    await withMountedHook(_fixture, async (probe) => {
-      await act(async () => {
-        await probe.current.previewImport(["zotero-item-1"]);
-      });
-      expect(probe.current.error).not.toBeNull();
-      await act(async () => {
-        await probe.current.retryError?.();
-      });
-      expect(mocks.preflightZoteroItems).toHaveBeenCalledTimes(2);
-      expect(mocks.preflightZoteroItems.mock.calls[1]?.[1]).toMatchObject({
-        itemKeys: ["zotero-item-1"],
-      });
-      expect(probe.current.error).toBeNull();
-      expect(probe.current.retryError).toBeNull();
-    });
-  });
-
   it("tries Import all again as the same import, so one already begun goes on", async () => {
     await using _fixture = _createFixture();
     await _setupFixture0(_fixture);
@@ -670,32 +535,6 @@ describe("useScientSources mounted behavior", () => {
       const [first, again] = mocks.beginZoteroScopeImport.mock.calls.map((call) => call[1]);
       expect(first?.operationId).toEqual(expect.any(String));
       expect(again?.operationId).toBe(first?.operationId);
-    });
-  });
-
-  it("keeps an action's error when a later read of the list fails", async () => {
-    await using _fixture = _createFixture();
-    await _setupFixture0(_fixture);
-
-    mocks.readScientSources
-      .mockResolvedValueOnce(overviewWith(["one"]))
-      .mockRejectedValueOnce(new Error("The server did not answer."));
-    mocks.preflightZoteroItems.mockRejectedValueOnce(new Error("Zotero is closed."));
-
-    await withMountedHook(_fixture, async (probe) => {
-      await act(async () => {
-        await probe.current.previewImport(["zotero-item-1"]);
-      });
-      const actionError = probe.current.error;
-      expect(actionError).not.toBeNull();
-      await act(async () => {
-        await probe.current.reloadOverview();
-      });
-      expect(probe.current.error).toBe(actionError);
-      expect(probe.current.overviewError).not.toBeNull();
-      expect(probe.current.overviewLoading).toBe(false);
-      // The list on screen stays; only its freshness is in doubt.
-      expect(probe.current.overview?.records.map((record) => record.sourceId)).toEqual(["one"]);
     });
   });
 

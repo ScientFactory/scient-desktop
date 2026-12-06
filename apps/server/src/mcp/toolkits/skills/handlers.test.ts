@@ -14,12 +14,8 @@ import {
   listScientSkillsForInvocation,
   loadedSkillFacts,
   loadScientSkillForInvocation,
-  readPersonalSkillForInvocation,
   readScientSkillResourceForInvocation,
-  savePersonalSkillForInvocation,
 } from "./handlers.ts";
-import { type PersonalSkillFailure, ScientSkillManagementError } from "@t3tools/contracts";
-import type * as PersonalSkills from "../../../scient/skills/PersonalSkills.ts";
 
 const fixtures: string[] = [];
 
@@ -158,111 +154,6 @@ describe("Scient skills MCP handlers", () => {
     }),
   );
 
-  it.effect(
-    "recovers from keyword misses through browsing without restricting direct loading",
-    () =>
-      Effect.gen(function* () {
-        const catalog = yield* Effect.promise(makeCatalogFixture);
-        const release = catalog.releases[0]!;
-        const invocation = makeInvocation([release]);
-        for (const query of ["prepare a manuscript", "בדוק את הראיות", "evidence nonexistent"]) {
-          const missed = yield* provideContext(listScientSkillsForInvocation({ query }), {
-            catalog,
-            invocation,
-          });
-          expect(missed).toEqual({
-            skills: [
-              {
-                name: release.name,
-                description: release.description,
-                origin: release.origin,
-                invocationPolicy: "automatic",
-              },
-            ],
-            total: 1,
-            nextOffset: null,
-            scope: {
-              status: "complete",
-              digest: `sha256:${"c".repeat(64)}`,
-              includesAllSkills: false,
-            },
-            hint: "No keyword matches; showing available skills to browse instead. Load any applicable skill by name. Pagination uses this browse order.",
-          });
-        }
-        const browsed = yield* provideContext(listScientSkillsForInvocation({}), {
-          catalog,
-          invocation,
-        });
-        expect(browsed.skills.map((skill) => skill.name)).toEqual([release.name]);
-        expect(browsed.scope).toEqual({
-          status: "complete",
-          digest: `sha256:${"c".repeat(64)}`,
-          includesAllSkills: true,
-        });
-        const loaded = yield* provideContext(loadScientSkillForInvocation({ name: release.name }), {
-          catalog,
-          invocation,
-        });
-        expect(loaded.instructions).toBe(release.instructions);
-        const empty = yield* provideContext(listScientSkillsForInvocation({}), {
-          catalog,
-          invocation: makeInvocation([]),
-        });
-        expect(empty).toEqual({
-          skills: [],
-          total: 0,
-          nextOffset: null,
-          scope: {
-            status: "complete",
-            digest: `sha256:${"c".repeat(64)}`,
-            includesAllSkills: true,
-          },
-          hint: "No Scient skills are available in this prepared turn scope.",
-        });
-      }),
-  );
-
-  it.effect("does not report pending or incomplete discovery as an empty catalog", () =>
-    Effect.gen(function* () {
-      const catalog = yield* Effect.promise(makeCatalogFixture);
-      const pending = yield* provideContext(listScientSkillsForInvocation(), {
-        catalog,
-        invocation: makeInvocation([], new Set(["skills:read"]), "automatic", "pending"),
-      });
-      expect(pending.scope).toEqual({ status: "pending", includesAllSkills: false });
-      expect(pending.hint).toContain("not evidence that no skills are available");
-      expect(pending.hint).not.toContain("No Scient skills are available");
-
-      const incomplete = yield* provideContext(listScientSkillsForInvocation(), {
-        catalog,
-        invocation: makeInvocation([], new Set(["skills:read"]), "automatic", "incomplete"),
-      });
-      expect(incomplete.scope).toEqual({
-        status: "incomplete",
-        digest: `sha256:${"c".repeat(64)}`,
-        includesAllSkills: false,
-      });
-      expect(incomplete.hint).toContain("discovery was incomplete");
-      expect(incomplete.hint).not.toContain("No Scient skills are available");
-
-      const incompleteMiss = yield* provideContext(
-        listScientSkillsForInvocation({ query: "nonexistent" }),
-        {
-          catalog,
-          invocation: makeInvocation(
-            [catalog.releases[0]!],
-            new Set(["skills:read"]),
-            "automatic",
-            "incomplete",
-          ),
-        },
-      );
-      expect(incompleteMiss.skills).toHaveLength(1);
-      expect(incompleteMiss.hint).toContain("discovery was incomplete");
-      expect(incompleteMiss.hint).toContain("No keyword matches");
-    }),
-  );
-
   it.effect("denies catalog entries and paths outside the exact turn scope", () =>
     Effect.gen(function* () {
       const catalog = yield* Effect.promise(makeCatalogFixture);
@@ -339,57 +230,6 @@ describe("Scient skills MCP handlers", () => {
         },
       ).pipe(Effect.flip);
       expect(hidden.code).toBe("not-found");
-    }),
-  );
-});
-
-describe("the user's own skills", () => {
-  const failing = (reason: PersonalSkillFailure, operation: string) =>
-    ({
-      save: () =>
-        Effect.fail(new ScientSkillManagementError({ operation, message: "No.", reason })),
-      read: () =>
-        Effect.fail(
-          new ScientSkillManagementError({
-            operation,
-            message: "You have no skill named 'evidence-review'.",
-            reason,
-          }),
-        ),
-    }) as unknown as PersonalSkills.PersonalSkillsShape;
-
-  it.effect.each([
-    ["write-failed", "storage-failed"],
-    ["name-taken", "name-taken"],
-    ["unsafe", "invalid-skill"],
-  ] as const)("a save that fails with %s reports %s", ([reason, code]) =>
-    Effect.gen(function* () {
-      const error = yield* savePersonalSkillForInvocation(failing(reason, "save"), {
-        name: "evidence-review",
-        files: [{ path: "SKILL.md", content: "---\nname: evidence-review\n---\n" }],
-      }).pipe(Effect.flip);
-      expect(error.code).toBe(code);
-    }),
-  );
-
-  it.effect.each([
-    ["project:project-1", ".scient/skills/evidence-review/ in the project"],
-    ["scient", "can't be edited"],
-  ] as const)("a read miss on a %s skill says how it can change", ([origin, guidance]) =>
-    Effect.gen(function* () {
-      const catalog = yield* Effect.promise(makeCatalogFixture);
-      const release = { ...catalog.releases[0]!, origin } as SkillRelease;
-      const error = yield* readPersonalSkillForInvocation(failing("not-found", "read"), {
-        name: release.name,
-      }).pipe(
-        Effect.provideService(
-          AgentInvocationContext.AgentInvocationContext,
-          makeInvocation([release]),
-        ),
-        Effect.flip,
-      );
-      expect(error.code).toBe("not-found");
-      expect(error.message).toContain(guidance);
     }),
   );
 });

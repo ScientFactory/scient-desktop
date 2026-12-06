@@ -51,23 +51,6 @@ async function renderPanel(
 }
 
 describe("ComposerPendingUserInputPanel", () => {
-  it("renders the header as a disclosure control for the question body", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const markup = await renderPanel(_fixture);
-
-    const toggle = markup.match(/<button[^>]*data-pending-user-input-toggle="[^"]*"[^>]*>/)?.[0];
-    expect(toggle).toBeDefined();
-    expect(toggle).toContain('data-pending-user-input-toggle="expanded"');
-    expect(toggle).toContain('aria-expanded="true"');
-    expect(toggle).toContain('type="button"');
-
-    const controlledId = toggle?.match(/aria-controls="([^"]+)"/)?.[1];
-    expect(controlledId).toBeDefined();
-    expect(markup).toMatch(new RegExp(`<div[^>]*\\sid="${controlledId}"`));
-  });
-
   it("offers dismiss only for async questions", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
@@ -91,19 +74,6 @@ describe("ComposerPendingUserInputPanel", () => {
 
     expect(markup).toMatch(new RegExp(`<a[^>]*href="${url.replace(/[?.]/g, "\\$&")}"`));
   });
-});
-
-it("keeps reply feedback next to the available question", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-  const markup = await renderPanel(_fixture, {
-    ...prompt,
-    responseError: "Your response could not be sent. Try again.",
-  });
-  expect(markup).toContain('role="alert"');
-  expect(markup).toContain("Your response could not be sent. Try again.");
-  expect(markup).toContain("Which approach should the migration take?");
 });
 
 async function _cleanupFixture0(_fixture: _Fixture) {

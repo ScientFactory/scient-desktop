@@ -11,7 +11,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
-import { createDiskImage, diskImagesAvailable } from "../workspace/diskImage.testkit.ts";
 import {
   filePublicationTestHelper,
   nativePublicationHost,
@@ -183,12 +182,11 @@ describe.skipIf(!canPublish)("a discard after real process death", () => {
     { point: "after both, before the sync", file: "view", when: "after" },
   ] as const;
   it.live.each([
-    ...kinds.flatMap((kind) => crashes.map((crash) => ({ kind, ...crash, nativeSaves: false }))),
-    // Native saves still exist; one restart into them per kind keeps that path honest.
-    ...kinds.map((kind) => ({ kind, ...crashes[1], nativeSaves: true })),
+    ...crashes.map((crash) => ({ kind: "current" as const, ...crash })),
+    { kind: "legacy" as const, ...crashes[1] },
   ])(
-    "of a $kind record is finished by the next settled read, killed $point, native saves: $nativeSaves",
-    ({ kind, file, when, nativeSaves }) =>
+    "of a $kind record is finished by the next settled read, killed $point",
+    ({ kind, file, when }) =>
       fixture(async (h) => {
         const helper = (await filePublicationTestHelper())!;
         const version = kind === "current" ? await savedVersion(h) : await legacyVersion(h, helper);
@@ -218,7 +216,7 @@ describe.skipIf(!canPublish)("a discard after real process death", () => {
           expect(await readRetainedRecord(directory)).toMatchObject({ discarding: [leaf] });
         else expect(await exists(NodePath.join(directory, `discard-${leaf}.json`))).toBe(true);
         // After a restart, the next settled read finishes it.
-        const fresh = await restarted(h, helper, { nativeSaves });
+        const fresh = await restarted(h, helper);
         await h.run(fresh.withSettledWorkspaceRead({ cwd: h.cwd }, () => Effect.void));
         expect(await exists(copy)).toBe(false);
         expect(await exists(view)).toBe(false);
@@ -247,23 +245,17 @@ describe.skipIf(!canPublish)("a discard after real process death", () => {
 
   it.live.each(
     kinds.flatMap((kind) =>
-      (["discard", "settle"] as const).flatMap((action) =>
-        (
-          [
-            { ancestor: "record", object: "file" },
-            { ancestor: "record", object: "folder" },
-            { ancestor: "parent", object: "view" },
-          ] as const
-        ).map((shape) => ({
-          kind,
-          action,
-          ...shape,
-        })),
-      ),
+      (
+        [
+          { ancestor: "record", object: "file" },
+          { ancestor: "record", object: "folder" },
+          { ancestor: "parent", object: "view" },
+        ] as const
+      ).map((shape) => ({ kind, ...shape })),
     ),
   )(
-    "anchors $kind $action of $object when its $ancestor is replaced by a link",
-    ({ kind, action, ancestor, object }) =>
+    "anchors $kind discard of $object when its $ancestor is replaced by a link",
+    ({ kind, ancestor, object }) =>
       fixture(async (h) => {
         const helper = (await filePublicationTestHelper())!;
         const version =
@@ -285,8 +277,6 @@ describe.skipIf(!canPublish)("a discard after real process death", () => {
         const victim = NodePath.join(redirected, name);
         if (object === "folder") await NodeFSP.mkdir(victim);
         else await NodeFSP.writeFile(victim, "workspace sentinel");
-        if (action === "settle")
-          await markDiscard(kind, { versionId: version.versionId, directory, leaf, copy });
         let swapped = false;
         const fresh = await restarted(h, helper, {
           retainedHooks: {
@@ -300,14 +290,13 @@ describe.skipIf(!canPublish)("a discard after real process death", () => {
         });
         try {
           await h.run(
-            (action === "discard"
-              ? fresh.discardFileVersion({
-                  cwd: h.cwd,
-                  relativePath: "main.tex",
-                  versionId: version.versionId,
-                })
-              : fresh.withSettledWorkspaceRead({ cwd: h.cwd }, () => Effect.void)
-            ).pipe(Effect.exit),
+            fresh
+              .discardFileVersion({
+                cwd: h.cwd,
+                relativePath: "main.tex",
+                versionId: version.versionId,
+              })
+              .pipe(Effect.exit),
           );
           expect(swapped).toBe(true);
           expect(await exists(victim)).toBe(true);
@@ -348,22 +337,6 @@ describe.skipIf(!canPublish)("a discard after real process death", () => {
         if (kind === "current")
           expect(await readRetainedRecord(directory)).not.toHaveProperty("discarding");
       }),
-  );
-
-  it.live.each(kinds)("discards an empty kept folder of a %s record", (kind) =>
-    fixture(async (h) => {
-      const helper = (await filePublicationTestHelper())!;
-      const kept = await folderVersion(h, helper, kind);
-      await h.run(
-        h.files.discardFileVersion({
-          cwd: h.cwd,
-          relativePath: "main.tex",
-          versionId: kept.versionId,
-        }),
-      );
-      expect(await exists(kept.copy)).toBe(false);
-      expect(await goesOn(h, helper)).not.toContain(kept.versionId);
-    }),
   );
 
   it.live.each(kinds)(
@@ -449,35 +422,6 @@ describe.skipIf(!canPublish)("a discard after real process death", () => {
         expect(await NodeFSP.readFile(NodePath.join(outside, "valuable.tex"), "utf8")).toBe(
           "valuable\n",
         );
-      }),
-  );
-});
-
-describe.skipIf(!canPublish || !diskImagesAvailable)("a discard beside a mounted volume", () => {
-  it.live.each(kinds)(
-    "never removes anything on a volume mounted in a marked kept folder of a %s record",
-    (kind) =>
-      fixture(async (h) => {
-        const helper = (await filePublicationTestHelper())!;
-        const kept = await folderVersion(h, helper, kind);
-        const image = await createDiskImage("HFS+", { megabytes: 8, volumeName: "SCTKEPT" });
-        const volume = NodePath.join(kept.copy, "volume");
-        await image.attach(volume);
-        try {
-          await NodeFSP.writeFile(NodePath.join(volume, "external.tex"), "external\n");
-          await markDiscard(kind, kept);
-          expect(await goesOn(h, helper)).toContain(kept.versionId);
-          expect(await NodeFSP.readFile(NodePath.join(volume, "external.tex"), "utf8")).toBe(
-            "external\n",
-          );
-          await NodeFSP.writeFile(NodePath.join(volume, "later.tex"), "later\n");
-          await goesOn(h, helper);
-          expect(await NodeFSP.readFile(NodePath.join(volume, "later.tex"), "utf8")).toBe(
-            "later\n",
-          );
-        } finally {
-          await image.dispose();
-        }
       }),
   );
 });

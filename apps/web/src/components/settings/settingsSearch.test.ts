@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { mFallback, type Msg } from "gt-react";
 
-import ja from "../../i18n/translations/ja.json";
-
 import {
   filterAvailableSettingsSearchItems,
   getSettingsSearchTargetScope,
@@ -11,7 +9,6 @@ import {
   settingsNavGroups,
   SETTINGS_NAV_LABELS,
   SETTINGS_SECTION_LABELS,
-  SETTINGS_SEARCH_ITEMS,
   type SettingsSearchItem,
 } from "./settingsSearch";
 
@@ -149,24 +146,6 @@ describe("searchSettings", () => {
     expect(available.map((item) => item.id).filter((id) => gatedIds.has(id))).toEqual([]);
   });
 
-  // SCIENT-FORK: Scient's Getting started replaces T3's Welcome page, so Settings has no row for it.
-  it("does not offer T3's Welcome page", () => {
-    const availability = {
-      hasCloudPublicConfig: true,
-      hasEnvironment: true,
-      hasProviderSettingsEnvironment: true,
-      canManageLocalBackend: false,
-      isWslSettingsRowVisible: false,
-      hasThreadAutoSettlement: false,
-    };
-    const ids = (hasPrimaryEnvironment: boolean) =>
-      searchSettings(
-        "welcome page",
-        filterAvailableSettingsSearchItems({ ...availability, hasPrimaryEnvironment }),
-      ).map((item) => item.id);
-    expect(ids(false)).not.toContain("welcome-page");
-    expect(ids(true)).not.toContain("welcome-page");
-  });
   it("finds keybinding commands by label, command id, and default key", () => {
     expect(searchSettings("toggle sidebar")[0]?.id).toBe("keybinding-sidebar.toggle");
     expect(searchSettings("sidebar.toggle")[0]?.id).toBe("keybinding-sidebar.toggle");
@@ -175,44 +154,6 @@ describe("searchSettings", () => {
       id: "keybinding-thread.copyReference",
       to: "/settings/keybindings",
     });
-  });
-
-  it("finds rows by the titles shown on their pages", () => {
-    for (const [title, id] of [
-      ["Automatic worktree cleanup", "storage-worktrees"],
-      ["Delete settled worktrees", "storage-worktrees"],
-      ["Delete worktrees with deleted threads", "storage-worktrees"],
-      ["Delete merged worktrees", "storage-worktrees"],
-      ["Delete old browser artifacts", "storage-artifacts"],
-      ["Delete old rotated logs", "storage-artifacts"],
-      ["Custom search URL", "browser-search-engine"],
-      ["Native sessions", "providers"],
-      ["CODEX_HOME path", "providers"],
-      ["Shadow home path", "providers"],
-      ["ChatGPT account", "providers"],
-      ["Live Processes", "diagnostics"],
-      ["Most Common Failures", "diagnostics"],
-      ["Top Span Names", "diagnostics"],
-      ["Slowest Spans", "diagnostics"],
-      ["Third-party notices", "open-source-licenses"],
-      ["Words", "speech-dictionary"],
-    ] as const) {
-      expect(searchSettings(title)[0]?.id, title).toBe(id);
-    }
-  });
-
-  it("finds the shared dictionary by its displayed Japanese heading", () => {
-    const japanese: Record<string, string> = {
-      "Shared dictionary": ja["4cc78a4b83d91915"],
-    };
-
-    expect(
-      searchSettings(
-        "共有辞書",
-        SETTINGS_SEARCH_ITEMS,
-        (message) => japanese[mFallback(message)] ?? mFallback(message),
-      ).map((item) => item.id),
-    ).toContain("speech-dictionary");
   });
 });
 

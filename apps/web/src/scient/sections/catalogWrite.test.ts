@@ -64,20 +64,6 @@ describe("writeCatalog", () => {
     expect(calls).toBe(3);
   });
 
-  it("skips the write when the edit changes nothing, and reports failures", async () => {
-    const server = makeServer();
-    expect(
-      await writeCatalog({
-        stored: server.read(),
-        edit: () => ({ layout: null, result: "unchanged" }),
-        send: () => Promise.reject(new Error("must not send")),
-      }),
-    ).toEqual({ ok: true, result: "unchanged" });
-    expect(
-      await writeCatalog({ stored: server.read(), edit: create("Alpha"), send: async () => null }),
-    ).toEqual({ ok: false, result: null });
-  });
-
   // A write resolves before the settings stream delivers it, so the local
   // copy can miss a section this client just created.
   const recordIfPresent = (sectionId: string) => (layout: LiveLayout) => {

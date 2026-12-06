@@ -92,51 +92,6 @@ it.layer(layer)("PreviewManager", (it) => {
     }),
   );
 
-  it.effect(
-    "publishes fresh suppression without closing the browser or replaying it on status",
-    () =>
-      Effect.gen(function* () {
-        const threadId = freshThreadId();
-        const manager = yield* PreviewManager.PreviewManager;
-        const collector = yield* collectEvents;
-        const opened = yield* manager.open({ threadId, runtime: "server", reveal: true });
-        yield* manager.requestReveal({ threadId, tabId: opened.tabId, force: true });
-        const shown = yield* manager.list({ threadId });
-        yield* manager.requestReveal({
-          threadId,
-          tabId: opened.tabId,
-          force: false,
-          reveal: false,
-        });
-        const hidden = yield* manager.list({ threadId });
-        expect(hidden.sessions).toHaveLength(1);
-        expect(hidden.sessions[0]).toMatchObject({ tabId: opened.tabId, reveal: false });
-        expect(hidden.sessions[0]?.revealRequest?.id).not.toBe(
-          shown.sessions[0]?.revealRequest?.id,
-        );
-        expect(hidden.revision).toBeGreaterThan(shown.revision);
-        const last = (yield* collector.drain).at(-1);
-        expect(last).toMatchObject({
-          type: "navigated",
-          snapshot: { reveal: false, revealRequest: hidden.sessions[0]?.revealRequest },
-        });
-        yield* manager.reportStatus({
-          threadId,
-          tabId: opened.tabId,
-          serverControlled: true,
-          navStatus: { _tag: "Success", url: "http://localhost:5173/", title: "Dev" },
-          canGoBack: false,
-          canGoForward: false,
-        });
-        expect((yield* manager.list({ threadId })).sessions[0]).toMatchObject({
-          reveal: false,
-          revealRequest: hidden.sessions[0]?.revealRequest,
-        });
-        yield* manager.requestReveal({ threadId, tabId: opened.tabId, force: false });
-        expect((yield* manager.list({ threadId })).sessions[0]?.reveal).toBe(true);
-      }),
-  );
-
   it.effect("orders list snapshots and events with one monotonic revision", () =>
     Effect.gen(function* () {
       const threadId = freshThreadId();

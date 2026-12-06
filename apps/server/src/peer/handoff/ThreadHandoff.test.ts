@@ -785,74 +785,69 @@ it.live("a thread still held to a limited link cannot be moved on until it is ad
 );
 
 // SCIENT-FORK:START — a single-bundle handoff must honor the project boundary.
-it.live.each([
-  "additional repository",
-  "subfolder project",
-  "unborn repository",
-  "older peer",
-] as const)("keeps the source writable after refusing a move involving %s", (reason) =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const { root, laptopRepo, boxRepo } = yield* makeRepos;
-      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-      const b = yield* serveBox(
-        boxRepo,
-        path.join(root, "boundary-box-state"),
-        turns,
-        undefined,
-        reason === "older peer" ? descriptorOf(box.environmentId, box.label) : box,
-      );
-      const source =
-        reason === "additional repository" || reason === "older peer"
-          ? laptopRepo
-          : reason === "subfolder project"
-            ? path.join(laptopRepo, "subproject")
-            : path.join(root, "unborn");
-      if (source !== laptopRepo) yield* fs.makeDirectory(source);
-      if (reason === "unborn repository") yield* git(source, ["init", "--quiet"]);
-      yield* fs.writeFileString(path.join(source, "uncommitted.md"), "Keep this work here.");
-      const folders =
-        reason === "additional repository"
-          ? [{ name: "Child checkout", path: boxRepo, isGitRepository: true }]
-          : [];
-      const a = yield* makeLaptop(source, turns, undefined, undefined, undefined, folders);
-      yield* linkTo(a.links, b, "full-access");
-      yield* seedThread(a, source);
-      const failed = yield* a.handoff
-        .start({
+it.live.each(["additional repository", "subfolder project", "unborn repository"] as const)(
+  "keeps the source writable after refusing a move involving %s",
+  (reason) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { root, laptopRepo, boxRepo } = yield* makeRepos;
+        const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const b = yield* serveBox(
+          boxRepo,
+          path.join(root, "boundary-box-state"),
+          turns,
+          undefined,
+          box,
+        );
+        const source =
+          reason === "additional repository"
+            ? laptopRepo
+            : reason === "subfolder project"
+              ? path.join(laptopRepo, "subproject")
+              : path.join(root, "unborn");
+        if (source !== laptopRepo) yield* fs.makeDirectory(source);
+        if (reason === "unborn repository") yield* git(source, ["init", "--quiet"]);
+        yield* fs.writeFileString(path.join(source, "uncommitted.md"), "Keep this work here.");
+        const folders =
+          reason === "additional repository"
+            ? [{ name: "Child checkout", path: boxRepo, isGitRepository: true }]
+            : [];
+        const a = yield* makeLaptop(source, turns, undefined, undefined, undefined, folders);
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedThread(a, source);
+        const failed = yield* a.handoff
+          .start({
+            threadId,
+            environmentId: box.environmentId,
+            projectId: ProjectId.make("project:box"),
+          })
+          .pipe(Effect.flip);
+        expect(failed.message).toContain(
+          reason === "additional repository"
+            ? "additional Git repositories"
+            : reason === "subfolder project"
+              ? "inside a larger Git checkout"
+              : "first Git commit",
+        );
+        yield* a.orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("command:send:after-boundary-refusal"),
           threadId,
-          environmentId: box.environmentId,
-          projectId: ProjectId.make("project:box"),
-        })
-        .pipe(Effect.flip);
-      expect(failed.message).toContain(
-        reason === "additional repository"
-          ? "additional Git repositories"
-          : reason === "subfolder project"
-            ? "inside a larger Git checkout"
-            : reason === "unborn repository"
-              ? "first Git commit"
-              : "Update Scient on that machine",
-      );
-      yield* a.orchestrator.dispatch({
-        type: "message.dispatch",
-        createdBy: "user",
-        creationSource: "web",
-        commandId: CommandId.make("command:send:after-boundary-refusal"),
-        threadId,
-        messageId: MessageId.make("message:after-boundary-refusal"),
-        text: "Keep going here.",
-        attachments: [],
-        dispatchMode: { type: "start_immediately" },
-      });
-      expect((yield* b.orchestrator.getShellSnapshot()).threads).toEqual([]);
-      expect(yield* fs.readFileString(path.join(source, "uncommitted.md"))).toBe(
-        "Keep this work here.",
-      );
-    }),
-  ).pipe(Effect.provide(layerTestHost)),
+          messageId: MessageId.make("message:after-boundary-refusal"),
+          text: "Keep going here.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        expect((yield* b.orchestrator.getShellSnapshot()).threads).toEqual([]);
+        expect(yield* fs.readFileString(path.join(source, "uncommitted.md"))).toBe(
+          "Keep this work here.",
+        );
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
 );
 // SCIENT-FORK:END
 

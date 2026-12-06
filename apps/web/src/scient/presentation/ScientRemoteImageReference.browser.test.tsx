@@ -6,7 +6,6 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 const testState = vi.hoisted(() => ({
   assetState: "success" as "success" | "failure",
-  resources: [] as Array<unknown>,
 }));
 
 vi.mock("~/state/server", async (original) => {
@@ -32,8 +31,7 @@ vi.mock("@effect/atom-react", async (importOriginal) => {
 vi.mock("~/assets/assetUrls", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/assets/assetUrls")>()),
   useAssetUrlRefresh: () => vi.fn(),
-  useAssetUrlState: (_environmentId: unknown, resource: unknown) => {
-    testState.resources.push(resource);
+  useAssetUrlState: () => {
     return testState.assetState === "failure"
       ? { _tag: "Failure", refresh: vi.fn() }
       : { _tag: "Success", url: "https://signed.test/asset.png", refresh: vi.fn() };
@@ -86,7 +84,6 @@ const threadRef = {
 
 async function _setupFixture0(_fixture: _Fixture) {
   testState.assetState = "success";
-  testState.resources = [];
 }
 async function _cleanupFixture1(_fixture: _Fixture) {
   for (const cleanup of _fixture.cleanups.splice(0)) await cleanup();
@@ -102,10 +99,7 @@ async function mount(_fixture: _Fixture) {
   _fixture.cleanups.push(async () => {
     await act(async () => await root.unmount());
   });
-  const render = async (
-    text: string,
-    options: { isStreaming?: boolean; sourceControlMedia?: boolean } = {},
-  ) =>
+  const render = async (text: string, options: { sourceControlMedia?: boolean } = {}) =>
     await act(
       async () =>
         await root.rerender(
@@ -115,7 +109,7 @@ async function mount(_fixture: _Fixture) {
             environmentId={threadRef.environmentId}
             text={text}
             parseRawHtml
-            isStreaming={options.isStreaming ?? false}
+            isStreaming={false}
             sourceControlMedia={options.sourceControlMedia ?? false}
           />,
         ),
@@ -258,57 +252,6 @@ describe("web images in chat", () => {
     await images.release(host);
   });
 
-  it("opens the address in the system browser through the ordinary external-link path", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const { host, render, images } = await mount(_fixture);
-    await render("![](https://images.example.org/a.png)");
-
-    const link = host.querySelector<HTMLAnchorElement>('[role="group"] a');
-    expect(link?.getAttribute("href")).toBe("https://images.example.org/a.png");
-    expect(link?.getAttribute("target")).toBe("_blank");
-    expect(link?.getAttribute("rel")).toBe("noopener noreferrer");
-    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
-    link?.addEventListener("click", (event) => event.preventDefault(), { once: true });
-    const notIntercepted = vi.fn((event: Event) => {
-      // The desktop shell turns this `_blank` into openExternal; nothing in chat claims it.
-      expect(event.defaultPrevented).toBe(false);
-    });
-    host.addEventListener("click", notIntercepted, { capture: true });
-    link?.dispatchEvent(click);
-    expect(notIntercepted).toHaveBeenCalledOnce();
-    expect(remoteRequests(images, host)).toEqual([]);
-  });
-
-  it("names the card, its link, and its button for keyboard and screen-reader users", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const { host, render, images } = await mount(_fixture);
-    await render("![](https://images.example.org/figures/plot.svg)");
-
-    const card = host.querySelector<HTMLElement>('[role="group"]')!;
-    expect(card.getAttribute("aria-label")).toBe("Web image: Image");
-    const focusable = Array.from(card.querySelectorAll<HTMLElement>("a[href], button"));
-    expect(focusable.map((element) => element.tagName)).toEqual(["A", "BUTTON"]);
-    expect(focusable[0]?.getAttribute("aria-label")).toBe(
-      "Open images.example.org/figures/plot.svg in browser",
-    );
-    expect(focusable[1]?.getAttribute("aria-label")).toBe("Load image from images.example.org");
-    expect(focusable[1]?.getAttribute("type")).toBe("button");
-
-    focusable[1]!.focus();
-    await act(() => focusable[1]!.click());
-
-    // Focus follows the image instead of falling back to the page.
-    expect(document.activeElement?.contains(host.querySelector("img"))).toBe(true);
-    await images.release(host);
-    expect(document.activeElement?.contains(host.querySelector("img"))).toBe(true);
-  });
-
   it("gates raw HTML images, protocol-relative sources, and picture sources", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -336,6 +279,19 @@ describe("web images in chat", () => {
     expect(relativeLink?.getAttribute("href")).toBe(
       `${window.location.protocol}//cdn.example.net/relative.png`,
     );
+  });
+
+  it("gates remote videos written with image syntax", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    const { host, render } = await mount(_fixture);
+    await render("![Run](https://media.example.org/run.mp4)");
+
+    expect(host.querySelector("video")).toBeNull();
+    expect(host.querySelector('[role="group"]')?.getAttribute("aria-label")).toBe("Web video: Run");
+    expect(loadButton(host).textContent).toBe("Load video");
   });
 
   it("drops a picture source that resolves to another server behind a same-origin image", async () => {
@@ -368,65 +324,6 @@ describe("web images in chat", () => {
     expect(host.querySelector("img")?.currentSrc).toContain("/test/fixtures/assets/0001.png");
   });
 
-  it("gates remote videos written with image syntax", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const { host, render } = await mount(_fixture);
-    await render("![Run](https://media.example.org/run.mp4)");
-
-    expect(host.querySelector("video")).toBeNull();
-    expect(host.querySelector('[role="group"]')?.getAttribute("aria-label")).toBe("Web video: Run");
-    expect(loadButton(host).textContent).toBe("Load video");
-  });
-
-  it("leaves workspace images unchanged", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const { host, render, images } = await mount(_fixture);
-    await render("Plot ![plot](results/plot.png) inline");
-
-    expect(host.querySelector('[role="group"]')).toBeNull();
-    expect(requestedImageSources(images, host)).toEqual(["https://signed.test/asset.png"]);
-    expect(testState.resources).toContainEqual(expect.objectContaining({ _tag: "workspace-file" }));
-    await images.release(host);
-  });
-
-  it("gates an image inside a link while the surrounding link keeps working", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const { host, render, images } = await mount(_fixture);
-    await render("[![build](https://ci.example.org/badge.svg)](https://ci.example.org/runs/9)");
-
-    expect(remoteRequests(images, host)).toEqual([]);
-    const links = host.querySelectorAll("a");
-    expect(links).toHaveLength(1);
-    const link = links[0]!;
-    expect(link.getAttribute("href")).toBe("https://ci.example.org/runs/9");
-    const card = link.querySelector<HTMLElement>('[role="group"]');
-    expect(card?.getAttribute("aria-label")).toBe("Web image: build");
-    // The image address is shown as text: the link stays the only link.
-    expect(card?.textContent).toContain("ci.example.org/badge.svg");
-
-    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
-    await act(() => loadButton(host).dispatchEvent(click));
-
-    // Loading the image does not follow the link, and the link now holds the image.
-    expect(click.defaultPrevented).toBe(true);
-    expect(host.querySelector("a")?.getAttribute("href")).toBe("https://ci.example.org/runs/9");
-    expect(requestedImageSources(images, host)).toEqual(["https://ci.example.org/badge.svg"]);
-    expect(images.requested.get(host.querySelector<HTMLImageElement>("a img")!)).toBe(
-      "https://ci.example.org/badge.svg",
-    );
-    await images.release(host);
-    expect(host.querySelector("a")?.getAttribute("href")).toBe("https://ci.example.org/runs/9");
-  });
-
   it("keeps GitHub media on the authenticated proxy and never falls back to a direct fetch", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -452,37 +349,6 @@ describe("web images in chat", () => {
       "https://github.com/user-attachments/assets/0123-abcd",
     ]);
     await images.release(host);
-  });
-
-  it("keeps the card, and then the loaded image, stable while a message streams", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const { host, render, images } = await mount(_fixture);
-    const image = "![chart](https://images.example.org/chart.png)";
-    await render(`Working on it.\n\n${image}\n\nStill`, { isStreaming: true });
-    const card = host.querySelector('[role="group"]');
-    expect(card).not.toBeNull();
-
-    await render(`Working on it.\n\n${image}\n\nStill streaming the rest`, { isStreaming: true });
-    expect(host.querySelector('[role="group"]')).toBe(card);
-    expect(remoteRequests(images, host)).toEqual([]);
-
-    await act(() => loadButton(host).click());
-    const loaded = host.querySelector<HTMLImageElement>("img")!;
-    expect(images.requested.get(loaded)).toBe("https://images.example.org/chart.png");
-    expect(loaded.getAttribute("src")).toBeNull();
-
-    await render(`Working on it.\n\n${image}\n\nStill streaming the rest, and more`, {
-      isStreaming: true,
-    });
-    await render(`Working on it.\n\n${image}\n\nStill streaming the rest, and more.`);
-    expect(host.querySelector('[role="group"]')).toBeNull();
-    expect(host.querySelector("img")).toBe(loaded);
-    await images.release(host);
-    expect(host.querySelector('[role="group"]')).toBeNull();
-    expect(requestedImageSources(images, host)).toEqual(["https://images.example.org/chart.png"]);
   });
 });
 

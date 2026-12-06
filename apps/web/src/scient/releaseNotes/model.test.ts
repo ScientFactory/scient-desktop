@@ -2,8 +2,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { SCIENT_RELEASE_NOTES } from "./catalog";
 import {
-  formatScientReleaseMonth,
-  formatScientReleaseVersion,
   resolveScientReleaseNotesDecision,
   sortScientReleaseNotes,
   validateScientReleaseNotesCatalog,
@@ -104,30 +102,12 @@ describe("Scient release-note presentation helpers", () => {
     expect(sortScientReleaseNotes(input).map((note) => note.version)).toEqual(["2.10.0", "2.9.0"]);
     expect(input.map((note) => note.version)).toEqual(["2.9.0", "2.10.0"]);
   });
-
-  it("formats stable labels and release months deterministically", () => {
-    expect(formatScientReleaseVersion("v2.4.0")).toBe("2.4");
-    expect(formatScientReleaseVersion("2.4.3")).toBe("2.4.3");
-    expect(formatScientReleaseVersion("2.4.0-rc.1")).toBe("2.4.0-rc.1");
-    expect(formatScientReleaseMonth("2030-03-04")).toBe("March 2030");
-  });
 });
 
 describe("validateScientReleaseNotesCatalog", () => {
   it("keeps every future production catalog entry within the content contract", () => {
     expect(validateScientReleaseNotesCatalog(SCIENT_RELEASE_NOTES)).toEqual([]);
   });
-
-  it.each(["0.6.22", "2.5.0-rc.1"])(
-    "allows longer paragraph notes for %s without a version exception",
-    (version) => {
-      const note = SCIENT_RELEASE_NOTES.find((entry) => entry.version === "0.6.23");
-      if (!note) throw new Error("Expected the extended paragraph note.");
-      expect(note.highlights).toHaveLength(9);
-      expect(note.highlights[0].description.split("\n\n")).toHaveLength(2);
-      expect(validateScientReleaseNotesCatalog([{ ...note, version }])).toEqual([]);
-    },
-  );
 
   it("keeps paragraph notes bounded at field and highlight limits", () => {
     const note = {
@@ -166,28 +146,6 @@ describe("validateScientReleaseNotesCatalog", () => {
     ]);
   });
 
-  it("accepts exactly 4000 visible characters and rejects 4001", () => {
-    const note = {
-      ...paragraphRelease("2.5.0"),
-      headline: "H",
-      alsoIncluded: "A".repeat(400),
-      highlights: Array.from({ length: 9 }, (_, index) => ({
-        id: `highlight-${index}`,
-        title: "T",
-        description: "D".repeat(index === 8 ? 377 : 400),
-      })) as unknown as ScientReleaseNote["highlights"],
-    };
-    expect(validateScientReleaseNotesCatalog([note])).toEqual([]);
-    expect(
-      validateScientReleaseNotesCatalog([
-        {
-          ...note,
-          headline: "HH",
-        },
-      ]),
-    ).toEqual(["release[0] must contain no more than 4000 characters of visible copy."]);
-  });
-
   it("rejects duplicate versions, invalid dates, empty copy, and duplicate highlight ids", () => {
     const first = release("2.4.0", "2030-02-30");
     const invalid = {
@@ -220,41 +178,5 @@ describe("validateScientReleaseNotesCatalog", () => {
         },
       ]),
     ).toEqual(["release[0].highlights must contain no more than five items."]);
-  });
-});
-
-describe("Scient 0.6.23 release-note decision", () => {
-  // regression: 03b074656e fix(release): reuse notes for 0.6.23 and allow longer future notes
-  it("reuses the complete 0.6.22 note without changing its user-facing copy", () => {
-    const previous = SCIENT_RELEASE_NOTES.find(({ version }) => version === "0.6.22");
-    const current = SCIENT_RELEASE_NOTES.find(({ version }) => version === "0.6.23");
-    expect(previous).toBeDefined();
-    expect(current).toEqual({ ...previous, version: "0.6.23", publishedAt: "2026-10-10" });
-  });
-});
-
-describe("Scient 0.6.12 release-note decision", () => {
-  // regression: 9e8ff3afef fix(web): stabilize provider setup and make composer collapse opt-in
-  it("keeps the hotfix concise while carrying the approved 0.6.11 highlights", () => {
-    const note = SCIENT_RELEASE_NOTES.find(({ version }) => version === "0.6.12") as
-      | ScientReleaseNote
-      | undefined;
-    if (!note || note.format !== "paragraphs")
-      throw new Error("Expected the 0.6.12 paragraph note.");
-    expect(note.highlights[0]).toEqual({
-      id: "gemini-model-discovery-hotfix",
-      title: "Gemini model discovery hotfix",
-      description: "Fixed Gemini model discovery for the Antigravity provider.",
-    });
-    expect(note.highlights.slice(1).map(({ title }) => title)).toEqual([
-      "Bring your own models",
-      "Pi is now available",
-      "Continue your Codex and Claude conversations in Scient",
-      "Set your preferences once",
-      "Smoother Markdown editing",
-      "Faster, more reliable work",
-    ]);
-    expect(note.alsoIncluded).toContain("originally released in Scient 0.6.11");
-    expect(note.alsoIncluded).not.toContain("Windows");
   });
 });

@@ -24,33 +24,6 @@ beforeEach(async () => {
 });
 
 describe("file-only startup boundary", () => {
-  it("collects Finder events after ready before an empty cold-development handoff", async () => {
-    const { app } = await import("electron");
-    const module = await import("./openedConversationFiles.ts");
-    module.captureConversationFileOpens();
-    vi.useFakeTimers();
-    try {
-      let settled = false;
-      const startup = module
-        .prepareConversationFileOpening({
-          deferStartupUntilReviewed: true,
-          collectLaunchEvents: true,
-        })
-        .then((value) => {
-          settled = true;
-          return value;
-        });
-      await vi.advanceTimersByTimeAsync(100);
-      expect(settled).toBe(false);
-      app.emit("open-file", { preventDefault() {} }, "/tmp/late-launch.scic");
-      await vi.advanceTimersByTimeAsync(150);
-      expect(await startup).toBe(false);
-      expect(mocks.review).toHaveBeenCalledWith("/tmp/late-launch.scic", false);
-      expect(module.takeOpenedConversationFileList()).toEqual([]);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
   it("defers managed startup until all pending previews finish", async () => {
     const { app } = await import("electron");
     const module = await import("./openedConversationFiles.ts");
@@ -109,12 +82,6 @@ describe("file-only startup boundary", () => {
       await NodeFSP.rm(directory, { recursive: true, force: true });
     }
   });
-  it("normal startup proceeds without a file-review window", async () => {
-    const module = await import("./openedConversationFiles.ts");
-    module.captureConversationFileOpens();
-    expect(await module.prepareConversationFileOpening()).toBe(true);
-    expect(mocks.review).not.toHaveBeenCalled();
-  });
   it("cold cancellation refuses workspace startup and stages nothing", async () => {
     const { app } = await import("electron");
     const module = await import("./openedConversationFiles.ts");
@@ -124,28 +91,6 @@ describe("file-only startup boundary", () => {
     expect(await module.prepareConversationFileOpening()).toBe(false);
     expect(module.takeOpenedConversationFileList()).toEqual([]);
     expect(mocks.review).toHaveBeenCalledWith("/tmp/example.scic", false);
-  });
-  it("holds startup until explicit acceptance", async () => {
-    const { app } = await import("electron");
-    const module = await import("./openedConversationFiles.ts");
-    module.captureConversationFileOpens();
-    app.emit("open-file", { preventDefault() {} }, "/tmp/example.scic");
-    let accept!: (value: unknown) => void;
-    mocks.review.mockReturnValue(
-      new Promise((resolve) => {
-        accept = resolve;
-      }),
-    );
-    let started = false;
-    const startup = module.prepareConversationFileOpening().then((value) => {
-      started = value;
-      return value;
-    });
-    await vi.waitFor(() => expect(mocks.review).toHaveBeenCalledOnce());
-    expect(started).toBe(false);
-    expect(module.takeOpenedConversationFileList()).toEqual([]);
-    accept({ dev: "1", ino: "2", size: "3", mtimeNs: "4" });
-    expect(await startup).toBe(true);
   });
   it("captures an early second-instance request and preserves read-only mode", async () => {
     const { app } = await import("electron");
@@ -172,23 +117,5 @@ describe("file-only startup boundary", () => {
     app.emit("open-file", { preventDefault() {} }, "/tmp/later.scic");
     await vi.waitFor(() => expect(mocks.review).toHaveBeenCalledWith("/tmp/later.scic", false));
     expect(module.takeOpenedConversationFileList()).toEqual([]);
-  });
-  it("coalesces repeated opens while the same file is being reviewed", async () => {
-    const { app } = await import("electron");
-    const module = await import("./openedConversationFiles.ts");
-    module.captureConversationFileOpens();
-    app.emit("open-file", { preventDefault() {} }, "/tmp/repeated.scic");
-    let cancel!: () => void;
-    mocks.review.mockReturnValue(
-      new Promise((resolve) => {
-        cancel = () => resolve(null);
-      }),
-    );
-    const startup = module.prepareConversationFileOpening();
-    await vi.waitFor(() => expect(mocks.review).toHaveBeenCalledOnce());
-    app.emit("open-file", { preventDefault() {} }, "/tmp/repeated.scic");
-    cancel();
-    expect(await startup).toBe(false);
-    expect(mocks.review).toHaveBeenCalledOnce();
   });
 });

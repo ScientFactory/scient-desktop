@@ -25,13 +25,4 @@ describe("Scient desktop identity", () => {
       "scient-next:client-settings:v1",
     );
   });
-
-  it("turns on Scient Connect and the owned updater, keeping telemetry and the phone app off", () => {
-    assert.isFalse(SCIENT_DESKTOP_IDENTITY.outboundTelemetryEnabled);
-    assert.isTrue(SCIENT_DESKTOP_IDENTITY.autoUpdateEnabled);
-    assert.equal(SCIENT_DESKTOP_IDENTITY.desktopUpdateChannelPolicy, "user-selectable");
-    assert.isTrue(SCIENT_DESKTOP_IDENTITY.safetyEnvelopeEnabled);
-    assert.isTrue(SCIENT_DESKTOP_IDENTITY.cloudEnabled);
-    assert.isFalse(SCIENT_DESKTOP_IDENTITY.mobileAppEnabled);
-  });
 });

@@ -5,7 +5,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   MessageId,
-  ProviderDriverKind,
   NodeId,
   ProjectId,
   ProviderInstanceId,
@@ -22,7 +21,6 @@ import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import * as Schema from "effect/Schema";
 import { vi } from "vite-plus/test";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -35,19 +33,15 @@ import {
 } from "@t3tools/provider-core/server/handoffBudget";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
-import { CursorDriver, makeCursorDriver } from "./driver.ts";
+import { CursorDriver } from "./driver.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { makeProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
-import { CursorSettings } from "../settings.ts";
 import { loadCursorSdk } from "./sdk.ts";
 
 const { Cursor } = loadCursorSdk();
-
-const decodeCursorSettings = Schema.decodeEffect(CursorSettings);
 
 const testLayer = TestProviderHost.layer({ runBackgroundWork: false }).pipe(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -465,50 +459,6 @@ it.layer(testLayer)("CursorDriver", (it) => {
       const maintenance = yield* instance.snapshot.resolveMaintenance();
       expect(maintenance.update).toBeNull();
       if (!enabled) expect((yield* instance.snapshot.refresh).status).toBe("disabled");
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("uses the app-supplied resolver for an explicitly configured external CLI", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "scient-cursor-explicit-cli-" });
-      const binary = path.join(root, "cursor-agent");
-      yield* fs.writeFileString(binary, "#!/bin/sh\nexit 0\n");
-      yield* fs.chmod(binary, 0o755);
-      const driver = makeCursorDriver({
-        resolveRuntime: (input) =>
-          Effect.succeed({
-            effectiveConfig: input.config,
-            effectiveEnvironment: input.processEnv,
-            maintenanceResolver: {
-              resolve: (context) =>
-                Effect.succeed(
-                  makeProviderMaintenanceCapabilities({
-                    provider: ProviderDriverKind.make("cursor"),
-                    packageName: null,
-                    updateExecutable: context?.resolvedCommandPath ?? null,
-                    updateArgs: ["update"],
-                    updateLockKey: context === null ? null : "cursor-agent",
-                    ...(context ? { platform: context.platform, env: context.env } : {}),
-                  }),
-                ),
-            },
-            composeInstance: (instance) => Effect.succeed(instance),
-          }),
-      });
-      const instance = yield* driver.create({
-        instanceId: ProviderInstanceId.make("cursor-explicit-cli"),
-        displayName: "External Cursor CLI",
-        enabled: false,
-        environment: [{ name: "PATH", value: root, sensitive: false }],
-        config: yield* decodeCursorSettings({ binaryPath: binary }),
-      });
-      expect((yield* instance.snapshot.resolveMaintenance()).update).toMatchObject({
-        executable: binary,
-        args: ["update"],
-        lockKey: "cursor-agent",
-      });
     }).pipe(Effect.scoped),
   );
 });

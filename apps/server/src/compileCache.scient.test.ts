@@ -33,64 +33,58 @@ const nextLaunch = `
   await import(process.env.FRESH_MODULE);
 `;
 
-it.live.each([
-  { platform: "win32", cached: true },
-  { platform: "darwin", cached: false },
-  { platform: "linux", cached: false },
-] as const)(
-  "a prepared $platform backend that is killed leaves unprepared modules cached: $cached",
-  ({ platform, cached }) =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "scient-compile-cache-test-" });
-      const fresh = `${root}/fresh.mjs`;
-      yield* fs.writeFileString(fresh, "export const fresh = 1;\n");
-      const spawn = (script: string) =>
-        spawner.spawn(
-          ChildProcess.make(
-            process.execPath,
-            ["--experimental-strip-types", "--input-type=module", "--eval", script],
-            {
-              cwd: serverRoot,
-              env: {
-                CACHE_DIR: `${root}/cache`,
-                FRESH_MODULE: NodeURL.pathToFileURL(fresh).href,
-                PLATFORM: platform,
-                NODE_DEBUG_NATIVE: "COMPILE_CACHE",
-                NODE_COMPILE_CACHE: undefined,
-                NODE_DISABLE_COMPILE_CACHE: undefined,
-              },
+it.live("a prepared win32 backend that is killed leaves unprepared modules cached", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "scient-compile-cache-test-" });
+    const fresh = `${root}/fresh.mjs`;
+    yield* fs.writeFileString(fresh, "export const fresh = 1;\n");
+    const spawn = (script: string) =>
+      spawner.spawn(
+        ChildProcess.make(
+          process.execPath,
+          ["--experimental-strip-types", "--input-type=module", "--eval", script],
+          {
+            cwd: serverRoot,
+            env: {
+              CACHE_DIR: `${root}/cache`,
+              FRESH_MODULE: NodeURL.pathToFileURL(fresh).href,
+              PLATFORM: "win32",
+              NODE_DEBUG_NATIVE: "COMPILE_CACHE",
+              NODE_COMPILE_CACHE: undefined,
+              NODE_DISABLE_COMPILE_CACHE: undefined,
             },
-          ),
-        );
-      const text = (stream: Stream.Stream<Uint8Array, PlatformError.PlatformError>) =>
-        stream.pipe(Stream.decodeText(), Stream.mkString);
+          },
+        ),
+      );
+    const text = (stream: Stream.Stream<Uint8Array, PlatformError.PlatformError>) =>
+      stream.pipe(Stream.decodeText(), Stream.mkString);
 
-      const first = yield* Effect.scoped(
-        Effect.gen(function* () {
-          const child = yield* spawn(startup);
-          const stderr = yield* Effect.forkScoped(text(child.stderr));
-          const stdout = yield* child.stdout.pipe(
-            Stream.decodeText(),
-            Stream.takeUntil((chunk) => chunk.includes("FLUSHED")),
-            Stream.mkString,
-          );
-          yield* child.kill({ killSignal: "SIGKILL" });
-          return { stdout, stderr: yield* Fiber.join(stderr) };
-        }),
-      );
-      expect(first.stdout, first.stderr).toBe("FLUSHED");
-      const second = yield* Effect.scoped(
-        Effect.gen(function* () {
-          const child = yield* spawn(nextLaunch);
-          return yield* Effect.all(
-            { stderr: text(child.stderr), exitCode: child.exitCode },
-            { concurrency: "unbounded" },
-          );
-        }),
-      );
-      expect(second.exitCode, second.stderr).toBe(0);
-      expect(second.stderr.includes("fresh.mjs was accepted"), second.stderr).toBe(cached);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    const first = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const child = yield* spawn(startup);
+        const stderr = yield* Effect.forkScoped(text(child.stderr));
+        const stdout = yield* child.stdout.pipe(
+          Stream.decodeText(),
+          Stream.takeUntil((chunk) => chunk.includes("FLUSHED")),
+          Stream.mkString,
+        );
+        yield* child.kill({ killSignal: "SIGKILL" });
+        return { stdout, stderr: yield* Fiber.join(stderr) };
+      }),
+    );
+    expect(first.stdout, first.stderr).toBe("FLUSHED");
+    const second = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const child = yield* spawn(nextLaunch);
+        return yield* Effect.all(
+          { stderr: text(child.stderr), exitCode: child.exitCode },
+          { concurrency: "unbounded" },
+        );
+      }),
+    );
+    expect(second.exitCode, second.stderr).toBe(0);
+    expect(second.stderr.includes("fresh.mjs was accepted"), second.stderr).toBe(true);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

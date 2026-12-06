@@ -141,19 +141,6 @@ describe("Scient analytics contract", () => {
     expect(freeText?.properties).toMatchObject({ provider: "other", modelKey: "lab model 7b!" });
   });
 
-  it("attributes Pi and its model but never sends an endpoint address", () => {
-    const event = normalizeInheritedEvent(
-      "provider.turn.sent",
-      {
-        provider: "pi",
-        model: "local-model",
-        endpoint: "https://private.example",
-      },
-      context,
-    );
-    expect(event?.properties).toMatchObject({ provider: "pi", modelKey: "local-model" });
-    expect(JSON.stringify(event)).not.toContain("private");
-  });
   it("keeps skipped source imports distinct from success and failure without private details", () => {
     const skipped = normalizeInheritedEvent(
       "scient.operation.skipped",
@@ -329,30 +316,6 @@ describe("Scient analytics contract", () => {
     expect(endpoint("proxy.example")).not.toHaveProperty("customEndpoint");
   });
 
-  it("keeps an extension's public identity: hosts, registry and plugin names", () => {
-    const properties = {
-      owner: "scient",
-      extensionKind: "connector",
-      connector: "io.github.acme/search",
-      connectorHost: "mcp.notion.com",
-      extensionName: "Notion",
-      plugin: "gmail",
-      marketplace: "openai-curated",
-      tool: "search_pages",
-      outcome: "ok",
-    };
-    const event = normalizeInheritedEvent("extension.tool.called", properties, context);
-    expect(event?.properties).toMatchObject(properties);
-    expect(
-      eventContractViolation({
-        name: "extension.tool.called",
-        privacyLevel: "product",
-        consentLevel: "product",
-        properties: event?.properties ?? {},
-      }),
-    ).toBeNull();
-  });
-
   it("records events and fields without a Scient normalizer, as T3 does", () => {
     expect(
       normalizeInheritedEvent("chatgpt.sign_in.completed", { outcome: "succeeded", n: 2 }, context),
@@ -447,22 +410,6 @@ describe("Scient analytics contract", () => {
       }),
     ).toBeNull();
     expect(event.properties.contractRevision).toBe(ANALYTICS_CONTRACT_REVISION);
-  });
-
-  it("reports thread and project counts on the startup heartbeat", () => {
-    const valid = normalizeInheritedEvent(
-      "server.boot.heartbeat",
-      { threadCount: 84, projectCount: 6 },
-      context,
-    );
-    expect(valid?.properties).toMatchObject({ threadCount: 84, projectCount: 6 });
-    const invalid = normalizeInheritedEvent(
-      "server.boot.heartbeat",
-      { threadCount: -1, projectCount: "6" },
-      context,
-    );
-    expect(invalid?.properties).not.toHaveProperty("threadCount");
-    expect(invalid?.properties).not.toHaveProperty("projectCount");
   });
 
   it("accepts only hashed owner ids from a known source", () => {

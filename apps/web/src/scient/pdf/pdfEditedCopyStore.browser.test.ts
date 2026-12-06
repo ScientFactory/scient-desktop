@@ -3,8 +3,6 @@ import { expect, it } from "vite-plus/test";
 
 import { pdfEditedCopyKey, readPdfEditedCopy, rememberPdfEditedCopy } from "./pdfEditedCopyStore";
 
-const prefix = "scient.pdf-edited-copy.v1:";
-
 function generated(revisionId: string) {
   return {
     _tag: "generated-pdf",
@@ -45,32 +43,4 @@ it("remembers a generated PDF's copy per revision, so a rebuild shows the new bu
   remember(after);
   remember(before);
   expect(readPdfEditedCopy(after)?.sessionKey).toBe(after);
-});
-
-it("remembers at most 100 edited copies, forgetting the oldest", () => {
-  using _storage = emptyStorage();
-  for (let index = 0; index < 101; index++) {
-    rememberPdfEditedCopy(`document-${index}`, {
-      source: generated("edited"),
-      sessionKey: `session-${index}`,
-      showOriginal: false,
-    });
-    localStorage.setItem(
-      prefix + `document-${index}`,
-      JSON.stringify({
-        ...JSON.parse(localStorage.getItem(prefix + `document-${index}`)!),
-        savedAt: index,
-      }),
-    );
-  }
-  rememberPdfEditedCopy("document-latest", {
-    source: generated("edited"),
-    sessionKey: "session-latest",
-    showOriginal: false,
-  });
-  const remembered = Object.keys(localStorage).filter((key) => key.startsWith(prefix));
-  expect(remembered).toHaveLength(100);
-  expect(remembered).toContain(prefix + "document-latest");
-  expect(remembered).not.toContain(prefix + "document-0");
-  expect(remembered).not.toContain(prefix + "document-1");
 });

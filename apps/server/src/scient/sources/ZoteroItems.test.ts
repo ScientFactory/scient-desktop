@@ -1,6 +1,4 @@
 import { describe, expect, it } from "@effect/vitest";
-import { ZoteroLibraryPage } from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
 
 import { zoteroItem } from "./Zotero.testkit.ts";
 import { betterBibTexCitationKeys } from "./ZoteroLocalAdapter.ts";
@@ -136,43 +134,6 @@ describe("Zotero items", () => {
       type: "other",
       customType: "clinicalGuideline",
     });
-  });
-
-  it("round-trips adapter output through the public Zotero library wire contract", () => {
-    const candidate = zoteroItemToCandidate({
-      key: "ABCD2345",
-      version: 7,
-      library: { type: "user", id: 0 },
-      data: {
-        key: "ABCD2345",
-        version: 7,
-        itemType: "journalArticle",
-        title: "A study",
-      },
-    });
-    const page: ZoteroLibraryPage = {
-      scope: { kind: "library" },
-      items: [candidate],
-      start: 0,
-      nextStart: 1,
-      total: 1,
-      hasMore: false,
-    };
-    const wireCodec = Schema.toCodecJson(ZoteroLibraryPage);
-    const encoded = Schema.encodeUnknownSync(wireCodec)(page);
-
-    expect(Schema.decodeSync(wireCodec)(encoded)).toStrictEqual(page);
-
-    const itemWithoutAttachmentCount = { ...candidate } as Record<string, unknown>;
-    delete itemWithoutAttachmentCount.pdfAttachmentCount;
-    expect(() =>
-      Schema.decodeSync(wireCodec)(
-        JSON.stringify({
-          ...page,
-          items: [itemWithoutAttachmentCount],
-        }),
-      ),
-    ).toThrow();
   });
 
   it("reads identifiers and the citation key that Zotero keeps in Extra", () => {

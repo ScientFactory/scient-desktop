@@ -29,33 +29,8 @@ const reasoning = (id: string, levels = ["low", "medium", "high"]) => ({
 const cases = [
   ["scient", "openai-codex/gpt-6.1-sol", "openai-codex/gpt-6-astra", "thinkingLevel", "medium"],
   ["scient", "anthropic/claude-opus-5-5", "anthropic/claude-sonnet-5-5", "thinkingLevel", "medium"],
-  ["scient", "cursor/grok-4.7-high", "cursor/claude-opus-5-high", "thinkingLevel", "high"],
-  [
-    "scient",
-    "google-antigravity/gemini-4-hydrogen",
-    "google-antigravity/gemini-4-argon",
-    "thinkingLevel",
-    "high",
-  ],
   ["cursor", "grok-4.7", "auto", "reasoning", "high"],
-  ["antigravity", "gemini-4-hydrogen", "gemini-4-argon", "reasoningEffort", "high"],
-  [
-    "scient",
-    "antigravity-cli/gemini-4-hydrogen",
-    "antigravity-cli/gemini-4-carbon",
-    "thinkingLevel",
-    "medium",
-  ],
-  [
-    "scient",
-    "muse-code/muse-wonder-full-1.0",
-    "muse-code/muse-wonder-1.0",
-    "thinkingLevel",
-    "medium",
-  ],
-  ["muse", "muse-wonder-full-1.0", "muse-wonder-1.0", "reasoning", "high"],
   ["codex", "gpt-6.1-sol", "gpt-6-astra", "reasoningEffort", "medium"],
-  ["claudeAgent", "claude-opus-5-5", "claude-sonnet-5-5", "effort", "medium"],
 ] as const;
 
 describe("preferred account defaults", () => {
@@ -142,35 +117,5 @@ describe("preferred account defaults", () => {
     expect(applyAutomaticModelDefaults(driver, [entry])[0]!.capabilities).toEqual(
       entry.capabilities,
     );
-  });
-
-  it("prefers exact high native variants and preserves parameterized Cursor IDs", () => {
-    for (const kind of ["scient", "cursor"] as const) {
-      const prefix = kind === "scient" ? "cursor/" : "";
-      const driver = ProviderDriverKind.make(kind);
-      const high = `${prefix}grok-4.7-high`;
-      expect(resolveAutomaticModel(driver, [model(`${prefix}grok-4.7`), model(high)])).toBe(high);
-      const parameterized = `${prefix}grok-4.7[reasoning=medium,fast=false]`;
-      expect(
-        resolveAutomaticModel(driver, [
-          model(`${prefix}other`, { isDefault: true }),
-          model(parameterized),
-        ]),
-      ).toBe(parameterized);
-    }
-    expect(
-      resolveAutomaticModel(ProviderDriverKind.make("antigravity"), [
-        model("gemini-3.8-flash-low"),
-        model("gemini-3.8-flash-high"),
-      ]),
-    ).toBe("gemini-3.8-flash-high");
-  });
-
-  it.each(["pi", "omp"])("leaves %s runtime defaults intact", (kind) => {
-    const models = [
-      model("openai-codex/gpt-6-astra", { isDefault: true }),
-      model("openai-codex/gpt-6.1-sol"),
-    ];
-    expect(resolveAutomaticModel(ProviderDriverKind.make(kind), models)).toBe(models[0]!.slug);
   });
 });

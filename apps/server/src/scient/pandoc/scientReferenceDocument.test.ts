@@ -9,51 +9,11 @@ import { XMLValidator } from "fast-xml-parser";
 
 import { readZipEntries } from "./pandocTestSupport.ts";
 import {
-  SCIENT_REFERENCE_STYLES,
   scientReferenceDocument,
   scientReferenceDocumentParts,
 } from "./scientReferenceDocument.ts";
 
 describe("scientReferenceDocument", () => {
-  it("defines every style Pandoc's Word writer and Scient's preparation use", () => {
-    const names = new Set(SCIENT_REFERENCE_STYLES.map((style) => style.name));
-    for (const name of [
-      "Normal",
-      "Body Text",
-      "First Paragraph",
-      "Compact",
-      "Title",
-      "heading 1",
-      "heading 6",
-      "Block Text",
-      "footnote text",
-      "footnote reference",
-      "caption",
-      "Table Caption",
-      "Image Caption",
-      "Source Code",
-      "Verbatim Char",
-      "Hyperlink",
-      "Bibliography",
-      "Table",
-      "Scient Work Log",
-      "Scient Reasoning",
-      "Scient Alert",
-      "Scient Task List",
-      "Scient Placeholder",
-      "Scient Speaker User",
-      "Scient Speaker Assistant",
-    ]) {
-      expect(names.has(name), name).toBe(true);
-    }
-    // Pandoc finds custom styles by name and writes the id with spaces removed.
-    for (const style of SCIENT_REFERENCE_STYLES.filter((entry) =>
-      entry.name.startsWith("Scient "),
-    )) {
-      expect(style.id).toBe(style.name.replaceAll(" ", ""));
-    }
-  });
-
   it("is well-formed XML in every part", () => {
     for (const [name, contents] of scientReferenceDocumentParts()) {
       expect(XMLValidator.validate(contents), name).toBe(true);

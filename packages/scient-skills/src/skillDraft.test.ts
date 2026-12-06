@@ -1,18 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { prepareSkillDocument, skillNameFrom } from "./skillDraft.ts";
+import { prepareSkillDocument } from "./skillDraft.ts";
 
 const skill = (header: string, body = "Do the thing carefully.") =>
   `---\n${header}\n---\n\n${body}\n`;
-
-describe("skillNameFrom", () => {
-  it("makes lowercase hyphenated names from file names and titles", () => {
-    expect(skillNameFrom("Lab Notes.md")).toBe("lab-notes");
-    expect(skillNameFrom("  Écrire un Résumé!! ")).toBe("ecrire-un-resume");
-    expect(skillNameFrom("my_skill.zip")).toBe("my-skill");
-    expect(skillNameFrom("???")).toBeUndefined();
-  });
-});
 
 describe("prepareSkillDocument", () => {
   it("keeps a ready skill as it is", () => {

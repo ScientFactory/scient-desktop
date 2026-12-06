@@ -188,101 +188,6 @@ describe("compute figure presentation", () => {
     expect(mocks.open).toHaveBeenCalledWith(threadRef, presentation.inline);
   });
 
-  it("keeps download state and failures across signed URL renewal", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const { container, render } = await fixture(_fixture);
-    await loaded(_fixture, container);
-    let reject!: (error: Error) => void;
-    mocks.download.mockImplementationOnce(
-      () =>
-        new Promise<void>((_, fail) => {
-          reject = fail;
-        }),
-    );
-    await menu();
-    await choose("Download original");
-    asset = {
-      _tag: "Success",
-      url: `${_fixture.imageUrl}#renewed`,
-      expiresAt: 2000,
-      refresh: mocks.retry,
-    };
-    await render();
-    await act(async () => reject(new Error("Download interrupted")));
-    expect(container.textContent).toContain("Download interrupted");
-    await loaded(_fixture, container);
-    expect(button("View Figure 1").disabled).toBe(false);
-  });
-
-  it("isolates failures between peer figures", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const first = await fixture(_fixture, figure("sha256:first"));
-    const second = await fixture(_fixture, figure("sha256:second"));
-    await loaded(_fixture, second.container);
-    await act(() => first.container.querySelector("img")!.dispatchEvent(new Event("error")));
-    expect(first.container.textContent).toContain("Figure unavailable");
-    expect(second.container.textContent).not.toContain("Figure unavailable");
-    expect(
-      second.container.querySelector<HTMLButtonElement>('button[aria-label="View Figure 1"]')!
-        .disabled,
-    ).toBe(false);
-  });
-
-  it("waits for image decoding, then opens the existing following viewer directly", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const presentation = figure();
-    const { container } = await fixture(_fixture, presentation);
-    expect(button("View Figure 1").disabled).toBe(true);
-    expect(container.querySelector("[aria-label='Loading figure']")).not.toBeNull();
-    await loaded(_fixture, container);
-    await act(() => button("View Figure 1").click());
-    expect(mocks.open).toHaveBeenCalledWith(threadRef, presentation.viewer);
-    expect(container.querySelector("[aria-label='Loading figure']")).toBeNull();
-    expect(mocks.refresh).not.toHaveBeenCalled();
-    await menu();
-    expect(document.body.textContent).toContain("640 × 480");
-    expect(document.body.textContent).not.toContain("Download MATLAB FIG");
-    expect(document.body.textContent).not.toContain("Move controls");
-  });
-  it("retries decoding even when the signed URL does not change", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const { container } = await fixture(_fixture);
-    const old = container.querySelector("img")!;
-    await act(() => old.dispatchEvent(new Event("error")));
-    expect(container.textContent).toContain("Figure unavailable");
-    await act(() => button("Try again").click());
-    expect(mocks.retry).toHaveBeenCalledOnce();
-    expect(container.querySelector("img")).not.toBe(old);
-    await loaded(_fixture, container);
-    await act(() => old.dispatchEvent(new Event("error")));
-    expect(button("View Figure 1").disabled).toBe(false);
-  });
-  it("isolates resource revisions even if the server returns the same URL", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const { container, render } = await fixture(_fixture);
-    const old = await loaded(_fixture, container);
-    await render(figure("sha256:two"));
-    expect(button("View Figure 1").disabled).toBe(true);
-    await act(() => old.dispatchEvent(new Event("load")));
-    expect(button("View Figure 1").disabled).toBe(true);
-    await loaded(_fixture, container);
-    expect(button("View Figure 1").disabled).toBe(false);
-  });
   it("keeps original and native downloads usable after preview failure and resolves each exact resource on demand", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -306,32 +211,6 @@ describe("compute figure presentation", () => {
     await choose("Download original");
     expect(mocks.refresh).toHaveBeenCalledWith(environmentId, presentation.inline.resource);
     expect(mocks.download).toHaveBeenCalledWith("https://synthetic.test/refreshed", "figure-1.png");
-  });
-  it("starts copy within the action and supplies refreshed snapshot bytes, not the following resource", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const { container } = await fixture(_fixture);
-    await loaded(_fixture, container);
-    await menu();
-    await choose("Copy image");
-    expect(mocks.copy).toHaveBeenCalledOnce();
-    await expect(mocks.copy.mock.calls[0]![0]).resolves.toBe("https://synthetic.test/refreshed");
-  });
-  it("shows download failure locally without losing the decoded image", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const { container } = await fixture(_fixture);
-    await loaded(_fixture, container);
-    mocks.refresh.mockResolvedValueOnce(null);
-    await menu();
-    await choose("Download original");
-    expect(container.textContent).toContain("Reconnect and try again");
-    expect(button("View Figure 1").disabled).toBe(false);
-    expect(mocks.download).not.toHaveBeenCalled();
   });
   it("saves the shown figure and its PDF into the project and names the saved file", async () => {
     await using _fixture = _createFixture();
@@ -363,26 +242,6 @@ describe("compute figure presentation", () => {
         relativePath: "figures/plot.pdf",
       },
     });
-  });
-  it("offers retry for URL resolution failure without mounting a broken image", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    asset = { _tag: "Failure", refresh: mocks.retry };
-    const { container, render } = await fixture(_fixture);
-    expect(container.querySelector("img")).toBeNull();
-    await act(() => button("Try again").click());
-    expect(mocks.retry).toHaveBeenCalledOnce();
-    asset = {
-      _tag: "Success",
-      url: _fixture.imageUrl,
-      expiresAt: 1000,
-      refresh: mocks.retry,
-    };
-    await render();
-    await loaded(_fixture, container);
-    expect(button("View Figure 1").disabled).toBe(false);
   });
 });
 

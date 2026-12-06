@@ -17,7 +17,6 @@ import type { ResolvedModelConnection } from "../../customModels.ts";
 import * as OmpExecutableGate from "./OmpExecutableGate.ts";
 import { makeOmpCustomModelsClientFactory } from "./OmpCustomModels.ts";
 import { ompLiveInstance, ompQualifyBinary, ompQualifyTarget } from "./OmpLive.testFixtures.ts";
-import { ompModelToServerModel } from "./OmpModel.ts";
 import { OMP_ISOLATED_ARGS } from "./OmpRpcProcess.ts";
 
 /**
@@ -160,46 +159,6 @@ describe.runIf(binary)("real Oh My Pi custom-model refresh barrier", () => {
           // The extension's long-poll does not keep the process alive.
           expect(exit.forced).toBe(false);
           yield* client.close();
-        }),
-      ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, OmpExecutableGate.layer))),
-    120_000,
-  );
-
-  it.effect(
-    "R2-10: the configured low/medium/high reasoning choices are preserved",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const root = makeRoot("r2-10");
-          const factory = yield* makeOmpCustomModelsClientFactory(
-            ompQualifyTarget,
-            {
-              resolveCustomModels: () => Effect.succeed([connection]),
-              subscribeChanges: Effect.succeed(Stream.never),
-            },
-            instanceId,
-            NodePath.join(root, "state"),
-          );
-          const client = yield* factory({
-            target: ompQualifyTarget,
-            command: binary!,
-            cwd: root,
-            env: liveEnvironment(root),
-            extraArgs: [...OMP_ISOLATED_ARGS],
-            sessionDir: NodePath.join(root, "session"),
-          });
-          const models = yield* client.getModels();
-          const discovered = models.models.find((model) => model.provider === "scient_local-test");
-          if (!discovered) throw new Error("custom model not discovered");
-          const projected = ompModelToServerModel(discovered);
-          yield* client.shutdown;
-          yield* client.close();
-          const descriptor = projected?.capabilities?.optionDescriptors?.[0];
-          expect(
-            descriptor && "options" in descriptor
-              ? descriptor.options.map((option) => option.id)
-              : [],
-          ).toEqual(["low", "medium", "high"]);
         }),
       ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, OmpExecutableGate.layer))),
     120_000,

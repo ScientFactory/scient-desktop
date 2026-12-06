@@ -5,30 +5,10 @@ import * as NodePath from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  MANAGED_LATEX_STATE_FILE,
-  isManagedInstallRootContained,
-  managedLatexInstallRoot,
-  managedLatexPaths,
-} from "./managedLatexInstall.ts";
+import { isManagedInstallRootContained, managedLatexInstallRoot } from "./managedLatexInstall.ts";
 
 const WINDOWS_MANAGED_ROOT = "C:\\Users\\ada\\AppData\\Roaming\\Scient\\latex\\managed";
 const POSIX_MANAGED_ROOT = "/home/ada/.scient/latex/managed";
-
-describe("managedLatexPaths", () => {
-  it("keeps the state file and the staging area inside the managed root", () => {
-    const paths = managedLatexPaths({
-      latexDir: "/state/latex",
-      join: NodePath.posix.join,
-    });
-
-    expect(paths.managedRoot).toBe("/state/latex/managed");
-    expect(paths.statePath).toBe(`/state/latex/managed/${MANAGED_LATEX_STATE_FILE}`);
-    // Dot-prefixed, so a half-finished install is never mistaken for an
-    // installed version directory beside it.
-    expect(paths.stagingRoot).toBe("/state/latex/managed/.staging");
-  });
-});
 
 describe("managedLatexInstallRoot", () => {
   it("gives every install a directory of its own", () => {

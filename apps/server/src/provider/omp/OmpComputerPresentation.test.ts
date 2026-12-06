@@ -8,34 +8,6 @@ import {
   retainedComputerPresentation,
 } from "./OmpComputerPresentation.ts";
 
-it("reads an Eval call that uses the desktop as computer use named after its app", () => {
-  const presentation = ompComputerPresentation("eval", {
-    language: "js",
-    title: "Type into TextEdit",
-    code: 'const win = await computer.window({ app: "TextEdit" });\nawait win.screenshot();',
-  });
-  assert.deepEqual(presentation, {
-    title: "Type into TextEdit",
-    toolSurface: "computer",
-    toolIcon: { _tag: "native-app", app: { _tag: "display-name", displayName: "TextEdit" } },
-    toolSource: {
-      key: "native-app-name:textedit",
-      name: "TextEdit",
-      kind: "computer",
-      icon: { _tag: "native-app", app: { _tag: "display-name", displayName: "TextEdit" } },
-    },
-  });
-});
-
-it("reads Python keyword arguments and falls back to a generic title", () => {
-  const presentation = ompComputerPresentation("eval", {
-    language: "py",
-    code: 'win = await computer.window(app="Google Chrome")\nawait win.screenshot()',
-  });
-  assert.strictEqual(presentation?.title, "Use Google Chrome");
-  assert.strictEqual(presentation?.toolSource.name, "Google Chrome");
-});
-
 it("names the app an item opens in, never the item itself", () => {
   assert.strictEqual(
     ompComputerPresentation("eval", { code: 'await computer.apps.open("Notes")' })?.toolSource.name,

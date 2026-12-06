@@ -69,7 +69,7 @@ export interface DocumentPageSource {
 
 const documentPageOrigin = (scheme: string) => `${scheme}://${DOCUMENT_PAGE_HOST}`;
 
-export function documentPageUrl(scheme: string, inputUrl: string): string {
+function documentPageUrl(scheme: string, inputUrl: string): string {
   const url = new URL(SCIENT_DOCUMENT_PAGE_PATH, documentPageOrigin(scheme));
   url.hash = new URLSearchParams({ [SCIENT_DOCUMENT_PAGE_INPUT_PARAMETER]: inputUrl }).toString();
   return url.toString();

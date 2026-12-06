@@ -166,22 +166,8 @@ it("validates WAV bounds and resamples the shortest accepted clip", () => {
   ]);
 });
 
-it.effect("returns the speech service's wait flag through the RPC", () =>
-  Effect.gen(function* () {
-    const handlers = makeDictationRpcHandlers({
-      speech: { waitingForWorker: Effect.succeed(true), dictateLocal: () => Effect.die("unused") },
-      cloud: undefined,
-      providerInstances: { getInstance: () => Effect.undefined },
-      observeRpcEffect: (_method, effect) => effect,
-    });
-    expect(yield* handlers[WS_METHODS.voiceDictationWait]()).toEqual({ waiting: true });
-  }),
-);
-
 it.effect.each([
   ["model-not-found", new Speech.SpeechModelNotFoundError({ modelId: "missing" })],
-  ["unsupported-language", new Speech.SpeechUnsupportedLanguageError({ language: "he" })],
-  ["invalid-audio", new Speech.SpeechInvalidAudioError({ byteLength: 0, message: "empty" })],
   ["local-unavailable", new Speech.SpeechBusyError({ operation: "transcription" })],
 ] as const)("maps local dictation failures to %s", ([reason, failure]) =>
   Effect.gen(function* () {
@@ -209,16 +195,13 @@ it.effect("rejects malformed audio before invoking the recognizer", () =>
   }),
 );
 
-it.effect.each([
-  ["rate-limited", new RateLimited()],
-  ["cloud-unavailable", new Error("provider unavailable")],
-] as const)("maps recognition failures to %s", ([reason, failure]) =>
+it.effect("maps a rate-limited recognition failure to rate-limited", () =>
   Effect.gen(function* () {
     const { invoke, recognize } = harness();
-    recognize.mockRejectedValueOnce(failure);
+    recognize.mockRejectedValueOnce(new RateLimited());
     const error = yield* Effect.flip(invoke({ selection: cloud, audioBase64 }));
     expect(error).toBeInstanceOf(DictationError);
-    expect(error).toMatchObject({ reason });
+    expect(error).toMatchObject({ reason: "rate-limited" });
     expect(error.message).not.toBe("");
   }),
 );

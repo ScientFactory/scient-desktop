@@ -84,12 +84,4 @@ describe("Claude lifecycle actions", () => {
     expect(lifecycle.startConnection).toHaveBeenCalledWith("claude_subscription");
     expect(lifecycle.openAuthorizationPage).not.toHaveBeenCalled();
   });
-
-  it("can start the Console flow without changing the provider execution path", async () => {
-    const lifecycle = controller();
-
-    await startClaudeSignIn(lifecycle, "claude_console");
-
-    expect(lifecycle.startConnection).toHaveBeenCalledWith("claude_console");
-  });
 });

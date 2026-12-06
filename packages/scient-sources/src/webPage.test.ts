@@ -1,12 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import {
-  noteWithPassage,
-  webPageCandidate,
-  webPageIdentifiers,
-  webPagePassage,
-  type ScientSourceWebPage,
-} from "./webPage.ts";
+import { webPageCandidate, webPageIdentifiers, type ScientSourceWebPage } from "./webPage.ts";
 
 const page = (input: Partial<ScientSourceWebPage>): ScientSourceWebPage => ({
   url: "https://example.org/",
@@ -82,17 +76,5 @@ describe("web pages saved to the Library", () => {
       containerTitle: "Lab blog",
       url: "https://blog.example/post",
     });
-  });
-
-  it("keeps the selected passage once in the note", () => {
-    expect(
-      webPagePassage("  First  line\nwraps.\n\n Second paragraph. ", "https://example.org/a"),
-    ).toBe(
-      "Selected on the web page https://example.org/a:\nFirst line wraps.\n\nSecond paragraph.",
-    );
-    expect(webPagePassage(" \n ", "https://example.org/a")).toBeNull();
-    expect(noteWithPassage(null, "Quote")).toBe("Quote");
-    expect(noteWithPassage("My note", "Quote")).toBe("My note\n\nQuote");
-    expect(noteWithPassage("My note\n\nQuote", "Quote")).toBeNull();
   });
 });

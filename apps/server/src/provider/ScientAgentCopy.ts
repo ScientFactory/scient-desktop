@@ -10,7 +10,7 @@ export const SCIENT_PRODUCT_NAME = "Scient";
  * Upstream sentences that are false for Scient, replaced verbatim. A rule that
  * no longer matches upstream text fails the agent-copy test.
  */
-export const SCIENT_AGENT_COPY_DIFFERENCES: ReadonlyArray<readonly [string, string]> = [
+const SCIENT_AGENT_COPY_DIFFERENCES: ReadonlyArray<readonly [string, string]> = [
   // Scient offers no T3 Connect tunnel; a webhook needs the environment's own public URL.
   [
     "only creation returns it, with T3 Connect and run permission.",

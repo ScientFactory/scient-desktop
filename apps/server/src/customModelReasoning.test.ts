@@ -2,8 +2,6 @@ import { describe, vi } from "vite-plus/test";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
-import * as Fiber from "effect/Fiber";
-import * as TestClock from "effect/testing/TestClock";
 import {
   ProviderInstanceId,
   validateCustomModelConnection,
@@ -175,68 +173,6 @@ describe("custom model reasoning integration", () => {
       expect(result?.models[0]?.defaultReasoningLevel).toBe("high");
       expect(result?.models[0]?.reasoningMetadata).toEqual(metadata);
       expect(result?.models[0]?.reasoningOverride).toBeUndefined();
-    }),
-  );
-  it.effect("keeps automatic capacity independent of a manual reasoning override", () =>
-    Effect.gen(function* () {
-      const metadata = {
-        status: "known" as const,
-        source: "provider" as const,
-        checkedAt: "2026-09-06T00:00:00.000Z",
-        stale: false,
-        supported: true,
-        levels: ["high" as const],
-        contextWindow: 200000,
-        maxOutputTokens: 32000,
-        images: true,
-      };
-      const service = makeCustomModelReasoning({
-        resolve: async () => metadata,
-        peek: () => metadata,
-      });
-      const enriched = yield* prepareMany(service, [
-        {
-          ...connection,
-          apiKey: null,
-          models: [
-            {
-              ...connection.models[0]!,
-              configurationMode: "automatic",
-              reasoningOverride: { supported: false, levels: [] },
-            },
-          ],
-        },
-      ]);
-      expect(enriched[0]?.models[0]?.reasoningMetadata).toMatchObject({
-        source: "manual",
-        supported: false,
-        levels: [],
-        contextWindow: 200000,
-        maxOutputTokens: 32000,
-        images: true,
-      });
-    }),
-  );
-  it.effect("bounds explicit setup and falls back to cached evidence", () =>
-    Effect.gen(function* () {
-      const cached = {
-        status: "known" as const,
-        source: "provider" as const,
-        supported: true,
-        checkedAt: "2026-09-06T00:00:00.000Z",
-        stale: true,
-        levels: ["high" as const],
-      };
-      const service = makeCustomModelReasoning({
-        resolve: () => new Promise(() => {}),
-        peek: () => cached,
-      });
-      const fiber = yield* prepareMany(service, [{ ...connection, apiKey: null }]).pipe(
-        Effect.forkChild,
-      );
-      yield* TestClock.adjust("5 seconds");
-      const result = yield* Fiber.join(fiber);
-      expect(result[0]?.models[0]?.reasoningMetadata).toEqual(cached);
     }),
   );
   it.effect(

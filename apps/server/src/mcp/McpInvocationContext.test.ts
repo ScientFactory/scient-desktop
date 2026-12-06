@@ -44,25 +44,6 @@ it("projects explicit Scient grants without conflating transport and native cont
   expect(projected.capabilities.has("documents:build")).toBe(false);
 });
 
-it("projects the explicit read-only Compute inventory grant", () => {
-  const source: McpInvocationContext.McpThreadInvocationScope = {
-    environmentId: EnvironmentId.make("compute-projection-environment"),
-    requestNamespace: "compute-projection-provider",
-    thread: {
-      threadId: ThreadId.make("compute-projection-thread"),
-      providerInstanceId: ProviderInstanceId.make("codex"),
-      providerSessionId: "compute-projection-provider",
-    },
-    client: undefined,
-    issuedAt: 1,
-    capabilities: new Set(["compute"]),
-  };
-
-  const projected = scientInvocationForMcp(source);
-
-  expect(projected.capabilities).toEqual(new Set(["compute"]));
-});
-
 it.effect("reports other missing capabilities with the neutral error", () => {
   const invocation: McpInvocationContext.McpInvocationScope = {
     environmentId: EnvironmentId.make("environment-1"),

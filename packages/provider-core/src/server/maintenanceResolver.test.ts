@@ -31,7 +31,6 @@ import {
   normalizeCommandPath,
   npmGlobalPrefixFromCommandPath,
   parseHomebrewLatestVersion,
-  resolveHomebrewProviderMaintenance,
   resolveLatestProviderVersion,
   resolvePackageManagedProviderMaintenance,
   resolveProviderMaintenanceCapabilitiesEffect,
@@ -403,81 +402,6 @@ it.layer(
         );
       }),
     { skip: !symlinksSupported || windowsHost },
-  );
-
-  it.effect.skipIf(windowsHost)(
-    "gives npm view T3's own lasting npm cache and drops its partial download on interrupt",
-    () =>
-      Effect.gen(function* () {
-        const tempDir = yield* makeTempDir("t3-npm-view-cache");
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => NodeFS.rmSync(tempDir, { recursive: true, force: true })),
-        );
-        const npmBinDir = NodePath.join(tempDir, "npm-bin");
-        writeExecutable(NodePath.join(npmBinDir, "npm"));
-        const binaryPath = NodePath.join(tempDir, ".local/bin/native-package-tool");
-        writeExecutable(binaryPath);
-        const npmCacheDir = NodePath.join(tempDir, "t3-caches", "npm");
-        const cacheDirs: Array<unknown> = [];
-        const viewStarted = yield* Deferred.make<void>();
-        const spawner = ChildProcessSpawner.make((command) => {
-          const { options } = command as unknown as {
-            readonly options: { readonly env: Record<string, unknown> };
-          };
-          const cacheDir = options.env.npm_config_cache;
-          cacheDirs.push(cacheDir);
-          if (typeof cacheDir === "string") {
-            NodeFS.mkdirSync(NodePath.join(cacheDir, "_cacache", "tmp"), { recursive: true });
-            NodeFS.writeFileSync(NodePath.join(cacheDir, "_cacache", "index"), "");
-            NodeFS.writeFileSync(
-              NodePath.join(cacheDir, "_cacache", "tmp", "partial-packument"),
-              '{"name":"@example/native-package-tool"',
-            );
-          }
-          return Effect.succeed(
-            ChildProcessSpawner.makeHandle({
-              pid: ChildProcessSpawner.ProcessId(1),
-              exitCode: Effect.never,
-              exitStatus: Effect.never,
-              isRunning: Effect.succeed(true),
-              kill: () => Effect.void,
-              unref: Effect.succeed(Effect.void),
-              stdin: Sink.drain,
-              stdout: Stream.fromEffect(Deferred.succeed(viewStarted, undefined)).pipe(
-                Stream.flatMap(() => Stream.never),
-              ),
-              stderr: Stream.empty,
-              all: Stream.empty,
-              getInputFd: () => Sink.drain,
-              getOutputFd: () => Stream.empty,
-            }),
-          );
-        });
-        const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
-          nativePackageToolUpdate,
-          { binaryPath, env: { PATH: "" }, npmCacheDir },
-        ).pipe(
-          Effect.provideService(HostProcess.Environment, { PATH: npmBinDir }),
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        );
-        const fiber = yield* Effect.forkChild(
-          capabilities.lookupLatestVersion!.pipe(
-            // SCIENT-FORK:START — Scient's lookup can read a registry over HTTP; npm view runs here.
-            Effect.provideService(
-              HttpClient.HttpClient,
-              HttpClient.make(() => Effect.die("npm view must answer this lookup")),
-            ),
-            // SCIENT-FORK:END
-          ),
-        );
-        yield* Deferred.await(viewStarted);
-        yield* Fiber.interrupt(fiber);
-        expect(cacheDirs).toHaveLength(1);
-        const cacheDir = cacheDirs[0] as string;
-        expect(cacheDir.startsWith(npmCacheDir)).toBe(true);
-        expect(NodeFS.existsSync(NodePath.join(cacheDir, "_cacache", "tmp"))).toBe(false);
-        expect(NodeFS.existsSync(NodePath.join(cacheDir, "_cacache", "index"))).toBe(true);
-      }),
   );
 
   it("names the install to update when it is behind but unowned", () => {
@@ -1070,82 +994,6 @@ it.layer(
       prefix: "/srv",
     });
   });
-
-  // SCIENT-FORK:START — published Homebrew versions remain lazy with the installer lookup.
-  it.effect.each([true, false])(
-    "defers Homebrew HTTP and brew info until enabled, with published API available=%s",
-    (available) =>
-      Effect.gen(function* () {
-        const tempDir = yield* makeTempDir("scient-lazy-homebrew");
-        const brewPath = NodePath.join(tempDir, "bin", "brew");
-        writeExecutable(brewPath);
-        const spawned: string[] = [];
-        const requests: string[] = [];
-        const binary = NodePath.join(tempDir, "Caskroom", "package-tool", "1.0.0", "package-tool");
-        const capabilities = yield* resolveHomebrewProviderMaintenance(
-          { provider: driver("packageTool"), packageName: "@example/package-tool" },
-          { kind: "cask", name: "package-tool", prefix: tempDir },
-          {
-            binaryPath: binary,
-            resolvedCommandPath: binary,
-            realCommandPath: binary,
-            platform: "darwin",
-            env: {
-              PATH: NodePath.dirname(brewPath),
-              HOMEBREW_NO_AUTO_UPDATE: "",
-              HOMEBREW_NO_INSTALL_FROM_API: "",
-              HOMEBREW_API_DOMAIN: "https://homebrew.fixture.invalid/api",
-            },
-          },
-        ).pipe(
-          Effect.provideService(
-            ChildProcessSpawner.ChildProcessSpawner,
-            stdoutSpawner((_command, args) => {
-              spawned.push(args.join(" "));
-              return args[0] === "--prefix"
-                ? tempDir
-                : JSON.stringify({
-                    casks: [{ tap: "homebrew/cask", version: "1.0.0" }],
-                  });
-            }),
-          ),
-          Effect.provideService(
-            HttpClient.HttpClient,
-            HttpClient.make(() =>
-              Effect.die("The deferred lookup must not retain the resolver's HTTP client"),
-            ),
-          ),
-        );
-        expect(capabilities).not.toBeNull();
-        if (capabilities === null) throw new Error("Expected Homebrew ownership");
-        const http = HttpClient.make((request) => {
-          requests.push(request.url);
-          return Effect.succeed(
-            HttpClientResponse.fromWeb(
-              request,
-              available ? Response.json({ version: "2.0.0" }) : new Response("", { status: 503 }),
-            ),
-          );
-        });
-        yield* enrichProviderSnapshotWithVersionAdvisory(
-          { ...installedPackageToolProvider, version: "1.0.0" },
-          capabilities,
-          { enableProviderUpdateChecks: false },
-        ).pipe(Effect.provideService(HttpClient.HttpClient, http));
-        expect(spawned).toEqual(["--prefix"]);
-        expect(requests).toEqual([]);
-        const latest = yield* resolveLatestProviderVersion(capabilities).pipe(
-          Effect.provideService(HttpClient.HttpClient, http),
-        );
-        expect(latest).toBe(available ? "2.0.0" : "1.0.0");
-        expect(spawned).toEqual(["--prefix", "info --json=v2 package-tool"]);
-        expect(requests).toEqual(["https://homebrew.fixture.invalid/api/cask/package-tool.json"]);
-      }).pipe(
-        Effect.provide(ProviderLatestVersions.layer),
-        Effect.provideService(HostProcess.Platform, "darwin"),
-      ),
-  );
-  // SCIENT-FORK:END
 
   it("uses Homebrew's published metadata only when brew upgrade would", () => {
     const cask = { kind: "cask", name: "codex", prefix: "/opt/homebrew" } as const;

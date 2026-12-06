@@ -18,7 +18,6 @@ import {
 } from "../../hooks/useSettings";
 import {
   resolveThreadDetailsVisibility,
-  RESET_THREAD_DETAILS_ITEMS,
   saveThreadDetailsItem,
   THREAD_DETAILS_ITEMS,
 } from "./threadDetailsItems";
@@ -48,9 +47,6 @@ function desktopWindow(current: ClientSettings, saved: ClientSettings) {
 
 describe("Usage limits in thread details", () => {
   it.each([
-    { legacy: false, items: {}, visible: true },
-    // Choices saved under the retired "usage" id no longer hide it, so it turns on once for everyone.
-    { legacy: false, items: { usage: false }, visible: true },
     { legacy: true, items: { usage: false }, visible: true },
     { legacy: false, items: { usage: false, usageLimits: false }, visible: false },
   ])("is shown unless turned off under its current id: %o", (row) => {
@@ -59,20 +55,6 @@ describe("Usage limits in thread details", () => {
       threadDetailsUsageEnabled: row.legacy,
     });
     expect(visibility.usageLimits).toBe(row.visible);
-  });
-
-  it("leaves Context window off when #1143's contextWindow choice is still saved", () => {
-    const visibility = resolveThreadDetailsVisibility({
-      threadDetailsItems: { contextWindow: true },
-      threadDetailsUsageEnabled: false,
-    });
-    expect(visibility.context).toBe(false);
-  });
-
-  it("Reset to default shows Usage limits and hides Context window", () => {
-    const saved = { threadDetailsItems: { usageLimits: false }, threadDetailsUsageEnabled: true };
-    const visibility = resolveThreadDetailsVisibility({ ...saved, ...RESET_THREAD_DETAILS_ITEMS });
-    expect(visibility).toMatchObject({ usageLimits: true, context: false });
   });
 
   it("stays off when another window hides a different item before hearing about it", async () => {

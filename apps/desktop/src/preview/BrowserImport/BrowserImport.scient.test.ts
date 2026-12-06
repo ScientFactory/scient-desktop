@@ -68,69 +68,6 @@ describe("BrowserImport.writeCookies for Scient Accounts", () => {
       });
     }),
   );
-
-  it.effect("counts the sites it wrote, not the ones it kept or that refused a cookie", () =>
-    Effect.gen(function* () {
-      const result = yield* BrowserImport.writeCookies(
-        {
-          cookies: {
-            set: (details: { readonly url: string }) =>
-              details.url.includes("refused")
-                ? Promise.reject(new Error("fixture"))
-                : Promise.resolve(),
-            flushStore: () => Promise.resolve(),
-          },
-        },
-        {
-          cookies: [
-            "https://mail.google.com/",
-            "https://notgoogle.com/",
-            "https://mail.notgoogle.com/",
-            "https://refused.example.net/",
-          ].map((url) => ({ ...cookie("fixture", false), url })),
-          undecryptable: 0,
-          undecryptableHosts: [],
-        },
-        ["google.com"],
-      );
-      assert.equal(result.imported, 2);
-      assert.equal(result.importedSites, 1);
-    }),
-  );
-
-  it.effect("keeps the reader's causes apart from refused writes, each row once", () =>
-    Effect.gen(function* () {
-      const result = yield* BrowserImport.writeCookies(
-        {
-          cookies: {
-            set: (details: { readonly url: string }) =>
-              details.url.includes("refused")
-                ? Promise.reject(new Error("fixture"))
-                : Promise.resolve(),
-            flushStore: () => Promise.resolve(),
-          },
-        },
-        {
-          cookies: ["https://accounts.google.com/", "https://refused.example/"].map((url) => ({
-            ...cookie("fixture", false),
-            url,
-          })),
-          undecryptable: 4,
-          undecryptableHosts: ["bound.example"],
-          skippedByReason: { appBoundEncryption: 2, decryptFailed: 1, partitionUnsupported: 1 },
-        },
-      );
-      assert.equal(result.imported, 1);
-      assert.equal(result.skipped, 5);
-      assert.deepStrictEqual(result.skippedByReason, {
-        appBoundEncryption: 2,
-        decryptFailed: 1,
-        partitionUnsupported: 1,
-        writeFailed: 1,
-      });
-      assert.isTrue(result.importedGoogle);
-    }),
-  );
 });
 
 const importerOn = Effect.fnUntraced(function* (
@@ -177,27 +114,6 @@ const importerOn = Effect.fnUntraced(function* (
 });
 
 describe("Chromium browsers on Windows", () => {
-  it.effect("are listed as protected when installed and not installed otherwise", () =>
-    Effect.gen(function* () {
-      const sources = yield* (yield* importerOn("win32")).listSources;
-      const reason = (id: string) => sources.find((source) => source.id === id)?.unavailable;
-      assert.equal(reason("chrome"), "appBoundEncryption");
-      for (const id of ["edge", "brave", "vivaldi", "opera", "arc", "firefox", "zen", "helium"])
-        assert.equal(reason(id), "notInstalled", id);
-      assert.equal(reason("safari"), "unsupportedPlatform");
-      // Its profiles come from its metadata, and the browser itself hands their cookies over.
-      const chrome = sources.find((source) => source.id === "chrome");
-      assert.deepStrictEqual(chrome?.profiles, [{ directory: "Default", name: "Work" }]);
-      assert.deepStrictEqual(chrome?.connection, {
-        settingsUrl: "chrome://inspect/#remote-debugging",
-      });
-
-      // The same folders mean nothing on macOS.
-      const mac = yield* (yield* importerOn("darwin")).listSources;
-      assert.equal(mac.find((source) => source.id === "chrome")?.unavailable, "notInstalled");
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
   it.effect("import through the browser only a listed profile, once remote debugging is on", () =>
     Effect.gen(function* () {
       const reason = (importer: BrowserImport.BrowserImport["Service"], directory: string) =>

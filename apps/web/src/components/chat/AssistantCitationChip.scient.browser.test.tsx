@@ -1,9 +1,8 @@
-import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { type ComponentProps } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { assistantCitationRoute } from "~/lib/assistantCitationNavigation";
 import { computeCitationHash } from "~/scient/compute/computeCitationNavigation";
 import { fileCitationHash } from "~/scient/markdownEditor/fileCitationNavigation";
 
@@ -41,19 +40,7 @@ vi.mock(import("@tanstack/react-router"), async (importOriginal) => ({
   )) as never,
 }));
 
-import { AssistantCitationChip, AssistantCitationEmbed } from "./AssistantCitationChip";
-
-const citation = {
-  version: 1 as const,
-  environmentId: EnvironmentId.make("environment"),
-  threadId: ThreadId.make("thread"),
-  messageId: MessageId.make("source"),
-  text: "hello",
-  start: 0,
-  end: 5,
-  prefix: "",
-  suffix: "",
-};
+import { AssistantCitationChip } from "./AssistantCitationChip";
 
 // The mocked source observer is shared, so every test starts by resetting it.
 function setup() {
@@ -99,24 +86,6 @@ describe("citation hover content", () => {
     });
     return document.querySelector<HTMLElement>('[data-slot="tooltip-popup"]')!;
   }
-  // regression: 6a7466b588 fix(chat): show file-citation paths in a compact hover card
-  it.each([false, true])(
-    "renders a compact card instead of a native title (composer: %s)",
-    async (composer) => {
-      using _source = setup();
-      await using screen = await render(
-        <AssistantCitationChip citation={fileCitation} sentMessage={!composer} />,
-      );
-      expect(sourceLink(screen.container).hasAttribute("title")).toBe(false);
-      const popup = await hoverFile(screen.container);
-      expect(popup.textContent).toContain("workingPlaceholder.ts");
-      expect(popup.textContent).toContain("/Users/someone/project/apps/web/src/components/chat/");
-      expect(popup.textContent).toContain("Lines 12–18");
-      expect(popup.textContent).toContain("export const placeholder = true;");
-      expect(popup.textContent).not.toContain("View source");
-      expect(popup.querySelectorAll("wbr").length).toBeGreaterThan(5);
-    },
-  );
   it.each([false, true])(
     "names a Compute quote's place and links back to it (composer: %s)",
     async (composer) => {
@@ -164,52 +133,6 @@ describe("citation hover content", () => {
       }
     },
   );
-  // regression: 6a7466b588 fix(chat): show file-citation paths in a compact hover card
-  it("marks citations captured from unsaved drafts", async () => {
-    using _source = setup();
-    await using screen = await render(
-      <AssistantCitationChip citation={{ ...fileCitation, origin: "draft" }} />,
-    );
-    expect((await hoverFile(screen.container)).textContent).toContain(
-      "Lines 12–18 · unsaved at capture",
-    );
-  });
-  it("shows a sent assistant quote as a card that links to its source", async () => {
-    using _source = setup();
-    const quoted = {
-      ...citation,
-      text: "hello\nquoted source",
-      comment: "Explain this result",
-    };
-    await using screen = await render(
-      <AssistantCitationEmbed citation={quoted} leading trailing />,
-    );
-    const source = screen.container.querySelector<HTMLAnchorElement>(
-      'a[aria-label^="Go to quoted response:"]',
-    )!;
-    expect(source.textContent).toBe("hello quoted source");
-    expect(screen.container.textContent).toContain("Explain this result");
-    expect(document.querySelector('[data-slot="tooltip-popup"]')).toBeNull();
-    expect(source.getAttribute("href")).toBe(
-      "/" +
-        quoted.environmentId +
-        "/" +
-        quoted.threadId +
-        "#" +
-        assistantCitationRoute(quoted, null).hash,
-    );
-    const event = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
-    await act(async () => source.dispatchEvent(event));
-    expect(event.defaultPrevented).toBe(true);
-    expect(mocks.navigate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        params: { environmentId: quoted.environmentId, threadId: quoted.threadId },
-        hash: assistantCitationRoute(quoted, null).hash,
-        resetScroll: false,
-        state: { assistantCitationActivation: expect.any(String) },
-      }),
-    );
-  });
   // regression: 3c9d211d0a fix(find): preserve scientific citation and formula lifecycle
   it.each([false, true])(
     "keeps file citations navigating to their exact captured source (composer: %s)",

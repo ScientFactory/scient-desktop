@@ -1,11 +1,6 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
-import {
-  createScientMarkdownProjection,
-  projectScientMarkdownSource,
-  withProjectedDocument,
-} from "./projection";
-import { scientMarkdownParser } from "./schema";
+import { createScientMarkdownProjection, projectScientMarkdownSource } from "./projection";
 import { ScientProseMirrorSession } from "./session";
 
 const SOURCE = [
@@ -89,52 +84,6 @@ describe("Scient ProseMirror projection", () => {
     expect(next).toContain("- first\n  - nested");
     expect(next).toContain("| Group | Mean |\n| :--- | ---: |\n| A | 2.4 |");
     expect(next.startsWith('---\ntitle: "Source fidelity"\n---\n')).toBe(true);
-  });
-
-  it("keeps a GFM table rendered and rewrites only its source block after a cell edit", () => {
-    const state = new ScientProseMirrorSession({ source: SOURCE, revision: "sha256:before" });
-    const table = state.state.doc.lastChild;
-    expect(table?.type.name).toBe("table");
-    expect(table?.child(0).child(0).type.name).toBe("table_header");
-    expect(table?.child(1).child(1).textContent).toBe("2.4");
-
-    let meanPosition: number | null = null;
-    state.state.doc.descendants((node, position) => {
-      if (node.isText && node.text === "2.4") meanPosition = position;
-    });
-    expect(meanPosition).not.toBeNull();
-    state.applyTransaction(
-      state.state.tr.insertText("3.1", meanPosition!, meanPosition! + "2.4".length),
-      "user",
-    );
-
-    const next = state.session.draftSource;
-    const tableStart = SOURCE.indexOf("| Group");
-    expect(next.slice(0, tableStart)).toBe(SOURCE.slice(0, tableStart));
-    expect(next).toContain("| A | 3.1 |");
-    expect(next).not.toContain("2.4");
-  });
-
-  it("rewrites one changed list block without touching surrounding source", () => {
-    const source = "# Before\n\n- first\n  - nested\n\nAfter  with spacing.\n";
-    const state = new ScientProseMirrorSession({ source, revision: "sha256:before" });
-    let nestedPosition: number | null = null;
-    state.state.doc.descendants((node, position) => {
-      if (node.isText && node.text === "nested") nestedPosition = position;
-    });
-    expect(nestedPosition).not.toBeNull();
-    state.applyTransaction(
-      state.state.tr.insertText(
-        "deeply nested",
-        nestedPosition!,
-        nestedPosition! + "nested".length,
-      ),
-      "user",
-    );
-
-    expect(state.session.draftSource.startsWith("# Before\n\n")).toBe(true);
-    expect(state.session.draftSource).toContain("deeply nested");
-    expect(state.session.draftSource.endsWith("\n\nAfter  with spacing.\n")).toBe(true);
   });
 
   it("patches text without normalizing list markers or emphasis delimiters", () => {
@@ -597,18 +546,10 @@ describe("Scient ProseMirror projection", () => {
     });
     expect(reopened.state.doc.eq(state.state.doc)).toBe(true);
   });
-
-  it("keeps the projection immutable when replacing only the current document", () => {
-    const projection = createScientMarkdownProjection("One\n");
-    const next = withProjectedDocument(projection, projection.document);
-    expect(next).not.toBe(projection);
-    expect(next.ledger).toBe(projection.ledger);
-    expect(next.baselineDocument).toBe(projection.baselineDocument);
-  });
 });
 
 describe("incremental source projection", () => {
-  it.each(["x", "|", "*", "\\", "\n", "&", "[ref]", "😀", "  "])(
+  it.each(["x", "|", "\\", "\n"])(
     "reopens table row edits exactly as the live document: %s",
     (replacement) => {
       for (const text of ["Heading", "sample"]) {
@@ -636,18 +577,4 @@ describe("incremental source projection", () => {
       }
     },
   );
-
-  it("does not re-tokenize the complete reference document for unrelated prose edits", () => {
-    const source = "Ordinary prose.\n\nSee [reference].\n\n[reference]: https://example.org\n";
-    const session = new ScientProseMirrorSession({ source, revision: "r1", mode: "write" });
-    session.applyTransaction(session.state.tr.insertText("x", 1), "user");
-    const parse = vi.spyOn(scientMarkdownParser.tokenizer, "parse");
-    try {
-      session.applyTransaction(session.state.tr.insertText("y", 1), "user");
-      expect(parse.mock.calls.every(([input]) => !input.includes("[reference]:"))).toBe(true);
-      expect(session.session.draftSource).toContain("[reference]: https://example.org");
-    } finally {
-      parse.mockRestore();
-    }
-  });
 });

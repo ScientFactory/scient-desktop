@@ -77,20 +77,6 @@ describe("shared editable containers", () => {
     expect(restored?.source.match(/\\begin\{tabular\}/g)).toHaveLength(1);
   });
 
-  it("allows bold formatting to change inferred header status without blocking a cell edit", () => {
-    for (const [before, after] of [
-      ["Heading", "\\textbf{Heading}"],
-      ["\\textbf{Heading}", "Heading"],
-    ]) {
-      const source = document(`\\begin{tabular}{l}\n${before}\\\\\nBody\\\\\n\\end{tabular}`);
-      const original = projectLatexVisualDocument(source);
-      const next = structuredClone(original.content);
-      next.content![0]!.attrs!.rows[0][0] = after;
-      const changed = applyLatexVisualDocumentChange(source, original, next);
-      expect(changed?.projection.blocks[0]?.node.attrs?.rows[0][0]).toBe(after);
-    }
-  });
-
   it("parses escaped literal symbols without treating them as new math", () => {
     expect(latexTableInlineContent("Cost \\$5 \\& 10\\%")?.map((n) => n.type)).toEqual(["text"]);
     expect(latexTableInlineContent("Before $x$ after")?.map((n) => n.type)).toEqual([

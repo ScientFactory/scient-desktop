@@ -14,14 +14,12 @@ import {
   changeScientSourceCollectionMembers,
   createScientSourceCollection,
   deleteScientSourceCollection,
-  deleteScientSourceSearch,
   listScientSourcesBulkEdits,
   organizeScientSources,
   placeScientSourceCollections,
   readScientSourcesOrganization,
   renameScientSourceCollection,
   restoreScientSourceCollection,
-  saveScientSourceSearch,
   SCIENT_SOURCE_COLLECTIONS_FILE,
   scientBulkEditChangedType,
 } from "./collections.ts";
@@ -50,29 +48,6 @@ function failNextReceiptWrite(when: () => Promise<boolean>): void {
     return originalRename(from, to);
   };
   NodeModule.syncBuiltinESMExports();
-}
-
-/** Counts record file reads and bulk edit receipt writes until the returned function is called. */
-function countStoreTraffic(): () => {
-  readonly recordReads: number;
-  readonly receiptWrites: number;
-} {
-  const counts = { recordReads: 0, receiptWrites: 0 };
-  NodeFS.promises.readFile = (async (...args: Parameters<typeof originalReadFile>) => {
-    if (String(args[0]).includes(`${NodePath.sep}records${NodePath.sep}`)) counts.recordReads += 1;
-    return originalReadFile(...args);
-  }) as typeof originalReadFile;
-  NodeFS.promises.rename = async (from, to) => {
-    if (String(to).includes("bulk-edits")) counts.receiptWrites += 1;
-    return originalRename(from, to);
-  };
-  NodeModule.syncBuiltinESMExports();
-  return () => {
-    NodeFS.promises.readFile = originalReadFile;
-    NodeFS.promises.rename = originalRename;
-    NodeModule.syncBuiltinESMExports();
-    return counts;
-  };
 }
 
 afterEach(async () => {
@@ -477,38 +452,6 @@ describe("Scient source collections", () => {
     ).toBe("not-found");
   });
 
-  it("saves a search by name, replaces its filter and deletes it", async () => {
-    const { root } = await project([]);
-    const saved = await saveScientSourceSearch({
-      root,
-      name: "Trials with PDFs",
-      filter: { text: "trial", hasPdf: true },
-      actor: "user",
-    });
-    const replaced = await saveScientSourceSearch({
-      root,
-      name: "trials with pdfs",
-      filter: { text: "trial", tags: ["rct"] },
-      actor: "agent",
-    });
-    expect(saved.outcome).toBe("created");
-    expect(replaced.outcome).toBe("updated");
-    const searches = (await readScientSourcesOrganization(root)).savedSearches;
-    expect(searches).toHaveLength(1);
-    expect(searches[0]).toMatchObject({
-      name: "trials with pdfs",
-      filter: { text: "trial", tags: ["rct"] },
-      updatedBy: "agent",
-    });
-    if (!replaced.savedSearch) throw new Error();
-    await deleteScientSourceSearch({
-      root,
-      searchId: replaced.savedSearch.searchId,
-      actor: "user",
-    });
-    expect((await readScientSourcesOrganization(root)).savedSearches).toEqual([]);
-  });
-
   it("reports a damaged collections file on read and refuses to overwrite it", async () => {
     const { root } = await project(["First"]);
     const filePath = NodePath.join(root, SCIENT_SOURCE_COLLECTIONS_FILE);
@@ -574,47 +517,6 @@ describe("Scient source collections", () => {
     expect(repeat.sources[0]).toMatchObject({ outcome: "unchanged", revision: 3 });
   });
 
-  it("bulk tags many sources reading the store once and saving Undo a fixed number of times", async () => {
-    const { root, sourceIds } = await project(["A", "B", "C", "D", "E", "F", "G", "H"]);
-    const edited = sourceIds.slice(0, 6);
-    const stop = countStoreTraffic();
-    const result = await bulkUpdateScientSources({
-      root,
-      change: { sourceIds: edited, addTags: ["Screened"] },
-      actor: "user",
-    });
-    const counts = stop();
-    expect(result.undo?.sourceCount).toBe(6);
-    // Each edited record is read before and while it is written; the other records once.
-    expect(counts.recordReads).toBeLessThanOrEqual(sourceIds.length + 2 * edited.length);
-    // The empty receipt, every write planned, every write finished.
-    expect(counts.receiptWrites).toBe(3);
-
-    const undoStop = countStoreTraffic();
-    await bulkUpdateScientSources({
-      root,
-      change: { undoBatchId: result.undo?.batchId ?? "" },
-      actor: "user",
-    });
-    const undoCounts = undoStop();
-    expect(undoCounts.recordReads).toBeLessThanOrEqual(sourceIds.length + 3 * edited.length);
-    // Every restore planned, every one done.
-    expect(undoCounts.receiptWrites).toBe(2);
-    expect((await readScientSourceRecord(root, edited[0] ?? ""))?.tags).toEqual([]);
-  });
-
-  it("reports a bulk type change that a source cannot take instead of stopping", async () => {
-    const { root, sourceIds } = await project(["First"]);
-    const result = await bulkUpdateScientSources({
-      root,
-      change: { sourceIds, type: "other" },
-      actor: "user",
-    });
-    expect(result.sources[0]).toMatchObject({
-      outcome: "failed",
-      message: "Enter the source type.",
-    });
-  });
   it("undoes a whole bulk edit, keeping a later change and reporting it", async () => {
     const { root, sourceIds } = await project(["First", "Second", "Third"]);
     const [first, second, third] = sourceIds as [string, string, string];

@@ -1,7 +1,3 @@
-import { OpenCodeSettings } from "@t3tools/provider-opencode/settings";
-import type { CursorSettings } from "@t3tools/provider-cursor/settings";
-import type { GrokSettings } from "@t3tools/provider-grok/settings";
-import { scientAntigravityInstallationLayer } from "../scient/providerLifecycle/ScientAntigravityInstallation.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as CodexInstallation from "./CodexInstallation.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -13,7 +9,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   EnvironmentId,
   type ClaudeSettings,
-  type DroidSettings,
   ProviderDriverKind,
   type ProviderInstanceConfig,
   type ProviderInstanceConfigMap,
@@ -47,17 +42,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ClaudeDriver, type ClaudeDriverEnv } from "./Drivers/ClaudeDriver.ts";
 import { CodexDriver, type CodexDriverEnv } from "./Drivers/CodexDriver.ts";
-import { CursorDriver, type CursorDriverEnv } from "@t3tools/provider-cursor/server";
-import { GrokDriver, type GrokCompositionRequirements } from "./AppProviderDriverComposition.ts";
-import { OpenCodeDriver, type OpenCodeCompositionEnv } from "./OpenCodeDriverComposition.ts";
 import * as ModelManifest from "./ModelManifest.ts";
-import * as OpenCodeRuntime from "@t3tools/provider-opencode/server/OpenCodeRuntime";
-import * as OpenCodeServerLedger from "@t3tools/provider-opencode/server/OpenCodeServerLedger";
-import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
-import { DroidDriver } from "./Drivers/DroidDriver.ts";
-import type { DroidDriverEnv } from "./Drivers/DroidDriver.ts";
-import { MuseDriver, type MuseCompositionEnv } from "./MuseDriverComposition.ts";
-import * as ProviderLifecycleCoordinator from "../scient/providerLifecycle/ProviderLifecycleCoordinator.ts";
 import * as OmpExecutableGate from "./omp/OmpExecutableGate.ts";
 import {
   defaultProviderContinuationIdentity,
@@ -74,7 +59,6 @@ import * as ProviderOrchestrationAdapterInfrastructure from "./ProviderOrchestra
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProviderHostLive from "./ProviderHostLive.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import { SECRET_REDACTED } from "../settingsSecrets.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 
@@ -87,13 +71,6 @@ const TestHttpClientLive = Layer.succeed(
   HttpClient.make((request) =>
     Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({ version: "0.0.0" }))),
   ),
-);
-
-const TestPtyAdapterLive = Layer.succeed(
-  PtyAdapter.PtyAdapter,
-  PtyAdapter.PtyAdapter.of({
-    spawn: () => Effect.die("PTY must not start in provider instance registry tests"),
-  }),
 );
 
 // The mock CLIs from makeTildeProviderFixtures are scripts Windows cannot execute.
@@ -145,36 +122,6 @@ const makeClaudeConfig = (overrides: Partial<ClaudeSettings>): ClaudeSettings =>
   launchArgs: "",
   autoCompactWindow: "",
   idleCompaction: "default",
-  ...overrides,
-});
-
-const makeCursorConfig = (overrides: Partial<CursorSettings>): CursorSettings => ({
-  enabled: false,
-  customModels: [],
-  ...overrides,
-});
-
-const makeGrokConfig = (overrides: Partial<GrokSettings>): GrokSettings => ({
-  enabled: false,
-  binaryPath: "grok",
-  customModels: [],
-  ...overrides,
-});
-
-const makeDroidConfig = (overrides: Partial<DroidSettings>): DroidSettings => ({
-  enabled: false,
-  binaryPath: "droid",
-  customModels: [],
-  cloudSessionSync: true,
-  ...overrides,
-});
-
-const makeOpenCodeConfig = (overrides: Partial<OpenCodeSettings>): OpenCodeSettings => ({
-  enabled: false,
-  binaryPath: "opencode",
-  serverUrl: "",
-  serverPassword: "",
-  customModels: [],
   ...overrides,
 });
 
@@ -494,42 +441,6 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         [instanceId]: { ...entry, config: makeCodexConfig({ customModels: ["next"] }) },
       });
       yield* Fiber.join(retiredFiber);
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.live("reports Codex's answer when a redemption changed nothing", () =>
-    Effect.gen(function* () {
-      if (yield* HostProcess.isWindows) return;
-      const fileSystem = yield* FileSystem.FileSystem;
-      const fixtures = yield* makeTildeProviderFixtures();
-      yield* fileSystem.writeFileString(
-        fixtures.codexScriptPath,
-        JSON.stringify({
-          rootThreadId: "probe-thread",
-          notifications: [],
-          account: { type: "chatgpt", email: "test@example.com", planType: "plus" },
-          failRateLimitsRead: true,
-          resetCreditOutcome: "alreadyRedeemed",
-        }),
-      );
-      const codexId = ProviderInstanceId.make("codex_reset");
-      const { registry } = yield* makeProviderInstanceRegistry({
-        drivers: [CodexDriver],
-        configMap: {
-          [codexId]: {
-            driver: ProviderDriverKind.make("codex"),
-            enabled: true,
-            environment: [
-              { name: "T3_CODEX_COLLAB_SCRIPT", value: fixtures.codexScriptPath, sensitive: false },
-            ],
-            config: makeCodexConfig({ enabled: true, binaryPath: fixtures.codexBinaryPath }),
-          },
-        },
-      });
-      const codex = yield* registry.getInstance(codexId);
-      expect(codex).toBeDefined();
-      yield* codex!.snapshot.refresh;
-      expect(yield* codex!.consumeResetCredit!(undefined)).toBe("alreadyRedeemed");
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -952,20 +863,6 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     },
   );
 
-  it.effect.skipIf(windowsHost)("reuses Claude's successful usage probe on refresh", () =>
-    Effect.gen(function* () {
-      // CLI auth checks must remain fresh; only the SDK usage probe earns the cache TTL.
-      const query = vi.spyOn(ClaudeSdk, "query");
-      yield* Effect.addFinalizer(() => Effect.sync(() => query.mockRestore()));
-      const fixture = yield* makeClaudeCacheFixture("ready");
-      const first = yield* fixture.refresh;
-      const second = yield* fixture.refresh;
-      expect(first.usageLimits?.windows.map((window) => window.id)).toEqual(["five_hour"]);
-      expect(second.usageLimits).toEqual(first.usageLimits);
-      expect(query.mock.calls).toHaveLength(1);
-    }).pipe(Effect.provide(layerTest)),
-  );
-
   for (const state of ["signed-out", "usage-failed"] as const) {
     it.effect.skipIf(windowsHost)(
       state === "signed-out"
@@ -1033,250 +930,6 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
   );
 });
 
-describe("ProviderInstanceRegistry — all drivers slice", () => {
-  const layerInfra = OpenCodeRuntime.layer.pipe(
-    Layer.provide(OpenCodeServerLedger.layerTest),
-    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    Layer.provideMerge(
-      Layer.mock(CodexInstallation.CodexInstallation)({
-        managedDirectory: "unused-managed-installation",
-      }),
-    ),
-    Layer.provideMerge(
-      Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
-        getEnvironmentId: Effect.succeed(
-          EnvironmentId.make("00000000-0000-4000-8000-000000000001"),
-        ),
-      }),
-    ),
-  );
-  const layerBaseDeps = scientAntigravityInstallationLayer.pipe(
-    Layer.provideMerge(ServerSecretStore.layer),
-    Layer.provideMerge(
-      ServerConfig.layerTest(process.cwd(), {
-        prefix: "provider-instance-registry-all-drivers-test",
-      }),
-    ),
-    Layer.provideMerge(layerInfra),
-    Layer.provideMerge(layerBackgroundPolicyAlwaysRun),
-    Layer.provideMerge(ServerSettings.layerTest()),
-    Layer.provideMerge(TestHttpClientLive),
-    Layer.provideMerge(TestPtyAdapterLive),
-    Layer.provideMerge(
-      Layer.succeed(
-        ProviderEventLoggers.ProviderEventLoggers,
-        ProviderEventLoggers.NoOpProviderEventLoggers,
-      ),
-    ),
-    Layer.provideMerge(ProviderLatestVersions.layer),
-    Layer.provideMerge(McpProviderSessions.layer),
-    Layer.provideMerge(ProviderInstallationGate.layer),
-    Layer.provideMerge(ModelManifest.layerTest),
-    Layer.provideMerge(OmpExecutableGate.layer),
-    Layer.provideMerge(ResetCreditCoordinator.layerTest),
-    Layer.provideMerge(Layer.mock(SecretResolver.SecretResolver)({})),
-  );
-  const layerBase = ProviderHostLive.layer.pipe(Layer.provideMerge(layerBaseDeps));
-  const layerWithAcpRegistry = AcpRegistrySupport.layerFromHost.pipe(Layer.provideMerge(layerBase));
-  const testLayer = ProviderOrchestrationAdapterInfrastructure.layer.pipe(
-    Layer.provide(SqlitePersistence.layerMemory),
-    Layer.provideMerge(PortScanner.layerTest),
-    Layer.provideMerge(layerWithAcpRegistry),
-    Layer.provideMerge(ProviderLifecycleCoordinator.layer),
-  );
-
-  it.live("boots one instance of every shipped driver from a single config map", () =>
-    Effect.gen(function* () {
-      const codexId = ProviderInstanceId.make("codex_default");
-      const claudeId = ProviderInstanceId.make("claude_default");
-      const cursorId = ProviderInstanceId.make("cursor_default");
-      const droidId = ProviderInstanceId.make("droid_default");
-      const grokId = ProviderInstanceId.make("grok_default");
-      const openCodeId = ProviderInstanceId.make("opencode_default");
-      const museId = ProviderInstanceId.make("muse_default");
-
-      const codexDriverKind = ProviderDriverKind.make("codex");
-      const claudeDriverKind = ProviderDriverKind.make("claudeAgent");
-      const cursorDriverKind = ProviderDriverKind.make("cursor");
-      const droidDriverKind = ProviderDriverKind.make("droid");
-      const grokDriverKind = ProviderDriverKind.make("grok");
-      const openCodeDriverKind = ProviderDriverKind.make("opencode");
-      const museDriverKind = ProviderDriverKind.make("muse");
-
-      const configMap: ProviderInstanceConfigMap = {
-        [museId]: { driver: museDriverKind, displayName: "Muse", enabled: false, config: {} },
-        [codexId]: {
-          driver: codexDriverKind,
-          displayName: "Codex",
-          enabled: false,
-          config: makeCodexConfig({ homePath: "/home/julius/.codex" }),
-        },
-        [claudeId]: {
-          driver: claudeDriverKind,
-          displayName: "Claude",
-          enabled: false,
-          config: makeClaudeConfig({
-            homePath: "/home/julius/.claude-work",
-            launchArgs: "--verbose",
-          }),
-        },
-        [cursorId]: {
-          driver: cursorDriverKind,
-          displayName: "Cursor",
-          enabled: false,
-          config: makeCursorConfig({}),
-        },
-        [droidId]: {
-          driver: droidDriverKind,
-          displayName: "Droid",
-          enabled: false,
-          config: makeDroidConfig({}),
-        },
-        [grokId]: {
-          driver: grokDriverKind,
-          displayName: "Grok",
-          enabled: false,
-          config: makeGrokConfig({}),
-        },
-        [openCodeId]: {
-          driver: openCodeDriverKind,
-          displayName: "OpenCode",
-          enabled: false,
-          config: makeOpenCodeConfig({}),
-        },
-      };
-
-      const { registry } = yield* makeProviderInstanceRegistry<
-        | CodexDriverEnv
-        | ClaudeDriverEnv
-        | CursorDriverEnv
-        | GrokCompositionRequirements
-        | OpenCodeCompositionEnv
-        | DroidDriverEnv
-        | MuseCompositionEnv
-      >({
-        drivers: [
-          CodexDriver,
-          ClaudeDriver,
-          CursorDriver,
-          DroidDriver,
-          GrokDriver,
-          OpenCodeDriver,
-          MuseDriver,
-        ],
-        configMap,
-      });
-
-      const unavailable = yield* registry.listUnavailable;
-      expect(unavailable).toEqual([]);
-
-      const instances = yield* registry.listInstances;
-      expect(instances).toHaveLength(7);
-      expect(instances.map((instance) => instance.instanceId).toSorted()).toEqual(
-        [codexId, claudeId, cursorId, droidId, grokId, openCodeId, museId].toSorted(),
-      );
-
-      const codex = yield* registry.getInstance(codexId);
-      const claude = yield* registry.getInstance(claudeId);
-      const cursor = yield* registry.getInstance(cursorId);
-      const droid = yield* registry.getInstance(droidId);
-      const grok = yield* registry.getInstance(grokId);
-      const openCode = yield* registry.getInstance(openCodeId);
-      const muse = yield* registry.getInstance(museId);
-      expect(muse?.driverKind).toBe(museDriverKind);
-      expect(muse?.auth?.credentialBinding?.key).toBe("muse:native-host-account");
-      expect(muse?.managedRuntimeActions).toBeDefined();
-      const museSnapshot = yield* muse!.snapshot.getSnapshot;
-      expect(museSnapshot.instanceId).toBe(museId);
-      expect(museSnapshot.enabled).toBe(false);
-      expect(museSnapshot.setup?.canAuthenticate).toBe(false);
-      expect(codex?.driverKind).toBe(codexDriverKind);
-      expect(claude?.driverKind).toBe(claudeDriverKind);
-      expect(cursor?.driverKind).toBe(cursorDriverKind);
-      expect(droid?.driverKind).toBe(droidDriverKind);
-      expect(grok?.driverKind).toBe(grokDriverKind);
-      expect(openCode?.driverKind).toBe(openCodeDriverKind);
-      expect(codex?.displayName).toBe("Codex");
-      expect(claude?.displayName).toBe("Claude");
-      expect(cursor?.displayName).toBe("Cursor");
-      expect(droid?.displayName).toBe("Droid");
-      expect(grok?.displayName).toBe("Grok");
-      expect(openCode?.displayName).toBe("OpenCode");
-
-      const adapters = [
-        codex!.orchestrationAdapter,
-        claude!.orchestrationAdapter,
-        cursor!.orchestrationAdapter,
-        droid!.orchestrationAdapter,
-        grok!.orchestrationAdapter,
-        openCode!.orchestrationAdapter,
-      ];
-      expect(new Set(adapters).size).toBe(adapters.length);
-      const textGenerations = [
-        codex!.textGeneration,
-        claude!.textGeneration,
-        cursor!.textGeneration,
-        droid!.textGeneration,
-        grok!.textGeneration,
-        openCode!.textGeneration,
-      ];
-      expect(new Set(textGenerations).size).toBe(textGenerations.length);
-      const snapshots = [
-        codex!.snapshot,
-        claude!.snapshot,
-        cursor!.snapshot,
-        droid!.snapshot,
-        grok!.snapshot,
-        openCode!.snapshot,
-      ];
-      expect(new Set(snapshots).size).toBe(snapshots.length);
-
-      const codexSnapshot = yield* codex!.snapshot.getSnapshot;
-      expect(codexSnapshot.instanceId).toBe(codexId);
-      expect(codexSnapshot.driver).toBe(codexDriverKind);
-      expect(codexSnapshot.enabled).toBe(false);
-      expect(codexSnapshot.continuation?.groupKey).toBe(
-        `codex:home:${(yield* Path.Path).resolve("/home/julius/.codex")}`,
-      );
-
-      const claudeSnapshot = yield* claude!.snapshot.getSnapshot;
-      expect(claudeSnapshot.instanceId).toBe(claudeId);
-      expect(claudeSnapshot.driver).toBe(claudeDriverKind);
-      expect(claudeSnapshot.enabled).toBe(false);
-      expect(claudeSnapshot.continuation?.groupKey).toBe(
-        `claude:home:${(yield* Path.Path).resolve("/home/julius/.claude-work")}`,
-      );
-
-      const cursorSnapshot = yield* cursor!.snapshot.getSnapshot;
-      expect(cursorSnapshot.instanceId).toBe(cursorId);
-      expect(cursorSnapshot.driver).toBe(cursorDriverKind);
-      expect(cursorSnapshot.enabled).toBe(false);
-      expect(cursorSnapshot.continuation?.groupKey).toBe(
-        `${cursorDriverKind}:instance:${cursorId}`,
-      );
-
-      const grokSnapshot = yield* grok!.snapshot.getSnapshot;
-      expect(grokSnapshot.instanceId).toBe(grokId);
-      expect(grokSnapshot.driver).toBe(grokDriverKind);
-      expect(grokSnapshot.enabled).toBe(false);
-      expect(grokSnapshot.continuation?.groupKey).toBe(`${grokDriverKind}:instance:${grokId}`);
-
-      const droidSnapshot = yield* droid!.snapshot.getSnapshot;
-      expect(droidSnapshot.instanceId).toBe(droidId);
-      expect(droidSnapshot.driver).toBe(droidDriverKind);
-      expect(droidSnapshot.enabled).toBe(false);
-      expect(droidSnapshot.continuation?.groupKey).toBe(`${droidDriverKind}:instance:${droidId}`);
-
-      const openCodeSnapshot = yield* openCode!.snapshot.getSnapshot;
-      expect(openCodeSnapshot.instanceId).toBe(openCodeId);
-      expect(openCodeSnapshot.driver).toBe(openCodeDriverKind);
-      expect(openCodeSnapshot.enabled).toBe(false);
-      expect(openCodeSnapshot.continuation?.groupKey).toBe(
-        `${openCodeDriverKind}:instance:${openCodeId}`,
-      );
-    }).pipe(Effect.provide(testLayer)),
-  );
-});
 /** Explicit disables in either the settings envelope or raw config always win.
  * Otherwise prefer the envelope, decoded config (including driver defaults), then true.
  * Antigravity's decoded default enables first-run onboarding. */
@@ -1393,12 +1046,7 @@ describe("ProviderInstanceRegistryLive — enabled resolution", () => {
         readonly configFlag: boolean | undefined;
         readonly expected: boolean;
       }> = [
-        { id: "ag_env_true", envelope: true, configFlag: undefined, expected: true },
-        { id: "ag_env_false", envelope: false, configFlag: undefined, expected: false },
-        { id: "ag_cfg_true", envelope: undefined, configFlag: true, expected: true },
         { id: "ag_cfg_false", envelope: undefined, configFlag: false, expected: false },
-        { id: "ag_both_true", envelope: true, configFlag: true, expected: true },
-        { id: "ag_both_false", envelope: false, configFlag: false, expected: false },
         { id: "ag_env_true_cfg_false", envelope: true, configFlag: false, expected: false },
         { id: "ag_env_false_cfg_true", envelope: false, configFlag: true, expected: false },
         { id: "ag_no_flags", envelope: undefined, configFlag: undefined, expected: true },

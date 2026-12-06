@@ -61,10 +61,7 @@ import {
 // SCIENT-FORK:END
 // SCIENT-FORK:START — near-full default size and one-time size updates for older profiles.
 import { applyOneTimeMainWindowSizing, nearFullMainWindowSize } from "./scientMainWindowSizing.ts";
-export {
-  resolveOneTimeMainWindowSizeIncrease,
-  resolveOneTimeNearFullMainWindowBounds,
-} from "./scientMainWindowSizing.ts";
+export { resolveOneTimeMainWindowSizeIncrease } from "./scientMainWindowSizing.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — several app windows share one desktop process.
 import {

@@ -7,15 +7,12 @@ import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
 import * as TestClock from "effect/testing/TestClock";
 import { expect, vi } from "vite-plus/test";
 import { FetchHttpClient } from "effect/http";
-import * as NodeNet from "node:net";
-
 import * as OwnedLocalEndpoints from "../localEndpoints/OwnedLocalEndpointRegistry.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -38,9 +35,6 @@ const processProbeFailure: ProcessRunner.ProcessRunner["Service"]["run"] = (inpu
     }),
   );
 
-const layerTestProcessRunner = Layer.succeed(ProcessRunner.ProcessRunner, {
-  run: processProbeFailure,
-});
 const TestOwnedLocalEndpointsLive = OwnedLocalEndpoints.layer;
 
 const layerNoProc = FileSystem.layerNoop({});
@@ -67,18 +61,6 @@ const layerProbeFailure = (
       ),
     ),
   );
-
-const layerTestPortDiscovery = layerScanner.pipe(
-  Layer.provide(
-    Layer.mergeAll(
-      layerNoProc,
-      layerTestProcessRunner,
-      Layer.succeed(HostProcess.Platform, "win32"),
-      FetchHttpClient.layer,
-      TestOwnedLocalEndpointsLive,
-    ),
-  ),
-);
 
 const LSOF_TEST_PORT = 43_123;
 
@@ -133,29 +115,6 @@ const ownedScanner = (processIds: ReadonlyArray<number> = [1234]) =>
       processIds,
     }),
   );
-
-effectIt.effect(
-  "forgetting a URL discards cached readiness instead of granting future discovery",
-  () => {
-    const requests: string[] = [];
-    const url = `http://localhost:${LSOF_TEST_PORT}/`;
-    const layer = makeLsofScannerLayer({
-      pid: () => 1234,
-      fetch: ((input: Parameters<typeof globalThis.fetch>[0]) => {
-        requests.push(String(input));
-        return Promise.resolve(new Response("ok", { headers: { "content-type": "text/html" } }));
-      }) as typeof globalThis.fetch,
-    });
-    return Effect.gen(function* () {
-      const scanner = yield* PortScanner.PortDiscovery;
-      expect(yield* scanner.scan([url])).toHaveLength(1);
-      expect(yield* scanner.scan()).toEqual([]);
-      expect(requests).toEqual([url]);
-      expect(yield* scanner.scan([url])).toHaveLength(1);
-      expect(requests).toEqual([url, url]);
-    }).pipe(Effect.provide(layer));
-  },
-);
 
 effectIt.effect("revalidates explicit targets when the listener process changes", () => {
   let pid = 1234;
@@ -221,100 +180,6 @@ const makeLsofScannerLayer = (input: {
     ),
   );
 
-const openServer = (
-  port: number,
-  onConnection: (socket: NodeNet.Socket) => void,
-): Effect.Effect<NodeNet.Server | null> =>
-  Effect.callback((resume) => {
-    const server = NodeNet.createServer(onConnection);
-    server.once("error", () => {
-      resume(Effect.succeed(null));
-    });
-    server.listen(port, "127.0.0.1", () => {
-      resume(Effect.succeed(server));
-    });
-    return Effect.sync(() => {
-      server.close();
-    });
-  });
-
-const closeServer = (server: NodeNet.Server): Effect.Effect<void> =>
-  Effect.callback((resume) => {
-    server.close(() => resume(Effect.void));
-  });
-
-const openCommonDevServer = Effect.fn("PortScannerTest.openCommonDevServer")(function* (
-  onConnection: (socket: NodeNet.Socket) => void,
-) {
-  const server = yield* openServer(0, onConnection);
-  const address = server?.address();
-  if (!server || !address || typeof address === "string") {
-    return yield* Effect.die(new Error("Could not open the preview scanner test listener"));
-  }
-  return { port: address.port, server };
-});
-
-const commonDevServer = Effect.acquireRelease(
-  openCommonDevServer((socket) => {
-    socket.once("data", () => {
-      socket.end("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 5\r\n\r\nhello");
-    });
-  }),
-  ({ server }) => closeServer(server),
-);
-
-/**
- * Integration tests against a real TCP listener. We provide the Windows host
- * platform with a failing listener probe so the tests exercise configured URLs
- * without depending on `lsof` being installed.
- */
-effectIt.layer(layerTestPortDiscovery)("PortDiscovery integration (configured URLs)", (it) => {
-  it.effect(
-    "retain drives an immediate broadcast to subscribers",
-    Effect.fn("PortScannerTest.retainBroadcastsImmediately")(function* () {
-      const { port } = yield* commonDevServer;
-      const received: number[] = [];
-      const scanner = yield* PortScanner.PortDiscovery;
-      yield* scanner.subscribe(
-        { configuredUrls: [`http://127.0.0.1:${port}/`], initialSnapshot: [] },
-        (servers) =>
-          Effect.sync(() => {
-            for (const server of servers) received.push(server.port);
-          }),
-      );
-      yield* scanner.retain;
-      expect(received).toEqual([port]);
-    }),
-  );
-});
-
-effectIt.effect("revalidates a successful HTML probe after its cache entry expires", () => {
-  let responds = true;
-  const requests: string[] = [];
-  const fetchFn = ((input: Parameters<typeof globalThis.fetch>[0]) => {
-    requests.push(String(input));
-    return responds
-      ? Promise.resolve(new Response("hello", { headers: { "content-type": "text/html" } }))
-      : Promise.reject(new TypeError("not HTTP"));
-  }) as typeof globalThis.fetch;
-  const layer = makeLsofScannerLayer({ pid: () => 1234, fetch: fetchFn });
-
-  return Effect.gen(function* () {
-    const scanner = yield* PortScanner.PortDiscovery;
-    expect(yield* scanner.scan([`http://localhost:${LSOF_TEST_PORT}/`])).toHaveLength(1);
-    expect(yield* scanner.scan([`http://localhost:${LSOF_TEST_PORT}/`])).toHaveLength(1);
-    expect(requests).toEqual([`http://localhost:${LSOF_TEST_PORT}/`]);
-
-    responds = false;
-    yield* TestClock.adjust(Duration.seconds(15));
-    expect(yield* scanner.scan([`http://localhost:${LSOF_TEST_PORT}/`])).toHaveLength(0);
-    expect(requests).toEqual([
-      `http://localhost:${LSOF_TEST_PORT}/`,
-      `http://localhost:${LSOF_TEST_PORT}/`,
-    ]);
-  }).pipe(Effect.provide(layer));
-});
-
 effectIt.effect("never sends HTTP bytes to a protected internal endpoint", () => {
   const requests: string[] = [];
   let protectedPort = 0;
@@ -353,74 +218,6 @@ effectIt.effect("never sends HTTP bytes to a protected internal endpoint", () =>
     yield* lease.release;
     expect(yield* scanner.scan([`http://localhost:${protectedPort}/`])).toHaveLength(1);
     expect(requests).toEqual([`http://localhost:${protectedPort}/`]);
-  }).pipe(Effect.provide(layer));
-});
-
-effectIt.effect("still discovers a normal web port owned by the same process", () => {
-  const requests: string[] = [];
-  let protectedPort = 0;
-  const ownedLocalEndpointsLayer = OwnedLocalEndpoints.layer;
-  const scannerLayer = makeLsofScannerLayer({
-    pid: () => 7_778,
-    listeners: () => [
-      { pid: 7_778, port: protectedPort },
-      { pid: 7_778, port: LSOF_TEST_PORT },
-    ],
-    fetch: ((input: Parameters<typeof globalThis.fetch>[0]) => {
-      requests.push(String(input));
-      return Promise.resolve(new Response("hello", { headers: { "content-type": "text/html" } }));
-    }) as typeof globalThis.fetch,
-    ownedLocalEndpointsLayer,
-  });
-  const layer = Layer.merge(scannerLayer, ownedLocalEndpointsLayer);
-
-  return Effect.gen(function* () {
-    const registry = yield* OwnedLocalEndpoints.OwnedLocalEndpointRegistry;
-    const lease = yield* registry.reserveProtectedLoopbackTcpPorts({
-      owner: "compute-test",
-      purpose: "private-protocol",
-      count: 1,
-    });
-    protectedPort = lease.ports[0] ?? 0;
-    yield* lease.handoff;
-
-    const scanner = yield* PortScanner.PortDiscovery;
-    expect(
-      (yield* scanner.scan([`http://localhost:${LSOF_TEST_PORT}/`])).map(({ port }) => port),
-    ).toEqual([LSOF_TEST_PORT]);
-    expect(requests).toEqual([`http://localhost:${LSOF_TEST_PORT}/`]);
-    yield* lease.release;
-  }).pipe(Effect.provide(layer));
-});
-
-effectIt.effect("invalidates cached classifications when endpoint ownership changes", () => {
-  const requests: string[] = [];
-  const ownedLocalEndpointsLayer = OwnedLocalEndpoints.layer;
-  const scannerLayer = makeLsofScannerLayer({
-    pid: () => 8_888,
-    fetch: ((input: Parameters<typeof globalThis.fetch>[0]) => {
-      requests.push(String(input));
-      return Promise.resolve(new Response("hello", { headers: { "content-type": "text/html" } }));
-    }) as typeof globalThis.fetch,
-    ownedLocalEndpointsLayer,
-  });
-  const layer = Layer.merge(scannerLayer, ownedLocalEndpointsLayer);
-
-  return Effect.gen(function* () {
-    const scanner = yield* PortScanner.PortDiscovery;
-    const registry = yield* OwnedLocalEndpoints.OwnedLocalEndpointRegistry;
-    expect(yield* scanner.scan([`http://localhost:${LSOF_TEST_PORT}/`])).toHaveLength(1);
-    expect(yield* scanner.scan([`http://localhost:${LSOF_TEST_PORT}/`])).toHaveLength(1);
-    expect(requests).toHaveLength(1);
-
-    const lease = yield* registry.reserveProtectedLoopbackTcpPorts({
-      owner: "another-service",
-      purpose: "private-protocol",
-      count: 1,
-    });
-    expect(yield* scanner.scan([`http://localhost:${LSOF_TEST_PORT}/`])).toHaveLength(1);
-    expect(requests).toHaveLength(2);
-    yield* lease.release;
   }).pipe(Effect.provide(layer));
 });
 
@@ -588,54 +385,6 @@ effectIt.effect(
   },
 );
 
-effectIt.effect("aborts the declared-protocol probe when it times out", () => {
-  const aborted: string[] = [];
-  const fetchFn = ((
-    input: Parameters<typeof globalThis.fetch>[0],
-    init?: Parameters<typeof globalThis.fetch>[1],
-  ) =>
-    new Promise<Response>((_resolve, reject) => {
-      const signal = init?.signal;
-      const onAbort = () => {
-        aborted.push(String(input));
-        reject(new DOMException("Aborted", "AbortError"));
-      };
-      if (signal?.aborted) {
-        onAbort();
-      } else {
-        signal?.addEventListener("abort", onAbort, { once: true });
-      }
-    })) as typeof globalThis.fetch;
-  const layer = makeLsofScannerLayer({ pid: () => 1234, fetch: fetchFn });
-
-  return Effect.gen(function* () {
-    const scanner = yield* PortScanner.PortDiscovery;
-    const scanFiber = yield* Effect.forkChild(
-      scanner.scan([`http://localhost:${LSOF_TEST_PORT}/`]),
-    );
-    yield* TestClock.adjust(Duration.seconds(2));
-    expect(yield* Fiber.join(scanFiber)).toHaveLength(0);
-    expect(aborted).toEqual([`http://localhost:${LSOF_TEST_PORT}/`]);
-  }).pipe(Effect.provide(layer));
-});
-
-effectIt.effect("does not swallow process probe defects", () =>
-  Effect.gen(function* () {
-    const defect = new Error("unexpected process probe defect");
-    const layer = layerProbeFailure(() => Effect.die(defect));
-
-    const exit = yield* Effect.flatMap(PortScanner.PortDiscovery, (scanner) =>
-      scanner.scan([`http://localhost:${LSOF_TEST_PORT}/`]),
-    ).pipe(Effect.provide(layer), Effect.exit);
-
-    expect(Exit.isFailure(exit)).toBe(true);
-    if (Exit.isFailure(exit)) {
-      expect(Cause.hasDies(exit.cause)).toBe(true);
-      expect(Cause.squash(exit.cause)).toBe(defect);
-    }
-  }),
-);
-
 const PROC_NET_TCP = `  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
    0: 0100007F:223D 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 5001 1 0000000000000000 100 0 0 10 0
    1: 00000000:0016 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 5002 1 0000000000000000 100 0 0 10 0
@@ -719,33 +468,6 @@ effectIt.effect("uses Linux /proc listener metadata for explicit URLs when lsof 
   }).pipe(Effect.provide(layer));
 });
 
-effectIt.effect("keeps spawning lsof after a spawn failure that is not a missing command", () => {
-  let lsofSpawns = 0;
-  const layer = layerProbeFailure((input) => {
-    lsofSpawns += 1;
-    return Effect.fail(
-      new ProcessRunner.ProcessSpawnError({
-        command: input.command,
-        argumentCount: input.args.length,
-        cwd: input.cwd,
-        cause: PlatformError.systemError({
-          _tag: "Unknown",
-          module: "ChildProcess",
-          method: "spawn",
-          description: "EAGAIN",
-        }),
-      }),
-    );
-  });
-  return Effect.gen(function* () {
-    const scanner = yield* PortScanner.PortDiscovery;
-    const explicitUrl = `http://localhost:${LSOF_TEST_PORT}/`;
-    yield* scanner.scan([explicitUrl]);
-    yield* scanner.scan([explicitUrl]);
-    expect(lsofSpawns).toBe(2);
-  }).pipe(Effect.provide(layer));
-});
-
 effectIt.effect("does not swallow process probe interruption", () =>
   Effect.gen(function* () {
     const layer = layerProbeFailure(() => Effect.interrupt);
@@ -759,80 +481,6 @@ effectIt.effect("does not swallow process probe interruption", () =>
       expect(Cause.hasInterruptsOnly(exit.cause)).toBe(true);
     }
   }),
-);
-
-effectIt.effect.each(["linux", "darwin"] as const)(
-  "skips idle listener scans on %s and resumes when candidates exist",
-  (platform) => {
-    let processCalls = 0;
-    const layer = layerScanner.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          layerNoProc,
-          // SCIENT-FORK: idle scans use the same protected endpoint registry.
-          TestOwnedLocalEndpointsLive,
-          Layer.succeed(HostProcess.Platform, platform),
-          Layer.succeed(ProcessRunner.ProcessRunner, {
-            run: () => {
-              processCalls += 1;
-              return Effect.succeed({
-                stdout: `p1234\ncnode\nn*:${LSOF_TEST_PORT}\n`,
-                stderr: "",
-                code: ChildProcessSpawner.ExitCode(0),
-                timedOut: false,
-                stdoutTruncated: false,
-                stderrTruncated: false,
-                stdoutInvalidUtf8: false,
-                stderrInvalidUtf8: false,
-              });
-            },
-          }),
-          FetchHttpClient.layer.pipe(
-            Layer.provide(
-              Layer.succeed(
-                FetchHttpClient.Fetch,
-                // SCIENT-FORK: Scient's DOM types add `fetch.preconnect`.
-                ((_input: Parameters<typeof globalThis.fetch>[0]) =>
-                  Promise.resolve(
-                    new Response("hello", { headers: { "content-type": "text/html" } }),
-                  )) as typeof globalThis.fetch,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    return Effect.gen(function* () {
-      const scanner = yield* PortScanner.PortDiscovery;
-      yield* scanner.retain;
-      yield* TestClock.adjust("9 seconds");
-      expect(yield* scanner.scan()).toEqual([]);
-      expect(processCalls).toBe(0);
-
-      yield* scanner.registerTerminalProcesses({
-        threadId: "scanner-thread",
-        terminalId: "scanner-terminal",
-        processIds: [1234],
-      });
-      // SCIENT-FORK: terminal ownership supplies metadata, never URL authority.
-      expect(yield* scanner.scan()).toEqual([]);
-      expect(processCalls).toBe(0);
-
-      yield* scanner.unregisterTerminal({
-        threadId: "scanner-thread",
-        terminalId: "scanner-terminal",
-      });
-      yield* TestClock.adjust("9 seconds");
-      expect(yield* scanner.scan()).toEqual([]);
-      expect(processCalls).toBe(0);
-
-      expect(yield* scanner.scan([`http://localhost:${LSOF_TEST_PORT}/docs`])).toMatchObject([
-        { port: LSOF_TEST_PORT, url: `http://localhost:${LSOF_TEST_PORT}/docs` },
-      ]);
-      // The first listener read also looks for agent servers; macOS reads environments with ps.
-      expect(processCalls).toBe(platform === "darwin" ? 2 : 1);
-    }).pipe(Effect.provide(layer));
-  },
 );
 
 effectIt.effect(

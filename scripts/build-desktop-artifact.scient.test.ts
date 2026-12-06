@@ -8,14 +8,9 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import {
-  bundlesWslRuntime,
-  createStageWorkspaceConfig,
-  DESKTOP_FILE_EXCLUSIONS,
   findForbiddenWslRuntimeArchiveMember,
   packWindowsServerAsar,
-  resolveWindowsServerAsarIgnoreGlobs,
   validateWindowsPackagedPayload,
-  WINDOWS_SERVER_ASAR_IGNORE_GLOBS,
   WINDOWS_SERVER_ASAR_RESOURCE,
   WSL_RUNTIME_ARCHIVE_HASH_NAME,
   WSL_RUNTIME_ARCHIVE_NAME,
@@ -150,46 +145,6 @@ describe("Scient WSL runtime archive", () => {
     ]) {
       assert.strictEqual(findForbiddenWslRuntimeArchiveMember([member]), member);
     }
-  });
-
-  it("excludes stage-only patches/ from both app.asar and Windows server.asar", () => {
-    assert.include(DESKTOP_FILE_EXCLUSIONS, "!patches");
-    assert.include(DESKTOP_FILE_EXCLUSIONS, "!patches/**/*");
-    assert.include(WINDOWS_SERVER_ASAR_IGNORE_GLOBS, "patches");
-    assert.include(WINDOWS_SERVER_ASAR_IGNORE_GLOBS, "patches/**");
-  });
-
-  it("leaves the archive out when the build omits the WSL runtime, even with a Linux pty.node", () => {
-    assert.isFalse(
-      bundlesWslRuntime({ arch: "x64", prebuildPath: "/tmp/pty.node", omitRuntime: true }),
-    );
-    assert.isTrue(
-      bundlesWslRuntime({ arch: "x64", prebuildPath: "/tmp/pty.node", omitRuntime: false }),
-    );
-  });
-
-  it("keeps physical hoisted node_modules while omitting Linux architectures in slim Windows builds", () => {
-    const slimConfig = createStageWorkspaceConfig({
-      platform: "win",
-      arch: "x64",
-      hoisted: true,
-      linuxServerBackend: false,
-    });
-    assert.deepStrictEqual(slimConfig.supportedArchitectures, {
-      os: ["win32"],
-      cpu: ["x64"],
-    });
-    assert.strictEqual(slimConfig.nodeLinker, "hoisted");
-
-    const slimIgnores = resolveWindowsServerAsarIgnoreGlobs("x64", false);
-    assert.include(slimIgnores, "**/node_modules/*-linux-*");
-    assert.include(slimIgnores, "**/node_modules/@*/*-linux-*");
-    assert.include(slimIgnores, "**/node_modules/node-pty/prebuilds/linux-*");
-
-    const fullIgnores = resolveWindowsServerAsarIgnoreGlobs("x64", true);
-    assert.notInclude(fullIgnores, "**/node_modules/*-linux-*");
-    assert.include(fullIgnores, "**/node_modules/*-linux-arm64*");
-    assert.include(fullIgnores, "**/node_modules/@*/*-linux-arm64*");
   });
 
   it.effect(

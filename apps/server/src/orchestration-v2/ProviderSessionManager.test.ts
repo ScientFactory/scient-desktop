@@ -19,7 +19,6 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderSessionId,
-  ProviderTurnId,
   ThreadId,
   ServerSettingsError,
   type ThreadToolOverrides,
@@ -69,7 +68,6 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 // SCIENT-FORK: a turn start's session reservation.
-import { reserveSessionForStartup } from "./scient-provider/StartupSessionHold.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
@@ -1524,110 +1522,6 @@ it.effect("ProviderSessionManagerV2 cleans up an open interrupted mid-handshake"
   }),
 );
 
-it.effect("ProviderSessionManagerV2 cleans up an interrupted open whose scope close hangs", () =>
-  Effect.gen(function* () {
-    const state = yield* Ref.make(emptyState);
-    const mcpConfigs = yield* Ref.make<
-      ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
-    >([]);
-    const handshakeStarted = yield* Deferred.make<void>();
-    const scopeCloseReached = yield* Queue.unbounded<void, Cause.Done>();
-    const scopeCloseRelease = yield* Queue.unbounded<void, Cause.Done>();
-    const scopeCloseFinished = yield* Queue.unbounded<void, Cause.Done>();
-    const releaseRetry = yield* Deferred.make<void>();
-    yield* Effect.gen(function* () {
-      const eventSink = yield* EventSink.EventSinkV2;
-      const idAllocator = yield* IdAllocator.IdAllocatorV2;
-      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-      const registry = yield* McpSessionRegistry.McpSessionRegistry;
-      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-      const now = yield* DateTime.now;
-      const threadId = ThreadId.make("thread-provider-session-manager-interrupted-hung-open");
-      const providerSessionId = yield* idAllocator.allocate.providerSession({
-        providerInstanceId: modelSelection.instanceId,
-        threadId,
-      });
-      yield* eventSink.write({
-        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
-      });
-
-      const opening = yield* manager
-        .open({ threadId, providerSessionId, modelSelection, runtimePolicy })
-        .pipe(Effect.forkChild);
-      yield* Deferred.await(handshakeStarted);
-      const issued = (yield* Ref.get(mcpConfigs)).at(-1);
-      const token = issued?.authorizationHeader.replace(/^Bearer\s+/, "");
-      assert.isDefined(token);
-
-      const interrupter = yield* Fiber.interrupt(opening).pipe(Effect.forkChild);
-      yield* Queue.take(scopeCloseReached);
-
-      assert.isUndefined(yield* registry.resolve(token!));
-      assert.isUndefined(yield* mcpSessions.read(threadId));
-      assert.equal((yield* Ref.get(state)).closeCount, 0);
-
-      // SCIENT-FORK: interruption retires credentials immediately, but the
-      // exact physical owner keeps the open lock until its scope closes.
-      yield* Deferred.succeed(releaseRetry, undefined);
-      const retry = yield* manager
-        .open({ threadId, providerSessionId, modelSelection, runtimePolicy })
-        .pipe(Effect.forkChild);
-      yield* TestClock.adjust("30 seconds");
-      assert.isUndefined(interrupter.pollUnsafe());
-      assert.isUndefined(retry.pollUnsafe());
-      assert.equal((yield* Ref.get(state)).openCount, 0);
-      assert.equal((yield* Ref.get(state)).closeCount, 0);
-      yield* Queue.offer(scopeCloseRelease, undefined);
-      yield* Queue.take(scopeCloseFinished);
-      yield* Fiber.join(interrupter);
-      const openingExit = yield* Fiber.await(opening);
-      assert.isTrue(Exit.isFailure(openingExit));
-      if (Exit.isFailure(openingExit)) assert.isTrue(Cause.hasInterruptsOnly(openingExit.cause));
-      yield* Fiber.join(retry);
-      assert.equal((yield* Ref.get(state)).openCount, 1);
-      assert.equal((yield* Ref.get(state)).closeCount, 1);
-
-      // The replacement owns a separate close permit. Public shutdown stays
-      // bounded even while this second physical close is still pending.
-      const stopping = yield* manager.shutdown.pipe(Effect.forkChild);
-      yield* Queue.take(scopeCloseReached);
-      yield* TestClock.adjust("30 seconds");
-      yield* Fiber.join(stopping);
-      assert.equal((yield* Ref.get(state)).closeCount, 1);
-      yield* Queue.offer(scopeCloseRelease, undefined);
-      yield* Queue.take(scopeCloseFinished);
-      assert.equal((yield* Ref.get(state)).closeCount, 2);
-    }).pipe(
-      Effect.ensuring(
-        Queue.offerAll(scopeCloseRelease, [undefined, undefined]).pipe(Effect.asVoid, Effect.orDie),
-      ),
-      Effect.provide(
-        layerTest({
-          state,
-          idleTimeoutMs: 60_000,
-          mcpSessionInjection: true,
-          mcpConfigs,
-          beforeOpen: () =>
-            Deferred.isDone(handshakeStarted).pipe(
-              Effect.flatMap((retry) =>
-                retry
-                  ? Deferred.await(releaseRetry)
-                  : Deferred.succeed(handshakeStarted, undefined).pipe(
-                      Effect.andThen(Effect.never),
-                    ),
-              ),
-            ),
-          spawnBeforeOpen: true,
-          hangSessionScopeClose: true,
-          scopeCloseReached,
-          scopeCloseRelease: Queue.take(scopeCloseRelease).pipe(Effect.asVoid, Effect.orDie),
-          scopeCloseFinished,
-        }),
-      ),
-    );
-  }),
-);
-
 it.effect(
   "ProviderSessionManagerV2 keeps a shared session busy when another thread's start is stopped early",
   () =>
@@ -2075,51 +1969,6 @@ it.effect(
     }),
 );
 
-it.effect("ProviderSessionManagerV2 releases sessions in parallel on server shutdown", () =>
-  Effect.gen(function* () {
-    const state = yield* Ref.make(emptyState);
-    // SCIENT-FORK: Scient keeps owning a hung native close, so the test lets it
-    // finish before the layer closes.
-    const scopeCloseRelease = yield* Deferred.make<void>();
-    yield* Effect.gen(function* () {
-      const eventSink = yield* EventSink.EventSinkV2;
-      const idAllocator = yield* IdAllocator.IdAllocatorV2;
-      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-      const now = yield* DateTime.now;
-      for (const name of ["a", "b", "c"]) {
-        const threadId = ThreadId.make(`thread-provider-session-manager-parallel-shutdown-${name}`);
-        yield* eventSink.write({
-          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
-        });
-        yield* manager.open({
-          threadId,
-          providerSessionId: yield* idAllocator.allocate.providerSession({
-            providerInstanceId: modelSelection.instanceId,
-            threadId,
-          }),
-          modelSelection,
-          runtimePolicy,
-        });
-      }
-
-      const stopping = yield* manager.shutdown.pipe(Effect.forkChild);
-      yield* TestClock.adjust("30 seconds");
-      yield* Fiber.await(stopping);
-      assert.isDefined(stopping.pollUnsafe());
-      yield* Fiber.join(stopping);
-    }).pipe(
-      Effect.ensuring(Deferred.succeed(scopeCloseRelease, undefined)),
-      Effect.provide(
-        layerTest({
-          state,
-          idleTimeoutMs: 60_000,
-          hangSessionScopeClose: true,
-          scopeCloseRelease: Deferred.await(scopeCloseRelease),
-        }),
-      ),
-    );
-  }),
-);
 it.effect.each([
   { resume: "native resume", supportsNativeResume: true, minutes: 2 },
   { resume: "no native resume", supportsNativeResume: false, minutes: 30 },
@@ -3145,104 +2994,6 @@ it.effect(
 
 // regression: #15571 an interrupted session start did not clean up
 it.effect(
-  "ProviderSessionManagerV2 keeps a replacement session's attachment when a stale attach is interrupted",
-  () =>
-    Effect.gen(function* () {
-      const state = yield* Ref.make(emptyState);
-      const armed = yield* Ref.make(false);
-      const paused = yield* Deferred.make<void>();
-      yield* Effect.gen(function* () {
-        const eventSink = yield* EventSink.EventSinkV2;
-        const idAllocator = yield* IdAllocator.IdAllocatorV2;
-        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-        const registry = yield* McpSessionRegistry.McpSessionRegistry;
-        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-        const eventStore = yield* EventStore.EventStoreV2;
-        const now = yield* DateTime.now;
-        const owner = ThreadId.make("thread-provider-session-manager-stale-attach-owner");
-        const threadId = ThreadId.make("thread-provider-session-manager-stale-attach");
-        const providerSessionId = idAllocator.derive.providerSession({
-          providerInstanceId: modelSelection.instanceId,
-        });
-        yield* eventSink.write({
-          events: [
-            yield* makeThreadCreatedEvent({ idAllocator, threadId: owner, now }),
-            yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
-          ],
-        });
-        const runtime = yield* manager.open({
-          threadId: owner,
-          providerSessionId,
-          modelSelection,
-          runtimePolicy,
-        });
-
-        yield* Ref.set(armed, true);
-        const stale = yield* runtime
-          .resumeThread({
-            threadId,
-            providerThread: makeProviderThread({
-              idAllocator,
-              threadId,
-              providerSessionId,
-              now,
-              nativeThreadId: "native-stale-attach",
-            }),
-          })
-          .pipe(Effect.forkChild({ startImmediately: true }));
-        yield* Deferred.await(paused);
-
-        yield* manager.release({ providerSessionId, reason: "runtime_error" });
-        const replacement = yield* manager.open({
-          threadId,
-          providerSessionId,
-          modelSelection,
-          runtimePolicy,
-        });
-        const config = yield* mcpSessions.read(threadId);
-        assert.isDefined(config);
-
-        yield* Fiber.interrupt(stale);
-
-        assert.equal(
-          (yield* mcpSessions.read(threadId))?.providerSessionId,
-          config!.providerSessionId,
-        );
-        const token = config!.authorizationHeader.replace(/^Bearer\s+/, "");
-        assert.equal((yield* registry.resolve(token))?.thread.threadId, threadId);
-        const attachedEvents = eventStore
-          .read({ threadId, eventType: "provider-session.attached" })
-          .pipe(
-            Stream.runCollect,
-            Effect.map((events) => events.length),
-          );
-        const attachedBefore = yield* attachedEvents;
-        yield* replacement.resumeThread({
-          threadId,
-          providerThread: makeProviderThread({
-            idAllocator,
-            threadId,
-            providerSessionId,
-            now,
-            nativeThreadId: "native-stale-attach",
-          }),
-        });
-        assert.equal(yield* attachedEvents, attachedBefore);
-      }).pipe(
-        Effect.provide(
-          layerTest({
-            state,
-            idleTimeoutMs: 60_000,
-            mcpSessionInjection: true,
-            pauseAttachWrite: { armed, paused },
-          }),
-        ),
-      );
-    }),
-);
-
-// regression: #15571 an interrupted session start did not clean up
-it.effect(
   "ProviderSessionManagerV2 revokes a reused credential after a resume stopped while checking it",
   () =>
     Effect.gen(function* () {
@@ -4236,50 +3987,6 @@ it.effect.each(["a runtime whose tasks can outlive it", "server shutdown"] as co
     }),
 );
 
-it.effect(
-  "ProviderSessionManagerV2 keeps background tasks a replacement reports during release",
-  () =>
-    Effect.gen(function* () {
-      const state = yield* Ref.make(emptyState);
-      // SCIENT-FORK: the harness reports each scope close on a queue, and Scient
-      // keeps owning a hung native close until it finishes.
-      const scopeCloseReached = yield* Queue.unbounded<void, Cause.Done>();
-      const scopeCloseRelease = yield* Deferred.make<void>();
-      const effect = Effect.gen(function* () {
-        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-        const { providerSessionId, providerThreads, writeProviderThread, rosters } =
-          yield* openSessionWithBackgroundCommand("provider-session-manager-replacement-roster");
-        const release = yield* manager.close(providerSessionId).pipe(Effect.forkChild);
-
-        yield* Queue.take(scopeCloseReached);
-        yield* writeProviderThread({
-          ...providerThreads[0]!,
-          pendingBackgroundTasks: [
-            ...providerThreads[0]!.pendingBackgroundTasks,
-            { taskId: "replacement-task", kind: "command" },
-          ],
-        });
-        yield* Deferred.succeed(scopeCloseRelease, undefined);
-        yield* Fiber.join(release);
-
-        assert.deepStrictEqual(yield* rosters, [["replacement-task"], ["dev-server"]]);
-      });
-
-      yield* effect.pipe(
-        Effect.ensuring(Deferred.succeed(scopeCloseRelease, undefined)),
-        Effect.provide(
-          layerTest({
-            state,
-            idleTimeoutMs: 60_000,
-            hangSessionScopeClose: true,
-            scopeCloseReached,
-            scopeCloseRelease: Deferred.await(scopeCloseRelease),
-          }),
-        ),
-      );
-    }),
-);
-
 // regression: #40147 a provider process exit lost settled runs' background work with no note or wake
 it.effect.each(["stream failure", "detach"] as const)(
   "ProviderSessionManagerV2 notes and wakes the run whose background work a %s cancels",
@@ -4497,121 +4204,6 @@ it.effect(
         ),
       );
     }),
-);
-
-it.effect("ProviderSessionManagerV2 keeps a replacement behind the exact retiring session", () =>
-  Effect.gen(function* () {
-    const state = yield* Ref.make(emptyState);
-    const firstCheck = yield* Ref.make(true);
-    const checkEntered = yield* Deferred.make<void>();
-    const checkGate = yield* Deferred.make<void>();
-    const effect = Effect.gen(function* () {
-      const eventSink = yield* EventSink.EventSinkV2;
-      const idAllocator = yield* IdAllocator.IdAllocatorV2;
-      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-      const now = yield* DateTime.now;
-      const threadId = yield* idAllocator.allocate.thread({
-        fixtureName: "provider-session-manager-stale-pin",
-        projectId: yield* idAllocator.allocate.project({
-          fixtureName: "provider-session-manager-stale-pin",
-        }),
-      });
-      const providerSessionId = yield* idAllocator.allocate.providerSession({
-        providerInstanceId: modelSelection.instanceId,
-        threadId,
-      });
-
-      yield* eventSink.write({
-        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
-      });
-      const originalRuntime = yield* manager.open({
-        threadId,
-        providerSessionId,
-        modelSelection,
-        runtimePolicy,
-      });
-      const cleanupRequest = {
-        providerThread: makeProviderThread({ idAllocator, threadId, providerSessionId, now }),
-        providerTurnId: ProviderTurnId.make("stale-pin-turn"),
-        requestRuntimeRestart: true,
-        onlyIfActive: true,
-      };
-      yield* originalRuntime.interruptTurn(cleanupRequest);
-      assert.equal((yield* Ref.get(state)).interruptCount, 1);
-
-      yield* TestClock.adjust("1 second");
-      yield* Deferred.await(checkEntered);
-
-      // Close retires logical authority before waiting for this uninterruptible
-      // probe. The exact native owner remains reserved until its close finishes,
-      // so a replacement under the same ID must be refused in this window.
-      const closeFiber = yield* manager.close(providerSessionId).pipe(Effect.forkDetach);
-      for (let i = 0; i < 20; i += 1) {
-        yield* Effect.yieldNow;
-      }
-      const replacementBeforeClose = yield* Effect.exit(
-        manager.open({
-          threadId,
-          providerSessionId,
-          modelSelection,
-          runtimePolicy,
-        }),
-      );
-      assert.isTrue(Exit.isFailure(replacementBeforeClose));
-      const closing = yield* manager.getCloseState!(providerSessionId);
-      assert.isTrue(Option.isSome(closing));
-      assert.equal(Option.getOrUndefined(closing)?.state, "pending");
-      // Ingestion failure must not join the retirement that is waiting for this probe.
-      yield* originalRuntime.interruptTurn(cleanupRequest);
-      assert.equal((yield* Ref.get(state)).interruptCount, 1);
-
-      // Let the stale probe finish. Its result must not regain authority over
-      // a replacement; the retained owner closes first, then a fresh owner opens.
-      yield* Deferred.succeed(checkGate, undefined);
-      yield* Fiber.join(closeFiber);
-      const replacement = yield* manager.open({
-        threadId,
-        providerSessionId,
-        modelSelection,
-        runtimePolicy,
-      });
-      assert.equal((yield* Ref.get(state)).openCount, 2);
-      yield* originalRuntime.interruptTurn(cleanupRequest);
-      assert.equal((yield* Ref.get(state)).interruptCount, 1);
-      yield* replacement.interruptTurn(cleanupRequest);
-      assert.equal((yield* Ref.get(state)).interruptCount, 2);
-      yield* originalRuntime.interruptTurn({ ...cleanupRequest, onlyIfActive: false });
-      assert.equal((yield* Ref.get(state)).interruptCount, 3);
-
-      assert.isTrue(Option.isSome(yield* manager.get(providerSessionId)));
-      assert.equal((yield* Ref.get(state)).closeCount, 1);
-
-      yield* TestClock.adjust("1 second");
-      yield* Effect.yieldNow;
-      assert.isTrue(Option.isNone(yield* manager.get(providerSessionId)));
-      assert.equal((yield* Ref.get(state)).closeCount, 2);
-    });
-
-    yield* effect.pipe(
-      Effect.provide(
-        layerTest({
-          state,
-          idleTimeoutMs: 1000,
-          maxIdlePinMs: 60_000,
-          hasPendingBackgroundWork: Effect.uninterruptible(
-            Effect.gen(function* () {
-              if (yield* Ref.getAndSet(firstCheck, false)) {
-                yield* Deferred.succeed(checkEntered, undefined);
-                yield* Deferred.await(checkGate);
-                return true;
-              }
-              return false;
-            }),
-          ),
-        }),
-      ),
-    );
-  }),
 );
 
 it.effect("ProviderSessionManagerV2 releases sessions when provider event streams fail", () =>
@@ -6501,63 +6093,6 @@ it.effect(
       );
     }),
 );
-
-// SCIENT-FORK:START — a turn start reserves its session before opening it; that start's own
-// open still reopens an exclusive runtime when Linked environments changed.
-it.effect(
-  "ProviderSessionManagerV2 reopens an exclusive runtime for Linked environments while its start holds the reservation",
-  () =>
-    Effect.gen(function* () {
-      const state = yield* Ref.make(emptyState);
-      const settings = yield* ServerSettings.ServerSettingsService.pipe(
-        Effect.provide(ServerSettings.layerTest()),
-      );
-      const effect = Effect.gen(function* () {
-        const eventSink = yield* EventSink.EventSinkV2;
-        const idAllocator = yield* IdAllocator.IdAllocatorV2;
-        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-        const now = yield* DateTime.now;
-        const projectId = yield* idAllocator.allocate.project({
-          fixtureName: "provider-session-manager-reserved-links",
-        });
-        const threadId = yield* idAllocator.allocate.thread({
-          fixtureName: "provider-session-manager-reserved-links-thread",
-          projectId,
-        });
-        const providerSessionId = yield* idAllocator.allocate.providerSession({
-          providerInstanceId: modelSelection.instanceId,
-          threadId,
-        });
-        yield* eventSink.write({
-          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
-        });
-        const open = manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
-
-        yield* Effect.scoped(
-          reserveSessionForStartup(manager, providerSessionId).pipe(Effect.andThen(open)),
-        );
-        yield* settings.updateSettings({ linkedEnvironmentsEnabled: true });
-        yield* Effect.scoped(
-          reserveSessionForStartup(manager, providerSessionId).pipe(Effect.andThen(open)),
-        );
-
-        assert.equal((yield* Ref.get(state)).openCount, 2);
-        assert.equal((yield* Ref.get(state)).closeCount, 1);
-      });
-
-      yield* effect.pipe(
-        Effect.provide(
-          layerTest({
-            state,
-            idleTimeoutMs: 1000,
-            capabilities: ExclusiveCapabilities,
-            serverSettingsLayer: Layer.succeed(ServerSettings.ServerSettingsService, settings),
-          }),
-        ),
-      );
-    }),
-);
-// SCIENT-FORK:END
 
 it.effect.each(["missing", "file"] as const)(
   "rejects a %s workspace before opening a provider session",

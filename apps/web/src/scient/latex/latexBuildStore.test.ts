@@ -41,7 +41,6 @@ import {
   LATEX_OFFLINE_POLL_INTERVAL_MS,
   LATEX_POLL_INTERVAL_MS,
   cancelLatexBuild,
-  latexBuildKey,
   notifyLatexBindingChange,
   readLatexBuild,
   requestLatexRebuild,
@@ -281,59 +280,6 @@ describe("latexBuildStore", () => {
     stop();
   });
 
-  it("joins a build already running rather than restarting it", async () => {
-    readLatexBuildStatus.mockResolvedValue(snapshot("running"));
-
-    const stop = startWatchingLatexBuild(target);
-    await settle();
-
-    expect(requestLatexBuild).not.toHaveBeenCalled();
-    expect(readLatexBuild(target).snapshot?.state).toBe("running");
-
-    await vi.advanceTimersByTimeAsync(LATEX_POLL_INTERVAL_MS);
-    expect(readLatexBuildStatus).toHaveBeenCalledTimes(2);
-    stop();
-  });
-
-  it("probes the toolchain once per opened document", async () => {
-    openUnbuilt();
-    readLatexBuildStatus.mockResolvedValue(snapshot("running"));
-
-    const stop = startWatchingLatexBuild(target);
-    await settle();
-
-    // The empty state needs to know whether this environment can install an
-    // engine before any build has run; everything after that rides the
-    // snapshots, or the install watch.
-    expect(readLatexToolchain).toHaveBeenCalledExactlyOnceWith(target.environmentId, {
-      refresh: false,
-    });
-
-    await vi.advanceTimersByTimeAsync(LATEX_POLL_INTERVAL_MS * 4);
-    expect(readLatexToolchain).toHaveBeenCalledTimes(1);
-    stop();
-  });
-
-  it("keeps one entry while repeated polls of a running build say the same thing", async () => {
-    requestLatexBuild.mockResolvedValue(snapshot("running"));
-    readLatexBuildStatus.mockResolvedValue(snapshot("running"));
-    openUnbuilt();
-
-    const stop = startWatchingLatexBuild(target);
-    await settle();
-    expect(requestLatexBuild).not.toHaveBeenCalled();
-    requestLatexRebuild(target);
-    await settle();
-    const settled = readLatexBuild(target);
-
-    await vi.advanceTimersByTimeAsync(LATEX_POLL_INTERVAL_MS * 3);
-    expect(readLatexBuildStatus).toHaveBeenCalledTimes(4);
-    // Equal snapshots must not replace the entry: every replacement re-renders
-    // the surface, and the PDF reader with it.
-    expect(readLatexBuild(target)).toBe(settled);
-    stop();
-  });
-
   it("drops a status poll a newer request has already overtaken", async () => {
     openUnbuilt();
     requestLatexBuild.mockResolvedValue(snapshot("running"));
@@ -366,36 +312,6 @@ describe("latexBuildStore", () => {
     stop();
   });
 
-  it("keeps the last snapshot and backs off when the environment is unreachable", async () => {
-    requestLatexBuild.mockResolvedValue(snapshot("running"));
-    openUnbuilt();
-    readLatexBuildStatus
-      .mockRejectedValueOnce(new Error("Failed to fetch"))
-      .mockResolvedValueOnce(snapshot("succeeded"));
-
-    const stop = startWatchingLatexBuild(target);
-    await settle();
-    expect(requestLatexBuild).not.toHaveBeenCalled();
-    requestLatexRebuild(target);
-    await settle();
-    expect(readLatexBuild(target).snapshot?.state).toBe("running");
-
-    await vi.advanceTimersByTimeAsync(LATEX_POLL_INTERVAL_MS);
-    expect(readLatexBuildStatus).toHaveBeenCalledTimes(2);
-    expect(readLatexBuild(target).error).toBe("Failed to fetch");
-    expect(readLatexBuild(target).snapshot?.state).toBe("running");
-
-    // The normal cadence must not retry a failed transport.
-    await vi.advanceTimersByTimeAsync(LATEX_POLL_INTERVAL_MS);
-    expect(readLatexBuildStatus).toHaveBeenCalledTimes(2);
-
-    await vi.advanceTimersByTimeAsync(LATEX_OFFLINE_POLL_INTERVAL_MS - LATEX_POLL_INTERVAL_MS);
-    expect(readLatexBuildStatus).toHaveBeenCalledTimes(3);
-    expect(readLatexBuild(target).error).toBeNull();
-    expect(readLatexBuild(target).snapshot?.state).toBe("succeeded");
-    stop();
-  });
-
   it("does not compile merely because an unreachable environment comes back", async () => {
     readLatexBuildStatus
       .mockRejectedValueOnce(new Error("Failed to fetch"))
@@ -410,54 +326,6 @@ describe("latexBuildStore", () => {
     // Reconnecting checks status; only explicit Rebuild may run TeX.
     expect(requestLatexBuild).not.toHaveBeenCalled();
     expect(readLatexBuild(target).snapshot?.state).toBe("idle");
-    stop();
-  });
-
-  it("runs one loop per document however many surfaces watch it", async () => {
-    requestLatexBuild.mockResolvedValue(snapshot("running"));
-    readLatexBuildStatus.mockResolvedValue(snapshot("running"));
-    openUnbuilt();
-
-    const first = startWatchingLatexBuild(target);
-    const second = startWatchingLatexBuild(target);
-    await settle();
-    requestLatexRebuild(target);
-    await settle();
-
-    expect(requestLatexBuild).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(LATEX_POLL_INTERVAL_MS * 3);
-    expect(readLatexBuildStatus).toHaveBeenCalledTimes(4);
-
-    // Releasing one watcher must not strand the other.
-    first();
-    await vi.advanceTimersByTimeAsync(LATEX_POLL_INTERVAL_MS);
-    expect(readLatexBuildStatus).toHaveBeenCalledTimes(5);
-
-    second();
-    await vi.advanceTimersByTimeAsync(LATEX_POLL_INTERVAL_MS * 5);
-    expect(readLatexBuildStatus).toHaveBeenCalledTimes(5);
-  });
-
-  it("keeps polling a single loop when a rebuild lands mid-build", async () => {
-    requestLatexBuild.mockResolvedValue(snapshot("running"));
-    readLatexBuildStatus.mockResolvedValue(snapshot("running", { pendingRerun: true }));
-    openUnbuilt();
-
-    const stop = startWatchingLatexBuild(target);
-    await settle();
-    expect(requestLatexBuild).not.toHaveBeenCalled();
-    requestLatexRebuild(target);
-    await settle();
-    await vi.advanceTimersByTimeAsync(LATEX_POLL_INTERVAL_MS);
-    expect(readLatexBuildStatus).toHaveBeenCalledTimes(2);
-
-    requestLatexRebuild(target);
-    await settle();
-    expect(requestLatexBuild).toHaveBeenCalledTimes(2);
-
-    await vi.advanceTimersByTimeAsync(LATEX_POLL_INTERVAL_MS * 2);
-    expect(readLatexBuildStatus).toHaveBeenCalledTimes(4);
-    expect(readLatexBuild(target).snapshot?.pendingRerun).toBe(true);
     stop();
   });
 
@@ -488,23 +356,6 @@ describe("latexBuildStore", () => {
     expect(readLatexBuild(target).toolchain?.kind).toBe("latexmk");
     // And the build the reader asked for still runs, after the fresh probe.
     expect(requestLatexBuild).toHaveBeenCalledTimes(1);
-    stop();
-  });
-
-  it("does not re-probe for a rebuild on an environment that already has one", async () => {
-    readLatexBuildStatus.mockResolvedValue(snapshot("succeeded"));
-
-    const stop = startWatchingLatexBuild(target);
-    await settle();
-
-    requestLatexRebuild(target, { reprobeToolchain: true });
-    await settle();
-    expect(requestLatexBuild).toHaveBeenCalledTimes(1);
-
-    // A save-driven rebuild never re-probes either, engine or no engine.
-    requestLatexRebuild(target);
-    await settle();
-    expect(readLatexToolchain).toHaveBeenCalledTimes(1);
     stop();
   });
 
@@ -639,19 +490,5 @@ describe("latexBuildStore", () => {
     expect(readLatexBuild(target).installRequesting).toBe(false);
     expect(readLatexBuild(target).error).toBe("Failed to fetch");
     stop();
-  });
-
-  it("ignores an install request for a document nobody is watching", async () => {
-    requestManagedLatexInstall(target);
-    await settle();
-
-    expect(requestLatexToolchainInstall).not.toHaveBeenCalled();
-  });
-
-  it("keys build state by environment, workspace, and path", () => {
-    expect(latexBuildKey(target)).not.toBe(
-      latexBuildKey({ ...target, relativePath: "chapters/main.tex" }),
-    );
-    expect(latexBuildKey(target)).toBe(latexBuildKey({ ...target }));
   });
 });

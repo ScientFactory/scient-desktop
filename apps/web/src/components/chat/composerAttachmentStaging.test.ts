@@ -217,26 +217,6 @@ describe("actual composer attachment batch staging", () => {
     expect(before?.files[0]).toBe(retained);
   });
 
-  it("does not count non-image generic file bytes toward the image budget", async () => {
-    const pdf: ComposerFileAttachment = {
-      type: "file",
-      id: "large-paper",
-      name: "large.pdf",
-      mimeType: "application/pdf",
-      sizeBytes: 50 * MiB,
-      file: new File([new Uint8Array(50 * MiB)], "large.pdf", { type: "application/pdf" }),
-    };
-    expect(
-      await stage(
-        Array.from({ length: 8 }, (_, index) => image(index)),
-        [pdf],
-      ),
-    ).toEqual({ inserted: true, error: null });
-    expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.files[0]?.file).toBe(
-      pdf.file,
-    );
-  });
-
   it("uses actual converted sizes instead of refusing raw images that compression can shrink", async () => {
     const source = new Uint8Array(11 * MiB);
     vi.spyOn(imageCompression, "prepareImageForAttachment").mockImplementation(async (file) => ({

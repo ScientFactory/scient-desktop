@@ -409,7 +409,7 @@ const decodeDeadlines = Schema.decodeUnknownOption(
     ),
   }),
 );
-export const undoDeadlines = Effect.fn("DesktopAccounts.undoDeadlines")(function* (
+const undoDeadlines = Effect.fn("DesktopAccounts.undoDeadlines")(function* (
   raw: unknown,
   event?: AccountsInvokeEvent,
 ) {

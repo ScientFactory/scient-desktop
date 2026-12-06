@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-export const AUTOMATIC_PLACEMENT_KEY = "scient:sidebar:automatic-placement";
+const AUTOMATIC_PLACEMENT_KEY = "scient:sidebar:automatic-placement";
 
 function readEnabled(): boolean {
   try {

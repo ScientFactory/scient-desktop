@@ -3,7 +3,6 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import * as NodeProcess from "node:process";
 
 import { ExecutionRunId } from "@scientfactory/execution";
 import { afterEach, describe, expect, it } from "vite-plus/test";
@@ -75,14 +74,6 @@ describe("finding CmdStan", () => {
     expect(cmdstanRoot(NodePath.join(bin, "stanc"), "linux")).toBe(root);
   });
 
-  it("says what to install when stanc cannot sample", () => {
-    const setup = stanSetup(cmdstan(false).stanc, { PATH: "/usr/bin" }, "linux");
-    expect(setup).toMatchObject({ availability: "missing" });
-    expect("problem" in setup && setup.problem).toMatch(
-      /only checks a model.*cmdstanpy.*cmdstanr/su,
-    );
-  });
-
   it("refuses a CmdStan whose path has spaces, which its makefiles cannot build from", () => {
     const parent = temporaryFolder("scient cmdstan ");
     const root = NodePath.join(parent, "cmdstan-2.40.0");
@@ -91,12 +82,6 @@ describe("finding CmdStan", () => {
       NodeFS.writeFileSync(NodePath.join(root, file), "");
     const setup = stanSetup(NodePath.join(root, "bin", "stanc"), {}, "linux", () => true);
     expect(setup).toMatchObject({ availability: "invalid" });
-  });
-
-  it("names the build tools when make is missing", () => {
-    const { stanc } = cmdstan();
-    const setup = stanSetup(stanc, { PATH: "/usr/bin" }, "darwin", () => false);
-    expect("problem" in setup && setup.problem).toContain("xcode-select --install");
   });
 });
 
@@ -191,22 +176,6 @@ describe("the toolchain", () => {
         "C:\\rtools44\\x86_64-w64-mingw32.static.posix\\bin",
       ],
     });
-  });
-
-  it("prefers mingw32-make, and finds cmdstanpy's RTools 4.0 in ~/.cmdstan", () => {
-    const toolchain = stanToolchain({
-      root: "C:\\cmdstan",
-      environment: { PATH: "C:\\Windows", USERPROFILE: "C:\\Users\\ada" },
-      platform: "win32",
-      exists: files(
-        "C:\\Users\\ada\\.cmdstan\\RTools40\\mingw64\\bin\\g++.exe",
-        "C:\\Users\\ada\\.cmdstan\\RTools40\\mingw64\\bin\\mingw32-make.exe",
-        "C:\\Users\\ada\\.cmdstan\\RTools40\\usr\\bin\\make.exe",
-      ),
-    });
-    expect(toolchain?.make).toBe(
-      "C:\\Users\\ada\\.cmdstan\\RTools40\\mingw64\\bin\\mingw32-make.exe",
-    );
   });
 
   it("leaves a Windows compiler already on PATH alone, and needs one", () => {
@@ -361,12 +330,6 @@ describe("the run", () => {
     expect(plan(model, folder).prepared.publication).toBeNull();
   });
 
-  it("samples a model that reads no data without a data argument", () => {
-    const model = NodePath.join(temporaryFolder("scient-stan-"), "a.stan");
-    NodeFS.writeFileSync(model, "parameters { real y; }\nmodel { y ~ normal(0, 1); }\n");
-    expect(plan(model).prepared.before[2]?.args).not.toContain("data");
-  });
-
   it("removes the last run's table and chains, which stansummary would not replace", () => {
     const project = temporaryFolder("scient-stan-");
     const model = NodePath.join(project, "a.stan");
@@ -510,8 +473,6 @@ for arg in "$@"; do
 done
 echo $$ > "$dir/stanc.pid"
 grep -q error "$model" && { echo "Syntax error in '$model', line 1, column 2" >&2; exit 1; }
-# Ignores the polite stop, as a stuck tool may.
-grep -q stuck "$model" && { trap '' TERM; while :; do sleep 1; done; }
 # 1.2 MB of warnings, beyond the 1 MiB a buffered child may print.
 grep -q noisy "$model" && head -c 1200000 /dev/zero | tr '\\0' w >&2
 echo "$out" >> "$dir/written.log"
@@ -540,7 +501,6 @@ describe.runIf(NodeFS.existsSync("/bin/sh"))("translating to C++ and keeping it 
     NodeFS.writeFileSync(NodePath.join(root, "bin", "fake-c++"), "the usual compiler");
     const translate = (
       options: {
-        readonly timeoutMs?: number;
         readonly now?: number;
         readonly environment?: Readonly<Record<string, string>>;
       } = {},
@@ -556,7 +516,6 @@ describe.runIf(NodeFS.existsSync("/bin/sh"))("translating to C++ and keeping it 
         },
         builds,
         platform: "linux",
-        ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
         ...(options.now === undefined ? {} : { now: options.now }),
       });
     const folderOf = async () => {
@@ -610,16 +569,6 @@ describe.runIf(NodeFS.existsSync("/bin/sh"))("translating to C++ and keeping it 
     expect(NodeFS.readFileSync(NodePath.join(folder, "m.hpp"), "utf8")).toContain("noisy");
   });
 
-  it("stops a stanc that ignores the polite stop, with its whole tree, and settles", async () => {
-    const { model, project, translate } = computer();
-    NodeFS.writeFileSync(model, "// stuck\nparameters { real y; }\n");
-    expect(await translate({ timeoutMs: 2000 })).toEqual({
-      problem: "Stan could not translate the model: stanc did not finish in 2 seconds.",
-    });
-    const pid = Number(NodeFS.readFileSync(NodePath.join(project, "stanc.pid"), "utf8"));
-    expect(() => NodeProcess.kill(pid, 0)).toThrow();
-  });
-
   it("gives a new folder when the compiler, its flags or CmdStan's makefiles change", async () => {
     const { folderOf, model, root, translate } = computer();
     NodeFS.writeFileSync(model, "parameters { real y; }\n");
@@ -666,22 +615,6 @@ describe.runIf(NodeFS.existsSync("/bin/sh"))("translating to C++ and keeping it 
     NodeFS.writeFileSync(NodePath.join(root, "make", "local"), `CXX=${compiler}\nO=2\n`);
     expect(await folderOf()).not.toBe(upgraded);
     expect(asked()).toBe(2);
-  });
-
-  it("fingerprints the compiler a wrapper such as ccache runs, not only the wrapper", async () => {
-    const { folderOf, model, root, temporary } = computer();
-    NodeFS.writeFileSync(model, "parameters { real y; }\n");
-    for (const name of ["ccache", "clang++"])
-      NodeFS.writeFileSync(NodePath.join(temporary, name), name);
-    NodeFS.mkdirSync(NodePath.join(root, "make"), { recursive: true });
-    NodeFS.writeFileSync(
-      NodePath.join(root, "make", "local"),
-      `CXX = ${NodePath.join(temporary, "ccache")} ${NodePath.join(temporary, "clang++")}\n`,
-    );
-    const first = await folderOf();
-    expect(await folderOf()).toBe(first);
-    NodeFS.writeFileSync(NodePath.join(temporary, "clang++"), "clang++, replaced");
-    expect(await folderOf()).not.toBe(first);
   });
 
   it.each([

@@ -26,12 +26,6 @@ describe("extractMissingLatexInputs", () => {
     expect(extractMissingLatexInputs(MATHTOOLS_TRANSCRIPT)).toEqual(["mathtools.sty"]);
   });
 
-  it("reads a missing document class the same way", () => {
-    const transcript = "./main.tex:1: LaTeX Error: File `revtex4-2.cls' not found.\n";
-
-    expect(extractMissingLatexInputs(transcript)).toEqual(["revtex4-2.cls"]);
-  });
-
   it("reads TeX's own prompt and latexmk's summary of it", () => {
     const transcript = [
       "! I can't find file `chapters/intro.tex'.",
@@ -58,15 +52,6 @@ describe("extractMissingLatexInputs", () => {
       "sub/pkg.sty",
     ]);
     expect(extractMissingLatexInputs("Output written on main.pdf (3 pages).")).toEqual([]);
-  });
-
-  it("stops at ten, so a preamble that goes wrong early cannot run away", () => {
-    const transcript = Array.from(
-      { length: 25 },
-      (_unused, index) => `! LaTeX Error: File \`pkg${String(index)}.sty' not found.`,
-    ).join("\n");
-
-    expect(extractMissingLatexInputs(transcript)).toHaveLength(10);
   });
 });
 

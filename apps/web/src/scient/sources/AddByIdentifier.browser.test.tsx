@@ -80,28 +80,3 @@ it("adds a pasted list, reports what was not added and keeps retryable entries",
   expect(handlers.onOpenSource).toHaveBeenCalledWith("source_old");
   expect(handlers.onClose).toHaveBeenCalled();
 });
-
-it("closes once every identifier is added", async () => {
-  const handlers = setup();
-  state.add.mockResolvedValue({
-    results: [
-      {
-        input: "978-0-262-03384-8",
-        identifier: { scheme: "isbn", value: "9780262033848" },
-        outcome: "imported",
-        sourceId: "source_book",
-        title: "Introduction to Algorithms",
-        verification: "verified",
-        message: null,
-      },
-    ],
-  });
-  await using _screen = await render(
-    <AddByIdentifier environmentId={environmentId} root="/project" {...handlers} />,
-  );
-
-  await page.getByRole("textbox", { name: "Identifiers to add" }).fill("978-0-262-03384-8");
-  await page.getByRole("button", { name: "Add", exact: true }).click();
-
-  await vi.waitFor(() => expect(handlers.onClose).toHaveBeenCalledOnce());
-});

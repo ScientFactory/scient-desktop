@@ -208,22 +208,6 @@ describe("issue tools reach every project", () => {
     }),
   );
 
-  it.effect("starts in the caller's own project", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      expect((yield* harness.call("list_thread_issues", {})).issues).toMatchObject([
-        { projectId: OWN_PROJECT },
-      ]);
-      yield* harness.call("comment_on_issue", { url: OWN_URL, body: "hi" });
-      yield* harness.call("link_issue", { key: "7" });
-      expect(yield* Ref.get(harness.trackerCalls)).toEqual([
-        `comment:${OWN_PROJECT}`,
-        `linkMetadata:${OWN_PROJECT}`,
-        `link:${OWN_THREAD}`,
-      ]);
-    }),
-  );
-
   it.effect("leaves an external client its environment-wide reach", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();

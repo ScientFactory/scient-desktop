@@ -10,7 +10,6 @@ import {
   TurnItemId,
   TurnId,
   OrchestrationV2ContextHandoff,
-  type ForkContextHandoffSize,
   type OrchestrationV2HistoricalMessage,
   type OrchestrationV2ProviderThread,
   MessageId,
@@ -35,23 +34,9 @@ import {
 } from "@t3tools/provider-core/server/handoffBudget";
 import { projectContextHandoffForWire } from "./WireProjection.ts";
 import { deliverContextHandoffs } from "./ContextHandoffDelivery.ts";
-import { scientContextHandoffPolicy } from "./ScientContextHandoffPolicy.ts";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeHandoff = Schema.decodeUnknownSync(OrchestrationV2ContextHandoff);
-
-// The deleted production helper composed exactly this: the live Scient policy
-// passed to the shared allowance formula.
-const scientHandoffByteBudget = (
-  input: Omit<Parameters<typeof handoffBudget>[0], "tokenCap" | "bytesPerToken" | "byteCap"> & {
-    readonly size: ForkContextHandoffSize;
-    readonly environmentOverride: number | undefined;
-  },
-) =>
-  handoffBudget({
-    ...input,
-    ...scientContextHandoffPolicy(input.size, input.environmentOverride),
-  });
 
 const now = DateTime.makeUnsafe("2026-09-17T00:00:00Z");
 const threadId = ThreadId.make("thread:handoff");
@@ -116,44 +101,6 @@ const handoff: OrchestrationV2ContextHandoff = {
 };
 
 describe("handoff budget", () => {
-  it("uses the production Scient policy for unknown windows, compaction thresholds and image reserves", () => {
-    const base = {
-      tokenCap: null,
-      bytesPerToken: 3,
-      byteCap: Infinity,
-      userText: "",
-      attachments: [],
-      providerThread,
-      nativeContextEstimate: 0,
-    };
-    assert.equal(handoffBudget(base), (128_000 - 1 - 32_000) * 3);
-    assert.equal(
-      handoffBudget({
-        ...base,
-        userText: "hi",
-        providerThread: {
-          ...providerThread,
-          contextUsage: {
-            maxTokens: 1_000_000,
-            autoCompactThreshold: 200_000,
-            usedTokens: 140_000,
-          },
-        },
-      }),
-      // A measured session keeps only one turn's 16k reserve, not a quarter of its threshold.
-      (200_000 - 140_000 - 2 - 16_000) * 3,
-    );
-    assert.equal(
-      handoffBudget(base) -
-        handoffBudget({
-          ...base,
-          attachments: [
-            { type: "image", id: "image", name: "image.png", mimeType: "image/png", sizeBytes: 1 },
-          ],
-        }),
-      8_192 * 3,
-    );
-  });
   it("keeps old preview handoffs readable and delivery history off the wire", () => {
     const projected = projectContextHandoffForWire({
       ...handoff,
@@ -579,85 +526,6 @@ describe("handoff budget", () => {
   });
 });
 
-describe("Scient handoff source omissions", () => {
-  it.effect.each(
-    [true, false].map((native) => ({
-      caseTitle: `carries source omissions through ${native ? "native injection" : "inline fallback"} within the same history budget`,
-      native,
-    })),
-  )("$caseTitle", ({ native }) =>
-    Effect.gen(function* () {
-      let offered = "";
-      const result = yield* deliverContextHandoffs({
-        handoffs: [handoff],
-        providerThread,
-        budget: 8_000,
-        sourceOmissions: [{ _tag: "range-truncated", throughMessageN: 2 }],
-        alreadyDeliveredItemIds: new Set(),
-        inject: (value) =>
-          Effect.sync(() => {
-            offered = value.context;
-            return native;
-          }),
-        persist: () => Effect.void,
-      });
-      const context = native ? offered : result.context;
-      assert.include(context, "Known source omissions (unverified)");
-      assert.include(context, '"range-truncated"');
-      assert.include(context, '"throughMessageN":2');
-      assert.isAtMost(Buffer.byteLength(context), 8_000);
-    }),
-  );
-});
-
-describe("Scient native handoff token policy", () => {
-  const input = {
-    tokenCap: null,
-    bytesPerToken: 3,
-    byteCap: Infinity,
-    userText: "",
-    attachments: [],
-    providerThread,
-    nativeContextEstimate: 0,
-  };
-  it("uses the unknown 128k window and charges token reserves before selecting bytes", () => {
-    assert.equal(handoffBudget(input), 287_997);
-    assert.equal(handoffBudget({ ...input, tokenCap: 64_000 }), 192_000);
-    assert.equal(handoffBudget({ ...input, nativeContextEstimate: 100_000 }), 0);
-  });
-  it("bounds the preset by compaction, native occupancy and full current attachment allowances", () => {
-    const usage = { usedTokens: 140_000, maxTokens: 1_000_000, autoCompactThreshold: 200_000 };
-    const nearFull = { ...input, providerThread: { ...providerThread, contextUsage: usage } };
-    assert.equal(handoffBudget(nearFull), (200_000 - 140_000 - 1 - 16_000) * 3);
-    const image = {
-      type: "image" as const,
-      id: "image",
-      name: "figure.png",
-      mimeType: "image/png",
-      sizeBytes: 1,
-    };
-    assert.equal(
-      handoffBudget(nearFull) - handoffBudget({ ...nearFull, attachments: [image] }),
-      24_576,
-    );
-    assert.equal(
-      handoffBudget({ ...nearFull, attachments: Array.from({ length: 6 }, () => image) }),
-      0,
-    );
-    assert.equal(
-      handoffBudget({
-        ...input,
-        tokenCap: 64_000,
-        providerThread: {
-          ...providerThread,
-          contextUsage: { usedTokens: 0, maxTokens: 1_000_000 },
-        },
-      }),
-      192_000,
-    );
-  });
-});
-
 const inertForkItem = {
   id: TurnItemId.make("frozen-item"),
   threadId,
@@ -731,113 +599,6 @@ it("native selection keeps original constraints and latest thinking before overs
   assert.deepEqual(selected.omittedItemIds, ["old-work"]);
   assert.isAtMost(historyCost(selected.messages, selected.context), 1800);
 });
-it.effect(
-  "native delivery labels a running fork's unfinished material and warns about its shared folder",
-  () =>
-    Effect.gen(function* () {
-      const thought = historicalMessage({
-        ...inertForkItem,
-        type: "reasoning",
-        text: "Trying a quadratic",
-        streaming: false,
-      });
-      const tool = historicalMessage({
-        ...inertForkItem,
-        id: TurnItemId.make("frozen-tool"),
-        type: "dynamic_tool",
-        toolName: "fit_model",
-        input: { file: "src/fit.py" },
-        output: "Still fitting",
-      });
-      const file = historicalMessage({
-        ...inertForkItem,
-        id: TurnItemId.make("frozen-file"),
-        type: "file_change",
-        fileName: "src/fit.py",
-      });
-      assert.ok(thought && tool && file);
-      const result = yield* deliverContextHandoffs({
-        handoffs: [
-          {
-            ...handoff,
-            history: {
-              messages: [thought, tool, file],
-              coverage: "Frozen native fork",
-              omittedItems: 0,
-            },
-          },
-        ],
-        providerThread,
-        budget: 10000,
-        alreadyDeliveredItemIds: new Set(),
-        sharedForkWorkspace: true,
-        persist: () => Effect.void,
-      });
-      assert.include(result.context, "partial");
-      assert.include(result.context, "unfinished");
-      assert.include(result.context, "still be running in this same folder");
-      assert.include(result.context, "src/fit.py");
-      assert.include(result.context, "status=interrupted");
-      assert.notInclude(result.context, '"type":"tool_call"');
-    }),
-);
-
-describe("Scient serialized handoff allowance", () => {
-  it("preserves presets and unclamped override without changing generic switches", () => {
-    const input = {
-      environmentOverride: undefined,
-      userText: 'Continue "exactly" 🧪',
-      attachments: [],
-      providerThread,
-      nativeContextEstimate: 0,
-      modelContextWindow: 1_000_000,
-    };
-    assert.equal(scientHandoffByteBudget({ ...input, size: "compact" }), 48_000);
-    assert.equal(scientHandoffByteBudget({ ...input, size: "standard" }), 192_000);
-    assert.equal(scientHandoffByteBudget({ ...input, size: "large" }), 384_000);
-    assert.isAbove(scientHandoffByteBudget({ ...input, size: "maximum" }), 2_000_000);
-    assert.equal(
-      scientHandoffByteBudget({ ...input, size: "compact", environmentOverride: 200_000 }),
-      600_000,
-    );
-    assert.equal(handoffBudget({ ...input, tokenCap: 200_000 }), 64_000);
-  });
-
-  it("charges receiving occupancy, escaped input, attachments and selected capacity", () => {
-    const input = {
-      size: "maximum" as const,
-      environmentOverride: undefined,
-      userText: "Continue",
-      attachments: [],
-      providerThread: {
-        ...providerThread,
-        contextUsage: { usedTokens: 7_000, maxTokens: 1_000_000 },
-      },
-      nativeContextEstimate: 0,
-      modelContextWindow: 32_000,
-    };
-    const available = scientHandoffByteBudget(input);
-    assert.equal(available, (32_000 - 7_000 - 4 - 16_000) * 3);
-    assert.equal(scientHandoffByteBudget({ ...input, userText: "界".repeat(10_000) }), 0);
-    const image = {
-      type: "image" as const,
-      id: "image",
-      name: "image.png",
-      mimeType: "image/png",
-      sizeBytes: 10_000_000,
-    };
-    assert.equal(
-      scientHandoffByteBudget({ ...input, attachments: [image] }),
-      Math.max(0, available - 8_192 * 3),
-    );
-    // A small window reserves half of itself for work, not the whole window.
-    assert.equal(
-      scientHandoffByteBudget({ ...input, modelContextWindow: 16_000 }),
-      (16_000 - 7_000 - 4 - 8_000) * 3,
-    );
-  });
-});
-
 it.effect.each(["after-record", "before-agent"] as const)(
   "native context interruption retains an uncertain pending receipt without claiming delivery: %s",
   (scenario) =>

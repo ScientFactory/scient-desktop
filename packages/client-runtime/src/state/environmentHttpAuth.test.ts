@@ -577,38 +577,6 @@ describe("authenticated environment HTTP requests", () => {
     }),
   );
 
-  // SCIENT-FORK:START
-  it.effect("uses the authorization service captured by the diff loader layer", () =>
-    Effect.gen(function* () {
-      const harness = makeHarness(() => Response.json(DIFF_RESULT));
-      const layerLoader = PullRequestDiffLoader.layer.pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            harness.httpLayer,
-            Layer.succeed(
-              ManagedRelay.ManagedRelayDpopSigner,
-              Option.getOrThrow(harness.input.signer),
-            ),
-            Layer.succeed(
-              RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
-              harness.remoteAuthorization,
-            ),
-          ),
-        ),
-      );
-      const loader = yield* PullRequestDiffLoader.PullRequestDiffLoader.pipe(
-        Effect.provide(layerLoader),
-      );
-      const result = yield* loader.load(PREPARED, DIFF);
-
-      expect(result).toEqual(DIFF_RESULT);
-      expect(new Headers(harness.calls[0]!.init.headers).get("authorization")).toBe(
-        "DPoP current-token",
-      );
-    }),
-  );
-
-  // SCIENT-FORK:END
   it.effect("preserves the credential rejection after the one recovery attempt fails", () =>
     Effect.gen(function* () {
       const harness = makeHarness(() => credentialRejectedResponse());

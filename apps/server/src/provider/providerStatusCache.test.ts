@@ -2,7 +2,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   defaultInstanceIdForDriver,
   ProviderDriverKind,
-  ProviderInstanceId,
   type ServerProvider,
   ServerProvider as ServerProviderSchema,
 } from "@t3tools/contracts";
@@ -15,7 +14,6 @@ import * as Schema from "effect/Schema";
 
 import {
   hydrateCachedProvider,
-  orderProviderSnapshots,
   readProviderStatusCache,
   writeProviderStatusCache,
 } from "./providerStatusCache.ts";
@@ -27,34 +25,6 @@ const CLAUDE_AGENT_DRIVER = ProviderDriverKind.make("claudeAgent");
 const providerSnapshotJson = Schema.fromJsonString(ServerProviderSchema);
 const decodeProviderSnapshotJson = Schema.decodeUnknownEffect(providerSnapshotJson);
 const encodeProviderSnapshotJson = Schema.encodeEffect(providerSnapshotJson);
-
-it("orders provider snapshots canonically and keeps custom instances stable", () => {
-  const antigravity = ProviderDriverKind.make("antigravity");
-  const providers = [
-    makeProvider(ProviderDriverKind.make("zeta")),
-    makeProvider(antigravity, { instanceId: ProviderInstanceId.make("antigravity_work") }),
-    makeProvider(ProviderDriverKind.make("cursor")),
-    makeProvider(antigravity, { instanceId: ProviderInstanceId.make("antigravity_personal") }),
-    makeProvider(ProviderDriverKind.make("codex")),
-    makeProvider(antigravity),
-    makeProvider(ProviderDriverKind.make("alpha")),
-    makeProvider(ProviderDriverKind.make("claudeAgent")),
-  ];
-
-  assert.deepStrictEqual(
-    orderProviderSnapshots(providers).map((provider) => provider.instanceId),
-    [
-      "codex",
-      "claudeAgent",
-      "antigravity",
-      "antigravity_work",
-      "antigravity_personal",
-      "cursor",
-      "alpha",
-      "zeta",
-    ],
-  );
-});
 
 const makeProvider = (
   provider: ProviderDriverKind,

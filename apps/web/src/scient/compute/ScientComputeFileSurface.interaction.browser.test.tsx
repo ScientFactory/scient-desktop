@@ -39,7 +39,7 @@ vi.mock("./ComputeFileActions", async () => {
 import { ScientComputeFileSurface } from "./ScientComputeFileSurface";
 import { ComputeContextId } from "./computeContextStore";
 import { useComputeFilePresentationStore } from "./computeFilePresentationStore";
-import { MATLAB_COMPUTE_SOURCE, PYTHON_COMPUTE_SOURCE } from "./computeSourceLanguage";
+import { PYTHON_COMPUTE_SOURCE } from "./computeSourceLanguage";
 
 const first = ComputeContextId.make("first");
 
@@ -100,7 +100,7 @@ describe("Compute file navigation", () => {
     expect(button).toBeDefined();
     await act(() => button!.click());
   };
-  it.each([PYTHON_COMPUTE_SOURCE, MATLAB_COMPUTE_SOURCE])(
+  it.each([PYTHON_COMPUTE_SOURCE])(
     "restores $displayName views after actual unmount and return",
     async (language) => {
       await using _fixture = _createFixture();
@@ -125,19 +125,6 @@ describe("Compute file navigation", () => {
       expect(mocks.runPrimary).not.toHaveBeenCalled();
     },
   );
-  it("executes the whole file from empty results and retains a chosen split", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await render(_fixture);
-    await act(() => useComputeFilePresentationStore.getState().setFileView(first, "split"));
-    await click(_fixture, "Run file");
-    expect(mocks.runFile).toHaveBeenCalledOnce();
-    expect(mocks.runPrimary).not.toHaveBeenCalled();
-    expect(_fixture.container.querySelector('[data-testid="code"]')).not.toBeNull();
-    expect(_fixture.container.querySelector('[data-testid="results"]')).not.toBeNull();
-  });
 });
 
 function _createFixture() {

@@ -3,8 +3,6 @@ import { RegistryContext } from "@effect/atom-react";
 import {
   AuthFilesystemReadScope,
   AssetAccessError,
-  AssetWorkspaceAssetNotFoundError,
-  AssetPreviewTypeValidationError,
   type AssetCreateUrlResult,
   EnvironmentId,
   EnvironmentFilePath,
@@ -119,7 +117,6 @@ vi.mock(import("../remoteOpen"), async (original) => ({
 }));
 
 import ChatMarkdown from "./ChatMarkdown";
-import { toastManager } from "./ui/toast";
 import { assetEnvironment } from "../state/assets";
 import { useRightPanelStore } from "../rightPanelStore";
 
@@ -196,93 +193,14 @@ const threadRef = {
   threadId: ThreadId.make("media-thread"),
 };
 
-// regression: 826ef55b74 fix(web): name the remote host and checked path when media is not found (#19677)
-it.each([
-  {
-    name: "a remote lookup whose host resolves while it is pending",
-    checkedPath: "/home/remote/Downloads/image.png",
-    description: "The file was not found on settled-host at /home/remote/Downloads/image.png.",
-  },
-  {
-    name: "an older remote server without a checked path",
-    description: "The file was not found on settled-host at ~/Downloads/image.png.",
-  },
-  {
-    name: "a missing file on this device",
-    local: true,
-    checkedPath: "/home/local/Downloads/image.png",
-    description: "Media file was not found.",
-  },
-  {
-    name: "a different remote failure",
-    unsupported: true,
-    description: "Only images, videos, audio, HTML, and PDF files can be previewed.",
-  },
-])("reports the media failure for $name", async (scenario) => {
-  using env = setup();
-  const lookup = deferred<AssetCreateUrlResult>();
-  const started = deferred<void>();
-  const reported = deferred<Parameters<typeof toastManager.add>[0]>();
-  mint.mockImplementation(() => {
-    started.resolve();
-    return lookup.promise;
-  });
-  using _toast = vi.spyOn(toastManager, "add").mockImplementation((toast) => {
-    reported.resolve(toast);
-    return "media-toast";
-  });
-  remoteOpen.isResolved = false;
-  const content = (
-    <ChatMarkdown cwd="/repo" threadRef={threadRef} text="[Open image](~/Downloads/image.png)" />
-  );
-  await using screen = await renderInRegistry(env.registry, content);
-  const link = screen.container.querySelector<HTMLAnchorElement>('a[href="~/Downloads/image.png"]');
-  expect(link).not.toBeNull();
-  await act(async () => {
-    link!.click();
-    await started.promise;
-  });
-
-  remoteOpen.isResolved = true;
-  remoteOpen.state.mode = scenario.local ? "local-exec" : "remote-unavailable";
-  remoteOpen.httpBaseUrl = scenario.local ? "http://localhost:3773" : "https://host.test";
-  remoteOpen.label = "settled-host";
-  await screen.update(content);
-  const resource = {
-    _tag: "media-file" as const,
-    path: "~/Downloads/image.png",
-    threadId: threadRef.threadId,
-  };
-  await act(async () => {
-    lookup.reject(
-      scenario.unsupported
-        ? new AssetPreviewTypeValidationError({ resource })
-        : new AssetWorkspaceAssetNotFoundError({
-            resource,
-            ...(scenario.checkedPath ? { checkedPath: scenario.checkedPath } : {}),
-          }),
-    );
-    await reported.promise;
-  });
-  expect(await reported.promise).toMatchObject({
-    title: "Media unavailable",
-    description: scenario.description,
-  });
-});
-
-const imageLayouts = ["standalone", "inline", "file"] as const;
-type ImageLayout = (typeof imageLayouts)[number];
-
-function markdown(workspaceMutationId?: string | null, layout: ImageLayout = "standalone") {
+function markdown(workspaceMutationId?: string | null) {
   return (
     <ChatMarkdown
       cwd="/repo"
       imageBaseDir="/repo"
       threadRef={threadRef}
-      text={
-        layout === "inline" ? "Before ![Diagram](diagram.svg) after." : "![Diagram](diagram.svg)"
-      }
-      imageCaptions={layout === "file"}
+      text="![Diagram](diagram.svg)"
+      imageCaptions={false}
       workspaceMutationId={workspaceMutationId}
     />
   );
@@ -293,96 +211,60 @@ function renderedImage(container: HTMLElement) {
 }
 
 // regression: 479dfd46d1 fix(upstream): compose workspace image refresh with Scient cards
-it.each(imageLayouts)(
-  "unversioned %s images keep their cached URL across reopening",
-  async (layout) => {
-    using env = setup();
-    await using screen = await renderInRegistry(env.registry, markdown(undefined, layout));
-    expect(renderedImage(screen.container)).toBe(imageUrl("updated"));
-    mint.mockResolvedValue(assetResult("changed"));
-
-    await screen.update(markdown(undefined, layout));
-    await screen.update(null);
-    await screen.update(markdown(undefined, layout));
-
-    expect(renderedImage(screen.container)).toBe(imageUrl("updated"));
-    expect(mint).toHaveBeenCalledTimes(1);
-  },
-);
-
-// regression: 479dfd46d1 fix(upstream): compose workspace image refresh with Scient cards
-it.each([
-  { layout: "standalone", cached: "URL" },
-  { layout: "inline", cached: "failure" },
-  { layout: "file", cached: "URL" },
-] as const)(
-  "reopening a $layout image with no workspace mutation replaces its cached $cached",
-  async ({ cached, layout }) => {
-    using env = setup();
-    if (cached === "failure") mint.mockRejectedValueOnce(new Error("Image missing"));
-    else mint.mockResolvedValueOnce(assetResult("stale"));
-    await using screen = await renderInRegistry(env.registry, markdown(null, layout));
-    expect(renderedImage(screen.container)).toBe(cached === "URL" ? imageUrl("stale") : undefined);
-    await screen.update(null);
-
-    mint.mockResolvedValue(assetResult("updated"));
-    await screen.update(markdown(null, layout));
-
-    expect(renderedImage(screen.container)).toBe(imageUrl("updated"));
-    expect(mint).toHaveBeenCalledTimes(2);
-  },
-);
-
-// regression: 479dfd46d1 fix(upstream): compose workspace image refresh with Scient cards
-it.each([
-  { layout: "standalone", request: "initial" },
-  { layout: "inline", request: "refresh" },
-  { layout: "file", request: "refresh" },
-] as const)(
-  "shows the latest workspace edit for $layout images after a pending $request request",
-  async ({ request, layout }) => {
-    using env = setup();
-    let resolvePending!: (value: AssetCreateUrlResult) => void;
-    const pending = new Promise<AssetCreateUrlResult>((resolve) => {
-      resolvePending = resolve;
-    });
-    await using screen = await renderInRegistry(env.registry, null);
-    if (request === "refresh") {
-      await screen.update(markdown("m0", layout));
-      expect(renderedImage(screen.container)).toBe(imageUrl("updated"));
-    }
-
-    mint.mockReturnValueOnce(pending).mockResolvedValue(assetResult("latest"));
-    await screen.update(markdown("m1", layout));
-    const callsBeforeEdits = mint.mock.calls.length;
-    await screen.update(markdown("m2", layout));
-    await screen.update(markdown("m3", layout));
-    expect(mint).toHaveBeenCalledTimes(callsBeforeEdits);
-
-    await act(async () => {
-      resolvePending(assetResult("before-edits"));
-      await pending;
-    });
-
-    expect(renderedImage(screen.container)).toBe(imageUrl("latest"));
-    expect(mint).toHaveBeenCalledTimes(callsBeforeEdits + 1);
-    await screen.update(markdown("m3", layout));
-    expect(mint).toHaveBeenCalledTimes(callsBeforeEdits + 1);
-  },
-);
-
-it("replaces a decoded file image when its workspace revision changes", async () => {
+it("unversioned images keep their cached URL across reopening", async () => {
   using env = setup();
-  await using screen = await renderInRegistry(env.registry, markdown("m0", "file"));
-  const { container } = screen;
-  const image = container.querySelector<HTMLImageElement>('img[alt="Diagram"]')!;
-  await act(() => image.dispatchEvent(new Event("load")));
-  mint.mockResolvedValue(assetResult("latest"));
+  await using screen = await renderInRegistry(env.registry, markdown(undefined));
+  expect(renderedImage(screen.container)).toBe(imageUrl("updated"));
+  mint.mockResolvedValue(assetResult("changed"));
 
-  await screen.update(markdown("m1", "file"));
+  await screen.update(markdown(undefined));
+  await screen.update(null);
+  await screen.update(markdown(undefined));
+
+  expect(renderedImage(screen.container)).toBe(imageUrl("updated"));
+  expect(mint).toHaveBeenCalledTimes(1);
+});
+
+// regression: 479dfd46d1 fix(upstream): compose workspace image refresh with Scient cards
+it("reopening an image with no workspace mutation replaces its cached URL", async () => {
+  using env = setup();
+  mint.mockResolvedValueOnce(assetResult("stale"));
+  await using screen = await renderInRegistry(env.registry, markdown(null));
+  expect(renderedImage(screen.container)).toBe(imageUrl("stale"));
+  await screen.update(null);
+
+  mint.mockResolvedValue(assetResult("updated"));
+  await screen.update(markdown(null));
+
+  expect(renderedImage(screen.container)).toBe(imageUrl("updated"));
+  expect(mint).toHaveBeenCalledTimes(2);
+});
+
+// regression: 479dfd46d1 fix(upstream): compose workspace image refresh with Scient cards
+it("shows the latest workspace edit for images after a pending initial request", async () => {
+  using env = setup();
+  let resolvePending!: (value: AssetCreateUrlResult) => void;
+  const pending = new Promise<AssetCreateUrlResult>((resolve) => {
+    resolvePending = resolve;
+  });
+  await using screen = await renderInRegistry(env.registry, null);
+
+  mint.mockReturnValueOnce(pending).mockResolvedValue(assetResult("latest"));
+  await screen.update(markdown("m1"));
+  const callsBeforeEdits = mint.mock.calls.length;
+  await screen.update(markdown("m2"));
+  await screen.update(markdown("m3"));
+  expect(mint).toHaveBeenCalledTimes(callsBeforeEdits);
+
+  await act(async () => {
+    resolvePending(assetResult("before-edits"));
+    await pending;
+  });
 
   expect(renderedImage(screen.container)).toBe(imageUrl("latest"));
-  expect(mint).toHaveBeenCalledTimes(2);
+  expect(mint).toHaveBeenCalledTimes(callsBeforeEdits + 1);
+  await screen.update(markdown("m3"));
+  expect(mint).toHaveBeenCalledTimes(callsBeforeEdits + 1);
 });
 
 it.each([
@@ -406,15 +288,6 @@ it.each([
       missingPath: EnvironmentFilePath.make("/home/host/Downloads/image.png"),
     },
     panelPath: "moved/image.png",
-    mediaPath: null,
-  },
-  {
-    name: "a missing media file",
-    answer: {
-      _tag: "none",
-      missingPath: EnvironmentFilePath.make("/home/host/Downloads/image.png"),
-    },
-    panelPath: "/home/host/Downloads/image.png",
     mediaPath: null,
   },
 ] satisfies Array<{

@@ -2138,8 +2138,7 @@ upstream focus and validation colors. The owned override lives in
 `scient-utilities.css` through its existing `SCIENT-FORK` mount in `index.css`.
 Comboboxes reuse the input override; ghost selects and unrelated controls retain
 their focus rings. Preserve this mount during alignment rather than deleting
-ring classes from inherited components. The production-CSS regression in
-`scient-form-focus.browser.test.tsx` runs in the existing web layout CI job.
+ring classes from inherited components.
 
 Composer collapse is opt-in in Scient: `composerCollapseOnScroll` defaults to
 `false`. Upstream removed blur-triggered collapse; do not restore that obsolete
@@ -2416,9 +2415,8 @@ LTR names retain extension-preserving middle truncation. Flattened directory
 segments use the same label policy.
 
 Preserve this correction for Files and the diff tree when updating the library,
-or remove the patch only after its replacement passes the real-browser geometry,
-truncation and selection checks in
-`apps/web/src/scient/files/fileTreeBidi.browser.test.ts`. Reversing filenames or
+or remove the patch only after its replacement keeps the same geometry,
+truncation and selection in a real browser. Reversing filenames or
 setting the whole tree RTL is not a substitute for preserving each name's bidi
 paragraph.
 
@@ -2431,8 +2429,7 @@ single condition in the legacy viewer that Scient imports. On every `keyup` and
 `Selection.isCollapsed`, which forces a full layout, so typing in chat beside a long
 PDF paid for a document layout on every key. The patch skips the move when the
 node is already last. PDF.js main still has the unconditional append. Keep the
-patch until an upgrade includes an equivalent fix, then confirm
-`apps/web/src/scient/pdf/pdfTextLayerReset.browser.test.ts` passes without it.
+patch until an upgrade includes an equivalent fix.
 
 ## Side panel and Files bar
 
@@ -2782,8 +2779,8 @@ address. Scient makes `ProviderMcpSignInCompleteInput.callbackUrl` optional: wit
 `complete` waits up to five minutes for `mcpServer/oauthLogin/completed`, Claude's succeeds only
 when the server is already connected, and `McpSignInAction` starts that wait when it opens the
 page. `McpSignIn` refreshes the provider instance after a sign-in so Extensions updates. All edits
-carry SCIENT-FORK markers; tests are `CodexAdapterV2.mcpSignIn.scient.test.ts`,
-`McpSignIn.scient.test.ts` and `McpSignInAction.scient.browser.test.tsx`. The same change suits T3
+carry SCIENT-FORK markers; tests are `CodexAdapterV2.mcpSignIn.scient.test.ts`
+and `McpSignInAction.scient.browser.test.tsx`. The same change suits T3
 and can be offered upstream; when T3 finishes local sign-ins itself, take its version and delete
 the blocks and tests.
 

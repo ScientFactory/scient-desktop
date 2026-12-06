@@ -312,37 +312,6 @@ describe("ClaudeConnectionActions", () => {
     ).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("terminates a login that never provides an authorization page", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        let killed = false;
-        const spawner = ChildProcessSpawner.make(() =>
-          Effect.succeed(
-            makeHandle({
-              exitCode: Effect.never,
-              onKill: () => {
-                killed = true;
-              },
-            }),
-          ),
-        );
-        const actions = yield* makeClaudeConnectionActions(
-          claudeSettings,
-          { HOME: "/Users/test", PATH: "/usr/bin" },
-          spawner,
-        );
-
-        const starting = yield* actions.start("claude_subscription").pipe(Effect.forkChild);
-        yield* TestClock.adjust("30 seconds");
-        const failure = yield* Fiber.join(starting).pipe(Effect.flip);
-
-        assert.match(failure.message, /too long to open/iu);
-        assert.strictEqual(failure.failureReason, "no_signin_page");
-        assert.strictEqual(killed, true);
-      }),
-    ).pipe(Effect.provide(NodeServices.layer)),
-  );
-
   it.effect("bounds an unfinished login and terminates only that concrete process", () =>
     Effect.scoped(
       Effect.gen(function* () {

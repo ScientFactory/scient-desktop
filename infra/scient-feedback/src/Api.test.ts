@@ -178,7 +178,6 @@ describe("feedback Worker", () => {
       expect(paused.headers.get("retry-after")).not.toBeNull();
     }),
   );
-
   it.effect("tells an app about its own reports only, after the team marks one fixed", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW);

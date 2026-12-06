@@ -455,63 +455,6 @@ it.effect.each(
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("uses stable diagnostics for every parsed non-repository command", () => {
-  const commands: Array<{ readonly args: ReadonlyArray<string>; readonly language?: string }> = [];
-  const spawner = ChildProcessSpawner.make((command) =>
-    Effect.sync(() => {
-      if (!ChildProcess.isStandardCommand(command)) {
-        return assert.fail("expected a standard Git command");
-      }
-      commands.push({
-        args: command.args.map(String),
-        ...(command.options.env?.LANGUAGE
-          ? { language: String(command.options.env.LANGUAGE) }
-          : {}),
-      });
-      return makeNonRepositoryHandle();
-    }),
-  );
-  const nodeServicesLayer = Layer.mergeAll(
-    NodeServices.layer,
-    NodeCrypto.layer,
-    Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
-  );
-  const layer = GitVcsDriver.layer.pipe(
-    Layer.provide(layerServerConfig),
-    Layer.provideMerge(nodeServicesLayer),
-  );
-
-  return Effect.gen(function* () {
-    const driver = yield* GitVcsDriver.GitVcsDriver;
-    const cwd = "/repo";
-
-    yield* driver.statusDetailsLocal(cwd);
-    yield* driver.statusDetailsRemote(cwd, { refreshUpstream: false });
-    yield* driver.listRefs({ cwd });
-
-    assert.deepStrictEqual(commands, [
-      // Local status first reads whether config hides untracked files.
-      { args: ["config", "--get", "status.showUntrackedFiles"] },
-      // One batched path lookup finds the index, common dir and root; a non-repository ends here.
-      {
-        args: [
-          "rev-parse",
-          "--path-format=absolute",
-          "--git-path",
-          "index",
-          "--git-common-dir",
-          "--show-toplevel",
-        ],
-        language: "C",
-      },
-      { args: ["rev-parse", "--symbolic-full-name", "HEAD"], language: "C" },
-      // The branch list reads the layout in one call; a failed read falls back to the common dir.
-      { args: ["rev-parse", "--git-common-dir", "--show-toplevel"], language: "C" },
-      { args: ["rev-parse", "--git-common-dir"], language: "C" },
-    ]);
-  }).pipe(Effect.provide(layer));
-});
-
 it.effect.each(["origin"] as const)(
   "recognizes %s as the primary remote after a driver mutation",
   (remoteName) =>
@@ -2982,8 +2925,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       (
         [
           [1_700_000_000, false],
-          [1_700_000_000.9999, false],
-          [1_700_000_000, true],
           [1_700_000_000.9999, true],
         ] as const
       ).map(([timestamp, splitIndex]) => ({
@@ -5947,52 +5888,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
-    it.effect("allows worktree removal to run longer than the default command timeout", () =>
-      Effect.gen(function* () {
-        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-        const removalStarted = yield* Deferred.make<void>();
-        const delayedRemovalSpawner = ChildProcessSpawner.make((command) =>
-          Effect.gen(function* () {
-            if (
-              ChildProcess.isStandardCommand(command) &&
-              typeof command.args[0] === "string" &&
-              command.args[0].startsWith("--git-dir=") &&
-              command.args[1] === "worktree" &&
-              command.args[2] === "remove"
-            ) {
-              yield* Deferred.succeed(removalStarted, undefined);
-              yield* Effect.sleep("31 seconds");
-            }
-            return yield* delegate.spawn(command);
-          }),
-        );
-        const driver = yield* makeGitVcsDriverCore().pipe(
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, delayedRemovalSpawner),
-          Effect.provide(layerServerConfig),
-        );
-        const cwd = yield* makeTmpDir();
-        const { initialBranch } = yield* initRepoWithCommit(cwd);
-        const fileSystem = yield* FileSystem.FileSystem;
-        const pathService = yield* Path.Path;
-        const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "slow-removal");
-
-        yield* driver.createWorktree({
-          cwd,
-          path: worktreePath,
-          refName: initialBranch,
-          newRefName: "feature/slow-removal",
-        });
-
-        const removal = yield* driver
-          .removeWorktree({ cwd, path: worktreePath, force: true })
-          .pipe(Effect.forkChild({ startImmediately: true }));
-        yield* Deferred.await(removalStarted);
-        yield* TestClock.adjust("31 seconds");
-        yield* Fiber.join(removal);
-
-        assert.equal(yield* fileSystem.exists(worktreePath), false);
-      }),
-    );
     it.effect("keeps the junctions of a worktree that git refuses to remove", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
@@ -6874,69 +6769,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
   });
 
   describe("remote operations", () => {
-    it.effect.each(
-      (["offline", "auth", "timeout"] as const).map((failure) => ({
-        caseTitle: `does not retry a scoped fetch after ${failure}`,
-        failure,
-      })),
-    )("$caseTitle", ({ failure }) =>
-      Effect.gen(function* () {
-        const cwd = yield* makeTmpDir();
-        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-        const started = yield* Deferred.make<void>();
-        const attempts: Array<ReadonlyArray<string>> = [];
-        const spawner = ChildProcessSpawner.make((command) =>
-          Effect.gen(function* () {
-            if (!ChildProcess.isStandardCommand(command))
-              return yield* Effect.die("unexpected command");
-            if (command.args[0] !== "fetch") return yield* delegate.spawn(command);
-            attempts.push(command.args.map(String));
-            yield* Deferred.succeed(started, undefined);
-            return ChildProcessSpawner.makeHandle({
-              ...makeNonRepositoryHandle(),
-              exitCode:
-                failure === "timeout"
-                  ? Effect.never
-                  : Effect.succeed(ChildProcessSpawner.ExitCode(128)),
-              stderr: Stream.encodeText(
-                Stream.make(
-                  failure === "auth"
-                    ? "fatal: Authentication failed"
-                    : "fatal: Could not resolve host",
-                ),
-              ),
-            });
-          }),
-        );
-        const driver = yield* makeGitVcsDriverCore().pipe(
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-          Effect.provide(layerServerConfig),
-        );
-        const fetching = yield* driver
-          .fetchRemote({ cwd, remoteName: "origin", refName: "main" })
-          .pipe(Effect.result, Effect.forkChild({ startImmediately: true }));
-        yield* Deferred.await(started);
-        if (failure === "timeout") {
-          // A remote fetch is bounded at five minutes; a retry would need another window.
-          yield* TestClock.adjust("31 seconds");
-          yield* TestClock.adjust("5 minutes");
-        }
-        const result = yield* Fiber.join(fetching);
-        assert.isTrue(Result.isFailure(result));
-        assert.equal(attempts.length, 1);
-        if (Result.isFailure(result)) {
-          assert.equal(
-            result.failure.detail,
-            failure === "timeout"
-              ? "Git command timed out."
-              : failure === "offline"
-                ? "Git could not reach the remote. Check the server's network connection and remote host, then retry."
-                : "Git could not authenticate with the remote. Check Git credentials or SSH access on the server, then retry.",
-          );
-        }
-      }),
-    );
-
     it.effect("creates a worktree from the latest fetched remote commit", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

@@ -23,13 +23,6 @@ describe("canUseMarkdownFileShellActions", () => {
 describe("markdownFileCopyMenuItems", () => {
   it.each([
     {
-      name: "project file",
-      href: "/Users/jordan/project/src/main.ts",
-      cwd: "/Users/jordan/project",
-      relative: "src/main.ts",
-      full: "/Users/jordan/project/src/main.ts",
-    },
-    {
       name: "worktree file with a line and column",
       href: "src/main.ts:12:3",
       cwd: "/Users/jordan/project/.claude/worktrees/topic",

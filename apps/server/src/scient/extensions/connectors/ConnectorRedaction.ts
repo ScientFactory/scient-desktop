@@ -534,7 +534,7 @@ export const redactJsonStream = (
 export const SSE_KEEPALIVE = ": keepalive\n";
 const KEEPALIVE_BYTES = new TextEncoder().encode(SSE_KEEPALIVE);
 /** At most one keepalive per window, and none when other output went out in it. */
-export const SSE_KEEPALIVE_INTERVAL_MS = 1_000;
+const SSE_KEEPALIVE_INTERVAL_MS = 1_000;
 
 /**
  * Re-renders one dispatched event. Data must be JSON (or empty, as in a

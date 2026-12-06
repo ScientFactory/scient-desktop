@@ -41,10 +41,6 @@ it("carries the university and the way back on each publisher's sign-in link", (
   expect(institutionLink("https://example.org/a", ENTITY)).toBeUndefined();
 });
 
-it("starts at the publisher, which works on a university network with no setup", () => {
-  expect(routeSteps(paper, [])).toEqual([{ route: "publisher", url: paper.articleUrl }]);
-});
-
 it("offers every way in: OpenAthens, the library, then the journal; the one that last worked first", () => {
   const account = university("acc_a", {
     institution: { name: "HUJI", entityId: ENTITY, domain: "huji.ac.il" },

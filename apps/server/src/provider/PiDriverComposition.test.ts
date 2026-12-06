@@ -13,7 +13,6 @@ import {
   ThreadId,
   type CustomModelConnection,
   type ServerSettings as ServerSettingsData,
-  type ProviderInstanceConfigMap,
 } from "@t3tools/contracts";
 import { ProviderAdapterTurnStartError } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -40,19 +39,7 @@ import * as ManagedRuntimeCatalog from "../scient/providerLifecycle/ManagedRunti
 import * as ServerSettings from "../serverSettings.ts";
 import { ScientServerSettings } from "../scientServerSettings.ts";
 import type { ResolvedModelConnection } from "../customModels.ts";
-import { makeProviderInstanceRegistry } from "./ProviderInstanceRegistry.ts";
-import { BUILT_IN_DRIVERS } from "./builtInDrivers.ts";
-import {
-  buildPiRuntimeGuidance,
-  mapPiTurnStartError,
-  piCustomModelSnapshot,
-  PiDriver,
-  type PiCompositionRequirements,
-} from "./PiDriverComposition.ts";
-import {
-  CANONICAL_SCIENT_TOOL_PROJECTION,
-  scientToolProjectionForProvider,
-} from "./ScientToolProjection.ts";
+import { mapPiTurnStartError, piCustomModelSnapshot, PiDriver } from "./PiDriverComposition.ts";
 
 const decodeProviderTurn = Schema.decodeSync(OrchestrationV2ProviderTurn);
 
@@ -221,28 +208,6 @@ const testLayer = Layer.mergeAll(
   Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, piVersionSpawner),
 );
 
-it("registers the app-composed Pi driver with canonical models and config", () => {
-  const registered = BUILT_IN_DRIVERS.find((driver) => driver.driverKind === PI);
-  assert.strictEqual(registered, PiDriver);
-  assert.deepStrictEqual(PiDriver.defaultConfig(), {
-    enabled: false,
-    binaryPath: "pi",
-    launchArgs: "",
-    customModels: [],
-  });
-});
-
-it("keeps Pi prompt guidance and model-visible names on the canonical default", () => {
-  assert.include(buildPiRuntimeGuidance(), "## Scient");
-  assert.include(buildPiRuntimeGuidance(new Set(["preview"])), "## Scient browser");
-  assert.notInclude(buildPiRuntimeGuidance(new Set()), "## Scient browser");
-
-  const piProjection = scientToolProjectionForProvider("pi");
-  assert.strictEqual(piProjection, CANONICAL_SCIENT_TOOL_PROJECTION);
-  assert.strictEqual(piProjection.name("preview_status"), "preview_status");
-  assert.strictEqual(piProjection.name("scient_pdf_build"), "scient_pdf_build");
-});
-
 it("preserves an existing Pi native turn receipt", () => {
   const threadId = ThreadId.make("thread:pi-receipt");
   const providerThreadId = ProviderThreadId.make("provider-thread:pi-receipt");
@@ -341,30 +306,6 @@ it("projects only custom models assigned to the Pi instance", () => {
 });
 
 it.layer(testLayer)("PiDriver production composition", (it) => {
-  it.effect("registers managed runtime actions and stamps the live snapshot", () =>
-    Effect.gen(function* () {
-      const configMap: ProviderInstanceConfigMap = {
-        [instanceId]: {
-          driver: PI,
-          enabled: false,
-          config: PiDriver.defaultConfig(),
-        },
-      };
-      const { registry } = yield* makeProviderInstanceRegistry<PiCompositionRequirements>({
-        drivers: [PiDriver],
-        configMap,
-      });
-      const instance = yield* registry.getInstance(instanceId);
-
-      assert.isDefined(instance);
-      assert.isDefined(instance?.managedRuntimeActions);
-      const snapshot = yield* instance!.snapshot.getSnapshot;
-      assert.isDefined(snapshot.connection?.runtime);
-      assert.deepStrictEqual(snapshot.connection?.methods, []);
-      assert.isFalse(snapshot.connection?.canDisconnect);
-    }).pipe(Effect.scoped),
-  );
-
   it.effect(
     "strips configured user extensions during production discovery and keeps the owned model extension",
     () =>

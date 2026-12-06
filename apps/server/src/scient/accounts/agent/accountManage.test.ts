@@ -1,17 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
-  AccountId,
   BrowserProfileId,
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
-  PROFILE_IMPORT_CAUSE_COPY,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Exit from "effect/Exit";
-import * as Schema from "effect/Schema";
 import { TestClock } from "effect/testing";
 import { libraryKeyFits } from "@t3tools/shared/scientLibraryKeys";
 import { ProjectionStoreV2 } from "../../../orchestration-v2/ProjectionStore.ts";
@@ -20,7 +16,6 @@ import { AgentInvocationContext } from "../../operations/AgentInvocationContext.
 import { AccountsService } from "../AccountsService.ts";
 import { makeHarness, syntheticValue, website } from "../Accounts.testkit.ts";
 import { manageAccount, manageBrowserProfiles } from "./accountManage.ts";
-import { ScientAccountsToolkit } from "./tools.ts";
 
 const threadId = ThreadId.make("thread-manage");
 const projectId = ProjectId.make("project-manage");
@@ -272,29 +267,6 @@ describe("an agent managing accounts (AMENDMENTS 56)", () => {
       expect(back.changes?.map(({ change }) => change)).toEqual(["remove", "restore"]);
     }),
   );
-
-  it.effect("checks every account by looking, a page at a time", () =>
-    Effect.gen(function* () {
-      const { service } = yield* makeHarness();
-      for (let index = 0; index < 3; index++)
-        yield* service.save({ ...website(), name: `Site ${index}` });
-      const looked: Array<AccountId> = [];
-      const look = (accountId: AccountId) =>
-        Effect.sync(() => {
-          looked.push(accountId);
-          return { state: "signed-in" };
-        });
-      const first = yield* asAgent(service, manageAccount({ action: "check_all", limit: 2 }, look));
-      expect("checked" in first ? first.checked : []).toHaveLength(2);
-      expect(first).toMatchObject({ nextCursor: 2 });
-      const rest = yield* asAgent(
-        service,
-        manageAccount({ action: "check_all", limit: 2, cursor: 2 }, look),
-      );
-      expect("checked" in rest ? rest.checked : []).toHaveLength(1);
-      expect(looked).toHaveLength(3);
-    }),
-  );
 });
 
 describe("an agent and browser profiles, stage A", () => {
@@ -454,41 +426,6 @@ describe("an agent and browser profiles, stage A", () => {
 
 describe("an agent and the user's browser profiles to import from (AMENDMENTS 58)", () => {
   const laptop = { id: "env-laptop", label: "Ada's laptop" };
-  it.effect("lists them a page at a time, 20 unless asked for up to 50", () =>
-    Effect.gen(function* () {
-      const { service } = yield* makeHarness();
-      // An import reads only its own desktop's browsers: this is the laptop's server (6f).
-      yield* service.attachProfileStore(laptopServer);
-      yield* service.reportProfiles([], {
-        computer: laptop,
-        sources: Array.from({ length: 60 }, (_, index) => ({
-          browser: "chrome" as const,
-          directory: `Profile ${index}`,
-          name: `Person ${index}`,
-        })),
-      });
-      const profiles = (input: Parameters<typeof manageBrowserProfiles>[0]) =>
-        asAgent(service, manageBrowserProfiles(input));
-      const first = yield* profiles({ action: "sources" });
-      expect("sources" in first ? first.sources : []).toHaveLength(20);
-      expect(first).toMatchObject({ nextCursor: 20 });
-      expect("sources" in first ? first.sources?.[0] : undefined).toEqual({
-        sourceId: "env-laptop/chrome/Profile 0",
-        name: "Chrome · Person 0",
-        computer: "Ada's laptop",
-      });
-      const most = yield* profiles({ action: "sources", cursor: 20, limit: 50 });
-      expect("sources" in most ? most.sources : []).toHaveLength(40);
-      expect("nextCursor" in most ? most.nextCursor : undefined).toBeUndefined();
-      // More than 50 at once isn't asked for.
-      const parameters = Schema.decodeUnknownExit(
-        ScientAccountsToolkit.tools.scient_browser_profiles.parametersSchema,
-      );
-      expect(Exit.isFailure(parameters({ action: "sources", limit: 51 }))).toBe(true);
-      expect(Exit.isSuccess(parameters({ action: "sources", limit: 50 }))).toBe(true);
-    }),
-  );
-
   it.effect("imports one into a new profile by default, and names the profile it made", () =>
     Effect.gen(function* () {
       const { service } = yield* makeHarness();
@@ -676,49 +613,6 @@ describe("an agent is told done only once it is (round 6d, row 9)", () => {
   );
 });
 
-describe("an import's reply names its cause or its counts (round 6d, Step 8)", () => {
-  it.effect("says why it failed with the one thing to do, and how many passwords it saved", () =>
-    Effect.gen(function* () {
-      const { service } = yield* makeHarness();
-      // An import reads only its own desktop's browsers: this is the laptop's server (6f).
-      yield* service.attachProfileStore(laptopServer);
-      yield* service.reportProfiles([], {
-        computer: { id: "env-laptop", label: "Ada's laptop" },
-        sources: [{ browser: "chrome", directory: "Default", name: "Work" }],
-      });
-      const profiles = (input: Parameters<typeof manageBrowserProfiles>[0]) =>
-        asAgent(service, manageBrowserProfiles(input));
-      const importOnce = (passwords: boolean) =>
-        profiles({
-          action: "import",
-          sourceId: "env-laptop/chrome/Default",
-          ...(passwords ? { passwords: true } : { cookies: true }),
-        });
-      const idOf = (reply: unknown) =>
-        (reply as { operation: { operationId: string } }).operation.operationId;
-      const locked = idOf(yield* importOnce(false));
-      yield* service.profileStoreDone({
-        operationId: locked,
-        phase: "do",
-        outcome: { state: "failed", cause: "browserRunning" },
-      });
-      // regression: "Partly done: a part failed", with nothing to do about it.
-      expect(yield* profiles({ action: "status", operationId: locked })).toMatchObject({
-        message: "Didn't finish: Quit the browser first so its cookie database can be read.",
-      });
-      const passwordsOnly = idOf(yield* importOnce(true));
-      yield* service.profileStoreDone({
-        operationId: passwordsOnly,
-        phase: "do",
-        outcome: { state: "done", copied: 0, passwords: 4 },
-      });
-      expect(yield* profiles({ action: "status", operationId: passwordsOnly })).toMatchObject({
-        message: expect.stringContaining("4 passwords"),
-      });
-    }),
-  );
-});
-
 describe("an agent hears what a sign-out left, on every desktop (round 6e)", () => {
   it.effect("says partly done, naming each desktop's leftovers, never done", () =>
     Effect.gen(function* () {
@@ -870,11 +764,4 @@ describe("two identical imports at once are one (round 6f)", () => {
       expect(made).toHaveLength(1);
     }),
   );
-});
-
-it("promises no Undo for an import or refresh, in the tool or a stopped import's reply (6n)", () => {
-  const description = ScientAccountsToolkit.tools.scient_browser_profiles.description ?? "";
-  // regression: "Each is the user's own action, with their Undo for an hour", import included.
-  expect(description).toContain("all but an import or refresh can be undone for an hour");
-  expect(PROFILE_IMPORT_CAUSE_COPY.stopped).not.toMatch(/put back|undo|roll/i);
 });

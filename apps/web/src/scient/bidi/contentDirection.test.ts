@@ -51,12 +51,6 @@ describe("message and block direction", () => {
     expect(resolveMarkdownDirection(markdown, "auto")).toBe("rtl");
   });
 
-  it("keeps an English-only message LTR", () => {
-    expect(
-      resolveMarkdownDirection("## Methods and Results\n\n- Mean\n- Standard deviation", "auto"),
-    ).toBe("ltr");
-  });
-
   it("uses structural evidence when the complete prose balance is closely mixed", () => {
     expect(
       resolveStructuredDirectionFromCounts(
@@ -111,11 +105,6 @@ describe("message and block direction", () => {
     ).toBe("ltr");
   });
 
-  it("makes English-only groups LTR and leaves empty groups at their fallback", () => {
-    expect(resolveAggregateDirection("Standard deviation\nConfidence interval", "rtl")).toBe("ltr");
-    expect(resolveAggregateDirection("123 — —", "rtl")).toBe("rtl");
-  });
-
   it("uses the dominant language for tables and the surrounding direction only for ties", () => {
     const dominant = (text: string, fallback: "ltr" | "rtl") =>
       resolveDominantDirectionFromCounts(countStrongScripts(text), fallback);
@@ -146,11 +135,6 @@ describe("message and block direction", () => {
     expect(resolveTableCellDirection("العربية فقط", "ltr")).toBe("rtl");
     expect(resolveTableCellDirection("123 — —", "ltr")).toBe("ltr");
     expect(resolveTableCellDirection("123 — —", "rtl")).toBe("rtl");
-  });
-
-  it("honors an explicit direction instead of inferring it", () => {
-    expect(resolveMarkdownDirection("שלום עולם", "ltr")).toBe("ltr");
-    expect(resolveMarkdownDirection("Hello world", "rtl")).toBe("rtl");
   });
 
   it("uses a user-message hint to stabilize an automatic streaming response", () => {

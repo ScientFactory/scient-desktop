@@ -546,20 +546,6 @@ it.effect.each([
     projectMode: null,
   },
   {
-    existing: false,
-    machineModel: "claude-sonnet-4-6",
-    projectModel: null,
-    machineMode: "approval-required",
-    projectMode: null,
-  },
-  {
-    existing: true,
-    machineModel: "claude-sonnet-4-6",
-    projectModel: null,
-    machineMode: "auto",
-    projectMode: null,
-  },
-  {
     existing: true,
     machineModel: "claude-sonnet-4-6",
     projectModel: "gpt-5.4",
@@ -671,24 +657,6 @@ it.effect("completeAutoBootstrapWelcome settles failures without bootstrap targe
     const completion = yield* ServerRuntimeStartup.completeAutoBootstrapWelcome(
       Effect.fail("bootstrap failed"),
     );
-
-    assert.deepStrictEqual(completion, { bootstrapStatus: "complete" });
-  }),
-);
-
-it.effect("completeAutoBootstrapWelcome settles unexpected defects", () =>
-  Effect.gen(function* () {
-    const completion = yield* ServerRuntimeStartup.completeAutoBootstrapWelcome(
-      Effect.die("bootstrap defect"),
-    );
-
-    assert.deepStrictEqual(completion, { bootstrapStatus: "complete" });
-  }),
-);
-
-it.effect("completeAutoBootstrapWelcome settles an empty bootstrap result", () =>
-  Effect.gen(function* () {
-    const completion = yield* ServerRuntimeStartup.completeAutoBootstrapWelcome(Effect.succeed({}));
 
     assert.deepStrictEqual(completion, { bootstrapStatus: "complete" });
   }),

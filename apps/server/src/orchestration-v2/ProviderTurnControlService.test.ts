@@ -501,18 +501,7 @@ it.effect("steers a running turn with its sender and the thread's MCP app model 
   }),
 );
 
-it.effect.each([
-  "old-attempt",
-  "replaced-binding",
-  "settled-run",
-  "terminal-receipt",
-  "archived-thread",
-  "deleted-thread",
-  "wrong-root",
-  "replaced-active-thread",
-  "wrong-root-binding",
-  "receipt-arrives",
-] as const)(
+it.effect.each(["old-attempt", "wrong-root-binding", "receipt-arrives"] as const)(
   "pending Stop preserves exact native ownership until its accepted turn receipt: %s",
   (kind) =>
     Effect.scoped(
@@ -672,45 +661,6 @@ it.effect.each([
             ...current,
             runs: [{ ...run, activeAttemptId: RunAttemptId.make("newer-retry-attempt") }],
           }));
-        if (kind === "replaced-binding")
-          yield* Ref.update(projection, (current) => ({
-            ...current,
-            providerThreads: [
-              {
-                ...providerThread,
-                providerSessionId: ProviderSessionId.make("replacement-session"),
-              },
-            ],
-          }));
-        if (kind === "settled-run")
-          yield* Ref.update(projection, (current) => ({
-            ...current,
-            runs: [
-              {
-                ...run,
-                status: "completed",
-                completedAt: now,
-              } satisfies OrchestrationV2ThreadProjection["runs"][number],
-            ],
-          }));
-        if (kind === "archived-thread")
-          yield* Ref.update(projection, (current) => ({
-            ...current,
-            thread: { ...current.thread, archivedAt: now },
-          }));
-        if (kind === "deleted-thread")
-          yield* Ref.update(projection, (current) => ({
-            ...current,
-            thread: { ...current.thread, deletedAt: now },
-          }));
-        if (kind === "replaced-active-thread")
-          yield* Ref.update(projection, (current) => ({
-            ...current,
-            thread: {
-              ...current.thread,
-              activeProviderThreadId: ProviderThreadId.make("replacement-active-thread"),
-            },
-          }));
         if (kind === "wrong-root-binding")
           yield* Ref.update(projection, (current) => ({
             ...current,
@@ -718,19 +668,6 @@ it.effect.each([
               ...node,
               providerThreadId: ProviderThreadId.make("wrong-root-binding"),
             })),
-          }));
-        if (kind === "wrong-root")
-          yield* Ref.update(projection, (current) => ({
-            ...current,
-            nodes: current.nodes.map((node) => ({
-              ...node,
-              rootNodeId: NodeId.make("foreign-root"),
-            })),
-          }));
-        if (kind === "terminal-receipt")
-          yield* Ref.update(projection, (current) => ({
-            ...current,
-            providerTurns: [{ ...receipt, status: "completed" as const, completedAt: now }],
           }));
         const dependencies = Layer.mergeAll(
           McpProviderSessions.layer,

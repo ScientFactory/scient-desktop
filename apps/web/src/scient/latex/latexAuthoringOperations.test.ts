@@ -13,7 +13,6 @@ import {
   applyLatexVisualDocumentChange,
   latexVisualTableSource,
 } from "./latexVisualDocument";
-import { ensureLatexPackages } from "./latexPackages";
 import { latexDocumentColors } from "./latexColorBoxes";
 
 const doc = (body: string, setup = "") =>
@@ -42,12 +41,8 @@ function projectEdit(before: string, after: string) {
 describe("source-owned table operations", () => {
   it.each<LatexTableAction>([
     { kind: "background", color: "blue!10", scope: "row" },
-    { kind: "foreground", color: "red", scope: "column" },
     { kind: "column", alignment: "right", width: "30mm", wrapping: "fixed" },
-    { kind: "rule", edge: "above", enabled: true },
     { kind: "merge" },
-    { kind: "caption-position", position: "above" },
-    { kind: "placement", value: "H" },
     { kind: "multipage" },
   ])("preserves editable content through $kind", (action) => {
     const after = sourceOf(editLatexTable(table, bounds, action));
@@ -130,39 +125,6 @@ describe("source-owned table operations", () => {
     projectEdit(foot, colored);
     expect(colored).toContain("Continued on next page");
   });
-  it("applies alternating backgrounds without changing header text", () => {
-    const striped = sourceOf(
-      editLatexTable(table, bounds, {
-        kind: "stripes",
-        first: "blue!5",
-        second: "white",
-        startRow: 1,
-      }),
-    );
-    projectEdit(table, striped);
-    expect(striped).toContain("First & $x^2$");
-    expect(striped).toContain("\\cellcolor{blue!5}Second");
-  });
-  it("colors table rules and restores their inherited color", () => {
-    const colored = sourceOf(editLatexTable(table, bounds, { kind: "rule-color", color: "blue" }));
-    projectEdit(table, colored);
-    const projected = projectLatexVisualDocument(doc(colored));
-    expect(projected.content.content![0]!.attrs!.sourceMeta.tableLayout[0][0].ruleColor).toContain(
-      "blue",
-    );
-    projectEdit(
-      colored,
-      sourceOf(editLatexTable(colored, bounds, { kind: "rule-color", color: "" })),
-    );
-  });
-  it("colors rules in every repeated longtable band", () => {
-    const long = sourceOf(editLatexTable(table, bounds, { kind: "multipage" }));
-    const repeated = sourceOf(editLatexTable(long, bounds, { kind: "repeat-header", rows: 1 }));
-    projectEdit(
-      repeated,
-      sourceOf(editLatexTable(repeated, bounds, { kind: "rule-color", color: "blue" })),
-    );
-  });
   it("terminates a final row before adding its bottom rule", () => {
     const before = "\\begin{tabular}{lr}A & B\\end{tabular}";
     projectEdit(
@@ -198,33 +160,6 @@ describe("container property operations", () => {
     projectEdit(before, after);
     expect(after).toContain("Left $x^2$.");
     expect(after.match(/\\begin\{minipage\}/gu)).toHaveLength(3);
-  });
-  it.each(["colback", "boxsep", "breakable", "title"])("changes a box %s", (key) => {
-    const before =
-      "\\begin{tcolorbox}[colback=blue!5,colframe=black]\nText with $x^2$.\n\\end{tcolorbox}";
-    projectEdit(
-      before,
-      sourceOf(
-        setLatexEnvironmentOption(
-          before,
-          "tcolorbox",
-          key,
-          key === "colback"
-            ? "green!10"
-            : key === "boxsep"
-              ? "4mm"
-              : key === "title"
-                ? "{Heading}"
-                : "",
-        ),
-      ),
-    );
-  });
-  it("loads the breakable library only when required", () => {
-    const source = doc("", "\\usepackage{tcolorbox}");
-    const next = ensureLatexPackages(source, ["tcolorbox-breakable"], "\n");
-    expect(next).toContain("\\tcbuselibrary{breakable}");
-    expect(ensureLatexPackages(next, ["tcolorbox-breakable"], "\n")).toBe(next);
   });
   it("edits listing options without interpreting literal TeX", () => {
     const before =

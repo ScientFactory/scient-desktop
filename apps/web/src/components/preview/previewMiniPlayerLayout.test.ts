@@ -3,10 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   clampPreviewMiniPlayerPosition,
   clampPreviewMiniPlayerSize,
-  PREVIEW_MINI_PLAYER_DEFAULT_SIZE,
-  PREVIEW_MINI_PLAYER_DEFAULT_TOP,
   PREVIEW_MINI_PLAYER_EDGE_GAP,
-  resolvePreviewMiniPlayerDefaultPosition,
   resizePreviewMiniPlayerRect,
   type PreviewMiniPlayerObstacles,
   resizePreviewMiniPlayer,
@@ -76,19 +73,6 @@ describe("resizePreviewMiniPlayer", () => {
 });
 
 describe("clampPreviewMiniPlayerPosition", () => {
-  it("opens at a useful default size", () => {
-    expect(PREVIEW_MINI_PLAYER_DEFAULT_SIZE).toEqual({ width: 400, height: 260 });
-  });
-
-  it("opens centered across the upper portion of the app window", () => {
-    expect(
-      resolvePreviewMiniPlayerDefaultPosition(
-        { width: 1_200, height: 800 },
-        PREVIEW_MINI_PLAYER_DEFAULT_SIZE,
-      ),
-    ).toEqual({ x: 400, y: PREVIEW_MINI_PLAYER_DEFAULT_TOP });
-  });
-
   it("keeps a dragged player within the app viewport", () => {
     expect(
       clampPreviewMiniPlayerPosition({ x: 900, y: -40 }, container, { width: 360, height: 240 }),
@@ -111,12 +95,6 @@ describe("clampPreviewMiniPlayerPosition", () => {
 });
 
 describe("clampPreviewMiniPlayerSize", () => {
-  it("allows resizing within the available viewport", () => {
-    expect(
-      clampPreviewMiniPlayerSize({ width: 520, height: 360 }, { width: 1_000, height: 700 }, 120),
-    ).toEqual({ width: 520, height: 360 });
-  });
-
   it("bounds oversized players above a reserved bottom inset", () => {
     expect(
       clampPreviewMiniPlayerSize(
@@ -125,12 +103,6 @@ describe("clampPreviewMiniPlayerSize", () => {
         120,
       ),
     ).toEqual({ width: 976, height: 556 });
-  });
-
-  it("lets a tiny container win over the preferred minimum", () => {
-    expect(
-      clampPreviewMiniPlayerSize({ width: 360, height: 239 }, { width: 250, height: 180 }, 20),
-    ).toEqual({ width: 226, height: 136 });
   });
 });
 

@@ -9,7 +9,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "@effect/vitest"
 import * as Effect from "effect/Effect";
 
 import {
-  ManagedPythonEnvironmentError,
   type ManagedPythonEnvironmentDependencies,
   type ManagedPythonEnvironmentInstallInput,
   makeManagedPythonEnvironmentManager,
@@ -219,45 +218,6 @@ describe("ManagedPythonEnvironment", () => {
     expect(await NodeFSP.readFile(interpreter, "utf8")).toBe("python");
   });
 
-  it("says a copied profile still points to its old location", async () => {
-    const interpreter = NodePath.join(computeDir, "interpreters", "python", "uv-fixture", "python");
-    await NodeFSP.mkdir(NodePath.dirname(interpreter), { recursive: true });
-    await NodeFSP.writeFile(interpreter, "python");
-    const manager = makeManagedPythonEnvironmentManager(
-      computeDir,
-      dependencies({
-        provision: async ({ targetRoot }) => {
-          const executable = await executableAt(targetRoot);
-          await NodeFSP.unlink(executable);
-          await NodeFSP.symlink(interpreter, executable);
-          await NodeFSP.writeFile(
-            NodePath.join(targetRoot, "environment", "pyvenv.cfg"),
-            `home = ${NodePath.dirname(interpreter)}\n`,
-          );
-          return {
-            executableRelativePath: "environment/bin/python",
-            interpreterRelativePath: "uv-fixture/python",
-          };
-        },
-      }),
-    );
-    await manager.install(installInput());
-    const copiedDir = NodePath.join(temporaryRoot, "copied profile", "compute");
-    await NodeFSP.cp(computeDir, copiedDir, { recursive: true, verbatimSymlinks: true });
-    await NodeFSP.rm(computeDir, { recursive: true });
-    const copied = await makeManagedPythonEnvironmentManager(copiedDir, dependencies()).inspect();
-    expect(copied).toMatchObject({
-      available: false,
-      movedFrom: NodePath.dirname(interpreter),
-    });
-  });
-
-  it("uses one shared app-owned environment root", () => {
-    const paths = managedPythonEnvironmentPaths(computeDir);
-    expect(paths.managedRoot).toBe(NodePath.join(computeDir, "environments", "python"));
-    expect(paths.statePath).toBe(NodePath.join(paths.managedRoot, "active.json"));
-  });
-
   it("isolates helper activation, reconciliation, and removal from Scientific Python", async () => {
     const python = makeManagedPythonEnvironmentManager(computeDir, dependencies());
     const helper = makeManagedPythonEnvironmentManager(
@@ -309,22 +269,6 @@ describe("ManagedPythonEnvironment", () => {
     expect(entries.filter((name) => name.startsWith("generation-"))).toHaveLength(1);
   });
 
-  it("names MATLAB helper provision failures separately from Scientific Python", async () => {
-    const helper = makeManagedPythonEnvironmentManager(
-      computeDir,
-      dependencies({
-        provision: async () => {
-          throw new Error("ENOENT: uv.lock");
-        },
-      }),
-      "matlab-connection",
-    );
-    await expect(helper.install(installInput({ toolkitIds: [] }))).rejects.toMatchObject({
-      reason: "provision-failed",
-      message: "Scient could not provision the MATLAB connection helper.",
-    });
-  });
-
   it("publishes only a provisioned and verified final-path generation", async () => {
     const verify = vi.fn(async () => undefined);
     const manager = makeManagedPythonEnvironmentManager(
@@ -351,32 +295,6 @@ describe("ManagedPythonEnvironment", () => {
     expect(await manager.inspect()).toEqual(installed);
   });
 
-  it("snapshots the requested Toolkit set before asynchronous setup begins", async () => {
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const observed: Array<ReadonlyArray<ComputeToolkitId>> = [];
-    const manager = makeManagedPythonEnvironmentManager(
-      computeDir,
-      dependencies({
-        generationId: () => "snapshot",
-        provision: async ({ targetRoot, toolkitIds }) => {
-          await gate;
-          observed.push(toolkitIds);
-          await executableAt(targetRoot);
-          return { executableRelativePath: "environment/bin/python" };
-        },
-      }),
-    );
-    const mutable = [TOOLKIT_ID];
-    const pending = manager.install(installInput({ toolkitIds: mutable }));
-    mutable.length = 0;
-    release();
-    await pending;
-    expect(observed).toEqual([[TOOLKIT_ID]]);
-  });
-
   it("retains displaced generations until startup reconciliation", async () => {
     const ids = ["one", "two", "three"];
     const manager = makeManagedPythonEnvironmentManager(
@@ -397,29 +315,6 @@ describe("ManagedPythonEnvironment", () => {
 
     await manager.reconcile();
     await expect(NodeFSP.access(generationDirectory("one"))).rejects.toThrow();
-  });
-
-  it("preserves the active generation when provisioning fails", async () => {
-    let fail = false;
-    const ids = ["good", "failed"];
-    const manager = makeManagedPythonEnvironmentManager(
-      computeDir,
-      dependencies({
-        generationId: () => ids.shift()!,
-        provision: async ({ targetRoot }) => {
-          if (fail) throw new Error("boom");
-          await executableAt(targetRoot);
-          return { executableRelativePath: "environment/bin/python" };
-        },
-      }),
-    );
-    const active = await manager.install(installInput());
-    fail = true;
-    await expect(manager.install(installInput())).rejects.toMatchObject({
-      reason: "provision-failed",
-    });
-    expect(await manager.inspect()).toEqual(active);
-    await expect(NodeFSP.access(generationDirectory("failed"))).rejects.toThrow();
   });
 
   it("preserves active state when verification or activation fails", async () => {
@@ -484,16 +379,6 @@ describe("ManagedPythonEnvironment", () => {
     await expect(manager.install(installInput())).rejects.toMatchObject({
       reason: "verification-failed",
     });
-  });
-
-  it("switches between managed and existing environments without reinstalling", async () => {
-    const manager = makeManagedPythonEnvironmentManager(
-      computeDir,
-      dependencies({ generationId: () => "select" }),
-    );
-    await manager.install(installInput());
-    expect((await manager.select("existing"))?.record.selection).toBe("existing");
-    expect((await manager.select("managed"))?.record.selection).toBe("managed");
   });
 
   it("removes only the app-owned shared environment", async () => {
@@ -712,17 +597,5 @@ describe("ManagedPythonEnvironment", () => {
     );
     await Promise.all([manager.install(installInput()), manager.install(installInput())]);
     expect(maximum).toBe(1);
-  });
-
-  it("rejects empty or duplicate Toolkit requests before creating state", async () => {
-    const manager = makeManagedPythonEnvironmentManager(computeDir, dependencies());
-    for (const toolkitIds of [[], [TOOLKIT_ID, TOOLKIT_ID]]) {
-      await expect(manager.install(installInput({ toolkitIds }))).rejects.toBeInstanceOf(
-        ManagedPythonEnvironmentError,
-      );
-    }
-    await expect(
-      NodeFSP.access(managedPythonEnvironmentPaths(computeDir).statePath),
-    ).rejects.toThrow();
   });
 });

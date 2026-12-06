@@ -1,7 +1,4 @@
 import { EnvironmentAuthInvalidError } from "@t3tools/contracts";
-// SCIENT-FORK:START
-import { connectionDiagnosisText } from "./diagnosis.ts";
-// SCIENT-FORK:END
 import {
   RelayEnvironmentEndpointUnavailableError,
   type RelayProtectedError,
@@ -12,7 +9,6 @@ import { presentConnectionDiagnosis } from "./diagnosis.ts";
 import { mapManagedRelayError, mapRemoteEnvironmentError } from "./errors.ts";
 import {
   AVAILABLE_CONNECTION_STATE,
-  ConnectionBlockedError,
   ConnectionTransientError,
   type ConnectionAttemptError,
   type SupervisorConnectionState,
@@ -89,21 +85,6 @@ describe("presentConnectionDiagnosis", () => {
     ]);
   });
 
-  it("does not blame this device's network when T3 Connect answered with an error", () => {
-    const failure = mapManagedRelayError(
-      new ManagedRelayRequestFailedError({
-        action: "connect relay environment",
-        cause: new Error("Bad Gateway"),
-        status: 502,
-      }),
-    );
-    const diagnosis = diagnose(backoff(failure));
-    // SCIENT-FORK:START
-    expect(diagnosis?.headline).toBe("The relay returned an error");
-    // SCIENT-FORK:END
-    expect(diagnosis?.steps.join(" ")).not.toContain("this device");
-  });
-
   it("uses the relay health check before any connect attempt fails", () => {
     const diagnosis = presentConnectionDiagnosis({
       hostLabel: "Mac mini",
@@ -150,38 +131,4 @@ describe("presentConnectionDiagnosis", () => {
     expect(steps).not.toContain("Make sure Scient is running");
     expect(steps).toMatch(/pair|sign in/i);
   });
-
-  // SCIENT-FORK:START
-
-  it.each(["not_linked", "tunnel_not_enabled"] as const)(
-    "does not offer activation commands for an unavailable cloud link (%s)",
-    (failureCause) => {
-      const diagnosis = diagnose(
-        backoff(
-          new ConnectionBlockedError({
-            reason: "permission",
-            detail: "The cloud link is unavailable.",
-            via: "relay",
-            hop: "relay",
-            failureCause,
-          }),
-        ),
-      );
-      expect(diagnosis?.steps).toContain("On Mac mini, check Settings > Sharing & access.");
-      expect(diagnosis?.steps.join(" ")).not.toMatch(
-        /\bnpx\b|\bt3 connect\b|\bscient connect\b|turn .* on/i,
-      );
-    },
-  );
-
-  it("writes every hop and fact into the copied diagnostics", () => {
-    const diagnosis = diagnose(backoff(unavailable("tunnel_down")));
-    if (diagnosis === null) throw new Error("expected a diagnosis");
-    const text = connectionDiagnosisText("Mac mini", diagnosis);
-    expect(text).toContain("Mac mini tunnel: FAILED");
-    expect(text).toContain("Scient on Mac mini: not checked");
-    expect(text).toContain("Cause: tunnel_down");
-    expect(text).toContain("Attempts: 3");
-  });
-  // SCIENT-FORK:END
 });

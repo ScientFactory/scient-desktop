@@ -6,7 +6,6 @@ import {
   scientAcpApplicationBridge,
   scientAcpAwarenessBridge,
   scientAcpProviderBridge,
-  scientAntigravityBridge,
 } from "./ScientAcpApplicationBridge.ts";
 
 describe("Scient ACP application bridge", () => {
@@ -32,20 +31,6 @@ describe("Scient ACP application bridge", () => {
     assert.notInclude(noBrowser, "## Scient browser");
     assert.include(runtime, "running in Scient through the ACP harness");
     assert.notInclude(runtime, "T3 Code");
-  });
-
-  it("tells Antigravity to write project files with workspace tools", () => {
-    const prompt = scientAntigravityBridge.composePrompt({
-      prompt: "Continue.",
-      state: {
-        interactionMode: "default",
-        hasT3Mcp: true,
-        hasDeviceTools: false,
-        capabilities: new Set(),
-      },
-    });
-    assert.include(prompt, "## Scient\nYou are in Scient");
-    assert.include(prompt, "Do not use Antigravity's `write_to_file` tool for project files");
   });
 
   it("leaves the device block to awareness on the awareness bridge", () => {

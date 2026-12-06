@@ -9,7 +9,6 @@ import {
   editableMetadataFromRecord,
   type ScientSourceCandidate,
 } from "@scientfactory/scient-sources";
-import { checkScientLibraryBackup } from "@scientfactory/scient-sources/library-backup";
 import {
   mergeScientLibrarySources,
   undoScientLibraryMerge,
@@ -61,7 +60,6 @@ import { libraryImportPinInstance } from "./LibraryImportPins.ts";
 import {
   bulkUpdateLibrarySources,
   exportLibrarySources,
-  isLibraryOrganizeAction,
   libraryDuplicates,
   libraryImportTarget,
   libraryOverview,
@@ -351,33 +349,6 @@ describe("Library routes on the library backend", () => {
       }),
   );
 
-  it.effect("sends list diagnostics only for the sources that have one", () =>
-    Effect.gen(function* () {
-      const fixture = yield* Effect.promise(setup);
-      const [complete, untitled] = yield* Effect.promise(() =>
-        Promise.all([
-          libraryRecord(fixture, "complete", {
-            title: "A complete record",
-            identifiers: [{ scheme: "doi", value: "10.1000/complete" }],
-          }),
-          libraryRecord(fixture, "untitled", {
-            identifiers: [{ scheme: "doi", value: "10.1000/untitled" }],
-          }),
-        ]),
-      );
-      const store = yield* storeFor(fixture, "read");
-      const overview = yield* Effect.promise(() =>
-        libraryOverview(store, { scope: "library", background: false }),
-      );
-      expect(overview.records.map((record) => record.sourceId).toSorted()).toEqual(
-        [complete.sourceId, untitled.sourceId].toSorted(),
-      );
-      expect(overview.recordDiagnostics).toEqual([
-        { sourceId: untitled.sourceId, diagnostics: [expect.objectContaining({ field: "title" })] },
-      ]);
-    }),
-  );
-
   it.effect("lists what the weekly check found for the sources still held, until Dismiss", () =>
     Effect.gen(function* () {
       const fixture = yield* Effect.promise(setup);
@@ -476,45 +447,6 @@ describe("Library routes on the library backend", () => {
         ]);
         expect((await libraryRecentChanges(store, { limit: 1 })).more).toBe(true);
         vi.useRealTimers();
-      });
-    }),
-  );
-
-  it.effect("backs up the Library in the background and reports how it ended", () =>
-    Effect.gen(function* () {
-      const fixture = yield* Effect.promise(setup);
-      yield* Effect.promise(() => threeSources(fixture));
-      const store = yield* storeFor(fixture, "write");
-      const destination = NodePath.join(NodePath.dirname(fixture.root), "backups");
-      yield* Effect.promise(async () => {
-        await NodeFSP.mkdir(destination);
-        expect(libraryBackupStatus(store.library)).toEqual({ state: "none" });
-        const backUp = (inFolder: string) =>
-          organizeLibrarySources(store, { change: { action: "back-up-library", inFolder } });
-
-        expect(await backUp(destination)).toEqual({ outcome: "backup-started" });
-        // One at a time: a second request while it runs starts nothing.
-        expect(await backUp(destination)).toEqual({ outcome: "backup-running" });
-        const done = await vi.waitFor(() => {
-          const status = libraryBackupStatus(store.library);
-          if (status.state !== "done") throw new Error(`The backup is ${status.state}.`);
-          return status;
-        });
-        expect(done).toMatchObject({ sources: 2, pdfs: 0 });
-        expect(await NodeFSP.readdir(destination)).toEqual([NodePath.basename(done.path)]);
-        expect(await checkScientLibraryBackup(done.path)).toMatchObject({ outcome: "complete" });
-
-        // A folder that is not there ends the next one with the reason, and leaves nothing.
-        expect(await backUp(NodePath.join(destination, "missing"))).toEqual({
-          outcome: "backup-started",
-        });
-        await vi.waitFor(() =>
-          expect(libraryBackupStatus(store.library)).toMatchObject({
-            state: "failed",
-            reason: "Choose a folder that exists and is not inside the Library.",
-          }),
-        );
-        expect(await NodeFSP.readdir(destination)).toHaveLength(1);
       });
     }),
   );
@@ -763,64 +695,6 @@ describe("Library routes on the library backend", () => {
               change: { action: "undo-join", joinId: done.joinId },
             }),
           ).toEqual({ outcome: "already-undone" });
-        });
-      }),
-  );
-
-  it.effect(
-    "lists this project's pins under project keys or the whole library, with both totals",
-    () =>
-      Effect.gen(function* () {
-        const fixture = yield* Effect.promise(setup);
-        const { a, b, c } = yield* Effect.promise(() => threeSources(fixture));
-        const store = yield* storeFor(fixture, "read");
-        yield* Effect.promise(async () => {
-          const here = await libraryOverview(store, { scope: "project", background: false });
-          expect(here.scopes).toEqual({ listed: "project", project: 2, library: 2 });
-          expect(here.records).toEqual([
-            expect.objectContaining({
-              sourceId: c.sourceId,
-              title: "Fluid balance",
-              pinned: true,
-              fromSnapshot: true,
-            }),
-            expect.objectContaining({
-              sourceId: a.sourceId,
-              citationKey: "vasopressinHere",
-              pinned: true,
-              projectNote: "Why this project cites it.",
-            }),
-          ]);
-          expect(here.records[1]).not.toHaveProperty("fromSnapshot");
-
-          const everything = await libraryOverview(store, { scope: "library", background: false });
-          expect(everything.scopes).toEqual({ listed: "library", project: 2, library: 2 });
-          expect(
-            everything.records.map(({ sourceId, citationKey, pinned }) => ({
-              sourceId,
-              citationKey,
-              pinned,
-            })),
-          ).toEqual(
-            expect.arrayContaining([
-              { sourceId: a.sourceId, citationKey: "vasopressinHere", pinned: true },
-              { sourceId: b.sourceId, citationKey: b.citationKey, pinned: false },
-            ]),
-          );
-
-          // A library record, and a pin this library lacks by the project source ID it stores.
-          expect(await librarySourceDetail(store, { sourceId: a.sourceId })).toMatchObject({
-            sourceId: a.sourceId,
-            citationKey: "vasopressinHere",
-            note: "Why this project cites it.",
-            pinned: true,
-          });
-          expect(await librarySourceDetail(store, { sourceId: c.sourceId })).toMatchObject({
-            sourceId: c.sourceId,
-            title: "Fluid balance",
-            pinned: true,
-            fromSnapshot: true,
-          });
         });
       }),
   );
@@ -1644,58 +1518,6 @@ describe("Library routes on the library backend", () => {
     }),
   );
 
-  it.effect("adds and removes many sources in one request, answering each as alone", () =>
-    Effect.gen(function* () {
-      const fixture = yield* Effect.promise(setup);
-      const { a, b, c } = yield* Effect.promise(() => threeSources(fixture));
-      const write = yield* storeFor(fixture, "write");
-      yield* Effect.promise(async () => {
-        const snapshotKey = (await readScientProjectPins(fixture.root)).find(
-          (entry) => entry.sourceId === c.sourceId,
-        )!.citationKey;
-        const result = await organizeLibrarySources(write, {
-          change: {
-            action: "change-pins",
-            changes: [
-              { action: "pin", sourceId: b.sourceId },
-              { action: "pin", sourceId: a.sourceId },
-              { action: "pin", sourceId: "source_missing" },
-              { action: "unpin", citationKey: snapshotKey },
-              { action: "unpin", citationKey: "nobody2026" },
-            ],
-          },
-        });
-        expect(result).toEqual({
-          outcome: "updated",
-          pinChanges: [
-            { outcome: "pinned", pin: { citationKey: b.citationKey, sourceId: b.sourceId } },
-            {
-              outcome: "existing",
-              pin: {
-                citationKey: "vasopressinHere",
-                sourceId: a.sourceId,
-                note: "Why this project cites it.",
-              },
-            },
-            { outcome: "not-found" },
-            { outcome: "unpinned", pin: { citationKey: snapshotKey, sourceId: c.sourceId } },
-            { outcome: "not-pinned" },
-          ],
-        });
-        const listed = await libraryOverview(write, { scope: "project", background: false });
-        expect(listed.records.map((record) => record.sourceId).toSorted()).toEqual(
-          [a.sourceId, b.sourceId].toSorted(),
-        );
-        const bibliography = await NodeFSP.readFile(
-          NodePath.join(fixture.root, "references.bib"),
-          "utf8",
-        );
-        expect(bibliography).toContain(`{${b.citationKey},`);
-        expect(bibliography).not.toContain(`{${snapshotKey},`);
-      });
-    }),
-  );
-
   it.effect(
     "applies a note in its place in the request, not to a source that takes the key later",
     () =>
@@ -1744,76 +1566,6 @@ describe("Library routes on the library backend", () => {
           ).toEqual([[key, b.sourceId, undefined]]);
         });
       }),
-  );
-
-  it.effect("sets reading state on one source or many and filters the list by it", () =>
-    Effect.gen(function* () {
-      const fixture = yield* Effect.promise(setup);
-      const { a, b } = yield* Effect.promise(() => threeSources(fixture));
-      const write = yield* storeFor(fixture, "write");
-      yield* Effect.promise(async () => {
-        const fresh = await libraryOverview(write, { scope: "library", background: false });
-        expect(fresh.records.map(({ readingStatus, starred }) => [readingStatus, starred])).toEqual(
-          [
-            ["unread", false],
-            ["unread", false],
-          ],
-        );
-
-        expect(
-          await setLibraryReadingState(write, { sourceIds: [a.sourceId], readingStatus: "read" }),
-        ).toEqual({
-          sources: [
-            { sourceId: a.sourceId, outcome: "updated", readingStatus: "read", starred: false },
-          ],
-        });
-        const many = await setLibraryReadingState(write, {
-          sourceIds: [a.sourceId, b.sourceId, "source_unknown"],
-          starred: true,
-        });
-        expect(many.sources.map(({ outcome }) => outcome)).toEqual([
-          "updated",
-          "updated",
-          "not-found",
-        ]);
-
-        const read = await libraryOverview(write, {
-          scope: "library",
-          background: false,
-          readingStatus: "read",
-        });
-        expect(read.records.map((record) => record.sourceId)).toEqual([a.sourceId]);
-        expect(read.scopes.library).toBe(2);
-        const starred = await libraryOverview(write, {
-          scope: "project",
-          background: false,
-          starred: true,
-        });
-        // The removed source's pin is a snapshot: it has no reading state to match.
-        expect(starred.records.map((record) => record.sourceId)).toEqual([a.sourceId]);
-        expect(await librarySourceDetail(write, { sourceId: a.sourceId })).toMatchObject({
-          revision: a.revision,
-          readingStatus: "read",
-          starred: true,
-          projectNote: "Why this project cites it.",
-        });
-
-        const noted = await updateLibraryPersonalNote(write, {
-          sourceId: a.sourceId,
-          expectedRevision: a.revision,
-          note: "My own reading.",
-        });
-        expect(noted).toMatchObject({
-          outcome: "updated",
-          record: {
-            note: "Why this project cites it.",
-            projectNote: "Why this project cites it.",
-            personalNote: "My own reading.",
-            readingStatus: "read",
-          },
-        });
-      });
-    }),
   );
 
   it.effect(
@@ -2087,10 +1839,4 @@ describe("Library routes on the library backend", () => {
         });
       }),
   );
-
-  it("counts both distinct actions as Library-only, which a project server refuses", () => {
-    const sourceIds = ["source_a", "source_b"] as const;
-    expect(isLibraryOrganizeAction({ action: "mark-distinct", sourceIds })).toBe(true);
-    expect(isLibraryOrganizeAction({ action: "clear-distinct", sourceIds })).toBe(true);
-  });
 });

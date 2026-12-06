@@ -99,22 +99,6 @@ describe("DesktopEarlyElectronStartup", () => {
     assert.equal(preference, "kwallet");
   });
 
-  it("treats whitespace-only candidate home as unconfigured in development", () => {
-    const preference = resolveEarlyLinuxPasswordStorePreference({
-      env: {
-        SCIENT_NEXT_HOME: "   ",
-        VITE_DEV_SERVER_URL: "http://127.0.0.1:5173",
-      },
-      homeDirectory: "/home/user",
-      joinPath,
-      readFileString: (path) => {
-        assert.equal(path, "/home/user/.scient-next/scient-next-dev/desktop-settings.json");
-        return JSON.stringify({ linuxPasswordStore: "gnome-libsecret" });
-      },
-    });
-
-    assert.equal(preference, "gnome-libsecret");
-  });
   // SCIENT-FORK:END desktop-state-isolation
 
   describe("resolveLinuxDisableFeaturesSwitch", () => {

@@ -26,7 +26,7 @@ export type BrowserProfileMenuId =
  * "Browser profile" for a conversation: the project's (or the new-tab default) first, then each
  * profile; the conversation's own choice is checked, else the first.
  */
-export function browserProfileMenu(input: {
+function browserProfileMenu(input: {
   readonly profiles: ReadonlyArray<Pick<BrowserProfile, "id" | "name">>;
   readonly defaultProfileId: string;
   readonly projectProfileId: string | undefined;

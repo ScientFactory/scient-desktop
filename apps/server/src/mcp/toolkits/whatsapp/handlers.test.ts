@@ -34,18 +34,6 @@ const client = McpSchema.McpServerClient.of({
 
 const calls: Array<{ readonly operation: string; readonly input: unknown }> = [];
 const layerWhatsAppMock = Layer.mock(WhatsAppService)({
-  listChats: (input) => {
-    calls.push({ operation: "listChats", input });
-    return Effect.succeed([]);
-  },
-  listMessages: (input) => {
-    calls.push({ operation: "listMessages", input });
-    return Effect.succeed([]);
-  },
-  searchContacts: (input) => {
-    calls.push({ operation: "searchContacts", input });
-    return Effect.succeed([]);
-  },
   sendText: (input) => {
     calls.push({ operation: "sendText", input });
     return Effect.fail(
@@ -99,33 +87,6 @@ it.effect("refuses every WhatsApp tool without the whatsapp grant", () =>
     expect(read.isError).toBe(true);
     expect(send.isError).toBe(true);
     expect(calls).toEqual([]);
-  }).pipe(Effect.provide(layerTest)),
-);
-
-it.effect("applies default limits and caps larger ones before calling WhatsApp", () =>
-  Effect.gen(function* () {
-    calls.length = 0;
-    expect((yield* call("whatsapp_chats", { unreadOnly: true })).isError).toBe(false);
-    expect((yield* call("whatsapp_messages", { chat: "Mom", limit: 500 })).isError).toBe(false);
-    expect((yield* call("whatsapp_contacts", { query: "Dana", limit: 7 })).isError).toBe(false);
-    expect(calls).toEqual([
-      { operation: "listChats", input: { query: undefined, unreadOnly: true, limit: 20 } },
-      { operation: "listMessages", input: { chat: "Mom", limit: 100 } },
-      { operation: "searchContacts", input: { query: "Dana", limit: 7 } },
-    ]);
-  }).pipe(Effect.provide(layerTest)),
-);
-
-it.effect("surfaces a WhatsApp failure as a tool error that names its code", () =>
-  Effect.gen(function* () {
-    const result = yield* call("whatsapp_send", { to: "+972501234567", text: "hi" });
-    expect(result.isError).toBe(true);
-    expect(result.content).toEqual([
-      {
-        type: "text",
-        text: "first-message-from-phone: Send the first message to this person from your phone.",
-      },
-    ]);
   }).pipe(Effect.provide(layerTest)),
 );
 

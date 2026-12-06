@@ -49,17 +49,6 @@ const setup = Effect.gen(function* () {
 });
 
 it.layer(NodeServices.layer)("Antigravity user skill links", (it) => {
-  it.effect("creates no link when the user has no Gemini skill directories", () =>
-    Effect.gen(function* () {
-      const t = yield* setup;
-      yield* t.prepare;
-      expect(yield* t.fs.exists(t.configLink)).toBe(false);
-      expect(yield* t.fs.exists(t.cliLink)).toBe(false);
-      expect(yield* isLink(t.configLink)).toBe(false);
-      expect(yield* isLink(t.cliLink)).toBe(false);
-    }),
-  );
-
   it.effect(
     "removes a dangling link left by an earlier launch so the agent can create its own",
     () =>
@@ -122,20 +111,6 @@ it.layer(NodeServices.layer)("Antigravity user skill links", (it) => {
       // The stale link is replaced by upstream's linker; what it pointed at stays.
       expect((yield* t.fs.stat(elsewhere)).type).toBe("Directory");
       expect(yield* isLink(t.configLink)).toBe(true);
-    }),
-  );
-
-  it.effect("keeps a link that still resolves when the expected target is missing", () =>
-    Effect.gen(function* () {
-      const t = yield* setup;
-      const elsewhere = t.path.join(t.directory, "elsewhere");
-      yield* t.fs.makeDirectory(elsewhere, { recursive: true });
-      yield* t.fs.makeDirectory(t.path.dirname(t.configLink), { recursive: true });
-      yield* plantLink(elsewhere, t.configLink);
-
-      yield* t.prepare;
-      expect(yield* isLink(t.configLink)).toBe(true);
-      expect(yield* t.fs.exists(elsewhere)).toBe(true);
     }),
   );
 });

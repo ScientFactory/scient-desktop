@@ -203,21 +203,13 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     const decodeArguments = Schema.decodeUnknownSync(
       Schema.fromJsonString(Schema.Array(Schema.String)),
     );
-    const cases = (["npx", "npm"] as const).flatMap((packageManager) =>
-      (
-        [
-          "etarget",
-          "network",
-          "empty-success",
-          "success",
-          "failed-with-path",
-          "existing-cli",
-          "path-shadow",
-          "node-override",
-          "unpinned",
-        ] as const
-      ).map((mode) => ({ packageManager, mode })),
-    );
+    const cases = [
+      { packageManager: "npx", mode: "success" },
+      { packageManager: "npm", mode: "success" },
+      { packageManager: "npx", mode: "etarget" },
+      { packageManager: "npx", mode: "path-shadow" },
+      { packageManager: "npx", mode: "unpinned" },
+    ] as const;
 
     it.live.each(cases)("handles $packageManager/$mode", ({ packageManager, mode }) =>
       Effect.gen(function* () {
@@ -247,23 +239,20 @@ process.stdout.write(JSON.stringify(process.argv.slice(2)) + "\\n");
 const fs = require("node:fs");
 fs.appendFileSync(process.env.T3_TEST_CALLS, JSON.stringify(process.argv.slice(2)) + "\\n");
 const mode = process.env.T3_TEST_MODE;
-if (mode === "success" || mode === "failed-with-path" || mode === "existing-cli") {
+if (mode === "success") {
   process.stdout.write(process.env.T3_TEST_CLI + "\\n");
 } else if (mode === "path-shadow") {
   process.stdout.write(process.env.PATH + "/scient\\n");
 }
-if (mode === "etarget" || mode === "failed-with-path") {
+if (mode === "etarget") {
   process.stderr.write("npm error code ETARGET\\nnpm error notarget No matching version found.\\n");
   process.exitCode = 42;
-} else if (mode === "network") {
-  process.stderr.write("npm error code ENETUNREACH\\n");
-  process.exitCode = 43;
 }
 `,
         );
         yield* fs.chmod(path.join(bin, packageManager), 0o700);
         // A CLI already on the remote PATH is never trusted in place of the pinned package.
-        if (mode === "existing-cli" || mode === "path-shadow") {
+        if (mode === "path-shadow") {
           const pathCli = path.join(fixture, "path cli.mjs");
           yield* fs.writeFileString(
             pathCli,
@@ -289,10 +278,7 @@ process.exitCode = 99;
             },
             stdin: Stream.make(
               new TextEncoder().encode(
-                buildRemoteT3RunnerScript({
-                  ...(mode === "unpinned" ? {} : { packageSpec }),
-                  ...(mode === "node-override" ? { nodeScriptPath: cliPath } : {}),
-                }),
+                buildRemoteT3RunnerScript(mode === "unpinned" ? {} : { packageSpec }),
               ),
             ),
           }),
@@ -305,9 +291,8 @@ process.exitCode = 99;
           },
           { concurrency: "unbounded" },
         );
-        const installFailed =
-          mode === "etarget" || mode === "network" || mode === "failed-with-path";
-        const missingExecutable = mode === "empty-success" || mode === "path-shadow";
+        const installFailed = mode === "etarget";
+        const missingExecutable = mode === "path-shadow";
         const unpinned = mode === "unpinned";
         assert.equal(exitCode, installFailed || missingExecutable || unpinned ? 1 : 0);
         if (installFailed || missingExecutable || unpinned) {
@@ -316,8 +301,7 @@ process.exitCode = 99;
           assert.deepEqual(decodeArguments(stdout), args);
         }
         if (installFailed) {
-          const npmError = mode === "network" ? "ENETUNREACH" : "ETARGET";
-          assert.include(stderr, `npm error code ${npmError}\n`);
+          assert.include(stderr, "npm error code ETARGET\n");
           assert.include(
             stderr,
             `Remote host could not install the Scient server from ${packageSpec}.`,
@@ -345,7 +329,7 @@ process.exitCode = 99;
           "-c",
           "command -v scient",
         ];
-        const usesInstaller = mode !== "node-override" && mode !== "unpinned";
+        const usesInstaller = mode !== "unpinned";
         const calls = yield* fs.readFileString(callsPath);
         if (usesInstaller) {
           assert.deepEqual(

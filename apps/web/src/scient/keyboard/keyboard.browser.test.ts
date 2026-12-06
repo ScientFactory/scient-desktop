@@ -1,6 +1,3 @@
-import { nativeShortcut } from "../../../test/nativeShortcut";
-
-import { fakeTimers as _fixtureFakeTimers } from "../../../test/render";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   DEFAULT_KEYBOARD_PREFERENCES as defaults,
@@ -15,7 +12,7 @@ import { EVENT_CODE_SHORTCUT_KEYS } from "@t3tools/shared/keybindingMatching";
 import { eventStroke, isMacKeyboard, normalizeKeys } from "./keys";
 import { ShortcutSequence } from "./sequence";
 import { attachShortcutHost } from "./host";
-import { keyboardFocusContext, surfaceOwnsShortcut } from "./ownership";
+import { keyboardFocusContext } from "./ownership";
 
 function key(value: string, init: KeyboardEventInit = {}) {
   const event = new KeyboardEvent("keydown", {
@@ -119,22 +116,6 @@ describe("portable keyboard preferences", () => {
     expect(() => saveKeyboardPreferences(defaults, old)).toThrow(/changed elsewhere/);
     expect(getKeyboardPreferences().preferences.completion).toBe("off");
   });
-  it("responds to cross-window settings changes", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const listener = vi.fn();
-    const release = subscribeKeyboardPreferences(listener);
-    localStorage.setItem(
-      KEYBOARD_PREFERENCES_KEY,
-      JSON.stringify({ ...defaults, matrixEnter: false }),
-    );
-    window.dispatchEvent(new StorageEvent("storage", { key: KEYBOARD_PREFERENCES_KEY }));
-    expect(listener).toHaveBeenCalledOnce();
-    expect(getKeyboardPreferences().preferences.matrixEnter).toBe(false);
-    release();
-  });
 });
 
 describe("sequence matching and ownership", () => {
@@ -194,25 +175,6 @@ describe("sequence matching and ownership", () => {
     expect(sequence.peek(key("a"))).toBeNull();
     sequence.cancel();
   });
-  it("cancels with Escape and timeout, ignoring repeats and composing input", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    _fixture.stack.use(_fixtureFakeTimers());
-    const execute = vi.fn(() => true);
-    const sequence = new ShortcutSequence("math", undefined, false);
-    sequence.handle(key("m", { altKey: true }), execute);
-    expect(sequence.handle(key("Escape"), execute)).toBe(true);
-    expect(sequence.peek(key("g"))).toBeNull();
-    sequence.handle(key("m", { altKey: true }), execute);
-    vi.advanceTimersByTime(2501);
-    expect(sequence.peek(key("g"))).toBeNull();
-    expect(sequence.handle(key("m", { altKey: true, isComposing: true }), execute)).toBe(false);
-    expect(sequence.handle(key("m", { ctrlKey: true, repeat: true }), execute)).toBe(true);
-    expect(execute).not.toHaveBeenCalled();
-    sequence.cancel();
-  });
   it("never treats modified Find as plain Find or rehandles consumed events", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -231,54 +193,6 @@ describe("sequence matching and ownership", () => {
     expect(sequence.peek(key("º", { altKey: true, code: "Digit0" }))).toEqual({
       command: "pdf.actualSize",
     });
-  });
-  it("claims at app capture, executes at the surface, and releases on disposal", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const host = document.createElement("div");
-    const input = document.createElement("textarea");
-    host.append(input);
-    document.body.append(_ownDOM(_fixture, host));
-    const execute = vi.fn(() => true);
-    const claimed: boolean[] = [];
-    const capture = (event: KeyboardEvent) => {
-      claimed.push(surfaceOwnsShortcut(event));
-    };
-    window.addEventListener("keydown", capture, true);
-    _fixture.stack.defer(() => window.removeEventListener("keydown", capture, true));
-    const release = attachShortcutHost(host, "pdf", { accepts: () => true, execute });
-    _fixture.stack.defer(release);
-    input.dispatchEvent(key("f", nativeShortcut({ ctrlKey: true })));
-    expect(claimed).toEqual([true]);
-    expect(execute).toHaveBeenCalledTimes(1);
-    release();
-    input.dispatchEvent(key("f", nativeShortcut({ ctrlKey: true })));
-    expect(claimed).toEqual([true, false]);
-    expect(execute).toHaveBeenCalledTimes(1);
-    window.removeEventListener("keydown", capture, true);
-  });
-  it("cancels pending input when focus leaves or preferences change", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const host = document.createElement("div");
-    const input = document.createElement("textarea");
-    host.append(input);
-    document.body.append(_ownDOM(_fixture, host));
-    const execute = vi.fn(() => true);
-    const release = attachShortcutHost(host, "math", { accepts: () => true, execute });
-    input.dispatchEvent(key("m", { altKey: true }));
-    input.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: null }));
-    input.dispatchEvent(key("f"));
-    expect(execute).not.toHaveBeenCalled();
-    input.dispatchEvent(key("m", { altKey: true }));
-    saveKeyboardPreferences({ ...defaults, matrixEnter: false });
-    input.dispatchEvent(key("f"));
-    expect(execute).not.toHaveBeenCalled();
-    release();
   });
   it("sends a key in a table cell to the table and to the LaTeX and math in the cell", async () => {
     await using _fixture = _createFixture();

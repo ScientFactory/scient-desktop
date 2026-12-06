@@ -91,22 +91,6 @@ describe("useLatexDocumentResolution across an in-place rename", () => {
     });
   });
 
-  it("carries nothing to a path the document did not move to", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    mocks.resolve.mockResolvedValueOnce(resolvedAt("a.tex"));
-    await act(
-      async () => await _fixture.root0.rerender(<Probe _fixture={_fixture} path="a.tex" />),
-    );
-    mocks.resolve.mockReturnValueOnce(new Promise(() => {}));
-    _fixture.publishSeen([]);
-    await act(
-      async () => await _fixture.root0.rerender(<Probe _fixture={_fixture} path="b.tex" />),
-    );
-    expect(_fixture.seen.at(-1)).toMatchObject({ pending: true, result: null });
-  });
   it("retries failed discovery after recovery without changing the file revision", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

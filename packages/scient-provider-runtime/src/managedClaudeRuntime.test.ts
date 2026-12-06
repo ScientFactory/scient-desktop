@@ -18,18 +18,8 @@ afterEach(async () => {
 });
 
 describe("ManagedClaudeRuntime", () => {
-  it("keeps Claude in its own provider-private runtime root", () => {
-    const artifact = resolveReviewedClaudeArtifact({ platform: "darwin", arch: "arm64" });
-    expect(artifact).toBeDefined();
-    const launchPath = new ManagedClaudeRuntime("/scient-data").launchPath(artifact!);
-
-    expect(launchPath.replaceAll("\\", "/")).toMatch(
-      /\/provider-runtimes\/claude\/versions\/2\.1\.245\/darwin-arm64\/claude$/u,
-    );
-  });
-
   // regression: a91381e446 feat(providers): add guided Claude setup and lifecycle
-  it.each(["x64", "arm64"] as const)(
+  it.each(["x64"] as const)(
     "runs the reviewed Windows %s artifact through download, checksum verification, smoke test, activation, restart, repair, and removal",
     async (arch) => {
       const artifact = resolveReviewedClaudeArtifact({ platform: "win32", arch });

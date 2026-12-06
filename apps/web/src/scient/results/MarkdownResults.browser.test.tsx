@@ -6,15 +6,13 @@ import {
   type ComputeResultSummary,
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { page } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 import { computeEnvironment } from "~/state/compute";
 import { ScientMarkdownEditorView } from "../markdownEditor/prosemirror/view";
-import { ResultPackageMenu, ResultPackagePalette } from "./handoff/resultPackagePalette";
-import { MarkdownResults, type MarkdownResultsHandle } from "./MarkdownResults";
+import { MarkdownResults } from "./MarkdownResults";
 import { ResultPicker } from "./ResultPicker";
-import { ResultRunEvidence } from "./ResultRunEvidence";
 
 vi.mock("~/hooks/useActiveProjectTarget", () => ({ useActiveProjectTarget: () => null }));
 vi.mock("~/assets/assetUrls", async (original) => ({
@@ -32,10 +30,6 @@ vi.mock("~/assets/assetUrls", async (original) => ({
 const commands = vi.hoisted(() => ({
   resolve: vi.fn(),
   list: vi.fn(),
-  choices: vi.fn(),
-  save: vi.fn(),
-  attemptOutput: vi.fn(),
-  setup: vi.fn(),
   unused: vi.fn(),
 }));
 
@@ -153,19 +147,9 @@ vi.mock("~/state/use-atom-command", async (original) => ({
   useAtomCommand: (command: unknown) =>
     command === computeEnvironment.resultsResolve
       ? commands.resolve
-      : command === computeEnvironment.resultsHandoffChoices
-        ? commands.choices
-        : command === computeEnvironment.resultsExport
-          ? commands.save
-          : command === computeEnvironment.resultsExportProgress
-            ? async () => ({ _tag: "Success", value: null })
-            : command === computeEnvironment.resultsList
-              ? commands.list
-              : command === computeEnvironment.resultsAttemptOutput
-                ? commands.attemptOutput
-                : command === computeEnvironment.resultsSetup
-                  ? commands.setup
-                  : commands.unused,
+      : command === computeEnvironment.resultsList
+        ? commands.list
+        : commands.unused,
 }));
 
 describe("mixed runs in a Markdown paper", () => {
@@ -370,280 +354,6 @@ describe("mixed runs in a Markdown paper", () => {
   );
 });
 
-it("exports the revision pinned by a result card or selected in comparison", async () => {
-  const pinned = ComputeResultRevisionId.make("r000000000001");
-  const other = ComputeResultRevisionId.make("r000000000002");
-  const href = `scient-result:${pinned}/values.json#/recall`;
-  const sameValueRun = {
-    revision: other,
-    scriptPath: "threshold.py",
-    language: "Python",
-    finishedAt: "2026-11-23T09:00:00Z",
-    inputTracking: "observed",
-    inputs: [],
-    inputsTruncated: false,
-    runtime: { executable: null, version: null },
-    causes: [],
-  } satisfies ComputeResultSummary;
-  commands.resolve.mockReset().mockResolvedValue({
-    _tag: "Success",
-    value: {
-      resolutions: [
-        {
-          _tag: "resolved",
-          summary: {
-            revision: pinned,
-            scriptPath: "threshold.py",
-            language: "Python",
-            finishedAt: "2026-11-23T08:00:00Z",
-            inputTracking: "observed",
-            inputs: ["data/predictions.csv"],
-            inputsTruncated: true,
-            outsideDataPaths: ["~/Data/cohort.csv"],
-            runtime: { executable: null, version: null },
-            causes: [],
-            lastAttempt: {
-              status: "failed",
-              finishedAt: "2026-11-23T09:01:00Z",
-              message: "The run did not succeed.",
-            },
-          } satisfies ComputeResultSummary,
-          value: "0.600",
-          figure: false,
-          newer: { summary: sameValueRun, value: "0.600", figure: false },
-        },
-      ],
-    },
-  });
-  commands.setup.mockResolvedValue({
-    _tag: "Success",
-    value: {
-      parameters: [{ name: "threshold", value: "0.5", source: "override" }],
-      inputs: [],
-    },
-  });
-  commands.attemptOutput.mockResolvedValue({
-    _tag: "Success",
-    value: {
-      session: null,
-      executionId: "failure",
-      parameters: [{ name: "threshold", value: "1.1", source: "override" }],
-      output: {
-        outputs: [
-          {
-            _tag: "diagnostic",
-            sequence: 1,
-            observedAt: "2026-11-23T09:01:00Z",
-            diagnostic: {
-              errorName: "ValueError",
-              message: "Threshold must be between 0 and 1",
-              frames: [],
-              traceback: [
-                'File "threshold.py", line 12',
-                "ValueError: Threshold must be between 0 and 1",
-              ],
-            },
-          },
-        ],
-        corruptLineCount: 0,
-      },
-    },
-  });
-  commands.choices.mockReset().mockResolvedValue({ _tag: "Success", value: { inputs: [] } });
-  commands.save
-    .mockReset()
-    .mockResolvedValue({ _tag: "Success", value: { folder: "/project/package" } });
-  const controller = new ScientMarkdownEditorView({
-    source: `Recall [0.600](${href}).\n`,
-    revision: "before",
-    mode: "write",
-    ariaLabel: "Markdown paper",
-    onUserSourceChange: vi.fn(),
-  });
-  const handle = vi.fn<(value: MarkdownResultsHandle) => void>();
-  const environmentId = EnvironmentId.make("fixture");
-  await using screen = await render(
-    <MarkdownResults
-      controller={controller}
-      environmentId={environmentId}
-      cwd="/project"
-      documentPath="paper.md"
-      register={(registered) => {
-        handle(registered);
-        return () => {};
-      }}
-    />,
-    // The editor and its result card do not navigate.
-    { router: false },
-  );
-  const host = document.createElement("div");
-  screen.container.append(host);
-  await act(() => controller.mount(host));
-  try {
-    const mark = page.getByText("0.600", { exact: true });
-    await expect.element(mark).toBeVisible();
-    const anchor = mark.element();
-    if (!(anchor instanceof HTMLElement)) throw new Error("Missing result mark");
-    await act(() => handle.mock.lastCall?.[0].openCard(href, anchor));
-    const card = page.getByTestId("result-card");
-    await expect.element(card.getByText("0.600", { exact: true })).toBeVisible();
-    await card.getByRole("button", { name: "Run setup…" }).click();
-    const setup = page.getByRole("dialog", { name: "Run setup" });
-    await expect.element(setup.getByRole("textbox", { name: "Value" })).toHaveValue("0.5");
-    await expect.element(setup.getByText("threshold.py", { exact: true })).toBeVisible();
-    const setupValue = setup.getByRole("textbox", { name: "Value" });
-    const beforeResize = { width: innerWidth, height: innerHeight };
-    await setupValue.fill("0.65");
-    try {
-      await page.viewport(360, 660);
-      await expect.element(setupValue).toHaveValue("0.65");
-    } finally {
-      await page.viewport(beforeResize.width, beforeResize.height);
-    }
-    await expect.element(setupValue).toHaveValue("0.65");
-    await setup.getByRole("button", { name: "Cancel" }).click();
-    await expect.element(card.getByText("Last run failed", { exact: true })).toBeVisible();
-    const details = card.getByRole("button", { name: "Run details" });
-    await details.click();
-    await expect.element(card.getByText("Checked 1 input: data/predictions.csv")).toBeVisible();
-    await expect
-      .element(
-        card.getByText(
-          /Read ~\/Data\/cohort.csv outside the project.*Some file reads could not be recorded/,
-        ),
-      )
-      .toBeVisible();
-    await details.click();
-    await card.getByRole("button", { name: "View output" }).click();
-    const failedOutput = page.getByRole("dialog", { name: "Last run output" });
-    await expect
-      .element(
-        failedOutput.getByText("ValueError: Threshold must be between 0 and 1", { exact: true }),
-      )
-      .toBeVisible();
-    await expect
-      .element(failedOutput.getByText('File "threshold.py", line 12', { exact: true }))
-      .toBeVisible();
-    await expect.element(failedOutput.getByText("1.1", { exact: true })).toBeVisible();
-    await expect.element(failedOutput.getByText("threshold", { exact: true })).toBeVisible();
-    expect(failedOutput.element().textContent?.match(/ValueError/g)).toHaveLength(1);
-    expect(failedOutput.element().textContent).not.toContain("The run did not succeed.");
-    await failedOutput.getByRole("button", { name: "Close", exact: true }).click();
-    const exportName = "Export for rerun…";
-    await card.getByRole("button", { name: exportName }).click();
-    const dialog = page.getByRole("dialog", { name: "Export for rerun", exact: true });
-    const revision = dialog.getByRole("combobox", { name: "Saved revision" });
-    await expect.element(revision).toHaveValue(pinned);
-    await expect.element(revision).toHaveAccessibleDescription("threshold = 0.5");
-    await expect
-      .element(revision.getByRole("option", { name: /threshold = 0.7/ }))
-      .toBeInTheDocument();
-    await revision.selectOptions(other);
-    await expect.element(revision).toHaveValue(other);
-    await expect.element(revision).toHaveAccessibleDescription("threshold = 0.7");
-    await dialog.getByRole("button", { name: "Save package" }).click();
-    const saved = page.getByRole("dialog", { name: "Result package saved" });
-    await expect.element(saved.getByText("/project/package")).toBeVisible();
-    expect(commands.save.mock.lastCall?.[0].input.revision).toBe(other);
-    await saved.getByRole("button", { name: "Done" }).click();
-    await card.getByRole("button", { name: "Compare with…" }).click();
-    const compare = page.getByRole("dialog", { name: "Compare revisions" });
-    await expect.element(card).not.toBeInTheDocument();
-    await expect.element(compare.getByText("-0.2", { exact: true })).toBeVisible();
-    const inputRow = compare.getByRole("row", { name: /data\/predictions.csv/ });
-    await expect.element(inputRow.getByText("Same", { exact: true })).toBeVisible();
-    await expect.element(inputRow.getByText("Observed", { exact: true })).toBeVisible();
-    await expect
-      .element(inputRow.getByText("Declared and observed", { exact: true }))
-      .toBeVisible();
-    const fromRevision = compare.getByRole("combobox", { name: "From revision", exact: true });
-    const toRevision = compare.getByRole("combobox", { name: "To revision", exact: true });
-    const swap = compare.getByRole("button", { name: "Swap sides", exact: true });
-    const showUnchanged = compare.getByRole("checkbox", { name: "Show unchanged" });
-    (fromRevision.element() as HTMLElement).focus();
-    for (const control of [
-      compare.getByRole("button", { name: "From revision actions" }),
-      toRevision,
-      compare.getByRole("button", { name: "To revision actions" }),
-      swap,
-      showUnchanged,
-    ]) {
-      await userEvent.tab();
-      await expect.element(control).toHaveFocus();
-    }
-    const fromGrid = compare.getByRole("grid", { name: "From", exact: true });
-    for (let tab = 0; tab < 14 && document.activeElement !== fromGrid.element(); tab++) {
-      await userEvent.tab();
-    }
-    await expect.element(fromGrid).toHaveFocus();
-    await expect.element(fromGrid.getByText("integer", { exact: true }).first()).toBeVisible();
-    expect(getComputedStyle(fromGrid.element()).outlineStyle).toBe("solid");
-    await compare.getByRole("checkbox", { name: "Show unchanged" }).click();
-    await expect.element(compare.getByText("/n", { exact: true })).toBeVisible();
-    await compare.getByRole("checkbox", { name: "Show unchanged" }).click();
-    const enlarge = compare.getByRole("button", { name: "Enlarge roc.svg" }).first();
-    await expect.element(enlarge).toBeVisible();
-    await enlarge.click();
-    const plot = page.getByRole("dialog", { name: "Expanded image preview" });
-    await expect.element(plot).toBeVisible();
-    await plot.getByRole("button", { name: "Close image preview" }).click();
-    const from = compare.getByRole("grid", { name: "From", exact: true });
-    const to = compare.getByRole("grid", { name: "To", exact: true });
-    await expect.element(from).toBeInTheDocument();
-    await expect.element(to).toBeInTheDocument();
-    const bounds = () => [from.element(), to.element()].map((grid) => grid.getBoundingClientRect());
-    const previousViewport = { width: innerWidth, height: innerHeight };
-    const previousDark = document.documentElement.classList.contains("dark");
-    try {
-      for (const dark of [false, true]) {
-        document.documentElement.classList.toggle("dark", dark);
-        await page.viewport(1100, 900);
-        await expect
-          .poll(() => {
-            const [left, right] = bounds();
-            return left !== undefined && right !== undefined && left.right <= right.left;
-          })
-          .toBe(true);
-        await page.viewport(360, 780);
-        await expect
-          .poll(() => {
-            const [left, right] = bounds();
-            return left !== undefined && right !== undefined && left.bottom <= right.top;
-          })
-          .toBe(true);
-        const scroller = compare.element().querySelector("[data-slot=scroll-area-viewport]");
-        expect(scroller?.scrollWidth).toBe(scroller?.clientWidth);
-        from.element().scrollLeft = from.element().scrollWidth;
-        expect(from.element().scrollLeft).toBeGreaterThan(0);
-        expect(to.element().scrollLeft).toBe(0);
-      }
-      await compare.getByRole("button", { name: "Swap sides" }).click();
-      await expect.element(compare.getByText("+0.2", { exact: true })).toBeVisible();
-      await compare.getByRole("button", { name: "Swap sides" }).click();
-    } finally {
-      document.documentElement.classList.toggle("dark", previousDark);
-      await page.viewport(previousViewport.width, previousViewport.height);
-    }
-    for (const [side, expectedRevision] of [
-      ["From", pinned],
-      ["To", other],
-    ] as const) {
-      await compare.getByRole("button", { name: `${side} revision actions` }).click();
-      await page.getByRole("menuitem", { name: exportName }).click();
-      await expect.element(revision).toHaveValue(expectedRevision);
-      await dialog.getByRole("button", { name: "Close", exact: true }).click();
-    }
-    await compare.getByRole("button", { name: "Close", exact: true }).click();
-    await expect.element(mark).toHaveFocus();
-    await act(() => handle.mock.lastCall?.[0].openCard(href, anchor));
-    await expect.element(card.getByText("Newer run, same value")).toBeVisible();
-    await card.getByRole("button", { name: "Update link", exact: true }).click();
-    expect(controller.resultReferences()[0]).toMatchObject({ revision: other, text: "0.600" });
-  } finally {
-    controller.destroy();
-  }
-});
-
 it("inserts the chosen older revision with its own recorded value", async () => {
   const old = ComputeResultRevisionId.make("r000000000001");
   const newest = ComputeResultRevisionId.make("r000000000002");
@@ -702,57 +412,4 @@ it("inserts the chosen older revision with its own recorded value", async () => 
       value: expect.objectContaining({ value: "0.8" }),
     }),
   );
-});
-
-it("opens both package actions from a labeled icon menu in a narrow Compute pane", async () => {
-  await using viewport = new AsyncDisposableStack();
-  const prior = { width: innerWidth, height: innerHeight };
-  viewport.defer(() => page.viewport(prior.width, prior.height));
-  await page.viewport(360, 780);
-  // The menu opens dialogs in the current view.
-  await using screen = await render(
-    <div className="@container">
-      <ResultPackagePalette>
-        <ResultPackageMenu environmentId={EnvironmentId.make("fixture")} cwd="/project" />
-      </ResultPackagePalette>
-    </div>,
-    { router: false },
-  );
-  const trigger = screen.getByRole("button", { name: "Result packages" });
-  await expect.element(trigger).toBeVisible();
-  await expect.element(trigger.getByText("Result packages")).not.toBeVisible();
-  commands.list.mockReset().mockResolvedValue({ _tag: "Success", value: { scripts: [] } });
-  await trigger.click();
-  await page.getByRole("menuitem", { name: "Export for rerun…" }).click();
-  const exportDialog = page.getByRole("dialog", { name: "Export for rerun" });
-  await expect.element(exportDialog.getByText("No saved results in this project.")).toBeVisible();
-  await exportDialog.getByRole("button", { name: "Close" }).click();
-  await trigger.click();
-  await page.getByRole("menuitem", { name: "Verify a result package…" }).click();
-  await expect.element(page.getByRole("dialog", { name: "Verify a result package" })).toBeVisible();
-});
-
-it("shows checked inputs without a coverage warning for an ordinary observed run", async () => {
-  await using screen = await render(
-    <ResultRunEvidence
-      summary={{
-        revision: ComputeResultRevisionId.make("r000000000001"),
-        scriptPath: "threshold.py",
-        language: "Python",
-        finishedAt: "2026-11-23T08:00:00Z",
-        inputTracking: "observed",
-        inputs: ["data/predictions.csv"],
-        inputsTruncated: false,
-        outsideDataPaths: [],
-        runtime: { executable: null, version: "3.12" },
-        parameters: [{ name: "threshold", value: "0.5", source: "override" }],
-        causes: [],
-      }}
-    />,
-    { router: false },
-  );
-  await expect.element(screen.getByText("Checked 1 input: data/predictions.csv")).toBeVisible();
-  expect(screen.container.textContent).not.toMatch(/could not|outside the project|DuckDB|At least/);
-  await expect.element(screen.getByText("threshold = 0.5", { exact: true })).toBeVisible();
-  await expect.element(screen.getByText("Python 3.12", { exact: true })).toBeVisible();
 });

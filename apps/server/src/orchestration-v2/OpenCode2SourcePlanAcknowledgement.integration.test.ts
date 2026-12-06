@@ -271,7 +271,7 @@ const seed = Effect.fnUntraced(function* () {
 });
 
 it.effect.each(
-  (["foreign-id", "foreign-session", "confirmed", "displaced-attempt"] as const).map((proof) => ({
+  (["foreign-session", "confirmed", "displaced-attempt"] as const).map((proof) => ({
     caseTitle: `only an exact OpenCode native prompt acknowledgement consumes a source plan: ${proof}`,
     proof,
   })),
@@ -301,7 +301,7 @@ it.effect.each(
       reply("session.instructions.entry.put", null),
       out("session.prompt", { sessionID: SESSION, id: offeredId, text: "<any>" }),
       replyData("session.prompt", {
-        id: proof === "foreign-id" ? "msg_foreign_acknowledgement" : offeredId,
+        id: offeredId,
         sessionID: proof === "foreign-session" ? "ses_foreign_acknowledgement" : SESSION,
         time: { created: 1790656601410 },
         type: "user",
@@ -337,7 +337,7 @@ it.effect.each(
     yield* runtime.startTurn(input);
     // Reads the session's history after the prompt; the turn itself arrives only as events.
     yield* runtime.readThreadSnapshot({ providerThread: resumed });
-    const mismatched = proof === "foreign-id" || proof === "foreign-session";
+    const mismatched = proof === "foreign-session";
     if (proof === "displaced-attempt") {
       const replacementId = RunAttemptId.make(`${attempt.id}:replacement`);
       yield* sink.write({

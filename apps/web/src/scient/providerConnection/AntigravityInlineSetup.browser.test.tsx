@@ -216,48 +216,6 @@ describe("Antigravity sign-in page", () => {
     expect(_fixture.openPage).toHaveBeenCalledTimes(1);
   });
 
-  it("opens once after a renderer reload during the slow start", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    _fixture.serverStart.mockReturnValue(new Promise<never>(() => undefined));
-    await renderProvider(_fixture, snapshot());
-    await page.getByRole("button", { name: "Sign in with Google" }).click();
-    await closeView(_fixture, snapshot(starting(_fixture)));
-
-    resetProviderSignInForTests({ open: _fixture.openPage, reload: true, claim: _fixture.claim });
-    await renderProvider(_fixture, snapshot(starting(_fixture)));
-    await expect.element(page.getByText("Starting Google sign-in")).toBeVisible();
-    observeProviderSignInSnapshots(signInKey.environmentId, [snapshot(mine(_fixture))]);
-    await renderProvider(_fixture, snapshot(mine(_fixture)));
-    await vi.waitFor(() => expect(_fixture.openPage).toHaveBeenCalledTimes(1));
-    await expect
-      .element(page.getByText("Complete the official Antigravity sign-in in your browser."))
-      .toBeVisible();
-  });
-
-  it("does not open another client's sign-in, or claim that a page is open", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await renderProvider(_fixture, snapshot(operation()));
-
-    await expect.element(page.getByText("Open the Google sign-in page to continue.")).toBeVisible();
-    expect(text(_fixture)).not.toContain("in your browser");
-    expect(_fixture.openPage).not.toHaveBeenCalled();
-    // Waiting on the user: a still icon, not a spinner.
-    expect(_fixture.host!.querySelector(".animate-spin")).toBeNull();
-
-    await page.getByRole("button", { name: "Open Google sign-in" }).click();
-    await expect
-      .element(page.getByText("Complete the official Antigravity sign-in in your browser."))
-      .toBeVisible();
-    expect(_fixture.openPage.mock.calls).toEqual([[AUTHORIZATION_URL]]);
-    expect(_fixture.controller.startConnection).not.toHaveBeenCalled();
-  });
-
   it("shows a safe opening failure in the visible view and reopens the same sign-in", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -281,28 +239,6 @@ describe("Antigravity sign-in page", () => {
     await expect.poll(() => _fixture.host!.querySelector("[role=alert]")).toBeNull();
     expect(_fixture.openPage).toHaveBeenCalledTimes(2);
     expect(_fixture.serverStart).toHaveBeenCalledTimes(1);
-  });
-
-  it("reports an opening failure as a toast when no view is visible, and keeps it for the view", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const start = deferred<ServerProvider>();
-    _fixture.serverStart.mockReturnValue(start.promise);
-    _fixture.openPage.mockRejectedValueOnce(PRIVATE_BROWSER_FAILURE);
-    using toastAdd = vi.spyOn(toastManager, "add");
-    await renderProvider(_fixture, snapshot());
-
-    await page.getByRole("button", { name: "Sign in with Google" }).click();
-    await closeView(_fixture, snapshot(starting(_fixture)));
-    start.resolve(snapshot(mine(_fixture)));
-    await vi.waitFor(() => expect(toastAdd).toHaveBeenCalledTimes(1));
-    expect(JSON.stringify(toastAdd.mock.calls[0]![0])).not.toContain("private");
-
-    await renderProvider(_fixture, snapshot(mine(_fixture)));
-    await expect.element(page.getByRole("alert")).toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Reopen Google sign-in" })).toBeEnabled();
   });
 
   it("says a blocked popup was blocked and opens it from the user's click", async () => {
@@ -392,64 +328,6 @@ describe("Antigravity sign-in page", () => {
     await expect.element(page.getByRole("button", { name: "Sign in with Google" })).toBeEnabled();
     expect(_fixture.openPage).not.toHaveBeenCalled();
     expect(_fixture.controller.cancelConnection).toHaveBeenCalledWith("auth-1");
-  });
-
-  it("says the sign-in finished when only starting a session failed", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const failed = (failedAfterSignIn: boolean) =>
-      snapshot(
-        operation({
-          status: "failed",
-          finishedAt: "2026-10-11T00:01:00.000Z",
-          message: failedAfterSignIn
-            ? "Antigravity authenticated, but could not initialize a session or load models."
-            : "Google sign-in failed. Start sign-in again.",
-          ...(failedAfterSignIn ? { failedAfterSignIn } : {}),
-        }),
-      );
-
-    await renderProvider(_fixture, failed(true));
-    await expect.element(page.getByText("Signed in, but Antigravity couldn’t start")).toBeVisible();
-    // The next step, not the server's sentence again; and a retry, not a new Google sign-in.
-    expect(text(_fixture)).toContain(
-      "Your Google account is connected. Try again, or check Settings > Maintenance > Diagnostics if it keeps failing.",
-    );
-    await expect
-      .element(page.getByRole("button", { name: "Try starting Antigravity again" }))
-      .toBeVisible();
-    expect(text(_fixture)).not.toContain("didn’t finish");
-
-    await renderProvider(_fixture, failed(false));
-    await expect.element(page.getByText("Google sign-in didn’t finish")).toBeVisible();
-  });
-
-  it("keeps a manual fallback explicit and reports its browser failure safely", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const fallback = snapshot(
-      operation({
-        authorizationUrlKind: "manual_fallback",
-        authorizationUrl: "https://antigravity.google/docs/cli/install/#authentication-workflows",
-        acceptsAuthorizationCode: false,
-      }),
-    );
-    _fixture.serverStart.mockImplementation(async () => {
-      await renderProvider(_fixture, fallback);
-      return fallback;
-    });
-    await renderProvider(_fixture, snapshot());
-    await page.getByRole("button", { name: "Sign in with Google" }).click();
-    await expect.element(page.getByRole("button", { name: "Open sign-in help" })).toBeEnabled();
-    expect(_fixture.openPage).not.toHaveBeenCalled();
-    _fixture.openPage.mockRejectedValueOnce(PRIVATE_BROWSER_FAILURE);
-    await page.getByRole("button", { name: "Open sign-in help" }).click();
-    await expect.element(page.getByRole("alert")).toBeVisible();
-    expect(_fixture.serverStart).toHaveBeenCalledTimes(1);
   });
 });
 

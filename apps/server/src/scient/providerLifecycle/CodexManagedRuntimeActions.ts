@@ -283,14 +283,14 @@ export function resolveCodexRuntimeHomePath(input: {
  * is skipped whenever an already-installed managed runtime has passed the
  * same capability probe and will therefore win selection.
  */
-export function shouldSkipConfiguredCodexProbe(input: {
+function shouldSkipConfiguredCodexProbe(input: {
   readonly hasCustomRuntime: boolean;
   readonly managedRuntimeHealthy: boolean;
 }): boolean {
   return !input.hasCustomRuntime && input.managedRuntimeHealthy;
 }
 
-export function shouldProbeManagedCodexRuntime(input: {
+function shouldProbeManagedCodexRuntime(input: {
   readonly hasCustomRuntime: boolean;
   readonly managedInstalled: boolean;
 }): boolean {

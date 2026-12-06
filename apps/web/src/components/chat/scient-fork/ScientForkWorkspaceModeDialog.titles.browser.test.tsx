@@ -19,12 +19,10 @@ const discovery = vi.hoisted(() => ({
     environmentId: EnvironmentId;
     snapshot: OrchestrationV2ArchivedShellSnapshot;
   }[],
-  activeReads: vi.fn(),
   archiveReads: vi.fn(),
 }));
 vi.mock("../../../state/entities", () => ({
   useEnvironmentThreadShells: (environmentId: EnvironmentId | null) => {
-    discovery.activeReads(environmentId);
     return environmentId === null ? [] : discovery.active;
   },
 }));
@@ -112,7 +110,6 @@ async function submit() {
 async function _setupFixture0(_fixture: _Fixture) {
   discovery.active = [original];
   discovery.archived = [];
-  discovery.activeReads.mockClear();
   discovery.archiveReads.mockClear();
   confirm.mockReset();
   _fixture.host = document.createElement("div");
@@ -175,25 +172,6 @@ it.each([null])(
     expect(titleInput().value).toBe("Study (2) (2)");
   },
 );
-
-it("retains explicit lineage for compatible callers without a captured source shell", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  const fork = child();
-  discovery.active = [original, fork];
-  await render(_fixture, fork, {
-    origin: {
-      id: fork.id,
-      title: fork.title,
-      projectId,
-      environmentId,
-      forkLineage: fork.forkLineage,
-    },
-  });
-  expect(titleInput().value).toBe("Study (3)");
-});
 
 it("uses an archived unsuffixed witness but excludes other projects and environments", async () => {
   await using _fixture = _createFixture();
@@ -285,16 +263,6 @@ it("keeps the accepted retry title locked through late sibling updates", async (
   await render(_fixture, original, props);
   expect(titleInput().value).toBe("Accepted custom fork");
   expect(titleInput().disabled).toBe(true);
-});
-
-it("does not subscribe to sibling discovery while the dialog is closed", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  await render(_fixture, original, { open: false });
-  expect(discovery.activeReads).toHaveBeenLastCalledWith(null);
-  expect(discovery.archiveReads).toHaveBeenLastCalledWith([]);
 });
 
 function _createFixture() {

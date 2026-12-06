@@ -47,7 +47,7 @@ export interface ResolvedSyncTexRuntime {
   readonly source: "bundled";
 }
 
-export function syncTexRuntimePlatformKey(platform: string, architecture: string): string | null {
+function syncTexRuntimePlatformKey(platform: string, architecture: string): string | null {
   const key = `${platform}-${architecture}`;
   return new Set(["darwin-arm64", "darwin-x64", "linux-x64", "win32-x64"]).has(key) ? key : null;
 }
