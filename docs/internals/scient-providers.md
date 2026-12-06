@@ -1018,8 +1018,8 @@ Shipped drivers open on **Models** when the tab exists; unknown/custom drivers s
 **Configuration** tab. Provider-reported authenticated email is shown initially so multiple account
 instances can be distinguished, while the same reusable sensitive-text component remains redacted
 by default for other uses and lets the user hide or reveal the email. These defaults live in
-`apps/web/src/components/settings/ProviderInstanceCard.tsx` and are guarded by
-`ProviderInstanceCard.tabs.test.tsx` and `RedactedSensitiveText.test.tsx`.
+`apps/web/src/components/settings/ProviderInstanceCard.tsx`; `RedactedSensitiveText.test.tsx`
+covers the component's redacted default.
 
 ## External runtime maintenance
 
