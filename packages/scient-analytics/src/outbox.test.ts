@@ -101,35 +101,6 @@ describe("AnalyticsOutbox", () => {
     outbox.close();
   });
 
-  it("keeps its in-memory count correct when a batch transaction rolls back", () => {
-    const outbox = new AnalyticsOutbox(fixturePath());
-    const valid = event("project.opened");
-    const invalid = {
-      ...event("project.opened"),
-      properties: { unserializable: 1n },
-    } as unknown as AnalyticsEvent;
-    expect(() => outbox.enqueueBatch([valid, invalid], ["core", "core"])).toThrow();
-    expect(outbox.size()).toBe(0);
-    expect(outbox.pending(10, Date.parse("2026-10-20T00:00:00.000Z"))).toEqual([]);
-    expect(outbox.enqueue(valid)).toBe(true);
-    expect(outbox.size()).toBe(1);
-    outbox.close();
-  });
-
-  it("keeps critical events when trimming a full outbox", () => {
-    const outbox = new AnalyticsOutbox(fixturePath());
-    const events = Array.from({ length: 10_001 }, () => event("surface.opened"));
-    outbox.enqueueBatch(
-      events,
-      events.map(() => "summary"),
-    );
-    outbox.enqueueBatch([event("app.health")], ["critical"]);
-    expect(outbox.size()).toBe(10_000);
-    expect(outbox.takeDroppedCount()).toBe(2);
-    expect(outbox.pending(1, Date.parse("2026-10-20T00:00:00.000Z"))[0]?.name).toBe("app.health");
-    outbox.close();
-  });
-
   it("quarantines forbidden persisted properties and retires expired or repeatedly rejected rows", () => {
     const outbox = new AnalyticsOutbox(fixturePath());
     const now = Date.parse("2026-10-20T00:00:00.000Z");

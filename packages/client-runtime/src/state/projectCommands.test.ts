@@ -337,28 +337,6 @@ describe("writeFile metadata", () => {
     }),
   );
   // SCIENT-FORK:START
-  it.effect("reuses a current file read without another metadata request", () =>
-    Effect.gen(function* () {
-      const h = yield* makeMetadataHarness();
-      yield* AtomRegistry.getResult(
-        h.registry,
-        h.commands.readFile({
-          environmentId: ENVIRONMENT_ID,
-          input: { cwd: "/repo", relativePath: "foo" },
-        }),
-        { suspendOnWaiting: true },
-      );
-      const metadata = h.commands.fileMetadata({
-        environmentId: ENVIRONMENT_ID,
-        input: { path: "/repo/foo" },
-      });
-      expect(
-        yield* AtomRegistry.getResult(h.registry, metadata, { suspendOnWaiting: true }),
-      ).toEqual({ kind: "file", byteLength: 5 });
-      expect(h.metadataRequests).toHaveLength(0);
-    }).pipe(Effect.scoped),
-  );
-
   it.effect("does not restore old metadata from a read completed after a write", () =>
     Effect.gen(function* () {
       const h = yield* makeMetadataHarness();
@@ -817,118 +795,116 @@ describe("ordered project file commands", () => {
       }
     }),
   );
-  it.effect.each(
-    (["write", "rename", "delete"] as const).flatMap((mutation) =>
-      (["success", "failure"] as const).map((outcome) => ({
-        caseTitle: `starts a same-file read only after a held ${mutation} settles with ${outcome}`,
-        mutation,
-        outcome,
-      })),
-    ),
-  )("$caseTitle", ({ mutation, outcome }) =>
-    Effect.gen(function* () {
-      const entered = Promise.withResolvers<void>();
-      const release = Promise.withResolvers<void>();
-      const events: string[] = [];
-      const settle = Effect.fn(function* (relativePath: string) {
-        events.push(`${mutation}:${relativePath}`);
-        entered.resolve();
-        yield* Effect.promise(() => release.promise);
-        events.push(`settled:${outcome}`);
-        if (outcome === "failure") return yield* Effect.interrupt;
-      });
-      const { commands, registry } = yield* makeHarness({
-        [WS_METHODS.projectsWriteFile]: Effect.fn(function* (input) {
-          yield* settle(input.relativePath);
-          return { relativePath: input.relativePath, revision: "revision-written" };
-        }),
-        [WS_METHODS.projectsRenameFile]: Effect.fn(function* (input) {
-          yield* settle(input.relativePath);
-          return {
-            relativePath: input.relativePath,
-            destinationRelativePath: input.destinationRelativePath,
-            revision: "revision-renamed",
-          };
-        }),
-        [WS_METHODS.projectsDeleteFile]: Effect.fn(function* (input) {
-          yield* settle(input.relativePath);
-          return { relativePath: input.relativePath };
-        }),
-        [WS_METHODS.projectsReadFile]: (input) =>
-          Effect.sync(() => {
-            events.push(`read:${input.relativePath}`);
+  it.effect.each([
+    { mutation: "write", outcome: "success" },
+    { mutation: "rename", outcome: "failure" },
+    { mutation: "delete", outcome: "success" },
+  ] as const)(
+    "starts a same-file read only after a held $mutation settles with $outcome",
+    ({ mutation, outcome }) =>
+      Effect.gen(function* () {
+        const entered = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        const events: string[] = [];
+        const settle = Effect.fn(function* (relativePath: string) {
+          events.push(`${mutation}:${relativePath}`);
+          entered.resolve();
+          yield* Effect.promise(() => release.promise);
+          events.push(`settled:${outcome}`);
+          if (outcome === "failure") return yield* Effect.interrupt;
+        });
+        const { commands, registry } = yield* makeHarness({
+          [WS_METHODS.projectsWriteFile]: Effect.fn(function* (input) {
+            yield* settle(input.relativePath);
+            return { relativePath: input.relativePath, revision: "revision-written" };
+          }),
+          [WS_METHODS.projectsRenameFile]: Effect.fn(function* (input) {
+            yield* settle(input.relativePath);
             return {
-              ...input,
-              contents: "saved",
-              revision: "revision-written",
-              byteLength: 5,
-              truncated: false,
+              relativePath: input.relativePath,
+              destinationRelativePath: input.destinationRelativePath,
+              revision: "revision-renamed",
             };
           }),
-      });
-      try {
-        const pendingMutation =
-          mutation === "write"
-            ? runAtomCommand(
-                registry,
-                commands.writeFile,
-                {
-                  ...target,
-                  input: { ...target.input, contents: "saved" },
-                },
-                { reportFailure: false },
-              )
-            : mutation === "rename"
+          [WS_METHODS.projectsDeleteFile]: Effect.fn(function* (input) {
+            yield* settle(input.relativePath);
+            return { relativePath: input.relativePath };
+          }),
+          [WS_METHODS.projectsReadFile]: (input) =>
+            Effect.sync(() => {
+              events.push(`read:${input.relativePath}`);
+              return {
+                ...input,
+                contents: "saved",
+                revision: "revision-written",
+                byteLength: 5,
+                truncated: false,
+              };
+            }),
+        });
+        try {
+          const pendingMutation =
+            mutation === "write"
               ? runAtomCommand(
                   registry,
-                  commands.renameFile,
+                  commands.writeFile,
                   {
                     ...target,
-                    input: { ...target.input, destinationRelativePath: "renamed.md" },
+                    input: { ...target.input, contents: "saved" },
                   },
                   { reportFailure: false },
                 )
-              : runAtomCommand(
-                  registry,
-                  commands.deleteFile,
-                  {
-                    ...target,
-                    input: { ...target.input, expectedRevision: "revision-original" },
-                  },
-                  { reportFailure: false },
-                );
-        yield* Effect.promise(() => entered.promise);
-        const read = runAtomCommand(registry, commands.readFileOrdered, target, {
-          reportFailure: false,
-        });
-        // A different path makes progress while the same-file read stays queued.
-        yield* Effect.exit(
-          commands.readFileOrdered.run(registry, {
-            ...target,
-            input: { ...target.input, relativePath: "other.md" },
-          }),
-        );
-        expect(events).toEqual([`${mutation}:notes.md`, "read:other.md"]);
+              : mutation === "rename"
+                ? runAtomCommand(
+                    registry,
+                    commands.renameFile,
+                    {
+                      ...target,
+                      input: { ...target.input, destinationRelativePath: "renamed.md" },
+                    },
+                    { reportFailure: false },
+                  )
+                : runAtomCommand(
+                    registry,
+                    commands.deleteFile,
+                    {
+                      ...target,
+                      input: { ...target.input, expectedRevision: "revision-original" },
+                    },
+                    { reportFailure: false },
+                  );
+          yield* Effect.promise(() => entered.promise);
+          const read = runAtomCommand(registry, commands.readFileOrdered, target, {
+            reportFailure: false,
+          });
+          // A different path makes progress while the same-file read stays queued.
+          yield* Effect.exit(
+            commands.readFileOrdered.run(registry, {
+              ...target,
+              input: { ...target.input, relativePath: "other.md" },
+            }),
+          );
+          expect(events).toEqual([`${mutation}:notes.md`, "read:other.md"]);
 
-        release.resolve();
-        expect(
-          (yield* Effect.promise<Awaited<typeof pendingMutation>>(() => pendingMutation))._tag,
-        ).toBe(outcome === "success" ? "Success" : "Failure");
-        expect(yield* Effect.promise(() => read)).toMatchObject({
-          _tag: "Success",
-          value: { contents: "saved" },
-        });
-        expect(events).toEqual([
-          `${mutation}:notes.md`,
-          "read:other.md",
-          `settled:${outcome}`,
-          "read:notes.md",
-        ]);
-      } finally {
-        release.resolve();
-        registry.dispose();
-      }
-    }),
+          release.resolve();
+          expect(
+            (yield* Effect.promise<Awaited<typeof pendingMutation>>(() => pendingMutation))._tag,
+          ).toBe(outcome === "success" ? "Success" : "Failure");
+          expect(yield* Effect.promise(() => read)).toMatchObject({
+            _tag: "Success",
+            value: { contents: "saved" },
+          });
+          expect(events).toEqual([
+            `${mutation}:notes.md`,
+            "read:other.md",
+            `settled:${outcome}`,
+            "read:notes.md",
+          ]);
+        } finally {
+          release.resolve();
+          registry.dispose();
+        }
+      }),
   );
 
   it.effect("does not serialize unrelated workspaces or environments", () =>

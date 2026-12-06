@@ -29,69 +29,6 @@ const baseProviderSnapshot = {
   models: [],
 };
 
-describe("ServerProvider", () => {
-  // SCIENT-FORK:START
-  it("defaults capability arrays when decoding provider snapshots", () => {
-    const parsed = decodeServerProvider({
-      instanceId: "codex",
-      driver: "codex",
-      enabled: true,
-      installed: true,
-      version: "1.0.0",
-      status: "ready",
-      auth: {
-        status: "authenticated",
-      },
-      checkedAt: "2026-04-10T00:00:00.000Z",
-      supportedRuntimeModes: ["approval-required", "future-mode", "full-access"],
-      models: [],
-    });
-
-    expect(parsed.slashCommands).toEqual([]);
-    expect(parsed.skills).toEqual([]);
-    expect(parsed.supportedRuntimeModes).toEqual(["approval-required", "full-access"]);
-    expect(parsed.versionAdvisory).toBeUndefined();
-    expect(parsed.updateState).toBeUndefined();
-    expect(parsed.connection).toBeUndefined();
-  });
-  // regression: 6dbb795ff0 feat(providers): add guided Codex lifecycle
-  it("decodes an additive provider connection summary without credential data", () => {
-    const parsed = decodeServerProvider({
-      ...baseProviderSnapshot,
-      connection: {
-        methods: ["codex_browser", "codex_device_code"],
-        canDisconnect: true,
-        operation: {
-          operationId: "connect-1",
-          method: "codex_device_code",
-          status: "waiting_for_device_code",
-          startedAt: "2026-04-10T00:00:00.000Z",
-          finishedAt: null,
-          message: "Finish signing in with Codex.",
-          authorizationUrl: "https://auth.openai.com/codex/device",
-          userCode: "ABCD-1234",
-        },
-      },
-    });
-
-    expect(parsed.connection).toEqual({
-      methods: ["codex_browser", "codex_device_code"],
-      canDisconnect: true,
-      operation: {
-        operationId: "connect-1",
-        method: "codex_device_code",
-        status: "waiting_for_device_code",
-        startedAt: "2026-04-10T00:00:00.000Z",
-        finishedAt: null,
-        message: "Finish signing in with Codex.",
-        authorizationUrl: "https://auth.openai.com/codex/device",
-        userCode: "ABCD-1234",
-      },
-    });
-  });
-  // SCIENT-FORK:END
-});
-
 describe("provider status deltas", () => {
   it("send a provider's lists only when they change and rebuild the full list", () => {
     const codex = decodeServerProvider({

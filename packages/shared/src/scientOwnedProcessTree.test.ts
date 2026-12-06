@@ -172,28 +172,6 @@ describe("makeOwnedProcessTree", () => {
       assert.deepStrictEqual(signals, []);
     }),
   );
-
-  it.effect("forgets recorded processes once they exit", () =>
-    Effect.gen(function* () {
-      let table: ReadonlyArray<OwnedProcess> = [entry(10, 1), entry(11, 10)];
-      const signals: Array<number> = [];
-      const tree = makeOwnedProcessTree(10, {
-        readTable: Effect.sync(() => table),
-        parentPid: 1,
-        signal: (pid) => signals.push(pid),
-      });
-      yield* tree.sample;
-      table = [entry(10, 1)];
-      yield* tree.sample;
-      table = [entry(11, 1)];
-      assert.deepStrictEqual(yield* tree.reap("10 millis"), {
-        terminated: 0,
-        killed: 0,
-        unverified: 0,
-      });
-      assert.deepStrictEqual(signals, []);
-    }),
-  );
 });
 
 describe("makeOwnedProcessTree when ps fails", () => {

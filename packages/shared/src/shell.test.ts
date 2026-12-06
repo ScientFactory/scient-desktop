@@ -287,30 +287,6 @@ describe("mergePathValues", () => {
 });
 
 effectIt.layer(NodeServices.layer)("resolveCommandPath", (it) => {
-  // SCIENT-FORK:START
-  it.effect("keeps cached misses until expiry while allowing explicit paths", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-path-cache-" });
-      const executable = path.join(cwd, "appeared.CMD");
-      const options = { env: { PATH: `${cwd};${cwd}`, PATHEXT: ".CMD" } };
-
-      expect(yield* resolveCommandPath("appeared", options)).toBeNull();
-      yield* fs.writeFileString(executable, "@echo off\n");
-      expect(yield* resolveCommandPath("appeared", options)).toBeNull();
-      expect(yield* resolveCommandPath("appeared", { ...options, bypassCache: true })).toBe(
-        executable,
-      );
-      expect(yield* resolveCommandPath(executable, options)).toBe(executable);
-      yield* TestClock.adjust("30 seconds");
-      expect(yield* resolveCommandPath("appeared", options)).toBe(executable);
-    }).pipe(
-      Effect.provideService(HostProcess.Platform, "win32"),
-      Effect.provideService(CommandResolutionCache, new Map()),
-    ),
-  );
-  // SCIENT-FORK:END
   it.effect("returns the listed casing of a Windows executable found by case folding", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

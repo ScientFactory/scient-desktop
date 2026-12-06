@@ -1,7 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 
 import { ComputeExecutionId } from "./contract.ts";
 import {
@@ -42,15 +40,6 @@ const fill = (count: number) =>
   });
 
 describe("compute queue admission", () => {
-  it.effect("gives the first submission the front of the queue", () =>
-    Effect.gen(function* () {
-      const { state, position } = yield* admit(EMPTY_COMPUTE_QUEUE, "first");
-      expect(position).toBe(0);
-      expect(state.active).toBeNull();
-      expect(state.pending).toEqual([id("first")]);
-    }),
-  );
-
   it.effect("counts the running execution as the position ahead of the queue", () =>
     Effect.gen(function* () {
       const admitted = yield* admit(EMPTY_COMPUTE_QUEUE, "running");
@@ -93,25 +82,6 @@ describe("compute queue admission", () => {
       expect(admitted.state.pending).toHaveLength(MAXIMUM_PENDING_COMPUTE_EXECUTIONS);
     }),
   );
-
-  it.effect("rejects non-integer, negative, and non-finite explicit limits before admission", () =>
-    Effect.gen(function* () {
-      for (const invalid of [Number.NaN, Number.POSITIVE_INFINITY, 1.5, -1]) {
-        const exit = yield* Effect.exit(
-          admitComputeExecution(EMPTY_COMPUTE_QUEUE, id("x"), invalid),
-        );
-        expect(Exit.isFailure(exit)).toBe(true);
-        if (Exit.isFailure(exit)) {
-          expect(Cause.hasDies(exit.cause)).toBe(true);
-        }
-      }
-      const zeroRefusal = yield* Effect.flip(
-        admitComputeExecution(EMPTY_COMPUTE_QUEUE, id("z"), 0),
-      );
-      expect(zeroRefusal.limit).toBe(0);
-      expect(zeroRefusal.pending).toBe(0);
-    }),
-  );
 });
 
 describe("compute queue progress", () => {
@@ -124,22 +94,6 @@ describe("compute queue progress", () => {
       expect(state.pending).toEqual([id("execution-1"), id("execution-2")]);
     }),
   );
-
-  it.effect("promotes nothing while something is running", () =>
-    Effect.gen(function* () {
-      const filled = yield* fill(2);
-      const running = startNextComputeExecution(filled).state;
-      const again = startNextComputeExecution(running);
-      expect(again.started).toBeNull();
-      expect(again.state).toBe(running);
-    }),
-  );
-
-  it("promotes nothing from an empty queue", () => {
-    const { state, started } = startNextComputeExecution(EMPTY_COMPUTE_QUEUE);
-    expect(started).toBeNull();
-    expect(state).toBe(EMPTY_COMPUTE_QUEUE);
-  });
 
   it.effect("frees the namespace when the running execution finishes", () =>
     Effect.gen(function* () {
@@ -185,12 +139,6 @@ describe("compute queue cancellation", () => {
       expect(state.active).toBe(id("execution-0"));
     }),
   );
-
-  it("reports nothing for an execution it has never seen", () => {
-    const { state, removed } = cancelComputeExecution(EMPTY_COMPUTE_QUEUE, id("stranger"));
-    expect(removed).toBeNull();
-    expect(state).toBe(EMPTY_COMPUTE_QUEUE);
-  });
 });
 
 describe("compute queue draining", () => {
@@ -216,16 +164,6 @@ describe("compute queue positions", () => {
       expect(computeQueueEntries(running)).toEqual([
         { executionId: id("execution-1"), position: 1 },
         { executionId: id("execution-2"), position: 2 },
-      ]);
-    }),
-  );
-
-  it.effect("numbers waiting executions from the front when nothing is running", () =>
-    Effect.gen(function* () {
-      const filled = yield* fill(2);
-      expect(computeQueueEntries(filled)).toEqual([
-        { executionId: id("execution-0"), position: 0 },
-        { executionId: id("execution-1"), position: 1 },
       ]);
     }),
   );

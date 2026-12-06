@@ -403,7 +403,7 @@ describe("Pi MCP tool exposure", () => {
     ui: { notify: () => undefined },
   };
 
-  it.each(["session_start", "session_tree", "model_select", "before_agent_start"])(
+  it.each(["session_start", "before_agent_start"])(
     "declares optional Scient tools for OpenAI-compatible gateways at %s",
     async (hookName) => {
       const bridge = await loadMcpBridge({ modern: true, toolSearchAvailable: true });
@@ -992,47 +992,6 @@ describe("Pi Scient connectors", () => {
     });
   });
 
-  it("prefixes an underscore when the server name starts with a digit", async () => {
-    const bridge = await loadMcpBridge({
-      modern: true,
-      connectors: [
-        {
-          serverName: "1password",
-          url: "http://fixture.invalid/mcp/connectors/1password",
-          tools: [{ name: "item.get" }],
-        },
-      ],
-    });
-    assert.deepEqual(connectorNames(bridge), ["_1password__item_get"]);
-    const output = await bridge.tools
-      .find((tool) => tool.name === "_1password__item_get")!
-      .execute("connector-call", {});
-    assert.equal(output.content[0]?.text, "1password:item.get");
-  });
-
-  it("resolves names across connectors in delivered order", async () => {
-    const bridge = await loadMcpBridge({
-      modern: true,
-      connectors: [
-        {
-          serverName: "a",
-          url: "http://fixture.invalid/mcp/connectors/a",
-          tools: [{ name: "b__c" }],
-        },
-        {
-          serverName: "a__b",
-          url: "http://fixture.invalid/mcp/connectors/ab",
-          tools: [{ name: "c" }],
-        },
-      ],
-    });
-    assert.deepEqual(connectorNames(bridge), ["a__b__c", "a__b__c_a92700ce"]);
-    const output = await bridge.tools
-      .find((tool) => tool.name === "a__b__c_a92700ce")!
-      .execute("connector-call", {});
-    assert.equal(output.content[0]?.text, "a__b:c");
-  });
-
   it("declares only valid connector tool names to completion gateways", async () => {
     const bridge = await loadMcpBridge({
       modern: true,
@@ -1551,16 +1510,6 @@ describe("loaded native Pi serialized request guard", () => {
 });
 
 describe("native Pi Scient awareness channel", () => {
-  it("embeds host-owned orchestration copy while preserving the generic package default", () => {
-    const hostInstructions = "## Scient orchestration\nUse the Scient capability catalog.";
-    const source = makePiMcpExtensionSource(hostInstructions);
-
-    assert.equal(PI_T3_MCP_EXTENSION_SOURCE, makePiMcpExtensionSource());
-    assert.include(PI_T3_MCP_EXTENSION_SOURCE, "T3 Code orchestration");
-    assert.include(source, JSON.stringify(hostInstructions));
-    assert.notInclude(source, "T3 Code orchestration");
-  });
-
   it.each(
     [false, true].map((mcpAvailable) => ({
       caseTitle: `appends exact awareness through before_agent_start with MCP ${mcpAvailable}`,

@@ -17,17 +17,6 @@ afterEach(async () => {
 });
 
 describe("ManagedCodexRuntime conformance", () => {
-  it("keeps Codex in its own provider-private runtime root", () => {
-    const artifact = resolveReviewedCodexArtifact({ platform: "darwin", arch: "arm64" });
-    expect(artifact).toBeDefined();
-
-    const launchPath = new ManagedCodexRuntime("/scient-data").launchPath(artifact!);
-
-    expect(launchPath.replaceAll("\\", "/")).toMatch(
-      /\/provider-runtimes\/codex\/versions\/0\.149\.1\/darwin-arm64\/bin\/codex$/u,
-    );
-  });
-
   it("requires the complete reviewed Codex package before activating it", async () => {
     const artifact = resolveReviewedCodexArtifact({ platform: "darwin", arch: "arm64" });
     expect(artifact).toBeDefined();

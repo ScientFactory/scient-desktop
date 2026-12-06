@@ -115,7 +115,7 @@ function parseSupportedScopes(value: unknown): ReadonlyArray<SkillActivationScop
   return Object.freeze([...scopes].sort());
 }
 
-export function parseSkillReleaseManifest(contents: string): SkillReleaseManifest {
+function parseSkillReleaseManifest(contents: string): SkillReleaseManifest {
   if (Buffer.byteLength(contents, "utf8") > MAX_MANIFEST_BYTES) {
     throw new SkillReleaseValidationError("scient.skill.json exceeds 64 KiB.");
   }

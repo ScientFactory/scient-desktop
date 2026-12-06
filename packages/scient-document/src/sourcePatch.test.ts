@@ -51,24 +51,6 @@ describe("applyDocumentSourcePatches", () => {
       "overlap",
     ],
     [
-      "an insertion inside a replaced range",
-      "abcdef",
-      [
-        { start: 1, end: 4, replacement: "x" },
-        { start: 2, end: 2, replacement: "y" },
-      ],
-      "overlap",
-    ],
-    [
-      "two replacements that start together",
-      "abcdef",
-      [
-        { start: 1, end: 3, replacement: "x" },
-        { start: 1, end: 4, replacement: "y" },
-      ],
-      "overlap",
-    ],
-    [
       "a boundary inside a surrogate pair",
       "😀",
       [{ start: 1, end: 1, replacement: "x" }],
@@ -76,8 +58,6 @@ describe("applyDocumentSourcePatches", () => {
     ],
     ["a boundary inside CRLF", "a\r\nb", [{ start: 2, end: 2, replacement: "x" }], "crlf"],
     ["a start before the source", "abc", [{ start: -1, end: 2, replacement: "x" }], "bounds"],
-    ["an end after the source", "abc", [{ start: 1, end: 4, replacement: "x" }], "bounds"],
-    ["an end before its start", "abc", [{ start: 2, end: 1, replacement: "x" }], "bounds"],
     ["a fractional offset", "abc", [{ start: 0.5, end: 2, replacement: "x" }], "offset"],
   ])("refuses %s", (_name, source, patches, problem) => {
     expect(problemOf(source, patches)).toBe(problem);

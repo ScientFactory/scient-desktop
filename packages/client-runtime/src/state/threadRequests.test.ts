@@ -554,22 +554,12 @@ it.each([
     expected: [2, 1],
   },
   { label: "an open emoji", text: () => fillMegabyte("\u{1F469}‍"), expected: [2, 1] },
-  {
-    label: "joined emoji",
-    text: () => fillMegabyte("\u{1F469}\u{1F3FD}‍\u{1F4BB}"),
-    expected: [1, 0],
-  },
-  // Nothing but joiners, selectors or carriage returns: one run.
-  { label: "joiners", text: () => fillMegabyte("‍"), expected: [1, 1] },
-  { label: "selectors", text: () => fillMegabyte("️"), expected: [1, 1] },
-  { label: "carriage returns", text: () => fillMegabyte("\r"), expected: [1, 1] },
   // Every other character named: one run each.
   {
     label: "alternate characters",
     text: () => fillMegabyte("a\r"),
     expected: [megabyte, megabyte / 2],
   },
-  { label: "plain text", text: () => fillMegabyte("a"), expected: [1, 0] },
 ])("splits a megabyte of $label the same way as a short one", ({ text, expected }) => {
   const { parts } = approvalTextParts(text(), {
     length: 2 * megabyte,

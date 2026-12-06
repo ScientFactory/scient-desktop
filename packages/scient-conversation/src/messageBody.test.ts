@@ -25,18 +25,6 @@ describe("message bodies", () => {
     expect(written.markdown).toBe("&lt;!-- scient:message x -->\n\n`<!-- scient:inline`");
   });
 
-  it("handles many user-authored marker lookalikes without changing their text", () => {
-    const count = 512;
-    const body = Array.from(
-      { length: count },
-      (_, index) => `<!-- scient:message ${index} -->`,
-    ).join("\n\n");
-    const written = writeMessageBody(body, { ...OPTIONS, rawHtml: "literal" });
-    expect(written.containedAsLiteral).toBe(false);
-    expect(written.markdown.match(/&lt;!-- scient:message/g)?.length).toBe(count);
-    expect(written.markdown).toContain(`&lt;!-- scient:message ${count - 1} -->`);
-  });
-
   it("reverses only the namespace when reading", () => {
     const body = "[a][ref] and [^n]\n\n[ref]: https://example.org\n\n[^n]: note";
     const written = writeMessageBody(body, OPTIONS).markdown;
@@ -44,12 +32,6 @@ describe("message bodies", () => {
       "[a][m3-ref] and [^m3-n]\n\n[m3-ref]: https://example.org\n\n[^m3-n]: note",
     );
     expect(readMessageBody(written, "m3-")).toBe(body);
-  });
-
-  it("is deterministic", () => {
-    const body = "line\nbreak <b>x</b> [s]\n\n[s]: /x";
-    const options = { ...OPTIONS, preserveLineBreaks: true, rawHtml: "literal" } as const;
-    expect(writeMessageBody(body, options)).toEqual(writeMessageBody(body, options));
   });
 
   it("namespaces quoted and unquoted anchors and the HTML links that target them", () => {

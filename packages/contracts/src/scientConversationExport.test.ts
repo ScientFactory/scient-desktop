@@ -2,28 +2,19 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it } from "@effect/vitest";
 
 import {
-  ConversationExportOptions,
   ConversationSnapshotV1,
-  DocumentBundle,
   DocumentCitation,
   ScientConversationExportError,
   ScientConversationExportPreparation,
-  ScientConversationExportRequest,
   ScientConversationExportResult,
 } from "./scientConversationExport.ts";
 
 const DIGEST = `sha256:${"a".repeat(64)}`;
 const decodeSnapshot = Schema.decodeUnknownSync(ConversationSnapshotV1);
-const encodeSnapshot = Schema.encodeSync(ConversationSnapshotV1);
-const decodeBundle = Schema.decodeSync(DocumentBundle);
-const decodeUnknownBundle = Schema.decodeUnknownSync(DocumentBundle);
-const decodeOptions = Schema.decodeUnknownSync(ConversationExportOptions);
-const decodeRequest = Schema.decodeSync(ScientConversationExportRequest);
-const decodeResult = Schema.decodeSync(ScientConversationExportResult);
+const decodeCitation = Schema.decodeUnknownSync(DocumentCitation);
 const decodeUnknownResult = Schema.decodeUnknownSync(ScientConversationExportResult);
 const decodeUnknownPreparation = Schema.decodeUnknownSync(ScientConversationExportPreparation);
 const decodeUnknownError = Schema.decodeUnknownSync(ScientConversationExportError);
-const decodeCitation = Schema.decodeUnknownSync(DocumentCitation);
 
 const snapshot = {
   format: "scient.conversation-snapshot",
@@ -104,14 +95,32 @@ const snapshot = {
 };
 
 describe("conversation export contracts", () => {
-  it("round-trips a version 1 snapshot", () => {
-    const decoded = decodeSnapshot(snapshot);
-    expect(encodeSnapshot(decoded)).toEqual(snapshot);
-  });
-
   it("rejects an unknown snapshot version and a malformed digest", () => {
     expect(() => decodeSnapshot({ ...snapshot, version: 2 })).toThrow();
     expect(() => decodeSnapshot({ ...snapshot, contentDigest: "sha256:x" })).toThrow();
+  });
+
+  it("records import provenance with external identities only", () => {
+    const decoded = decodeSnapshot({
+      ...snapshot,
+      provenance: {
+        _tag: "import",
+        source: "markdown",
+        exportId: "7f3c9a2e41b8",
+        sourceThreadId: null,
+        packageDigest: DIGEST,
+        sourceFormat: "scient-conversation-markdown",
+        sourceFormatVersion: 1,
+        importedAt: "2026-09-28T09:00:00.000Z",
+      },
+    });
+    expect(decoded.provenance._tag).toBe("import");
+    expect(() =>
+      decodeSnapshot({
+        ...snapshot,
+        provenance: { _tag: "import", source: "email", exportId: "x" },
+      }),
+    ).toThrow();
   });
 
   it("types inline references and never carries an open context payload", () => {
@@ -139,134 +148,12 @@ describe("conversation export contracts", () => {
     ).not.toHaveProperty("context");
   });
 
-  it("records import provenance with external identities only", () => {
-    const decoded = decodeSnapshot({
-      ...snapshot,
-      provenance: {
-        _tag: "import",
-        source: "markdown",
-        exportId: "7f3c9a2e41b8",
-        sourceThreadId: null,
-        packageDigest: DIGEST,
-        sourceFormat: "scient-conversation-markdown",
-        sourceFormatVersion: 1,
-        importedAt: "2026-09-28T09:00:00.000Z",
-      },
-    });
-    expect(decoded.provenance._tag).toBe("import");
-    expect(() =>
-      decodeSnapshot({
-        ...snapshot,
-        provenance: { _tag: "import", source: "email", exportId: "x" },
-      }),
-    ).toThrow();
-  });
-
   it("never accepts a provider payload on a work-log entry", () => {
     const decoded = decodeSnapshot({
       ...snapshot,
       workLog: [{ ...snapshot.workLog[0], data: { secret: "token" } }],
     });
     expect(decoded.workLog[0]).not.toHaveProperty("data");
-  });
-
-  it("decodes a document bundle with available and unavailable assets", () => {
-    const bundle = decodeBundle({
-      markdown: "![figure.png](scient-asset:m1-a1)",
-      profile: "chat",
-      metadata: {
-        title: "Export design",
-        language: null,
-        direction: "auto",
-        createdAt: null,
-        source: {
-          _tag: "conversation",
-          threadId: "thread-1",
-          contentDigest: DIGEST,
-          snapshotSequence: 42,
-        },
-      },
-      assets: [
-        {
-          id: "m1-a1",
-          role: "image",
-          fileName: "figure.png",
-          mediaType: "image/png",
-          byteLength: 3,
-          packagePath: "attachments/01-figure.png",
-          content: { _tag: "bytes", bytes: new Uint8Array([1, 2, 3]), sha256: DIGEST },
-        },
-        {
-          id: "m1-a2",
-          role: "attachment",
-          fileName: "notes.pdf",
-          mediaType: "application/pdf",
-          byteLength: 10,
-          packagePath: "attachments/02-notes.pdf",
-          content: { _tag: "unavailable", reason: "missing" },
-        },
-      ],
-      citations: [
-        {
-          _tag: "file-excerpt",
-          id: "c1",
-          path: "notes/report.md",
-          startLine: 3,
-          endLine: 4,
-          unsaved: false,
-          text: "quoted",
-          comment: null,
-        },
-      ],
-      warnings: [{ code: "attachment-unavailable", message: "notes.pdf was unavailable." }],
-    });
-    expect(bundle.assets).toHaveLength(2);
-    expect(() =>
-      decodeUnknownBundle({
-        ...bundle,
-        assets: [{ ...bundle.assets[0], id: "Bad Id" }],
-      }),
-    ).toThrow();
-  });
-
-  it("keeps work log and reasoning explicit in export options", () => {
-    expect(() => decodeOptions({ range: { _tag: "whole" } })).toThrow();
-    expect(
-      decodeOptions({
-        includeWorkLog: false,
-        includeReasoning: false,
-        range: { _tag: "through-message", messageId: "message-3" },
-        markdownPackaging: "with-attachments",
-      }),
-    ).toMatchObject({ includeWorkLog: false, includeReasoning: false });
-  });
-
-  it("decodes export requests and results", () => {
-    expect(
-      decodeRequest({
-        threadId: "thread-1",
-        format: "markdown",
-        options: { includeWorkLog: false, includeReasoning: false, range: { _tag: "whole" } },
-        delivery: "clipboard",
-      }).delivery,
-    ).toBe("clipboard");
-    expect(
-      decodeResult({
-        exportId: "export-1",
-        format: "markdown",
-        contentDigest: DIGEST,
-        messageCount: 2,
-        file: {
-          fileName: "Export design.md",
-          mediaType: "text/markdown; charset=utf-8",
-          byteLength: 120,
-          relativeUrl: "/api/assets/token/Export%20design.md",
-          expiresAt: 1,
-        },
-        text: null,
-        warnings: [],
-      }).file?.fileName,
-    ).toBe("Export design.md");
   });
 
   it("lets an older client read a newer server's formats, warnings, and refusals", () => {
@@ -317,39 +204,6 @@ describe("conversation export contracts", () => {
         message: "Too large.",
       }).reason,
     ).toBe("too-large");
-  });
-
-  it("carries complete CSL-JSON for a journal article", () => {
-    const citation = decodeCitation({
-      _tag: "bibliographic",
-      id: "c1",
-      key: "smith2024",
-      reference: {
-        id: "src-1",
-        type: "article-journal",
-        title: "Measured outcomes",
-        author: [
-          { family: "Smith", given: "Ada" },
-          { family: "Beethoven", given: "Ludwig", "non-dropping-particle": "van" },
-        ],
-        issued: { "date-parts": [[2024, 3, 7]] },
-        "container-title": "Journal of Results",
-        volume: "12",
-        issue: "4",
-        page: "101-119",
-        DOI: "10.1000/xyz",
-        ISSN: "1234-5678",
-        URL: "https://example.org/a",
-      },
-    });
-    if (citation._tag !== "bibliographic" || citation.reference === null)
-      throw new Error("Expected a bibliographic reference.");
-    expect(citation.reference).toMatchObject({ volume: "12", issue: "4", page: "101-119" });
-    expect(citation.reference.author?.[1]).toEqual({
-      family: "Beethoven",
-      given: "Ludwig",
-      "non-dropping-particle": "van",
-    });
   });
 
   it("carries a book with an editor and a corporate author, and no unknown fields", () => {

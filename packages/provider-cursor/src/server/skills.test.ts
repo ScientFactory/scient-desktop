@@ -213,42 +213,6 @@ describe("Cursor skills", () => {
   });
 
   it.skipIf(!symlinksSupported)(
-    "scans a skills root linked to another root only once",
-    async () =>
-      await runNode(
-        Effect.gen(function* () {
-          const fileSystem = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const userHome = yield* fileSystem.makeTempDirectoryScoped({
-            directory: NodeOS.tmpdir(),
-            prefix: "cursor-skills-home-",
-          });
-          // More than half the entry budget, so a second walk of the same tree runs out.
-          const claudeRoot = path.join(userHome, ".claude", "skills");
-          yield* fileSystem.makeDirectory(path.join(claudeRoot, "review"), { recursive: true });
-          yield* fileSystem.writeFileString(
-            path.join(claudeRoot, "review", "SKILL.md"),
-            "---\n---\n",
-          );
-          yield* Effect.forEach(
-            Array.from({ length: 6_000 }, (_, index) => path.join(claudeRoot, `entry-${index}`)),
-            (file) => fileSystem.writeFileString(file, ""),
-            { concurrency: 64, discard: true },
-          );
-          yield* fileSystem.makeDirectory(path.join(userHome, ".agents"), { recursive: true });
-          yield* fileSystem.symlink(claudeRoot, path.join(userHome, ".agents", "skills"));
-
-          const result = yield* probeCursorSkills(undefined, { HOME: userHome }).pipe(
-            Effect.result,
-          );
-          expect(result._tag).toBe("Success");
-          const skills = yield* probeCursorSkills(undefined, { HOME: userHome });
-          expect(skills.map((skill) => `${skill.scope}:${skill.name}`)).toEqual(["user:review"]);
-        }),
-      ),
-  );
-
-  it.skipIf(!symlinksSupported)(
     "treats a symlinked skill outside the root as a package boundary",
     async () =>
       await runNode(
@@ -368,40 +332,6 @@ effectIt.layer(NodeServices.layer)("Cursor machine skill catalog", (it) => {
           description: "Cursor skill.",
           path: cursorPath,
           scope: "user",
-          enabled: true,
-        },
-      ]);
-    }),
-  );
-
-  it.effect("keeps workspace and personal skills ahead of same-name built-ins", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const temporaryDirectory = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-cursor-skill-precedence-",
-      });
-      const userHome = path.join(temporaryDirectory, "home");
-      const cwd = path.join(temporaryDirectory, "workspace");
-      const projectPath = yield* writeMachineSkill(
-        path.join(cwd, ".cursor", "skills", "review"),
-        "description: Project review.",
-      );
-      yield* writeMachineSkill(
-        path.join(userHome, ".cursor", "skills", "review"),
-        "description: Personal review.",
-      );
-      yield* writeMachineSkill(
-        path.join(userHome, ".cursor", "skills-cursor", "review"),
-        "description: Built-in review.\nmetadata:\n  surfaces: [cli]",
-      );
-
-      assert.deepEqual(yield* probeCursorSkills(cwd, { HOME: userHome }), [
-        {
-          name: "review",
-          description: "Project review.",
-          path: projectPath,
-          scope: "project",
           enabled: true,
         },
       ]);

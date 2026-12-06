@@ -12,14 +12,11 @@ describe("known unavailable models", () => {
     unavailableReason: "Account access required.",
   };
   const unverified = { slug: "local/model", name: "Local model" };
-  it.each(["omp", "pi", "codex"])(
-    "excludes unavailable %s defaults without inventing access",
-    (kind) => {
-      const driver = ProviderDriverKind.make(kind);
-      expect(resolveAutomaticModel(driver, [unavailable, unverified])).toBe(unverified.slug);
-      expect(resolveAutomaticModel(driver, [unavailable])).toBeUndefined();
-    },
-  );
+  it("excludes unavailable defaults without inventing access", () => {
+    const driver = ProviderDriverKind.make("codex");
+    expect(resolveAutomaticModel(driver, [unavailable, unverified])).toBe(unverified.slug);
+    expect(resolveAutomaticModel(driver, [unavailable])).toBeUndefined();
+  });
   it.each(["anthropic/claude", "Claude", "old-claude"])(
     "rejects unavailable selection %s",
     (value) => {

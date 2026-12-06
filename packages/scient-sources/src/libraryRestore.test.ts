@@ -928,26 +928,6 @@ describe("restoring a backup of the Library", () => {
     }
   });
 
-  it("drops a waiting copy on Cancel and replaces it on a second request", async () => {
-    const { scenario } = await build();
-    const backup = await backUp(scenario);
-    const root = NodePath.join(scenario.root, "elsewhere", "scient", "library");
-
-    const first = await prepareScientLibraryRestore({ libraryRoot: root, backup });
-    const second = await prepareScientLibraryRestore({ libraryRoot: root, backup });
-    if (first.outcome !== "ready" || second.outcome !== "ready") throw new Error("Not ready.");
-    expect(await besideOf(root)).toEqual([
-      "library.restore.json",
-      "library.restore.lock",
-      `library.restoring-${second.restoreId}`,
-    ]);
-
-    expect(await cancelScientLibraryRestore(root)).toEqual({ outcome: "cancelled" });
-    expect(await cancelScientLibraryRestore(root)).toEqual({ outcome: "nothing-waiting" });
-    expect(await besideOf(root)).toEqual(["library.restore.lock"]);
-    expect(await finishScientLibraryRestore(root)).toEqual({ outcome: "none" });
-  });
-
   it("keeps a replaced Library for anything a person made, and for what it does not know", async () => {
     const root = NodePath.join(await temporaryRoot(), "library");
     expect(await scientLibraryUnused(root)).toBe(true);

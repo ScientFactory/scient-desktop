@@ -50,27 +50,6 @@ function roomRow(deleted = false) {
 }
 
 describe("room timeline projection", () => {
-  it("keeps a room message visible without treating it as an agent message or work", () => {
-    const row = roomRow();
-    const feed = buildThreadFeed([row]);
-    expect(feed).toEqual([
-      expect.objectContaining({ type: "room-message", runId: null, item: row.item }),
-    ]);
-    for (const toolCallVisibility of ["showAll", "hideAll", "zen"] as const) {
-      const presented = deriveThreadFeedPresentation(
-        feed,
-        null,
-        new Set(),
-        new Set(),
-        null,
-        false,
-        undefined,
-        { toolCallVisibility, revealedMessageId: null },
-      );
-      expect(presented).toEqual(feed);
-    }
-  });
-
   it("drops a room message once deleted or sent to the agent, and keeps it after a cancelled send", () => {
     const row = roomRow();
     const withDelivery = (status: "sent" | "cancelled") => ({

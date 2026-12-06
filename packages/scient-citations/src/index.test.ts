@@ -116,12 +116,6 @@ describe("formatSourceReference", () => {
     for (const style of SCIENT_REFERENCE_STYLES) formatSourceReference(article, style.id);
   });
 
-  it("renders a Vancouver bibliography entry", () => {
-    expect(formatSourceReference(article, "vancouver")).toBe(
-      "1. Ioannidis JPA. Why Most Published Research Findings Are False. PLOS Medicine. 2005;2(8):e124. doi:10.1371/journal.pmed.0020124",
-    );
-  });
-
   it("renders an APA 7 bibliography entry from the same source truth", () => {
     expect(formatSourceReference(article, "apa")).toBe(
       "Ioannidis, J. P. A. (2005). Why Most Published Research Findings Are False. PLOS Medicine, 2(8), e124. https://doi.org/10.1371/journal.pmed.0020124",

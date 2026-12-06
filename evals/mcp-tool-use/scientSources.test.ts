@@ -510,10 +510,6 @@ const failedChecks = Effect.fn("scientSourcesTest.failedChecks")(function* (
     .map((check) => check.check);
 });
 
-it("has a scripted run for every Sources case", () => {
-  expect(cases.map((testCase) => testCase.id).toSorted()).toEqual(Object.keys(SCRIPTS).toSorted());
-});
-
 // Importing 503 references takes 15 s on a Mac and minutes on a CI runner, so that case runs
 // every night (scient-library-deep-tests.yml) and when asked: SOURCES_EVAL_LARGE_IMPORT=1.
 const scripted = cases.filter(

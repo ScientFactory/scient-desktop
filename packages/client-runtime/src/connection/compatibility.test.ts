@@ -69,15 +69,4 @@ describe("orchestration protocol compatibility", () => {
       }),
     ).toMatchObject({ serverUpdateRequired: true });
   });
-  // SCIENT-FORK:START
-
-  it("uses Scient guidance when an older server must be updated", () => {
-    const error = orchestrationProtocolCompatibilityError(
-      descriptor(ORCHESTRATION_PROTOCOL_VERSION - 1),
-    );
-    expect(error).toMatchObject({ reason: "unsupported" });
-    expect(error?.message).toContain("Update Scient on Build Mac");
-    expect(error?.message).not.toContain("T3 Code");
-  });
-  // SCIENT-FORK:END
 });

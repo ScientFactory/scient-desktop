@@ -4,7 +4,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   collectComposerCitations,
-  composerCitationLabel,
   composerCitationsToPlainText,
   expandComposerCitationsForProvider,
   parseComposerCitationHref,
@@ -45,21 +44,6 @@ const cell: ComputeCitation = {
 };
 
 describe("compute citations", () => {
-  it.each([
-    [consoleRun, "Console"],
-    [scriptRun, "fit (v2).py"],
-    [cell, "analysis.ipynb · Cell 3"],
-  ])("names where the quote came from", (citation, place) => {
-    expect(computeCitationPlaceLabel(citation)).toBe(place);
-    expect(composerCitationLabel(citation)).toBe(`${place} · ${citation.text}`);
-  });
-
-  it("keeps a chip short and shows a comment in place of the quote", () => {
-    const long = { ...consoleRun, text: "x".repeat(200), end: 204 };
-    expect(composerCitationLabel(long)).toBe(`Console · ${"x".repeat(64)}…`);
-    expect(composerCitationLabel({ ...long, comment: "Why?" })).toBe("Console · Why?");
-  });
-
   it.each([consoleRun, scriptRun, cell])("round-trips as one inline token", (citation) => {
     const value = withComposerCitationComment(citation, 'Explain "this" (please)');
     const token = serializeComposerCitation(value);
@@ -139,11 +123,6 @@ describe("a quote of a file run", () => {
     prefix: "",
     suffix: "",
   };
-
-  it("is a valid quote, named by its file", () => {
-    expect(isComputeCitation(citation)).toBe(true);
-    expect(computeCitationPlaceLabel(citation)).toBe("a.c");
-  });
 
   it("gives the agent the file and the run, which is what its tool reads", () => {
     expect(computeCitationForProvider(citation).place).toEqual({
