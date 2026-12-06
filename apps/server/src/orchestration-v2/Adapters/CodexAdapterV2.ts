@@ -1802,6 +1802,9 @@ type PendingCodexRuntimeRequest =
   | {
       readonly type: "user_input";
       readonly answers: Deferred.Deferred<ProviderUserInputAnswers, never>;
+      // SCIENT-FORK:START — atomic settlement claim shared with request cancellation.
+      readonly claimResponse?: () => boolean;
+      // SCIENT-FORK:END
     };
 
 type CodexWebSearchItem = {
@@ -2873,17 +2876,169 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const pendingRuntimeRequests = yield* Ref.make(
           new Map<string, PendingCodexRuntimeRequest>(),
         );
-        // SCIENT-FORK:START — settle open MCP elicitations before turn.terminal closes run ingestion.
-        const openElicitationsByTurn = new Map<
-          string,
-          Map<string, (at: DateTime.Utc) => Effect.Effect<void>>
-        >();
-        const cancelOpenElicitationsForTurn = (nativeTurnId: string, at: DateTime.Utc) =>
+        // SCIENT-FORK:START — settle open runtime requests on interrupt, MCP tool completion, or turn end.
+        interface OpenCodexRuntimeRequest {
+          readonly cancel: (at: DateTime.Utc) => Effect.Effect<void>;
+          readonly cancelOnTurnEnd: boolean;
+          readonly boundMcpToolCallIds?: Set<string>;
+        }
+        const openRuntimeRequestsByTurn = new Map<string, Map<string, OpenCodexRuntimeRequest>>();
+        const closedRequestTurnContexts = new WeakSet<ActiveCodexTurnContext>();
+        const registerOpenRuntimeRequest = (input: {
+          readonly context: ActiveCodexTurnContext;
+          readonly artifacts: {
+            readonly node: OrchestrationV2ExecutionNode;
+            readonly turnItem: OrchestrationV2TurnItem;
+            readonly request: OrchestrationV2RuntimeRequest;
+          };
+          readonly cancelOnTurnEnd?: boolean;
+          readonly boundMcpToolCallIds?: ReadonlyArray<string>;
+        }) => {
+          const nativeTurnId = input.context.nativeTurnId;
+          const requestKey = String(input.artifacts.request.id);
+          const cancelOnTurnEnd = input.cancelOnTurnEnd === true;
+          let settlement: "open" | "responded" | "cancelled" = "open";
+          const clearOpen = () => {
+            const turnEntries = openRuntimeRequestsByTurn.get(nativeTurnId);
+            if (turnEntries === undefined) return;
+            turnEntries.delete(requestKey);
+            if (turnEntries.size === 0) openRuntimeRequestsByTurn.delete(nativeTurnId);
+          };
+          const claimResponse = () => {
+            if (settlement !== "open") return false;
+            settlement = "responded";
+            clearOpen();
+            return true;
+          };
+          const cancel = Effect.fnUntraced(
+            function* (at: DateTime.Utc) {
+              if (settlement !== "open") return;
+              settlement = "cancelled";
+              clearOpen();
+              yield* Ref.update(pendingRuntimeRequests, (current) => {
+                if (!current.has(requestKey)) return current;
+                const updated = new Map(current);
+                updated.delete(requestKey);
+                return updated;
+              });
+              yield* emitProviderEvent({
+                type: "node.updated",
+                driver: CODEX_PROVIDER,
+                node: { ...input.artifacts.node, status: "cancelled", completedAt: at },
+              });
+              yield* emitProviderEvent({
+                type: "turn_item.updated",
+                driver: CODEX_PROVIDER,
+                turnItem: {
+                  ...input.artifacts.turnItem,
+                  status: "cancelled",
+                  completedAt: at,
+                  updatedAt: at,
+                },
+              });
+              yield* emitProviderEvent({
+                type: "runtime_request.updated",
+                driver: CODEX_PROVIDER,
+                threadId: input.artifacts.node.threadId,
+                runtimeRequest: {
+                  ...input.artifacts.request,
+                  status: "cancelled",
+                  resolvedAt: at,
+                },
+              });
+            },
+            (effect) => Effect.ignore(effect),
+          );
+          const activate = Effect.gen(function* () {
+            if (settlement !== "open") return;
+            if (cancelOnTurnEnd && closedRequestTurnContexts.has(input.context)) {
+              yield* cancel(yield* DateTime.now);
+              return;
+            }
+            let remainingMcpToolCallIds: Set<string> | undefined;
+            if (input.boundMcpToolCallIds !== undefined && input.boundMcpToolCallIds.length > 0) {
+              const running = (yield* Ref.get(runningDynamicToolsByTurn)).get(nativeTurnId);
+              remainingMcpToolCallIds = new Set(
+                input.boundMcpToolCallIds.filter((id) => running?.has(id) === true),
+              );
+              if (remainingMcpToolCallIds.size === 0) {
+                yield* cancel(yield* DateTime.now);
+                return;
+              }
+            }
+            if (cancelOnTurnEnd || remainingMcpToolCallIds !== undefined) {
+              const turnEntries = openRuntimeRequestsByTurn.get(nativeTurnId) ?? new Map();
+              turnEntries.set(requestKey, {
+                cancel,
+                cancelOnTurnEnd,
+                ...(remainingMcpToolCallIds === undefined
+                  ? {}
+                  : { boundMcpToolCallIds: remainingMcpToolCallIds }),
+              });
+              openRuntimeRequestsByTurn.set(nativeTurnId, turnEntries);
+            }
+          });
+          const awaitSettled = <A>(
+            emitOpen: Effect.Effect<void>,
+            deferred: Deferred.Deferred<A, never>,
+          ) =>
+            Effect.uninterruptibleMask((restore) =>
+              Effect.gen(function* () {
+                yield* emitOpen;
+                yield* activate;
+                return yield* restore(Deferred.await(deferred)).pipe(
+                  Effect.onInterrupt(() => DateTime.now.pipe(Effect.flatMap((now) => cancel(now)))),
+                  Effect.ensuring(
+                    Effect.sync(() => {
+                      if (settlement === "open") settlement = "responded";
+                      clearOpen();
+                    }),
+                  ),
+                );
+              }),
+            );
+          return { claimResponse, awaitSettled };
+        };
+        const cancelOpenRuntimeRequestsForTurn = (
+          context: ActiveCodexTurnContext,
+          nativeTurnId: string,
+          at: DateTime.Utc,
+        ) =>
           Effect.suspend(() => {
-            const entries = openElicitationsByTurn.get(nativeTurnId);
+            closedRequestTurnContexts.add(context);
+            const entries = openRuntimeRequestsByTurn.get(nativeTurnId);
             if (entries === undefined || entries.size === 0) return Effect.void;
-            openElicitationsByTurn.delete(nativeTurnId);
-            return Effect.forEach([...entries.values()], (cancel) => cancel(at), { discard: true });
+            const toCancel: Array<(at: DateTime.Utc) => Effect.Effect<void>> = [];
+            for (const [key, entry] of entries) {
+              if (!entry.cancelOnTurnEnd) continue;
+              entries.delete(key);
+              toCancel.push(entry.cancel);
+            }
+            if (entries.size === 0) openRuntimeRequestsByTurn.delete(nativeTurnId);
+            if (toCancel.length === 0) return Effect.void;
+            return Effect.forEach(toCancel, (cancel) => cancel(at), { discard: true });
+          });
+        const cancelElicitationsForCompletedMcpToolCall = (
+          nativeTurnId: string,
+          nativeItemId: string,
+        ) =>
+          Effect.suspend(() => {
+            const entries = openRuntimeRequestsByTurn.get(nativeTurnId);
+            if (entries === undefined || entries.size === 0) return Effect.void;
+            const toCancel: Array<(at: DateTime.Utc) => Effect.Effect<void>> = [];
+            for (const entry of entries.values()) {
+              if (entry.boundMcpToolCallIds === undefined) continue;
+              if (!entry.boundMcpToolCallIds.delete(nativeItemId)) continue;
+              if (entry.boundMcpToolCallIds.size === 0) {
+                toCancel.push(entry.cancel);
+              }
+            }
+            if (toCancel.length === 0) return Effect.void;
+            return DateTime.now.pipe(
+              Effect.flatMap((now) =>
+                Effect.forEach(toCancel, (cancel) => cancel(now), { discard: true }),
+              ),
+            );
           });
         // SCIENT-FORK:END
         /** Completed by thread/closed after this connection unsubscribes from the native thread. */
@@ -6818,6 +6973,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
             if (payload.item.type === "mcpToolCall" || payload.item.type === "dynamicToolCall") {
               yield* clearRunningDynamicTool(payload.turnId, payload.item.id);
+              // SCIENT-FORK:START — settle in-tool MCP elicitations once their calling tool finishes.
+              if (payload.item.type === "mcpToolCall") {
+                yield* cancelElicitationsForCompletedMcpToolCall(payload.turnId, payload.item.id);
+              }
+              // SCIENT-FORK:END
               const appResourceUri = codexMcpAppResourceUri(payload.item);
               if (appResourceUri !== undefined && payload.item.type === "mcpToolCall") {
                 yield* captureMcpApp(context, payload.turnId, payload.item, appResourceUri);
@@ -7072,41 +7232,54 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               reason: payload.reason,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
+            // SCIENT-FORK:START — settle open command approval on interrupt or turn end.
+            const openRequest = registerOpenRuntimeRequest({ context, artifacts });
+            // SCIENT-FORK:END
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
               updated.set(String(artifacts.request.id), {
                 type: "approval",
                 requestKind: "command",
                 decision,
+                // SCIENT-FORK:START — bind atomic response claim to this request.
+                claimResponse: openRequest.claimResponse,
+                // SCIENT-FORK:END
               });
               return updated;
             });
-            yield* emitProviderEvent({
-              type: "node.updated",
-              driver: CODEX_PROVIDER,
-              node: artifacts.node,
-            });
-            yield* emitProviderEvent({
-              type: "turn_item.updated",
-              driver: CODEX_PROVIDER,
-              turnItem: artifacts.turnItem,
-            });
-            yield* emitProviderEvent({
-              type: "runtime_request.updated",
-              driver: CODEX_PROVIDER,
-              threadId: artifacts.node.threadId,
-              runtimeRequest: artifacts.request,
-            });
-
-            const resolved = yield* Deferred.await(decision).pipe(
-              Effect.ensuring(
-                Ref.update(pendingRuntimeRequests, (current) => {
-                  const updated = new Map(current);
-                  updated.delete(String(artifacts.request.id));
-                  return updated;
+            // SCIENT-FORK:START — emit open events and await with interrupt/turn-end settlement.
+            const resolved = yield* openRequest
+              .awaitSettled(
+                Effect.gen(function* () {
+                  yield* emitProviderEvent({
+                    type: "node.updated",
+                    driver: CODEX_PROVIDER,
+                    node: artifacts.node,
+                  });
+                  yield* emitProviderEvent({
+                    type: "turn_item.updated",
+                    driver: CODEX_PROVIDER,
+                    turnItem: artifacts.turnItem,
+                  });
+                  yield* emitProviderEvent({
+                    type: "runtime_request.updated",
+                    driver: CODEX_PROVIDER,
+                    threadId: artifacts.node.threadId,
+                    runtimeRequest: artifacts.request,
+                  });
                 }),
-              ),
-            );
+                decision,
+              )
+              .pipe(
+                // SCIENT-FORK:END
+                Effect.ensuring(
+                  Ref.update(pendingRuntimeRequests, (current) => {
+                    const updated = new Map(current);
+                    updated.delete(String(artifacts.request.id));
+                    return updated;
+                  }),
+                ),
+              );
             if (resolved === "acceptForSession" || resolved === "acceptAlways") {
               allowance.add("command");
             }
@@ -7145,41 +7318,54 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               reason: payload.reason,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
+            // SCIENT-FORK:START — settle open file-change approval on interrupt or turn end.
+            const openRequest = registerOpenRuntimeRequest({ context, artifacts });
+            // SCIENT-FORK:END
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
               updated.set(String(artifacts.request.id), {
                 type: "approval",
                 requestKind: "file-change",
                 decision,
+                // SCIENT-FORK:START — bind atomic response claim to this request.
+                claimResponse: openRequest.claimResponse,
+                // SCIENT-FORK:END
               });
               return updated;
             });
-            yield* emitProviderEvent({
-              type: "node.updated",
-              driver: CODEX_PROVIDER,
-              node: artifacts.node,
-            });
-            yield* emitProviderEvent({
-              type: "turn_item.updated",
-              driver: CODEX_PROVIDER,
-              turnItem: artifacts.turnItem,
-            });
-            yield* emitProviderEvent({
-              type: "runtime_request.updated",
-              driver: CODEX_PROVIDER,
-              threadId: artifacts.node.threadId,
-              runtimeRequest: artifacts.request,
-            });
-
-            const resolved = yield* Deferred.await(decision).pipe(
-              Effect.ensuring(
-                Ref.update(pendingRuntimeRequests, (current) => {
-                  const updated = new Map(current);
-                  updated.delete(String(artifacts.request.id));
-                  return updated;
+            // SCIENT-FORK:START — emit open events and await with interrupt/turn-end settlement.
+            const resolved = yield* openRequest
+              .awaitSettled(
+                Effect.gen(function* () {
+                  yield* emitProviderEvent({
+                    type: "node.updated",
+                    driver: CODEX_PROVIDER,
+                    node: artifacts.node,
+                  });
+                  yield* emitProviderEvent({
+                    type: "turn_item.updated",
+                    driver: CODEX_PROVIDER,
+                    turnItem: artifacts.turnItem,
+                  });
+                  yield* emitProviderEvent({
+                    type: "runtime_request.updated",
+                    driver: CODEX_PROVIDER,
+                    threadId: artifacts.node.threadId,
+                    runtimeRequest: artifacts.request,
+                  });
                 }),
-              ),
-            );
+                decision,
+              )
+              .pipe(
+                // SCIENT-FORK:END
+                Effect.ensuring(
+                  Ref.update(pendingRuntimeRequests, (current) => {
+                    const updated = new Map(current);
+                    updated.delete(String(artifacts.request.id));
+                    return updated;
+                  }),
+                ),
+              );
             if (resolved === "acceptForSession" || resolved === "acceptAlways") {
               allowance.add("file-change");
             }
@@ -7209,41 +7395,54 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               reason: payload.reason,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
+            // SCIENT-FORK:START — settle open permissions approval on interrupt or turn end.
+            const openRequest = registerOpenRuntimeRequest({ context, artifacts });
+            // SCIENT-FORK:END
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
               updated.set(String(artifacts.request.id), {
                 type: "approval",
                 requestKind,
                 decision,
+                // SCIENT-FORK:START — bind atomic response claim to this request.
+                claimResponse: openRequest.claimResponse,
+                // SCIENT-FORK:END
               });
               return updated;
             });
-            yield* emitProviderEvent({
-              type: "node.updated",
-              driver: CODEX_PROVIDER,
-              node: artifacts.node,
-            });
-            yield* emitProviderEvent({
-              type: "turn_item.updated",
-              driver: CODEX_PROVIDER,
-              turnItem: artifacts.turnItem,
-            });
-            yield* emitProviderEvent({
-              type: "runtime_request.updated",
-              driver: CODEX_PROVIDER,
-              threadId: artifacts.node.threadId,
-              runtimeRequest: artifacts.request,
-            });
-
-            const resolved = yield* Deferred.await(decision).pipe(
-              Effect.ensuring(
-                Ref.update(pendingRuntimeRequests, (current) => {
-                  const updated = new Map(current);
-                  updated.delete(String(artifacts.request.id));
-                  return updated;
+            // SCIENT-FORK:START — emit open events and await with interrupt/turn-end settlement.
+            const resolved = yield* openRequest
+              .awaitSettled(
+                Effect.gen(function* () {
+                  yield* emitProviderEvent({
+                    type: "node.updated",
+                    driver: CODEX_PROVIDER,
+                    node: artifacts.node,
+                  });
+                  yield* emitProviderEvent({
+                    type: "turn_item.updated",
+                    driver: CODEX_PROVIDER,
+                    turnItem: artifacts.turnItem,
+                  });
+                  yield* emitProviderEvent({
+                    type: "runtime_request.updated",
+                    driver: CODEX_PROVIDER,
+                    threadId: artifacts.node.threadId,
+                    runtimeRequest: artifacts.request,
+                  });
                 }),
-              ),
-            );
+                decision,
+              )
+              .pipe(
+                // SCIENT-FORK:END
+                Effect.ensuring(
+                  Ref.update(pendingRuntimeRequests, (current) => {
+                    const updated = new Map(current);
+                    updated.delete(String(artifacts.request.id));
+                    return updated;
+                  }),
+                ),
+              );
             return permissionsResponseFromDecision({
               decision: resolved,
               permissions: payload.permissions,
@@ -7317,59 +7516,37 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               options: described.options,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
-            // SCIENT-FORK:START — atomic settlement shared by response, onInterrupt, and finalizeCodexTurn.
-            const requestKey = String(artifacts.request.id);
-            let settlement: "open" | "responded" | "cancelled" = "open";
-            const clearOpenElicitation = () => {
-              const turnEntries = openElicitationsByTurn.get(context.nativeTurnId);
-              if (turnEntries === undefined) return;
-              turnEntries.delete(requestKey);
-              if (turnEntries.size === 0) openElicitationsByTurn.delete(context.nativeTurnId);
-            };
-            const claimResponse = () => {
-              if (settlement !== "open") return false;
-              settlement = "responded";
-              clearOpenElicitation();
-              return true;
-            };
-            const cancelElicitation = Effect.fnUntraced(
-              function* (at: DateTime.Utc) {
-                if (settlement !== "open") return;
-                settlement = "cancelled";
-                clearOpenElicitation();
-                yield* Ref.update(pendingRuntimeRequests, (current) => {
-                  if (!current.has(requestKey)) return current;
-                  const updated = new Map(current);
-                  updated.delete(requestKey);
-                  return updated;
-                });
-                yield* emitProviderEvent({
-                  type: "node.updated",
-                  driver: CODEX_PROVIDER,
-                  node: { ...artifacts.node, status: "cancelled", completedAt: at },
-                });
-                yield* emitProviderEvent({
-                  type: "turn_item.updated",
-                  driver: CODEX_PROVIDER,
-                  turnItem: {
-                    ...artifacts.turnItem,
-                    status: "cancelled",
-                    completedAt: at,
-                    updatedAt: at,
-                  },
-                });
-                yield* emitProviderEvent({
-                  type: "runtime_request.updated",
-                  driver: CODEX_PROVIDER,
-                  threadId: artifacts.node.threadId,
-                  runtimeRequest: { ...artifacts.request, status: "cancelled", resolvedAt: at },
-                });
-              },
-              (effect) => Effect.ignore(effect),
-            );
-            const turnElicitations = openElicitationsByTurn.get(context.nativeTurnId) ?? new Map();
-            turnElicitations.set(requestKey, cancelElicitation);
-            openElicitationsByTurn.set(context.nativeTurnId, turnElicitations);
+            // SCIENT-FORK:START — bind in-tool MCP elicitations to currently running tool calls for mid-turn expiry.
+            const isInToolMcpElicitation =
+              payload.mode === "url" ||
+              !(
+                typeof payload._meta === "object" &&
+                payload._meta !== null &&
+                "codex_approval_kind" in payload._meta &&
+                payload._meta.codex_approval_kind === "mcp_tool_call"
+              );
+            const runningDynamicTools = isInToolMcpElicitation
+              ? (yield* Ref.get(runningDynamicToolsByTurn)).get(context.nativeTurnId)
+              : undefined;
+            const boundMcpToolCallIds =
+              runningDynamicTools === undefined
+                ? undefined
+                : [...runningDynamicTools.values()]
+                    .filter(
+                      (
+                        item,
+                      ): item is Extract<CodexDynamicToolItem, { readonly type: "mcpToolCall" }> =>
+                        item.type === "mcpToolCall" && item.server === payload.serverName,
+                    )
+                    .map((item) => item.id);
+            const openRequest = registerOpenRuntimeRequest({
+              context,
+              artifacts,
+              cancelOnTurnEnd: true,
+              ...(boundMcpToolCallIds !== undefined && boundMcpToolCallIds.length > 0
+                ? { boundMcpToolCallIds }
+                : {}),
+            });
             // SCIENT-FORK:END
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
@@ -7378,48 +7555,44 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 requestKind: "mcp-elicitation",
                 decision,
                 // SCIENT-FORK:START — bind atomic response claim to this elicitation.
-                claimResponse,
+                claimResponse: openRequest.claimResponse,
                 // SCIENT-FORK:END
               });
               return updated;
             });
-            yield* emitProviderEvent({
-              type: "node.updated",
-              driver: CODEX_PROVIDER,
-              node: artifacts.node,
-            });
-            yield* emitProviderEvent({
-              type: "turn_item.updated",
-              driver: CODEX_PROVIDER,
-              turnItem: artifacts.turnItem,
-            });
-            yield* emitProviderEvent({
-              type: "runtime_request.updated",
-              driver: CODEX_PROVIDER,
-              threadId: artifacts.node.threadId,
-              runtimeRequest: artifacts.request,
-            });
-
-            const resolved = yield* Deferred.await(decision).pipe(
-              // SCIENT-FORK:START — mark pending elicitation cards dead on disconnect/stop/abort.
-              Effect.onInterrupt(() =>
-                DateTime.now.pipe(Effect.flatMap((now) => cancelElicitation(now))),
-              ),
-              Effect.ensuring(
-                Effect.sync(() => {
-                  if (settlement === "open") settlement = "responded";
-                  clearOpenElicitation();
+            // SCIENT-FORK:START — emit open events and await with interrupt/tool-end/turn-end settlement.
+            const resolved = yield* openRequest
+              .awaitSettled(
+                Effect.gen(function* () {
+                  yield* emitProviderEvent({
+                    type: "node.updated",
+                    driver: CODEX_PROVIDER,
+                    node: artifacts.node,
+                  });
+                  yield* emitProviderEvent({
+                    type: "turn_item.updated",
+                    driver: CODEX_PROVIDER,
+                    turnItem: artifacts.turnItem,
+                  });
+                  yield* emitProviderEvent({
+                    type: "runtime_request.updated",
+                    driver: CODEX_PROVIDER,
+                    threadId: artifacts.node.threadId,
+                    runtimeRequest: artifacts.request,
+                  });
                 }),
-              ),
-              // SCIENT-FORK:END
-              Effect.ensuring(
-                Ref.update(pendingRuntimeRequests, (current) => {
-                  const updated = new Map(current);
-                  updated.delete(String(artifacts.request.id));
-                  return updated;
-                }),
-              ),
-            );
+                decision,
+              )
+              .pipe(
+                // SCIENT-FORK:END
+                Effect.ensuring(
+                  Ref.update(pendingRuntimeRequests, (current) => {
+                    const updated = new Map(current);
+                    updated.delete(String(artifacts.request.id));
+                    return updated;
+                  }),
+                ),
+              );
             const response = toMcpElicitationResponse(payload, resolved);
             // The person's answer in the app is what T3 Code's own request goes by, so it is
             // left with the request before Codex carries a reply back.
@@ -7464,41 +7637,54 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               reason: payload.reason,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
+            // SCIENT-FORK:START — settle open command approval on interrupt or turn end.
+            const openRequest = registerOpenRuntimeRequest({ context, artifacts });
+            // SCIENT-FORK:END
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
               updated.set(String(artifacts.request.id), {
                 type: "approval",
                 requestKind: "command",
                 decision,
+                // SCIENT-FORK:START — bind atomic response claim to this request.
+                claimResponse: openRequest.claimResponse,
+                // SCIENT-FORK:END
               });
               return updated;
             });
-            yield* emitProviderEvent({
-              type: "node.updated",
-              driver: CODEX_PROVIDER,
-              node: artifacts.node,
-            });
-            yield* emitProviderEvent({
-              type: "turn_item.updated",
-              driver: CODEX_PROVIDER,
-              turnItem: artifacts.turnItem,
-            });
-            yield* emitProviderEvent({
-              type: "runtime_request.updated",
-              driver: CODEX_PROVIDER,
-              threadId: artifacts.node.threadId,
-              runtimeRequest: artifacts.request,
-            });
-
-            const resolved = yield* Deferred.await(decision).pipe(
-              Effect.ensuring(
-                Ref.update(pendingRuntimeRequests, (current) => {
-                  const updated = new Map(current);
-                  updated.delete(String(artifacts.request.id));
-                  return updated;
+            // SCIENT-FORK:START — emit open events and await with interrupt/turn-end settlement.
+            const resolved = yield* openRequest
+              .awaitSettled(
+                Effect.gen(function* () {
+                  yield* emitProviderEvent({
+                    type: "node.updated",
+                    driver: CODEX_PROVIDER,
+                    node: artifacts.node,
+                  });
+                  yield* emitProviderEvent({
+                    type: "turn_item.updated",
+                    driver: CODEX_PROVIDER,
+                    turnItem: artifacts.turnItem,
+                  });
+                  yield* emitProviderEvent({
+                    type: "runtime_request.updated",
+                    driver: CODEX_PROVIDER,
+                    threadId: artifacts.node.threadId,
+                    runtimeRequest: artifacts.request,
+                  });
                 }),
-              ),
-            );
+                decision,
+              )
+              .pipe(
+                // SCIENT-FORK:END
+                Effect.ensuring(
+                  Ref.update(pendingRuntimeRequests, (current) => {
+                    const updated = new Map(current);
+                    updated.delete(String(artifacts.request.id));
+                    return updated;
+                  }),
+                ),
+              );
             if (resolved === "acceptForSession" || resolved === "acceptAlways") {
               allowance.add("command");
             }
@@ -7533,41 +7719,54 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               reason: payload.reason,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
+            // SCIENT-FORK:START — settle open file-change approval on interrupt or turn end.
+            const openRequest = registerOpenRuntimeRequest({ context, artifacts });
+            // SCIENT-FORK:END
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
               updated.set(String(artifacts.request.id), {
                 type: "approval",
                 requestKind: "file-change",
                 decision,
+                // SCIENT-FORK:START — bind atomic response claim to this request.
+                claimResponse: openRequest.claimResponse,
+                // SCIENT-FORK:END
               });
               return updated;
             });
-            yield* emitProviderEvent({
-              type: "node.updated",
-              driver: CODEX_PROVIDER,
-              node: artifacts.node,
-            });
-            yield* emitProviderEvent({
-              type: "turn_item.updated",
-              driver: CODEX_PROVIDER,
-              turnItem: artifacts.turnItem,
-            });
-            yield* emitProviderEvent({
-              type: "runtime_request.updated",
-              driver: CODEX_PROVIDER,
-              threadId: artifacts.node.threadId,
-              runtimeRequest: artifacts.request,
-            });
-
-            const resolved = yield* Deferred.await(decision).pipe(
-              Effect.ensuring(
-                Ref.update(pendingRuntimeRequests, (current) => {
-                  const updated = new Map(current);
-                  updated.delete(String(artifacts.request.id));
-                  return updated;
+            // SCIENT-FORK:START — emit open events and await with interrupt/turn-end settlement.
+            const resolved = yield* openRequest
+              .awaitSettled(
+                Effect.gen(function* () {
+                  yield* emitProviderEvent({
+                    type: "node.updated",
+                    driver: CODEX_PROVIDER,
+                    node: artifacts.node,
+                  });
+                  yield* emitProviderEvent({
+                    type: "turn_item.updated",
+                    driver: CODEX_PROVIDER,
+                    turnItem: artifacts.turnItem,
+                  });
+                  yield* emitProviderEvent({
+                    type: "runtime_request.updated",
+                    driver: CODEX_PROVIDER,
+                    threadId: artifacts.node.threadId,
+                    runtimeRequest: artifacts.request,
+                  });
                 }),
-              ),
-            );
+                decision,
+              )
+              .pipe(
+                // SCIENT-FORK:END
+                Effect.ensuring(
+                  Ref.update(pendingRuntimeRequests, (current) => {
+                    const updated = new Map(current);
+                    updated.delete(String(artifacts.request.id));
+                    return updated;
+                  }),
+                ),
+              );
             if (resolved === "acceptForSession" || resolved === "acceptAlways") {
               allowance.add("file-change");
             }
@@ -7594,40 +7793,53 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               questions: payload.questions,
             });
             const answers = yield* Deferred.make<ProviderUserInputAnswers, never>();
+            // SCIENT-FORK:START — settle open user input request on interrupt or turn end.
+            const openRequest = registerOpenRuntimeRequest({ context, artifacts });
+            // SCIENT-FORK:END
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
               updated.set(String(artifacts.request.id), {
                 type: "user_input",
                 answers,
+                // SCIENT-FORK:START — bind atomic response claim to this request.
+                claimResponse: openRequest.claimResponse,
+                // SCIENT-FORK:END
               });
               return updated;
             });
-            yield* emitProviderEvent({
-              type: "node.updated",
-              driver: CODEX_PROVIDER,
-              node: artifacts.node,
-            });
-            yield* emitProviderEvent({
-              type: "turn_item.updated",
-              driver: CODEX_PROVIDER,
-              turnItem: artifacts.turnItem,
-            });
-            yield* emitProviderEvent({
-              type: "runtime_request.updated",
-              driver: CODEX_PROVIDER,
-              threadId: artifacts.node.threadId,
-              runtimeRequest: artifacts.request,
-            });
-
-            const resolved = yield* Deferred.await(answers).pipe(
-              Effect.ensuring(
-                Ref.update(pendingRuntimeRequests, (current) => {
-                  const updated = new Map(current);
-                  updated.delete(String(artifacts.request.id));
-                  return updated;
+            // SCIENT-FORK:START — emit open events and await with interrupt/turn-end settlement.
+            const resolved = yield* openRequest
+              .awaitSettled(
+                Effect.gen(function* () {
+                  yield* emitProviderEvent({
+                    type: "node.updated",
+                    driver: CODEX_PROVIDER,
+                    node: artifacts.node,
+                  });
+                  yield* emitProviderEvent({
+                    type: "turn_item.updated",
+                    driver: CODEX_PROVIDER,
+                    turnItem: artifacts.turnItem,
+                  });
+                  yield* emitProviderEvent({
+                    type: "runtime_request.updated",
+                    driver: CODEX_PROVIDER,
+                    threadId: artifacts.node.threadId,
+                    runtimeRequest: artifacts.request,
+                  });
                 }),
-              ),
-            );
+                answers,
+              )
+              .pipe(
+                // SCIENT-FORK:END
+                Effect.ensuring(
+                  Ref.update(pendingRuntimeRequests, (current) => {
+                    const updated = new Map(current);
+                    updated.delete(String(artifacts.request.id));
+                    return updated;
+                  }),
+                ),
+              );
             return {
               answers: toCodexUserInputAnswers(resolved, artifacts.nativeQuestionIds),
             } satisfies CodexSchema.ToolRequestUserInputResponse;
@@ -8189,8 +8401,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ),
                 ...(executedModel === undefined ? {} : { model: executedModel }),
               };
-              // SCIENT-FORK:START — cancel still-open MCP elicitations before turn.terminal closes ingestion.
-              yield* cancelOpenElicitationsForTurn(input.nativeTurnId, input.completedAt);
+              // SCIENT-FORK:START — cancel still-open runtime requests before turn.terminal closes ingestion.
+              yield* cancelOpenRuntimeRequestsForTurn(
+                input.context,
+                input.nativeTurnId,
+                input.completedAt,
+              );
               // SCIENT-FORK:END
               if (!holdsForGoal) {
                 yield* emitProviderEvent({
@@ -10300,6 +10516,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     ),
                   });
                 }
+                // SCIENT-FORK:START — atomically race response against turn-end/interrupt request cancellation.
+                if (pending.claimResponse !== undefined && !pending.claimResponse()) {
+                  return yield* new ProviderAdapter.ProviderAdapterRuntimeRequestResponseError({
+                    driver: CODEX_PROVIDER,
+                    requestId: requestInput.requestId,
+                    cause: toProtocolError(
+                      `No pending Codex runtime request ${requestInput.requestId}.`,
+                    ),
+                  });
+                }
+                // SCIENT-FORK:END
                 yield* Deferred.succeed(pending.answers, requestInput.answers);
                 return;
               }

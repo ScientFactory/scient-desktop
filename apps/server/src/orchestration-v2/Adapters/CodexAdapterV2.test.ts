@@ -2983,6 +2983,456 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         ),
       ),
   );
+
+  it.effect(
+    "cancels an open URL-mode MCP elicitation mid-turn when its mcpToolCall completes before later turn work",
+    () =>
+      Effect.gen(function* () {
+        const nativeThreadId = "mcp-url-midturn-expire-thread";
+        const nativeTurnId = "mcp-url-midturn-expire-turn";
+        const followUpTurnId = "mcp-url-midturn-expire-followup";
+        const prompt = "Open the portal, then run sleep 25.";
+        const allowToolCompleted = yield* Deferred.make<void>();
+        const allowFollowUpWork = yield* Deferred.make<void>();
+        const elicitationCancelled = yield* Deferred.make<void>();
+        const followUpCompleted = yield* Deferred.make<void>();
+        const transcript = makeCodexReplayTranscript({
+          scenario: "mcp-url-elicitation-midturn-tool-completed",
+          entries: [
+            ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt }),
+            {
+              type: "emit_inbound",
+              label: "item/started/mcpToolCall",
+              frame: {
+                method: "item/started",
+                params: {
+                  threadId: nativeThreadId,
+                  turnId: nativeTurnId,
+                  item: {
+                    type: "mcpToolCall",
+                    id: "mcp-call-1",
+                    server: "stress-elicit",
+                    tool: "open_portal",
+                    status: "inProgress",
+                    arguments: { timeoutSeconds: 20 },
+                  },
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              label: "mcpServer/elicitation/request/url",
+              frame: {
+                id: 3,
+                method: "mcpServer/elicitation/request",
+                params: {
+                  mode: "url",
+                  message: "Open portal for verification.",
+                  serverName: "stress-elicit",
+                  threadId: nativeThreadId,
+                  turnId: nativeTurnId,
+                  elicitationId: "elicit-midturn",
+                  url: "https://example.com/fixture-portal?id=elicit-midturn",
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              label: "tool-completed-gate",
+              frame: {
+                method: "item/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turnId: nativeTurnId,
+                  item: {
+                    type: "mcpToolCall",
+                    id: "mcp-call-1",
+                    server: "stress-elicit",
+                    tool: "open_portal",
+                    status: "completed",
+                    arguments: { timeoutSeconds: 20 },
+                    result: {
+                      content: [{ type: "text", text: "portal request ended: Request timed out" }],
+                    },
+                  },
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              label: "followup-work-gate",
+              frame: {
+                method: "item/started",
+                params: {
+                  threadId: nativeThreadId,
+                  turnId: nativeTurnId,
+                  item: {
+                    type: "commandExecution",
+                    id: "cmd-sleep-25",
+                    command: "sleep 25",
+                    cwd: "/tmp",
+                    status: "inProgress",
+                    commandActions: [],
+                  },
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              label: "item/completed/commandExecution",
+              frame: {
+                method: "item/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turnId: nativeTurnId,
+                  item: {
+                    type: "commandExecution",
+                    id: "cmd-sleep-25",
+                    command: "sleep 25",
+                    cwd: "/tmp",
+                    status: "completed",
+                    commandActions: [],
+                    exitCode: 0,
+                  },
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              label: "turn/completed",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              label: "serverRequest/resolved/after-turn",
+              frame: {
+                method: "serverRequest/resolved",
+                params: {
+                  threadId: nativeThreadId,
+                  requestId: 3,
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              label: "turn/start/followup",
+              frame: {
+                id: 4,
+                method: "turn/start",
+                params: {
+                  threadId: nativeThreadId,
+                  input: [{ type: "text", text: "Continue." }],
+                  cwd: "/workspace",
+                  model: "gpt-5.4",
+                  approvalPolicy: {
+                    granular: {
+                      sandbox_approval: false,
+                      rules: false,
+                      mcp_elicitations: true,
+                      request_permissions: false,
+                      skill_approval: false,
+                    },
+                  },
+                  approvalsReviewer: "user",
+                  sandboxPolicy: { type: "dangerFullAccess" },
+                  summary: "auto",
+                  collaborationMode: {
+                    mode: "default",
+                    settings: { model: "gpt-5.4" },
+                  },
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              label: "turn/start/followup/response",
+              frame: {
+                id: 4,
+                result: { turn: makeCodexReplayTurn({ id: followUpTurnId, status: "inProgress" }) },
+              },
+            },
+            {
+              type: "emit_inbound",
+              label: "turn/completed/followup",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: followUpTurnId, status: "completed" }),
+                },
+              },
+            },
+          ],
+        });
+
+        const pending = yield* Queue.unbounded<OrchestrationV2RuntimeRequest>();
+        const observed: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+        let terminalsSeen = 0;
+        const harness = yield* makeCodexReplayHarness(
+          transcript,
+          (event) =>
+            Effect.sync(() => {
+              observed.push(event);
+            }).pipe(
+              Effect.andThen(
+                event.type === "runtime_request.updated" &&
+                  event.runtimeRequest.status === "pending"
+                  ? Queue.offer(pending, event.runtimeRequest)
+                  : event.type === "runtime_request.updated" &&
+                      event.runtimeRequest.status === "cancelled"
+                    ? Deferred.succeed(elicitationCancelled, undefined).pipe(Effect.asVoid)
+                    : event.type === "turn.terminal" && ++terminalsSeen === 2
+                      ? Deferred.succeed(followUpCompleted, undefined).pipe(Effect.asVoid)
+                      : Effect.void,
+              ),
+            ),
+          undefined,
+          undefined,
+          (entry) =>
+            entry.label === "tool-completed-gate"
+              ? Deferred.await(allowToolCompleted)
+              : entry.label === "followup-work-gate"
+                ? Deferred.await(allowFollowUpWork)
+                : Effect.void,
+        );
+        yield* harness.runtime.startTurn(
+          makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("mcp-url-midturn-expire-attempt"),
+            text: prompt,
+          }),
+        );
+
+        const req = yield* Queue.take(pending);
+        assert.equal(req.kind, "mcp-elicitation");
+        yield* Deferred.succeed(allowToolCompleted, undefined);
+        // The elicitation must cancel mid-turn as soon as open_portal finishes, BEFORE sleep 25 starts.
+        yield* Deferred.await(elicitationCancelled);
+        assert.equal(
+          observed.some((event) => event.type === "turn.terminal"),
+          false,
+        );
+        const midTurnLate = yield* Effect.flip(
+          harness.runtime.respondToRuntimeRequest({ requestId: req.id, decision: "accept" }),
+        );
+        assert.include(String(midTurnLate.cause), "No pending Codex runtime request");
+
+        yield* Deferred.succeed(allowFollowUpWork, undefined);
+        yield* harness.firstTerminal;
+        yield* harness.runtime.startTurn(
+          makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("mcp-url-midturn-expire-followup-attempt"),
+            text: "Continue.",
+          }),
+        );
+        yield* Deferred.await(followUpCompleted);
+
+        const cancelledReqs = observed.flatMap((event, index) =>
+          event.type === "runtime_request.updated" &&
+          event.runtimeRequest.id === req.id &&
+          event.runtimeRequest.status === "cancelled"
+            ? [{ event, index }]
+            : [],
+        );
+        const sleepStartIdx = observed.findIndex(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "command_execution" &&
+            event.turnItem.input === "sleep 25",
+        );
+        assert.equal(cancelledReqs.length, 1);
+        assert.isAbove(sleepStartIdx, -1);
+        assert.isBelow(cancelledReqs[0]!.index, sleepStartIdx);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
+  it.effect(
+    "cancels open command approval and user-input cards on mid-turn serverRequest/resolved",
+    () =>
+      Effect.gen(function* () {
+        const nativeThreadId = "codex-universal-cancel-thread";
+        const nativeTurnId = "codex-universal-cancel-turn";
+        const prompt = "Run a guarded command and ask a question.";
+        const allowCmdResolved = yield* Deferred.make<void>();
+        const allowInputResolved = yield* Deferred.make<void>();
+        const transcript = makeCodexReplayTranscript({
+          scenario: "codex-universal-request-cancel-on-resolved",
+          entries: [
+            ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt }),
+            {
+              type: "emit_inbound",
+              label: "item/commandExecution/requestApproval",
+              frame: {
+                id: 10,
+                method: "item/commandExecution/requestApproval",
+                params: {
+                  threadId: nativeThreadId,
+                  turnId: nativeTurnId,
+                  itemId: "cmd-approval-1",
+                  command: "curl https://example.com",
+                  cwd: "/workspace/project",
+                  networkApprovalContext: { host: "example.com", protocol: "https" },
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              label: "cmd-resolved-gate",
+              frame: {
+                method: "serverRequest/resolved",
+                params: {
+                  threadId: nativeThreadId,
+                  requestId: 10,
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              label: "item/tool/requestUserInput",
+              frame: {
+                id: 11,
+                method: "item/tool/requestUserInput",
+                params: {
+                  threadId: nativeThreadId,
+                  turnId: nativeTurnId,
+                  itemId: "user-input-1",
+                  questions: [
+                    {
+                      id: "q1",
+                      header: "Choice",
+                      question: "Pick one",
+                      options: [{ label: "Yes", description: "Proceed" }],
+                    },
+                  ],
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              label: "input-resolved-gate",
+              frame: {
+                method: "serverRequest/resolved",
+                params: {
+                  threadId: nativeThreadId,
+                  requestId: 11,
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              label: "turn/completed",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                },
+              },
+            },
+          ],
+        });
+
+        const pending = yield* Queue.unbounded<OrchestrationV2RuntimeRequest>();
+        const observed: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+        const terminalObserved = yield* Deferred.make<void>();
+        const harness = yield* makeCodexReplayHarness(
+          transcript,
+          (event) =>
+            Effect.sync(() => {
+              observed.push(event);
+            }).pipe(
+              Effect.andThen(
+                event.type === "runtime_request.updated" &&
+                  event.runtimeRequest.status === "pending"
+                  ? Queue.offer(pending, event.runtimeRequest)
+                  : event.type === "turn.terminal"
+                    ? Deferred.succeed(terminalObserved, undefined).pipe(Effect.asVoid)
+                    : Effect.void,
+              ),
+            ),
+          undefined,
+          undefined,
+          (entry) =>
+            entry.label === "cmd-resolved-gate"
+              ? Deferred.await(allowCmdResolved)
+              : entry.label === "input-resolved-gate"
+                ? Deferred.await(allowInputResolved)
+                : Effect.void,
+        );
+        yield* harness.runtime.startTurn(
+          makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("codex-universal-cancel-attempt"),
+            text: prompt,
+          }),
+        );
+
+        const cmdReq = yield* Queue.take(pending);
+        assert.equal(cmdReq.kind, "command");
+        yield* Deferred.succeed(allowCmdResolved, undefined);
+
+        const inputReq = yield* Queue.take(pending);
+        assert.equal(inputReq.kind, "user_input");
+        yield* Deferred.succeed(allowInputResolved, undefined);
+
+        yield* harness.firstTerminal;
+        yield* Deferred.await(terminalObserved);
+
+        const terminalIdx = observed.findIndex((event) => event.type === "turn.terminal");
+        assert.isAbove(terminalIdx, -1);
+        for (const req of [cmdReq, inputReq]) {
+          const cancelled = observed.flatMap((event, index) =>
+            event.type === "runtime_request.updated" &&
+            event.runtimeRequest.id === req.id &&
+            event.runtimeRequest.status === "cancelled"
+              ? [{ event, index }]
+              : [],
+          );
+          assert.equal(cancelled.length, 1);
+          assert.isBelow(cancelled[0]!.index, terminalIdx);
+        }
+        const lateInput = yield* Effect.flip(
+          harness.runtime.respondToRuntimeRequest({
+            requestId: inputReq.id,
+            answers: { q1: "Yes" },
+          }),
+        );
+        assert.include(String(lateInput.cause), "No pending Codex runtime request");
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
   // SCIENT-FORK:END
 
   it.effect.each([
