@@ -75,11 +75,9 @@ import { OrchestrationV2PluginSignIn } from "./scient/pluginSignIn.ts";
 import {
   makeMessageForkItems,
   makeTurnItemBaseFields,
-  OrchestrationV2ClaudeForkBoundaryEvidence,
   OrchestrationV2ForkInitialization,
 } from "./scient/orchestrationV2Fork.ts";
 export {
-  OrchestrationV2ClaudeForkBoundaryEvidence,
   OrchestrationV2ForkInitialization,
   ToolHostPermission,
 } from "./scient/orchestrationV2Fork.ts";
@@ -1596,6 +1594,8 @@ export const OrchestrationV2ProviderTurn = Schema.Struct({
   model: Schema.optional(TrimmedNonEmptyString),
   /** True when the provider dropped this turn's request before persisting it to native history. */
   promptDropped: Schema.optional(Schema.Literal(true)),
+  // SCIENT-FORK: the turn completed with nothing after nativeTurnRef's cursor in its transcript.
+  nativeCursorEndsTurn: Schema.optional(Schema.Literal(true)),
 });
 export type OrchestrationV2ProviderTurn = typeof OrchestrationV2ProviderTurn.Type;
 
@@ -1613,7 +1613,6 @@ export const OrchestrationV2FrozenForkSource = Schema.Struct({
   sourceProviderThread: OrchestrationV2ProviderThread,
   sourceProviderTurns: Schema.Array(OrchestrationV2ProviderTurn),
   providerTurnId: ProviderTurnId,
-  claudeBoundaryEvidence: Schema.optional(Schema.Array(OrchestrationV2ClaudeForkBoundaryEvidence)),
 });
 export type OrchestrationV2FrozenForkSource = typeof OrchestrationV2FrozenForkSource.Type;
 

@@ -12,14 +12,15 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
+  OrchestrationV2FrozenForkSource,
   type OrchestrationV2ProviderThread,
-  type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
 import { emptyProjection } from "../ProjectionStore.ts";
 import {
   freezeConversationForkNativeSource,
@@ -653,42 +654,27 @@ it("keeps uncertain, imported, restarted, incomplete and foreign ownership porta
   }
 });
 
+const claudeDriver = ProviderDriverKind.make("claudeAgent");
+const encodeFrozenSource = Schema.encodeSync(OrchestrationV2FrozenForkSource);
+const decodeFrozenSource = Schema.decodeUnknownSync(OrchestrationV2FrozenForkSource);
+const claudeCursor = (index: number) => `00000000-0000-4000-8000-00000000000${index + 1}`;
+
+/** Live Claude: replies stream as `msg_…:text:N` items; the turn keeps its last reply's SDK uuid. */
 function claudeFixture() {
   const input = fixture();
-  const claudeDriver = ProviderDriverKind.make("claudeAgent");
-  const nodes: OrchestrationV2ExecutionNode[] = [];
-  const items: OrchestrationV2TurnItem[] = input.retainedSourceItems.map((item, index) => {
-    assert.ok(item.type === "assistant_message");
-    const run = input.projection.runs[index]!;
-    assert.ok(run.rootNodeId);
-    const nativeId = `00000000-0000-4000-8000-00000000000${index + 1}`;
-    const nodeId = NodeId.make(`assistant-${index}`);
-    const nativeItemRef = { driver: claudeDriver, nativeId, strength: "strong" as const };
-    nodes.push({
-      id: nodeId,
-      threadId,
-      runId: run.id,
-      rootNodeId: run.rootNodeId,
-      parentNodeId: run.rootNodeId,
-      kind: "assistant_message",
-      status: "completed",
-      countsForRun: false,
-      providerThreadId,
-      providerTurnId: input.projection.providerTurns[index]!.id,
-      nativeItemRef,
-      runtimeRequestId: null,
-      checkpointScopeId: null,
-      startedAt: now,
-      completedAt: now,
-    });
-    return { ...item, nodeId, nativeItemRef };
-  });
+  const items = input.retainedSourceItems.map((item, index) => ({
+    ...item,
+    nativeItemRef: {
+      driver: claudeDriver,
+      nativeId: `msg_0${index + 1}:text:0`,
+      strength: "strong" as const,
+    },
+  }));
   return {
     ...input,
     retainedSourceItems: items,
     projection: {
       ...input.projection,
-      nodes,
       turnItems: items,
       visibleTurnItems: items.map((item, position) => ({
         item,
@@ -710,100 +696,81 @@ function claudeFixture() {
         ...attempt,
         nativeThreadId: "claude-native-session",
       })),
-      providerTurns: input.projection.providerTurns.map((turn, index) => ({
-        ...turn,
-        nativeTurnRef: {
-          driver: claudeDriver,
-          nativeId: `00000000-0000-4000-8000-00000000000${index + 1}`,
-          strength: "weak" as const,
-        },
-      })),
+      providerTurns: input.projection.providerTurns.map(
+        (turn, index): OrchestrationV2ProviderTurn => ({
+          ...turn,
+          nativeTurnRef: {
+            driver: claudeDriver,
+            nativeId: claudeCursor(index),
+            strength: "weak" as const,
+          },
+          nativeCursorEndsTurn: true,
+        }),
+      ),
     },
   };
 }
 
-it("freezes weak Claude UUIDs only with completed root-owned strong assistant evidence", () => {
+it("freezes Claude turns at their reply cursors, whatever ids the reply items carry", () => {
   const input = claudeFixture();
   const decision = freezeConversationForkNativeSource(input);
-  assert.equal(decision.strategy, "native_fork");
   if (decision.strategy !== "native_fork") return assert.fail(decision.reason);
-  assert.lengthOf(decision.frozenSource.claudeBoundaryEvidence ?? [], 2);
+  assert.equal(decision.frozenSource.providerTurnId, ProviderTurnId.make("turn-2"));
   assert.isUndefined(
     frozenForkPortableReason({
       frozenSource: decision.frozenSource,
       sourceThreadId: threadId,
       sourceRunId: input.boundaryRunId,
       targetInstanceId: instanceId,
-      targetDriver: ProviderDriverKind.make("claudeAgent"),
+      targetDriver: claudeDriver,
       capabilities: CodexProviderCapabilitiesV2,
       decisionSource: frozenForkDecisionSource(decision.frozenSource, input.projection),
     }),
   );
-  const lastProof = decision.frozenSource.claudeBoundaryEvidence?.at(-1);
-  assert.ok(lastProof);
-  assert.isString(
-    frozenForkPortableReason({
-      frozenSource: {
-        ...decision.frozenSource,
-        claudeBoundaryEvidence: [{ ...lastProof, runId: RunId.make("foreign-run") }],
-      },
-      sourceThreadId: threadId,
-      sourceRunId: input.boundaryRunId,
-      targetInstanceId: instanceId,
-      targetDriver: ProviderDriverKind.make("claudeAgent"),
-      capabilities: CodexProviderCapabilitiesV2,
-      decisionSource: frozenForkDecisionSource(decision.frozenSource, input.projection),
-    }),
-  );
+  // A turn recorded before the adapter checked its cursor is not known to end there.
+  const { nativeCursorEndsTurn: _endsTurn, ...unchecked } = input.projection.providerTurns[1]!;
+  input.projection.providerTurns[1] = unchecked;
+  assert.deepStrictEqual(freezeConversationForkNativeSource(input), {
+    strategy: "portable_context",
+    reason: "The frozen Claude turn is not known to end at its last reply.",
+  });
+  // Sources frozen before this change still carry the proof record they no longer need.
+  const stored = {
+    ...encodeFrozenSource(decision.frozenSource),
+    claudeBoundaryEvidence: [{ kind: "claude_root_assistant_uuid" }],
+  };
+  assert.deepStrictEqual(decodeFrozenSource(stored), decision.frozenSource);
 });
 
 it.each(
   (
     [
-      "nested",
-      "foreign-thread",
-      "foreign-turn",
-      "synthetic",
-      "missing-node",
-      "weak-item",
-      "running-item",
-      "non-Claude",
+      ["synthetic", "turn:attempt-2", claudeDriver],
+      ["not a uuid", "msg_02", claudeDriver],
+      ["non-Claude", claudeCursor(1), driver],
     ] as const
-  ).map((invalid) => ({
-    caseTitle: `rejects weak cursor evidence outside the exact root boundary: ${invalid}`,
-    invalid,
+  ).map(([invalid, nativeId, cursorDriver]) => ({
+    caseTitle: `keeps a weak cursor from forking natively: ${invalid}`,
+    nativeId,
+    cursorDriver,
   })),
-)("$caseTitle", ({ invalid }) => {
+)("$caseTitle", ({ nativeId, cursorDriver }) => {
   const input = claudeFixture();
-  const node = input.projection.nodes[1]!;
-  if (invalid === "nested")
-    input.projection.nodes[1] = { ...node, parentNodeId: NodeId.make("task-root") };
-  if (invalid === "foreign-thread")
-    input.projection.nodes[1] = { ...node, threadId: ThreadId.make("foreign") };
-  if (invalid === "foreign-turn")
-    input.projection.nodes[1] = { ...node, providerTurnId: ProviderTurnId.make("foreign") };
-  if (invalid === "synthetic")
-    input.projection.providerTurns[1] = {
-      ...input.projection.providerTurns[1]!,
-      nativeTurnRef: {
-        driver: ProviderDriverKind.make("claudeAgent"),
-        nativeId: "synthetic-uuid",
-        strength: "weak",
-      },
+  const turn = input.projection.providerTurns[1]!;
+  input.projection.providerTurns[1] = {
+    ...turn,
+    nativeTurnRef: { driver: cursorDriver, nativeId, strength: "weak" },
+  };
+  if (cursorDriver === driver) {
+    input.projection.providerThreads[0] = {
+      ...input.projection.providerThreads[0]!,
+      driver,
+      nativeThreadRef: { driver, nativeId: "claude-native-session", strength: "strong" },
     };
-  if (invalid === "missing-node") input.projection.nodes.splice(1, 1);
-  if (invalid === "weak-item")
-    input.retainedSourceItems[1] = {
-      ...input.retainedSourceItems[1]!,
-      nativeItemRef: {
-        driver: ProviderDriverKind.make("claudeAgent"),
-        nativeId: "00000000-0000-4000-8000-000000000002",
-        strength: "weak",
-      },
+    input.projection.providerTurns[0] = {
+      ...input.projection.providerTurns[0]!,
+      nativeTurnRef: { driver, nativeId: "native-turn-1", strength: "strong" },
     };
-  if (invalid === "running-item")
-    input.retainedSourceItems[1] = { ...input.retainedSourceItems[1]!, status: "running" };
-  if (invalid === "non-Claude")
-    input.projection.providerThreads[0] = { ...input.projection.providerThreads[0]!, driver };
+  }
   assert.equal(freezeConversationForkNativeSource(input).strategy, "portable_context");
 });
