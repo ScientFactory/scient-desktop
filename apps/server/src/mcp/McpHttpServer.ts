@@ -43,6 +43,7 @@ import {
 } from "@t3tools/contracts";
 
 import packageJson from "../../package.json" with { type: "json" };
+// SCIENT-FORK:START — Scient operation dispatch, copy transforms, and protocol discovery.
 import { dispatchScientOperation } from "../scient/operations/AgentOperationDispatcher.ts";
 import { AgentInvocationContext } from "../scient/operations/AgentInvocationContext.ts";
 import {
@@ -59,7 +60,9 @@ import {
   makeScientToolListLayer,
   ScientMcpProtocol,
   ScientMcpProtocol2026,
+  scientMcpInstructions,
 } from "./ScientMcpProtocol.ts";
+// SCIENT-FORK:END
 import * as PendingUploadOwners from "../assets/PendingUploadOwners.ts";
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
@@ -2178,18 +2181,15 @@ export const layerInProcessMcpServer = McpServer.middleware<{
   { global: true },
 ).pipe(Layer.provideMerge(McpServer.McpServer.layer));
 
-// SCIENT-FORK:START — Scient's server name and request-scoped tool discovery.
-/** One line clients show for this server: Codex as its namespace, Scient Agent as its catalog row. */
-const SCIENT_MCP_INSTRUCTIONS =
-  "Scient workspace tools: papers and sources, Compute, notebooks, documents and PDF builds, Overleaf, browser preview, devices, WhatsApp, skills, connectors, accounts, projects, threads and delegation.";
-
+// SCIENT-FORK:START — Scient's server name, request-scoped tool discovery, and session greeting.
 export const makeLayerMcpTransport =
   (toolList: ReturnType<typeof makeScientToolListLayer>) =>
   <RA, RE, RR>(registrations: Layer.Layer<RA, RE, RR>) =>
     McpServer.layerHttp({
       name: "Scient",
       version: packageJson.version,
-      instructions: SCIENT_MCP_INSTRUCTIONS,
+      // ScientGreeting middleware replaces this per session on initialize and server/discover.
+      instructions: scientMcpInstructions(new Set()),
       path: MCP_HTTP_PATH,
       protocols: mcpProtocols,
       allowSessionTermination: true,

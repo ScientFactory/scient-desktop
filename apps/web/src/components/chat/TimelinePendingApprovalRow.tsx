@@ -16,8 +16,9 @@ import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
 import { ToolActivityIconView, type WorkEntryIconName } from "./TimelineToolActivityIcon";
 import { TimelineRowCtx } from "./timelineRowContext";
 import { WorkLogRow } from "./WorkLog";
-// SCIENT-FORK:START — a response that could not be sent stays on its approval.
+// SCIENT-FORK:START — a response that could not be sent stays on its approval; URL elicitation shows host and link.
 import { ApprovalResponseError } from "../../scient/chat/ApprovalResponseError";
+import { McpElicitationUrlDetails } from "../../scient/chat/McpElicitationUrlDetails";
 // SCIENT-FORK:END
 
 const APPROVAL_PRESENTATION = {
@@ -52,7 +53,14 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
 }: {
   approval: PendingApproval;
 }) {
-  const { respondingRequestIds, canOperateThread, onRespondToApproval } = use(TimelineRowCtx);
+  const {
+    respondingRequestIds,
+    canOperateThread,
+    onRespondToApproval,
+    // SCIENT-FORK:START — URL elicitation links open through the thread's environment.
+    activeThreadEnvironmentId,
+    // SCIENT-FORK:END
+  } = use(TimelineRowCtx);
   const m = useMessages();
   const presentation = APPROVAL_PRESENTATION[approval.requestKind];
   // T3 Code's own question reads as the app asking: a plain sentence, then what it names.
@@ -94,7 +102,15 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
         {approval.reason ? (
           <span className="text-muted-foreground select-text wrap-anywhere">{approval.reason}</span>
         ) : null}
-        {/* SCIENT-FORK:START — a response that could not be sent stays on its approval. */}
+        {/* SCIENT-FORK:START — URL-mode MCP elicitation link and response error stay on the approval card. */}
+        {approval.requestKind === "mcp-elicitation" && approval.url ? (
+          <McpElicitationUrlDetails
+            url={approval.url}
+            environmentId={activeThreadEnvironmentId}
+            canRespond={canRespond}
+            canOperateThread={canOperateThread}
+          />
+        ) : null}
         <ApprovalResponseError approval={approval} />
         {/* SCIENT-FORK:END */}
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">

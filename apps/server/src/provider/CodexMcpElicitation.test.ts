@@ -86,7 +86,8 @@ describe("Codex MCP elicitation approvals", () => {
     });
   });
 
-  it("does not approve URL elicitations without opening their requested URL", () => {
+  // SCIENT-FORK:START — URL-mode elicitations validate the URL strictly and never persist grants.
+  it("accepts valid URL elicitations on accept and rejects invalid URLs or persistence decisions", () => {
     const urlRequest = {
       mode: "url",
       message: "Finish signing in to continue.",
@@ -98,7 +99,15 @@ describe("Codex MCP elicitation approvals", () => {
     } satisfies EffectCodexSchema.McpServerElicitationRequestParams;
 
     NodeAssert.deepStrictEqual(toMcpElicitationResponse(urlRequest, "accept"), {
+      action: "accept",
+    });
+    NodeAssert.deepStrictEqual(toMcpElicitationResponse(urlRequest, "acceptForSession"), {
       action: "cancel",
     });
+    NodeAssert.deepStrictEqual(
+      toMcpElicitationResponse({ ...urlRequest, url: "javascript:alert(1)" }, "accept"),
+      { action: "cancel" },
+    );
   });
+  // SCIENT-FORK:END
 });

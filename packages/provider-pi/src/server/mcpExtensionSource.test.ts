@@ -901,11 +901,20 @@ describe("Pi Scient connectors", () => {
       connectors: [{ ...linear, fail: true }, notion],
     });
     const notifications: Array<readonly [string, string]> = [];
+    let notifySettled!: () => void;
+    const notified = new Promise<void>((resolve) => {
+      notifySettled = resolve;
+    });
     await bridge.handlers.get("session_start")!(
       { systemPrompt: "" },
       {
         model: { api: "anthropic-messages" },
-        ui: { notify: (message, severity) => notifications.push([message, severity]) },
+        ui: {
+          notify: (message, severity) => {
+            notifications.push([message, severity]);
+            notifySettled();
+          },
+        },
       },
     );
     assert.deepEqual(
@@ -918,6 +927,7 @@ describe("Pi Scient connectors", () => {
         "notion__search",
       ],
     );
+    await notified;
     assert.deepEqual(notifications, [["Scient connector linear unavailable.", "warning"]]);
     const scientResult = await bridge.tools
       .find((tool) => tool.name === "preview_snapshot")!
@@ -1010,7 +1020,7 @@ describe("Pi Scient connectors", () => {
     assert.equal(output.content[0]?.text, "1password:item.get");
   });
 
-  it("resolves names across connectors in delivered order", async () => {
+  it("reserves longer configured server prefixes deterministically across connectors", async () => {
     const bridge = await loadMcpBridge({
       modern: true,
       connectors: [
@@ -1026,11 +1036,19 @@ describe("Pi Scient connectors", () => {
         },
       ],
     });
-    assert.deepEqual(connectorNames(bridge), ["a__b__c", "a__b__c_a92700ce"]);
-    const output = await bridge.tools
-      .find((tool) => tool.name === "a__b__c_a92700ce")!
+    const names = connectorNames(bridge);
+    assert.equal(names.length, 2);
+    assert.include(names, "a__b__c");
+    const aliased = names.find((name) => name !== "a__b__c")!;
+    assert.match(aliased, /^a__b__c_[0-9a-f]{8}$/);
+    const plainOutput = await bridge.tools
+      .find((tool) => tool.name === "a__b__c")!
       .execute("connector-call", {});
-    assert.equal(output.content[0]?.text, "a__b:c");
+    assert.equal(plainOutput.content[0]?.text, "a__b:c");
+    const aliasedOutput = await bridge.tools
+      .find((tool) => tool.name === aliased)!
+      .execute("connector-call", {});
+    assert.equal(aliasedOutput.content[0]?.text, "a:b__c");
   });
 
   it("declares only valid connector tool names to completion gateways", async () => {

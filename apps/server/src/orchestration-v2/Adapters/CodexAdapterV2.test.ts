@@ -2344,6 +2344,647 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
   );
 
+  // SCIENT-FORK:START — URL-mode MCP elicitations never auto-accept in full-access, reject unsafe URLs, and isolate same-message cards.
+  it.effect(
+    "shows URL-mode MCP elicitations even in full-access, rejects unsafe schemes, and handles accept/decline/cancel",
+    () =>
+      Effect.gen(function* () {
+        const nativeThreadId = "mcp-url-elicitation-thread";
+        const nativeTurnId = "mcp-url-elicitation-turn";
+        const prompt = "Connect CRM.";
+        const pending = yield* Queue.unbounded<OrchestrationV2RuntimeRequest>();
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: "mcp-url-elicitation-full-access",
+            entries: [
+              ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt }),
+              // Unsafe URLs (file:, javascript:) are immediately cancelled without showing a card.
+              {
+                type: "emit_inbound",
+                frame: {
+                  id: 10,
+                  method: "mcpServer/elicitation/request",
+                  params: {
+                    threadId: nativeThreadId,
+                    turnId: nativeTurnId,
+                    serverName: "crm",
+                    mode: "url",
+                    elicitationId: "bad-file",
+                    message: "Open local file",
+                    url: "file:///etc/passwd",
+                  },
+                },
+              },
+              { type: "expect_outbound", frame: { id: 10, result: { action: "cancel" } } },
+              {
+                type: "emit_inbound",
+                frame: {
+                  id: 11,
+                  method: "mcpServer/elicitation/request",
+                  params: {
+                    threadId: nativeThreadId,
+                    turnId: nativeTurnId,
+                    serverName: "crm",
+                    mode: "url",
+                    elicitationId: "bad-js",
+                    message: "Run script",
+                    url: "javascript:alert(1)",
+                  },
+                },
+              },
+              { type: "expect_outbound", frame: { id: 11, result: { action: "cancel" } } },
+              // Two same-message requests with different URLs must both prompt even in full-access.
+              {
+                type: "emit_inbound",
+                frame: {
+                  id: 12,
+                  method: "mcpServer/elicitation/request",
+                  params: {
+                    threadId: nativeThreadId,
+                    turnId: nativeTurnId,
+                    serverName: "crm",
+                    mode: "url",
+                    elicitationId: "elicit-1",
+                    message: "Sign in to CRM",
+                    url: "https://auth.example.com/step-1",
+                  },
+                },
+              },
+              {
+                type: "emit_inbound",
+                frame: {
+                  id: 13,
+                  method: "mcpServer/elicitation/request",
+                  params: {
+                    threadId: nativeThreadId,
+                    turnId: nativeTurnId,
+                    serverName: "crm",
+                    mode: "url",
+                    elicitationId: "elicit-2",
+                    message: "Sign in to CRM",
+                    url: "https://auth.example.com/step-2",
+                  },
+                },
+              },
+              { type: "expect_outbound", frame: { id: 12, result: { action: "accept" } } },
+              { type: "expect_outbound", frame: { id: 13, result: { action: "decline" } } },
+              {
+                type: "emit_inbound",
+                frame: {
+                  id: 14,
+                  method: "mcpServer/elicitation/request",
+                  params: {
+                    threadId: nativeThreadId,
+                    turnId: nativeTurnId,
+                    serverName: "crm",
+                    mode: "url",
+                    elicitationId: "elicit-3",
+                    message: "Confirm loopback login",
+                    url: "http://127.0.0.1:4321/callback",
+                  },
+                },
+              },
+              { type: "expect_outbound", frame: { id: 14, result: { action: "cancel" } } },
+              {
+                type: "emit_inbound",
+                frame: {
+                  method: "turn/completed",
+                  params: {
+                    threadId: nativeThreadId,
+                    turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                  },
+                },
+              },
+            ],
+          }),
+          (event) =>
+            event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending"
+              ? Queue.offer(pending, event.runtimeRequest)
+              : Effect.void,
+        );
+        const turnInput = makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("mcp-url-elicitation-attempt"),
+          text: prompt,
+        });
+        yield* harness.runtime.startTurn({
+          ...turnInput,
+          runtimePolicy: { ...turnInput.runtimePolicy, runtimeMode: "full-access" },
+        });
+
+        const req1 = yield* Queue.take(pending);
+        const req2 = yield* Queue.take(pending);
+        assert.equal(req1.kind, "mcp-elicitation");
+        assert.equal(req2.kind, "mcp-elicitation");
+        assert.notEqual(req1.id, req2.id);
+
+        const cards = harness.events.flatMap((event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "approval_request"
+            ? [event.turnItem]
+            : [],
+        );
+        const card1 = cards.find((c) => c.requestId === req1.id);
+        const card2 = cards.find((c) => c.requestId === req2.id);
+        assert.equal(card1?.url, "https://auth.example.com/step-1");
+        assert.equal(card1?.elicitationId, "elicit-1");
+        assert.equal(card2?.url, "https://auth.example.com/step-2");
+        assert.equal(card2?.elicitationId, "elicit-2");
+        assert.isFalse(
+          card1?.options?.some(
+            (o) => o.decision === "acceptForSession" || o.decision === "acceptAlways",
+          ) ?? false,
+        );
+
+        yield* harness.runtime.respondToRuntimeRequest({ requestId: req1.id, decision: "accept" });
+        yield* harness.runtime.respondToRuntimeRequest({ requestId: req2.id, decision: "decline" });
+
+        const req3 = yield* Queue.take(pending);
+        yield* harness.runtime.respondToRuntimeRequest({ requestId: req3.id, decision: "cancel" });
+
+        yield* harness.firstTerminal;
+        assert.deepEqual(
+          harness.terminalEvents().map((event) => event.status),
+          ["completed"],
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
+  it.effect(
+    "cancels an open URL-mode MCP elicitation card when the Codex session disconnects",
+    () =>
+      Effect.gen(function* () {
+        const nativeThreadId = "mcp-url-abort-thread";
+        const nativeTurnId = "mcp-url-abort-turn";
+        const prompt = "Connect CRM.";
+        const pending = yield* Queue.unbounded<OrchestrationV2RuntimeRequest>();
+        const cancelledRequests = yield* Queue.unbounded<OrchestrationV2RuntimeRequest>();
+        const cancelledNodes =
+          yield* Queue.unbounded<
+            Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "node.updated" }>["node"]
+          >();
+        const cancelledItems = yield* Queue.unbounded<OrchestrationV2TurnItem>();
+        const allowDisconnect = yield* Deferred.make<void>();
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: "mcp-url-elicitation-abort",
+            entries: [
+              ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt }),
+              {
+                type: "emit_inbound",
+                frame: {
+                  id: 20,
+                  method: "mcpServer/elicitation/request",
+                  params: {
+                    threadId: nativeThreadId,
+                    turnId: nativeTurnId,
+                    serverName: "crm",
+                    mode: "url",
+                    elicitationId: "elicit-abort",
+                    message: "Sign in to CRM",
+                    url: "https://auth.example.com/abort",
+                  },
+                },
+              },
+              {
+                type: "emit_inbound",
+                label: "disconnect-gate",
+                frame: {
+                  method: "thread/status/changed",
+                  params: { threadId: nativeThreadId, status: { type: "active", activeFlags: [] } },
+                },
+              },
+              {
+                type: "runtime_exit",
+                status: "error",
+                error: "codex app-server disconnected",
+              },
+            ],
+          }),
+          (event) =>
+            event.type === "runtime_request.updated"
+              ? event.runtimeRequest.status === "pending"
+                ? Queue.offer(pending, event.runtimeRequest)
+                : event.runtimeRequest.status === "cancelled"
+                  ? Queue.offer(cancelledRequests, event.runtimeRequest)
+                  : Effect.void
+              : event.type === "node.updated" && event.node.status === "cancelled"
+                ? Queue.offer(cancelledNodes, event.node)
+                : event.type === "turn_item.updated" &&
+                    event.turnItem.type === "approval_request" &&
+                    event.turnItem.status === "cancelled"
+                  ? Queue.offer(cancelledItems, event.turnItem)
+                  : Effect.void,
+          undefined,
+          undefined,
+          (entry) =>
+            entry.label === "disconnect-gate" ? Deferred.await(allowDisconnect) : Effect.void,
+        );
+        const turnInput = makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("mcp-url-abort-attempt"),
+          text: prompt,
+        });
+        yield* harness.runtime.startTurn(turnInput);
+
+        const req = yield* Queue.take(pending);
+        assert.equal(req.kind, "mcp-elicitation");
+        yield* Deferred.succeed(allowDisconnect, undefined);
+
+        const cancelledReq = yield* Queue.take(cancelledRequests);
+        const cancelledNode = yield* Queue.take(cancelledNodes);
+        const cancelledItem = yield* Queue.take(cancelledItems);
+        assert.equal(cancelledReq.id, req.id);
+        assert.equal(cancelledReq.status, "cancelled");
+        assert.isNotNull(cancelledReq.resolvedAt);
+        assert.equal(cancelledNode.id, req.nodeId);
+        assert.equal(cancelledNode.status, "cancelled");
+        assert.isNotNull(cancelledNode.completedAt);
+        assert.equal(cancelledItem.type, "approval_request");
+        assert.equal(cancelledItem.status, "cancelled");
+        assert.isNotNull(cancelledItem.completedAt);
+        if (cancelledItem.type === "approval_request") {
+          assert.equal(cancelledItem.requestId, req.id);
+          assert.equal(cancelledItem.url, "https://auth.example.com/abort");
+          assert.equal(cancelledItem.elicitationId, "elicit-abort");
+        }
+
+        // Once the session disconnects, the pending request is cleaned up and cannot be answered.
+        const late = yield* Effect.flip(
+          harness.runtime.respondToRuntimeRequest({ requestId: req.id, decision: "accept" }),
+        );
+        assert.include(String(late.cause), "No pending Codex runtime request");
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
+  it.effect(
+    "cancels an open URL-mode MCP elicitation card when Codex sends serverRequest/resolved while connected",
+    () =>
+      Effect.gen(function* () {
+        const nativeThreadId = "mcp-url-resolved-thread";
+        const nativeTurnId = "mcp-url-resolved-turn";
+        const prompt = "Connect CRM.";
+        const pending = yield* Queue.unbounded<OrchestrationV2RuntimeRequest>();
+        const cancelledRequests = yield* Queue.unbounded<OrchestrationV2RuntimeRequest>();
+        const cancelledNodes =
+          yield* Queue.unbounded<
+            Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "node.updated" }>["node"]
+          >();
+        const cancelledItems = yield* Queue.unbounded<OrchestrationV2TurnItem>();
+        const allowResolved = yield* Deferred.make<void>();
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: "mcp-url-elicitation-server-resolved",
+            entries: [
+              ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt }),
+              {
+                type: "emit_inbound",
+                frame: {
+                  id: 21,
+                  method: "mcpServer/elicitation/request",
+                  params: {
+                    threadId: nativeThreadId,
+                    turnId: nativeTurnId,
+                    serverName: "crm",
+                    mode: "url",
+                    elicitationId: "elicit-resolved",
+                    message: "Sign in to CRM",
+                    url: "https://auth.example.com/resolved",
+                  },
+                },
+              },
+              {
+                type: "emit_inbound",
+                label: "resolve-gate",
+                frame: {
+                  method: "serverRequest/resolved",
+                  params: { threadId: nativeThreadId, requestId: 21 },
+                },
+              },
+              {
+                type: "emit_inbound",
+                frame: {
+                  method: "turn/completed",
+                  params: {
+                    threadId: nativeThreadId,
+                    turn: { id: nativeTurnId, items: [], status: "completed", error: null },
+                  },
+                },
+              },
+            ],
+          }),
+          (event) =>
+            event.type === "runtime_request.updated"
+              ? event.runtimeRequest.status === "pending"
+                ? Queue.offer(pending, event.runtimeRequest)
+                : event.runtimeRequest.status === "cancelled"
+                  ? Queue.offer(cancelledRequests, event.runtimeRequest)
+                  : Effect.void
+              : event.type === "node.updated" && event.node.status === "cancelled"
+                ? Queue.offer(cancelledNodes, event.node)
+                : event.type === "turn_item.updated" &&
+                    event.turnItem.type === "approval_request" &&
+                    event.turnItem.status === "cancelled"
+                  ? Queue.offer(cancelledItems, event.turnItem)
+                  : Effect.void,
+          undefined,
+          undefined,
+          (entry) => (entry.label === "resolve-gate" ? Deferred.await(allowResolved) : Effect.void),
+        );
+        const turnInput = makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("mcp-url-resolved-attempt"),
+          text: prompt,
+        });
+        yield* harness.runtime.startTurn(turnInput);
+
+        const req = yield* Queue.take(pending);
+        assert.equal(req.kind, "mcp-elicitation");
+        yield* Deferred.succeed(allowResolved, undefined);
+
+        const cancelledReq = yield* Queue.take(cancelledRequests);
+        const cancelledNode = yield* Queue.take(cancelledNodes);
+        const cancelledItem = yield* Queue.take(cancelledItems);
+        assert.equal(cancelledReq.id, req.id);
+        assert.equal(cancelledReq.status, "cancelled");
+        assert.isNotNull(cancelledReq.resolvedAt);
+        assert.equal(cancelledNode.id, req.nodeId);
+        assert.equal(cancelledNode.status, "cancelled");
+        assert.isNotNull(cancelledNode.completedAt);
+        assert.equal(cancelledItem.type, "approval_request");
+        assert.equal(cancelledItem.status, "cancelled");
+        assert.isNotNull(cancelledItem.completedAt);
+        if (cancelledItem.type === "approval_request") {
+          assert.equal(cancelledItem.requestId, req.id);
+          assert.equal(cancelledItem.url, "https://auth.example.com/resolved");
+          assert.equal(cancelledItem.elicitationId, "elicit-resolved");
+        }
+
+        // The session remains connected and finishes the turn; late answers are rejected.
+        yield* harness.firstTerminal;
+        const late = yield* Effect.flip(
+          harness.runtime.respondToRuntimeRequest({ requestId: req.id, decision: "accept" }),
+        );
+        assert.include(String(late.cause), "No pending Codex runtime request");
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
+  it.effect(
+    "cancels an open URL-mode MCP elicitation before turn.terminal when turn/completed precedes serverRequest/resolved",
+    () =>
+      Effect.gen(function* () {
+        const nativeThreadId = "mcp-url-expire-after-turn-thread";
+        const nativeTurnId = "mcp-url-expire-after-turn-turn";
+        const followUpTurnId = "mcp-url-expire-after-turn-followup";
+        const prompt = "Open portal with 25s timeout.";
+        const pending = yield* Queue.unbounded<OrchestrationV2RuntimeRequest>();
+        const observed: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+        const allowTurnCompleted = yield* Deferred.make<void>();
+        const followUpCompleted = yield* Deferred.make<void>();
+        let terminalsSeen = 0;
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: "mcp-url-elicitation-turn-completed-before-resolved",
+            entries: [
+              ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt }),
+              {
+                type: "emit_inbound",
+                frame: {
+                  id: 22,
+                  method: "mcpServer/elicitation/request",
+                  params: {
+                    threadId: nativeThreadId,
+                    turnId: nativeTurnId,
+                    serverName: "stress-elicit",
+                    mode: "url",
+                    elicitationId: "elicit-expired",
+                    message: "Sign in to the fixture portal.",
+                    url: "https://example.com/fixture-portal?id=elicit-expired",
+                  },
+                },
+              },
+              {
+                type: "emit_inbound",
+                label: "turn-completed-gate",
+                frame: {
+                  method: "turn/completed",
+                  params: {
+                    threadId: nativeThreadId,
+                    turn: { id: nativeTurnId, items: [], status: "completed", error: null },
+                  },
+                },
+              },
+              {
+                type: "emit_inbound",
+                frame: {
+                  method: "serverRequest/resolved",
+                  params: { threadId: nativeThreadId, requestId: 22 },
+                },
+              },
+              // A second turn runs after serverRequest/resolved on the same protocol reader and
+              // emits a second turn.terminal through the same adapter event stream consumer.
+              {
+                type: "expect_outbound",
+                frame: {
+                  id: 4,
+                  method: "turn/start",
+                  params: {
+                    threadId: nativeThreadId,
+                    input: [{ type: "text", text: "Continue." }],
+                    cwd: "/workspace",
+                    model: "gpt-5.4",
+                    approvalPolicy: "never",
+                    approvalsReviewer: "user",
+                    sandboxPolicy: { type: "dangerFullAccess" },
+                    summary: "auto",
+                    collaborationMode: {
+                      mode: "default",
+                      settings: { model: "gpt-5.4" },
+                    },
+                  },
+                },
+              },
+              {
+                type: "emit_inbound",
+                frame: {
+                  id: 4,
+                  result: {
+                    turn: { id: followUpTurnId, items: [], status: "inProgress", error: null },
+                  },
+                },
+              },
+              {
+                type: "emit_inbound",
+                frame: {
+                  method: "turn/started",
+                  params: {
+                    threadId: nativeThreadId,
+                    turn: { id: followUpTurnId, items: [], status: "inProgress", error: null },
+                  },
+                },
+              },
+              {
+                type: "emit_inbound",
+                frame: {
+                  method: "turn/completed",
+                  params: {
+                    threadId: nativeThreadId,
+                    turn: { id: followUpTurnId, items: [], status: "completed", error: null },
+                  },
+                },
+              },
+            ],
+          }),
+          (event) =>
+            Effect.sync(() => {
+              observed.push(event);
+            }).pipe(
+              Effect.andThen(
+                event.type === "runtime_request.updated" &&
+                  event.runtimeRequest.status === "pending"
+                  ? Queue.offer(pending, event.runtimeRequest)
+                  : event.type === "turn.terminal" && ++terminalsSeen === 2
+                    ? Deferred.succeed(followUpCompleted, undefined).pipe(Effect.asVoid)
+                    : Effect.void,
+              ),
+            ),
+          undefined,
+          undefined,
+          (entry) =>
+            entry.label === "turn-completed-gate"
+              ? Deferred.await(allowTurnCompleted)
+              : Effect.void,
+        );
+        const turnInput = makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("mcp-url-expire-after-turn-attempt"),
+          text: prompt,
+        });
+        yield* harness.runtime.startTurn(turnInput);
+
+        const req = yield* Queue.take(pending);
+        assert.equal(req.kind, "mcp-elicitation");
+        yield* Deferred.succeed(allowTurnCompleted, undefined);
+
+        yield* harness.firstTerminal;
+        // Starting and awaiting a follow-up turn fences both protocol.ts's FiberMap.remove +
+        // Effect.onInterrupt AND the adapter stream consumer that populates `observed`.
+        yield* harness.runtime.startTurn(
+          makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("mcp-url-expire-after-turn-followup-attempt"),
+            text: "Continue.",
+          }),
+        );
+        yield* Deferred.await(followUpCompleted);
+
+        const terminalIdx = observed.findIndex((event) => event.type === "turn.terminal");
+        assert.isAbove(terminalIdx, -1);
+        const terminalEvent = observed[terminalIdx];
+        assert.equal(terminalEvent?.type, "turn.terminal");
+        if (terminalEvent?.type === "turn.terminal") {
+          assert.equal(terminalEvent.status, "completed");
+        }
+
+        const cancelledReqs = observed.flatMap((event, index) =>
+          event.type === "runtime_request.updated" &&
+          event.runtimeRequest.id === req.id &&
+          event.runtimeRequest.status === "cancelled"
+            ? [{ event, index }]
+            : [],
+        );
+        const cancelledNodes = observed.flatMap((event, index) =>
+          event.type === "node.updated" &&
+          event.node.id === req.nodeId &&
+          event.node.status === "cancelled"
+            ? [{ event, index }]
+            : [],
+        );
+        const cancelledItems = observed.flatMap((event, index) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "approval_request" &&
+          event.turnItem.requestId === req.id &&
+          event.turnItem.status === "cancelled"
+            ? [{ event, index }]
+            : [],
+        );
+
+        // Every cancellation artifact must precede turn.terminal so RunExecutionService ingests it
+        // before closing the stream, and post-turn serverRequest/resolved must not duplicate them.
+        assert.equal(cancelledReqs.length, 1);
+        assert.equal(cancelledNodes.length, 1);
+        assert.equal(cancelledItems.length, 1);
+        assert.isBelow(cancelledReqs[0]!.index, terminalIdx);
+        assert.isBelow(cancelledNodes[0]!.index, terminalIdx);
+        assert.isBelow(cancelledItems[0]!.index, terminalIdx);
+        assert.isNotNull(cancelledReqs[0]!.event.runtimeRequest.resolvedAt);
+        assert.isNotNull(cancelledNodes[0]!.event.node.completedAt);
+        assert.isNotNull(cancelledItems[0]!.event.turnItem.completedAt);
+        if (cancelledItems[0]!.event.turnItem.type === "approval_request") {
+          assert.equal(
+            cancelledItems[0]!.event.turnItem.url,
+            "https://example.com/fixture-portal?id=elicit-expired",
+          );
+          assert.equal(cancelledItems[0]!.event.turnItem.elicitationId, "elicit-expired");
+        }
+
+        const late = yield* Effect.flip(
+          harness.runtime.respondToRuntimeRequest({ requestId: req.id, decision: "accept" }),
+        );
+        assert.include(String(late.cause), "No pending Codex runtime request");
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+  // SCIENT-FORK:END
+
   it.effect.each([
     { name: "dangerous command", networkApprovalContext: undefined, asks: false },
     {

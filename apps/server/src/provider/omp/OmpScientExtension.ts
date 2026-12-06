@@ -1,9 +1,17 @@
 import { ompExtensionBootstrapPrelude } from "./OmpExtensionBootstrap.ts";
 import type { OmpTarget } from "./OmpTarget.ts";
+import { SCIENT_TOOL_FACT_DECLARATIONS } from "../../mcp/ScientToolFacts.ts";
 import {
   SCIENT_ALWAYS_LOADED_TOOLS,
   SCIENT_CONNECTOR_LOAD_MODE_ENV,
 } from "../scient/ScientAgentToolLoading.ts";
+
+const SCIENT_DECLARED_READ_TOOLS = Object.entries(SCIENT_TOOL_FACT_DECLARATIONS)
+  .filter(([, declaration]) => declaration.effect === "read")
+  .map(([name]) => name);
+const SCIENT_DECLARED_WRITE_TOOLS = Object.entries(SCIENT_TOOL_FACT_DECLARATIONS)
+  .filter(([, declaration]) => declaration.effect !== undefined && declaration.effect !== "read")
+  .map(([name]) => name);
 
 /** A connector the extension proxies, through Scient's connector endpoint. */
 export interface OmpScientExtensionConnector {
@@ -194,10 +202,14 @@ const scientConnect = async (endpoint, authorization, label, connectSignal) => {
       const parameters = scientRecord(tool?.inputSchema);
       if (typeof tool?.name !== "string" || !parameters || tools.some((known) => known.name === tool.name))
         throw new Error(label + " returned an invalid or duplicate tool.");
+      const annotations = scientRecord(tool.annotations);
+      const readOnlyHint =
+        typeof annotations?.readOnlyHint === "boolean" ? annotations.readOnlyHint : undefined;
       tools.push({
         name: tool.name,
         description: typeof tool.description === "string" ? tool.description : tool.name,
         parameters,
+        ...(readOnlyHint === undefined ? {} : { readOnlyHint }),
       });
     }
     cursor = typeof listed.nextCursor === "string" ? listed.nextCursor : undefined;
@@ -225,8 +237,39 @@ const scientConnectorToolName = (serverName, toolName, taken, serverNames = []) 
   });
   if (name.length <= 64 && !foreign && !taken.has(name)) return name;
   const digest = scientCreateHash("sha256").update(serverName + "\\u0000" + toolName).digest("hex");
-  const alias = name.slice(0, 55) + "_" + digest.slice(0, 8);
-  return taken.has(alias) ? undefined : alias;
+  for (const hashLength of [8, 16, 32]) {
+    const alias = name.slice(0, 64 - 1 - hashLength) + "_" + digest.slice(0, hashLength);
+    if (!taken.has(alias)) return alias;
+  }
+  return undefined;
+};
+
+const scientEffectWaitsFor = (later, earlier) =>
+  later === "write" || earlier === "write" || (later === "read" && earlier === "exec");
+
+const scientWaitForEarlier = async (effect, signal, ctx) => {
+  if (signal?.aborted) throw signal.reason ?? new Error("Aborted");
+  const earlier = ctx?.toolContext?.toolCall?.earlierSettled?.((call) =>
+    scientEffectWaitsFor(effect, call?.effect),
+  );
+  if (!earlier) return;
+  if (!signal) {
+    await earlier;
+    return;
+  }
+  let onAbort;
+  try {
+    await Promise.race([
+      earlier,
+      new Promise((_, reject) => {
+        onAbort = () => reject(signal.reason ?? new Error("Aborted"));
+        if (signal.aborted) onAbort();
+        else signal.addEventListener("abort", onAbort, { once: true });
+      }),
+    ]);
+  } finally {
+    if (onAbort) signal.removeEventListener("abort", onAbort);
+  }
 };
 
 const scientConnectors = (value) =>
@@ -289,7 +332,17 @@ export default async function scientOmpExtension(pi) {
     };
   });
   const coreTools = new Set(${JSON.stringify(SCIENT_ALWAYS_LOADED_TOOLS)});
+  const declaredReadTools = new Set(${JSON.stringify(SCIENT_DECLARED_READ_TOOLS)});
+  const declaredWriteTools = new Set(${JSON.stringify(SCIENT_DECLARED_WRITE_TOOLS)});
   const toolNames = new Set();
+  const scientToolEffect = (tool) =>
+    declaredReadTools.has(tool.name)
+      ? "read"
+      : declaredWriteTools.has(tool.name)
+        ? "write"
+        : tool.readOnlyHint === true
+          ? "read"
+          : "write";
   const nameScient = ({ tools, request, description }) =>
     tools.flatMap((tool) => {
       if (shared.taken.has(tool.name)) {
@@ -300,6 +353,7 @@ export default async function scientOmpExtension(pi) {
       return [{
         ...tool, remoteName: tool.name, label: "Scient", request, serverName: "Scient", serverDescription: description ?? "Scient workspace tools",
         loadMode: coreTools.has(tool.name) ? "essential" : shared.connectorLoadMode,
+        effect: scientToolEffect(tool),
       }];
     });
   const nameConnector = (connector) =>
@@ -310,16 +364,18 @@ export default async function scientOmpExtension(pi) {
         return [];
       }
       shared.taken.add(name);
-      return [{ ...tool, name, remoteName: tool.name, label: connector.label, serverName: connector.serverName, serverDescription: connector.description ?? connector.displayName + ", a Scient connector", request: connector.request, loadMode: shared.connectorLoadMode }];
+      return [{ ...tool, name, remoteName: tool.name, label: connector.label, serverName: connector.serverName, serverDescription: connector.description ?? connector.displayName + ", a Scient connector", request: connector.request, loadMode: shared.connectorLoadMode, effect: "write" }];
     });
   const register = (index, value) => {
     if (!shared.named.has(index)) shared.named.set(index, index === 0 ? nameScient(value) : nameConnector(value));
     for (const tool of shared.named.get(index)) {
-      const { name, remoteName, label, request: call } = tool;
+      const { name, remoteName, label, request: call, effect, readOnlyHint } = tool;
       pi.registerTool({
         name,
         label: name,
         loadMode: tool.loadMode,
+        effect,
+        ...(readOnlyHint === undefined ? {} : { mcpReadOnlyHint: readOnlyHint }),
         mcpServerName: tool.serverName,
         // Scient Agent lists a described service as one catalog row.
         mcpServerDescription: tool.serverDescription,
@@ -329,7 +385,8 @@ export default async function scientOmpExtension(pi) {
         // A strict grammar makes models fill optional fields, and a filled field changes
         // what a Scient tool does: an invented session, or a page target instead of a URL.
         strict: false,
-        async execute(_id, args, signal) {
+        async execute(_id, args, signal, _onUpdate, ctx) {
+          await scientWaitForEarlier(effect, signal, ctx);
           return scientToolResult(
             scientRecord(await call("tools/call", { name: remoteName, arguments: args }, signal)),
             label,

@@ -138,6 +138,9 @@ const copySkillScope = (
   // Values are immutable SkillRelease snapshots. Preserve their object
   // identity because verified resource bytes are bound to the exact snapshot.
   ...(skillScope.catalog ? { catalog: { ...skillScope.catalog } } : {}),
+  ...(skillScope.disabledSkillNames
+    ? { disabledSkillNames: new Set(skillScope.disabledSkillNames) }
+    : {}),
   releases: new Map(skillScope.releases),
   skills: skillScope.skills.map((skill) => ({ ...skill })),
 });

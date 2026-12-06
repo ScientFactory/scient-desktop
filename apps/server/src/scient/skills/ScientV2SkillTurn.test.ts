@@ -7,11 +7,13 @@ import {
   CommandId,
   EnvironmentId,
   MessageId,
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
   type OrchestrationV2ThreadProjection,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -48,12 +50,22 @@ import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import { AgentInvocationContext } from "../operations/AgentInvocationContext.ts";
 import { dispatchScientOperation } from "../operations/AgentOperationDispatcher.ts";
-import { BUILT_IN_SKILL_RELEASES } from "./BuiltInSkillReleases.ts";
+import {
+  BUILT_IN_SKILL_DEFAULT_ACTIVE_BY_ID,
+  BUILT_IN_SKILL_RELEASES,
+} from "./BuiltInSkillReleases.ts";
+import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ScientSkillPolicy from "./ScientSkillPolicy.ts";
 import * as ScientSkillRegistry from "./ScientSkillRegistry.ts";
 import * as ScientSkillSession from "./ScientSkillSession.ts";
 import { prepareScientSkillTurn } from "./ScientSkillInvocation.ts";
-import { prepareScientV2SkillScope } from "./ScientV2SkillTurn.ts";
+import {
+  enabledNativeSkillNamesFor,
+  invalidateDeliveredSkillIndex,
+  prepareScientV2SkillScope,
+  prepareScientV2SkillScopeForSteer,
+  validateScientV2SteerInput,
+} from "./ScientV2SkillTurn.ts";
 
 const registryLayer = McpSessionRegistry.layer.pipe(
   Layer.provide(
@@ -732,4 +744,287 @@ it.effect.each(
     assert.equal(prepared.text, "Untouched user request");
     assert.deepEqual(yield* registry.resolve(token), before);
   }).pipe(Effect.provide(registryLayer)),
+);
+
+const builtInPlannerLayer = ScientSkillSession.layer.pipe(
+  Layer.provide(
+    Layer.merge(
+      ScientSkillRegistry.layerFromCatalog(
+        { releases: BUILT_IN_SKILL_RELEASES, diagnostics: [] },
+        BUILT_IN_SKILL_DEFAULT_ACTIVE_BY_ID,
+      ),
+      ScientSkillPolicy.layerFromSnapshot(emptyPolicy),
+    ),
+  ),
+);
+
+const fakeProvider = (
+  instanceId: string,
+  skills: ServerProvider["skills"],
+  workspaceSnapshots?: ServerProvider["workspaceSnapshots"],
+): ServerProvider =>
+  ({
+    instanceId: ProviderInstanceId.make(instanceId),
+    provider: ProviderDriverKind.make("codex"),
+    enabled: true,
+    skills,
+    ...(workspaceSnapshots === undefined ? {} : { workspaceSnapshots }),
+  }) as unknown as ServerProvider;
+
+it.effect(
+  "enforces one effective scope across disabledSkills, explicit selection, and per-instance workspace native skills",
+  () =>
+    Effect.gen(function* () {
+      const registry = yield* McpSessionRegistry.McpSessionRegistry;
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const threadId = ThreadId.make("effective-skill-scope-test");
+      const codexMain = ProviderInstanceId.make("codex-main");
+      const codexOther = ProviderInstanceId.make("codex-other");
+      const issued = yield* registry.issue({
+        threadId,
+        providerInstanceId: codexMain,
+        capabilities: new Set(["skills:read"]),
+        skillScope: priorScope,
+      });
+      yield* mcpSessions.set({
+        ...issued.config,
+        tools: { servers: [], disabledSkills: ["grill-me"], fingerprint: "d1" },
+      });
+      const token = issued.config.authorizationHeader.replace(/^Bearer\s+/, "");
+
+      const providers: ReadonlyArray<ServerProvider> = [
+        fakeProvider(
+          "codex-main",
+          [
+            { name: "latex-authoring", path: "/global/latex", scope: "user", enabled: true },
+            { name: "pdf-authoring", path: "/global/pdf", scope: "user", enabled: false },
+          ],
+          [
+            {
+              cwd: "/repo/wt-a",
+              checkedAt: "2026-12-06T00:00:00.000Z",
+              skills: [
+                {
+                  name: "references",
+                  path: "/repo/wt-a/.agents/references",
+                  scope: "project",
+                  enabled: true,
+                },
+              ],
+              slashCommands: [],
+              models: [],
+            },
+            {
+              cwd: "/repo/wt-pending",
+              slashCommandsPending: true,
+              checkedAt: "2026-12-06T00:00:00.000Z",
+              skills: [
+                { name: "overleaf-sync", path: "/pending", scope: "project", enabled: true },
+              ],
+              slashCommands: [],
+              models: [],
+            },
+          ],
+        ),
+        fakeProvider("codex-other", [
+          { name: "statistics-review", path: "/other/stats", scope: "user", enabled: true },
+        ]),
+      ];
+
+      // Native inventory selection: exact instance & ready workspace; pending falls back to global.
+      assert.deepEqual(enabledNativeSkillNamesFor(providers, codexMain, "/repo/wt-a"), [
+        "references",
+      ]);
+      assert.deepEqual(enabledNativeSkillNamesFor(providers, codexMain, "/repo/wt-pending"), [
+        "latex-authoring",
+      ]);
+      assert.deepEqual(enabledNativeSkillNamesFor(providers, codexOther, "/repo/wt-a"), [
+        "statistics-review",
+      ]);
+
+      const mockProviderRegistry = Layer.succeed(ProviderRegistry.ProviderRegistry, {
+        getProviders: Effect.succeed(providers),
+      } as unknown as ProviderRegistry.ProviderRegistry["Service"]);
+
+      // 1. Disabled skill ("grill-me") is refused by map, list, and load even when explicitly selected;
+      //    native-shadowed ("references") is excluded; explicit-only ("teach") wins when selected;
+      //    another instance's native skill ("statistics-review") is NOT excluded.
+      const prepared = yield* prepareScientV2SkillScope({
+        threadId,
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: codexMain,
+        mcpSessionInjection: true,
+        projectRoot: "/repo/wt-a",
+        text: "Review this paper",
+        selectedScientSkillNames: ["grill-me", "teach"],
+        messageId: "msg-1",
+      }).pipe(Effect.provide(Layer.merge(builtInPlannerLayer, mockProviderRegistry)));
+      yield* prepared.publish;
+      assert.notInclude(prepared.text, "- grill-me:");
+      assert.notInclude(prepared.text, "- references:");
+      assert.include(prepared.text, "- statistics-review:");
+      assert.include(prepared.text, "`teach` (selected by the user)");
+
+      const scope = (yield* registry.resolve(token))!;
+      const listed = yield* listFor(scope);
+      const listedNames = listed.skills.map((skill) => skill.name);
+      assert.notInclude(listedNames, "grill-me");
+      assert.notInclude(listedNames, "references");
+      assert.include(listedNames, "statistics-review");
+      assert.include(listedNames, "teach");
+
+      const deniedDisabled = yield* loadFor(scope, "grill-me").pipe(Effect.flip);
+      assert.equal(deniedDisabled._tag, "ScientSkillToolError");
+      assert.equal(deniedDisabled.message, "grill-me is turned off for this project.");
+      const loadedExplicit = yield* loadFor(scope, "teach");
+      assert.equal(loadedExplicit.skill.name, "teach");
+
+      // 1b. Explicitly selecting a native-shadowed Scient skill ("references") wins over native dedupe
+      //     in both the turn loading instruction and MCP list/load (while disabled "grill-me" stays blocked).
+      const explicitShadowed = yield* prepareScientV2SkillScope({
+        threadId,
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: codexMain,
+        mcpSessionInjection: true,
+        projectRoot: "/repo/wt-a",
+        text: "Check citations with Scient references",
+        selectedScientSkillNames: ["references", "grill-me"],
+        messageId: "msg-1b",
+      }).pipe(Effect.provide(Layer.merge(builtInPlannerLayer, mockProviderRegistry)));
+      yield* explicitShadowed.publish;
+      assert.include(explicitShadowed.text, "`references` (selected by the user)");
+      assert.notInclude(explicitShadowed.text, "`grill-me` (selected by the user)");
+      const shadowedScope = (yield* registry.resolve(token))!;
+      const shadowedList = yield* listFor(shadowedScope);
+      assert.include(
+        shadowedList.skills.map((skill) => skill.name),
+        "references",
+      );
+      assert.notInclude(
+        shadowedList.skills.map((skill) => skill.name),
+        "grill-me",
+      );
+      const loadedShadowed = yield* loadFor(shadowedScope, "references");
+      assert.equal(loadedShadowed.skill.name, "references");
+
+      // 2. Switching worktree to pending snapshot falls back to global native skills without blocking,
+      //    and re-enabling grill-me restores it to map + list/load.
+      const reenabled = yield* prepareScientV2SkillScope({
+        threadId,
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: codexMain,
+        mcpSessionInjection: true,
+        projectRoot: "/repo/wt-pending",
+        text: "Next turn after worktree switch",
+        selectedScientSkillNames: [],
+        disabledSkills: [],
+        messageId: "msg-2",
+      }).pipe(Effect.provide(Layer.merge(builtInPlannerLayer, mockProviderRegistry)));
+      yield* reenabled.publish;
+      assert.include(reenabled.text, "- grill-me:");
+      assert.include(reenabled.text, "- references:");
+      assert.notInclude(reenabled.text, "- latex-authoring:");
+      assert.include(reenabled.text, "- overleaf-sync:");
+      const scope2 = (yield* registry.resolve(token))!;
+      const listed2 = yield* listFor(scope2);
+      assert.include(
+        listed2.skills.map((skill) => skill.name),
+        "grill-me",
+      );
+
+      yield* mcpSessions.clear(threadId);
+    }).pipe(Effect.provide(registryLayer)),
+);
+
+it.effect(
+  "binds delivery receipts to context generation across compaction races, steer, rejection, and size fallback",
+  () =>
+    Effect.gen(function* () {
+      const registry = yield* McpSessionRegistry.McpSessionRegistry;
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const threadId = ThreadId.make("generation-receipt-test");
+      const instanceId = ProviderInstanceId.make("codex");
+      const issued = yield* registry.issue({
+        threadId,
+        providerInstanceId: instanceId,
+        capabilities: new Set(["skills:read"]),
+        skillScope: priorScope,
+      });
+      yield* mcpSessions.set(issued.config);
+
+      const prepareTurn = (messageId: string, text = "Check references") =>
+        prepareScientV2SkillScope({
+          threadId,
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: instanceId,
+          mcpSessionInjection: true,
+          projectRoot: undefined,
+          text,
+          selectedScientSkillNames: [],
+          messageId,
+        }).pipe(Effect.provide(builtInPlannerLayer));
+
+      // 1. Rejected input: recordCatalogDelivered is never called -> next turn still gets full map.
+      const rejected = yield* prepareTurn("msg-rejected");
+      assert.include(rejected.text, "- references:");
+      const afterRejected = yield* prepareTurn("msg-after-rejected");
+      assert.include(afterRejected.text, "- references:");
+
+      // 2. Compaction racing delivery: prepare turn, compaction invalidates BEFORE recordCatalogDelivered runs.
+      const raced = yield* prepareTurn("msg-raced");
+      assert.include(raced.text, "- references:");
+      invalidateDeliveredSkillIndex(threadId);
+      yield* raced.recordCatalogDelivered; // stale generation: must NOT store receipt
+      const afterRace = yield* prepareTurn("msg-after-race");
+      assert.include(afterRace.text, "- references:");
+      assert.notInclude(afterRace.text, "unchanged since the list");
+
+      // 3. Normal acceptance records receipt -> warm turn gets "unchanged".
+      yield* afterRace.recordCatalogDelivered;
+      const warm = yield* prepareTurn("msg-warm");
+      assert.include(warm.text, "unchanged since the list");
+      assert.notInclude(warm.text, "- references:");
+
+      // 4. Steer after compaction gets full skill map again.
+      invalidateDeliveredSkillIndex(threadId);
+      const planner = yield* ScientSkillSession.ScientSkillSessionPlanner.pipe(
+        Effect.provide(builtInPlannerLayer),
+      );
+      const steerAfterCompact = yield* prepareScientV2SkillScopeForSteer({
+        threadId,
+        session: {
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: instanceId,
+          mcpSessionInjection: true,
+          providerSession: { cwd: "/tmp" },
+        },
+        message: {
+          id: MessageId.make("msg-steer-compact"),
+          text: "Steer right after compaction",
+          selectedScientSkillNames: [],
+        },
+        skillPlanner: planner,
+      });
+      assert.include(steerAfterCompact.text, "- references:");
+      assert.notInclude(steerAfterCompact.text, "unchanged since the list");
+
+      // 5. Size fallback drops catalog marker; recordCatalogDelivered is skipped -> next turn gets full map.
+      const bigText = "x".repeat(PROVIDER_SEND_TURN_MAX_INPUT_CHARS - 20);
+      const oversized = yield* prepareTurn("msg-oversized", bigText);
+      assert.isDefined(oversized.textWithoutCatalogMarker);
+      let usedFallback: string | undefined;
+      yield* validateScientV2SteerInput({
+        prepared: oversized,
+        attachments: [],
+        attachmentsDir: "/tmp",
+        useFallback: (fallback) => {
+          usedFallback = fallback;
+        },
+      }).pipe(Effect.provide(NodeServices.layer));
+      assert.equal(usedFallback, bigText);
+      const afterFallback = yield* prepareTurn("msg-after-fallback");
+      assert.include(afterFallback.text, "- references:");
+
+      yield* mcpSessions.clear(threadId);
+    }).pipe(Effect.provide(registryLayer)),
 );

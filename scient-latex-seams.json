@@ -234,6 +234,11 @@
       "path": "apps/server/src/orchestration-v2/testkit/ProviderReplayHarness.scient.ts",
       "anchor": "latexDir: path.join(stateDir, \"latex\")",
       "purpose": "Retain LaTeX state isolation when the shared native provider harness creates disposable server configuration."
+    },
+    {
+      "path": "apps/server/src/mcp/scientToolFacts.snapshot.json",
+      "anchor": "scient_latex_build",
+      "purpose": "Pin the reviewed resolved-facts snapshot for all registered MCP tools, including LaTeX build tools."
     }
   ]
 }

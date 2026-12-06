@@ -87,6 +87,22 @@ const emptyServerJson = (
 };
 
 /**
+ * Deterministic proxy answer to MCP 2026-07-28 `server/discover`: connectors speak standard MCP
+ * `initialize` + list calls, so answering `-32601` (or 202 for notifications) before vendor I/O
+ * avoids redundant round trips and keeps connected, unavailable, and refused connectors uniform.
+ */
+export const unsupportedDiscoverAnswer = (
+  request: DiscoveryRequest | undefined,
+): { readonly status: 202 } | { readonly status: 200; readonly json: string } | undefined => {
+  if (request?.method !== "server/discover") return undefined;
+  if (request.idToken === undefined) return { status: 202 };
+  return {
+    status: 200,
+    json: `{"jsonrpc":"2.0","id":${request.idToken},"error":{"code":-32601,"message":"Method not found: server/discover"}}`,
+  };
+};
+
+/**
  * How an unavailable connector answers a discovery message: 202 for a notification, an empty
  * server for initialize and list calls; undefined for anything else (a tool call stays refused).
  */

@@ -169,6 +169,9 @@ import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstru
 import {
   describeMcpElicitation,
   toMcpElicitationResponse,
+  // SCIENT-FORK:START — URL-mode MCP elicitation validation.
+  validateMcpElicitationUrl,
+  // SCIENT-FORK:END
 } from "../../provider/CodexMcpElicitation.ts";
 import {
   codexHomeLaunchArgs,
@@ -1792,6 +1795,9 @@ type PendingCodexRuntimeRequest =
       readonly type: "approval";
       readonly requestKind: ProviderRequestKind;
       readonly decision: Deferred.Deferred<ProviderApprovalDecision, never>;
+      // SCIENT-FORK:START — atomic settlement claim shared with elicitation cancellation.
+      readonly claimResponse?: () => boolean;
+      // SCIENT-FORK:END
     }
   | {
       readonly type: "user_input";
@@ -2867,6 +2873,19 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const pendingRuntimeRequests = yield* Ref.make(
           new Map<string, PendingCodexRuntimeRequest>(),
         );
+        // SCIENT-FORK:START — settle open MCP elicitations before turn.terminal closes run ingestion.
+        const openElicitationsByTurn = new Map<
+          string,
+          Map<string, (at: DateTime.Utc) => Effect.Effect<void>>
+        >();
+        const cancelOpenElicitationsForTurn = (nativeTurnId: string, at: DateTime.Utc) =>
+          Effect.suspend(() => {
+            const entries = openElicitationsByTurn.get(nativeTurnId);
+            if (entries === undefined || entries.size === 0) return Effect.void;
+            openElicitationsByTurn.delete(nativeTurnId);
+            return Effect.forEach([...entries.values()], (cancel) => cancel(at), { discard: true });
+          });
+        // SCIENT-FORK:END
         /** Completed by thread/closed after this connection unsubscribes from the native thread. */
         const threadClosings = new Map<string, Deferred.Deferred<void>>();
         // Codex keeps a loaded thread's config overrides across an in-place thread/resume, and
@@ -5663,6 +5682,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           readonly reason?: string | null | undefined;
           readonly appName?: string;
           readonly pushHooks?: ProviderApprovalPushHooks | undefined;
+          // SCIENT-FORK:START — URL-mode MCP elicitation fields.
+          readonly url?: string | undefined;
+          readonly elicitationId?: string | undefined;
+          // SCIENT-FORK:END
           readonly options?: ReadonlyArray<ProviderApprovalOption>;
         }) {
           const createdAt = yield* DateTime.now;
@@ -5749,6 +5772,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             ...(reason === undefined ? {} : { reason }),
             ...(input.appName === undefined ? {} : { appName: input.appName }),
             ...(input.pushHooks === undefined ? {} : { pushHooks: input.pushHooks }),
+            // SCIENT-FORK:START — URL-mode MCP elicitation fields.
+            ...(input.url === undefined ? {} : { url: input.url }),
+            ...(input.elicitationId === undefined ? {} : { elicitationId: input.elicitationId }),
+            // SCIENT-FORK:END
             ...(input.options === undefined ? {} : { options: input.options }),
           };
           return { node, request, turnItem };
@@ -7255,14 +7282,18 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const ownRequest = CODEX_T3_MCP_SERVERS.has(payload.serverName)
               ? yield* mcpSessions.findApprovalRequest(context.input.threadId, payload.message)
               : undefined;
-            // T3 Code asks only when a person has to answer, so its own request is never
-            // answered here: a turn's runtime mode alone does not say the thread is in Full access.
+            // SCIENT-FORK:START — URL-mode elicitations must never auto-accept in full-access
+            // because the server must not hear "accept" for a link the user never opened.
+            const validatedUrl =
+              payload.mode === "url" ? validateMcpElicitationUrl(payload.url) : undefined;
             if (
               ownRequest === undefined &&
+              payload.mode !== "url" &&
               context.input.runtimePolicy.runtimeMode === "full-access"
             ) {
               return acceptance;
             }
+            // SCIENT-FORK:END
 
             const nativeRequestId =
               payload.mode === "url"
@@ -7279,15 +7310,76 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               ...(ownRequest === undefined
                 ? { appName: described.appName }
                 : { pushHooks: ownRequest.pushHooks }),
+              // SCIENT-FORK:START — propagate validated URL and correlation id for link-mode cards.
+              ...(validatedUrl === undefined ? {} : { url: validatedUrl.url }),
+              ...(payload.mode === "url" ? { elicitationId: payload.elicitationId } : {}),
+              // SCIENT-FORK:END
               options: described.options,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
+            // SCIENT-FORK:START — atomic settlement shared by response, onInterrupt, and finalizeCodexTurn.
+            const requestKey = String(artifacts.request.id);
+            let settlement: "open" | "responded" | "cancelled" = "open";
+            const clearOpenElicitation = () => {
+              const turnEntries = openElicitationsByTurn.get(context.nativeTurnId);
+              if (turnEntries === undefined) return;
+              turnEntries.delete(requestKey);
+              if (turnEntries.size === 0) openElicitationsByTurn.delete(context.nativeTurnId);
+            };
+            const claimResponse = () => {
+              if (settlement !== "open") return false;
+              settlement = "responded";
+              clearOpenElicitation();
+              return true;
+            };
+            const cancelElicitation = Effect.fnUntraced(
+              function* (at: DateTime.Utc) {
+                if (settlement !== "open") return;
+                settlement = "cancelled";
+                clearOpenElicitation();
+                yield* Ref.update(pendingRuntimeRequests, (current) => {
+                  if (!current.has(requestKey)) return current;
+                  const updated = new Map(current);
+                  updated.delete(requestKey);
+                  return updated;
+                });
+                yield* emitProviderEvent({
+                  type: "node.updated",
+                  driver: CODEX_PROVIDER,
+                  node: { ...artifacts.node, status: "cancelled", completedAt: at },
+                });
+                yield* emitProviderEvent({
+                  type: "turn_item.updated",
+                  driver: CODEX_PROVIDER,
+                  turnItem: {
+                    ...artifacts.turnItem,
+                    status: "cancelled",
+                    completedAt: at,
+                    updatedAt: at,
+                  },
+                });
+                yield* emitProviderEvent({
+                  type: "runtime_request.updated",
+                  driver: CODEX_PROVIDER,
+                  threadId: artifacts.node.threadId,
+                  runtimeRequest: { ...artifacts.request, status: "cancelled", resolvedAt: at },
+                });
+              },
+              (effect) => Effect.ignore(effect),
+            );
+            const turnElicitations = openElicitationsByTurn.get(context.nativeTurnId) ?? new Map();
+            turnElicitations.set(requestKey, cancelElicitation);
+            openElicitationsByTurn.set(context.nativeTurnId, turnElicitations);
+            // SCIENT-FORK:END
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
               updated.set(String(artifacts.request.id), {
                 type: "approval",
                 requestKind: "mcp-elicitation",
                 decision,
+                // SCIENT-FORK:START — bind atomic response claim to this elicitation.
+                claimResponse,
+                // SCIENT-FORK:END
               });
               return updated;
             });
@@ -7309,6 +7401,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             });
 
             const resolved = yield* Deferred.await(decision).pipe(
+              // SCIENT-FORK:START — mark pending elicitation cards dead on disconnect/stop/abort.
+              Effect.onInterrupt(() =>
+                DateTime.now.pipe(Effect.flatMap((now) => cancelElicitation(now))),
+              ),
+              Effect.ensuring(
+                Effect.sync(() => {
+                  if (settlement === "open") settlement = "responded";
+                  clearOpenElicitation();
+                }),
+              ),
+              // SCIENT-FORK:END
               Effect.ensuring(
                 Ref.update(pendingRuntimeRequests, (current) => {
                   const updated = new Map(current);
@@ -8086,6 +8189,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ),
                 ...(executedModel === undefined ? {} : { model: executedModel }),
               };
+              // SCIENT-FORK:START — cancel still-open MCP elicitations before turn.terminal closes ingestion.
+              yield* cancelOpenElicitationsForTurn(input.nativeTurnId, input.completedAt);
+              // SCIENT-FORK:END
               if (!holdsForGoal) {
                 yield* emitProviderEvent({
                   type: "provider_turn.updated",
@@ -10206,6 +10312,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   ),
                 });
               }
+              // SCIENT-FORK:START — atomically race response against turn-end/interrupt elicitation cancellation.
+              if (pending.claimResponse !== undefined && !pending.claimResponse()) {
+                return yield* new ProviderAdapter.ProviderAdapterRuntimeRequestResponseError({
+                  driver: CODEX_PROVIDER,
+                  requestId: requestInput.requestId,
+                  cause: toProtocolError(
+                    `No pending Codex runtime request ${requestInput.requestId}.`,
+                  ),
+                });
+              }
+              // SCIENT-FORK:END
               yield* Deferred.succeed(pending.decision, requestInput.decision);
             },
             (effect, requestInput) =>

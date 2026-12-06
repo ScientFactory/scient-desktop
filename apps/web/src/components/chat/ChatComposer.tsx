@@ -16,7 +16,13 @@ import {
 } from "../../scient/liveVoice/liveVoiceAvailability.ts";
 import { useScientLiveVoiceCall } from "../../scient/liveVoice/useScientLiveVoiceCall.ts";
 import { mergeEffectiveProviderSkills } from "@t3tools/client-runtime/providerSkills";
-// SCIENT-FORK:START — skill cards and the composer share invocation and document helpers.
+// SCIENT-FORK:START — skill cards and the composer share invocation, document, and disable helpers.
+import type { ThreadToolOverrides } from "@t3tools/contracts";
+import {
+  applyThreadToolOverrides,
+  enabledNativeProviderSkillNamesForCwd,
+} from "@t3tools/shared/agentTools";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   composerSkillPrompt,
   openComposerSkill,
@@ -518,6 +524,8 @@ export interface ChatComposerProps {
   // SCIENT-FORK:START
   /** Committed conversation messages, excluding drafts and queue admission previews. */
   hasConversationMessages: boolean;
+  /** Thread-level tool/skill overrides from the active thread projection. */
+  activeThreadToolOverrides?: ThreadToolOverrides | undefined;
   // SCIENT-FORK:END
   readPromptHistory: () => ComposerPromptHistory;
   forceExpandedOnMobile: boolean;
@@ -1344,12 +1352,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const supportsComposerMode = (name: ComposerMode) =>
     props.modeChips !== undefined &&
     selectedProviderSlashCommands.some((command) => command.name === name);
-  // SCIENT-FORK:START — Scient skills join the provider's for menus and chips.
+  // SCIENT-FORK:START — Scient skills join the provider's for menus and chips,
+  // honoring effective environment -> project -> thread disabledSkills.
+  const effectiveDisabledSkills = applyThreadToolOverrides(
+    resolveProjectSettings(settings, activeProjectId).settings,
+    props.activeThreadToolOverrides,
+  ).disabledSkills;
   const effectiveSelectedProviderSkills = mergeEffectiveProviderSkills({
     provider: selectedProvider,
     providerSkills: selectedProviderSkills,
     inventory: scientSkills,
     includeContextualProviderSkills: true,
+    occupiedNativeNames: enabledNativeProviderSkillNamesForCwd(selectedProviderStatus, gitCwd),
+    disabledSkills: effectiveDisabledSkills,
   });
   // SCIENT-FORK:END
   const { refresh: refreshWorkspaceSnapshotOnTyping, scanning: workspaceSkillsScanning } =

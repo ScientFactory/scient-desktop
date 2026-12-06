@@ -312,7 +312,14 @@ it("rebuilds the template from this checkout and sends a child T3's task prompt"
   assert.equal(base.environment.cwd, "/home/user/app");
   assert.include(system[2], "model named Sonnet 5.5. The exact model ID is claude-sonnet-5-5.");
   const deferred = system[2]?.split("Load them first:\n")[1]?.split("\n\n")[0]?.split("\n") ?? [];
-  assert.includeMembers(deferred, ["Monitor", "mcp__t3-code__delegate_task"]);
+  // SCIENT-FORK:START — delegate_task is always-loaded core in ScientToolFacts, not deferred.
+  assert.include(deferred, "Monitor");
+  assert.notInclude(deferred, "mcp__t3-code__delegate_task");
+  assert.include(
+    base.nativeTools.map((tool) => tool.name),
+    "mcp__t3-code__delegate_task",
+  );
+  // SCIENT-FORK:END
   assert.notInclude(deferred, "mcp__t3-code__retired_tool");
   // A delegated child is never offered the tools T3 hides from subagents.
   assert.include(deferred, "mcp__t3-code__watch_pull_request");

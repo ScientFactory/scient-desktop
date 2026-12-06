@@ -95,6 +95,7 @@ import {
 import * as ToolFailures from "./ToolFailures.ts";
 import { ComputeMcpGateway } from "./toolkits/compute/ComputeMcpGateway.ts";
 import { ToolSearchToolkit } from "./toolkits/toolSearch/tools.ts";
+import reviewedToolFactsSnapshot from "./scientToolFacts.snapshot.json" with { type: "json" };
 
 const toolHandlerServices = Layer.mergeAll(
   Layer.mock(AnalyticsService)({}),
@@ -308,7 +309,141 @@ const REVIEWED_CODEX_AUTO_PROMPT_DIFF = {
   removed: ["scient_thread_inspect", "task_status"] as ReadonlyArray<string>,
 };
 
+type ToolFactsSnapshot = Readonly<
+  Record<
+    string,
+    {
+      readonly effect: string;
+      readonly approval: string;
+      readonly load: string;
+      readonly blocksOnPerson: boolean;
+      readonly blocksOnThread: boolean;
+      readonly openWorld: boolean;
+      readonly destructive: boolean;
+    }
+  >
+>;
+
+function diffToolFactsSnapshot(expected: ToolFactsSnapshot, actual: ToolFactsSnapshot) {
+  const added = Object.keys(actual)
+    .filter((name) => !(name in expected))
+    .toSorted();
+  const removed = Object.keys(expected)
+    .filter((name) => !(name in actual))
+    .toSorted();
+  const changed = Object.keys(actual)
+    .filter((name) => name in expected)
+    .filter((name) => JSON.stringify(actual[name]) !== JSON.stringify(expected[name]))
+    .toSorted();
+  return { added, removed, changed };
+}
+
 describe("ScientToolFacts", () => {
+  it.effect(
+    "matches the reviewed resolved-facts snapshot for all registered and catalog tools",
+    () =>
+      Effect.gen(function* () {
+        const mcp = yield* McpServer.McpServer;
+        const accessKinds = McpToolAccess.registeredToolAccessKinds();
+        const toolsByName = new Map<string, Tool.Any>([
+          ...SCIENT_CATALOG_TOOLS.map((tool) => [tool.name, tool] as const),
+          ...Object.values(ToolSearchToolkit.tools).map((tool) => [tool.name, tool] as const),
+        ]);
+
+        // Every registered MCP tool must be covered by the reviewed snapshot.
+        for (const { tool: registered } of mcp.tools) {
+          expect(
+            registered.name in reviewedToolFactsSnapshot,
+            `unreviewed registered MCP tool: ${registered.name}`,
+          ).toBe(true);
+          if (registered.name === McpToolExposure.TOOL_CALL) continue;
+          const sourceTool = toolsByName.get(registered.name);
+          expect(sourceTool, `missing catalog tool for ${registered.name}`).toBeDefined();
+          const resolved = resolveToolFacts(sourceTool!, {
+            accessKind: accessKinds.get(registered.name),
+          });
+          expect(resolved, registered.name).toEqual(
+            (reviewedToolFactsSnapshot as ToolFactsSnapshot)[registered.name],
+          );
+        }
+
+        // Pin the complete deterministic catalog (including conditional host-toolchain tools).
+        const actualSnapshot: Record<string, ToolFactsSnapshot[string]> = Object.fromEntries(
+          [
+            ...SCIENT_CATALOG_TOOLS.map((tool) => [
+              tool.name,
+              resolveToolFacts(tool, { accessKind: accessKinds.get(tool.name) }),
+            ]),
+            ...Object.values(ToolSearchToolkit.tools).map((tool) => [
+              tool.name,
+              resolveToolFacts(tool, { accessKind: accessKinds.get(tool.name) }),
+            ]),
+            [
+              McpToolExposure.TOOL_CALL,
+              {
+                effect: "external-write",
+                approval: "ask",
+                load: "deferred",
+                blocksOnPerson: false,
+                blocksOnThread: false,
+                openWorld: false,
+                destructive: true,
+              },
+            ],
+          ].toSorted(([left], [right]) => String(left).localeCompare(String(right))),
+        );
+
+        expect(
+          diffToolFactsSnapshot(reviewedToolFactsSnapshot as ToolFactsSnapshot, actualSnapshot),
+        ).toEqual({
+          added: [],
+          removed: [],
+          changed: [],
+        });
+      }).pipe(Effect.provide(layerAllRegisteredTools)),
+  );
+
+  it("flags a synthetic added, removed, or changed tool against the reviewed snapshot", () => {
+    const baseline = reviewedToolFactsSnapshot as ToolFactsSnapshot;
+    const withAdded: ToolFactsSnapshot = {
+      ...baseline,
+      synthetic_new_upstream_tool: {
+        effect: "read",
+        approval: "none",
+        load: "deferred",
+        blocksOnPerson: false,
+        blocksOnThread: false,
+        openWorld: false,
+        destructive: false,
+      },
+    };
+    expect(diffToolFactsSnapshot(baseline, withAdded)).toEqual({
+      added: ["synthetic_new_upstream_tool"],
+      removed: [],
+      changed: [],
+    });
+
+    const withChanged: ToolFactsSnapshot = {
+      ...baseline,
+      orchestrator_capabilities: {
+        ...baseline.orchestrator_capabilities!,
+        effect: "workspace-write",
+      },
+    };
+    expect(diffToolFactsSnapshot(baseline, withChanged)).toEqual({
+      added: [],
+      removed: [],
+      changed: ["orchestrator_capabilities"],
+    });
+
+    const { orchestrator_capabilities: _dropped, ...withRemoved } = baseline;
+    expect(diffToolFactsSnapshot(baseline, withRemoved)).toEqual({
+      added: [],
+      removed: ["orchestrator_capabilities"],
+      changed: [],
+    });
+  });
+
   it.effect("pins the Codex Auto approval prompt set against unreviewed changes", () =>
     Effect.gen(function* () {
       const mcp = yield* McpServer.McpServer;

@@ -1215,8 +1215,8 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               },
             }),
           );
-          // SCIENT-FORK:START — connectors are best effort and obey the mode's permission rules.
-          // Start receipt tracking before registration so rejected connectors are never reported as delivered.
+          // SCIENT-FORK:START — connectors add concurrently with a 5s startup wait and late
+          // registration scoped to this session so a slow connector never stalls session open.
           const report =
             mcpSession.connectors.length === 0
               ? undefined
@@ -1225,8 +1225,16 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           const configuredNames = new Set<string>(
             mcpSession.tools?.servers.map(({ name }) => name),
           );
-          const settle = Effect.suspend(() =>
-            report === undefined
+          const settleLock = Semaphore.makeUnsafe(1);
+          let sessionClosed = false;
+          let startupSettled = false;
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              sessionClosed = true;
+            }),
+          );
+          const settleLocked = Effect.suspend(() =>
+            report === undefined || sessionClosed
               ? Effect.void
               : report({
                   withheld: mcpSession.connectors.flatMap(({ serverName }) =>
@@ -1243,42 +1251,59 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   ),
                 }),
           );
-          yield* Effect.forEach(
-            mcpSession.connectors.filter(({ serverName }) => !configuredNames.has(serverName)),
-            (connector) =>
-              OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
-                client.mcp.add({
-                  name: connector.serverName,
-                  config: {
-                    type: "remote",
-                    url: connector.url,
-                    headers: { Authorization: mcpSession.authorizationHeader },
-                    oauth: false,
-                  },
-                }),
-              ).pipe(
-                // A 200 answer maps each server to its status; only a connected one is delivered.
-                Effect.flatMap((result) => {
-                  const status = result.data?.[connector.serverName]?.status;
-                  if (status === "connected") {
-                    registered.add(connector.serverName);
-                    return Effect.void;
-                  }
-                  return Effect.logWarning(
-                    `OpenCode did not connect the ${connector.displayName} connector.`,
-                    { status: status ?? "missing" },
+          const eligibleConnectors = mcpSession.connectors.filter(
+            ({ serverName }) => !configuredNames.has(serverName),
+          );
+          const connectorFibers = yield* Effect.forEach(eligibleConnectors, (connector) =>
+            OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
+              client.mcp.add({
+                name: connector.serverName,
+                config: {
+                  type: "remote",
+                  url: connector.url,
+                  headers: { Authorization: mcpSession.authorizationHeader },
+                  oauth: false,
+                },
+              }),
+            ).pipe(
+              // A 200 answer maps each server to its status; only a connected one is delivered.
+              Effect.flatMap((result) => {
+                const status = result.data?.[connector.serverName]?.status;
+                if (status === "connected") {
+                  return settleLock.withPermits(1)(
+                    Effect.gen(function* () {
+                      if (sessionClosed) return;
+                      registered.add(connector.serverName);
+                      if (startupSettled) yield* settleLocked;
+                    }),
                   );
-                }),
-                Effect.catch((error) =>
-                  Effect.logWarning(
-                    `Could not add the ${connector.displayName} connector to OpenCode.`,
-                    error,
-                  ),
+                }
+                return Effect.logWarning(
+                  `OpenCode did not connect the ${connector.displayName} connector.`,
+                  { status: status ?? "missing" },
+                );
+              }),
+              Effect.catch((error) =>
+                Effect.logWarning(
+                  `Could not add the ${connector.displayName} connector to OpenCode.`,
+                  error,
                 ),
               ),
-            { discard: true },
-          ).pipe(Effect.onError(() => settle));
-          yield* settle;
+              Effect.forkIn(scope, { startImmediately: true }),
+            ),
+          );
+          if (connectorFibers.length > 0) {
+            yield* Fiber.awaitAll(connectorFibers).pipe(
+              Effect.timeoutOption(Duration.seconds(5)),
+              Effect.onError(() => settleLock.withPermits(1)(settleLocked)),
+            );
+          }
+          yield* settleLock.withPermits(1)(
+            Effect.gen(function* () {
+              startupSettled = true;
+              yield* settleLocked;
+            }),
+          );
           // SCIENT-FORK:END
         }
         // A server T3 starts serves this session alone. An external one shares

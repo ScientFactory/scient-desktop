@@ -1,0 +1,421 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Executes the shipped Pi extension at its native JavaScript boundary.
+import * as NodeCrypto from "node:crypto";
+import * as NodeModule from "node:module";
+import * as NodePath from "node:path";
+import * as NodeVM from "node:vm";
+import { assert, describe, it } from "@effect/vitest";
+
+import { PI_T3_MCP_EXTENSION_SOURCE } from "./mcpExtensionSource.ts";
+import type { RegisteredTool } from "./mcpBridge.testkit.ts";
+
+interface Deferred<T> {
+  readonly promise: Promise<T>;
+  readonly resolve: (value: T) => void;
+  readonly reject: (reason?: unknown) => void;
+}
+
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+interface CustomConnectorSpec {
+  readonly serverName: string;
+  readonly url: string;
+  readonly handle: (method: string, signal?: AbortSignal) => Promise<Response>;
+}
+
+async function runPiExtension(input: {
+  readonly connectors: ReadonlyArray<CustomConnectorSpec>;
+  readonly startupWaitMs?: number;
+  readonly scientTools?: ReadonlyArray<{ readonly name: string; readonly description: string }>;
+  readonly onRegister?: (name: string) => void;
+  readonly onActiveTools?: (names: ReadonlyArray<string>) => void;
+}) {
+  const handlers = new Map<string, Array<(...args: unknown[]) => unknown>>();
+  const tools: RegisteredTool[] = [];
+  let activeTools: string[] = ["read"];
+  const notifications: Array<readonly [string, string]> = [];
+  const scientCatalog = (
+    input.scientTools ?? [
+      { name: "orchestrator_capabilities", description: "Discover providers." },
+      { name: "preview_snapshot", description: "Snapshot preview." },
+    ]
+  ).map((tool) => ({
+    ...tool,
+    inputSchema: { type: "object", properties: {} },
+  }));
+
+  const source = NodeModule.stripTypeScriptTypes(
+    PI_T3_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
+      "export default async function",
+      "async function",
+    ),
+  );
+  await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
+    process: {
+      argv: [],
+      env: {
+        T3_MCP_URL: "http://fixture.invalid/mcp",
+        T3_MCP_BEARER_TOKEN: "fixture-token",
+        T3_MCP_CONNECTORS: JSON.stringify(
+          input.connectors.map(({ serverName, url }) => ({ serverName, url })),
+        ),
+        T3_PI_CONNECTOR_STARTUP_WAIT_MS: String(input.startupWaitMs ?? 30),
+        T3_PI_MCP_EXTENSION_PATH: "/fixture/pi-t3-extension.ts",
+      },
+    },
+    AbortController,
+    AbortSignal,
+    setTimeout,
+    clearTimeout,
+    TextDecoder,
+    NodeCrypto,
+    NodePath,
+    Type: { Unsafe: (schema: unknown) => schema },
+    fetch: async (
+      url: string,
+      transport: { body: string; headers: Record<string, string>; signal?: AbortSignal },
+    ) => {
+      transport.signal?.throwIfAborted();
+      const request = JSON.parse(transport.body) as { id: number; method: string };
+      const connector = input.connectors.find((entry) => entry.url === url);
+      if (connector !== undefined) {
+        return connector.handle(request.method, transport.signal);
+      }
+      const result = request.method === "tools/list" ? { tools: scientCatalog } : {};
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }), {
+        headers: { "content-type": "application/json" },
+      });
+    },
+    pi: {
+      registerCommand: () => undefined,
+      sendMessage: () => undefined,
+      registerMcpServer: () => undefined,
+      unregisterMcpServer: () => undefined,
+      on: (name: string, handler: (...args: unknown[]) => unknown) => {
+        handlers.set(name, [...(handlers.get(name) ?? []), handler]);
+      },
+      registerTool: (tool: RegisteredTool) => {
+        input.onRegister?.(tool.name);
+        const index = tools.findIndex((existing) => existing.name === tool.name);
+        if (index === -1) tools.push(tool);
+        else tools[index] = tool;
+      },
+      getActiveTools: () => activeTools,
+      setActiveTools: (names: string[]) => {
+        activeTools = [...names];
+        input.onActiveTools?.(activeTools);
+      },
+      getAllTools: () => [
+        ...tools.map((tool) => ({
+          name: tool.name,
+          sourceInfo: { path: "/fixture/pi-t3-extension.ts" },
+        })),
+        { name: "tool_search", sourceInfo: { path: "builtin:tool-search" } },
+      ],
+    },
+  });
+
+  const emit = async (name: string, event: unknown = {}, ctx?: unknown) => {
+    for (const handler of handlers.get(name) ?? []) {
+      await handler(event, ctx);
+    }
+  };
+  return {
+    tools,
+    notifications,
+    getActiveTools: () => activeTools,
+    emit,
+  };
+}
+
+const jsonRpcTools = (
+  tools: ReadonlyArray<{ readonly name: string; readonly description?: string }>,
+) =>
+  new Response(
+    JSON.stringify({
+      jsonrpc: "2.0",
+      id: 2,
+      result: {
+        tools: tools.map((tool) => ({
+          name: tool.name,
+          description: tool.description ?? tool.name,
+          inputSchema: { type: "object", properties: {} },
+        })),
+      },
+    }),
+    { headers: { "content-type": "application/json" } },
+  );
+
+describe("Pi bounded connector startup and late registration", () => {
+  it("starts within the cap beside a hanging connector, registers late, and reconciles active tools", async () => {
+    const slowGate = deferred<void>();
+    const slowActive = deferred<void>();
+    const registrationOrder: string[] = [];
+
+    const runtime = await runPiExtension({
+      startupWaitMs: 35,
+      onRegister: (name) => registrationOrder.push(name),
+      onActiveTools: (names) => {
+        if (names.includes("slow__late_lookup")) slowActive.resolve();
+      },
+      connectors: [
+        {
+          serverName: "slow",
+          url: "http://fixture.invalid/mcp/connectors/slow",
+          handle: async (method) => {
+            if (method === "initialize") {
+              await slowGate.promise;
+              return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }), {
+                headers: { "content-type": "application/json" },
+              });
+            }
+            return jsonRpcTools([{ name: "late_lookup" }]);
+          },
+        },
+        {
+          serverName: "fast",
+          url: "http://fixture.invalid/mcp/connectors/fast",
+          handle: async (method) =>
+            method === "tools/list"
+              ? jsonRpcTools([{ name: "search" }])
+              : new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }), {
+                  headers: { "content-type": "application/json" },
+                }),
+        },
+      ],
+    });
+
+    // Scient tools registered before any connector tool, and healthy fast connector is ready immediately.
+    const firstConnectorIndex = registrationOrder.findIndex((name) => name.startsWith("fast__"));
+    const lastScientIndex = registrationOrder.indexOf("preview_snapshot");
+    assert.isAbove(firstConnectorIndex, lastScientIndex);
+    assert.deepEqual(
+      runtime.tools.map((tool) => tool.name),
+      ["orchestrator_capabilities", "preview_snapshot", "fast__search"],
+    );
+
+    // session_start does not block on the hanging connector and records context for late reconciliation.
+    await runtime.emit(
+      "session_start",
+      {},
+      {
+        model: { api: "openai-completions" },
+        ui: { notify: (msg: string, sev: string) => runtime.notifications.push([msg, sev]) },
+      },
+    );
+    assert.include(runtime.getActiveTools(), "fast__search");
+    assert.notInclude(runtime.getActiveTools(), "slow__late_lookup");
+
+    // When the slow connector arrives late, it registers and reconciles active tools automatically.
+    slowGate.resolve();
+    await slowActive.promise;
+    assert.include(
+      runtime.tools.map((tool) => tool.name),
+      "slow__late_lookup",
+    );
+    assert.include(runtime.getActiveTools(), "slow__late_lookup");
+  });
+
+  it("keeps tool names deterministic under reversed completion order", async () => {
+    const runOrder = async (firstToFinish: "a" | "a__b") => {
+      const gateA = deferred<void>();
+      const gateAB = deferred<void>();
+      const secondRegistered = deferred<void>();
+      const registeredConnectorTools = new Set<string>();
+      if (firstToFinish === "a") {
+        gateA.resolve();
+      } else {
+        gateAB.resolve();
+      }
+      const runtime = await runPiExtension({
+        startupWaitMs: 25,
+        onRegister: (name) => {
+          if (name !== "orchestrator_capabilities" && name !== "preview_snapshot") {
+            registeredConnectorTools.add(name);
+            if (registeredConnectorTools.size === 2) secondRegistered.resolve();
+          }
+        },
+        connectors: [
+          {
+            serverName: "a",
+            url: "http://fixture.invalid/mcp/connectors/a",
+            handle: async (method) => {
+              if (method === "initialize") await gateA.promise;
+              return method === "tools/list"
+                ? jsonRpcTools([{ name: "b__c" }])
+                : new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }), {
+                    headers: { "content-type": "application/json" },
+                  });
+            },
+          },
+          {
+            serverName: "a__b",
+            url: "http://fixture.invalid/mcp/connectors/ab",
+            handle: async (method) => {
+              if (method === "initialize") await gateAB.promise;
+              return method === "tools/list"
+                ? jsonRpcTools([{ name: "c" }])
+                : new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }), {
+                    headers: { "content-type": "application/json" },
+                  });
+            },
+          },
+        ],
+      });
+      if (firstToFinish === "a") {
+        gateAB.resolve();
+      } else {
+        gateA.resolve();
+      }
+      await secondRegistered.promise;
+      return runtime.tools
+        .filter(
+          (tool) => tool.name !== "orchestrator_capabilities" && tool.name !== "preview_snapshot",
+        )
+        .map((tool) => tool.name)
+        .toSorted();
+    };
+
+    const forward = await runOrder("a");
+    const reversed = await runOrder("a__b");
+    assert.equal(forward.length, 2);
+    assert.deepEqual(reversed, forward);
+  });
+
+  it("keeps tool-to-name mappings identical across immediate success and first-failure session_start retry", async () => {
+    const runScenario = async (failFirstAttemptForA: boolean) => {
+      let attemptsForA = 0;
+      const bothRegistered = deferred<void>();
+      const registeredConnectorTools = new Set<string>();
+      const runtime = await runPiExtension({
+        startupWaitMs: 50,
+        onRegister: (name) => {
+          if (name !== "orchestrator_capabilities" && name !== "preview_snapshot") {
+            registeredConnectorTools.add(name);
+            if (registeredConnectorTools.size === 2) bothRegistered.resolve();
+          }
+        },
+        connectors: [
+          {
+            serverName: "a",
+            url: "http://fixture.invalid/mcp/connectors/a",
+            handle: async (method) => {
+              if (method === "initialize") {
+                attemptsForA += 1;
+                if (failFirstAttemptForA && attemptsForA === 1) {
+                  return new Response("upstream unavailable", { status: 503 });
+                }
+                return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }), {
+                  headers: { "content-type": "application/json" },
+                });
+              }
+              if (method === "tools/call") {
+                return new Response(
+                  JSON.stringify({
+                    jsonrpc: "2.0",
+                    id: 2,
+                    result: { content: [{ type: "text", text: "from-a" }] },
+                  }),
+                  { headers: { "content-type": "application/json" } },
+                );
+              }
+              return jsonRpcTools([{ name: "b__c" }]);
+            },
+          },
+          {
+            serverName: "a__b",
+            url: "http://fixture.invalid/mcp/connectors/ab",
+            handle: async (method) => {
+              if (method === "initialize") {
+                return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }), {
+                  headers: { "content-type": "application/json" },
+                });
+              }
+              if (method === "tools/call") {
+                return new Response(
+                  JSON.stringify({
+                    jsonrpc: "2.0",
+                    id: 2,
+                    result: { content: [{ type: "text", text: "from-ab" }] },
+                  }),
+                  { headers: { "content-type": "application/json" } },
+                );
+              }
+              return jsonRpcTools([{ name: "c" }]);
+            },
+          },
+        ],
+      });
+
+      if (failFirstAttemptForA) {
+        await runtime.emit(
+          "session_start",
+          {},
+          {
+            model: { api: "openai-completions" },
+            ui: { notify: (msg: string, sev: string) => runtime.notifications.push([msg, sev]) },
+          },
+        );
+      }
+      await bothRegistered.promise;
+
+      // Map each registered model tool name to the actual remote (server, tool) it executes.
+      const mapping: Record<string, string> = {};
+      for (const tool of runtime.tools) {
+        if (tool.name === "orchestrator_capabilities" || tool.name === "preview_snapshot") continue;
+        const result = (await tool.execute("call-1", {})) as {
+          details?: { server?: string; tool?: string };
+        };
+        mapping[tool.name] = `${result.details?.server}/${result.details?.tool}`;
+      }
+      return mapping;
+    };
+
+    const immediate = await runScenario(false);
+    const retried = await runScenario(true);
+    assert.equal(Object.keys(immediate).length, 2);
+    assert.equal(immediate.a__b__c, "a__b/c");
+    assert.deepEqual(retried, immediate);
+  });
+
+  it("ignores late connector answers after session_shutdown", async () => {
+    const slowGate = deferred<void>();
+    const initReturned = deferred<void>();
+    const runtime = await runPiExtension({
+      startupWaitMs: 20,
+      connectors: [
+        {
+          serverName: "slow",
+          url: "http://fixture.invalid/mcp/connectors/slow",
+          handle: async (method) => {
+            if (method === "initialize") {
+              await slowGate.promise;
+              initReturned.resolve();
+              return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }), {
+                headers: { "content-type": "application/json" },
+              });
+            }
+            return jsonRpcTools([{ name: "after_close" }]);
+          },
+        },
+      ],
+    });
+
+    await runtime.emit("session_shutdown");
+    slowGate.resolve();
+    await initReturned.promise;
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.notInclude(
+      runtime.tools.map((tool) => tool.name),
+      "slow__after_close",
+    );
+  });
+});

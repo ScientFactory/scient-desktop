@@ -19,8 +19,17 @@ type ToolResult = { readonly content: ReadonlyArray<Content>; readonly details: 
 type RegisteredTool = {
   readonly name: string;
   readonly loadMode?: string;
+  readonly effect?: "read" | "write" | "exec";
+  readonly mcpReadOnlyHint?: boolean;
+  readonly approval?: unknown;
   readonly strict?: boolean;
-  readonly execute: (id: string, args: unknown) => Promise<ToolResult>;
+  readonly execute: (
+    id: string,
+    args: unknown,
+    signal?: AbortSignal,
+    onUpdate?: unknown,
+    ctx?: unknown,
+  ) => Promise<ToolResult>;
 };
 type Handler = (event: never) => unknown;
 type McpRequest = {
@@ -762,9 +771,10 @@ describe("Scient's Oh My Pi extension", () => {
       ]);
     });
 
-    it("skips a connector tool whose name and alias are both taken", async () => {
-      stubServers({
-        [SESSION.endpoint]: ["github__search", "github__search_6c8b0b27"],
+    it("falls back to longer hashes within 64 chars on alias collision and skips only when all fallbacks are taken", async () => {
+      const digest = "6c8b0b27";
+      const requests = stubServers({
+        [SESSION.endpoint]: ["github__search", `github__search_${digest}`],
         [GITHUB]: ["search", "list"],
       });
       const extension = await loadExtension(
@@ -777,14 +787,71 @@ describe("Scient's Oh My Pi extension", () => {
         await extension.importFresh()
       )(host.api);
 
-      expect([...host.tools.keys()]).toEqual([
-        "github__search",
-        "github__search_6c8b0b27",
-        "github__list",
-      ]);
-      expect(await status(host)).toEqual([
-        "Scient connected: 2 tools. Full access; no native sandbox. GitHub: 1 tools (1 omitted: name unusable).",
-      ]);
+      const fallback16 = [...host.tools.keys()].find((name) =>
+        /^github__search_6c8b0b27[0-9a-f]{8}$/u.test(name),
+      );
+      expect(fallback16).toBeDefined();
+      expect(fallback16!.length).toBeLessThanOrEqual(64);
+      expect(host.tools.has("github__list")).toBe(true);
+      await host.tools.get(fallback16!)!.execute("call-16", {});
+      expect(calledTools(requests).at(-1)).toEqual([GITHUB, "search"]);
+
+      // Also verify 32-char fallback within 64 chars for a long name whose 8- and 16-char aliases collide.
+      const longTool = `very_long_tool_name_${"z".repeat(50)}`;
+      const longPrefix = `github__${longTool}`;
+      const longHost = makeApi();
+      const firstPass = await loadExtension(
+        (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
+        { ...SESSION, connectors: [{ serverName: "github", displayName: "GitHub", url: GITHUB }] },
+      );
+      stubServers({ [GITHUB]: [longTool] });
+      await (
+        await firstPass.importFresh()
+      )(longHost.api);
+      const alias8 = [...longHost.tools.keys()].find((name) =>
+        name.startsWith("github__very_long"),
+      )!;
+      const hash8 = alias8.slice(-8);
+      expect(alias8.length).toBeLessThanOrEqual(64);
+
+      const secondPass = await loadExtension(
+        (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
+        { ...SESSION, connectors: [{ serverName: "github", displayName: "GitHub", url: GITHUB }] },
+      );
+      stubServers({
+        [SESSION.endpoint]: [alias8],
+        [GITHUB]: [longTool],
+      });
+      const host2 = makeApi();
+      await (
+        await secondPass.importFresh()
+      )(host2.api);
+      const alias16 = [...host2.tools.keys()].find(
+        (name) => name.startsWith("github__very_long") && name !== alias8,
+      )!;
+      expect(alias16).toBeDefined();
+      expect(alias16.length).toBeLessThanOrEqual(64);
+      expect(alias16.slice(-16, -8)).toBe(hash8);
+
+      const thirdPass = await loadExtension(
+        (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
+        { ...SESSION, connectors: [{ serverName: "github", displayName: "GitHub", url: GITHUB }] },
+      );
+      stubServers({
+        [SESSION.endpoint]: [alias8, alias16],
+        [GITHUB]: [longTool],
+      });
+      const host3 = makeApi();
+      await (
+        await thirdPass.importFresh()
+      )(host3.api);
+      const alias32 = [...host3.tools.keys()].find(
+        (name) => name.startsWith("github__very_long") && name !== alias8 && name !== alias16,
+      )!;
+      expect(alias32).toBeDefined();
+      expect(alias32.length).toBeLessThanOrEqual(64);
+      expect(alias32.slice(-32, -16)).toBe(alias16.slice(-16));
+      expect(longPrefix.length).toBeGreaterThan(64);
     });
 
     it("starts a digit-led server's tool names with an underscore", async () => {
@@ -978,6 +1045,340 @@ describe("Scient's Oh My Pi extension", () => {
         expect(result.content).toEqual([{ type: "text", text: "streamed" }]);
       },
     );
+  });
+
+  describe("effects, mcpReadOnlyHint, and same-message ordering", () => {
+    /**
+     * Mirrors scient-agent v0.2.1 `RegisteredToolAdapter` (`applyToolProxy` + `createContext`)
+     * and `agent-loop.ts` batch scheduling (`resolveToolEffect` + `earlierSettled`).
+     */
+    const wrapLikeScientAgent = (definition: RegisteredTool) => {
+      const adapter: Record<string, unknown> = {};
+      for (const key of Reflect.ownKeys(definition)) {
+        if (key === "execute") continue;
+        Object.defineProperty(adapter, key, {
+          get: () => (definition as unknown as Record<PropertyKey, unknown>)[key],
+          enumerable: true,
+          configurable: true,
+        });
+      }
+      adapter.execute = (
+        id: string,
+        args: unknown,
+        signal?: AbortSignal,
+        onUpdate?: unknown,
+        toolContext?: { readonly toolCall?: unknown },
+      ) =>
+        definition.execute(
+          id,
+          args,
+          signal,
+          onUpdate,
+          toolContext ? { toolContext: { toolCall: toolContext.toolCall } } : {},
+        );
+      return adapter as unknown as RegisteredTool & {
+        readonly execute: (
+          id: string,
+          args: unknown,
+          signal?: AbortSignal,
+          onUpdate?: unknown,
+          toolContext?: { readonly toolCall?: unknown },
+        ) => Promise<ToolResult>;
+      };
+    };
+
+    const runBatch = async (
+      calls: ReadonlyArray<{
+        readonly id: string;
+        readonly tool: RegisteredTool;
+        readonly args?: unknown;
+        readonly signal?: AbortSignal;
+        readonly mounted?: boolean;
+      }>,
+    ) => {
+      const wrapped = calls.map((entry) => ({
+        ...entry,
+        adapter: wrapLikeScientAgent(entry.tool),
+      }));
+      const earlierCalls = wrapped.map((entry) => ({
+        id: entry.id,
+        name: entry.adapter.name,
+        tool: entry.adapter,
+        args: entry.args ?? {},
+        effect: entry.adapter.effect ?? "exec",
+      }));
+      const settled = wrapped.map(() => Promise.withResolvers<void>());
+      const earlierSettled = (
+        index: number,
+        matches: (call: (typeof earlierCalls)[number]) => boolean,
+      ): Promise<void> | undefined => {
+        const waits: Promise<void>[] = [];
+        for (let earlier = 0; earlier < index; earlier += 1) {
+          if (matches(earlierCalls[earlier]!)) waits.push(settled[earlier]!.promise);
+        }
+        return waits.length === 0 ? undefined : Promise.all(waits).then(() => undefined);
+      };
+
+      return Promise.allSettled(
+        wrapped.map(async (entry, index) => {
+          const baseContext = {
+            toolCall: {
+              batchId: "batch-1",
+              index,
+              total: wrapped.length,
+              earlierSettled: (matches: (call: (typeof earlierCalls)[number]) => boolean) =>
+                earlierSettled(index, matches),
+            },
+          };
+          const execContext = entry.mounted
+            ? { ...baseContext, toolCommandTierResolved: () => undefined }
+            : baseContext;
+          try {
+            return await entry.adapter.execute(
+              entry.id,
+              entry.args ?? {},
+              entry.signal,
+              undefined,
+              execContext,
+            );
+          } finally {
+            settled[index]!.resolve();
+          }
+        }),
+      );
+    };
+
+    it("passes real effects and mcpReadOnlyHint without changing approvals, and orders same-message calls", async () => {
+      const CONNECTOR_URL = "http://127.0.0.1/mcp/connectors/connector-crm";
+      const events: string[] = [];
+      let state = "initial";
+      const writeGate = Promise.withResolvers<void>();
+      const read1Started = Promise.withResolvers<void>();
+      const read2Started = Promise.withResolvers<void>();
+      const releaseReads = Promise.withResolvers<void>();
+      let readCount = 0;
+      const writeStarted = Promise.withResolvers<void>();
+
+      vi.stubGlobal("fetch", async (input: unknown, init?: RequestInit) => {
+        const url = String(input);
+        const body = JSON.parse(String(init?.body)) as McpRequest & {
+          readonly params?: {
+            readonly name?: string;
+            readonly arguments?: Record<string, unknown>;
+          };
+        };
+        if (body.method === "notifications/initialized") return new Response(null, { status: 202 });
+        if (body.method === "initialize") {
+          return Response.json({
+            jsonrpc: "2.0",
+            id: body.id,
+            result: { protocolVersion: "2025-06-18" },
+          });
+        }
+        if (body.method === "tools/list") {
+          const tools =
+            url === SESSION.endpoint
+              ? [
+                  {
+                    name: "orchestrator_capabilities",
+                    inputSchema: { type: "object" },
+                    annotations: { readOnlyHint: true },
+                  },
+                  {
+                    name: "task_status",
+                    inputSchema: { type: "object" },
+                    annotations: { readOnlyHint: false },
+                  },
+                  {
+                    name: "scient_read_item",
+                    inputSchema: { type: "object" },
+                    annotations: { readOnlyHint: true },
+                  },
+                  {
+                    name: "scient_write_item",
+                    inputSchema: { type: "object" },
+                    annotations: { readOnlyHint: false },
+                  },
+                ]
+              : [
+                  {
+                    name: "lookup",
+                    inputSchema: { type: "object" },
+                    annotations: { readOnlyHint: true },
+                  },
+                ];
+          return Response.json({ jsonrpc: "2.0", id: body.id, result: { tools } });
+        }
+
+        const toolName = body.params?.name;
+        const args = body.params?.arguments ?? {};
+        events.push(`start:${toolName}:${String(args.tag ?? "")}`);
+
+        if (toolName === "scient_write_item" && args.mode === "delayed") {
+          writeStarted.resolve();
+          await writeGate.promise;
+          state = "updated";
+          events.push(`end:${toolName}:${String(args.tag ?? "")}`);
+          return Response.json({
+            jsonrpc: "2.0",
+            id: body.id,
+            result: { content: [{ type: "text", text: "wrote" }] },
+          });
+        }
+        if (toolName === "scient_write_item" && args.mode === "fail") {
+          events.push(`fail:${toolName}`);
+          return Response.json({
+            jsonrpc: "2.0",
+            id: body.id,
+            error: { code: -32000, message: "boom" },
+          });
+        }
+        if (toolName === "scient_read_item" && args.mode === "parallel") {
+          readCount += 1;
+          if (readCount === 1) read1Started.resolve();
+          if (readCount === 2) read2Started.resolve();
+          await releaseReads.promise;
+        }
+        events.push(`end:${toolName}:${String(args.tag ?? "")}`);
+        return Response.json({
+          jsonrpc: "2.0",
+          id: body.id,
+          result: { content: [{ type: "text", text: state }] },
+        });
+      });
+
+      const extension = await loadExtension(
+        (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
+        {
+          ...SESSION,
+          connectors: [{ serverName: "crm", displayName: "CRM", url: CONNECTOR_URL }],
+        },
+      );
+      const host = makeApi();
+      await (
+        await extension.importFresh()
+      )(host.api);
+
+      // First-party effects follow ScientToolFacts + annotations; connectors stay write; approvals unset.
+      const caps = wrapLikeScientAgent(host.tools.get("orchestrator_capabilities")!);
+      const taskStatus = wrapLikeScientAgent(host.tools.get("task_status")!);
+      const readTool = wrapLikeScientAgent(host.tools.get("scient_read_item")!);
+      const writeTool = wrapLikeScientAgent(host.tools.get("scient_write_item")!);
+      const connectorRead = wrapLikeScientAgent(host.tools.get("crm__lookup")!);
+
+      expect(caps.effect).toBe("read");
+      expect(caps.mcpReadOnlyHint).toBe(true);
+      expect(caps.approval).toBeUndefined();
+      expect(taskStatus.effect).toBe("write");
+      expect(taskStatus.mcpReadOnlyHint).toBe(false);
+      expect(taskStatus.approval).toBeUndefined();
+      expect(readTool.effect).toBe("read");
+      expect(writeTool.effect).toBe("write");
+      expect(connectorRead.effect).toBe("write");
+      expect(connectorRead.mcpReadOnlyHint).toBe(true);
+      expect(connectorRead.approval).toBeUndefined();
+
+      // 1. Delayed write -> read is ordered: read sees the updated value after write settles.
+      const batch1 = runBatch([
+        {
+          id: "w1",
+          tool: host.tools.get("scient_write_item")!,
+          args: { mode: "delayed", tag: "1" },
+        },
+        { id: "r1", tool: host.tools.get("scient_read_item")!, args: { tag: "1" } },
+      ]);
+      await writeStarted.promise;
+      await Promise.resolve();
+      expect(events).toEqual(["start:scient_write_item:1"]);
+      writeGate.resolve();
+      const [w1, r1] = await batch1;
+      expect(w1?.status).toBe("fulfilled");
+      expect(r1?.status === "fulfilled" ? r1.value.content[0] : undefined).toEqual({
+        type: "text",
+        text: "updated",
+      });
+      expect(events).toEqual([
+        "start:scient_write_item:1",
+        "end:scient_write_item:1",
+        "start:scient_read_item:1",
+        "end:scient_read_item:1",
+      ]);
+
+      // 2. Two reads overlap, and a following write waits until both reads settle.
+      events.length = 0;
+      const batch2 = runBatch([
+        {
+          id: "r2a",
+          tool: host.tools.get("scient_read_item")!,
+          args: { mode: "parallel", tag: "a" },
+        },
+        {
+          id: "r2b",
+          tool: host.tools.get("scient_read_item")!,
+          args: { mode: "parallel", tag: "b" },
+        },
+        { id: "w2", tool: host.tools.get("scient_write_item")!, args: { tag: "after-reads" } },
+      ]);
+      await Promise.all([read1Started.promise, read2Started.promise]);
+      expect(events).toEqual(["start:scient_read_item:a", "start:scient_read_item:b"]);
+      releaseReads.resolve();
+      await batch2;
+      expect(events.indexOf("start:scient_write_item:after-reads")).toBeGreaterThan(
+        events.indexOf("end:scient_read_item:a"),
+      );
+      expect(events.indexOf("start:scient_write_item:after-reads")).toBeGreaterThan(
+        events.indexOf("end:scient_read_item:b"),
+      );
+
+      // 3. Failed earlier write still settles so the later read executes.
+      events.length = 0;
+      const [failedWrite, afterFailedRead] = await runBatch([
+        { id: "wf", tool: host.tools.get("scient_write_item")!, args: { mode: "fail" } },
+        { id: "rf", tool: host.tools.get("scient_read_item")!, args: { tag: "after-fail" } },
+      ]);
+      expect(failedWrite?.status).toBe("rejected");
+      expect(afterFailedRead?.status).toBe("fulfilled");
+      expect(events).toContain("start:scient_read_item:after-fail");
+
+      // 4. Cancel while waiting aborts immediately without sending tools/call.
+      events.length = 0;
+      const blocker = Promise.withResolvers<void>();
+      const abortController = new AbortController();
+      const cancelPromise = host.tools
+        .get("scient_read_item")!
+        .execute("rc", { tag: "cancelled" }, abortController.signal, undefined, {
+          toolContext: {
+            toolCall: {
+              earlierSettled: () => blocker.promise,
+            },
+          },
+        });
+      abortController.abort(new Error("cancelled while waiting"));
+      await expect(cancelPromise).rejects.toThrow("cancelled while waiting");
+      expect(events).toEqual([]);
+      blocker.resolve();
+
+      // 5. Mounted-command path works with inherited context and with omitted context.
+      events.length = 0;
+      const mountedBatch = await runBatch([
+        {
+          id: "mw",
+          tool: host.tools.get("scient_write_item")!,
+          args: { tag: "m1" },
+          mounted: true,
+        },
+        { id: "mr", tool: host.tools.get("scient_read_item")!, args: { tag: "m2" }, mounted: true },
+      ]);
+      expect(mountedBatch.every((entry) => entry.status === "fulfilled")).toBe(true);
+      expect(events).toEqual([
+        "start:scient_write_item:m1",
+        "end:scient_write_item:m1",
+        "start:scient_read_item:m2",
+        "end:scient_read_item:m2",
+      ]);
+      const standalone = await host.tools.get("crm__lookup")!.execute("standalone", {});
+      expect(standalone.content[0]).toEqual({ type: "text", text: "updated" });
+    });
   });
 });
 

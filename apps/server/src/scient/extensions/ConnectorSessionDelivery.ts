@@ -22,6 +22,11 @@ import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 
 import {
+  connectionIdentityForSettingsServer,
+  isAcpDriver,
+  settingsMcpServersSupportedByDriver,
+} from "./ConnectorIdentity.ts";
+import {
   connectorTransportSupport,
   type ConnectorTransportSupport,
 } from "./ConnectorProviderSupport.ts";
@@ -40,19 +45,24 @@ export interface ConnectorDeliveryPlan {
   /** Connectors the session receives, in the runtime's stable order. */
   readonly delivered: ReadonlyArray<EligibleConnector>;
   readonly skipped: ReadonlyArray<SkippedConnector>;
+  /**
+   * Delivered connector names whose offline identity matches an HTTP settings server;
+   * ACP runtimes withhold them as `same-service` only after the agent negotiates HTTP MCP.
+   */
+  readonly httpSettingsSameServiceConnectors?: ReadonlyArray<string>;
 }
 
 const NO_CONNECTORS: ConnectorDeliveryPlan = { delivered: [], skipped: [] };
 
 /**
- * Applies the session-specific filters to the runtime's eligibility answer.
- * `nativeServerNames` is undefined when the provider has not reported its
- * native servers, which means no collision can be detected.
+ * Applies session-specific collision and equivalent-connection filters.
+ * Undefined `nativeServerNames` means no name collision is known; unproven identities keep both.
  */
 export const planConnectorDelivery = (input: {
   readonly resolution: ConnectorDeliveryResolution;
   readonly support: ConnectorTransportSupport;
   readonly nativeServerNames: ReadonlySet<string> | undefined;
+  readonly occupiedIdentities?: ReadonlySet<string> | undefined;
 }): ConnectorDeliveryPlan => {
   if (input.support.status === "unsupported") {
     return {
@@ -68,11 +78,22 @@ export const planConnectorDelivery = (input: {
   }
   const delivered: Array<EligibleConnector> = [];
   const collided: Array<SkippedConnector> = [];
+  const seenNames = new Set<string>(input.nativeServerNames ?? []);
+  const seenIdentities = new Set<string>(input.occupiedIdentities ?? []);
   for (const connector of input.resolution.eligible) {
-    if (input.nativeServerNames?.has(connector.serverName) === true) {
+    if (seenNames.has(connector.serverName)) {
       collided.push({ ...connector, reason: "name-collision" });
+    } else if (
+      connector.serviceIdentity !== undefined &&
+      seenIdentities.has(connector.serviceIdentity)
+    ) {
+      collided.push({ ...connector, reason: "same-service" });
     } else {
       delivered.push(connector);
+      seenNames.add(connector.serverName);
+      if (connector.serviceIdentity !== undefined) {
+        seenIdentities.add(connector.serviceIdentity);
+      }
     }
   }
   return { delivered, skipped: [...input.resolution.skipped, ...collided] };
@@ -136,14 +157,30 @@ export const make = Effect.gen(function* () {
     readonly projectId: Effect.Effect<ProjectId | undefined>;
     readonly provider: Effect.Effect<ServerProvider | undefined>;
     readonly settingsServers?: ReadonlyArray<ResolvedMcpServer>;
+    /** Effective working directory for stdio settings-server identity matching. */
+    readonly cwd?: string | null | undefined;
+    /** Whether an ACP driver advertises HTTP MCP support (defaults to stdio-only). */
+    readonly acpSupportsHttp?: boolean | undefined;
+    /** Additional eligible connectors (such as plugin-key HTTP deliveries) planned together. */
+    readonly extraConnectors?: ReadonlyArray<EligibleConnector> | undefined;
+    /** Native server names intentionally replaced by plugin-key policy. */
+    readonly suppressedNativeNames?: ReadonlySet<string> | undefined;
     /** The session's agent: connectors given to other agents only are skipped. */
     readonly providerInstanceId?: ProviderInstanceId | undefined;
   }) {
     if (Option.isNone(runtime)) return NO_CONNECTORS;
-    const resolution = yield* runtime.value.resolveDelivery({
+    const baseResolution = yield* runtime.value.resolveDelivery({
       projectId: yield* input.projectId,
       providerInstanceId: input.providerInstanceId,
     });
+    const extraConnectors = input.extraConnectors ?? [];
+    const resolution: ConnectorDeliveryResolution =
+      extraConnectors.length === 0
+        ? baseResolution
+        : {
+            eligible: [...baseResolution.eligible, ...extraConnectors],
+            skipped: baseResolution.skipped,
+          };
     const support: ConnectorTransportSupport = input.mcpInjection
       ? connectorTransportSupport(input.driver)
       : { status: "unsupported", reason: "This session has no Scient MCP channel." };
@@ -151,21 +188,53 @@ export const make = Effect.gen(function* () {
       support.status === "unsupported" || resolution.eligible.length === 0
         ? undefined
         : (yield* input.provider)?.mcpServers;
-    // These adapters always consume settings MCP under its literal name.
-    // ACP and OpenCode settle overlaps after selecting their runtime transport.
-    const directSettingsServers = ["claudeAgent", "codex", "cursor"].includes(input.driver)
-      ? input.settingsServers
-      : undefined;
-    return planConnectorDelivery({
+    const supportedSettingsServers = settingsMcpServersSupportedByDriver(
+      input.driver,
+      input.settingsServers ?? [],
+      ...(input.acpSupportsHttp === undefined ? [] : [{ acpSupportsHttp: input.acpSupportsHttp }]),
+    );
+    const activeNativeServers = (nativeServers ?? []).filter((server) => {
+      if (input.suppressedNativeNames?.has(server.name) === true) return false;
+      if (input.driver === "scient") return server.status === "connected";
+      return server.status !== "disabled" && server.status !== "failed";
+    });
+    const occupiedIdentities = new Set<string>();
+    for (const server of supportedSettingsServers) {
+      const identity = connectionIdentityForSettingsServer(server, input.cwd);
+      if (identity !== undefined) occupiedIdentities.add(identity);
+    }
+    // OpenCode 2.x registers user settings servers and connectors under separate prefixes,
+    // and OpenCode 1.x checks literal name overlap against its own flat config map.
+    const settingsReserveLiteralNames = input.driver !== "opencode";
+    const planned = planConnectorDelivery({
       resolution,
       support,
       nativeServerNames: new Set([
-        ...(nativeServers ?? [])
-          .filter((server) => input.driver !== "scient" || server.status === "connected")
-          .map(({ name }) => name),
-        ...(directSettingsServers ?? []).map(({ name }) => name),
+        ...activeNativeServers.map(({ name }) => name),
+        ...(settingsReserveLiteralNames ? supportedSettingsServers.map(({ name }) => name) : []),
       ]),
+      occupiedIdentities,
     });
+    if (!isAcpDriver(input.driver) || input.acpSupportsHttp === true) {
+      return planned;
+    }
+    const deferredHttpIdentities = new Set<string>();
+    for (const server of input.settingsServers ?? []) {
+      if (server.transport.type !== "http") continue;
+      const identity = connectionIdentityForSettingsServer(server, input.cwd);
+      if (identity !== undefined) deferredHttpIdentities.add(identity);
+    }
+    if (deferredHttpIdentities.size === 0) return planned;
+    const httpSettingsSameServiceConnectors = planned.delivered
+      .filter(
+        (connector) =>
+          connector.serviceIdentity !== undefined &&
+          deferredHttpIdentities.has(connector.serviceIdentity),
+      )
+      .map((connector) => connector.serverName);
+    return httpSettingsSameServiceConnectors.length === 0
+      ? planned
+      : { ...planned, httpSettingsSameServiceConnectors };
   });
 
   /**
@@ -226,7 +295,7 @@ export const make = Effect.gen(function* () {
         // Check and write as one step, so an older report cannot land after a newer one.
         state.lock.withPermits(1)(
           Effect.suspend(() => {
-            if (sequence <= state.reported) return Effect.void;
+            if (sequence < state.reported) return Effect.void;
             state.reported = sequence;
             state.lastWithheld = outcome.withheld;
             return store.reportRegistration({ ...credential, ...outcome });

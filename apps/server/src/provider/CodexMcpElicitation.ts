@@ -81,7 +81,48 @@ function mcpElicitationPersistenceDecision(
 type McpElicitationResponseInput = {
   readonly mode: string;
   readonly requestedSchema?: unknown;
+  // SCIENT-FORK:START — URL-mode elicitation passes the target URL for strict validation.
+  readonly url?: string | undefined;
+  // SCIENT-FORK:END
 };
+
+// SCIENT-FORK:START — Strict allowlist for URL-mode MCP elicitations (https or loopback http,
+// no userinfo, no control characters).
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/u;
+
+export function validateMcpElicitationUrl(
+  rawUrl: unknown,
+): { readonly url: string; readonly host: string } | undefined {
+  if (typeof rawUrl !== "string" || rawUrl.length === 0) return undefined;
+  if (CONTROL_CHAR_PATTERN.test(rawUrl) || rawUrl !== rawUrl.trim()) return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return undefined;
+  }
+  if (parsed.username !== "" || parsed.password !== "") return undefined;
+  const afterScheme = rawUrl.slice(parsed.protocol.length);
+  if (!afterScheme.startsWith("//")) return undefined;
+  const authority = afterScheme.slice(2).split(/[/?#]/u, 1)[0] ?? "";
+  if (authority.includes("@")) return undefined;
+  const hostname = parsed.hostname.toLowerCase();
+  if (hostname.length === 0) return undefined;
+  if (parsed.protocol === "https:") {
+    return { url: parsed.href, host: parsed.host };
+  }
+  if (
+    parsed.protocol === "http:" &&
+    (hostname === "localhost" ||
+      hostname === "127.0.0.1" ||
+      hostname === "[::1]" ||
+      hostname === "::1")
+  ) {
+    return { url: parsed.href, host: parsed.host };
+  }
+  return undefined;
+}
+// SCIENT-FORK:END
 
 function mcpElicitationFormFields(payload: McpElicitationResponseInput) {
   if (payload.mode === "url" || !isMcpElicitationForm(payload.requestedSchema)) {
@@ -185,11 +226,14 @@ export function toMcpElicitationResponse(
     return { action: decision };
   }
 
-  // T3 cannot answer these itself. `decline` reads as the user's refusal, and Codex's browser
-  // plugin saves it as a thread-wide site denial; `cancel` leaves no saved decision.
+  // SCIENT-FORK:START — URL-mode elicitation validates the URL strictly and never persists grants.
   if (payload.mode === "url") {
-    return { action: "cancel" };
+    if (decision !== "accept") return { action: "cancel" };
+    return validateMcpElicitationUrl(payload.url) !== undefined
+      ? { action: "accept" }
+      : { action: "cancel" };
   }
+  // SCIENT-FORK:END
 
   const persist =
     decision === "acceptForSession"

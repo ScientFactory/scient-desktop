@@ -310,8 +310,10 @@ export function ExtensionsReceiptIndicator({
                     data-skip-reason={reason}
                     className="flex items-baseline justify-between gap-3"
                   >
-                    <span className="truncate text-foreground">{entry.displayName}</span>
-                    <span className="shrink-0 text-muted-foreground">
+                    <span data-skip-name className="max-w-[45%] shrink-0 truncate text-foreground">
+                      {entry.displayName}
+                    </span>
+                    <span className="min-w-0 text-right text-muted-foreground">
                       {messages(SKIP_REASON_LABELS[reason])}
                     </span>
                   </li>

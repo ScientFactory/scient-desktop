@@ -123,8 +123,13 @@ import {
   type SourcesLibrary,
 } from "./scientSources.ts";
 // SCIENT-FORK:END
-// SCIENT-FORK:START — Scient's Accounts tools, listed for a case whose world has `accounts`.
+// SCIENT-FORK:START — Scient's Accounts tools, full catalog, and tool-fact loading sets.
 import { ScientAccountsToolkit } from "../../apps/server/src/scient/accounts/agent/tools.ts";
+import { SCIENT_CATALOG_TOOLS } from "../../apps/server/src/mcp/ScientToolCatalog.ts";
+import {
+  SCIENT_CODEX_DIRECT_ONLY_TOOLS,
+  SCIENT_CORE_TOOLS,
+} from "../../apps/server/src/mcp/ScientToolFacts.ts";
 // SCIENT-FORK:END
 /** Agent models by id, with the display name a harness gives them. */
 const MODELS = {
@@ -588,14 +593,17 @@ const enabledWhen = (predicate: () => boolean) =>
       .map((tool) => `${T3_PREFIX}${tool.name}`),
   );
 // Claude Code loads a tool whose `_meta` sets anthropic/alwaysLoad up front instead of deferring it.
-const alwaysLoaded = new Set(
-  t3SourceTools
-    .filter((tool) => {
-      const meta = Context.getOrUndefined(tool.annotations, Tool.Meta);
-      return meta !== undefined && meta["anthropic/alwaysLoad"] === true;
-    })
-    .map((tool) => `${T3_PREFIX}${tool.name}`),
+// SCIENT-FORK:START — Scient applies anthropic/alwaysLoad at registration time from ScientToolFacts.
+const alwaysLoaded = new Set(SCIENT_CORE_TOOLS.map((name) => `${T3_PREFIX}${name}`));
+const codexDirectOnly = new Set(
+  SCIENT_CODEX_DIRECT_ONLY_TOOLS.map((name) => `${T3_PREFIX}${name}`),
 );
+const scientCatalogTools: ReadonlyArray<ApiTool> = SCIENT_CATALOG_TOOLS.map((tool) => ({
+  name: `${T3_PREFIX}${tool.name}`,
+  description: Tool.getDescription(tool) ?? "",
+  input_schema: advertisedJsonSchema(tool),
+}));
+// SCIENT-FORK:END
 // Refs whose request_secret takes `value` save a secret the user already pasted, with no card.
 export const savesPastedSecrets = t3Tools.some(
   (tool) =>
@@ -764,15 +772,52 @@ const scientEvalCapabilities = (
   ]);
 // SCIENT-FORK:END
 
+// SCIENT-FORK:START — project model-visible vs wire bytes across every Scient toolkit and Codex scient-direct.
+export const scientEvalExposure = (model: Model) => {
+  const codex = isCodex(model);
+  const upFrontSet = codex ? codexDirectOnly : alwaysLoaded;
+  const upFront = scientCatalogTools.filter((tool) => upFrontSet.has(tool.name));
+  const deferred = scientCatalogTools.filter((tool) => !upFrontSet.has(tool.name));
+  const systemText = codex
+    ? JSON.stringify(buildCodexAdditionalContext({ model }, SCIENT_EVAL_CAPABILITIES))
+    : t3SystemAppend(model);
+  const upFrontSchemaBytes = JSON.stringify(upFront).length;
+  const deferredNamesBytes = codex
+    ? 0
+    : deferred
+        .map((tool) => tool.name)
+        .toSorted()
+        .join("\n").length;
+  return {
+    harness: codex ? ("codex" as const) : ("claude" as const),
+    catalog: scientCatalogTools,
+    upFront,
+    deferred,
+    systemTextBytes: systemText.length,
+    descriptionBytes: scientCatalogTools.reduce(
+      (sum, tool) => sum + valueText(tool.description).length,
+      0,
+    ),
+    wireSchemaBytes: JSON.stringify(scientCatalogTools).length,
+    modelVisibleBytes: systemText.length + upFrontSchemaBytes + deferredNamesBytes,
+    upFrontSchemaBytes,
+    deferredNamesBytes,
+  };
+};
+// SCIENT-FORK:END
+
 const t3ContextReport = (model: Model) => {
   const size = (chars: number) => `${chars} chars (~${Math.round(chars / 4)} tokens)`;
-  const descriptions = t3Tools.reduce((sum, tool) => sum + valueText(tool.description).length, 0);
-  const schemas = JSON.stringify(t3Tools).length;
+  // SCIENT-FORK:START — report full Scient catalog wire bytes separately from model-visible turn-1 bytes.
+  const exposure = scientEvalExposure(model);
+  const upFrontLabel = isCodex(model) ? "scient-direct up-front" : "always-loaded core";
   return [
-    `- T3 context: system text ${size((isCodex(model) ? JSON.stringify(buildCodexAdditionalContext({ model }, SCIENT_EVAL_CAPABILITIES)) : t3SystemAppend(model)).length)}`,
-    `tool descriptions ${size(descriptions)}`,
-    `full tool schemas ${size(schemas)} across ${t3Tools.length} tools.`,
+    `- T3 context: system text ${size(exposure.systemTextBytes)}`,
+    `model-visible turn-1 ${size(exposure.modelVisibleBytes)} (${upFrontLabel} ${size(exposure.upFrontSchemaBytes)} across ${exposure.upFront.length} tools${isCodex(model) ? "" : `, deferred list ${size(exposure.deferredNamesBytes)}`})`,
+    `tool descriptions ${size(exposure.descriptionBytes)}`,
+    `full wire schemas ${size(exposure.wireSchemaBytes)} across ${exposure.catalog.length} tools.`,
   ].join(", ");
+  // SCIENT-FORK:END
 };
 
 const stringProperty = (description: string) => ({ type: "string", description });
@@ -994,9 +1039,11 @@ const buildCodexBase = (
       platform: cwd.startsWith("/Users/") ? "darwin" : "linux",
       date: /<current_date>(.*?)<\/current_date>/.exec(joined)?.[1],
     },
-    nativeTools,
+    // SCIENT-FORK:START — Codex exposes SCIENT_CODEX_DIRECT_ONLY_TOOLS up front on `scient-direct`.
+    nativeTools: [...nativeTools, ...t3.filter((tool) => codexDirectOnly.has(tool.name))],
     t3,
-    deferred: [...t3],
+    deferred: t3.filter((tool) => !codexDirectOnly.has(tool.name)),
+    // SCIENT-FORK:END
     codex: { ...template, input, reasoning: { ...template.reasoning, effort } },
   };
 };

@@ -17,6 +17,9 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { ApprovalText } from "./ApprovalText";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
+// SCIENT-FORK:START — URL-mode MCP elicitation link in child approvals.
+import { McpElicitationUrlDetails } from "../../scient/chat/McpElicitationUrlDetails";
+// SCIENT-FORK:END
 
 function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
   const canRespond = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
@@ -45,6 +48,16 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
         <ApprovalText text={approval.detail || approval.requestKind} />
       )}
       {approval.appName ? <p className="mt-2 text-muted-foreground">{approval.appName}</p> : null}
+      {/* SCIENT-FORK:START — URL-mode MCP elicitation link in child approvals. */}
+      {approval.requestKind === "mcp-elicitation" && approval.url ? (
+        <McpElicitationUrlDetails
+          url={approval.url}
+          environmentId={entry.thread.environmentId}
+          canRespond={approval.responseCapability === "live"}
+          canOperateThread={canRespond}
+        />
+      ) : null}
+      {/* SCIENT-FORK:END */}
       {approval.responseCapability !== "live" ? (
         <p className="mt-2 text-warning">
           <T>Provider process is gone. Interrupt or restart the child thread to respond.</T>

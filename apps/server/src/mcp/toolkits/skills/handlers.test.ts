@@ -278,6 +278,25 @@ describe("Scient skills MCP handlers", () => {
       ).pipe(Effect.flip);
       expect(unavailable.code).toBe("not-found");
 
+      const disabledScope = AgentInvocationContext.AgentInvocationContext.of({
+        ...emptyScope,
+        skillScope: {
+          ...emptyScope.skillScope!,
+          disabledSkillNames: new Set([catalog.releases[0]!.name.toLowerCase()]),
+        },
+      });
+      const turnedOff = yield* provideContext(
+        loadScientSkillForInvocation({ name: catalog.releases[0]!.name }),
+        {
+          catalog,
+          invocation: disabledScope,
+        },
+      ).pipe(Effect.flip);
+      expect(turnedOff.code).toBe("not-found");
+      expect(turnedOff.message).toBe(
+        `${catalog.releases[0]!.name} is turned off for this project.`,
+      );
+
       const traversal = yield* provideContext(
         readScientSkillResourceForInvocation({
           name: catalog.releases[0]!.name,

@@ -1410,7 +1410,13 @@ interface AcpMcpContext {
   readonly authorization?: string;
   // SCIENT-FORK:START — Scient Extensions connectors (remote MCP servers proxied by Scient).
   readonly connectorMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
-  readonly reportMcpNameCollisions?: (names: ReadonlyArray<string>) => Effect.Effect<void>;
+  readonly httpSettingsSameServiceConnectors?: ReadonlyArray<string>;
+  readonly reportMcpWithheld?: (
+    withheld: ReadonlyArray<{
+      readonly serverName: string;
+      readonly reason: "name-collision" | "same-service";
+    }>,
+  ) => Effect.Effect<void>;
   // SCIENT-FORK:END
   /** Only proxy mode reaches the stdio and MCP-over-ACP bridges; Copilot lists every tool there. */
   readonly bridgeToolExposure?: McpProviderSession.McpToolExposureMode;
@@ -1585,22 +1591,21 @@ export function acpMcpContext(
       ...bridgedUserServers,
     ],
     connectorMcpServers: connectorBridges,
+    ...(session.httpSettingsSameServiceConnectors?.length
+      ? { httpSettingsSameServiceConnectors: session.httpSettingsSameServiceConnectors }
+      : {}),
     ...(connectorBridges.length === 0
       ? {}
       : {
-          reportMcpNameCollisions: (names: ReadonlyArray<string>) =>
+          reportMcpWithheld: (
+            withheld: ReadonlyArray<{
+              readonly serverName: string;
+              readonly reason: "name-collision" | "same-service";
+            }>,
+          ) =>
             beginRegistration === undefined
               ? Effect.void
-              : beginRegistration.pipe(
-                  Effect.flatMap((report) =>
-                    report({
-                      withheld: names.map((serverName) => ({
-                        serverName,
-                        reason: "name-collision",
-                      })),
-                    }),
-                  ),
-                ),
+              : beginRegistration.pipe(Effect.flatMap((report) => report({ withheld }))),
         }),
     // SCIENT-FORK:END
     capabilities: session.capabilities,
@@ -1647,12 +1652,17 @@ function acpMcpActivation(context: AcpMcpContext) {
     mcpServers: context.servers,
     acpMcpServers: context.acpServers,
     httpMcpServers: context.httpServers,
+    // SCIENT-FORK:START — Scient Extensions connectors & withheld reporting.
     ...(context.connectorMcpServers === undefined
       ? {}
       : { connectorMcpServers: context.connectorMcpServers }),
-    ...(context.reportMcpNameCollisions === undefined
+    ...(context.httpSettingsSameServiceConnectors === undefined
       ? {}
-      : { reportMcpNameCollisions: context.reportMcpNameCollisions }),
+      : { httpSettingsSameServiceConnectors: context.httpSettingsSameServiceConnectors }),
+    ...(context.reportMcpWithheld === undefined
+      ? {}
+      : { reportMcpWithheld: context.reportMcpWithheld }),
+    // SCIENT-FORK:END
   };
 }
 

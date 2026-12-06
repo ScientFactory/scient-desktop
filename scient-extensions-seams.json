@@ -7,6 +7,7 @@
     "apps/web/src/scient/skills/skillCategoryCopy.ts",
     "apps/web/src/scient/releaseNotes/catalog.ts",
     "apps/server/src/mcp/McpSessionRegistry.scient.test.ts",
+    "apps/server/src/mcp/ScientMcpProtocol.ts",
     "packages/provider-acp/src/server/AcpSessionRuntime.mcp.scient.test.ts",
     "apps/server/src/orchestration-v2/Adapters/PluginKeyOverrides.scient.test.ts",
     "apps/server/src/provider/Drivers/PluginKeyProviderConfig.ts",
@@ -324,8 +325,8 @@
     },
     {
       "path": "apps/server/src/mcp/McpHttpServer.ts",
-      "anchor": "SCIENT_MCP_INSTRUCTIONS",
-      "purpose": "Describe Scient's tool server, connectors included, to MCP clients in one instructions line."
+      "anchor": "scientMcpInstructions",
+      "purpose": "Describe Scient's tool server, connectors included, to MCP clients with grant-filtered instructions."
     },
     {
       "path": "apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.ts",
