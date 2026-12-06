@@ -5150,6 +5150,61 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       }).pipe(Effect.scoped),
     );
 
+    it.effect("removes the rest of an unload's connectors when the session closes during it", () =>
+      Effect.gen(function* () {
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        yield* setConnectors([connector("github", "GitHub"), connector("linear", "Linear")]);
+        yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+        const removalSent = yield* Deferred.make<void>();
+        const closing = yield* Deferred.make<void>();
+        let githubCalls = 0;
+        const { runtime, thread } = yield* resumed(
+          [
+            out("session.update", {
+              sessionID: SESSION,
+              permissions: [...t3Rules, allowed(github), allowed(linear)],
+            }),
+            reply("session.update", null),
+            add(server, "http://127.0.0.1:3773/mcp"),
+            reply("mcp.add", null),
+            add(github, "http://127.0.0.1:3773/mcp/connectors/connector-github"),
+            add(linear, "http://127.0.0.1:3773/mcp/connectors/connector-linear"),
+            reply("mcp.add", null),
+            reply("mcp.add", null),
+            ...turn,
+            // Unload removes one connector at a time; github's removal answers only once the
+            // session is closing, before unload reaches linear.
+            out("mcp.remove", { server, "location[directory]": WORK }),
+            reply("mcp.remove", null),
+            out("mcp.remove", { server: github, "location[directory]": WORK }),
+            reply("mcp.remove", null),
+            // Shutdown removes linear, which unload had released but not reached.
+            out("mcp.remove", { server: linear, "location[directory]": WORK }),
+            reply("mcp.remove", null),
+          ],
+          {
+            beforeResponse: (path) => {
+              if (!path.endsWith(github) || ++githubCalls !== 2) return Effect.void;
+              return Deferred.succeed(removalSent, undefined).pipe(
+                Effect.andThen(Deferred.await(closing)),
+              );
+            },
+          },
+        );
+
+        const first = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+        const started = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
+        yield* TestClock.adjust("250 millis");
+        yield* Fiber.join(started);
+        assert.equal((yield* Fiber.join(first))?.status, "completed");
+        // Outlives the session, as an unload racing a closing session would.
+        yield* runtime.unloadThread!({ providerThread: thread }).pipe(Effect.forkDetach);
+        yield* Deferred.await(removalSent);
+        // Runs before the adapter's own finalizer: github's removal answers once closing began.
+        yield* Effect.addFinalizer(() => Deferred.succeed(closing, undefined));
+      }).pipe(Effect.scoped),
+    );
+
     it.effect("starts no registration tracking for a turn without connectors", () =>
       Effect.gen(function* () {
         const mcpSessions = yield* McpProviderSessions.McpProviderSessions;

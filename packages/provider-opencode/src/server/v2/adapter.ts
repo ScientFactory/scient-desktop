@@ -4771,15 +4771,21 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
           );
         }),
       );
-    // Never waits behind a hanging add: an add holding the entry lock sees the release and
-    // removes the entry itself when it finishes, so unload stays prompt and cleanup still runs.
-    const removeMcpSerialized = (entry: { readonly name: string; readonly directory: string }) =>
-      Effect.suspend(() => {
+    // Synchronous, so a whole batch is on shutdown's list before any of it is removed.
+    const releaseMcp = <Entry extends { readonly name: string; readonly directory: string }>(
+      entries: ReadonlyArray<Entry>,
+    ) => {
+      for (const entry of entries) {
         const key = mcpEntryKey(entry);
         mcpEntryOwners.set(key, { token: ++nextMcpEntryOwner, released: true });
         orphanMcp.set(key, { name: entry.name, directory: entry.directory });
-        return mcpEntryLock(entry).withPermitsIfAvailable(1)(removeOrphanMcp(entry));
-      }).pipe(Effect.asVoid);
+      }
+      return entries;
+    };
+    // Never waits behind a hanging add: an add holding the entry lock sees the release and
+    // removes the entry itself when it finishes, so unload stays prompt and cleanup still runs.
+    const removeReleasedMcp = (entry: { readonly name: string; readonly directory: string }) =>
+      mcpEntryLock(entry).withPermitsIfAvailable(1)(removeOrphanMcp(entry)).pipe(Effect.asVoid);
 
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
@@ -4921,10 +4927,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
       const generation = (mcpGenerations.get(state) ?? 0) + 1;
       mcpGenerations.set(state, generation);
       const stale = yield* mcpStateLock.withPermits(1)(
-        Effect.sync(() => staleOpenCode2McpEntries(state.mcp, wanted)),
+        Effect.sync(() => releaseMcp(staleOpenCode2McpEntries(state.mcp, wanted))),
       );
       if (stale.length > 0) {
-        yield* Effect.forEach(stale, removeMcpSerialized, { discard: true });
+        yield* Effect.forEach(stale, removeReleasedMcp, { discard: true });
         yield* mcpStateLock.withPermits(1)(
           Effect.sync(() => {
             state.mcp = state.mcp.filter((entry) => !stale.includes(entry));
@@ -6081,6 +6087,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
         ) {
           return;
         }
+        // SCIENT-FORK:START — release every connector in the same step that unlists the thread,
+        // so shutdown never sees an entry in neither inventory.
+        const mcpToRemove = releaseMcp(state.mcp);
+        // SCIENT-FORK:END
         threads.delete(nativeId);
         for (const [child, owner] of childOwners) {
           if (owner !== state) continue;
@@ -6088,8 +6098,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
           threads.delete(child);
         }
         // SCIENT-FORK:START — Scient Extensions connectors beside the thread's own server.
-        const mcpToRemove = yield* mcpStateLock.withPermits(1)(Effect.sync(() => [...state.mcp]));
-        yield* Effect.forEach(mcpToRemove, removeMcpSerialized, { discard: true });
+        yield* Effect.forEach(mcpToRemove, removeReleasedMcp, { discard: true });
         // SCIENT-FORK:END
         strandedUserMcp.push(
           ...(yield* Effect.filter(
