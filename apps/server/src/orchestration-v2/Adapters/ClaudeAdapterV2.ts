@@ -465,6 +465,7 @@ const CLAUDE_MCP_REGISTRATION_TIMEOUT = "90 seconds";
 // SCIENT-FORK:START Scient Extensions: the native-server preflight reads the
 // CLI's already-loaded configuration, so it gets a short deadline of its own.
 export const CLAUDE_NATIVE_MCP_DISCOVERY_TIMEOUT = "10 seconds";
+let nextClaudeNativeMcpCacheScopeGeneration = 0;
 // SCIENT-FORK:END
 const CLAUDE_BOOT_TIMEOUT = "5 minutes";
 // Claude can consume a subagent result before the launching turn ends, leaving
@@ -943,11 +944,14 @@ export interface ClaudeAgentSdkQueryOpenInput {
   /** Reports the step the CLI is on before the turn can start, such as `mcp`; `undefined` ends it. */
   readonly onStartupPhase?: (phase: string | undefined) => Effect.Effect<void>;
   // SCIENT-FORK:START Scient Extensions connectors
-  /** Native workspace servers take precedence over Scient connectors; unknown ownership withholds all.
-   * Begin registration synchronously and report only the settled outcome, so the latest
-   * query owns the receipt and records only servers it actually registered. */
+  /** Native workspace servers take precedence over Scient connectors; on status failure,
+   * withhold only settings + last cached native names so setMcpServers never overwrites .mcp.json. */
   readonly yieldToNativeServers?: {
     readonly serverNames: ReadonlyArray<string>;
+    readonly settingsServerNames?: ReadonlyArray<string>;
+    readonly cachedNativeServerNames?: ReadonlyArray<string>;
+    /** Isolates fallback native-server caching per provider instance and adapter generation. */
+    readonly cacheScopeKey?: string;
     readonly beginRegistration: Effect.Effect<McpProviderSession.McpConnectorRegistrationReporter>;
   };
   // SCIENT-FORK:END
@@ -1891,6 +1895,20 @@ export const layerQueryRunner: Layer.Layer<
       return { refresh: tracker.refresh, work, settle: tracker.settle, stop };
     };
 
+    // SCIENT-FORK:START Scient Extensions: cache last observed native MCP server names per
+    // (providerInstance/generation, cwd) so a failed mcpServerStatus() only withholds colliding
+    // names for the same instance and never leaks across instances sharing a cwd.
+    const lastNativeServerNamesByScopeAndCwd = new Map<string, ReadonlyArray<string>>();
+    const recordLastNativeServerNames = (cacheKey: string, names: ReadonlyArray<string>) => {
+      lastNativeServerNamesByScopeAndCwd.delete(cacheKey);
+      lastNativeServerNamesByScopeAndCwd.set(cacheKey, names);
+      if (lastNativeServerNamesByScopeAndCwd.size > 128) {
+        const oldest = lastNativeServerNamesByScopeAndCwd.keys().next().value;
+        if (oldest !== undefined) lastNativeServerNamesByScopeAndCwd.delete(oldest);
+      }
+    };
+    // SCIENT-FORK:END
+
     // The open span below is the tracing boundary for both attempts.
     const openQuery = Effect.fnUntraced(function* (input: ClaudeAgentSdkQueryOpenInput) {
       const protocolLogger = makeClaudeAgentSdkProtocolLogger({
@@ -2101,6 +2119,9 @@ export const layerQueryRunner: Layer.Layer<
                   const onStartupPhase = input.onStartupPhase ?? (() => Effect.void);
                   yield* onStartupPhase("mcp");
                   // SCIENT-FORK:START Scient Extensions: native servers are read once the CLI has booted.
+                  // Probe on Claude Code 2.1.337 confirmed setMcpServers overwrites .mcp.json servers of
+                  // the same name, so on probe failure withhold settings + last cached native names only.
+                  const nativeCacheKey = `${yielding?.cacheScopeKey ?? ""}\u0000${input.options.cwd ?? ""}`;
                   const withholding =
                     report === undefined
                       ? undefined
@@ -2109,11 +2130,11 @@ export const layerQueryRunner: Layer.Layer<
                           catch: (cause) => queryRunnerError(cause, "mcpServerStatus"),
                         }).pipe(
                           Effect.map((statuses) => {
-                            const native = new Set(
-                              claudeNativeMcpServers(statuses, new Set()).map(
-                                (server) => server.name,
-                              ),
+                            const nativeNames = claudeNativeMcpServers(statuses, new Set()).map(
+                              (server) => server.name,
                             );
+                            recordLastNativeServerNames(nativeCacheKey, nativeNames);
+                            const native = new Set(nativeNames);
                             return {
                               serverNames: yieldNames.filter((name) => native.has(name)),
                               reason: "name-collision" as const,
@@ -2123,17 +2144,32 @@ export const layerQueryRunner: Layer.Layer<
                             duration: CLAUDE_NATIVE_MCP_DISCOVERY_TIMEOUT,
                             orElse: () => Effect.fail("timeout"),
                           }),
-                          Effect.catch(() =>
-                            Effect.logWarning(
+                          Effect.catch(() => {
+                            const cachedNative =
+                              yielding?.cachedNativeServerNames ??
+                              lastNativeServerNamesByScopeAndCwd.get(nativeCacheKey);
+                            const settingsNames = yielding?.settingsServerNames ?? [];
+                            const colliding = new Set([...settingsNames, ...(cachedNative ?? [])]);
+                            const fallbackWithheld = yieldNames.filter((name) =>
+                              colliding.has(name),
+                            );
+                            return Effect.logWarning(
                               "orchestration-v2.claude-native-mcp-status-unavailable",
-                              { threadId: input.threadId, withheld: yieldNames },
+                              {
+                                threadId: input.threadId,
+                                cachedSnapshotMissing: cachedNative === undefined,
+                                withheld: fallbackWithheld,
+                                registeredWithoutProbe: yieldNames.filter(
+                                  (name) => !colliding.has(name),
+                                ),
+                              },
                             ).pipe(
                               Effect.as({
-                                serverNames: yieldNames,
+                                serverNames: fallbackWithheld,
                                 reason: "native-servers-unknown" as const,
                               }),
-                            ),
-                          ),
+                            );
+                          }),
                         );
                   const withheld = withholding?.serverNames ?? [];
                   const registered =
@@ -6742,6 +6778,19 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   const reportedContextWindows = new Map<string, number>();
   // A resumed session's result totals include its earlier turns; this anchor outlives idle release.
   const modelLedgers = new Map<string, ClaudeModelLedger>();
+  // SCIENT-FORK:START — cache last native MCP server snapshot per cwd for mcpServerStatus() fallback,
+  // scoped to this adapter instance & generation so retired or sibling instances never share cache.
+  const nativeMcpCacheScope = `${adapterOptions.instanceId}:${nextClaudeNativeMcpCacheScopeGeneration++}`;
+  const cachedNativeMcpNamesByCwd = new Map<string, ReadonlyArray<string>>();
+  const rememberNativeMcpNames = (cwdKey: string, names: ReadonlyArray<string>) => {
+    cachedNativeMcpNamesByCwd.delete(cwdKey);
+    cachedNativeMcpNamesByCwd.set(cwdKey, names);
+    if (cachedNativeMcpNamesByCwd.size > 128) {
+      const oldest = cachedNativeMcpNamesByCwd.keys().next().value;
+      if (oldest !== undefined) cachedNativeMcpNamesByCwd.delete(oldest);
+    }
+  };
+  // SCIENT-FORK:END
   const claudeContextWindow = (modelSelection: ModelSelection): number | null =>
     resolveClaudeCatalogContextWindowTokens(modelCatalog, modelSelection) ??
     claudeReportedContextWindow(
@@ -15667,20 +15716,30 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     // the credential's own callback amends the runtime that issued it.
                     ...(mcpSession === undefined || mcpSession.connectors.length === 0
                       ? {}
-                      : {
-                          yieldToNativeServers: {
-                            serverNames: mcpSession.connectors
-                              .filter(
-                                (connector) =>
-                                  mcpSession.pluginKeyServerNames?.[connector.serverName] ===
-                                  undefined,
-                              )
-                              .map((connector) => connector.serverName),
-                            beginRegistration:
-                              mcpSession.beginConnectorRegistration ??
-                              Effect.succeed(() => Effect.void),
-                          },
-                        }),
+                      : (() => {
+                          const cachedNative = cachedNativeMcpNamesByCwd.get(resolvedTurnCwd ?? "");
+                          return {
+                            yieldToNativeServers: {
+                              serverNames: mcpSession.connectors
+                                .filter(
+                                  (connector) =>
+                                    mcpSession.pluginKeyServerNames?.[connector.serverName] ===
+                                    undefined,
+                                )
+                                .map((connector) => connector.serverName),
+                              settingsServerNames: (mcpSession.tools?.servers ?? []).map(
+                                (server) => server.name,
+                              ),
+                              cacheScopeKey: nativeMcpCacheScope,
+                              ...(cachedNative === undefined
+                                ? {}
+                                : { cachedNativeServerNames: cachedNative }),
+                              beginRegistration:
+                                mcpSession.beginConnectorRegistration ??
+                                Effect.succeed(() => Effect.void),
+                            },
+                          };
+                        })()),
                     // SCIENT-FORK:END
                     onStartupPhase: reportStartupPhase,
                   })
@@ -15883,19 +15942,23 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       message.permissionMode !== undefined
                     )
                       context.permissionMode = message.permissionMode;
-                    // SCIENT-FORK:START Scient Extensions: publish the session's native inventory,
+                    // SCIENT-FORK:START Scient Extensions: publish and cache the session's native inventory,
                     // leaving out every MCP server Scient itself injected into this query.
-                    if (
-                      adapterOptions.onNativeInventory !== undefined &&
-                      message.type === "system" &&
-                      message.subtype === "init"
-                    )
-                      yield* adapterOptions.onNativeInventory(
-                        claudeNativeInventoryFromInit(
-                          message,
-                          new Set(Object.keys(mcpOverrides.mcpServers ?? {})),
-                        ),
+                    if (message.type === "system" && message.subtype === "init") {
+                      const initInventory = claudeNativeInventoryFromInit(
+                        message,
+                        new Set(Object.keys(mcpOverrides.mcpServers ?? {})),
                       );
+                      if (initInventory.mcpServers !== undefined) {
+                        rememberNativeMcpNames(
+                          resolvedTurnCwd ?? "",
+                          initInventory.mcpServers.map((server) => server.name),
+                        );
+                      }
+                      if (adapterOptions.onNativeInventory !== undefined) {
+                        yield* adapterOptions.onNativeInventory(initInventory);
+                      }
+                    }
                     // SCIENT-FORK:END
                     if (message.type === "result") {
                       const ledger = claudeModelLedger(message.modelUsage);
@@ -15948,22 +16011,25 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     )
                       yield* querySession.mcpServerStatus.pipe(
                         Effect.timeout("5 seconds"),
-                        Effect.flatMap((servers) =>
-                          Effect.all(
+                        Effect.flatMap((servers) => {
+                          const nativeMcpServers = claudeNativeMcpServers(
+                            servers,
+                            context.injectedMcpServerNames,
+                          );
+                          rememberNativeMcpNames(
+                            resolvedTurnCwd ?? "",
+                            nativeMcpServers.map((server) => server.name),
+                          );
+                          return Effect.all(
                             [
                               publishClaudeNativeMcpStatus(context, servers),
                               onNativeInventory === undefined
                                 ? Effect.void
-                                : onNativeInventory({
-                                    mcpServers: claudeNativeMcpServers(
-                                      servers,
-                                      context.injectedMcpServerNames,
-                                    ),
-                                  }),
+                                : onNativeInventory({ mcpServers: nativeMcpServers }),
                             ],
                             { discard: true },
-                          ),
-                        ),
+                          );
+                        }),
                         Effect.catch((cause) =>
                           Effect.logDebug("Claude MCP server status sample failed.", { cause }),
                         ),

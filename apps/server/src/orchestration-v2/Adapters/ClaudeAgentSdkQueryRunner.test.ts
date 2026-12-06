@@ -658,7 +658,14 @@ describe("Scient connectors and provider-native MCP servers", () => {
     };
   });
 
-  const open = (beginRegistration?: Effect.Effect<McpConnectorRegistrationReporter>) =>
+  const open = (
+    beginRegistration?: Effect.Effect<McpConnectorRegistrationReporter>,
+    extra?: {
+      readonly cwd?: string;
+      readonly settingsServerNames?: ReadonlyArray<string>;
+      readonly cachedNativeServerNames?: ReadonlyArray<string>;
+    },
+  ) =>
     Effect.gen(function* () {
       const runner = yield* ClaudeAgentSdkQueryRunner;
       return yield* runner.open({
@@ -670,10 +677,22 @@ describe("Scient connectors and provider-native MCP servers", () => {
           tools: [],
           permissionMode: "default",
           mcpServers,
+          ...(extra?.cwd === undefined ? {} : { cwd: extra.cwd }),
         },
         ...(beginRegistration === undefined
           ? {}
-          : { yieldToNativeServers: { serverNames: ["github", "linear"], beginRegistration } }),
+          : {
+              yieldToNativeServers: {
+                serverNames: ["github", "linear"],
+                ...(extra?.settingsServerNames === undefined
+                  ? {}
+                  : { settingsServerNames: extra.settingsServerNames }),
+                ...(extra?.cachedNativeServerNames === undefined
+                  ? {}
+                  : { cachedNativeServerNames: extra.cachedNativeServerNames }),
+                beginRegistration,
+              },
+            }),
       });
     }).pipe(Effect.provide(realQueryRunner));
 
@@ -723,46 +742,200 @@ describe("Scient connectors and provider-native MCP servers", () => {
     }),
   );
 
-  it.effect("withholds every connector when the CLI cannot list its servers", () =>
-    Effect.gen(function* () {
-      const sdk = yield* stubSdk();
-      sdk.mcpServerStatus.mockRejectedValue(new Error("mcp_status failed"));
-      const receipt = yield* makeReceipt;
+  it.effect(
+    "withholds only colliding cached/settings names when mcpServerStatus fails and registers the rest",
+    () =>
+      Effect.gen(function* () {
+        const sdk = yield* stubSdk();
+        sdk.mcpServerStatus.mockRejectedValue(new Error("mcp_status failed"));
+        const receipt = yield* makeReceipt;
 
-      yield* open(receipt.begin);
+        yield* open(receipt.begin, {
+          cwd: "/workspace/fallback-error",
+          settingsServerNames: ["github"],
+        });
 
-      // A plugin server named like a connector would be replaced by naming it.
-      assert.deepEqual(sdk.setMcpServers.mock.calls, [[{ scient: mcpServers.scient }]]);
-      assert.deepEqual(yield* receipt.current, {
-        delivered: [],
-        skipped: [
-          ["github", "native-servers-unknown"],
-          ["linear", "native-servers-unknown"],
-        ],
-      });
-    }),
+        assert.deepEqual(sdk.setMcpServers.mock.calls, [
+          [{ scient: mcpServers.scient, linear: mcpServers.linear }],
+        ]);
+        assert.deepEqual(yield* receipt.current, {
+          delivered: ["linear"],
+          skipped: [["github", "native-servers-unknown"]],
+        });
+      }),
   );
 
-  it.effect("withholds every connector when the CLI does not answer in time", () =>
-    Effect.gen(function* () {
-      const sdk = yield* stubSdk();
-      sdk.mcpServerStatus.mockImplementation(() => new Promise<never>(() => {}));
-      const receipt = yield* makeReceipt;
+  it.effect(
+    "withholds only colliding cached native names when mcpServerStatus times out and registers the rest",
+    () =>
+      Effect.gen(function* () {
+        const sdk = yield* stubSdk();
+        sdk.mcpServerStatus.mockImplementation(() => new Promise<never>(() => {}));
+        const receipt = yield* makeReceipt;
 
-      const opening = yield* open(receipt.begin).pipe(Effect.forkChild({ startImmediately: true }));
-      yield* TestClock.adjust(
-        Duration.subtract(
-          Duration.fromInputUnsafe(CLAUDE_NATIVE_MCP_DISCOVERY_TIMEOUT),
-          Duration.millis(1),
-        ),
-      );
-      assert.equal(sdk.setMcpServers.mock.calls.length, 0);
-      yield* TestClock.adjust("1 millis");
-      yield* Fiber.join(opening);
+        const opening = yield* open(receipt.begin, {
+          cwd: "/workspace/fallback-timeout",
+          cachedNativeServerNames: ["github"],
+        }).pipe(Effect.forkChild({ startImmediately: true }));
+        yield* TestClock.adjust(
+          Duration.subtract(
+            Duration.fromInputUnsafe(CLAUDE_NATIVE_MCP_DISCOVERY_TIMEOUT),
+            Duration.millis(1),
+          ),
+        );
+        assert.equal(sdk.setMcpServers.mock.calls.length, 0);
+        yield* TestClock.adjust("1 millis");
+        yield* Fiber.join(opening);
 
-      assert.deepEqual(sdk.setMcpServers.mock.calls, [[{ scient: mcpServers.scient }]]);
-      assert.deepEqual((yield* receipt.current).delivered, []);
-    }),
+        assert.deepEqual(sdk.setMcpServers.mock.calls, [
+          [{ scient: mcpServers.scient, linear: mcpServers.linear }],
+        ]);
+        assert.deepEqual(yield* receipt.current, {
+          delivered: ["linear"],
+          skipped: [["github", "native-servers-unknown"]],
+        });
+      }),
+  );
+
+  it.effect(
+    "remembers native .mcp.json servers from an earlier query so a later failed status probe never overwrites them",
+    () =>
+      Effect.gen(function* () {
+        const sdk = yield* stubSdk();
+        sdk.mcpServerStatus
+          .mockResolvedValueOnce(collision("github"))
+          .mockRejectedValueOnce(new Error("mcp_status failed"));
+        const receipt = yield* makeReceipt;
+
+        const runner = yield* ClaudeAgentSdkQueryRunner;
+        const openOnce = runner.open({
+          threadId,
+          providerSessionId: ProviderSessionId.make("session-native-collision"),
+          options: {
+            sessionId: "native-session-collision",
+            model: "claude-sonnet-4-6",
+            tools: [],
+            permissionMode: "default",
+            cwd: "/workspace/cached-dot-mcp",
+            mcpServers,
+          },
+          yieldToNativeServers: {
+            serverNames: ["github", "linear"],
+            beginRegistration: receipt.begin,
+          },
+        });
+
+        // First query succeeds and learns native server "github" for this cwd.
+        yield* openOnce;
+        assert.deepEqual(yield* receipt.current, {
+          delivered: ["linear"],
+          skipped: [["github", "name-collision"]],
+        });
+
+        // Second query fails mcpServerStatus; cached snapshot still withholds "github" and registers "linear".
+        yield* openOnce;
+        assert.deepEqual(sdk.setMcpServers.mock.calls, [
+          [{ scient: mcpServers.scient, linear: mcpServers.linear }],
+          [{ scient: mcpServers.scient, linear: mcpServers.linear }],
+        ]);
+        assert.deepEqual(yield* receipt.current, {
+          delivered: ["linear"],
+          skipped: [["github", "native-servers-unknown"]],
+        });
+      }).pipe(Effect.provide(realQueryRunner)),
+  );
+
+  it.effect(
+    "isolates fallback native-server cache across distinct provider instances sharing the same cwd",
+    () =>
+      Effect.gen(function* () {
+        const sdk = yield* stubSdk();
+        sdk.mcpServerStatus
+          .mockResolvedValueOnce(collision("github"))
+          .mockRejectedValueOnce(new Error("instance B probe failed"))
+          .mockRejectedValueOnce(new Error("instance A probe failed"));
+        const receiptA = yield* makeReceipt;
+        const receiptB = yield* makeReceipt;
+        const runner = yield* ClaudeAgentSdkQueryRunner;
+        const sharedCwd = "/workspace/shared-by-two-instances";
+
+        const openForInstance = (cacheScopeKey: string, beginRegistration: typeof receiptA.begin) =>
+          runner.open({
+            threadId,
+            providerSessionId: ProviderSessionId.make(`session-${cacheScopeKey}`),
+            options: {
+              sessionId: `native-session-${cacheScopeKey}`,
+              model: "claude-sonnet-4-6",
+              tools: [],
+              permissionMode: "default",
+              cwd: sharedCwd,
+              mcpServers,
+            },
+            yieldToNativeServers: {
+              serverNames: ["github", "linear"],
+              cacheScopeKey,
+              beginRegistration,
+            },
+          });
+
+        // Instance A succeeds and records native "github" for sharedCwd.
+        yield* openForInstance("claude-a:1", receiptA.begin);
+        assert.deepEqual(yield* receiptA.current, {
+          delivered: ["linear"],
+          skipped: [["github", "name-collision"]],
+        });
+
+        // Instance B in the same cwd has no cached snapshot and its first probe fails:
+        // A's cached "github" must NOT suppress B's deliverable "github" connector.
+        yield* openForInstance("claude-b:2", receiptB.begin);
+        assert.deepEqual(yield* receiptB.current, {
+          delivered: ["github", "linear"],
+          skipped: [],
+        });
+
+        // Instance A's own later failed probe STILL withholds A's cached "github".
+        yield* openForInstance("claude-a:1", receiptA.begin);
+        assert.deepEqual(yield* receiptA.current, {
+          delivered: ["linear"],
+          skipped: [["github", "native-servers-unknown"]],
+        });
+        assert.deepEqual(sdk.setMcpServers.mock.calls, [
+          [{ scient: mcpServers.scient, linear: mcpServers.linear }],
+          [mcpServers],
+          [{ scient: mcpServers.scient, linear: mcpServers.linear }],
+        ]);
+      }).pipe(Effect.provide(realQueryRunner)),
+  );
+
+  it.effect(
+    "records registration-failed beside native-servers-unknown when one non-colliding connector fails setMcpServers",
+    () =>
+      Effect.gen(function* () {
+        const sdk = yield* stubSdk();
+        sdk.mcpServerStatus.mockRejectedValue(new Error("mcp_status failed"));
+        sdk.setMcpServers.mockResolvedValue({
+          added: [],
+          removed: [],
+          errors: { linear: "connection refused" },
+        });
+        const receipt = yield* makeReceipt;
+
+        yield* open(receipt.begin, {
+          cwd: "/workspace/fallback-one-failed",
+          cachedNativeServerNames: ["github"],
+        });
+
+        assert.deepEqual(sdk.setMcpServers.mock.calls, [
+          [{ scient: mcpServers.scient, linear: mcpServers.linear }],
+        ]);
+        assert.deepEqual(yield* receipt.current, {
+          delivered: [],
+          skipped: [
+            ["github", "native-servers-unknown"],
+            ["linear", "registration-failed"],
+          ],
+        });
+      }),
   );
 
   it.effect("restores delivery once a later query lists the servers and registers them", () =>
@@ -771,12 +944,18 @@ describe("Scient connectors and provider-native MCP servers", () => {
       sdk.mcpServerStatus.mockRejectedValueOnce(new Error("mcp_status failed"));
       const receipt = yield* makeReceipt;
 
-      yield* open(receipt.begin);
-      assert.deepEqual((yield* receipt.current).delivered, []);
+      yield* open(receipt.begin, {
+        cwd: "/workspace/restore-after-fail",
+        cachedNativeServerNames: ["github"],
+      });
+      assert.deepEqual((yield* receipt.current).delivered, ["linear"]);
 
-      yield* open(receipt.begin);
+      yield* open(receipt.begin, {
+        cwd: "/workspace/restore-after-fail",
+        cachedNativeServerNames: ["github"],
+      });
       assert.deepEqual(sdk.setMcpServers.mock.calls, [
-        [{ scient: mcpServers.scient }],
+        [{ scient: mcpServers.scient, linear: mcpServers.linear }],
         [mcpServers],
       ]);
       assert.deepEqual(yield* receipt.current, { delivered: ["github", "linear"], skipped: [] });
@@ -788,7 +967,7 @@ describe("Scient connectors and provider-native MCP servers", () => {
       const sdk = yield* stubSdk();
       sdk.mcpServerStatus.mockRejectedValueOnce(new Error("mcp_status failed"));
       const receipt = yield* makeReceipt;
-      yield* open(receipt.begin);
+      yield* open(receipt.begin, { cachedNativeServerNames: ["github", "linear"] });
 
       const registration = gate<Registration>();
       sdk.setMcpServers.mockImplementationOnce(registration.wait);
@@ -808,7 +987,7 @@ describe("Scient connectors and provider-native MCP servers", () => {
       const sdk = yield* stubSdk();
       sdk.mcpServerStatus.mockRejectedValueOnce(new Error("mcp_status failed"));
       const receipt = yield* makeReceipt;
-      yield* open(receipt.begin);
+      yield* open(receipt.begin, { cachedNativeServerNames: ["github", "linear"] });
 
       // Recovery whose registration lists an error for one connector.
       sdk.setMcpServers.mockResolvedValueOnce({
