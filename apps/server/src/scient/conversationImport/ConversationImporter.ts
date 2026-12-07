@@ -70,7 +70,11 @@ export function conversationImportRecordCount(snapshot: ConversationSnapshotV1):
  * Reject received canonical content that decoding would discard; newer minor manifest-only
  * additions can still import with a warning.
  */
-export function conversationContentDigest(snapshot: ConversationSnapshotV1): Sha256Digest {
+export function conversationContentDigest(
+  snapshot: Omit<ConversationSnapshotV1, "contentDigest"> & {
+    readonly contentDigest?: Sha256Digest;
+  },
+): Sha256Digest {
   const { contentDigest: _contentDigest, captured: _captured, ...content } = snapshot;
   // Hashed as it is written, so a large snapshot is never copied into one string.
   const hash = NodeCrypto.createHash("sha256");
