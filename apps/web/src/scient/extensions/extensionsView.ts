@@ -162,6 +162,8 @@ export function connectorSourceLabel(
       return curated ? resolve(msg("Scient catalog")) : "MCP Registry";
     case "url":
       return resolve(curated ? msg("Scient catalog") : msg("Added by URL"));
+    case "catalog":
+      return resolve(msg("Scient catalog"));
     case "plugin":
       return resolve(msg`Plugin ${{ name: pluginName ?? source.pluginId }}`);
     case "local":
@@ -223,12 +225,12 @@ export function isCatalogOnlyEntry(entry: DiscoverEntry): boolean {
 }
 
 /**
- * What `connectors.add` targets for an entry's remote: registry entries by
- * name and version, curated-only entries by their URL.
+ * What `connectors.add` targets for an entry's remote: registry entries by name and version,
+ * curated-only entries by catalog name, whose address the server takes from its own catalog.
  */
 export function entryAddTarget(entry: DiscoverEntry, url: string): ConnectorAddInput["target"] {
   return isCatalogOnlyEntry(entry)
-    ? { type: "url", url }
+    ? { type: "catalog", name: entry.name, url }
     : { type: "registry", name: entry.name, version: entry.version, url };
 }
 
@@ -386,13 +388,10 @@ export function workspaceLabel(cwd: string): string {
   return parts.at(-1) ?? cwd;
 }
 
-const LOOPBACK_HOSTS: Readonly<Record<string, true>> = {
-  "127.0.0.1": true,
-  localhost: true,
-  "[::1]": true,
-};
-
-/** `https://…`, or plain `http://` only to a loopback host the user typed. */
+/**
+ * An http or https address. Which hosts may use plain http is the environment server's call: it
+ * resolves names where they run and allows local and private addresses the user typed.
+ */
 export function validateConnectorUrl(raw: string, resolve: MessageResolver = m): string | null {
   const value = raw.trim();
   if (value.length === 0) return resolve(msg("Enter the server URL."));
@@ -402,9 +401,8 @@ export function validateConnectorUrl(raw: string, resolve: MessageResolver = m):
   } catch {
     return resolve(msg("Enter a full URL, for example https://mcp.example.com/mcp."));
   }
-  if (url.protocol === "https:") return null;
-  if (url.protocol === "http:" && LOOPBACK_HOSTS[url.hostname] === true) return null;
-  return resolve(msg("Use an https:// URL. Plain http:// is allowed only for this computer."));
+  if (url.protocol === "https:" || url.protocol === "http:") return null;
+  return resolve(msg("Use an https:// URL, or http:// for a server on this computer or network."));
 }
 
 const HTTP_HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;

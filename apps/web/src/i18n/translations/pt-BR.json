@@ -23523,7 +23523,7 @@
   "ccc355cb72096481": "MCP Registry, executa localmente",
   "de988b69531b242c": "Digite a URL do servidor.",
   "77ffa0f6bbe9de36": "Digite uma URL completa, por exemplo https://mcp.example.com/mcp.",
-  "245b5c54d08a6d1e": "Use uma URL https://. http:// simples só é permitido para este computador.",
+  "313e3023c7f79a64": "Use uma URL https://, ou http:// para um servidor neste computador ou nesta rede.",
   "fc26b529b6610b95": "Digite o nome do cabeçalho.",
   "d1b845e30338ff7c": "Nomes de cabeçalho usam letras, dígitos e hifens.",
   "1ada89d872e6fabf": "Usa a própria conta do ChatGPT do Codex",

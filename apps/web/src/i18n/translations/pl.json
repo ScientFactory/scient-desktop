@@ -26020,7 +26020,7 @@
   "ccc355cb72096481": "Rejestr MCP, działa lokalnie",
   "de988b69531b242c": "Wpisz adres URL serwera.",
   "77ffa0f6bbe9de36": "Wpisz pełny adres URL, na przykład https://mcp.example.com/mcp.",
-  "245b5c54d08a6d1e": "Użyj adresu URL https://. Zwykłe http:// jest dozwolone tylko dla tego komputera.",
+  "313e3023c7f79a64": "Użyj adresu URL https:// albo http:// dla serwera na tym komputerze lub w tej sieci.",
   "fc26b529b6610b95": "Wpisz nazwę nagłówka.",
   "d1b845e30338ff7c": "Nazwy nagłówków mogą zawierać litery, cyfry i myślniki.",
   "1ada89d872e6fabf": "Używa własnego konta ChatGPT w Codex",

@@ -416,7 +416,7 @@ describe("curated connector setup", () => {
     await page.getByLabelText("Data Commons API key", { exact: true }).fill("synthetic-key");
     await submit();
     expect(state.add.mock.calls[0]?.[0].input).toMatchObject({
-      target: { type: "url", url: "https://api.example.com/mcp" },
+      target: { type: "catalog", name: "scient.curated/test", url: "https://api.example.com/mcp" },
       credential: {
         type: "entered",
         value: "synthetic-key",
@@ -449,7 +449,8 @@ describe("curated connector setup", () => {
     await address.fill("https://lab.mcp.benchling.com/mcp");
     await submit();
     expect(state.add.mock.calls[0]?.[0].input.target).toEqual({
-      type: "url",
+      type: "catalog",
+      name: "scient.curated/test",
       url: "https://lab.mcp.benchling.com/mcp",
     });
     expect(document.body.textContent).toContain("Sign in to Linear");

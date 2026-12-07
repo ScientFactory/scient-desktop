@@ -31,7 +31,12 @@ import {
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
-import { type ConnectorFetch, isConnectorEgressRejected } from "./ConnectorOutbound.ts";
+import {
+  checkConnectorUrl,
+  type ConnectorEgressPolicy,
+  type ConnectorFetch,
+  isConnectorEgressRejected,
+} from "./ConnectorOutbound.ts";
 import { isProtectableCredential } from "./ConnectorRedaction.ts";
 
 export const CONNECTOR_OAUTH_CALLBACK_PATH = "/oauth/connectors/callback";
@@ -343,6 +348,8 @@ export class ConnectorOAuthFlows {
     readonly callbackOrigin: string;
     readonly material: ConnectorOAuthMaterial;
     readonly fetch: ConnectorFetch;
+    /** The flow's egress policy, also applied to the page the browser opens. */
+    readonly policy: ConnectorEgressPolicy;
     readonly resourceMetadataUrl: URL | undefined;
     readonly scope: string | undefined;
   }): Promise<{ readonly authorizationUrl: string; readonly expiresAt: number }> {
@@ -464,7 +471,8 @@ export class ConnectorOAuthFlows {
     } catch (error) {
       throw classifyFailure(error, "Sign-in could not be started");
     }
-    if (authorizationUrl.protocol !== "https:" && authorizationUrl.protocol !== "http:") {
+    // The browser opens this page outside the socket guard, so it passes the same address rule.
+    if (isConnectorEgressRejected(checkConnectorUrl(authorizationUrl, input.policy))) {
       throw new ConnectorOAuthError({
         reason: "sign-in-failed",
         message: "The service returned an unusable sign-in page.",

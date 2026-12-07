@@ -23885,7 +23885,7 @@
   "ccc355cb72096481": "MCP Registry, läuft lokal",
   "de988b69531b242c": "Gib die Server-URL ein.",
   "77ffa0f6bbe9de36": "Gib eine vollständige URL ein, zum Beispiel https://mcp.example.com/mcp.",
-  "245b5c54d08a6d1e": "Verwende eine https://-URL. Einfaches http:// ist nur für diesen Computer erlaubt.",
+  "313e3023c7f79a64": "Verwende eine https://-URL oder http:// für einen Server auf diesem Computer oder in diesem Netzwerk.",
   "fc26b529b6610b95": "Gib den Header-Namen ein.",
   "d1b845e30338ff7c": "Header-Namen bestehen aus Buchstaben, Ziffern und Bindestrichen.",
   "1ada89d872e6fabf": "Verwendet das eigene ChatGPT-Konto von Codex",

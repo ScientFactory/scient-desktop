@@ -23544,7 +23544,7 @@
   "ccc355cb72096481": "Registre MCP, exécuté en local",
   "de988b69531b242c": "Saisissez l’URL du serveur.",
   "77ffa0f6bbe9de36": "Saisissez une URL complète, par exemple https://mcp.example.com/mcp.",
-  "245b5c54d08a6d1e": "Utilisez une URL https://. Le http:// simple n’est autorisé que pour cet ordinateur.",
+  "313e3023c7f79a64": "Utilisez une URL https://, ou http:// pour un serveur sur cet ordinateur ou ce réseau.",
   "fc26b529b6610b95": "Saisissez le nom de l’en-tête.",
   "d1b845e30338ff7c": "Les noms d’en-tête utilisent des lettres, des chiffres et des tirets.",
   "1ada89d872e6fabf": "Utilise le propre compte ChatGPT de Codex",

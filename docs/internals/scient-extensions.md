@@ -359,14 +359,25 @@ Synara's port-change breakage).
 All connector egress (probe, discovery, token, registration, revocation, proxy)
 uses one policy:
 
-- `https` only. The one exception is the exact loopback origin the user typed as
-  a connector address (never from the registry or a plugin); it never extends to
-  metadata, authorization-server or redirect URLs, even on another loopback port.
-- Every other host must resolve to globally routable unicast addresses, checked
-  inside the socket's DNS lookup (no rebinding window). IPv6 is allow-listed to
-  `2000::/3` minus special-use blocks; mapped and 6to4 addresses are judged by
-  their embedded IPv4 address; NAT64, ULA, link/site-local, Teredo and
-  documentation ranges are refused.
+- `https` to public hosts. The exception is the exact origin a user or agent
+  typed (`url` source; never the registry, a plugin, or the Scient catalog,
+  whose strict `catalog` source takes its address from the server's catalog).
+  Its class is pinned on the server before the first request and stored as
+  `addressClass`: `loopback` for `localhost` or a loopback literal, `private`
+  for an RFC 1918, `100.64/10` or ULA literal or a name whose every answer was
+  private or loopback, and `public` otherwise. A private or loopback origin may
+  use plain http. A record without a class is strict, except loopback syntax,
+  which keeps its exact origin.
+- Each socket lookup rechecks the answers against that class (no rebinding
+  window), so a public name never flips private and a private name that starts
+  resolving public is refused. Link-local, cloud metadata (`169.254.169.254`,
+  `fd00:ec2::254`) and other special-use ranges are refused even when typed.
+  IPv6 public space is `2000::/3` minus special-use blocks; mapped and 6to4
+  addresses are judged by their embedded IPv4 address.
+- URLs a connector supplies (metadata, authorization, token, redirects) get no
+  exception, except that a classified loopback connector's own OAuth flow may
+  use another port on the same host and scheme. MCP traffic and redirects never
+  do, and the browser's authorization page passes the same rule.
 - Only unauthenticated metadata `GET`s follow redirects (each hop re-checked).
   Credentialed or body-carrying requests (probe, token, registration,
   revocation, proxied MCP) never follow one, so no credential, code, verifier,

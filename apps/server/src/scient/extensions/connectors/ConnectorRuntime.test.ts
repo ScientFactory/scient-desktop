@@ -54,7 +54,11 @@ import {
 import { probeConnector } from "./ConnectorProbe.ts";
 import { GitHubSourceControlCredential } from "./GitHubSourceControlCredential.ts";
 import * as ConnectorProxyRoute from "./ConnectorProxyRoute.ts";
-import { bearerChallengeError, makeConnectorRuntime } from "./ConnectorRuntime.ts";
+import {
+  bearerChallengeError,
+  type ConnectorRuntimeOptions,
+  makeConnectorRuntime,
+} from "./ConnectorRuntime.ts";
 import { CONNECTOR_STATE_FILE } from "./ConnectorStateStore.ts";
 import type { RunTool } from "./PackageSource.ts";
 import type { ConnectorSessionsShape } from "../../accounts/connectorSessions.ts";
@@ -542,6 +546,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (
     readonly signInSessions?: ConnectorSessionsShape;
     /** Stands in for the network when a registry bundle is downloaded. */
     readonly bundleFetch?: ConnectorFetch;
+    readonly catalogServers?: ConnectorRuntimeOptions["catalogServers"];
     /** Stands in for npm and uv when a copy brings in a package's code. */
     readonly runTool?: RunTool;
     /** Told when a change reaches a connector's lock. */
@@ -563,6 +568,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (
     stateDir: config.stateDir,
     ...(options.signInSessions === undefined ? {} : { signInSessions: options.signInSessions }),
     ...(options.bundleFetch === undefined ? {} : { bundleFetch: options.bundleFetch }),
+    ...(options.catalogServers === undefined ? {} : { catalogServers: options.catalogServers }),
     ...(options.runTool === undefined ? {} : { runTool: options.runTool }),
     ...(options.onConnectorLock === undefined ? {} : { onConnectorLock: options.onConnectorLock }),
   }).pipe(
@@ -765,6 +771,43 @@ describe("connector probe", () => {
       expect(Exit.isFailure(registry)).toBe(true);
     }).pipe(Effect.provide(testLayer)),
   );
+
+  it.live("pins a typed address's class and keeps catalog entries strict", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        catalogServers: [
+          {
+            id: "lab",
+            displayName: "Lab",
+            tagline: "Lab",
+            description: "Lab",
+            url: `${vendor.base}/open/mcp`,
+            categories: [],
+            websiteUrl: "https://lab.test",
+            icon: "",
+          },
+        ],
+      });
+      yield* harness.runtime.add({ target: { type: "url", url: `${vendor.base}/open/mcp` } });
+      const stored = JSON.parse(
+        yield* Effect.promise(() => NodeFSP.readFile(harness.statePath, "utf8")),
+      ) as { connectors: ReadonlyArray<{ addressClass?: string }> };
+      expect(stored.connectors.map((record) => record.addressClass)).toEqual(["loopback"]);
+
+      // A catalog entry uses the catalog's own address, checked strictly, whatever URL is sent.
+      for (const url of [`${vendor.base}/open/mcp`, "https://elsewhere.test/mcp"]) {
+        const catalog = yield* Effect.exit(
+          harness.runtime.add({ target: { type: "catalog", name: "scient.curated/lab", url } }),
+        );
+        expect(Exit.isFailure(catalog), url).toBe(true);
+      }
+      const metadata = yield* Effect.flip(
+        harness.runtime.add({ target: { type: "url", url: "http://169.254.169.254/mcp" } }),
+      );
+      expect(metadata.message).toContain("link-local or cloud metadata");
+      expect((yield* harness.runtime.list()).connectors).toHaveLength(1);
+    }).pipe(Effect.provide(testLayer)),
+  );
 });
 
 describe("connector OAuth sign-in", () => {
@@ -828,19 +871,18 @@ describe("connector OAuth sign-in", () => {
       }).pipe(Effect.provide(testLayer)),
   );
 
-  it.live("never follows a typed loopback connector's metadata to another loopback origin", () =>
+  it.live("lets a typed loopback connector sign in through another port on the same host", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       const added = yield* harness.addSecure("/pivot/mcp");
-      // The metadata URL names another loopback port; the SDK may fall back to
-      // the connector's own origin, but the other origin is never contacted.
+      // The metadata names another port on the typed loopback host: its own sign-in server.
       yield* Effect.exit(
         harness.runtime.startSignIn({
           connectorId: added.connector.connectorId,
           callbackOrigin: CALLBACK_ORIGIN,
         }),
       );
-      expect(internalRequests).toEqual([]);
+      expect(internalRequests).toContain("GET /prm");
     }).pipe(Effect.provide(testLayer)),
   );
 

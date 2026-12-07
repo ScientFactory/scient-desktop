@@ -130,7 +130,7 @@ const agentAddTarget = (
       return { reason: `It connects with the user's GitHub account: ${onPage}` };
     return {
       target: entry.name.startsWith(CURATED_ONLY_PREFIX)
-        ? { type: "url", url: remote.url }
+        ? { type: "catalog", name: entry.name, url: remote.url }
         : { type: "registry", name: entry.name, version: entry.version, url: remote.url },
       ...(entry.apiKey !== undefined
         ? { needs: "key" as const }

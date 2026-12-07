@@ -22972,7 +22972,7 @@
   "ccc355cb72096481": "MCP Registry, körs lokalt",
   "de988b69531b242c": "Ange serverns URL.",
   "77ffa0f6bbe9de36": "Ange en fullständig URL, till exempel https://mcp.example.com/mcp.",
-  "245b5c54d08a6d1e": "Använd en https://-URL. Vanlig http:// tillåts bara för den här datorn.",
+  "313e3023c7f79a64": "Använd en https://-URL, eller http:// för en server på den här datorn eller i det här nätverket.",
   "fc26b529b6610b95": "Ange huvudets namn.",
   "d1b845e30338ff7c": "Huvudnamn består av bokstäver, siffror och bindestreck.",
   "1ada89d872e6fabf": "Använder Codex eget ChatGPT-konto",

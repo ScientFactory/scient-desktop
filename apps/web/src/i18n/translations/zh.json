@@ -18404,7 +18404,7 @@
   "ccc355cb72096481": "MCP Registry，本地运行",
   "de988b69531b242c": "请输入服务器 URL。",
   "77ffa0f6bbe9de36": "请输入完整的 URL，例如 https://mcp.example.com/mcp。",
-  "245b5c54d08a6d1e": "请使用 https:// URL。仅本机允许使用普通的 http://。",
+  "313e3023c7f79a64": "请使用 https:// URL；本机或本网络中的服务器也可使用 http://。",
   "fc26b529b6610b95": "请输入标头名称。",
   "d1b845e30338ff7c": "标头名称只能使用字母、数字和短横线。",
   "1ada89d872e6fabf": "使用 Codex 自己的 ChatGPT 账户",
