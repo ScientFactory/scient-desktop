@@ -22,6 +22,7 @@ import {
   fileIdentity,
   recheckRetainedFile,
   type RetainedMutationResult,
+  sameIdentity,
 } from "../workspace/RetainedFileMutation.ts";
 import {
   NATIVE_LEASE_FOLDER_LIMIT,
@@ -151,6 +152,10 @@ export class WorkspaceApplier extends Context.Service<
     ) => Effect.Effect<boolean, WorkspaceApplyError>;
   }
 >()("t3/scient/overleaf/WorkspaceApplier") {}
+/** One promise step of an apply; a rejection is the apply's error. */
+const applyStep = <A>(step: () => Promise<A>) =>
+  Effect.tryPromise({ try: step, catch: (cause) => new WorkspaceApplyError({ cause }) });
+
 export interface ApplierHooks {
   readonly at?: (
     point:
@@ -245,6 +250,9 @@ function storePlan(input: WorkspaceApplyPlan): StoredPlan {
     markerPaths: [...input.markerPaths],
   };
 }
+/** Every path a recorded plan names, as captured or as target. */
+const plannedNames = (plan: Pick<StoredPlan, "captured" | "target">) =>
+  new Set([...Object.keys(plan.captured), ...Object.keys(plan.target)]);
 function validatePlan(plan: StoredPlan) {
   for (const paths of [
     Object.keys(plan.base),
@@ -264,7 +272,7 @@ function validatePlan(plan: StoredPlan) {
   }
   if (total > 250 * 1024 * 1024) throw new Error("Manuscript exceeds the local apply budget.");
   const changed = new Set(
-    [...new Set([...Object.keys(plan.captured), ...Object.keys(plan.target)])].filter(
+    [...plannedNames(plan)].filter(
       (name) => ownValue(plan.captured, name) !== ownValue(plan.target, name)?.revision,
     ),
   );
@@ -379,23 +387,12 @@ async function attemptHasDurableMutation(
     if (record.phase === "done") return record.sourceMutation !== false;
     if (record.phase === "preparing" || record.phase === "prepared") return false;
     const published = await fileIdentity(record.target, helper);
-    if (
-      published &&
-      record.createStageIdentity &&
-      published.dev === record.createStageIdentity.dev &&
-      published.ino === record.createStageIdentity.ino
-    )
-      return true;
+    if (sameIdentity(published, record.createStageIdentity)) return true;
     const stage = await fileIdentity(
       NodePath.join(NodePath.dirname(record.target), record.createStageName),
       helper,
     );
-    return !(
-      stage &&
-      record.createStageIdentity &&
-      stage.dev === record.createStageIdentity.dev &&
-      stage.ino === record.createStageIdentity.ino
-    );
+    return !sameIdentity(stage, record.createStageIdentity);
   }
   if (record.phase === "done") return record.outcome !== "skipped";
   if (record.phase === "preparing") return false;
@@ -405,13 +402,7 @@ async function attemptHasDurableMutation(
   if ("originalSecurity" in record) {
     if (await fileIdentity(NodePath.join(directory, "retained"), helper)) return true;
     const target = await fileIdentity(record.destination ?? record.target, helper);
-    if (
-      target &&
-      record.stagedIdentity &&
-      target.dev === record.stagedIdentity.dev &&
-      target.ino === record.stagedIdentity.ino
-    )
-      return true;
+    if (sameIdentity(target, record.stagedIdentity)) return true;
     // A permission transition also needs recovery, even when A never left the public name.
     return record.sourceMutation === true;
   }
@@ -425,21 +416,9 @@ async function attemptHasDurableMutation(
   if (await fileIdentity(NodePath.join(directory, "retained"), helper)) return true;
   if (record.desired !== null) {
     const target = await fileIdentity(record.target, helper);
-    if (
-      target &&
-      record.stagedIdentity &&
-      target.dev === record.stagedIdentity.dev &&
-      target.ino === record.stagedIdentity.ino
-    )
-      return true;
+    if (sameIdentity(target, record.stagedIdentity)) return true;
     const slot = await fileIdentity(NodePath.join(directory, "slot"), helper);
-    if (
-      !record.stagedIdentity ||
-      !slot ||
-      slot.dev !== record.stagedIdentity.dev ||
-      slot.ino !== record.stagedIdentity.ino
-    )
-      return true;
+    if (!sameIdentity(slot, record.stagedIdentity)) return true;
   }
   return false;
 }
@@ -493,15 +472,12 @@ const makeEffect = Effect.fn("WorkspaceApplier.make")(function* (hooks: ApplierH
         const applicationRoot = yield* prepareDirectory(input.applicationDirectory);
         const directory = yield* prepareDirectory(NodePath.join(applicationRoot, input.id));
         const retentionDirectory = yield* prepareDirectory(NodePath.join(directory, "files"));
-        yield* Effect.tryPromise({
-          try: async () => {
-            const device = (await NodeFSP.stat(input.cwd)).dev;
-            for (const prepared of [applicationRoot, directory, retentionDirectory]) {
-              if ((await NodeFSP.stat(prepared)).dev !== device)
-                throw new Error("Apply retention must be on manuscript filesystem.");
-            }
-          },
-          catch: (cause) => new WorkspaceApplyError({ cause }),
+        yield* applyStep(async () => {
+          const device = (await NodeFSP.stat(input.cwd)).dev;
+          for (const prepared of [applicationRoot, directory, retentionDirectory]) {
+            if ((await NodeFSP.stat(prepared)).dev !== device)
+              throw new Error("Apply retention must be on manuscript filesystem.");
+          }
         });
         yield* files
           .registerRetainedFileHistory({ cwd: input.cwd, retentionDirectory })
@@ -511,133 +487,124 @@ const makeEffect = Effect.fn("WorkspaceApplier.make")(function* (hooks: ApplierH
           HostProcess.Platform.defaultValue() === "win32"
             ? yield* Effect.promise(() => nativeFilePublicationHelper(helperPath))
             : undefined;
-        const begin = yield* Effect.tryPromise({
-          try: async () => {
-            const cwd = await NodeFSP.realpath(input.cwd);
-            assertOverleafApplyPaths(
-              cwd,
-              input.applicationDirectory,
-              new Set([
-                ...(input.plan?.captured.keys() ?? []),
-                ...(input.plan?.target.keys() ?? []),
-              ]),
-              input.id,
-            );
-            const rootIdentity = await directoryIdentity(cwd, helper);
-            if ((await NodeFSP.stat(retentionDirectory)).dev !== (await NodeFSP.stat(cwd)).dev)
-              throw new Error("Apply retention must be on manuscript filesystem.");
-            const recordPath = NodePath.join(directory, "apply.json");
-            const intentPath = NodePath.join(directory, "plan.json");
-            let state: State;
-            const record = await NodeFSP.readFile(recordPath, "utf8").catch((e) => {
-              if (e.code !== "ENOENT") throw e;
-              return null;
-            });
-            let intentText = await NodeFSP.readFile(intentPath, "utf8").catch((e) => {
-              if (e.code !== "ENOENT") throw e;
-              return null;
-            });
-            const saved = record === null ? null : decodeSaved(record);
-            // Upgrade old draft records once, before any further local mutation.
-            if (saved?.version === 1) {
-              const legacy = saved;
-              validatePlan(legacy.plan);
-              const intent = {
-                version: 2 as const,
-                cwd: legacy.cwd,
-                rootIdentity: legacy.rootIdentity,
-                plan: legacy.plan,
-              };
-              const expected = encodeIntent(intent);
-              if (intentText !== null && intentText !== expected)
-                throw new Error("Legacy apply plan identity changed.");
-              if (intentText === null) {
-                await durableJson(intentPath, intent);
-                await hooks.at?.("plan-recorded");
+        const begin = yield* applyStep(async () => {
+          const cwd = await NodeFSP.realpath(input.cwd);
+          assertOverleafApplyPaths(
+            cwd,
+            input.applicationDirectory,
+            new Set([...(input.plan?.captured.keys() ?? []), ...(input.plan?.target.keys() ?? [])]),
+            input.id,
+          );
+          const rootIdentity = await directoryIdentity(cwd, helper);
+          if ((await NodeFSP.stat(retentionDirectory)).dev !== (await NodeFSP.stat(cwd)).dev)
+            throw new Error("Apply retention must be on manuscript filesystem.");
+          const recordPath = NodePath.join(directory, "apply.json");
+          const intentPath = NodePath.join(directory, "plan.json");
+          let state: State;
+          const record = await NodeFSP.readFile(recordPath, "utf8").catch((e) => {
+            if (e.code !== "ENOENT") throw e;
+            return null;
+          });
+          let intentText = await NodeFSP.readFile(intentPath, "utf8").catch((e) => {
+            if (e.code !== "ENOENT") throw e;
+            return null;
+          });
+          const saved = record === null ? null : decodeSaved(record);
+          // Upgrade old draft records once, before any further local mutation.
+          if (saved?.version === 1) {
+            const legacy = saved;
+            validatePlan(legacy.plan);
+            const intent = {
+              version: 2 as const,
+              cwd: legacy.cwd,
+              rootIdentity: legacy.rootIdentity,
+              plan: legacy.plan,
+            };
+            const expected = encodeIntent(intent);
+            if (intentText !== null && intentText !== expected)
+              throw new Error("Legacy apply plan identity changed.");
+            if (intentText === null) {
+              await durableJson(intentPath, intent);
+              await hooks.at?.("plan-recorded");
+            }
+            intentText = expected;
+            state = {
+              ...legacy,
+              version: 2,
+              intentRevision: bytesRevision(Buffer.from(intentText)),
+            };
+            await durableJson(recordPath, progress(state));
+          } else {
+            if (intentText === null) {
+              if (saved !== null) throw new Error("Missing durable apply intent.");
+              if (!input.plan) {
+                // Recovery of an apply that never recorded its plan. Every file
+                // mutation creates its record folder first, so an empty folder
+                // proves nothing was written: there is nothing to resume.
+                if ((await NodeFSP.readdir(retentionDirectory)).length === 0) return null;
+                throw new Error("Missing apply plan.");
               }
-              intentText = expected;
+              const plan = storePlan(input.plan);
+              validatePlan(plan);
+              const intent = { version: 2 as const, cwd, rootIdentity, plan };
+              await durableJson(intentPath, intent);
+              intentText = encodeIntent(intent);
+              await hooks.at?.("plan-recorded");
+            }
+            const intent = decodeIntent(intentText);
+            const intentRevision = bytesRevision(Buffer.from(intentText));
+            if (saved !== null) {
+              if (saved.intentRevision !== intentRevision)
+                throw new Error("Apply plan identity changed.");
+              state = { ...intent, ...saved };
+            } else {
+              // A crash between the immutable intent and initial progress is safe:
+              // no file mutation can start until both records have been synced.
               state = {
-                ...legacy,
-                version: 2,
-                intentRevision: bytesRevision(Buffer.from(intentText)),
+                ...intent,
+                intentRevision,
+                steps: {},
+                outcomes: intent.plan.units.map(() => "pending"),
+                phase: "applying",
+                nextBase: intent.plan.base,
               };
               await durableJson(recordPath, progress(state));
-            } else {
-              if (intentText === null) {
-                if (saved !== null) throw new Error("Missing durable apply intent.");
-                if (!input.plan) {
-                  // Recovery of an apply that never recorded its plan. Every file
-                  // mutation creates its record folder first, so an empty folder
-                  // proves nothing was written: there is nothing to resume.
-                  if ((await NodeFSP.readdir(retentionDirectory)).length === 0) return null;
-                  throw new Error("Missing apply plan.");
-                }
-                const plan = storePlan(input.plan);
-                validatePlan(plan);
-                const intent = { version: 2 as const, cwd, rootIdentity, plan };
-                await durableJson(intentPath, intent);
-                intentText = encodeIntent(intent);
-                await hooks.at?.("plan-recorded");
-              }
-              const intent = decodeIntent(intentText);
-              const intentRevision = bytesRevision(Buffer.from(intentText));
-              if (saved !== null) {
-                if (saved.intentRevision !== intentRevision)
-                  throw new Error("Apply plan identity changed.");
-                state = { ...intent, ...saved };
-              } else {
-                // A crash between the immutable intent and initial progress is safe:
-                // no file mutation can start until both records have been synced.
-                state = {
-                  ...intent,
-                  intentRevision,
-                  steps: {},
-                  outcomes: intent.plan.units.map(() => "pending"),
-                  phase: "applying",
-                  nextBase: intent.plan.base,
-                };
-                await durableJson(recordPath, progress(state));
-                await hooks.at?.("recorded");
-              }
+              await hooks.at?.("recorded");
             }
-            if (state.cwd !== cwd) throw new Error("Apply workspace binding changed.");
-            await assertRootBinding(cwd, state.rootIdentity, helper);
-            if (input.plan && encodePlan(storePlan(input.plan)) !== encodePlan(state.plan))
-              throw new Error("Apply id reused with a different plan.");
-            validatePlan(state.plan);
-            if (state.outcomes.length !== state.plan.units.length)
-              throw new Error("Invalid unit outcomes.");
-            if (state.phase === "applying" && Object.keys(state.steps).length === 0) {
-              // No local write has begun: stale capture means re-plan with zero mutations.
-              const records = await NodeFSP.readdir(retentionDirectory);
-              let captureBytes = 0;
-              if (records.length === 0)
-                for (const name of new Set([
-                  ...Object.keys(state.plan.captured),
-                  ...Object.keys(state.plan.target),
-                ])) {
-                  const stat = await NodeFSP.lstat(
-                    assertOverleafHostPath(NodePath.join(cwd, name)),
-                  ).catch((e) => {
-                    if (["ENOENT", "ENOTDIR"].includes(e.code)) return null;
-                    throw e;
-                  });
-                  if (stat?.isFile()) captureBytes += stat.size;
-                  if (captureBytes > 250 * 1024 * 1024)
-                    throw new Error("Capture exceeds local read budget.");
-                  if (
-                    (await settledRevision(cwd, name)) !==
-                    (ownValue(state.plan.captured, name) ?? null)
-                  ) {
-                    state = { ...state, phase: "replan" };
-                    await durableJson(recordPath, progress(state));
-                    break;
-                  }
+          }
+          if (state.cwd !== cwd) throw new Error("Apply workspace binding changed.");
+          await assertRootBinding(cwd, state.rootIdentity, helper);
+          if (input.plan && encodePlan(storePlan(input.plan)) !== encodePlan(state.plan))
+            throw new Error("Apply id reused with a different plan.");
+          validatePlan(state.plan);
+          if (state.outcomes.length !== state.plan.units.length)
+            throw new Error("Invalid unit outcomes.");
+          if (state.phase === "applying" && Object.keys(state.steps).length === 0) {
+            // No local write has begun: stale capture means re-plan with zero mutations.
+            const records = await NodeFSP.readdir(retentionDirectory);
+            let captureBytes = 0;
+            if (records.length === 0)
+              for (const name of plannedNames(state.plan)) {
+                const stat = await NodeFSP.lstat(
+                  assertOverleafHostPath(NodePath.join(cwd, name)),
+                ).catch((e) => {
+                  if (["ENOENT", "ENOTDIR"].includes(e.code)) return null;
+                  throw e;
+                });
+                if (stat?.isFile()) captureBytes += stat.size;
+                if (captureBytes > 250 * 1024 * 1024)
+                  throw new Error("Capture exceeds local read budget.");
+                if (
+                  (await settledRevision(cwd, name)) !==
+                  (ownValue(state.plan.captured, name) ?? null)
+                ) {
+                  state = { ...state, phase: "replan" };
+                  await durableJson(recordPath, progress(state));
+                  break;
                 }
-            }
-            return { state, recordPath, retentionDirectory };
-          },
-          catch: (cause) => new WorkspaceApplyError({ cause }),
+              }
+          }
+          return { state, recordPath, retentionDirectory };
         });
         if (begin === null)
           return {
@@ -657,15 +624,9 @@ const makeEffect = Effect.fn("WorkspaceApplier.make")(function* (hooks: ApplierH
           })
           .pipe(Effect.mapError((cause) => new WorkspaceApplyError({ cause })));
         let state = begin.state;
-        const save = () =>
-          Effect.tryPromise({
-            try: () => durableJson(begin.recordPath, progress(state)),
-            catch: (cause) => new WorkspaceApplyError({ cause }),
-          });
+        const save = () => applyStep(() => durableJson(begin.recordPath, progress(state)));
         // Every path the plan names, for the folders a peer guard may meet.
-        const planned = [
-          ...new Set([...Object.keys(state.plan.captured), ...Object.keys(state.plan.target)]),
-        ];
+        const planned = [...plannedNames(state.plan)];
         // Settle any step a crash left pending before deciding anything: settlement
         // checks each step's group, and a step left pending is otherwise replayed as
         // if it never started.
@@ -715,25 +676,14 @@ const makeEffect = Effect.fn("WorkspaceApplier.make")(function* (hooks: ApplierH
             };
             let failed = false;
             for (const name of ordered) {
-              const intact = yield* Effect.tryPromise({
-                try: destinationsIntact,
-                catch: (cause) => new WorkspaceApplyError({ cause }),
-              });
+              const intact = yield* applyStep(destinationsIntact);
               if (!intact) {
                 failed = true;
                 break;
               }
               if (ownValue(state.steps, name) === "done") continue;
-              yield* Effect.tryPromise({
-                try: () => hooks.at?.("before-step", name) ?? Promise.resolve(),
-                catch: (cause) => new WorkspaceApplyError({ cause }),
-              });
-              if (
-                !(yield* Effect.tryPromise({
-                  try: destinationsIntact,
-                  catch: (cause) => new WorkspaceApplyError({ cause }),
-                }))
-              ) {
+              yield* applyStep(() => hooks.at?.("before-step", name) ?? Promise.resolve());
+              if (!(yield* applyStep(destinationsIntact))) {
                 failed = true;
                 break;
               }
@@ -774,18 +724,16 @@ const makeEffect = Effect.fn("WorkspaceApplier.make")(function* (hooks: ApplierH
               // settlement after a crash before staging has no bytes to finish it. The
               // plan has them, so such a step is tried again under a new record, with
               // every check made afresh. A closed record is otherwise its receipt.
-              const attempts = yield* Effect.tryPromise({
-                try: () => stepAttempts(begin.retentionDirectory, index),
-                catch: (cause) => new WorkspaceApplyError({ cause }),
-              });
+              const attempts = yield* applyStep(() =>
+                stepAttempts(begin.retentionDirectory, index),
+              );
               const latest = attempts.at(-1);
               const closed =
                 latest === undefined
                   ? null
-                  : yield* Effect.tryPromise({
-                      try: () => readStepRecord(NodePath.join(begin.retentionDirectory, latest)),
-                      catch: (cause) => new WorkspaceApplyError({ cause }),
-                    });
+                  : yield* applyStep(() =>
+                      readStepRecord(NodePath.join(begin.retentionDirectory, latest)),
+                    );
               const unpublished =
                 closed?.version === 2 &&
                 closed.phase === "done" &&
@@ -814,10 +762,7 @@ const makeEffect = Effect.fn("WorkspaceApplier.make")(function* (hooks: ApplierH
                 Effect.map((result) => result.outcome),
                 Effect.mapError((cause) => new WorkspaceApplyError({ cause })),
               );
-              yield* Effect.tryPromise({
-                try: () => hooks.at?.("after-step", name) ?? Promise.resolve(),
-                catch: (cause) => new WorkspaceApplyError({ cause }),
-              });
+              yield* applyStep(() => hooks.at?.("after-step", name) ?? Promise.resolve());
               const nextState = { ...state };
               nextState.steps = Object.fromEntries([
                 ...Object.entries(state.steps),
@@ -825,26 +770,18 @@ const makeEffect = Effect.fn("WorkspaceApplier.make")(function* (hooks: ApplierH
               ]);
               state = nextState;
               yield* save();
-              yield* Effect.tryPromise({
-                try: () => hooks.at?.("step-recorded", name) ?? Promise.resolve(),
-                catch: (cause) => new WorkspaceApplyError({ cause }),
-              });
+              yield* applyStep(() => hooks.at?.("step-recorded", name) ?? Promise.resolve());
               if (outcome !== "done") {
                 failed = true;
                 break;
               }
             }
-            if (!failed)
-              failed = !(yield* Effect.tryPromise({
-                try: destinationsIntact,
-                catch: (cause) => new WorkspaceApplyError({ cause }),
-              }));
+            if (!failed) failed = !(yield* applyStep(destinationsIntact));
             const touched =
               failed &&
-              (yield* Effect.tryPromise({
-                try: () => unitHasDurableMutation(state, unit, begin.retentionDirectory, helper),
-                catch: (cause) => new WorkspaceApplyError({ cause }),
-              }));
+              (yield* applyStep(() =>
+                unitHasDurableMutation(state, unit, begin.retentionDirectory, helper),
+              ));
             const outcome = !failed ? "done" : touched ? "interrupted" : "skipped";
             const nextState = { ...state };
             nextState.outcomes = state.outcomes.map((old, index) =>
@@ -865,102 +802,91 @@ const makeEffect = Effect.fn("WorkspaceApplier.make")(function* (hooks: ApplierH
           });
           state = { ...state, nextBase: Object.fromEntries(next), phase: "complete" };
           yield* save();
-          yield* Effect.tryPromise({
-            try: () => hooks.at?.("base-recorded") ?? Promise.resolve(),
-            catch: (cause) => new WorkspaceApplyError({ cause }),
-          });
+          yield* applyStep(() => hooks.at?.("base-recorded") ?? Promise.resolve());
         }
         return yield* files
           .withSettledWorkspaceRead({ cwd: state.cwd }, () =>
-            Effect.tryPromise({
-              try: async (): Promise<WorkspaceApplyResult> => {
-                const retained: Array<
-                  RetainedMutationResult & { changed: boolean; relativePath: string }
-                > = [];
-                for (const [index, name] of state.plan.units.flat().entries())
-                  for (const attempt of await stepAttempts(begin.retentionDirectory, index)) {
-                    const directory = NodePath.join(begin.retentionDirectory, attempt);
-                    try {
-                      const record = decodeRetainedRecord(
-                        await NodeFSP.readFile(NodePath.join(directory, "record.json"), "utf8"),
-                      );
-                      for (const leaf of ["slot", "retained", "provisional"]) {
-                        const kept = NodePath.join(directory, leaf);
-                        const current = await fileRevision(kept);
-                        if (
-                          current !== null &&
-                          (leaf === "retained" ||
-                            record.stagedIdentity?.ino !==
-                              (await fileIdentity(kept, helper))?.ino ||
-                            record.stagedIdentity?.dev !==
-                              (await fileIdentity(kept, helper))?.dev ||
-                            current !== record.desired)
-                        ) {
-                          retained.push({
-                            relativePath: name,
-                            ...(await recheckRetainedFile(
-                              {
-                                outcome: record.outcome ?? "attention",
-                                recordDirectory: directory,
-                                retainedPath: kept,
-                                retainedRevision: current,
-                                retainedIdentity: null,
-                              },
-                              ownValue(state.plan.captured, name) ?? null,
-                            )),
-                          });
-                        }
-                      }
-                    } catch (e) {
-                      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-                    }
-                  }
-                await assertRootBinding(state.cwd, state.rootIdentity, helper);
-                let matchesTarget = true;
-                for (const name of new Set([
-                  ...Object.keys(state.plan.captured),
-                  ...Object.keys(state.plan.target),
-                ])) {
-                  if (
-                    (await revision(state.cwd, name)) !==
-                    (ownValue(state.plan.target, name)?.revision ?? null)
-                  )
-                    matchesTarget = false;
-                }
-                const markerPaths: string[] = [];
-                for (const name of state.plan.markerPaths) {
+            applyStep(async (): Promise<WorkspaceApplyResult> => {
+              const retained: Array<
+                RetainedMutationResult & { changed: boolean; relativePath: string }
+              > = [];
+              for (const [index, name] of state.plan.units.flat().entries())
+                for (const attempt of await stepAttempts(begin.retentionDirectory, index)) {
+                  const directory = NodePath.join(begin.retentionDirectory, attempt);
                   try {
-                    if (hasConflictMarkers(await readMarkerText(NodePath.join(state.cwd, name))))
-                      markerPaths.push(name);
+                    const record = decodeRetainedRecord(
+                      await NodeFSP.readFile(NodePath.join(directory, "record.json"), "utf8"),
+                    );
+                    for (const leaf of ["slot", "retained", "provisional"]) {
+                      const kept = NodePath.join(directory, leaf);
+                      const current = await fileRevision(kept);
+                      if (
+                        current !== null &&
+                        (leaf === "retained" ||
+                          record.stagedIdentity?.ino !== (await fileIdentity(kept, helper))?.ino ||
+                          record.stagedIdentity?.dev !== (await fileIdentity(kept, helper))?.dev ||
+                          current !== record.desired)
+                      ) {
+                        retained.push({
+                          relativePath: name,
+                          ...(await recheckRetainedFile(
+                            {
+                              outcome: record.outcome ?? "attention",
+                              recordDirectory: directory,
+                              retainedPath: kept,
+                              retainedRevision: current,
+                              retainedIdentity: null,
+                            },
+                            ownValue(state.plan.captured, name) ?? null,
+                          )),
+                        });
+                      }
+                    }
                   } catch (e) {
                     if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
                   }
                 }
-                const interrupted = state.plan.guards.filter(
-                  (_, i) => state.outcomes[i] === "interrupted",
-                );
-                return {
-                  outcome:
-                    state.phase === "replan"
-                      ? "replan"
-                      : state.outcomes.every((o) => o === "done") &&
-                          retained.every((r) => !r.changed) &&
-                          !markerPaths.length &&
-                          matchesTarget
-                        ? "complete"
-                        : "attention",
-                  base: new Map(Object.entries(state.nextBase)),
-                  interrupted,
-                  markerPaths,
-                  unitsDone: state.phase !== "replan" && state.outcomes.every((o) => o === "done"),
-                  retained,
-                  matchesTarget,
-                  stagingPaths: (await NodeFSP.readdir(state.cwd)).filter((name) =>
-                    name.startsWith(`.scient-overleaf-apply-${input.id}-`),
-                  ),
-                };
-              },
-              catch: (cause) => new WorkspaceApplyError({ cause }),
+              await assertRootBinding(state.cwd, state.rootIdentity, helper);
+              let matchesTarget = true;
+              for (const name of plannedNames(state.plan)) {
+                if (
+                  (await revision(state.cwd, name)) !==
+                  (ownValue(state.plan.target, name)?.revision ?? null)
+                )
+                  matchesTarget = false;
+              }
+              const markerPaths: string[] = [];
+              for (const name of state.plan.markerPaths) {
+                try {
+                  if (hasConflictMarkers(await readMarkerText(NodePath.join(state.cwd, name))))
+                    markerPaths.push(name);
+                } catch (e) {
+                  if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+                }
+              }
+              const interrupted = state.plan.guards.filter(
+                (_, i) => state.outcomes[i] === "interrupted",
+              );
+              return {
+                outcome:
+                  state.phase === "replan"
+                    ? "replan"
+                    : state.outcomes.every((o) => o === "done") &&
+                        retained.every((r) => !r.changed) &&
+                        !markerPaths.length &&
+                        matchesTarget
+                      ? "complete"
+                      : "attention",
+                base: new Map(Object.entries(state.nextBase)),
+                interrupted,
+                markerPaths,
+                unitsDone: state.phase !== "replan" && state.outcomes.every((o) => o === "done"),
+                retained,
+                matchesTarget,
+                stagingPaths: (await NodeFSP.readdir(state.cwd)).filter((name) =>
+                  name.startsWith(`.scient-overleaf-apply-${input.id}-`),
+                ),
+              };
             }),
           )
           .pipe(Effect.mapError((cause) => new WorkspaceApplyError({ cause })));
