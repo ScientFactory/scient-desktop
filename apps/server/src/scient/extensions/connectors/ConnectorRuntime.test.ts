@@ -32,6 +32,7 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import type * as Tracer from "effect/Tracer";
 import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpRouter } from "effect/http";
@@ -3791,9 +3792,13 @@ const fakeKeyAccounts = (
   let stalledLaunchRead:
     | { readonly arrived: () => void; readonly interrupted: () => void }
     | undefined;
-  /** The next revision read made in the named span waits for its release. */
+  /** The next revision read made inside every one of `spans` waits for its release. */
   let revisionHold:
-    | { readonly span: string; readonly arrived: () => void; readonly released: Promise<void> }
+    | {
+        readonly spans: ReadonlyArray<string>;
+        readonly arrived: () => void;
+        readonly released: Promise<void>;
+      }
     | undefined;
   const summaries = () =>
     [...keys].map(([accountId, key]) => ({
@@ -3817,10 +3822,19 @@ const fakeKeyAccounts = (
       const hold = revisionHold;
       if (hold === undefined) return current;
       return Effect.currentSpan.pipe(
-        Effect.map((span) => span.name),
-        Effect.orElseSucceed(() => undefined),
-        Effect.flatMap((span) => {
-          if (span !== hold.span || revisionHold !== hold) return current;
+        Effect.map((span) => {
+          const names = new Set<string>();
+          for (let at: Tracer.AnySpan | undefined = span; at?._tag === "Span";) {
+            names.add(at.name);
+            at = Option.getOrUndefined(at.parent);
+          }
+          return names;
+        }),
+        Effect.orElseSucceed(() => new Set<string>()),
+        Effect.flatMap((names) => {
+          if (revisionHold !== hold || !hold.spans.every((name) => names.has(name))) {
+            return current;
+          }
           revisionHold = undefined;
           hold.arrived();
           return Effect.promise(() => hold.released).pipe(Effect.andThen(current));
@@ -3893,6 +3907,16 @@ const fakeKeyAccounts = (
       opened = true;
     },
     /** Replaces (or, with undefined, removes) the key as the next read of it is under way. */
+    /** Replaces the first key now. */
+    changeKey: (value: string) => replaceKey(value)(),
+    /** Saves a key for another service, as the user might while a connector runs. */
+    saveUnrelated: () => {
+      revision += 1;
+      keys.set(AccountId.make(`acc_unrelated${String(++next).padStart(4, "0")}`), {
+        name: "Another service",
+        value: "unrelated-key",
+      });
+    },
     changeDuringNextRead: (value: string | undefined) => {
       duringNextRead = replaceKey(value);
     },
@@ -3907,11 +3931,11 @@ const fakeKeyAccounts = (
       stalledLaunchRead = { arrived: arrived.resolve, interrupted: interrupted.resolve };
       return { arrived: arrived.promise, interrupted: interrupted.promise };
     },
-    /** Holds the next binding-revision read made in `span` until `release`. */
-    holdRevisionIn: (span: string) => {
+    /** Holds the next binding-revision read made inside all of `spans` until `release`. */
+    holdRevisionIn: (spans: ReadonlyArray<string>) => {
       const arrived = Promise.withResolvers<void>();
       const released = Promise.withResolvers<void>();
-      revisionHold = { span, arrived: arrived.resolve, released: released.promise };
+      revisionHold = { spans, arrived: arrived.resolve, released: released.promise };
       return { arrived: arrived.promise, release: released.resolve };
     },
   };
@@ -6239,7 +6263,7 @@ const addGatedConnector = Effect.fn("addGatedConnector")(function* (
   harness: Harness,
   gate: { readonly base: string },
   mode: GateMode,
-  options: { readonly notifyOnStart?: boolean } = {},
+  options: { readonly notifyOnStart?: boolean; readonly keyed?: boolean } = {},
 ) {
   const folder = NodePath.join(harness.config.stateDir, "..");
   const script = NodePath.join(folder, "gated.mjs");
@@ -6349,7 +6373,13 @@ rl.on("line", async (line) => {
   });
   const added = yield* harness.runtime.add({
     displayName: "Gated",
-    target: { type: "local-command", command: process.execPath, args: [script], environment: [] },
+    target: {
+      type: "local-command",
+      command: process.execPath,
+      args: [script],
+      environment:
+        options.keyed === true ? [{ name: "GATED_KEY", value: "key-A", secret: true }] : [],
+    },
   });
   harness.delivered.add(added.connector.connectorId);
   return {
@@ -8413,6 +8443,55 @@ describe("bounded discovery: cache identity, scope, pages and ownership", () => 
     }).pipe(Effect.provide(testLayer)),
   );
 
+  it.live("keeps a slow connector's catalog when another service's key is saved", () =>
+    Effect.gen(function* () {
+      const gate = yield* childGate();
+      const signals = startSignals();
+      const accounts = fakeKeyAccounts();
+      const harness = yield* makeHarness({
+        ...settings,
+        onStartSettled: signals.hook,
+        onLocalEvent: signals.local,
+      }).pipe(Effect.provide(accounts.layer));
+      const gated = yield* addGatedConnector(harness, gate, "hold-init");
+      const { open } = client(harness, gated.connectorId);
+      expect((yield* open("first", initialize(1))).message).toMatchObject(unavailable);
+      yield* gate.release;
+      yield* signals.next("warm");
+      yield* gate.hold;
+      accounts.saveUnrelated();
+      // regression: any Accounts change sent this keyless connector back to a cold start.
+      expect((yield* open("later", initialize(2))).message).toMatchObject(real);
+      expect(yield* gated.spawns).toBe(1);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("keeps a keyed connector's catalog until its own key changes, not another's", () =>
+    Effect.gen(function* () {
+      const gate = yield* childGate();
+      const signals = startSignals();
+      const accounts = fakeKeyAccounts();
+      const harness = yield* makeHarness({
+        ...settings,
+        onStartSettled: signals.hook,
+        onLocalEvent: signals.local,
+      }).pipe(Effect.provide(accounts.layer));
+      const keyed = yield* addKeyedGatedBundle(harness, gate);
+      const { open } = client(harness, keyed.connectorId);
+      const served = { result: { serverInfo: { name: "keyed" } } };
+      expect((yield* open("first", initialize(1))).message).toMatchObject(unavailable);
+      yield* gate.release;
+      yield* signals.next("warm");
+      yield* gate.hold;
+      accounts.saveUnrelated();
+      // regression: another service's key retired the catalog made with this one's unchanged key.
+      expect((yield* open("later", initialize(2))).message).toMatchObject(served);
+      // Its own key replaced: the catalog made with the old one is not served again.
+      accounts.changeKey("key-B");
+      expect((yield* open("rotated", initialize(3))).message).toMatchObject(unavailable);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
   it.live("keeps a slow start's catalog when Accounts opened while it ran", () =>
     Effect.gen(function* () {
       const gate = yield* childGate();
@@ -9220,7 +9299,7 @@ describe("bounded discovery: binding scope, key snapshots, outcomes and handoffs
     }).pipe(Effect.provide(testLayer)),
   );
 
-  it.live("forwards a call when the program's tools change after its attach was checked", () =>
+  it.live("forwards a call when the program's tools change as its attach publishes them", () =>
     Effect.gen(function* () {
       const gate = yield* childGate();
       const signals = startSignals();
@@ -9230,23 +9309,27 @@ describe("bounded discovery: binding scope, key snapshots, outcomes and handoffs
         onStartSettled: signals.hook,
         onLocalEvent: signals.local,
       }).pipe(Effect.provide(accounts.layer));
-      const gated = yield* addGatedConnector(harness, gate, "hold-init");
+      // Keyed, so publishing its catalog reads Accounts.
+      const gated = yield* addGatedConnector(harness, gate, "hold-init", { keyed: true });
       yield* gated.setVariant("announce-idle");
       const { open, send } = client(harness, gated.connectorId);
       expect((yield* open("first", initialize(1))).message).toMatchObject(unavailable);
       yield* gate.release;
       yield* signals.next("warm");
       const asking = yield* open("asking", initialize(2));
-      // The call adopts the ready program, whose catalog passes; the next spare waits to start.
-      const spare = accounts.holdRevisionIn("ConnectorRuntime.startSpare");
+      // The call adopts the ready program; publishing its catalog waits on its key check.
+      const publishing = accounts.holdRevisionIn([
+        "ConnectorRuntime.attachProgram",
+        "ConnectorRuntime.cacheDiscovery",
+      ]);
       const calling = yield* send("asking", asking.session, callPing(3, "fresh")).pipe(
         Effect.forkChild,
       );
-      yield* Effect.promise(() => spare.arrived);
+      yield* Effect.promise(() => publishing.arrived);
       // Meanwhile the program says its tools changed.
       yield* gated.setVariant("announce-now");
       yield* signals.next("tools-changed");
-      spare.release();
+      publishing.release();
       // regression: the catalog from before the change ruled out the tool it now offers. The
       // program's own announcement comes first on the call's stream.
       expect(yield* Fiber.join(calling)).toMatchObject([

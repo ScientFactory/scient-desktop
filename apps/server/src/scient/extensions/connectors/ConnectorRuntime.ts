@@ -280,7 +280,7 @@ interface BackgroundStart {
   readonly changed: Deferred.Deferred<void>;
   /** The initialize it was started with; only an identical one may adopt it. */
   readonly handshake: string | undefined;
-  /** What it was started under, for publishing what it lists; publication may fill in Accounts. */
+  /** What it was started under, for publishing what it lists; publication adds its keys. */
   stamp?: DiscoveryStamp | undefined;
 }
 
@@ -288,9 +288,12 @@ interface BackgroundStart {
 interface DiscoveryStamp {
   readonly generation: number;
   readonly config: string;
-  /** Accounts' binding revision: a key or sign-in changed, switched off or removed retires it. */
-  readonly accountRevision: number | undefined;
   readonly epoch: number;
+  /**
+   * Its program's own keys (the copy's key stamp), from publication on: only a change to this
+   * connector's keys or sign-in retires it, not another service's.
+   */
+  readonly keyStamp?: string | undefined;
 }
 
 /** Canonical JSON: equal values give equal text whatever their key order. */
@@ -1228,31 +1231,26 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
   const catalogEpoch = (connectorId: string) => catalogEpochs.get(connectorId) ?? 0;
   const configOf = (record: ConnectorRecord) =>
     canonicalJson({ local: record.local, authRevision: record.authRevision });
-  const stampFor = (record: ConnectorRecord) =>
-    accountsBindingRevision.pipe(
-      Effect.map((accountRevision): DiscoveryStamp => ({
-        generation: discoveryHealthGeneration(record.connectorId),
-        config: configOf(record),
-        accountRevision,
-        epoch: catalogEpoch(record.connectorId),
-      })),
-    );
+  const stampFor = (record: ConnectorRecord): DiscoveryStamp => ({
+    generation: discoveryHealthGeneration(record.connectorId),
+    config: configOf(record),
+    epoch: catalogEpoch(record.connectorId),
+  });
   /** Whether the connector here is still what the stamp says: config, health, catalog and keys. */
   const stampHolds = Effect.fn("ConnectorRuntime.stampHolds")(function* (
     stamp: DiscoveryStamp,
     record: ConnectorRecord,
     location: ConnectorForwardRequest["location"],
   ) {
-    const accountRevision = yield* accountsBindingRevision;
     const moved = [
       ...(stamp.generation === discoveryHealthGeneration(record.connectorId) ? [] : ["health"]),
       ...(stamp.config === configOf(record) ? [] : ["config"]),
       ...(stamp.epoch === catalogEpoch(record.connectorId) ? [] : ["catalog"]),
-      ...(accountRevision === stamp.accountRevision ? [] : ["accounts"]),
     ];
+    // Its program's own key values against this connector's keys in Accounts now.
     if (
       moved.length === 0 &&
-      !(yield* localConnectors.stillAuthorized(record, location, "latest"))
+      !(yield* localConnectors.stillAuthorized(record, location, stamp.keyStamp))
     ) {
       moved.push("keys");
     }
@@ -1294,8 +1292,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
   });
   /**
    * Publishes what a program said, if its stamp still holds and its catalog is whole, and returns
-   * the stamp it was kept under. A start begun before Accounts opened takes the revision its
-   * program's keys are checked under.
+   * the stamp it was kept under, now naming the keys that program started with.
    */
   const cacheDiscovery = Effect.fn("ConnectorRuntime.cacheDiscovery")(function* (
     key: string,
@@ -1308,15 +1305,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     program: string,
   ) {
     const copy = localHost.copies(record.connectorId).find((running) => running.id === program);
-    // Read before the keys are checked: a change after it leaves the stamp behind.
-    const accountRevision = yield* accountsBindingRevision;
-    const kept = stamp.accountRevision === undefined ? { ...stamp, accountRevision } : stamp;
+    // What it keeps answers for the keys its program started with, judged on every read.
+    const kept = copy === undefined ? undefined : { ...stamp, keyStamp: copy.keyStamp };
     // A later page's cursor belongs to the program that issued it, so only a whole catalog serves.
     // The epoch is read again after the asynchronous checks: a change during them is not missed.
     if (
       !isCompleteCatalog(catalog) ||
-      copy === undefined ||
-      !(yield* localConnectors.stillAuthorized(record, location, copy.keyStamp)) ||
+      kept === undefined ||
       !(yield* stampHolds(kept, record, location)) ||
       kept.epoch !== catalogEpoch(record.connectorId)
     ) {
@@ -2153,7 +2148,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     >,
   ) {
     if (startsFor(detached.startKey).length > 0) return;
-    const stamp = yield* stampFor(record);
+    const stamp = stampFor(record);
     const spare: BackgroundStart = {
       connectorId: record.connectorId,
       key: detached.startKey,
@@ -2241,7 +2236,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     detached: DetachedSession,
     held: { upstreamSessionId?: string | undefined },
   ) {
-    const stamp = yield* stampFor(record);
+    const stamp = stampFor(record);
     let program: AttachedProgram | undefined;
     yield* retireStaleStarts(detached.startKey, record, detached.location);
     // Selected and claimed in one synchronous step with interruption masked, so no other attach
@@ -5092,7 +5087,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             : `${record.displayName} timed out while starting.`;
         const startedAt = now();
         /** What this request's start begins under, for publishing what the program lists. */
-        const startStamp = record.local === undefined ? undefined : yield* stampFor(record);
+        const startStamp = record.local === undefined ? undefined : stampFor(record);
 
         const stopUpstream = (sessionToStop: string | undefined, message: string) => {
           if (sessionToStop === undefined) return Effect.void;
