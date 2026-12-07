@@ -294,6 +294,21 @@ export function attachPdfOcrFind(input: {
     return -1;
   };
 
+  /** Repaints the page's matches and any newly selected page's, then the match count. */
+  const notifyMatches = (index: number, reselectedPage: number) => {
+    input.eventBus.dispatch("updatetextlayermatches", { source: controller, pageIndex: index });
+    if (reselectedPage !== -1) {
+      input.eventBus.dispatch("updatetextlayermatches", {
+        source: controller,
+        pageIndex: reselectedPage,
+      });
+    }
+    input.eventBus.dispatch("updatefindmatchescount", {
+      source: controller,
+      matchesCount: matchesCount(controller),
+    });
+  };
+
   const merge = (index: number, text: PageFindText, state: FindQueryState | null) => {
     controller._pageContents[index] = text.content;
     controller._pageDiffs[index] = text.diffs;
@@ -322,17 +337,7 @@ export function attachPdfOcrFind(input: {
     )
       controller._offset.matchIdx = last >= 0 ? last : null;
     if (!controller.highlightMatches) return;
-    input.eventBus.dispatch("updatetextlayermatches", { source: controller, pageIndex: index });
-    if (reselectedPage !== -1) {
-      input.eventBus.dispatch("updatetextlayermatches", {
-        source: controller,
-        pageIndex: reselectedPage,
-      });
-    }
-    input.eventBus.dispatch("updatefindmatchescount", {
-      source: controller,
-      matchesCount: matchesCount(controller),
-    });
+    notifyMatches(index, reselectedPage);
     // Nothing was found before: the first late match is selected, as a typed query would be.
     if (
       text.matches.length > 0 &&
@@ -415,19 +420,7 @@ export function attachPdfOcrFind(input: {
     if (selectedEvicted) reselectedPage = reselectOffPage(index);
     else if (controller._offset.pageIdx === index) controller._offset.matchIdx = null;
 
-    if (controller.highlightMatches) {
-      input.eventBus.dispatch("updatetextlayermatches", { source: controller, pageIndex: index });
-      if (reselectedPage !== -1) {
-        input.eventBus.dispatch("updatetextlayermatches", {
-          source: controller,
-          pageIndex: reselectedPage,
-        });
-      }
-      input.eventBus.dispatch("updatefindmatchescount", {
-        source: controller,
-        matchesCount: matchesCount(controller),
-      });
-    }
+    if (controller.highlightMatches) notifyMatches(index, reselectedPage);
   };
 
   const restoreNative = async (page: number, current: number) => {
