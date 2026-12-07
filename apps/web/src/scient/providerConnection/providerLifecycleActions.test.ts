@@ -6,10 +6,11 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { updateCodexRuntime } from "./codexLifecycleActions";
+import { updateManagedOrExternalProviderRuntime } from "./providerLifecycleActions";
 import type { ProviderLifecycleController } from "./useProviderLifecycleController";
 
 const INSTANCE_ID = ProviderInstanceId.make("codex");
+const NO_UPDATE = "No Codex update is currently available.";
 const provider = (patch: Partial<ServerProvider> = {}): ServerProvider => ({
   instanceId: INSTANCE_ID,
   driver: ProviderDriverKind.make("codex"),
@@ -57,7 +58,7 @@ function controller(overrides: Partial<ProviderLifecycleController> = {}) {
   } satisfies ProviderLifecycleController;
 }
 
-describe("Codex lifecycle actions", () => {
+describe("updateManagedOrExternalProviderRuntime", () => {
   it("routes a managed update through the reviewed runtime plan", async () => {
     const lifecycle = controller();
     const managed = provider({
@@ -78,7 +79,7 @@ describe("Codex lifecycle actions", () => {
       },
     });
 
-    await updateCodexRuntime(lifecycle, managed);
+    await updateManagedOrExternalProviderRuntime(lifecycle, managed, NO_UPDATE);
 
     expect(lifecycle.planRuntime).toHaveBeenCalledTimes(1);
     expect(lifecycle.planRuntime).toHaveBeenCalledWith("update");
@@ -89,7 +90,7 @@ describe("Codex lifecycle actions", () => {
 
   it("preserves T3's updater for an external installation", async () => {
     const lifecycle = controller();
-    await updateCodexRuntime(
+    await updateManagedOrExternalProviderRuntime(
       lifecycle,
       provider({
         versionAdvisory: {
@@ -102,6 +103,7 @@ describe("Codex lifecycle actions", () => {
           message: "Update available.",
         },
       }),
+      NO_UPDATE,
     );
 
     expect(lifecycle.updateExternalRuntime).toHaveBeenCalledOnce();
@@ -137,9 +139,13 @@ describe("Codex lifecycle actions", () => {
       },
     });
 
-    await expect(updateCodexRuntime(lifecycle, managedWithStaleExternalAdvisory)).rejects.toThrow(
-      "No Codex update is currently available.",
-    );
+    await expect(
+      updateManagedOrExternalProviderRuntime(
+        lifecycle,
+        managedWithStaleExternalAdvisory,
+        NO_UPDATE,
+      ),
+    ).rejects.toThrow(NO_UPDATE);
 
     expect(lifecycle.updateExternalRuntime).not.toHaveBeenCalled();
     expect(lifecycle.planRuntime).not.toHaveBeenCalled();

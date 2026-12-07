@@ -30,17 +30,13 @@ import {
   AssistedSetupUpdateStatus,
   ProviderSetupIcon,
 } from "./AssistedProviderSetup";
-import {
-  cancelAntigravitySignIn,
-  startAntigravitySignIn,
-  startReviewedAntigravityRuntimeAction,
-  updateAntigravityRuntime,
-} from "./antigravityLifecycleActions";
+import { startAntigravitySignIn, updateAntigravityRuntime } from "./antigravityLifecycleActions";
 import {
   externalProviderUpdate,
   externalProviderUpdateProgress,
   providerUpdateIssue,
   providerUpdateOffer,
+  startReviewedProviderRuntimeAction,
 } from "./providerLifecycleActions";
 import {
   cancelRuntimeActionLabel,
@@ -314,7 +310,7 @@ export function AntigravityInlineSetup(props: {
   };
 
   const runtimeAction = async (action: "install" | "repair") => {
-    const provider = await startReviewedAntigravityRuntimeAction(props.controller, action);
+    const provider = await startReviewedProviderRuntimeAction(props.controller, action);
     if (
       action === "repair" &&
       provider.connection?.runtime?.operation?.action === "repair" &&
@@ -334,7 +330,7 @@ export function AntigravityInlineSetup(props: {
     signInInvocation.current = null;
     return activeConnectionOperation
       ? run("cancel-sign-in", () =>
-          cancelAntigravitySignIn(props.controller, activeConnectionOperation.operationId),
+          props.controller.cancelConnection(activeConnectionOperation.operationId),
         )
       : Promise.resolve();
   };

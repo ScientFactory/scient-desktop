@@ -22,15 +22,12 @@ import {
   ProviderSetupIcon,
 } from "./AssistedProviderSetup";
 import {
-  startClaudeSignIn,
-  startReviewedClaudeRuntimeAction,
-  updateClaudeRuntime,
-} from "./claudeLifecycleActions";
-import {
   externalProviderUpdate,
   externalProviderUpdateProgress,
   providerUpdateIssue,
   providerUpdateOffer,
+  startReviewedProviderRuntimeAction,
+  updateManagedOrExternalProviderRuntime,
 } from "./providerLifecycleActions";
 import {
   cancelRuntimeActionLabel,
@@ -167,7 +164,7 @@ export function ClaudeInlineSetup(props: {
     let actionFailure: { readonly cause: unknown } | undefined;
     try {
       try {
-        await startReviewedClaudeRuntimeAction(props.controller, "install");
+        await startReviewedProviderRuntimeAction(props.controller, "install");
       } catch (error) {
         setLocalError(providerLifecycleFailureMessage(error, gt`Scient could not install Claude.`));
       }
@@ -184,7 +181,11 @@ export function ClaudeInlineSetup(props: {
     let actionFailure: { readonly cause: unknown } | undefined;
     try {
       try {
-        await updateClaudeRuntime(props.controller, props.provider);
+        await updateManagedOrExternalProviderRuntime(
+          props.controller,
+          props.provider,
+          "No Claude update is currently available.",
+        );
       } catch (error) {
         setLocalError(providerLifecycleFailureMessage(error, gt`Scient could not update Claude.`));
       }
@@ -201,7 +202,7 @@ export function ClaudeInlineSetup(props: {
     let actionFailure: { readonly cause: unknown } | undefined;
     try {
       try {
-        const provider = await startReviewedClaudeRuntimeAction(props.controller, "repair");
+        const provider = await startReviewedProviderRuntimeAction(props.controller, "repair");
         if (
           provider.connection?.runtime?.operation?.action === "repair" &&
           provider.connection.runtime.operation.status === "succeeded"
@@ -245,7 +246,10 @@ export function ClaudeInlineSetup(props: {
     let actionFailure: { readonly cause: unknown } | undefined;
     try {
       try {
-        await startClaudeSignIn(props.controller, method);
+        // Claude Code owns the primary browser launch. Opening the captured URL here
+        // as well can create two identical tabs. The active setup view retains the
+        // validated URL as an explicit "Reopen browser" recovery action.
+        await props.controller.startConnection(method);
       } catch (error) {
         setLocalError(
           providerLifecycleFailureMessage(error, gt`Scient could not start Claude sign in.`),

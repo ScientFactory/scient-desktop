@@ -27,16 +27,12 @@ import {
   ProviderSetupIcon,
 } from "./AssistedProviderSetup";
 import {
-  startCodexBrowserSignIn,
-  startCodexDeviceSignIn,
-  startReviewedCodexRuntimeAction,
-  updateCodexRuntime,
-} from "./codexLifecycleActions";
-import {
   externalProviderUpdate,
   externalProviderUpdateProgress,
   providerUpdateIssue,
   providerUpdateOffer,
+  startReviewedProviderRuntimeAction,
+  updateManagedOrExternalProviderRuntime,
 } from "./providerLifecycleActions";
 import { ProviderAccountManagementLink } from "./ProviderAccountManagementLink";
 import {
@@ -160,7 +156,7 @@ export function CodexInlineSetup(props: {
     let actionFailure: { readonly cause: unknown } | undefined;
     try {
       try {
-        await startReviewedCodexRuntimeAction(props.controller, "install");
+        await startReviewedProviderRuntimeAction(props.controller, "install");
       } catch (error) {
         setLocalError(providerLifecycleFailureMessage(error, gt`Scient could not install Codex.`));
       }
@@ -177,7 +173,11 @@ export function CodexInlineSetup(props: {
     let actionFailure: { readonly cause: unknown } | undefined;
     try {
       try {
-        await updateCodexRuntime(props.controller, props.provider);
+        await updateManagedOrExternalProviderRuntime(
+          props.controller,
+          props.provider,
+          "No Codex update is currently available.",
+        );
       } catch (error) {
         setLocalError(providerLifecycleFailureMessage(error, gt`Scient could not update Codex.`));
       }
@@ -194,7 +194,7 @@ export function CodexInlineSetup(props: {
     let actionFailure: { readonly cause: unknown } | undefined;
     try {
       try {
-        const provider = await startReviewedCodexRuntimeAction(props.controller, "repair");
+        const provider = await startReviewedProviderRuntimeAction(props.controller, "repair");
         if (
           provider.connection?.runtime?.operation?.action === "repair" &&
           provider.connection.runtime.operation.status === "succeeded"
@@ -238,11 +238,8 @@ export function CodexInlineSetup(props: {
     let actionFailure: { readonly cause: unknown } | undefined;
     try {
       try {
-        if (method === "codex_device_code") {
-          await startCodexDeviceSignIn(props.controller);
-        } else {
-          await startCodexBrowserSignIn(props.controller);
-        }
+        // The controller opens the sign-in page for the client that started it.
+        await props.controller.startConnection(method);
       } catch (error) {
         setLocalError(
           providerLifecycleFailureMessage(error, gt`Scient could not start Codex sign in.`),
@@ -604,7 +601,7 @@ export function CodexInlineSetup(props: {
     let actionFailure: { readonly cause: unknown } | undefined;
     try {
       try {
-        await startReviewedCodexRuntimeAction(props.controller, "install");
+        await startReviewedProviderRuntimeAction(props.controller, "install");
       } catch (error) {
         setLocalError(
           providerLifecycleFailureMessage(error, gt`Scient could not switch to managed Codex.`),

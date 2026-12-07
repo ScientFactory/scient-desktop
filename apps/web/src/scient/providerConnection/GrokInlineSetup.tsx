@@ -27,13 +27,13 @@ import {
   AssistedSetupUpdateStatus,
   ProviderSetupIcon,
 } from "./AssistedProviderSetup";
-import { startGrokSignIn, startReviewedGrokRuntimeAction } from "./grokLifecycleActions";
 import { ProviderAuthorizationCodeDisclosure } from "./ProviderAuthorizationCodeForm";
 import {
   externalProviderUpdate,
   externalProviderUpdateProgress,
   providerUpdateIssue,
   providerUpdateOffer,
+  startReviewedProviderRuntimeAction,
   updateManagedOrExternalProviderRuntime,
 } from "./providerLifecycleActions";
 import { resolveProviderRuntimeForPresentation } from "./ProviderRuntimeSection";
@@ -186,7 +186,7 @@ export function GrokInlineSetup(props: {
   };
 
   const runtimeAction = async (action: "install" | "repair") => {
-    const provider = await startReviewedGrokRuntimeAction(props.controller, action);
+    const provider = await startReviewedProviderRuntimeAction(props.controller, action);
     setLocalRuntime(provider.connection?.runtime ?? null);
     if (
       action === "repair" &&
@@ -205,6 +205,13 @@ export function GrokInlineSetup(props: {
     );
     setLocalRuntime(provider.connection?.runtime ?? null);
   };
+
+  // Grok owns browser launch for both official account flows. Scient exposes
+  // the returned URL only as a manual fallback while the operation is active.
+  const signIn = (method: "grok_account" | "grok_device_code", reauthenticate = false) =>
+    run(method === "grok_device_code" ? "device-sign-in" : "sign-in", () =>
+      props.controller.startConnection(method, reauthenticate ? "reauthenticate" : "connect"),
+    );
 
   const cancelConnection = () =>
     activeConnectionOperation
@@ -462,13 +469,7 @@ export function GrokInlineSetup(props: {
           trailing={props.accountAction}
         />
         <AssistedSetupActions>
-          <Button
-            onClick={() =>
-              void run("sign-in", () => startGrokSignIn(props.controller, "grok_account", true))
-            }
-            size="sm"
-            variant="ghost-muted"
-          >
+          <Button onClick={() => void signIn("grok_account", true)} size="sm" variant="ghost-muted">
             <ExternalLinkIcon aria-hidden /> <T>Use a Grok subscription</T>
           </Button>
         </AssistedSetupActions>
@@ -512,18 +513,12 @@ export function GrokInlineSetup(props: {
         title={signInError ? gt`Grok sign-in didn’t finish` : gt`Sign in required`}
       />
       <AssistedSetupActions>
-        <Button
-          onClick={() =>
-            void run("device-sign-in", () => startGrokSignIn(props.controller, "grok_device_code"))
-          }
-          size="sm"
-          variant="ghost-muted"
-        >
+        <Button onClick={() => void signIn("grok_device_code")} size="sm" variant="ghost-muted">
           <T>Use device code</T>
         </Button>
         <Button
           aria-label={signInError ? gt`Try again to sign in to Grok` : undefined}
-          onClick={() => void run("sign-in", () => startGrokSignIn(props.controller))}
+          onClick={() => void signIn("grok_account")}
           size="sm"
           variant="ghost-primary"
         >
