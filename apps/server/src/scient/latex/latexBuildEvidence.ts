@@ -70,6 +70,18 @@ export const PublishedLatexBuildEvidence = Schema.Struct({
 });
 export type PublishedLatexBuildEvidence = typeof PublishedLatexBuildEvidence.Type;
 
+/** A real content hash, as opposed to one of the missing/unverified/oversize markers. */
+const isHashed = (item: LatexDependencyEvidence): boolean => /^[a-f0-9]{64}$/u.test(item.sha256);
+
+/** The dependency set or any dependency's content differs between the two snapshots. */
+function dependenciesDiffer(before: LatexBuildEvidence, after: LatexBuildEvidence): boolean {
+  const prior = new Map(before.dependencies.map((item) => [item.path, item.sha256]));
+  return (
+    before.dependencies.length !== after.dependencies.length ||
+    after.dependencies.some((item) => prior.get(item.path) !== item.sha256)
+  );
+}
+
 /** Current-source export requires stable inputs across the compile, not merely a post-build stat. */
 export function latexVisualSourceRevisions(
   before: LatexBuildEvidence,
@@ -77,11 +89,7 @@ export function latexVisualSourceRevisions(
 ): Readonly<Record<string, string>> {
   if (before.truncated || after.truncated) return {};
   const prior = new Map(before.dependencies.map((item) => [item.path, item.sha256]));
-  if (
-    after.dependencies.some(
-      (item) => prior.get(item.path) !== item.sha256 || !/^[a-f0-9]{64}$/u.test(item.sha256),
-    )
-  )
+  if (after.dependencies.some((item) => prior.get(item.path) !== item.sha256 || !isHashed(item)))
     return {};
   return Object.fromEntries(
     after.dependencies
@@ -101,13 +109,9 @@ export function latexVisualNeedsRequalification(
   after: LatexBuildEvidence,
 ): boolean {
   if (after.truncated) return false;
-  if (!after.dependencies.every((item) => /^[a-f0-9]{64}$/u.test(item.sha256))) return false;
+  if (!after.dependencies.every(isHashed)) return false;
   if (before.truncated) return true;
-  const prior = new Map(before.dependencies.map((item) => [item.path, item.sha256]));
-  return (
-    before.dependencies.length !== after.dependencies.length ||
-    after.dependencies.some((item) => prior.get(item.path) !== item.sha256)
-  );
+  return dependenciesDiffer(before, after);
 }
 
 /** A definite source-set or content change observed across one engine run. */
@@ -116,16 +120,8 @@ export function latexBuildInputsChangedDuringCompile(
   after: LatexBuildEvidence,
 ): boolean {
   if (before.truncated || after.truncated) return false;
-  if (
-    !before.dependencies.every((item) => /^[a-f0-9]{64}$/u.test(item.sha256)) ||
-    !after.dependencies.every((item) => /^[a-f0-9]{64}$/u.test(item.sha256))
-  )
-    return false;
-  const prior = new Map(before.dependencies.map((item) => [item.path, item.sha256]));
-  return (
-    before.dependencies.length !== after.dependencies.length ||
-    after.dependencies.some((item) => prior.get(item.path) !== item.sha256)
-  );
+  if (!before.dependencies.every(isHashed) || !after.dependencies.every(isHashed)) return false;
+  return dependenciesDiffer(before, after);
 }
 
 const PublishedEvidenceJson = Schema.fromJsonString(PublishedLatexBuildEvidence);
