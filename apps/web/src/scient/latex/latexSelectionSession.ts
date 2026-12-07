@@ -1,22 +1,17 @@
 import { isLatexEditingMenuEvent } from "./latexContextEvents";
 
-export type LatexSelectionCommand =
-  | "selectionExpand"
-  | "selectionScopeExpand"
-  | "selectionShrink"
-  | "enterScope"
-  | "leaveParentBefore"
-  | "leaveParentAfter";
+const LATEX_SELECTION_COMMANDS = [
+  "selectionExpand",
+  "selectionScopeExpand",
+  "selectionShrink",
+  "enterScope",
+  "leaveParentBefore",
+  "leaveParentAfter",
+] as const;
+export type LatexSelectionCommand = (typeof LATEX_SELECTION_COMMANDS)[number];
 export function latexSelectionCommand(id: string): LatexSelectionCommand | null {
   const command = id.replace(/^latex\./u, "");
-  return [
-    "selectionExpand",
-    "selectionScopeExpand",
-    "selectionShrink",
-    "enterScope",
-    "leaveParentBefore",
-    "leaveParentAfter",
-  ].includes(command)
+  return (LATEX_SELECTION_COMMANDS as readonly string[]).includes(command)
     ? (command as LatexSelectionCommand)
     : null;
 }
@@ -39,7 +34,6 @@ export interface LatexSelectionSnapshot {
   readonly emptyScopes?: () => readonly DOMRect[];
   /** The other vacant slots while editing, marked lighter than the current scope. */
   readonly vacantScopes?: () => readonly DOMRect[];
-  readonly scopePadding?: number;
   readonly selection: () => readonly DOMRect[];
   readonly caret?: () => readonly DOMRect[];
   /** False means the surface paints its selection even while a menu owns focus. */
@@ -216,12 +210,7 @@ function paint() {
     overlay.replaceChildren();
     return;
   }
-  const boxes = (
-    rects: readonly DOMRect[],
-    kind: string,
-    scopePadding = snapshot.scopePadding,
-    vacant = false,
-  ) =>
+  const boxes = (rects: readonly DOMRect[], kind: string, scopePadding?: number, vacant = false) =>
     rects.flatMap((rect) => {
       const padding =
         kind === "scient-latex-scope-outline"
