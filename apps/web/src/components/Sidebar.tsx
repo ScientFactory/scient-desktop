@@ -163,6 +163,7 @@ import {
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 // SCIENT-FORK:START — threads without a project start from the scratch project.
 import { useScratchProject } from "../hooks/useScratchProject";
+import { isProjectlessDraft } from "../scient/sidebar/projectlessDraft";
 // SCIENT-FORK:END
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
@@ -2323,8 +2324,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       !Object.entries(store.draftThreadsByThreadKey).some(
         ([draftKey, session]) =>
           session.promotedTo == null &&
-          // SCIENT-FORK: projectless drafts do not count toward the empty state.
-          session.projectId !== null &&
+          // SCIENT-FORK: projectless (scratch project) drafts do not count toward the empty state.
+          !isProjectlessDraft(session, projectByKey) &&
           (scopedProjectKeys === null ||
             scopedProjectKeys.has(`${session.environmentId}:${session.projectId}`)) &&
           (draftTerminalLabel(session, draftTerminalLabels) !== null ||
