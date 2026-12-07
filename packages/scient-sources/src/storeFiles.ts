@@ -80,6 +80,11 @@ export async function snapshot(
   }
 }
 
+/** Whether anything is at the path, a link or folder included. */
+export async function pathExists(filePath: string): Promise<boolean> {
+  return (await snapshot(filePath)) !== "missing";
+}
+
 export async function readBoundedJson<S extends Schema.ConstraintDecoder<unknown>>(
   filePath: string,
   maximumBytes: number,

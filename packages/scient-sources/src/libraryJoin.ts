@@ -76,6 +76,7 @@ import {
   atomicWriteJson,
   hashFile,
   isNodeError,
+  pathExists,
   readBoundedJson,
   replaceFileAtomically,
   snapshot,
@@ -805,10 +806,6 @@ async function readParts(directory: string): Promise<ReadonlyArray<JoinPart>> {
   return parts;
 }
 
-async function exists(path: string): Promise<boolean> {
-  return (await snapshot(path)) !== "missing";
-}
-
 /**
  * Writes a file with these bytes, replacing one of that name. The caller holds the Library's
  * lock, as every writer of these files does; a flushed temporary file is renamed into place, so
@@ -820,7 +817,7 @@ async function writeUnderLock(path: string, bytes: Uint8Array): Promise<void> {
 }
 
 async function createUnderLock(path: string, bytes: Uint8Array): Promise<boolean> {
-  if (await exists(path)) return false;
+  if (await pathExists(path)) return false;
   await writeUnderLock(path, bytes);
   return true;
 }
@@ -831,8 +828,8 @@ async function copyPdf(
   to: string,
   sha256: string,
 ): Promise<"copied" | "here" | "missing"> {
-  if (await exists(to)) return "here";
-  if (!(await exists(from))) return "missing";
+  if (await pathExists(to)) return "here";
+  if (!(await pathExists(from))) return "missing";
   await NodeFSP.mkdir(NodePath.dirname(to), { recursive: true });
   const temporary = `${to}.tmp-${NodeCrypto.randomUUID()}`;
   const hash = NodeCrypto.createHash("sha256");
@@ -1030,10 +1027,10 @@ async function addSource(input: {
   const id = record.sourceId;
   assertSafeIdentifier(id, "Source ID");
   const recordPath = NodePath.join(libraryRoot, "records", `${id}.json`);
-  if (await exists(recordPath)) return "it is here now";
+  if (await pathExists(recordPath)) return "it is here now";
   if (
-    (await exists(NodePath.join(libraryRoot, "trash", `${id}.json`))) ||
-    (await exists(NodePath.join(libraryRoot, "deleted", `${id}.json`)))
+    (await pathExists(NodePath.join(libraryRoot, "trash", `${id}.json`))) ||
+    (await pathExists(NodePath.join(libraryRoot, "deleted", `${id}.json`)))
   ) {
     return "it was removed here";
   }
@@ -1073,7 +1070,7 @@ async function addSource(input: {
     const ourPdf = sourceAttachmentAbsolutePath(library, attachment);
     const theirs = theirHighlights.get(attachment.sha256) ?? null;
     const ours = annotationPath(libraryRoot, attachment.sha256);
-    if (await exists(ourPdf)) {
+    if (await pathExists(ourPdf)) {
       // The PDF is here already: its highlights stay as this Library has them.
       const mine = await fileBytes(ours);
       if (theirs && (!mine || !mine.equals(theirs))) highlightsKept = true;
@@ -1140,7 +1137,7 @@ async function settleStopped(
       ? await otherDecisions(source.root).catch(() => null)
       : null;
   const present = (sourceId: string) =>
-    exists(NodePath.join(libraryRoot, "records", `${sourceId}.json`));
+    pathExists(NodePath.join(libraryRoot, "records", `${sourceId}.json`));
   await withScientLibraryLock(libraryRoot, async () => {
     for (const part of await readParts(directory)) {
       if (part.state === "done") continue;
@@ -1154,7 +1151,7 @@ async function settleStopped(
         const name = `${planned.sourceId}.json`;
         const anywhere = await Promise.all(
           ["records", "trash", "deleted"].map((folder) =>
-            exists(NodePath.join(libraryRoot, folder, name)),
+            pathExists(NodePath.join(libraryRoot, folder, name)),
           ),
         );
         if (!anywhere.some(Boolean)) {
@@ -1344,7 +1341,7 @@ export async function joinScientLibrary(input: {
   const libraryRoot = await NodeFSP.realpath(input.library.root);
   const library = scientLibraryLocation(libraryRoot);
   const present = (sourceId: string) =>
-    exists(NodePath.join(libraryRoot, "records", `${sourceId}.json`));
+    pathExists(NodePath.join(libraryRoot, "records", `${sourceId}.json`));
   const joined = await oneAtATime(libraryRoot, async (): Promise<ScientLibraryJoinResult> => {
     // Holding the lifetime lock: any join still marked running stopped part way.
     for (const joinId of await unfinishedJoins(libraryRoot)) {
@@ -1748,7 +1745,7 @@ export async function listScientLibraryJoins(
       // A part that never finished: what of it is here is what it added.
       for (const planned of part.sources) {
         const path = NodePath.join(libraryRoot, "records", `${planned.sourceId}.json`);
-        if (await exists(path)) added += 1;
+        if (await pathExists(path)) added += 1;
       }
     }
     joins.push({
@@ -1796,7 +1793,7 @@ async function sideOf(record: ScientSourceRecord, root: string): Promise<ScientL
       record.attachments.map(async (attachment) => ({
         sha256: attachment.sha256,
         fileName: attachment.fileName,
-        available: await exists(sourceAttachmentAbsolutePath(location, attachment)),
+        available: await pathExists(sourceAttachmentAbsolutePath(location, attachment)),
       })),
     ),
   };
@@ -2076,7 +2073,7 @@ export async function takeFromScientLibraryJoin(input: {
   const { take } = input;
 
   return withScientLibraryLock(libraryRoot, async (): Promise<ScientLibraryJoinTaken> => {
-    if (await exists(takenPath)) return { outcome: "already" };
+    if (await pathExists(takenPath)) return { outcome: "already" };
     const standing = standingOf(theirs, await localState(library));
     const done = async (sourceId: string): Promise<ScientLibraryJoinTaken> => {
       await atomicWriteJson(
@@ -2116,7 +2113,7 @@ export async function takeFromScientLibraryJoin(input: {
       if (!(await decisionsAsListed(otherFolder))) return { outcome: "unavailable" };
       const decisions = await otherDecisions(otherRoot);
       const present = (sourceId: string) =>
-        exists(NodePath.join(libraryRoot, "records", `${sourceId}.json`));
+        pathExists(NodePath.join(libraryRoot, "records", `${sourceId}.json`));
       const arrived = await addSource({
         libraryRoot,
         otherRoot,
