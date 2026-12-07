@@ -6886,6 +6886,10 @@ rl.on("line", (line) => {
             instructions: expect.stringContaining("timed out while starting"),
           },
         });
+        // Its start is pending, so the session's next add would meet the empty server again.
+        expect(
+          yield* harness.runtime.sessionDiscoveryState!("provider-session-a", gated.connectorId),
+        ).toBe("cooldown");
         // Meanwhile another session gets the empty server, not a second start.
         expect(
           yield* readJson(
@@ -6898,9 +6902,10 @@ rl.on("line", (line) => {
         expect(yield* gated.spawns).toBe(1);
 
         yield* gate.release;
+        // The program is ready for the next add of this handshake.
         yield* eventually(
           harness.runtime.sessionDiscoveryState!("provider-session-a", gated.connectorId),
-          (state) => state === "retry",
+          (state) => state === "warm",
         );
         // regression: the start was torn down at the deadline, so no session ever got its tools.
         const adopted = yield* harness.proxy(gated.connectorId, initialize(3), {
@@ -6949,7 +6954,7 @@ rl.on("line", (line) => {
           .pipe(Effect.map((listed) => listed.connectors[0]?.local?.running));
         const spareReady = eventually(
           harness.runtime.sessionDiscoveryState!("slow-1", gated.connectorId),
-          (state) => state === "retry",
+          (state) => state === "warm",
         );
         const open = Effect.fn("open")(function* (providerSessionId: string, id: number) {
           const answer = yield* harness.forward(gated.connectorId, initialize(id), {
@@ -7046,7 +7051,7 @@ rl.on("line", (line) => {
       const ready = (providerSessionId: string) =>
         eventually(
           harness.runtime.sessionDiscoveryState!(providerSessionId, gated.connectorId),
-          (state) => state === "retry",
+          (state) => state === "warm",
         );
       const unavailable = { result: { serverInfo: { name: "scient-connector-unavailable" } } };
       const real = { result: { serverInfo: { name: "gated" } } };

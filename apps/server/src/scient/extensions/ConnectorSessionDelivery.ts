@@ -326,7 +326,7 @@ export const make = Effect.gen(function* () {
   /** Reads broker discovery recovery state for one connector in a provider session. */
   const discoveryStateFor = (credential: {
     readonly providerSessionId: string;
-  }): ((connectorId: string) => Effect.Effect<"ok" | "cooldown" | "retry">) => {
+  }): ((connectorId: string) => Effect.Effect<"ok" | "warm" | "retry" | "cooldown">) => {
     const readState = Option.isSome(runtime) ? runtime.value.sessionDiscoveryState : undefined;
     if (readState === undefined) return () => Effect.succeed("ok");
     return (connectorId) => readState(credential.providerSessionId, connectorId);

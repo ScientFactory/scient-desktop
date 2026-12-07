@@ -233,14 +233,14 @@ export interface ConnectorRuntimeShape {
     providerSessionId: string,
   ) => Effect.Effect<ReadonlyArray<string>>;
   /**
-   * Discovery recovery state for one connector in one provider session:
-   * `"ok"` means healthy/untried, `"cooldown"` means still cooling down, and `"retry"` means
-   * this session previously got an empty synthetic server and cooldown/health has now cleared.
+   * Discovery recovery state for one connector in one provider session, which got an empty
+   * synthetic server unless `"ok"`: `"warm"` means a started program is ready for its next
+   * initialize, `"retry"` that a cold start may follow, `"cooldown"` that a start is pending or failed.
    */
   readonly sessionDiscoveryState?: (
     providerSessionId: string,
     connectorId: string,
-  ) => Effect.Effect<"ok" | "cooldown" | "retry">;
+  ) => Effect.Effect<"ok" | "warm" | "retry" | "cooldown">;
   /** Agents: a connector (or the template) copied into the chat's folder to change. */
   readonly copyForAgent: (input: {
     readonly workingFolder: string;

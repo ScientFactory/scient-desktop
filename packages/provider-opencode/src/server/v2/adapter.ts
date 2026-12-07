@@ -5344,11 +5344,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
               const discovery = yield* readDiscoveryState(connector.serverName);
               // The broker answers an empty server until cooldown ends; its existing entry stays.
               if (discovery === "cooldown") continue;
-              const held = state.mcp.some((entry) => mcpEntryKey(entry) === mcpEntryKey(connector));
+              const key = mcpEntryKey(connector);
+              // A fallback entry is removed before its add, which is then a fresh one.
+              const held =
+                !fallbackMcp.has(key) && state.mcp.some((entry) => mcpEntryKey(entry) === key);
+              // Warm: a started program waits at the broker for its next add.
+              const warm = discovery === "warm";
               // Recovering: the broker restarted it, or its last add failed or met the fallback.
-              const recovering = discovery === "retry" || slowMcp.has(connector.url);
+              const recovering = !warm && (discovery === "retry" || slowMcp.has(connector.url));
               const known = mcpAddMillis.has(connector.url) || mcpReAddMillis.has(connector.url);
-              const tier = recovering ? 2 : known ? 0 : 1;
+              const tier = recovering ? 2 : known || warm ? 0 : 1;
               const measured = held
                 ? (mcpReAddMillis.get(connector.url) ?? CONNECTOR_READD_ESTIMATE_MS)
                 : (mcpAddMillis.get(connector.url) ?? CONNECTOR_FIRST_ADD_ESTIMATE_MS);

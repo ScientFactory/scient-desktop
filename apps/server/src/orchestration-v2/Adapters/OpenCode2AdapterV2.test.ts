@@ -4230,7 +4230,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       beginConnectorRegistration?: Effect.Effect<McpConnectorRegistrationReporter>,
       readConnectorDiscoveryState?: (
         connectorId: string,
-      ) => Effect.Effect<"ok" | "cooldown" | "retry">,
+      ) => Effect.Effect<"ok" | "warm" | "retry" | "cooldown">,
     ) =>
       Effect.gen(function* () {
         const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
@@ -5124,6 +5124,103 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           clock.timing = true;
           const second = yield* clock.runTurn(runtime, reopened);
           assert.deepEqual(second.sent, ["t3", "alpha", "beta", "wiki", "slow"]);
+          assert.isAtMost(second.promptAfterMs, 5_000);
+          clock.timing = false;
+          yield* runtime.unloadThread!({ providerThread: reopened });
+        }).pipe(Effect.scoped),
+    );
+
+    it.effect(
+      "reconnects a warm connector in the next thread before a recovering hanging one",
+      () =>
+        Effect.gen(function* () {
+          const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+          const names = ["hang", "slow", "alpha", "beta"] as const;
+          const discovery = new Map<string, "ok" | "warm" | "retry" | "cooldown">();
+          yield* setConnectors(
+            names.map((name) => connector(name, name)),
+            undefined,
+            (connectorId) =>
+              Effect.sync(() => discovery.get(connectorId.replace("connector-", "")) ?? "ok"),
+          );
+          yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+          // Both outlast the broker's bound in the first thread and get the empty fallback.
+          let slowWarm = false;
+          const clock = yield* makeAddClock(
+            (name) =>
+              name === "t3"
+                ? 500
+                : name === "hang"
+                  ? 3_500
+                  : name === "slow"
+                    ? slowWarm
+                      ? 300
+                      : 3_500
+                    : 200,
+            (name) => {
+              if (name === "hang" || name === "slow") {
+                discovery.set(name, slowWarm && name === "slow" ? "ok" : "cooldown");
+              }
+            },
+          );
+          const permissions = [
+            out("session.update", {
+              sessionID: SESSION,
+              permissions: [...t3Rules, ...names.map((name) => allowed(connectorServer(name)))],
+            }),
+            reply("session.update", null),
+          ];
+          const t3Add = [add(server, "http://127.0.0.1:3773/mcp"), reply("mcp.add", null)];
+          const firstSent = ["hang", "slow"];
+          const secondSent = ["slow", "alpha", "beta"];
+          const { runtime, thread } = yield* resumed(
+            [
+              ...permissions,
+              ...t3Add,
+              ...firstSent.flatMap(addTimedConnector),
+              ...turn,
+              ...removeServers([server, ...firstSent.map(connectorServer)]),
+              out("session.get", { sessionID: SESSION }),
+              replyData("session.get", sessionInfo()),
+              ...noOpenRequests,
+              ...shellRecovery245,
+              ...permissions,
+              // slow's broker program finished starting, so it goes first; hang is left over.
+              ...t3Add,
+              ...secondSent.flatMap(addTimedConnector),
+              out("session.instructions.entry.put", {
+                sessionID: SESSION,
+                key: "t3-code",
+                value: "<any>",
+              }),
+              reply("session.instructions.entry.put", null),
+              ...turn,
+              ...removeServers([server, ...secondSent.map(connectorServer)]),
+            ],
+            {
+              version: "2.4.5",
+              shellRecovery: shellRecovery245,
+              beforeResponse: clock.beforeResponse,
+            },
+          );
+
+          const first = yield* clock.runTurn(runtime, thread);
+          assert.deepEqual(first.sent, ["t3", ...firstSent]);
+          clock.timing = false;
+          yield* runtime.unloadThread!({ providerThread: thread });
+
+          discovery.set("slow", "warm");
+          discovery.set("hang", "retry");
+          slowWarm = true;
+          const reopened = yield* runtime.resumeThread({
+            providerThread: thread,
+            threadId,
+            modelSelection: bigPickle,
+            runtimePolicy: policy(),
+          });
+          clock.timing = true;
+          const second = yield* clock.runTurn(runtime, reopened);
+          assert.deepEqual(second.sent, ["t3", ...secondSent]);
           assert.isAtMost(second.promptAfterMs, 5_000);
           clock.timing = false;
           yield* runtime.unloadThread!({ providerThread: reopened });

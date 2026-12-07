@@ -1137,6 +1137,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
   /** Latest persisted discovery/test timeout message per connector; local `ready` must not clear it. */
   const discoveryTimeoutErrors = new Map<string, string>();
   const MAX_SESSION_DISCOVERY_ENTRIES = 4_096;
+  const MAX_SESSION_HANDSHAKES = 4;
   const sessionDiscoveryOutcomes = new Map<
     string,
     {
@@ -1144,8 +1145,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       readonly connectorId: string;
       readonly serverName: string;
       readonly cooldownKey: string;
-      /** The session's own start, keyed by its handshake within the cooldown key. */
-      readonly startKey: string;
+      /** Start keys (cooldown key and handshake) of the session's fallbacks, latest last. */
+      readonly startKeys: ReadonlyArray<string>;
     }
   >();
   const discoveryHealthGeneration = (connectorId: string) =>
@@ -1191,13 +1192,20 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     startKey: string,
   ) => {
     const key = sessionDiscoveryKey(providerSessionId, record.connectorId);
+    const earlier = sessionDiscoveryOutcomes.get(key);
     sessionDiscoveryOutcomes.delete(key);
     sessionDiscoveryOutcomes.set(key, {
       providerSessionId,
       connectorId: record.connectorId,
       serverName: record.serverName,
       cooldownKey,
-      startKey,
+      // One provider session serves many threads, whose clients may differ in handshake.
+      startKeys: [
+        ...(earlier?.cooldownKey === cooldownKey
+          ? earlier.startKeys.filter((known) => known !== startKey)
+          : []),
+        startKey,
+      ].slice(-MAX_SESSION_HANDSHAKES),
     });
     for (const [oldest] of sessionDiscoveryOutcomes) {
       if (sessionDiscoveryOutcomes.size <= MAX_SESSION_DISCOVERY_ENTRIES) break;
@@ -5712,11 +5720,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         sessionDiscoveryKey(providerSessionId, connectorId),
       );
       if (entry === undefined) return "ok" as const;
-      // Starting with nothing ready yet: skip it this time. A ready program is worth a retry.
-      const pool = startsFor(entry.startKey);
-      if (pool.length > 0 && pool.every((start) => start.warm === undefined)) {
-        return "cooldown" as const;
+      const pools = entry.startKeys.map(startsFor);
+      // A program ready now under a handshake this session used serves its next initialize.
+      if (pools.some((pool) => pool.some((start) => start.warm !== undefined))) {
+        return "warm" as const;
       }
+      // Starting with nothing ready yet: skip it this time.
+      if (pools.some((pool) => pool.length > 0)) return "cooldown" as const;
       const active = discoveryCooldowns.get(entry.cooldownKey);
       return active !== undefined &&
         active.generation === discoveryHealthGeneration(connectorId) &&

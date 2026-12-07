@@ -127,11 +127,11 @@ export interface McpProviderSessionConfig {
   /**
    * Broker discovery recovery state for one connector in this provider session. Adapters that
    * cache connections across unchanged PUTs (such as OpenCode 2.4.5) remove and re-add an entry
-   * when this returns `"retry"` so a recovered connector replaces its stale empty session.
+   * that met the empty fallback, so a recovered connector replaces its stale empty session.
    */
   readonly readConnectorDiscoveryState?: (
     connectorId: string,
-  ) => Effect.Effect<"ok" | "cooldown" | "retry">;
+  ) => Effect.Effect<"ok" | "warm" | "retry" | "cooldown">;
   // SCIENT-FORK:END
   /**
    * Set when the session may drive devices. Adapters spread this into the
