@@ -251,6 +251,7 @@ import {
   ROOM_FAILURE,
   roomAfterVisit,
   roomAnchorRunOrdinal,
+  type RoomDecision,
   roomItemAfterCancelledSend,
   roomMessageItemId,
   withoutRoomAttribution,
@@ -5214,6 +5215,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           } satisfies PendingOrchestrationEffectV2,
         ]);
 
+  /** The share update goes before the items, so a send and its record commit together. */
+  const emitRoomDecision = Effect.fnUntraced(function* (
+    event: ReturnType<typeof emit>,
+    threadId: ThreadId,
+    thread: OrchestrationV2AppThread,
+    now: DateTime.Utc,
+    decided: Pick<RoomDecision, "thread" | "items">,
+  ) {
+    if (decided.thread !== null) {
+      yield* event({
+        // Not a metadata change: no relay publication or pull request refresh.
+        type: "thread.guest-share-updated",
+        threadId,
+        providerInstanceId: thread.providerInstanceId,
+        occurredAt: now,
+        payload: decided.thread,
+      });
+    }
+    for (const item of decided.items) {
+      yield* event({
+        type: "turn-item.updated",
+        threadId,
+        providerInstanceId: thread.providerInstanceId,
+        occurredAt: now,
+        payload: item,
+      });
+    }
+  });
+
   const dispatchThreadRoom = Effect.fn("orchestrationV2.dispatch.threadRoom")(function* (
     command: Extract<
       OrchestrationV2ServerCommand,
@@ -5253,26 +5283,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? decideOwnerRoomAction({ ...input, action: command.action })
         : decideServerRoomAction({ ...input, action: command.action });
     if (Result.isFailure(decided)) return yield* roomDispatchError(command, decided.failure);
-    const event = emit(events, command);
-    if (decided.success.thread !== null) {
-      yield* event({
-        // Not a metadata change: no relay publication or pull request refresh.
-        type: "thread.guest-share-updated",
-        threadId: command.threadId,
-        providerInstanceId: thread.providerInstanceId,
-        occurredAt: now,
-        payload: decided.success.thread,
-      });
-    }
-    for (const item of decided.success.items) {
-      yield* event({
-        type: "turn-item.updated",
-        threadId: command.threadId,
-        providerInstanceId: thread.providerInstanceId,
-        occurredAt: now,
-        payload: item,
-      });
-    }
+    yield* emitRoomDecision(emit(events, command), command.threadId, thread, now, decided.success);
     yield* emitRoomAttachmentCleanup(command, decided.success.releasedAttachmentIds, effects);
   });
 
@@ -5355,28 +5366,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
     if (Result.isFailure(decided)) return yield* roomDispatchError(command, decided.failure);
     // Emitted before the message so the send and the record commit together.
-    if (decided.success.thread !== null) {
-      yield* emit(
-        events,
-        command,
-      )({
-        // Not a metadata change: no relay publication or pull request refresh.
-        type: "thread.guest-share-updated",
-        threadId: command.threadId,
-        providerInstanceId: thread.providerInstanceId,
-        occurredAt: now,
-        payload: decided.success.thread,
-      });
-    }
-    yield* emit(
-      events,
-      command,
-    )({
-      type: "turn-item.updated",
-      threadId: command.threadId,
-      providerInstanceId: thread.providerInstanceId,
-      occurredAt: now,
-      payload: decided.success.item,
+    yield* emitRoomDecision(emit(events, command), command.threadId, thread, now, {
+      thread: decided.success.thread,
+      items: [decided.success.item],
     });
     return {
       ...command,
