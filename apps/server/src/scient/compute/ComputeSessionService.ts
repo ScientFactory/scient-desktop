@@ -4539,15 +4539,3 @@ export const layerWithRuntimeBindings = <E, R>(
     Layer.provide(Layer.succeed(ComputeSessionServiceConfig, options)),
     Layer.provide(projectOutputObserverLayer),
   );
-
-/** @public */
-export const layerWithRuntimes = (
-  bindings: ReadonlyArray<ComputeRuntimeBinding>,
-  options: ComputeSessionServiceOptions = DEFAULT_COMPUTE_SESSION_SERVICE_OPTIONS,
-) => layerWithRuntimeBindings(Effect.succeed(bindings), options);
-
-/** @public */
-export const layer = Layer.effect(ComputeSessionService, make).pipe(
-  Layer.provide(ComputeHostCapacity.layer),
-  Layer.provide(disabledProjectOutputObserverLayer),
-);
