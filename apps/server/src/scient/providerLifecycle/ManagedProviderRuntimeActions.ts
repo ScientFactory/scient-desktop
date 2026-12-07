@@ -13,6 +13,8 @@ import {
   type ManagedRuntimeArtifact,
   type ManagedRuntimeArtifactPolicy,
   type ManagedRuntimeCatalogProvider,
+  managedRuntimeTargetKey,
+  type ManagedRuntimeTarget,
 } from "@scientfactory/provider-runtime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type {
@@ -21,6 +23,7 @@ import type {
   ProviderRuntimePlan,
   ProviderRuntimeSummary,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -745,3 +748,54 @@ export const makeManagedProviderRuntimeResolution = Effect.fn(
     actions: { getSummary, plan, run },
   };
 });
+
+/** A native runtime Scient installs from a reviewed release; providers differ only in these. */
+export interface NativeManagedRuntimeProvider<Settings> {
+  readonly defaultBinary: string;
+  readonly name: string;
+  readonly slug: string;
+  readonly makeRuntime: (baseDir: string) => ManagedProviderRuntime;
+  readonly resolveArtifact: (target: ManagedRuntimeTarget) => ManagedRuntimeArtifact | undefined;
+  readonly contractRevision: number;
+  readonly sourceLabel: string;
+  readonly homePath: (settings: Settings, environment: NodeJS.ProcessEnv) => string | null;
+}
+
+export const makeNativeManagedRuntimeResolution = <
+  Settings extends { readonly binaryPath: string },
+>(
+  spanName: string,
+  provider: NativeManagedRuntimeProvider<Settings>,
+) =>
+  Effect.fn(spanName)(function* (input: {
+    readonly settings: Settings;
+    readonly baseDir: string;
+    readonly environment: NodeJS.ProcessEnv;
+    readonly spawner: ChildProcessSpawner.ChildProcessSpawner["Service"];
+    readonly managedInstallationAllowed: boolean;
+  }): Effect.fn.Return<ManagedProviderRuntimeResolution, never> {
+    const platform = yield* HostProcess.Platform;
+    const arch = yield* HostProcess.Architecture;
+    const target = detectTargetSafely({ platform, arch });
+    const artifact = target ? provider.resolveArtifact(target) : undefined;
+    const targetLabel = target ? managedRuntimeTargetKey(target) : `${platform}-${arch}`;
+
+    return yield* makeManagedProviderRuntimeResolution({
+      configuredBinaryPath: input.settings.binaryPath,
+      defaultBinary: provider.defaultBinary,
+      providerName: provider.name,
+      providerSlug: provider.slug,
+      runtime: provider.makeRuntime(input.baseDir),
+      bundledArtifact: artifact,
+      contractRevision: provider.contractRevision,
+      targetLabel,
+      environment: input.environment,
+      spawner: input.spawner,
+      managedInstallationAllowed: input.managedInstallationAllowed,
+      systemToManagedSwitchAllowed: true,
+      sourceLabel: provider.sourceLabel,
+      managedInstallationLimitation: `Scient can use a healthy ${provider.name} runtime here, but managed installation is only enabled in the local desktop app.`,
+      diagnosticsHomePath: provider.homePath(input.settings, input.environment),
+      diagnosticsBackend: nativeProviderRuntimeBackendLabel(platform),
+    });
+  });
