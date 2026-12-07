@@ -62,47 +62,37 @@ export const makeScientificRpcHandlers = ({
   readonly results: ResultOperations;
   readonly resultHandoff: ResultHandoff;
 }) => {
+  // Most handlers differ only in method, effect and aggregate.
+  const observeIn =
+    (aggregate: string) =>
+    <A, E, R>(method: string, effect: Effect.Effect<A, E, R>) =>
+      observeRpcEffect(method, effect, { "rpc.aggregate": aggregate });
+  const analysisRpc = observeIn("analysis");
+  const computeRpc = observeIn("compute");
+  const workspaceRpc = observeIn("workspace");
   return WsScientificRpcGroup.of({
     [WS_METHODS.analysisStartRun]: (input) =>
-      observeRpcEffect(WS_METHODS.analysisStartRun, analysis.startRun(input), {
-        "rpc.aggregate": "analysis",
-      }),
+      analysisRpc(WS_METHODS.analysisStartRun, analysis.startRun(input)),
     [WS_METHODS.analysisCancelRun]: (input) =>
-      observeRpcEffect(WS_METHODS.analysisCancelRun, analysis.cancelRun(input), {
-        "rpc.aggregate": "analysis",
-      }),
+      analysisRpc(WS_METHODS.analysisCancelRun, analysis.cancelRun(input)),
     [WS_METHODS.analysisListRuns]: (input) =>
-      observeRpcEffect(WS_METHODS.analysisListRuns, analysis.listRuns(input), {
-        "rpc.aggregate": "analysis",
-      }),
+      analysisRpc(WS_METHODS.analysisListRuns, analysis.listRuns(input)),
     [WS_METHODS.analysisGetRun]: (input) =>
-      observeRpcEffect(WS_METHODS.analysisGetRun, analysis.getRun(input), {
-        "rpc.aggregate": "analysis",
-      }),
+      analysisRpc(WS_METHODS.analysisGetRun, analysis.getRun(input)),
     [WS_METHODS.analysisStorageSummary]: (input) =>
-      observeRpcEffect(WS_METHODS.analysisStorageSummary, analysis.storageSummary(input), {
-        "rpc.aggregate": "analysis",
-      }),
+      analysisRpc(WS_METHODS.analysisStorageSummary, analysis.storageSummary(input)),
     [WS_METHODS.analysisCleanupRun]: (input) =>
-      observeRpcEffect(WS_METHODS.analysisCleanupRun, analysis.cleanupRun(input), {
-        "rpc.aggregate": "analysis",
-      }),
+      analysisRpc(WS_METHODS.analysisCleanupRun, analysis.cleanupRun(input)),
     [WS_METHODS.analysisCleanupProject]: (input) =>
-      observeRpcEffect(WS_METHODS.analysisCleanupProject, analysis.cleanupProject(input), {
-        "rpc.aggregate": "analysis",
-      }),
+      analysisRpc(WS_METHODS.analysisCleanupProject, analysis.cleanupProject(input)),
     [WS_METHODS.analysisPromoteRun]: (input) =>
-      observeRpcEffect(WS_METHODS.analysisPromoteRun, analysis.promoteRun(input), {
-        "rpc.aggregate": "analysis",
-      }),
+      analysisRpc(WS_METHODS.analysisPromoteRun, analysis.promoteRun(input)),
     [WS_METHODS.subscribeAnalysisRuns]: (input) =>
       observeRpcStreamEffect(WS_METHODS.subscribeAnalysisRuns, analysis.subscribeRuns(input), {
         "rpc.aggregate": "analysis",
       }),
     [WS_METHODS.computeInspectRuntimes]: (input) =>
-      observeRpcEffect(WS_METHODS.computeInspectRuntimes, computeGateway.inspectRuntimes(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeInspectRuntimes, computeGateway.inspectRuntimes(input)),
     // Counting reads memory only, so it checks here each second and sends only changes.
     [WS_METHODS.subscribeComputeActiveWork]: () =>
       observeRpcStreamEffect(
@@ -120,93 +110,51 @@ export const makeScientificRpcHandlers = ({
         { "rpc.aggregate": "compute" },
       ),
     [WS_METHODS.computeRuntimeInventory]: (input) =>
-      observeRpcEffect(WS_METHODS.computeRuntimeInventory, computeGateway.runtimeInventory(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeRuntimeInventory, computeGateway.runtimeInventory(input)),
     [WS_METHODS.computeVerifyRuntime]: (input) =>
-      observeRpcEffect(WS_METHODS.computeVerifyRuntime, computeGateway.verifyRuntime(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeVerifyRuntime, computeGateway.verifyRuntime(input)),
     [WS_METHODS.computeManagedRuntimeStatus]: (input) =>
-      observeRpcEffect(
+      computeRpc(
         WS_METHODS.computeManagedRuntimeStatus,
         computeGateway.managedRuntimeStatus(input),
-        { "rpc.aggregate": "compute" },
       ),
     [WS_METHODS.computeManageRuntime]: (input) =>
-      observeRpcEffect(WS_METHODS.computeManageRuntime, computeGateway.manageRuntime(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeManageRuntime, computeGateway.manageRuntime(input)),
     [WS_METHODS.computeCancelManagedRuntime]: (input) =>
-      observeRpcEffect(
+      computeRpc(
         WS_METHODS.computeCancelManagedRuntime,
         computeGateway.cancelManagedRuntime(input),
-        { "rpc.aggregate": "compute" },
       ),
     [WS_METHODS.computeAddPythonLibrary]: (input) =>
-      observeRpcEffect(WS_METHODS.computeAddPythonLibrary, computeGateway.addPythonLibrary(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeAddPythonLibrary, computeGateway.addPythonLibrary(input)),
     [WS_METHODS.computeStartSession]: (input) =>
-      observeRpcEffect(WS_METHODS.computeStartSession, computeGateway.startSession(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeStartSession, computeGateway.startSession(input)),
     [WS_METHODS.computeListSessions]: (input) =>
-      observeRpcEffect(WS_METHODS.computeListSessions, computeGateway.listSessions(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeListSessions, computeGateway.listSessions(input)),
     [WS_METHODS.computeGetSession]: (input) =>
-      observeRpcEffect(WS_METHODS.computeGetSession, computeGateway.getSession(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeGetSession, computeGateway.getSession(input)),
     [WS_METHODS.computeRestartSession]: (input) =>
-      observeRpcEffect(WS_METHODS.computeRestartSession, computeGateway.restartSession(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeRestartSession, computeGateway.restartSession(input)),
     [WS_METHODS.computeStopSession]: (input) =>
-      observeRpcEffect(WS_METHODS.computeStopSession, computeGateway.stopSession(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeStopSession, computeGateway.stopSession(input)),
     [WS_METHODS.computeSubmitExecution]: (input) =>
-      observeRpcEffect(WS_METHODS.computeSubmitExecution, computeGateway.submitExecution(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeSubmitExecution, computeGateway.submitExecution(input)),
     [WS_METHODS.computeCancelExecution]: (input) =>
-      observeRpcEffect(WS_METHODS.computeCancelExecution, computeGateway.cancelExecution(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeCancelExecution, computeGateway.cancelExecution(input)),
     [WS_METHODS.computeInterruptSession]: (input) =>
-      observeRpcEffect(WS_METHODS.computeInterruptSession, computeGateway.interruptSession(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeInterruptSession, computeGateway.interruptSession(input)),
     [WS_METHODS.computeListExecutions]: (input) =>
-      observeRpcEffect(WS_METHODS.computeListExecutions, computeGateway.listExecutions(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeListExecutions, computeGateway.listExecutions(input)),
     [WS_METHODS.computeRunHistory]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.computeRunHistory,
-        computeGateway.runHistory(input, analysis.listRuns),
-        {
-          "rpc.aggregate": "compute",
-        },
-      ),
+      computeRpc(WS_METHODS.computeRunHistory, computeGateway.runHistory(input, analysis.listRuns)),
     [WS_METHODS.computeListOutputs]: (input) =>
-      observeRpcEffect(WS_METHODS.computeListOutputs, computeGateway.listOutputs(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeListOutputs, computeGateway.listOutputs(input)),
     [WS_METHODS.computeInspectVariables]: (input) =>
-      observeRpcEffect(WS_METHODS.computeInspectVariables, computeGateway.inspectVariables(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeInspectVariables, computeGateway.inspectVariables(input)),
     [WS_METHODS.computeReadTable]: (input) =>
-      observeRpcEffect(WS_METHODS.computeReadTable, computeGateway.readTable(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeReadTable, computeGateway.readTable(input)),
     [WS_METHODS.dataReadFileTable]: (input) =>
-      observeRpcEffect(WS_METHODS.dataReadFileTable, dataTables.readFileTable(input), {
-        "rpc.aggregate": "workspace",
-      }),
+      workspaceRpc(WS_METHODS.dataReadFileTable, dataTables.readFileTable(input)),
     [WS_METHODS.dataProfileFile]: (input) =>
       observeRpcStreamEffect(
         WS_METHODS.dataProfileFile,
@@ -216,7 +164,7 @@ export const makeScientificRpcHandlers = ({
         },
       ),
     [WS_METHODS.dataProfileVariable]: (input) =>
-      observeRpcEffect(
+      computeRpc(
         WS_METHODS.dataProfileVariable,
         computeGateway
           .readTable({
@@ -225,142 +173,78 @@ export const makeScientificRpcHandlers = ({
             query: { offset: 0, limit: 200, sort: null, search: "" },
           })
           .pipe(Effect.map(profileTablePage)),
-        { "rpc.aggregate": "compute" },
       ),
     [WS_METHODS.dataViewRevision]: (input) =>
       observeRpcEffect(WS_METHODS.dataViewRevision, dataViews.viewRevision(input), {
         "rpc.aggregate": "filesystem",
       }),
     [WS_METHODS.dataReadView]: (input) =>
-      observeRpcEffect(WS_METHODS.dataReadView, dataViews.readView(input), {
-        "rpc.aggregate": "workspace",
-      }),
+      workspaceRpc(WS_METHODS.dataReadView, dataViews.readView(input)),
     [WS_METHODS.dataProfileView]: (input) =>
-      observeRpcEffect(WS_METHODS.dataProfileView, dataViews.profileView(input), {
-        "rpc.aggregate": "workspace",
-      }),
+      workspaceRpc(WS_METHODS.dataProfileView, dataViews.profileView(input)),
     [WS_METHODS.dataSaveView]: (input) =>
-      observeRpcEffect(WS_METHODS.dataSaveView, dataViews.saveView(input), {
-        "rpc.aggregate": "workspace",
-      }),
+      workspaceRpc(WS_METHODS.dataSaveView, dataViews.saveView(input)),
     [WS_METHODS.dataMaterializeView]: (input) =>
-      observeRpcEffect(WS_METHODS.dataMaterializeView, dataViews.materializeView(input), {
-        "rpc.aggregate": "workspace",
-      }),
+      workspaceRpc(WS_METHODS.dataMaterializeView, dataViews.materializeView(input)),
     [WS_METHODS.computeSaveConsoleNotebook]: (input) =>
-      observeRpcEffect(WS_METHODS.computeSaveConsoleNotebook, saveConsoleNotebook(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeSaveConsoleNotebook, saveConsoleNotebook(input)),
     [WS_METHODS.computeSaveOutput]: (input) =>
-      observeRpcEffect(WS_METHODS.computeSaveOutput, saveComputeOutput(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeSaveOutput, saveComputeOutput(input)),
     [WS_METHODS.computeResultsResolve]: (input) =>
-      observeRpcEffect(WS_METHODS.computeResultsResolve, results.resolve(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeResultsResolve, results.resolve(input)),
     [WS_METHODS.computeResultsHistory]: (input) =>
-      observeRpcEffect(WS_METHODS.computeResultsHistory, results.history(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeResultsHistory, results.history(input)),
     [WS_METHODS.computeResultsCompare]: (input) =>
-      observeRpcEffect(WS_METHODS.computeResultsCompare, results.compare(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeResultsCompare, results.compare(input)),
     [WS_METHODS.computeResultsPreview]: (input) =>
-      observeRpcEffect(WS_METHODS.computeResultsPreview, results.preview(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeResultsPreview, results.preview(input)),
     [WS_METHODS.computeResultsSetup]: (input) =>
-      observeRpcEffect(WS_METHODS.computeResultsSetup, results.setup(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeResultsSetup, results.setup(input)),
     [WS_METHODS.computeResultsList]: (input) =>
-      observeRpcEffect(WS_METHODS.computeResultsList, results.list(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeResultsList, results.list(input)),
     [WS_METHODS.computeResultsPublication]: (input) =>
-      observeRpcEffect(WS_METHODS.computeResultsPublication, results.runPublication(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeResultsPublication, results.runPublication(input)),
     [WS_METHODS.computeResultsAttemptOutput]: (input) =>
-      observeRpcEffect(WS_METHODS.computeResultsAttemptOutput, results.attemptOutput(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeResultsAttemptOutput, results.attemptOutput(input)),
     [WS_METHODS.computeResultsHandoffChoices]: (input) =>
-      observeRpcEffect(WS_METHODS.computeResultsHandoffChoices, resultHandoff.choices(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeResultsHandoffChoices, resultHandoff.choices(input)),
     [WS_METHODS.computeResultsExport]: (input) =>
-      observeRpcEffect(WS_METHODS.computeResultsExport, resultHandoff.exportPackage(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeResultsExport, resultHandoff.exportPackage(input)),
     [WS_METHODS.computeResultsExportProgress]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.computeResultsExportProgress,
-        resultHandoff.exportProgress(input),
-        {
-          "rpc.aggregate": "compute",
-        },
-      ),
+      computeRpc(WS_METHODS.computeResultsExportProgress, resultHandoff.exportProgress(input)),
     [WS_METHODS.computeResultsVerify]: (input) =>
-      observeRpcEffect(WS_METHODS.computeResultsVerify, resultHandoff.verify(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeResultsVerify, resultHandoff.verify(input)),
     [WS_METHODS.computeResultsCancelVerification]: (input) =>
-      observeRpcEffect(
+      computeRpc(
         WS_METHODS.computeResultsCancelVerification,
         resultHandoff.cancelVerification(input),
-        {
-          "rpc.aggregate": "compute",
-        },
       ),
     [WS_METHODS.computeResultsPlaceFigure]: (input) =>
-      observeRpcEffect(WS_METHODS.computeResultsPlaceFigure, results.placeFigure(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeResultsPlaceFigure, results.placeFigure(input)),
     [WS_METHODS.computeResultsRerun]: (input) =>
-      observeRpcEffect(WS_METHODS.computeResultsRerun, results.rerun(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeResultsRerun, results.rerun(input)),
     [WS_METHODS.computeResultsPlaceLatex]: (input) =>
-      observeRpcEffect(WS_METHODS.computeResultsPlaceLatex, results.placeLatex(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeResultsPlaceLatex, results.placeLatex(input)),
     [WS_METHODS.computeResultsPlacements]: (input) =>
-      observeRpcEffect(WS_METHODS.computeResultsPlacements, results.placements(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeResultsPlacements, results.placements(input)),
     [WS_METHODS.computeResultsUpdateFiles]: (input) =>
-      observeRpcEffect(WS_METHODS.computeResultsUpdateFiles, results.updateFiles(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeResultsUpdateFiles, results.updateFiles(input)),
     [WS_METHODS.computeResultsUndoUpdate]: (input) =>
-      observeRpcEffect(WS_METHODS.computeResultsUndoUpdate, results.undoUpdate(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeResultsUndoUpdate, results.undoUpdate(input)),
     [WS_METHODS.computeSubmitCells]: (input) =>
-      observeRpcEffect(WS_METHODS.computeSubmitCells, computeGateway.submitCells(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.computeSubmitCells, computeGateway.submitCells(input)),
     [WS_METHODS.notebookFreshStart]: (input) =>
-      observeRpcEffect(WS_METHODS.notebookFreshStart, notebookRuns.start(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.notebookFreshStart, notebookRuns.start(input)),
     [WS_METHODS.notebookFreshStatus]: (input) =>
-      observeRpcEffect(WS_METHODS.notebookFreshStatus, notebookRuns.status(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.notebookFreshStatus, notebookRuns.status(input)),
     [WS_METHODS.notebookFreshStop]: (input) =>
-      observeRpcEffect(WS_METHODS.notebookFreshStop, notebookRuns.stop(input), {
-        "rpc.aggregate": "compute",
-      }),
+      computeRpc(WS_METHODS.notebookFreshStop, notebookRuns.stop(input)),
     [WS_METHODS.subscribeNotebookFreshRun]: (input) =>
       observeRpcStreamEffect(WS_METHODS.subscribeNotebookFreshRun, notebookRuns.watch(input), {
         "rpc.aggregate": "compute",
       }),
     [WS_METHODS.notebookRead]: (input) =>
-      observeRpcEffect(
+      workspaceRpc(
         WS_METHODS.notebookRead,
         readNotebookWithAlternatives(input, notebooks.read, notebookReader).pipe(
           Effect.tap((view) =>
@@ -375,25 +259,15 @@ export const makeScientificRpcHandlers = ({
                 ).pipe(Effect.ignore, Effect.forkDetach),
           ),
         ),
-        {
-          "rpc.aggregate": "workspace",
-        },
       ),
     [WS_METHODS.notebookReadOutput]: (input) =>
-      observeRpcEffect(WS_METHODS.notebookReadOutput, notebooks.readOutput(input), {
-        "rpc.aggregate": "workspace",
-      }),
+      workspaceRpc(WS_METHODS.notebookReadOutput, notebooks.readOutput(input)),
     [WS_METHODS.notebookEdit]: (input) =>
-      observeRpcEffect(WS_METHODS.notebookEdit, notebooks.edit(input), {
-        "rpc.aggregate": "workspace",
-      }),
+      workspaceRpc(WS_METHODS.notebookEdit, notebooks.edit(input)),
     [WS_METHODS.notebookRecordRun]: (input) =>
-      observeRpcEffect(
+      workspaceRpc(
         WS_METHODS.notebookRecordRun,
         notebooks.recordRun(input, computeNotebookOutputs),
-        {
-          "rpc.aggregate": "workspace",
-        },
       ),
     [WS_METHODS.subscribeComputeSessions]: (input) =>
       observeRpcStreamEffect(
