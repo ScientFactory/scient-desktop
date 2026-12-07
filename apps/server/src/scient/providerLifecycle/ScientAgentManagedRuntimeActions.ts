@@ -44,6 +44,9 @@ import {
 } from "./ProviderConnectionActions.ts";
 import {
   QualifiedRpcManagedRuntime,
+  RPC_QUALIFICATION_CONFIG,
+  RPC_QUALIFICATION_MODELS,
+  RPC_QUALIFICATION_TIMEOUT,
   type ManagedRpcQualification,
 } from "./QualifiedRpcManagedRuntime.ts";
 
@@ -68,31 +71,6 @@ const qualificationEnvironment = (
 });
 
 /**
- * RPC startup requires at least one model even in an isolated home. Supply an unroutable stub
- * without prompting, and disable local discovery so activation checks do not depend on other
- * machine services.
- */
-const SCIENT_QUALIFICATION_MODELS = `providers:
-  scient-qualification:
-    baseUrl: http://127.0.0.1:9/v1
-    api: openai-completions
-    auth: none
-    models:
-      - id: stub
-        name: Scient qualification stub
-        input: [text]
-        contextWindow: 8192
-        maxTokens: 1024
-`;
-const SCIENT_QUALIFICATION_CONFIG = `disabledProviders:
-  - ollama
-  - llama.cpp
-  - lm-studio
-`;
-/** A first launch of the large standalone binary can be slow on a cold machine. */
-const SCIENT_QUALIFICATION_TIMEOUT = "30 seconds";
-
-/**
  * A managed Scient Agent binary is not activated until it completes Scient's RPC v2
  * handshake and answers `get_state`, in an isolated home with no extensions,
  * tools, skills, rules or session.
@@ -113,10 +91,10 @@ export const qualifyManagedScientAgentRuntime = Effect.fn("ScientAgentManagedRun
         const agent = NodePath.join(root, "agent");
         yield* Effect.promise(async () => {
           await NodeFSP.mkdir(agent, { recursive: true, mode: 0o700 });
-          await NodeFSP.writeFile(NodePath.join(agent, "models.yml"), SCIENT_QUALIFICATION_MODELS, {
+          await NodeFSP.writeFile(NodePath.join(agent, "models.yml"), RPC_QUALIFICATION_MODELS, {
             mode: 0o600,
           });
-          await NodeFSP.writeFile(NodePath.join(agent, "config.yml"), SCIENT_QUALIFICATION_CONFIG, {
+          await NodeFSP.writeFile(NodePath.join(agent, "config.yml"), RPC_QUALIFICATION_CONFIG, {
             mode: 0o600,
           });
         });
@@ -132,7 +110,7 @@ export const qualifyManagedScientAgentRuntime = Effect.fn("ScientAgentManagedRun
             (activation) => activation.identity === identity,
           ),
         }).pipe(
-          Effect.timeout(SCIENT_QUALIFICATION_TIMEOUT),
+          Effect.timeout(RPC_QUALIFICATION_TIMEOUT),
           Effect.mapError((cause) => markManagedRuntimeCheck("rpc_start", cause)),
         );
         const cleanup = client.shutdown.pipe(
@@ -170,7 +148,7 @@ export const qualifyManagedScientAgentRuntime = Effect.fn("ScientAgentManagedRun
             .pipe(Effect.mapError((cause) => markManagedRuntimeCheck("get_state", cause)));
         }).pipe(
           Effect.onExit(() => cleanup),
-          Effect.timeout(SCIENT_QUALIFICATION_TIMEOUT),
+          Effect.timeout(RPC_QUALIFICATION_TIMEOUT),
           Effect.mapError((cause) => markManagedRuntimeCheck(step, cause)),
         );
       }),

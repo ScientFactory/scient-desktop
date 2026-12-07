@@ -32,6 +32,9 @@ import {
 } from "./ProviderConnectionActions.ts";
 import {
   QualifiedRpcManagedRuntime,
+  RPC_QUALIFICATION_CONFIG,
+  RPC_QUALIFICATION_MODELS,
+  RPC_QUALIFICATION_TIMEOUT,
   type ManagedRpcQualification,
 } from "./QualifiedRpcManagedRuntime.ts";
 import {
@@ -47,31 +50,6 @@ const DEFAULT_OMP_BINARY = "omp";
 
 type ManagedOmpRuntimeDependencies = ConstructorParameters<typeof ManagedOmpRuntime>[1];
 type ManagedOmpQualification = ManagedRpcQualification;
-
-/**
- * OMP RPC exits without any model, so isolated qualification needs a stub. Never prompt its
- * unroutable address; disable local discovery so readiness does not depend on other services on the
- * machine.
- */
-const OMP_QUALIFICATION_MODELS = `providers:
-  scient-qualification:
-    baseUrl: http://127.0.0.1:9/v1
-    api: openai-completions
-    auth: none
-    models:
-      - id: stub
-        name: Scient qualification stub
-        input: [text]
-        contextWindow: 8192
-        maxTokens: 1024
-`;
-const OMP_QUALIFICATION_CONFIG = `disabledProviders:
-  - ollama
-  - llama.cpp
-  - lm-studio
-`;
-/** A first launch of the large standalone binary can be slow on a cold machine. */
-const OMP_QUALIFICATION_TIMEOUT = "30 seconds";
 
 /**
  * A managed OMP binary is not activated until it completes Scient's RPC v2
@@ -92,10 +70,10 @@ export const qualifyManagedOmpRuntime = Effect.fn("OmpManagedRuntime.qualify")(f
       const agent = NodePath.join(home, "agent");
       yield* Effect.promise(async () => {
         await NodeFSP.mkdir(agent, { recursive: true, mode: 0o700 });
-        await NodeFSP.writeFile(NodePath.join(agent, "models.yml"), OMP_QUALIFICATION_MODELS, {
+        await NodeFSP.writeFile(NodePath.join(agent, "models.yml"), RPC_QUALIFICATION_MODELS, {
           mode: 0o600,
         });
-        await NodeFSP.writeFile(NodePath.join(agent, "config.yml"), OMP_QUALIFICATION_CONFIG, {
+        await NodeFSP.writeFile(NodePath.join(agent, "config.yml"), RPC_QUALIFICATION_CONFIG, {
           mode: 0o600,
         });
       });
@@ -112,7 +90,7 @@ export const qualifyManagedOmpRuntime = Effect.fn("OmpManagedRuntime.qualify")(f
         executableActivation: input.activations.find(
           (activation) => activation.identity === identity,
         ),
-      }).pipe(Effect.timeout(OMP_QUALIFICATION_TIMEOUT));
+      }).pipe(Effect.timeout(RPC_QUALIFICATION_TIMEOUT));
       const cleanup = client.shutdown.pipe(
         Effect.ignore,
         Effect.andThen(client.close()),
@@ -135,7 +113,7 @@ export const qualifyManagedOmpRuntime = Effect.fn("OmpManagedRuntime.qualify")(f
         yield* client.getState();
       }).pipe(
         Effect.onExit(() => cleanup),
-        Effect.timeout(OMP_QUALIFICATION_TIMEOUT),
+        Effect.timeout(RPC_QUALIFICATION_TIMEOUT),
       );
     }),
   ).pipe(
