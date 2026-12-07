@@ -117,6 +117,9 @@ export const LatexProseCompletion = Extension.create<{ context: () => LatexCompl
   addProseMirrorPlugins() {
     const context = this.options.context;
     let completion: ReturnType<typeof installLatexTextCompletion> | null = null;
+    // Real keydowns reach handleKeyDown only after the capture listener declined
+    // them; ProseMirror's synthetic Enter/Backspace events still run the keys.
+    let declined: KeyboardEvent | null = null;
     const snippetKey = (view: EditorView, event: KeyboardEvent) => {
       const snippet = key.getState(view.state);
       if (
@@ -177,6 +180,7 @@ export const LatexProseCompletion = Extension.create<{ context: () => LatexCompl
         },
         props: {
           handleKeyDown(view, event) {
+            if (event === declined) return false;
             return Boolean(completion?.key(event) || snippetKey(view, event));
           },
           handleDOMEvents: {
@@ -323,7 +327,7 @@ export const LatexProseCompletion = Extension.create<{ context: () => LatexCompl
             if (completion?.key(event) || snippetKey(view, event)) {
               event.preventDefault();
               event.stopImmediatePropagation();
-            }
+            } else declined = event;
           };
           view.dom.addEventListener("keydown", capture, true);
           return {
