@@ -94,10 +94,6 @@ export function findAntigravityAuthorizationUrl(output: string): string | undefi
   );
 }
 
-function normalizeAntigravityTerminalOutput(output: string): string {
-  return normalizeTerminalOutput(output);
-}
-
 export function antigravityTerminalResponses(output: string): ReadonlyArray<string> {
   return TERMINAL_MODE_QUERIES.filter(({ query }) => output.includes(query)).map(
     ({ response }) => response,
@@ -138,6 +134,25 @@ export interface AntigravityLocalCredentialStore {
     Scope.Scope
   >;
 }
+
+/** A child's bounded stdout and stderr text and its exit code, read together. */
+const collectChildOutput = (child: ChildProcessSpawner.ChildProcessHandle) =>
+  Effect.all(
+    [
+      collectUint8StreamText({
+        stream: child.stdout,
+        maxBytes: MAX_AUTH_OUTPUT_BYTES,
+        truncatedMarker: "\n[output truncated]",
+      }).pipe(Effect.map((result) => result.text)),
+      collectUint8StreamText({
+        stream: child.stderr,
+        maxBytes: MAX_AUTH_OUTPUT_BYTES,
+        truncatedMarker: "\n[output truncated]",
+      }).pipe(Effect.map((result) => result.text)),
+      child.exitCode.pipe(Effect.map(Number)),
+    ],
+    { concurrency: "unbounded" },
+  );
 
 export function makeAntigravityLocalCredentialStore(
   environment: NodeJS.ProcessEnv,
@@ -190,22 +205,7 @@ export function makeAntigravityLocalCredentialStore(
           connectionError("Scient could not update Antigravity's macOS Keychain entry.", cause),
         ),
       );
-    const [stdout, stderr, code] = yield* Effect.all(
-      [
-        collectUint8StreamText({
-          stream: child.stdout,
-          maxBytes: MAX_AUTH_OUTPUT_BYTES,
-          truncatedMarker: "\n[output truncated]",
-        }).pipe(Effect.map((result) => result.text)),
-        collectUint8StreamText({
-          stream: child.stderr,
-          maxBytes: MAX_AUTH_OUTPUT_BYTES,
-          truncatedMarker: "\n[output truncated]",
-        }).pipe(Effect.map((result) => result.text)),
-        child.exitCode.pipe(Effect.map(Number)),
-      ],
-      { concurrency: "unbounded" },
-    ).pipe(
+    const [stdout, stderr, code] = yield* collectChildOutput(child).pipe(
       Effect.mapError((cause) =>
         connectionError("Scient could not inspect Antigravity's macOS Keychain result.", cause),
       ),
@@ -282,22 +282,7 @@ const runAgyModels = Effect.fn("AntigravityConnectionActions.runModels")(functio
       stdin: "ignore",
     }),
   );
-  const [stdout, stderr, code] = yield* Effect.all(
-    [
-      collectUint8StreamText({
-        stream: child.stdout,
-        maxBytes: MAX_AUTH_OUTPUT_BYTES,
-        truncatedMarker: "\n[output truncated]",
-      }).pipe(Effect.map((result) => result.text)),
-      collectUint8StreamText({
-        stream: child.stderr,
-        maxBytes: MAX_AUTH_OUTPUT_BYTES,
-        truncatedMarker: "\n[output truncated]",
-      }).pipe(Effect.map((result) => result.text)),
-      child.exitCode.pipe(Effect.map(Number)),
-    ],
-    { concurrency: "unbounded" },
-  );
+  const [stdout, stderr, code] = yield* collectChildOutput(child);
   return { stdout, stderr, code };
 });
 
@@ -349,8 +334,8 @@ export const makeAntigravityConnectionActions = Effect.fn("AntigravityConnection
       ),
     );
 
-    const spawnInteractiveEffect = Effect.fn("LegacyAntigravityConnectionActions.spawnInteractive")(
-      function* (args: ReadonlyArray<string>) {
+    const spawnInteractive = Effect.fn("LegacyAntigravityConnectionActions.spawnInteractive")(
+      function* (args: ReadonlyArray<string> = []) {
         const resolved = yield* resolveSpawnCommand(settings.binaryPath || "agy", args, {
           env: agyEnvironment,
           extendEnv: false,
@@ -376,8 +361,6 @@ export const makeAntigravityConnectionActions = Effect.fn("AntigravityConnection
           );
       },
     );
-
-    const spawnInteractive = (args: ReadonlyArray<string> = []) => spawnInteractiveEffect(args);
 
     const startLogin = Effect.gen(function* () {
       if (yield* isLoggedIn) {
@@ -409,7 +392,7 @@ export const makeAntigravityConnectionActions = Effect.fn("AntigravityConnection
           }
           if (
             !selectedGoogleLogin &&
-            ANTIGRAVITY_GOOGLE_LOGIN_PROMPT.test(normalizeAntigravityTerminalOutput(output))
+            ANTIGRAVITY_GOOGLE_LOGIN_PROMPT.test(normalizeTerminalOutput(output))
           ) {
             selectedGoogleLogin = true;
             // The user explicitly chose Google sign-in in Scient. Select the
@@ -575,7 +558,7 @@ export const makeAntigravityConnectionActions = Effect.fn("AntigravityConnection
         if (terminalWriteFailure !== undefined) {
           return yield* removeLocalConsumerCredential;
         }
-        const normalizedOutput = normalizeAntigravityTerminalOutput(output);
+        const normalizedOutput = normalizeTerminalOutput(output);
         if (
           ANTIGRAVITY_ONBOARDING_PROMPT.test(normalizedOutput) ||
           ANTIGRAVITY_WORKSPACE_TRUST_PROMPT.test(normalizedOutput)
