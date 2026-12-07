@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 
 import { METADATA_USER_AGENT } from "./metadataHttp.ts";
 import {
+  bufferedNodeRequest,
   readBoundedNodeResponse,
   withRequestDeadline,
   type NodeHttpRequest,
@@ -57,14 +58,6 @@ interface ZoteroUploadBody {
   readonly suffix: string;
 }
 
-function headersOf(response: { readonly headers: NodeJS.Dict<string | string[]> }) {
-  const headers: Record<string, string | undefined> = {};
-  for (const [name, value] of Object.entries(response.headers)) {
-    headers[name.toLowerCase()] = Array.isArray(value) ? value[0] : value;
-  }
-  return headers;
-}
-
 function withoutKeyOffZotero(url: URL, headers: Readonly<Record<string, string>>) {
   if (url.hostname === ZOTERO_API_HOST) return headers;
   const { "Zotero-API-Key": _key, ...rest } = headers;
@@ -79,42 +72,20 @@ function nodeRequest(
   if (request.url.protocol !== "https:" || request.url.hostname !== ZOTERO_API_HOST) {
     return Promise.reject(new Error("Zotero web requests must go to api.zotero.org."));
   }
-  return new Promise((resolve, reject) => {
-    const outgoing = send(
-      request.url,
-      {
-        method: request.method,
-        signal,
-        headers: {
-          ...request.headers,
-          ...(request.body === undefined
-            ? {}
-            : { "Content-Length": String(Buffer.byteLength(request.body)) }),
-        },
-      },
-      (response) => {
-        void readBoundedNodeResponse(response, {
-          maxBytes: MAX_RESPONSE_BYTES,
-          tooLargeMessage: "Zotero returned more data than Scient can safely accept.",
-        }).then(
-          (body) =>
-            resolve({
-              status: response.statusCode ?? 0,
-              headers: headersOf(response),
-              body: body.toString("utf8"),
-            }),
-          (error: unknown) => {
-            outgoing.destroy();
-            reject(error);
-          },
-        );
-      },
-    );
-    outgoing.setTimeout(REQUEST_TIMEOUT_MS, () => {
-      outgoing.destroy(new Error("Timed out while contacting zotero.org."));
-    });
-    outgoing.on("error", reject);
-    outgoing.end(request.body);
+  return bufferedNodeRequest(send, request.url, {
+    method: request.method,
+    signal,
+    headers: {
+      ...request.headers,
+      ...(request.body === undefined
+        ? {}
+        : { "Content-Length": String(Buffer.byteLength(request.body)) }),
+    },
+    body: request.body,
+    idleMs: REQUEST_TIMEOUT_MS,
+    idleMessage: "Timed out while contacting zotero.org.",
+    maxBytes: MAX_RESPONSE_BYTES,
+    tooLargeMessage: "Zotero returned more data than Scient can safely accept.",
   });
 }
 

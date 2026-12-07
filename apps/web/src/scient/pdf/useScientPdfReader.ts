@@ -14,7 +14,7 @@ import {
   type PdfPasswordChallenge,
   type ScientPdfRuntime,
 } from "./pdfRuntime";
-import { clampPdfPage, nextPdfRotation, normalizePdfZoom, pdfZoomOrigin } from "./pdfReaderModel";
+import { clampPdfPage, normalizePdfZoom, pdfZoomOrigin } from "./pdfReaderModel";
 import {
   createPdfResponsiveZoomController,
   type PdfResponsiveZoomController,
@@ -113,6 +113,26 @@ function isChangedPdfSource(error: unknown): boolean {
     "status" in error &&
     error.status === 409
   );
+}
+
+/** Highlights every match of a non-empty query; an empty one only prepares the page text. */
+function findInPdf(
+  runtime: ScientPdfRuntime,
+  type: "" | "again",
+  query: string,
+  findPrevious = false,
+): void {
+  runtime.eventBus.dispatch("find", {
+    source: runtime,
+    type,
+    query,
+    phraseSearch: true,
+    caseSensitive: false,
+    entireWord: false,
+    highlightAll: query.length > 0,
+    findPrevious,
+    matchDiacritics: true,
+  });
 }
 
 async function detectScannedDocument(
@@ -220,29 +240,18 @@ export function useScientPdfReader(input: {
   useLayoutEffect(() => {
     invalidateRef.current = input.onSourceInvalidated;
   });
-  const requestedSourceRef = useRef({
+  const requestedSource = {
     documentKey: input.documentKey,
     revisionId: input.revisionId,
     url: input.sourceUrl,
     candidateReady: input.candidateReady,
     loadAttempt: input.loadAttempt,
-  });
+  };
+  const requestedSourceRef = useRef(requestedSource);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps requestedSourceRef holding the latest requested source identity
   useLayoutEffect(() => {
-    requestedSourceRef.current = {
-      documentKey: input.documentKey,
-      revisionId: input.revisionId,
-      url: input.sourceUrl,
-      candidateReady: input.candidateReady,
-      loadAttempt: input.loadAttempt,
-    };
-  }, [
-    input.documentKey,
-    input.revisionId,
-    input.sourceUrl,
-    input.candidateReady,
-    input.loadAttempt,
-  ]);
+    requestedSourceRef.current = requestedSource;
+  });
   const responsiveZoomRef = useRef<PdfResponsiveZoomController | null>(null);
   const passwordRef = useRef<PdfPasswordChallenge["submit"] | null>(null);
   const activeSearchQueryRef = useRef("");
@@ -472,17 +481,7 @@ export function useScientPdfReader(input: {
 
             const activeQuery = activeSearchQueryRef.current;
             if (activeQuery.length > 0) {
-              runtime.eventBus.dispatch("find", {
-                source: runtime,
-                type: "",
-                query: activeQuery,
-                phraseSearch: true,
-                caseSensitive: false,
-                entireWord: false,
-                highlightAll: true,
-                findPrevious: false,
-                matchDiacritics: true,
-              });
+              findInPdf(runtime, "", activeQuery);
               setState((previous) => ({ ...previous, findPhase: "pending" }));
             }
           };
@@ -801,28 +800,12 @@ export function useScientPdfReader(input: {
     runtime.viewer.currentScaleValue = mode;
   });
 
-  const rotate = useStableCallback(() => {
-    const runtime = runtimeRef.current;
-    if (!runtime) return;
-    runtime.viewer.pagesRotation = nextPdfRotation(runtime.viewer.pagesRotation);
-  });
-
   const dispatchFind = useStableCallback(
-    (query: string, type: "" | "again", findPrevious = false) => {
+    (query: string, type: "" | "again", findPrevious?: boolean) => {
       const runtime = runtimeRef.current;
       if (!runtime) return;
       activeSearchQueryRef.current = query;
-      runtime.eventBus.dispatch("find", {
-        source: runtime,
-        type,
-        query,
-        phraseSearch: true,
-        caseSensitive: false,
-        entireWord: false,
-        highlightAll: query.length > 0,
-        findPrevious,
-        matchDiacritics: true,
-      });
+      findInPdf(runtime, type, query, findPrevious);
       if (query.length === 0) {
         setState((previous) => ({
           ...previous,
@@ -837,7 +820,7 @@ export function useScientPdfReader(input: {
 
   const setSearchQuery = useStableCallback((query: string) => dispatchFind(query, "", false));
 
-  const findAgain = useStableCallback((findPrevious = false) => {
+  const findAgain = useStableCallback((findPrevious?: boolean) => {
     const query = activeSearchQueryRef.current;
     if (query.length > 0) dispatchFind(query, "again", findPrevious);
   });
@@ -856,17 +839,7 @@ export function useScientPdfReader(input: {
     const runtime = runtimeRef.current;
     if (!runtime || activeSearchQueryRef.current.length > 0) return;
     // The PDF's own text is extracted while the query is typed; scanned pages wait for one.
-    runtime.eventBus.dispatch("find", {
-      source: runtime,
-      type: "",
-      query: "",
-      phraseSearch: true,
-      caseSensitive: false,
-      entireWord: false,
-      highlightAll: false,
-      findPrevious: false,
-      matchDiacritics: true,
-    });
+    findInPdf(runtime, "", "");
   });
 
   const goToDestination = useStableCallback((destination: string | Array<unknown>) => {
@@ -884,7 +857,6 @@ export function useScientPdfReader(input: {
     syncPointFromClient,
     setZoom,
     setZoomMode,
-    rotate,
     setSearchQuery,
     findAgain,
     closeSearch,

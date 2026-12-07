@@ -8,9 +8,7 @@ import {
 
 import type { PreparedConnection } from "../connection/model.ts";
 
-import { ManagedRelayDpopSigner } from "../relay/managedRelay.ts";
-import { executeAuthenticatedEnvironmentHttpRequest } from "./environmentHttpAuth.ts";
-import { RemoteEnvironmentAuthorization } from "../authorization/service.ts";
+import { executeScientEnvironmentHttpRequest } from "./scientEnvironmentHttp.ts";
 
 /**
  * Client for Scient Word export: the managed Pandoc tool (status and install)
@@ -29,12 +27,8 @@ const WORD_EXPORT_TIMEOUT_MS = SCIENT_WORD_CONVERSION_TIMEOUT_MS + 120_000;
 export const getEnvironmentWordExportTool = Effect.fn(
   "clientRuntime.state.getEnvironmentWordExportTool",
 )(function* (input: { readonly prepared: PreparedConnection }) {
-  const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
-  const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
-  return yield* executeAuthenticatedEnvironmentHttpRequest({
+  return yield* executeScientEnvironmentHttpRequest({
     prepared: input.prepared,
-    signer,
-    remoteAuthorization,
     method: "POST",
     url: (urls) => urls.tool(),
     timeoutMs: TOOL_TIMEOUT_MS,
@@ -46,12 +40,8 @@ export const getEnvironmentWordExportTool = Effect.fn(
 export const installEnvironmentWordExportTool = Effect.fn(
   "clientRuntime.state.installEnvironmentWordExportTool",
 )(function* (input: { readonly prepared: PreparedConnection }) {
-  const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
-  const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
-  return yield* executeAuthenticatedEnvironmentHttpRequest({
+  return yield* executeScientEnvironmentHttpRequest({
     prepared: input.prepared,
-    signer,
-    remoteAuthorization,
     method: "POST",
     url: (urls) => urls.installTool(),
     timeoutMs: TOOL_TIMEOUT_MS,
@@ -67,12 +57,8 @@ export const exportEnvironmentWordFile = Effect.fn("clientRuntime.state.exportEn
     readonly prepared: PreparedConnection;
     readonly request: ScientWordFileExportRequest;
   }) {
-    const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
-    const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
-    return yield* executeAuthenticatedEnvironmentHttpRequest({
+    return yield* executeScientEnvironmentHttpRequest({
       prepared: input.prepared,
-      signer,
-      remoteAuthorization,
       method: "POST",
       url: (urls) => urls.exportFile(),
       timeoutMs: WORD_EXPORT_TIMEOUT_MS,
@@ -88,12 +74,8 @@ export const prepareEnvironmentWordFileDiagrams = Effect.fn(
   readonly prepared: PreparedConnection;
   readonly request: ScientWordFileExportRequest;
 }) {
-  const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
-  const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
-  return yield* executeAuthenticatedEnvironmentHttpRequest({
+  return yield* executeScientEnvironmentHttpRequest({
     prepared: input.prepared,
-    signer,
-    remoteAuthorization,
     method: "POST",
     url: (urls) => urls.prepareFileDiagrams(),
     timeoutMs: TOOL_TIMEOUT_MS,
@@ -109,12 +91,8 @@ export const exportEnvironmentWordLatex = Effect.fn(
   readonly prepared: PreparedConnection;
   readonly request: ScientWordLatexExportRequest;
 }) {
-  const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
-  const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
-  return yield* executeAuthenticatedEnvironmentHttpRequest({
+  return yield* executeScientEnvironmentHttpRequest({
     prepared: input.prepared,
-    signer,
-    remoteAuthorization,
     method: "POST",
     url: (urls) => urls.exportLatex(),
     timeoutMs: WORD_EXPORT_TIMEOUT_MS,

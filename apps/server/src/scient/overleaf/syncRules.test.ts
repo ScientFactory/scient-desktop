@@ -660,18 +660,15 @@ describe("structural conflict groups", () => {
 });
 
 describe("remaining conflict fragments", () => {
-  it.each([1, 12])("detects fragments for a configured marker size of %i", (size) => {
+  it("detects longer fragments", () => {
     for (const marker of [
-      "<".repeat(size) + " Scient",
-      ">".repeat(size) + " Overleaf",
-      "|".repeat(size) + " Base",
-      "=".repeat(size),
+      "<".repeat(12) + " Scient",
+      ">".repeat(12) + " Overleaf",
+      "|".repeat(12) + " Base",
+      "=".repeat(12),
     ]) {
-      expect(hasConflictMarkers(`${marker}\n`, size)).toBe(true);
+      expect(hasConflictMarkers(`${marker}\n`)).toBe(true);
     }
-  });
-  it.each([0, 1.5])("rejects an invalid configured size of %s", (size) => {
-    expect(() => hasConflictMarkers("text", size)).toThrow(RangeError);
   });
   it.each(["<<<<<<< Scient", ">>>>>>> Overleaf", "||||||| Base", "=======", "<<<<<<<"])(
     "blocks the standalone marker %s",

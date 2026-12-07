@@ -9,7 +9,6 @@ import { beforeEach, expect, it, vi } from "vite-plus/test";
 import sign, {
   conversationPreviewSignOptions,
   verifySignedConversationPreview,
-  filePublicationSignOptions,
   verifySignedFilePublication,
 } from "./sign-macos.ts";
 
@@ -19,26 +18,11 @@ vi.mock("node:child_process", () => subprocess);
 
 beforeEach(() => vi.clearAllMocks());
 
-it("signs the publication helper without Electron entitlements and verifies its team", () => {
+it("verifies the publication helper's signing team", () => {
   withPreviewApp((app) => {
     const helper = NodePath.join(app, "Contents/Resources/file-exchange/scient-file-publication");
     NodeFS.mkdirSync(NodePath.dirname(helper), { recursive: true });
     NodeFS.writeFileSync(helper, "native");
-    const options = filePublicationSignOptions({
-      app,
-      optionsForFile: () => ({ entitlements: "/electron.plist" }),
-    });
-    expect(options.binaries).toContain(helper);
-    expect(options.optionsForFile?.(helper, { platform: "darwin" })).toEqual({
-      entitlements: NodePath.resolve(
-        import.meta.dirname,
-        "../native/file-exchange/entitlements.mac.plist",
-      ),
-      hardenedRuntime: true,
-    });
-    expect(options.optionsForFile?.("/other", { platform: "darwin" })).toEqual({
-      entitlements: "/electron.plist",
-    });
     subprocess.spawnSync.mockImplementation((_command: string, args: string[]) => ({
       status: 0,
       stdout: args[0] === "-dv" ? "TeamIdentifier=TESTTEAM\n" : "",
@@ -57,13 +41,12 @@ it("signs the publication helper without Electron entitlements and verifies its 
   });
 });
 
-it("refuses omission of a helper required by the packaging pipeline", () => {
+it("refuses omission of a helper required by the packaging pipeline", async () => {
   const previous = process.env.SCIENT_FILE_PUBLICATION_EXPECTED;
   process.env.SCIENT_FILE_PUBLICATION_EXPECTED = "1";
   try {
-    expect(() => filePublicationSignOptions({ app: "/missing/Scient.app" })).toThrow(
-      "Missing required",
-    );
+    await expect(sign({ app: "/missing/Scient.app" })).rejects.toThrow("Missing required");
+    expect(signApplication).not.toHaveBeenCalled();
     expect(() => verifySignedFilePublication("/missing/Scient.app")).toThrow("Missing required");
   } finally {
     if (previous === undefined) delete process.env.SCIENT_FILE_PUBLICATION_EXPECTED;
@@ -235,7 +218,7 @@ it("records the signed helper bytes before sealing the app and excludes it from 
       publicationDigest(NodeFS.readFileSync(helper)),
     );
     expect(typeof options.ignore === "function" && options.ignore(helper)).toBe(true);
-    expect(options.binaries).not.toContain(helper);
+    expect(options.binaries ?? []).not.toContain(helper);
   });
   try {
     await sign({ app, identity: "TESTTEAM" });

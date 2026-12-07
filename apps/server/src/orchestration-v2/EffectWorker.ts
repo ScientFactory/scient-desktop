@@ -74,6 +74,16 @@ export class OrchestrationEffectExecutionError extends Schema.TaggedError<Orches
 const isProviderRunInterruptError = Schema.is(ProviderTurnControlService.ProviderRunInterruptError);
 const isOrchestrationEffectExecutionError = Schema.is(OrchestrationEffectExecutionError);
 
+// SCIENT-FORK: the execution-error mapper for Scient's effect cases.
+const toExecutionError =
+  (effect: EffectOutbox.OrchestrationEffectV2) =>
+  (cause: unknown): OrchestrationEffectExecutionError =>
+    new OrchestrationEffectExecutionError({
+      effectId: effect.id,
+      effectType: effect.request.type,
+      cause,
+    });
+
 /**
  * Do not apply this to `provider-turn.restart`: that compound effect also runs
  * detach and start. Swallowing a start failure that happens to mention
@@ -210,14 +220,7 @@ export const layerExecutor: Layer.Layer<
           case "scient-fork.provision":
           case "scient.release-thread-files":
             return scientForkEffects(effect.request.type, effect.threadId, willRetry).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new OrchestrationEffectExecutionError({
-                    effectId: effect.id,
-                    effectType: effect.request.type,
-                    cause,
-                  }),
-              ),
+              Effect.mapError(toExecutionError(effect)),
             );
           // SCIENT-FORK:END
           case "provider-runtime.continue": {
@@ -371,14 +374,7 @@ export const layerExecutor: Layer.Layer<
                         })
                         .pipe(Effect.asVoid),
                 ),
-                Effect.mapError(
-                  (cause) =>
-                    new OrchestrationEffectExecutionError({
-                      effectId: effect.id,
-                      effectType: effect.request.type,
-                      cause,
-                    }),
-                ),
+                Effect.mapError(toExecutionError(effect)),
               );
           }
           case "provider-turn.interrupt": {
@@ -735,16 +731,7 @@ export const layerExecutor: Layer.Layer<
                 )
                   return yield* new DroidSteerDeferred();
                 yield* command("complete", lease);
-              }).pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new OrchestrationEffectExecutionError({
-                      effectId: effect.id,
-                      effectType: request.type,
-                      cause,
-                    }),
-                ),
-              );
+              }).pipe(Effect.mapError(toExecutionError(effect)));
             }
             // SCIENT-FORK:END
             return providerTurnControl
@@ -961,16 +948,9 @@ export const layerExecutor: Layer.Layer<
               ),
             );
           case "attachment.rollback-prune":
-            return rollbackPrune.execute(effect.threadId, effect.request).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new OrchestrationEffectExecutionError({
-                    effectId: effect.id,
-                    effectType: effect.request.type,
-                    cause,
-                  }),
-              ),
-            );
+            return rollbackPrune
+              .execute(effect.threadId, effect.request)
+              .pipe(Effect.mapError(toExecutionError(effect)));
           case "preview.cleanup":
             return resourceCleanup.cleanupPreviews(effect.threadId).pipe(
               Effect.mapError(

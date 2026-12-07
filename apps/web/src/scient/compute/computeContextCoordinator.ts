@@ -88,26 +88,35 @@ export interface ComputeContextCloseResult {
   readonly error: string | null;
 }
 
-function resultError(result: {
-  readonly cause: Parameters<typeof squashAtomCommandFailure>[0]["cause"];
-}): string {
-  const error = squashAtomCommandFailure(result);
+function thrownError(error: unknown): string {
   return error instanceof Error ? error.message : m(msg("Unable to stop the compute context."));
 }
 
-function isTerminal(record: ComputeSessionRecord | null): record is ComputeSessionRecord {
-  return record !== null && TERMINAL_COMPUTE_SESSION_STATUSES.has(record.status);
+function resultError(result: {
+  readonly cause: Parameters<typeof squashAtomCommandFailure>[0]["cause"];
+}): string {
+  return thrownError(squashAtomCommandFailure(result));
 }
 
 function isTerminalForSession(
   record: ComputeSessionRecord | null,
   sessionId: ComputeSessionId,
 ): record is ComputeSessionRecord {
-  return record !== null && record.sessionId === sessionId && isTerminal(record);
+  return (
+    record !== null &&
+    record.sessionId === sessionId &&
+    TERMINAL_COMPUTE_SESSION_STATUSES.has(record.status)
+  );
 }
 
-function thrownError(error: unknown): string {
-  return error instanceof Error ? error.message : m(msg("Unable to stop the compute context."));
+function closeConfirmed(contextId: ComputeContextId): ComputeContextCloseResult {
+  return { closed: true, contextId, error: null };
+}
+
+/** Keep the owner, marked close-failed, when shutdown cannot be confirmed. */
+function closeFailed(contextId: ComputeContextId, error: string): ComputeContextCloseResult {
+  useComputeContextStore.getState().markCloseFailed({ contextId, error });
+  return { closed: false, contextId, error };
 }
 
 /**
@@ -129,12 +138,9 @@ export async function closeComputeContext(
     ...children.map((child) => stopComputeContext({ ...input, contextId: child.contextId })),
   ]);
   const failure = results.find((result) => !result.closed);
-  if (failure !== undefined) {
-    const error = failure.error ?? "Unable to stop all work owned by this tab.";
-    useComputeContextStore.getState().markCloseFailed({ contextId: input.contextId, error });
-    return { closed: false, contextId: input.contextId, error };
-  }
-  return { closed: true, contextId: input.contextId, error: null };
+  return failure === undefined
+    ? closeConfirmed(input.contextId)
+    : closeFailed(input.contextId, failure.error ?? "Unable to stop all work owned by this tab.");
 }
 
 /** Whether closing this context would stop something running or waiting. */
@@ -175,9 +181,9 @@ async function stopOwnedComputeContext(
   const binding = getComputeContext(input.contextId);
   if (binding?.batchRunId !== undefined) {
     useComputeContextStore.getState().markClosing(input.contextId);
-    let closed = false;
+    let cancelled = false;
     try {
-      closed =
+      cancelled =
         input.cancelBatchRun !== undefined &&
         (await input.cancelBatchRun({
           environmentId: binding.environmentId,
@@ -188,24 +194,28 @@ async function stopOwnedComputeContext(
     } catch {
       /* Keep the owner when shutdown cannot be confirmed. */
     }
-    if (!closed) {
-      const error = "Unable to confirm that this tab's run has stopped.";
-      useComputeContextStore.getState().markCloseFailed({ contextId: input.contextId, error });
-      return { closed: false, contextId: input.contextId, error };
-    }
-    return { closed: true, contextId: input.contextId, error: null };
+    return cancelled
+      ? closeConfirmed(input.contextId)
+      : closeFailed(input.contextId, "Unable to confirm that this tab's run has stopped.");
   }
-  if (binding === null || binding.sessionId === null) {
-    return { closed: true, contextId: input.contextId, error: null };
-  }
+  if (binding === null || binding.sessionId === null) return closeConfirmed(input.contextId);
   if (binding.borrowed === true) {
     useComputeContextStore.getState().releaseBorrowedSession(input.contextId);
-    return { closed: true, contextId: input.contextId, error: null };
+    return closeConfirmed(input.contextId);
   }
 
   useComputeContextStore.getState().markClosing(input.contextId);
   const sessionId = binding.sessionId;
   let expectedGeneration = binding.generation ?? INITIAL_COMPUTE_CONTEXT_GENERATION;
+  const confirmTerminal = (record: ComputeSessionRecord) => {
+    useComputeContextStore.getState().markSessionTerminal({
+      contextId: input.contextId,
+      sessionId,
+      generation: record.generation,
+      lifecycle: "terminal",
+    });
+    return closeConfirmed(input.contextId);
+  };
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
     let stopped: StopResult;
@@ -220,26 +230,13 @@ async function stopOwnedComputeContext(
         },
       });
     } catch (error) {
-      const message = thrownError(error);
-      useComputeContextStore.getState().markCloseFailed({
-        contextId: input.contextId,
-        error: message,
-      });
-      return { closed: false, contextId: input.contextId, error: message };
+      return closeFailed(input.contextId, thrownError(error));
     }
     if (stopped._tag === "Success" && isTerminalForSession(stopped.value, sessionId)) {
-      useComputeContextStore.getState().markSessionTerminal({
-        contextId: input.contextId,
-        sessionId,
-        generation: stopped.value.generation,
-        lifecycle: "terminal",
-      });
-      return { closed: true, contextId: input.contextId, error: null };
+      return confirmTerminal(stopped.value);
     }
     if (isAtomCommandInterrupted(stopped)) {
-      const error = "Stopping the compute context was interrupted.";
-      useComputeContextStore.getState().markCloseFailed({ contextId: input.contextId, error });
-      return { closed: false, contextId: input.contextId, error };
+      return closeFailed(input.contextId, "Stopping the compute context was interrupted.");
     }
 
     // Re-read this exact owner after a lost response or generation race. The
@@ -251,36 +248,23 @@ async function stopOwnedComputeContext(
         input: { cwd: binding.cwd, sessionId },
       });
     } catch (error) {
-      const message = thrownError(error);
-      useComputeContextStore.getState().markCloseFailed({
-        contextId: input.contextId,
-        error: message,
-      });
-      return { closed: false, contextId: input.contextId, error: message };
+      return closeFailed(input.contextId, thrownError(error));
     }
     if (current._tag === "Success" && isTerminalForSession(current.value, sessionId)) {
-      useComputeContextStore.getState().markSessionTerminal({
-        contextId: input.contextId,
-        sessionId,
-        generation: current.value.generation,
-        lifecycle: "terminal",
-      });
-      return { closed: true, contextId: input.contextId, error: null };
+      return confirmTerminal(current.value);
     }
     if (current._tag !== "Success" || current.value === null) {
-      const error =
+      return closeFailed(
+        input.contextId,
         current._tag === "Success"
           ? stopped._tag === "Failure"
             ? resultError(stopped)
             : "Stop did not return a terminal compute session."
-          : resultError(current);
-      useComputeContextStore.getState().markCloseFailed({ contextId: input.contextId, error });
-      return { closed: false, contextId: input.contextId, error };
+          : resultError(current),
+      );
     }
     if (current.value.sessionId !== sessionId) {
-      const error = "The owned compute session changed while closing.";
-      useComputeContextStore.getState().markCloseFailed({ contextId: input.contextId, error });
-      return { closed: false, contextId: input.contextId, error };
+      return closeFailed(input.contextId, "The owned compute session changed while closing.");
     }
     // A replacement never retries against a newer generation or leaves a busy owner closing.
     if (onlyIfIdle) {
@@ -310,12 +294,12 @@ async function stopOwnedComputeContext(
       };
     }
     if (current.value.generation === expectedGeneration || attempt === 1) {
-      const error =
+      return closeFailed(
+        input.contextId,
         stopped._tag === "Success"
           ? "Stop returned a non-terminal compute session."
-          : resultError(stopped);
-      useComputeContextStore.getState().markCloseFailed({ contextId: input.contextId, error });
-      return { closed: false, contextId: input.contextId, error };
+          : resultError(stopped),
+      );
     }
     expectedGeneration = current.value.generation;
     useComputeContextStore.getState().updateClosingGeneration({
@@ -325,9 +309,7 @@ async function stopOwnedComputeContext(
     });
   }
 
-  const error = "Unable to confirm compute context shutdown.";
-  useComputeContextStore.getState().markCloseFailed({ contextId: input.contextId, error });
-  return { closed: false, contextId: input.contextId, error };
+  return closeFailed(input.contextId, "Unable to confirm compute context shutdown.");
 }
 
 export type ComputeContextReplacementResult =

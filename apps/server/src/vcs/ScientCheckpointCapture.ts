@@ -21,24 +21,18 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 const isCheckpointUnavailable = Schema.is(VcsCheckpointUnavailableError);
 
+type PublicationWitness = (input: {
+  readonly cwd: string;
+  readonly checkpointRef: string;
+  readonly commitOid: string;
+}) => Effect.Effect<void, VcsError>;
+
 /** Fork admission persists its expected OID before the capture writes objects or a ref.
  * Ordinary checkpoints have no pre-admission ownership record. */
-export class CheckpointPublicationWitness extends Context.Reference<
-  (input: {
-    readonly cwd: string;
-    readonly checkpointRef: string;
-    readonly commitOid: string;
-  }) => Effect.Effect<void, VcsError>
->("ScientCheckpointCapture/PublicationWitness", {
-  defaultValue:
-    (): ((input: {
-      readonly cwd: string;
-      readonly checkpointRef: string;
-      readonly commitOid: string;
-    }) => Effect.Effect<void, VcsError>) =>
-    () =>
-      Effect.void,
-}) {}
+export class CheckpointPublicationWitness extends Context.Reference<PublicationWitness>(
+  "ScientCheckpointCapture/PublicationWitness",
+  { defaultValue: (): PublicationWitness => () => Effect.void },
+) {}
 
 const CHECKPOINT_CAPTURE_TIMEOUT_MS = 90_000;
 const CHECKPOINT_CAPTURE_MAX_FILE_BYTES = 512n * 1024n * 1024n;

@@ -70,23 +70,9 @@ export function StaticAssetImageSurface(props: {
       resolvedImage.source.revisionKey !== contentKey ||
       resolvedImage.source.loadKey !== loadKey)
   ) {
-    setResolvedImage((current) => {
-      const next: ResolvedPreviewImage = {
-        surfaceId: props.image.surfaceId,
-        source: {
-          url: assetUrl,
-          alt: props.image.label,
-          revisionKey: contentKey,
-          loadKey,
-        },
-      };
-      return current?.surfaceId === next.surfaceId &&
-        current.source.url === next.source.url &&
-        current.source.alt === next.source.alt &&
-        current.source.revisionKey === next.source.revisionKey &&
-        current.source.loadKey === next.source.loadKey
-        ? current
-        : next;
+    setResolvedImage({
+      surfaceId: props.image.surfaceId,
+      source: { url: assetUrl, alt: props.image.label, revisionKey: contentKey, loadKey },
     });
   }
 

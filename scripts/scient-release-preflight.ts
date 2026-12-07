@@ -12,6 +12,8 @@ import {
   assertScientBetaTargetAheadOfStable,
 } from "@t3tools/shared/scientRelease";
 
+import { requiredValue } from "./lib/scient-cli-args.ts";
+
 interface Options {
   readonly version: string;
   readonly channel?: string;
@@ -49,13 +51,6 @@ interface ScientParagraphReleaseNoteLike extends ScientReleaseNoteBaseLike {
 type ScientReleaseNoteLike = ScientLegacyReleaseNoteLike | ScientParagraphReleaseNoteLike;
 
 const SHA_PATTERN = /^[0-9a-f]{40}$/u;
-
-function requiredValue(args: ReadonlyArray<string>, flag: string): string {
-  const index = args.indexOf(flag);
-  const value = index >= 0 ? args[index + 1]?.trim() : undefined;
-  if (!value) throw new Error(`${flag} is required.`);
-  return value;
-}
 
 function parseOptions(args: ReadonlyArray<string>): Options {
   const notesOutput = args.includes("--notes-output")

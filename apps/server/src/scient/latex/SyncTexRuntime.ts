@@ -28,8 +28,6 @@ const RuntimeReceipt = Schema.Struct({
 });
 const decodeRuntimeReceipt = Schema.decodeUnknownEffect(Schema.fromJsonString(RuntimeReceipt));
 
-export type SyncTexRuntimeErrorReason = "damaged" | "missing" | "unsupported";
-
 export class SyncTexRuntimeError extends Schema.TaggedError<SyncTexRuntimeError>()(
   "SyncTexRuntimeError",
   {
@@ -143,8 +141,3 @@ export const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(SyncTexRuntime, make);
-
-/** @public */
-export const layerTest = (
-  runtime: ResolvedSyncTexRuntime = { command: "synctex", source: "bundled" },
-) => Layer.succeed(SyncTexRuntime, SyncTexRuntime.of({ resolve: Effect.succeed(runtime) }));

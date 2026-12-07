@@ -31,13 +31,13 @@ import {
   managedRuntimeRepairMessage,
   needsManagedRuntimeRecovery,
   providerAccountIdentity,
-  providerLifecycleFailureMessage,
 } from "./providerConnectionPresentation";
 import {
   externalProviderUpdate,
   externalProviderUpdateProgress,
   providerUpdateIssue,
   providerUpdateOffer,
+  runProviderSetupAction,
   startReviewedProviderRuntimeAction,
   updateManagedOrExternalProviderRuntime,
 } from "./providerLifecycleActions";
@@ -129,12 +129,16 @@ export function DroidInlineSetup(props: {
     if (serverCaughtUp || installFinished) setLocalRuntime(null);
   }
 
-  const runRuntime = async (action: "install" | "repair") => {
-    setLocalError(null);
-    setPendingAction(action);
-    let actionFailure: { readonly cause: unknown } | undefined;
-    try {
-      try {
+  const view = { setPending: setPendingAction, setError: setLocalError };
+
+  const runRuntime = (action: "install" | "repair") =>
+    runProviderSetupAction(
+      view,
+      action,
+      action === "install"
+        ? gt`Scient could not install Droid.`
+        : gt`Scient could not repair Droid.`,
+      async () => {
         const provider = await startReviewedProviderRuntimeAction(props.controller, action);
         setLocalRuntime(provider.connection?.runtime ?? null);
         if (
@@ -144,103 +148,51 @@ export function DroidInlineSetup(props: {
         ) {
           props.onRepairSucceeded?.();
         }
-      } catch (error) {
-        setLocalError(
-          providerLifecycleFailureMessage(
-            error,
-            action === "install"
-              ? gt`Scient could not install Droid.`
-              : gt`Scient could not repair Droid.`,
-          ),
-        );
-      }
-    } catch (cause) {
-      actionFailure = { cause };
-    }
-    setPendingAction(null);
-    if (actionFailure) throw actionFailure.cause;
-  };
+      },
+    );
 
-  const update = async () => {
-    setLocalError(null);
-    setPendingAction(updateOffer?.path === "external" ? "external-update" : "update");
-    let actionFailure: { readonly cause: unknown } | undefined;
-    try {
-      try {
+  const update = () =>
+    runProviderSetupAction(
+      view,
+      updateOffer?.path === "external" ? "external-update" : "update",
+      gt`Scient could not update Droid.`,
+      async () => {
         const provider = await updateManagedOrExternalProviderRuntime(
           props.controller,
           props.provider,
           gt`No Droid update is currently available.`,
         );
         setLocalRuntime(provider.connection?.runtime ?? null);
-      } catch (error) {
-        setLocalError(providerLifecycleFailureMessage(error, gt`Scient could not update Droid.`));
-      }
-    } catch (cause) {
-      actionFailure = { cause };
-    }
-    setPendingAction(null);
-    if (actionFailure) throw actionFailure.cause;
-  };
+      },
+    );
 
   const cancelRuntime = async () => {
     if (!activeRuntimeOperation) return;
-    setLocalError(null);
-    setPendingAction("cancel-runtime");
-    let actionFailure: { readonly cause: unknown } | undefined;
-    try {
-      try {
-        await props.controller.cancelRuntime(activeRuntimeOperation.operationId);
-      } catch (error) {
-        setLocalError(
-          providerLifecycleFailureMessage(error, gt`Scient could not cancel Droid setup.`),
-        );
-      }
-    } catch (cause) {
-      actionFailure = { cause };
-    }
-    setPendingAction(null);
-    if (actionFailure) throw actionFailure.cause;
+    await runProviderSetupAction(
+      view,
+      "cancel-runtime",
+      gt`Scient could not cancel Droid setup.`,
+      () => props.controller.cancelRuntime(activeRuntimeOperation.operationId),
+    );
   };
 
   const signIn = async () => {
     if (!supportsDevicePairing) return;
-    setLocalError(null);
     setCheckError(null);
-    setPendingAction("sign-in");
-    let actionFailure: { readonly cause: unknown } | undefined;
-    try {
-      try {
-        await props.controller.startConnection("droid_device_pairing");
-      } catch (error) {
-        setLocalError(
-          providerLifecycleFailureMessage(error, gt`Scient could not start Droid sign in.`),
-        );
-      }
-    } catch (cause) {
-      actionFailure = { cause };
-    }
-    setPendingAction(null);
-    if (actionFailure) throw actionFailure.cause;
+    await runProviderSetupAction(view, "sign-in", gt`Scient could not start Droid sign in.`, () =>
+      props.controller.startConnection("droid_device_pairing"),
+    );
   };
 
   /** One full status check: Droid's start, account and models. */
-  const checkAgain = async () => {
+  const checkAgain = () => {
     setLocalError(null);
-    setCheckError(null);
-    setPendingAction("check");
-    let actionFailure: { readonly cause: unknown } | undefined;
-    try {
-      try {
-        await props.controller.refresh();
-      } catch (error) {
-        setCheckError(providerLifecycleFailureMessage(error, gt`Scient could not check Droid.`));
-      }
-    } catch (cause) {
-      actionFailure = { cause };
-    }
-    setPendingAction(null);
-    if (actionFailure) throw actionFailure.cause;
+    return runProviderSetupAction(
+      { setPending: setPendingAction, setError: setCheckError },
+      "check",
+      gt`Scient could not check Droid.`,
+      () => props.controller.refresh(),
+    );
   };
   /** `quiet` beside the frame's own primary action. */
   const checkAgainButton = (label: string, quiet = false) => (
@@ -263,22 +215,12 @@ export function DroidInlineSetup(props: {
 
   const cancelSignIn = async () => {
     if (!activeConnectionOperation) return;
-    setLocalError(null);
-    setPendingAction("cancel-sign-in");
-    let actionFailure: { readonly cause: unknown } | undefined;
-    try {
-      try {
-        await props.controller.cancelConnection(activeConnectionOperation.operationId);
-      } catch (error) {
-        setLocalError(
-          providerLifecycleFailureMessage(error, gt`Scient could not cancel Droid sign in.`),
-        );
-      }
-    } catch (cause) {
-      actionFailure = { cause };
-    }
-    setPendingAction(null);
-    if (actionFailure) throw actionFailure.cause;
+    await runProviderSetupAction(
+      view,
+      "cancel-sign-in",
+      gt`Scient could not cancel Droid sign in.`,
+      () => props.controller.cancelConnection(activeConnectionOperation.operationId),
+    );
   };
 
   const runtimeDiagnostics = (

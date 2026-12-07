@@ -6,10 +6,6 @@ import {
 } from "./providerLifecycleActions";
 import type { ProviderLifecycleController } from "./useProviderLifecycleController";
 
-export const hasManagedAntigravityUpdate = hasManagedProviderUpdate;
-
-export const startReviewedAntigravityRuntimeAction = startReviewedProviderRuntimeAction;
-
 export async function startAntigravitySignIn(
   controller: ProviderLifecycleController,
   provider?: ServerProvider,
@@ -21,19 +17,12 @@ export async function startAntigravitySignIn(
   );
 }
 
-export async function cancelAntigravitySignIn(
-  controller: ProviderLifecycleController,
-  operationId: string,
-): Promise<ServerProvider> {
-  return controller.cancelConnection(operationId);
-}
-
 export function updateAntigravityRuntime(
   controller: ProviderLifecycleController,
   provider: ServerProvider,
 ): Promise<ServerProvider> {
-  if (hasManagedAntigravityUpdate(provider)) {
-    return startReviewedAntigravityRuntimeAction(controller, "update");
+  if (hasManagedProviderUpdate(provider)) {
+    return startReviewedProviderRuntimeAction(controller, "update");
   }
   return Promise.reject(new Error("No reviewed Antigravity update is currently available."));
 }

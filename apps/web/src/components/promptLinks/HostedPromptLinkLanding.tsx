@@ -1,9 +1,9 @@
 import { parseNewThreadLink } from "@t3tools/client-runtime/prompt-links";
 import { SCIENT_DESKTOP_RELEASE_REPOSITORY } from "@t3tools/shared/scientRelease";
 import { type LinkedPrompt, promptLinkRepositoryName } from "@t3tools/shared/promptLinks";
+import { parseThreadLinkPrompt } from "@t3tools/shared/promptLinksCopy";
 // SCIENT-FORK:START — registered app identity and local draft-link policy.
 import {
-  parseScientThreadLinkPrompt as parseThreadLinkPrompt,
   scientPromptLinkAppPath as promptLinkAppPath,
   scientPromptLinkDeepLink as promptLinkDeepLink,
 } from "@t3tools/shared/scientPromptLinks";

@@ -1,4 +1,4 @@
-import { type ThreadId } from "@t3tools/contracts";
+import { type OrchestrationV2ThreadProjection, type ThreadId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -44,6 +44,14 @@ export class AttachmentRollbackPruneService extends Context.Reference<{
 }) {}
 
 const isDeferred = Schema.is(AttachmentRollbackPruneDeferred);
+
+/** True when a question answer on this item holds the attachment. */
+const answerHolds = (item: OrchestrationV2ThreadProjection["turnItems"][number], id: string) =>
+  item.type === "user_input_request" &&
+  item.questionAnswer !== undefined &&
+  Object.values(item.questionAnswer.attachmentsByQuestionId)
+    .flat()
+    .some((attachment) => attachment.id === id);
 
 export const layer = Layer.effect(
   AttachmentRollbackPruneService,
@@ -115,14 +123,7 @@ export const layer = Layer.effect(
                       )
                       .map((message) => message.runId),
                     ...source.turnItems
-                      .filter(
-                        (item) =>
-                          item.type === "user_input_request" &&
-                          item.questionAnswer !== undefined &&
-                          Object.values(item.questionAnswer.attachmentsByQuestionId)
-                            .flat()
-                            .some((attachment) => attachment.id === id),
-                      )
+                      .filter((item) => answerHolds(item, id))
                       .map((item) => item.runId),
                   ]);
                   const owners = source.runs.filter((run) => owningRunIds.has(run.id));
@@ -136,14 +137,7 @@ export const layer = Layer.effect(
                     deferred.push("Uncertain rollback owner");
                     continue;
                   }
-                  let nativeOwned = source.turnItems.some(
-                    (item) =>
-                      item.type === "user_input_request" &&
-                      item.questionAnswer !== undefined &&
-                      Object.values(item.questionAnswer.attachmentsByQuestionId)
-                        .flat()
-                        .some((attachment) => attachment.id === id),
-                  );
+                  let nativeOwned = source.turnItems.some((item) => answerHolds(item, id));
                   if (nativeOwned)
                     deferred.push("Question-answer native reader release is unproven");
                   for (const run of owners) {

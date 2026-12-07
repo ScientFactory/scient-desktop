@@ -87,16 +87,18 @@ export const usesScientHandoffBudget = (input: {
 export const scientHandoffDeliveryProvenance = (
   thread: OrchestrationV2ThreadProjection["thread"],
   fork: Pick<ScientConversationFork, "workspaceMode"> | null,
-) => ({
-  sharedForkWorkspace: fork?.workspaceMode === "local",
-  sourceOmissions: (thread.conversationImport ?? thread.forkLineage?.sourceImport)?.omissions ?? [],
-  ...((thread.conversationImport ?? thread.forkLineage?.sourceImport) == null
-    ? {}
-    : {
-        importedMaterial:
-          (thread.conversationImport ?? thread.forkLineage?.sourceImport)?.sourceFormat ===
-          "scient-markdown-document"
-            ? ("document" as const)
-            : ("conversation" as const),
-      }),
-});
+) => {
+  const sourceImport = thread.conversationImport ?? thread.forkLineage?.sourceImport;
+  return {
+    sharedForkWorkspace: fork?.workspaceMode === "local",
+    sourceOmissions: sourceImport?.omissions ?? [],
+    ...(sourceImport == null
+      ? {}
+      : {
+          importedMaterial:
+            sourceImport.sourceFormat === "scient-markdown-document"
+              ? ("document" as const)
+              : ("conversation" as const),
+        }),
+  };
+};

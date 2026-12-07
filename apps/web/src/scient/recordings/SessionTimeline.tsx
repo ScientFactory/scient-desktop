@@ -1,15 +1,9 @@
-import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
-import { EnvironmentFilePath, type RecordingSessionPart } from "@t3tools/contracts";
+import type { RecordingSessionPart } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { useRef, useState } from "react";
-import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { assetEnvironment } from "../../state/assets";
-import { useEnvironmentHttpBaseUrl } from "../../state/environments";
-import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
-import { fail } from "../../lib/compilerSafe";
 import { RecordingPlayer } from "./RecordingPlayer";
 import type { Project } from "./recordingTypes";
-import { useRecordingRead } from "./useRecordingRead";
+import { useRecordingMediaUrl } from "./useRecordingMediaUrl";
 
 export type SessionPosition = { partId: string; time: number };
 
@@ -27,9 +21,6 @@ export function SessionTimeline({
   onMedia: (element: HTMLMediaElement | null) => void;
 }) {
   const gt = useGT();
-  const base = useEnvironmentHttpBaseUrl(project.environmentId);
-  const asset = useAtomQueryRunner(assetEnvironment.createUrl, { reportFailure: false });
-  const [refresh, setRefresh] = useState(0);
   const [theater, setTheater] = useState(false);
   const resume = useRef(false);
   const media = useRef<HTMLMediaElement>(null);
@@ -40,27 +31,7 @@ export function SessionTimeline({
   const offset = parts
     .slice(0, Math.max(0, activeIndex))
     .reduce((sum, part) => sum + part.duration, 0);
-  const url = useRecordingRead(
-    base && source && !active?.transcriptOnly ? source : "",
-    async () => {
-      const request = {
-        environmentId: project.environmentId,
-        input: {
-          resource: {
-            _tag: "environment-file" as const,
-            path: EnvironmentFilePath.make(source!),
-            access: "exact" as const,
-          },
-        },
-      };
-      if (refresh > 0) appAtomRegistry.refresh(assetEnvironment.createUrl(request));
-      const result = await asset(request);
-      if (result._tag === "Failure") fail(gt`Could not open the recording`);
-      return resolveAssetUrl(base!, result.value.relativeUrl);
-    },
-    undefined,
-    refresh,
-  );
+  const url = useRecordingMediaUrl(project, active?.transcriptOnly ? undefined : source);
   const seek = (seconds: number) => {
     let start = 0;
     for (const part of parts) {
@@ -108,7 +79,7 @@ export function SessionTimeline({
           }}
           onStale={(playing) => {
             resume.current = playing;
-            setRefresh((value) => value + 1);
+            url.renew();
           }}
           onEnded={() => {
             const next = parts.slice(activeIndex + 1).find((part) => part.duration > 0);

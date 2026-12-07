@@ -44,12 +44,6 @@ import {
   toPersistenceSqlError,
   type OrchestrationEventStoreError,
 } from "./Errors.ts";
-import type { ScientV1EventAccessShape } from "./ScientV1EventAccess.ts";
-export type {
-  OrchestrationAggregateReplayRange,
-  OrchestrationAggregateReplayStats,
-} from "./ScientV1EventAccess.ts";
-import { makeV1EventAccess } from "./ScientV1EventAccess.ts";
 import {
   stampProjectWorkspaceAuthorityRevision,
   stampThreadWorkspaceAuthorityRevision,
@@ -157,7 +151,7 @@ export class OrchestrationEventStore extends Context.Service<
       readonly project: (event: ApplicationStoredEvent) => A;
       readonly filter?: (event: ApplicationStoredEvent) => boolean;
     }) => Stream.Stream<A, OrchestrationEventStoreError>;
-  } & ScientV1EventAccessShape
+  }
 >()("t3/persistence/OrchestrationEventStore") {}
 
 const encodeProjectIcon = Schema.encodeSync(StoredProjectIcon);
@@ -337,18 +331,8 @@ function toPersistenceSqlOrDecodeError(sqlOperation: string, decodeOperation: st
       : toPersistenceSqlError(sqlOperation)(cause);
 }
 
-// SCIENT-FORK:START — shared with the Scient V1 event access and revision stamps.
-export {
-  ActorKind,
-  decodeJson,
-  decodeProjectEvent,
-  decodeV2EventJson,
-  encodeJson,
-  encodeProjectIcon,
-  READ_PAGE_SIZE,
-  toPersistenceSqlOrDecodeError,
-};
-export type { ApplicationEventRow };
+// SCIENT-FORK:START — shared with the Scient revision stamps.
+export { decodeJson, decodeProjectEvent, decodeV2EventJson, encodeJson };
 // SCIENT-FORK:END
 
 const makeEventStore = Effect.gen(function* () {
@@ -841,9 +825,6 @@ const makeEventStore = Effect.gen(function* () {
   ) => streamProjectedApplicationEvents({ ...input, project: (event) => event });
 
   return {
-    // SCIENT-FORK:START — V1 accessors alongside the V2 surface.
-    ...makeV1EventAccess(sql),
-    // SCIENT-FORK:END
     commandPublicationProven: (owner, sequence) =>
       commandPublicationProven(sql, owner, sequence).pipe(
         Effect.mapError(toPersistenceSqlError("OrchestrationEventStore.commandPublicationProven")),

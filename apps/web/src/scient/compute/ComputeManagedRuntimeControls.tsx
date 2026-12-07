@@ -405,6 +405,41 @@ export function ManagedRuntimeNotice({
     target: namedClipboardTarget("runtime error"),
   });
   if (!progress && !failure) return null;
+  const cancel =
+    runtime.status?.operation?.action !== "remove" ? (
+      <Button
+        size="xs"
+        variant="ghost-muted"
+        disabled={runtime.cancelling}
+        onClick={() => void runtime.cancel()}
+      >
+        <T>Cancel</T>
+      </Button>
+    ) : null;
+  const copyError = failure ? (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            className="size-5 shrink-0"
+            aria-label={gt`Copy error`}
+            onClick={() => copyToClipboard(failure.detail, undefined)}
+          />
+        }
+      >
+        {isCopied ? (
+          <CheckIcon aria-hidden className="size-3" />
+        ) : (
+          <CopyIcon aria-hidden className="size-3" />
+        )}
+      </TooltipTrigger>
+      <TooltipPopup>
+        <T>Copy the full error</T>
+      </TooltipPopup>
+    </Tooltip>
+  ) : null;
   if (variant === "toolbar") {
     const headline = failure?.summary ?? null;
     return (
@@ -418,16 +453,7 @@ export function ManagedRuntimeNotice({
             <span className="truncate whitespace-nowrap text-xs text-muted-foreground">
               {progress}
             </span>
-            {runtime.status?.operation?.action !== "remove" ? (
-              <Button
-                size="xs"
-                variant="ghost-muted"
-                disabled={runtime.cancelling}
-                onClick={() => void runtime.cancel()}
-              >
-                <T>Cancel</T>
-              </Button>
-            ) : null}
+            {cancel}
           </div>
         ) : null}
         {headline && failure ? (
@@ -451,30 +477,7 @@ export function ManagedRuntimeNotice({
               </TooltipTrigger>
               <TooltipPopup>{failure.detail}</TooltipPopup>
             </Tooltip>
-            {retry === undefined ? (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <Button
-                      size="icon-xs"
-                      variant="ghost"
-                      className="size-5 shrink-0"
-                      aria-label={gt`Copy error`}
-                      onClick={() => copyToClipboard(failure.detail, undefined)}
-                    />
-                  }
-                >
-                  {isCopied ? (
-                    <CheckIcon aria-hidden className="size-3" />
-                  ) : (
-                    <CopyIcon aria-hidden className="size-3" />
-                  )}
-                </TooltipTrigger>
-                <TooltipPopup>
-                  <T>Copy the full error</T>
-                </TooltipPopup>
-              </Tooltip>
-            ) : null}
+            {retry === undefined ? copyError : null}
             {retry !== undefined || failure.detail === failure.summary ? null : (
               <Popover>
                 <PopoverTrigger
@@ -502,43 +505,13 @@ export function ManagedRuntimeNotice({
         <div className="flex flex-wrap items-center gap-1.5" role="status">
           <LoaderCircle className="size-3 animate-spin" aria-hidden />
           <span className="text-muted-foreground">{progress}</span>
-          {runtime.status?.operation?.action !== "remove" ? (
-            <Button
-              size="xs"
-              variant="ghost-muted"
-              disabled={runtime.cancelling}
-              onClick={() => void runtime.cancel()}
-            >
-              <T>Cancel</T>
-            </Button>
-          ) : null}
+          {cancel}
         </div>
       ) : null}
       {failure ? (
         <div className="flex min-w-0 items-center gap-1 text-destructive" role="alert">
           <span className="min-w-0 break-words">{failure.summary}</span>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  size="icon-xs"
-                  variant="ghost"
-                  className="size-5 shrink-0"
-                  aria-label={gt`Copy error`}
-                  onClick={() => copyToClipboard(failure.detail, undefined)}
-                />
-              }
-            >
-              {isCopied ? (
-                <CheckIcon aria-hidden className="size-3" />
-              ) : (
-                <CopyIcon aria-hidden className="size-3" />
-              )}
-            </TooltipTrigger>
-            <TooltipPopup>
-              <T>Copy the full error</T>
-            </TooltipPopup>
-          </Tooltip>
+          {copyError}
           {failure.detail === failure.summary ? null : (
             <details className="min-w-0">
               <summary className="w-fit cursor-pointer list-none text-muted-foreground marker:content-none [&::-webkit-details-marker]:hidden">

@@ -126,11 +126,6 @@ interface TableColumn {
  * COALESCE(created_at, applied_at) also preserves timestamps after a partial ALTER/backfill crash.
  */
 const reconcileLedger = Effect.fn("reconcileScientLedger")(function* (sql: SqlClient.SqlClient) {
-  const tables = yield* sql<{ readonly name: string }>`
-    SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'scient_schema_migrations'
-  `;
-  if (tables.length === 0) return; // Fresh database — the Migrator creates the canonical table.
-
   const columns = yield* sql<TableColumn>`PRAGMA table_info(scient_schema_migrations)`;
   const appliedAt = columns.find((column) => column.name === "applied_at");
   if (!appliedAt || appliedAt.notnull === 0) return; // Canonical or already reconciled.
@@ -176,11 +171,6 @@ const isFormerImport17Ledger = (rows: ReadonlyArray<LedgerRow>): boolean =>
 const reconcileFormerImport17 = Effect.fn("reconcileFormerImport17")(function* (
   sql: SqlClient.SqlClient,
 ) {
-  const tables = yield* sql<{ readonly name: string }>`
-    SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'scient_schema_migrations'
-  `;
-  if (tables.length === 0) return;
-
   const readRows = sql<LedgerRow>`
     SELECT migration_id, name FROM scient_schema_migrations ORDER BY migration_id
   `;
@@ -217,11 +207,6 @@ const reconcileFormerImport17 = Effect.fn("reconcileFormerImport17")(function* (
  * migrations before running anything against incompatible state.
  */
 const validateLedger = Effect.fn("validateScientLedger")(function* (sql: SqlClient.SqlClient) {
-  const tables = yield* sql<{ readonly name: string }>`
-    SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'scient_schema_migrations'
-  `;
-  if (tables.length === 0) return; // Fresh database — nothing recorded yet.
-
   const rows = yield* sql<LedgerRow>`
     SELECT migration_id, name FROM scient_schema_migrations ORDER BY migration_id
   `;
@@ -273,9 +258,15 @@ const migrationLock = Semaphore.makeUnsafe(1);
 export const runScientMigrations = Effect.fn("runScientMigrations")(function* (
   sql: SqlClient.SqlClient,
 ) {
-  yield* reconcileLedger(sql);
-  yield* reconcileFormerImport17(sql);
-  yield* validateLedger(sql);
+  const ledger = yield* sql<{ readonly name: string }>`
+    SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'scient_schema_migrations'
+  `;
+  // A fresh database has no ledger to check; the Migrator creates the canonical table.
+  if (ledger.length > 0) {
+    yield* reconcileLedger(sql);
+    yield* reconcileFormerImport17(sql);
+    yield* validateLedger(sql);
+  }
 
   const executed = yield* migrator({ loader, table: LEDGER_TABLE }).pipe(
     Effect.provideService(SqlClient.SqlClient, sql),

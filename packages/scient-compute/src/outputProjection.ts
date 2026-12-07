@@ -22,12 +22,6 @@ export interface ComputeProjectedRepresentation {
 
 export type ComputeProjectedOutput = ComputeNonDisplayOutput | ComputeProjectedRepresentation;
 
-/** One retained fact attributed to the output area it originally belonged to. */
-export interface ComputeOutputAreaFact<AreaId> {
-  readonly areaId: AreaId;
-  readonly output: ComputeOutput;
-}
-
 function isRuntimePresentation(output: ComputeProjectedOutput): boolean {
   return output._tag !== "system";
 }
@@ -43,15 +37,16 @@ function isOutputProducingFact(output: ComputeOutput): boolean {
 }
 
 /**
- * Project durable append order within one session generation; display IDs cannot cross restart.
- * Updates preserve display identity/position, deferred clear waits for output, and Scient integrity
- * facts survive runtime clears because they are history evidence.
+ * Project one execution or notebook cell output area in durable append order, within one session
+ * generation; display IDs cannot cross restart. Updates preserve display identity/position,
+ * deferred clear waits for output, and Scient integrity facts survive runtime clears because they
+ * are history evidence.
  */
-export function projectComputeOutputAreas<AreaId>(
-  facts: ReadonlyArray<ComputeOutputAreaFact<AreaId>>,
-): ReadonlyMap<AreaId, ReadonlyArray<ComputeProjectedOutput>> {
-  const areas = new Map<AreaId, ComputeProjectedOutput[]>();
-  const clearOnNextOutput = new Set<AreaId>();
+export function projectComputeOutputs(
+  transcript: ReadonlyArray<ComputeOutput>,
+): ReadonlyArray<ComputeProjectedOutput> {
+  let outputs: ComputeProjectedOutput[] = [];
+  let clearOnNextOutput = false;
   const createdAtFact = new Map<ComputeProjectedRepresentation, number>();
   const latestDisplayUpdates = new Map<
     ComputeDisplayId,
@@ -63,27 +58,22 @@ export function projectComputeOutputAreas<AreaId>(
     }
   >();
 
-  for (let factIndex = 0; factIndex < facts.length; factIndex += 1) {
-    const fact = facts[factIndex];
-    if (fact === undefined) continue;
-    const { areaId, output } = fact;
-    const outputs = areas.get(areaId) ?? [];
-    if (!areas.has(areaId)) areas.set(areaId, outputs);
+  for (let factIndex = 0; factIndex < transcript.length; factIndex += 1) {
+    const output = transcript[factIndex];
+    if (output === undefined) continue;
 
     if (output._tag === "clear-output") {
-      if (output.wait) clearOnNextOutput.add(areaId);
+      if (output.wait) clearOnNextOutput = true;
       else {
-        areas.set(areaId, [...clearRuntimePresentation(outputs)]);
-        clearOnNextOutput.delete(areaId);
+        outputs = [...clearRuntimePresentation(outputs)];
+        clearOnNextOutput = false;
       }
       continue;
     }
 
-    let current = outputs;
-    if (clearOnNextOutput.has(areaId) && isOutputProducingFact(output)) {
-      current = [...clearRuntimePresentation(current)];
-      areas.set(areaId, current);
-      clearOnNextOutput.delete(areaId);
+    if (clearOnNextOutput && isOutputProducingFact(output)) {
+      outputs = [...clearRuntimePresentation(outputs)];
+      clearOnNextOutput = false;
     }
 
     if (output._tag === "display-update") {
@@ -96,71 +86,38 @@ export function projectComputeOutputAreas<AreaId>(
       continue;
     }
 
-    if (output._tag === "display-data") {
+    if (output._tag === "display-data" || output._tag === "execute-result") {
       const projected: ComputeProjectedRepresentation = {
         _tag: "representation",
-        kind: "display-data",
+        kind: output._tag,
         sequence: output.sequence,
         observedAt: output.observedAt,
         revisionSequence: output.sequence,
         revisedAt: output.observedAt,
         bundle: output.bundle,
-        displayId: output.displayId,
-        executionCount: null,
+        displayId: output._tag === "display-data" ? output.displayId : null,
+        executionCount: output._tag === "execute-result" ? output.executionCount : null,
       };
-      current.push(projected);
+      outputs.push(projected);
       createdAtFact.set(projected, factIndex);
-      areas.set(areaId, current);
       continue;
     }
 
-    if (output._tag === "execute-result") {
-      current.push({
-        _tag: "representation",
-        kind: "execute-result",
-        sequence: output.sequence,
-        observedAt: output.observedAt,
-        revisionSequence: output.sequence,
-        revisedAt: output.observedAt,
-        bundle: output.bundle,
-        displayId: null,
-        executionCount: output.executionCount,
-      });
-      areas.set(areaId, current);
-      continue;
-    }
-
-    current.push(output);
-    areas.set(areaId, current);
+    outputs.push(output);
   }
 
-  return new Map(
-    [...areas].map(([areaId, outputs]) => [
-      areaId,
-      outputs.map((output) => {
-        if (output._tag !== "representation" || output.displayId === null) return output;
-        const update = latestDisplayUpdates.get(output.displayId);
-        const createdAt = createdAtFact.get(output);
-        if (update === undefined || createdAt === undefined || update.factIndex <= createdAt) {
-          return output;
-        }
-        return {
-          ...output,
-          bundle: update.bundle,
-          revisionSequence: update.sequence,
-          revisedAt: update.observedAt,
-        };
-      }),
-    ]),
-  );
-}
-
-/** Convenience projection for one execution or notebook cell output area. */
-export function projectComputeOutputs(
-  transcript: ReadonlyArray<ComputeOutput>,
-): ReadonlyArray<ComputeProjectedOutput> {
-  const areaId = Symbol("compute-output-area");
-  return (
-    projectComputeOutputAreas(transcript.map((output) => ({ areaId, output }))).get(areaId) ?? []
-  );
+  return outputs.map((output) => {
+    if (output._tag !== "representation" || output.displayId === null) return output;
+    const update = latestDisplayUpdates.get(output.displayId);
+    const createdAt = createdAtFact.get(output);
+    if (update === undefined || createdAt === undefined || update.factIndex <= createdAt) {
+      return output;
+    }
+    return {
+      ...output,
+      bundle: update.bundle,
+      revisionSequence: update.sequence,
+      revisedAt: update.observedAt,
+    };
+  });
 }

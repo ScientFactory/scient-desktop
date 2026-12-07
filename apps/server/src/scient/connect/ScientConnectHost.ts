@@ -250,28 +250,17 @@ export const make = Effect.fn("ScientConnectHost.make")(function* (options: {
     const isOff = yield* Ref.get(off);
     const blocked = yield* Ref.get(block);
     if (isOff) return yield* publish({ phase: "idle", off: true, linkedAccountId: null });
-    if (connectDenial !== undefined) {
+    // Policy first, then a stored block, then a revoked link.
+    const blockedBy: ScientConnectHostBlock | null =
+      connectDenial !== undefined
+        ? { reason: "policy", message: connectDenial }
+        : (blocked ?? (linked.revoked ? { reason: "revoked" } : null));
+    if (blockedBy !== null) {
       return yield* publish({
         phase: "blocked",
         off: false,
         linkedAccountId: linked.accountId,
-        block: { reason: "policy", message: connectDenial },
-      });
-    }
-    if (blocked !== null) {
-      return yield* publish({
-        phase: "blocked",
-        off: false,
-        linkedAccountId: linked.accountId,
-        block: blocked,
-      });
-    }
-    if (linked.revoked) {
-      return yield* publish({
-        phase: "blocked",
-        off: false,
-        linkedAccountId: linked.accountId,
-        block: { reason: "revoked" },
+        block: blockedBy,
       });
     }
     if (linked.connected) {

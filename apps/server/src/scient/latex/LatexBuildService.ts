@@ -979,13 +979,16 @@ export const make = Effect.gen(function* () {
                   }),
                 ),
               );
-            let liveDescriptorRead = yield* inspectLiveDescriptor(input.key);
-            if (liveDescriptorRead._tag === "read-failed") {
-              yield* failDescriptorVerification(liveDescriptorRead.detail, descriptor);
-              return;
-            }
-            let liveDescriptor = liveDescriptorRead.descriptor;
-            if (!isExactLiveDescriptor(descriptor, liveDescriptor)) {
+            // Whether the binding still names exactly this build's revision. When it
+            // does not, this records the build as failed or cancelled and answers false.
+            const ownsLiveDescriptor = Effect.gen(function* () {
+              const liveDescriptorRead = yield* inspectLiveDescriptor(input.key);
+              if (liveDescriptorRead._tag === "read-failed") {
+                yield* failDescriptorVerification(liveDescriptorRead.detail, descriptor);
+                return false;
+              }
+              const liveDescriptor = liveDescriptorRead.descriptor;
+              if (isExactLiveDescriptor(descriptor, liveDescriptor)) return true;
               yield* finishBuild(input.key, input.generation, (entry) => ({
                 ...entry,
                 state: "cancelled",
@@ -993,8 +996,9 @@ export const make = Effect.gen(function* () {
                 diagnostics: input.diagnostics,
                 failureSummary: null,
               }));
-              return;
-            }
+              return false;
+            });
+            if (!(yield* ownsLiveDescriptor)) return;
             // The source evidence becomes durable against the exact revision
             // before `succeeded` can be observed. If this best-effort cache
             // write fails, its in-memory identity remains exact and a restart
@@ -1011,22 +1015,7 @@ export const make = Effect.gen(function* () {
             // Evidence persistence is outside the document-store lock. A
             // producer may have claimed the binding while it ran, so verify
             // ownership again before exposing the terminal success state.
-            liveDescriptorRead = yield* inspectLiveDescriptor(input.key);
-            if (liveDescriptorRead._tag === "read-failed") {
-              yield* failDescriptorVerification(liveDescriptorRead.detail, descriptor);
-              return;
-            }
-            liveDescriptor = liveDescriptorRead.descriptor;
-            if (!isExactLiveDescriptor(descriptor, liveDescriptor)) {
-              yield* finishBuild(input.key, input.generation, (entry) => ({
-                ...entry,
-                state: "cancelled",
-                descriptor: liveDescriptor ?? entry.descriptor,
-                diagnostics: input.diagnostics,
-                failureSummary: null,
-              }));
-              return;
-            }
+            if (!(yield* ownsLiveDescriptor)) return;
             yield* finishBuild(input.key, input.generation, (entry) => ({
               ...entry,
               state: "succeeded",
@@ -1386,16 +1375,14 @@ export const make = Effect.gen(function* () {
   }) =>
     evidencePersistence.withPermits(1)(
       Effect.gen(function* () {
-        if (input.expectedEvidence !== undefined) {
-          const current = (yield* Ref.get(evidenceRef)).get(input.key);
-          if (
-            current?.revision?.artifactId !== input.artifactId ||
+        // A rebind may only replace the exact entry it was computed from.
+        const isUnexpected = (current: LatexEvidenceCacheEntry | undefined) =>
+          input.expectedEvidence !== undefined &&
+          (current?.revision?.artifactId !== input.artifactId ||
             current.revision.revisionId !== input.revisionId ||
             current.evidence !== input.expectedEvidence.evidence ||
-            current.mutationEpoch !== input.expectedEvidence.mutationEpoch
-          )
-            return false;
-        }
+            current.mutationEpoch !== input.expectedEvidence.mutationEpoch);
+        if (isUnexpected((yield* Ref.get(evidenceRef)).get(input.key))) return false;
         const published = {
           schemaVersion: 1 as const,
           artifactId: input.artifactId,
@@ -1426,14 +1413,7 @@ export const make = Effect.gen(function* () {
         if (input.expectedEvidence !== undefined && !(yield* writeEvidence)) return false;
         const accepted = yield* Ref.modify(evidenceRef, (all) => {
           const current = all.get(input.key);
-          if (
-            input.expectedEvidence !== undefined &&
-            (current?.revision?.artifactId !== input.artifactId ||
-              current.revision.revisionId !== input.revisionId ||
-              current.evidence !== input.expectedEvidence.evidence ||
-              current.mutationEpoch !== input.expectedEvidence.mutationEpoch)
-          )
-            return [false, all] as const;
+          if (isUnexpected(current)) return [false, all] as const;
           return [
             true,
             new Map(all).set(input.key, {
@@ -1603,6 +1583,11 @@ export const make = Effect.gen(function* () {
         operationId: ProducingOperationId.make(NodeCrypto.randomUUID()),
         producerId: LATEX_PRODUCER_ID,
       });
+      const fail = (
+        failureClass: ScientLatexBuildFailureClass,
+        summary: string,
+        diagnostics: ReadonlyArray<ScientLatexDiagnostic> = [],
+      ) => recordFailure({ key, generation, production, failureClass, summary, diagnostics });
       yield* updateOwnEntry(key, generation, (current) => ({ ...current, production }));
       // Cancel can miss the handle between beginProduction and entry assignment. Abandon after
       // failed ownership installation too, closing that producing-state leak; duplicate abandonment
@@ -1638,14 +1623,7 @@ export const make = Effect.gen(function* () {
         );
       if (admissionEpoch === null || (yield* isSuperseded(key, generation))) return;
       if (admissionEpoch !== mutationEpoch) {
-        yield* recordFailure({
-          key,
-          generation,
-          production,
-          failureClass: "sources_changed",
-          summary: SOURCES_CHANGED_DURING_BUILD_SUMMARY,
-          diagnostics: [],
-        });
+        yield* fail("sources_changed", SOURCES_CHANGED_DURING_BUILD_SUMMARY);
         return;
       }
       const preamble = yield* readPreambleHeads(rootAbsolutePath);
@@ -1653,39 +1631,22 @@ export const make = Effect.gen(function* () {
       const requiredCompiler = selection.driver ?? selection.engine;
       const toolchain = yield* toolchainProbe.probe(false, requiredCompiler);
       if (toolchain.kind === null || toolchain.executable === null) {
-        yield* recordFailure({
-          key,
-          generation,
-          production,
-          failureClass: "missing_engine",
-          summary:
-            // A Tectonic that is installed but broken says why, ahead of
-            // the advice to install it.
-            selection.driver === "tectonic" && toolchain.unusable === undefined
-              ? (selection.error ?? NO_TOOLCHAIN_SUMMARY)
-              : noToolchainSummary(toolchain),
-          diagnostics: [],
-        });
+        yield* fail(
+          "missing_engine",
+          // A Tectonic that is installed but broken says why, ahead of
+          // the advice to install it.
+          selection.driver === "tectonic" && toolchain.unusable === undefined
+            ? (selection.error ?? NO_TOOLCHAIN_SUMMARY)
+            : noToolchainSummary(toolchain),
+        );
         return;
       }
       const toolchainExecutable = toolchain.executable;
       const compiler = selectLatexBuildEngine(preamble ?? { rootText: "" }, toolchain.kind);
       if (compiler.error !== null) {
-        yield* recordFailure({
-          key,
-          generation,
-          production,
-          failureClass: "missing_engine",
-          summary: compiler.error,
-          diagnostics: [
-            {
-              severity: "error",
-              file: entry.rootRelativePath,
-              line: null,
-              message: compiler.error,
-            },
-          ],
-        });
+        yield* fail("missing_engine", compiler.error, [
+          { severity: "error", file: entry.rootRelativePath, line: null, message: compiler.error },
+        ]);
         return;
       }
 
@@ -1785,14 +1746,7 @@ export const make = Effect.gen(function* () {
         if (
           (yield* workspaceFiles.getMutationEpoch({ cwd: entry.workspaceRoot })) !== mutationEpoch
         ) {
-          yield* recordFailure({
-            key,
-            generation,
-            production,
-            failureClass: "sources_changed",
-            summary: SOURCES_CHANGED_DURING_BUILD_SUMMARY,
-            diagnostics: [],
-          });
+          yield* fail("sources_changed", SOURCES_CHANGED_DURING_BUILD_SUMMARY);
           return;
         }
         // Remove all run-owned outputs before spawn because the work directory survives builds. A
@@ -1829,16 +1783,13 @@ export const make = Effect.gen(function* () {
           diagnostics: parseLatexLog(outcome.transcript),
         });
         if (outcome.exitCode === null) {
-          yield* recordFailure({
-            key,
-            generation,
-            production,
-            failureClass: "timeout",
-            summary: TIMEOUT_SUMMARY,
-            diagnostics: withFailureReason(parsed, () =>
+          yield* fail(
+            "timeout",
+            TIMEOUT_SUMMARY,
+            withFailureReason(parsed, () =>
               transcriptFailureDiagnostic({ transcript: outcome.transcript, exitCode: null }),
             ),
-          });
+          );
           return;
         }
 
@@ -1907,28 +1858,21 @@ export const make = Effect.gen(function* () {
               exitCode: outcome.exitCode,
             }),
           );
-          yield* recordFailure({
-            key,
-            generation,
-            production,
-            failureClass: missing.length > 0 ? "missing_package" : "compile_error",
-            summary: summarizeLatexFailure(failureDiagnostics),
-            diagnostics: failureDiagnostics,
-          });
+          yield* fail(
+            missing.length > 0 ? "missing_package" : "compile_error",
+            summarizeLatexFailure(failureDiagnostics),
+            failureDiagnostics,
+          );
           return;
         }
         if (producedBytes <= 0) {
           // Exited clean and produced nothing: still a failure, and one whose
           // reason the transcript does not carry, so it is stated outright.
-          const failureDiagnostics = withFailureReason(diagnostics, MISSING_PDF_SUMMARY);
-          yield* recordFailure({
-            key,
-            generation,
-            production,
-            failureClass: "no_output",
-            summary: MISSING_PDF_SUMMARY,
-            diagnostics: failureDiagnostics,
-          });
+          yield* fail(
+            "no_output",
+            MISSING_PDF_SUMMARY,
+            withFailureReason(diagnostics, MISSING_PDF_SUMMARY),
+          );
           return;
         }
         // A build already replaced or cancelled must not stamp its own
@@ -1950,14 +1894,7 @@ export const make = Effect.gen(function* () {
         if (
           (yield* workspaceFiles.getMutationEpoch({ cwd: entry.workspaceRoot })) !== mutationEpoch
         ) {
-          yield* recordFailure({
-            key,
-            generation,
-            production,
-            failureClass: "sources_changed",
-            summary: SOURCES_CHANGED_DURING_BUILD_SUMMARY,
-            diagnostics,
-          });
+          yield* fail("sources_changed", SOURCES_CHANGED_DURING_BUILD_SUMMARY, diagnostics);
           return;
         }
         if (
@@ -1978,14 +1915,7 @@ export const make = Effect.gen(function* () {
           // A second pass is the bounded stabilization opportunity. If an
           // external writer changes a known input again during that pass, no
           // single source revision can truthfully be attached to its PDF.
-          yield* recordFailure({
-            key,
-            generation,
-            production,
-            failureClass: "sources_changed",
-            summary: SOURCES_CHANGED_DURING_BUILD_SUMMARY,
-            diagnostics,
-          });
+          yield* fail("sources_changed", SOURCES_CHANGED_DURING_BUILD_SUMMARY, diagnostics);
           return;
         }
         yield* publish({

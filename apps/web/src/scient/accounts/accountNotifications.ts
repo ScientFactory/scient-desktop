@@ -11,7 +11,6 @@ import {
   accountApprovalQuestion,
   accountHandoffInstruction,
 } from "@t3tools/shared/scientSignInPage";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult, type AtomRegistry } from "effect/reactivity";
@@ -19,6 +18,7 @@ import { msg } from "gt-react";
 import { toastManager } from "~/components/ui/toast";
 import { m } from "~/i18n/messages";
 import { accountsState } from "./accountsState";
+import { runQuietly } from "./quietCommands";
 
 const isAccountsError = Schema.is(AccountsError);
 
@@ -64,12 +64,7 @@ const answerPending = (
   environmentId: EnvironmentId,
   input: AccountPendingInput,
 ) =>
-  void runAtomCommand(
-    registry,
-    accountsState.pending,
-    { environmentId, input },
-    { reportFailure: false },
-  ).then((answered) => {
+  void runQuietly(registry, accountsState.pending, environmentId, input).then((answered) => {
     if (answered._tag !== "Failure") return;
     const error = Cause.squash(answered.cause);
     if (isAccountsError(error)) toastManager.add({ type: "error", title: error.message });
@@ -206,15 +201,10 @@ export function watchAccountNotifications(
                 action: {
                   label: m(msg("Insert code")),
                   run: () =>
-                    void runAtomCommand(
-                      registry,
-                      accountsState.insertHandoffCode,
-                      {
-                        environmentId,
-                        input: { handoffId: entry.handoffId, codeId: code!.codeId },
-                      },
-                      { reportFailure: false },
-                    ).then((inserted) => {
+                    void runQuietly(registry, accountsState.insertHandoffCode, environmentId, {
+                      handoffId: entry.handoffId,
+                      codeId: code!.codeId,
+                    }).then((inserted) => {
                       // Another click or Scient itself may have put a code in first.
                       if (inserted._tag !== "Failure") return;
                       const error = Cause.squash(inserted.cause);

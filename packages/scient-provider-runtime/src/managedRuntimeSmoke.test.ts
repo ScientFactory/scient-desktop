@@ -9,7 +9,7 @@ import * as NodeStream from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { resolveReviewedCursorArtifact } from "./cursorManifest.ts";
-import { ManagedCursorRuntime } from "./managedCursorRuntime.ts";
+import { ManagedCursorRuntime } from "./managedRuntimes.ts";
 import { smokeManagedRuntimeExecutable } from "./managedProviderRuntime.ts";
 
 vi.mock("node:child_process", async (importOriginal) => ({

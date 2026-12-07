@@ -19,7 +19,6 @@ import {
   overleafConflictBlocks,
   resolvedConflictLines,
   folderNameProblem,
-  newFolderPath,
   workspaceFolderPath,
   workspaceFolderProblem,
   OVERLEAF_REQUEST_FAILED,
@@ -134,9 +133,9 @@ describe("paths", () => {
   it("names folders and paths from the workspace", () => {
     expect(workspacePathOf("paper", "main.tex")).toBe("paper/main.tex");
     expect(workspacePathOf("", "main.tex")).toBe("main.tex");
-    expect(newFolderPath("", " thesis ")).toBe(" thesis ");
+    expect(workspacePathOf("", " thesis ")).toBe(" thesis ");
     expect(folderNameProblem(" thesis ")).not.toBeNull();
-    expect(newFolderPath("papers/", "thesis")).toBe("papers/thesis");
+    expect(workspacePathOf("papers/", "thesis")).toBe("papers/thesis");
     expect(folderNameProblem("")).not.toBeNull();
     expect(folderNameProblem("COM³.tex")).not.toBeNull();
     expect(folderNameProblem("é".repeat(128))).not.toBeNull();

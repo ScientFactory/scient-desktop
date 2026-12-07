@@ -72,13 +72,6 @@ export function workspacePathOf(folder: string, manuscriptPath: string): string 
   return base === "" ? manuscriptPath : `${base}/${manuscriptPath}`;
 }
 
-/** The folder a new Overleaf project is brought into: `<parent>/<name>`. */
-export function newFolderPath(parent: string, name: string): string {
-  const base = parent.replace(/^\/+|\/+$/gu, "");
-  const leaf = name;
-  return base === "" ? leaf : `${base}/${leaf}`;
-}
-
 /** A folder name a person typed: one plain name, no separators or dot names. */
 export function folderNameProblem(name: string, resolve: MessageResolver = m): string | null {
   const trimmed = name.trim();
@@ -1094,19 +1087,17 @@ export function overleafResultView(
       };
     }
     case "refused":
-      return {
-        title: resolve(msg("Couldn't sync with Overleaf")),
-        lines: [...progress, refusalText(result.refusal, "sync", progress.length > 0, resolve)],
-        tone: "error",
-        hasChanges: false,
-        needsDecision: false,
-      };
     case "unsettled":
       return {
         title: resolve(msg("Couldn't sync with Overleaf")),
         lines: [
           ...progress,
-          refusalText({ reason: result.reason }, "sync", progress.length > 0, resolve),
+          refusalText(
+            result._tag === "refused" ? result.refusal : { reason: result.reason },
+            "sync",
+            progress.length > 0,
+            resolve,
+          ),
         ],
         tone: "error",
         hasChanges: false,

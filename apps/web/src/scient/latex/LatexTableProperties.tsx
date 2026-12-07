@@ -1,35 +1,13 @@
 import { T, useGT } from "gt-react";
-import { useId, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Input } from "~/components/ui/input";
-import {
-  MenuRadioGroup,
-  MenuSeparator,
-  MenuSub,
-  MenuSubPopup,
-  MenuSubTrigger,
-} from "~/components/ui/menu";
-import { DockCommandItem, DockCommandRadioItem } from "../writing/dockChrome";
+import { MenuSeparator } from "~/components/ui/menu";
+import { DockCommandItem } from "../writing/dockChrome";
 import { LatexSelect } from "./LatexSelect";
 import { latexTableSourceShape, type LatexTableAction } from "./latexTableAuthoring";
 import { LatexLengthField } from "./LatexLengthField";
 import { LatexContextMenuForm } from "./LatexContextMenuForm";
-
-/** Each portaled submenu remains owned by the table's footer selection. */
-function TableSubmenu(props: { label: string; children: ReactNode }) {
-  const id = useId();
-  return (
-    <MenuSub>
-      <MenuSubTrigger id={id}>{props.label}</MenuSubTrigger>
-      <MenuSubPopup
-        data-writing-menu-owner={id}
-        data-dock-command-scope="latex"
-        data-keybinding-capture=""
-      >
-        {props.children}
-      </MenuSubPopup>
-    </MenuSub>
-  );
-}
+import { LatexFooterSubmenu, LatexRadioChoices } from "./LatexFooterSubmenu";
 
 export function LatexTableProperties(props: {
   source: string;
@@ -59,7 +37,7 @@ export function LatexTableProperties(props: {
     <>
       {props.children}
       <MenuSeparator />
-      <TableSubmenu label={gt({ context: "table column" })`Column`}>
+      <LatexFooterSubmenu label={gt({ context: "table column" })`Column`}>
         <LatexContextMenuForm label={gt`Column options`}>
           <label>
             <T>Alignment</T>
@@ -113,17 +91,17 @@ export function LatexTableProperties(props: {
             )}
           </div>
         </LatexContextMenuForm>
-      </TableSubmenu>
-      <TableSubmenu label={gt({ context: "table borders" })`Borders`}>
+      </LatexFooterSubmenu>
+      <LatexFooterSubmenu label={gt({ context: "table borders" })`Borders`}>
         {action(gt`Add above`, { kind: "rule", edge: "above", enabled: true })}
         {action(gt`Add below`, { kind: "rule", edge: "below", enabled: true })}
         <MenuSeparator />
         {action(gt`Remove above`, { kind: "rule", edge: "above", enabled: false })}
         {action(gt`Remove below`, { kind: "rule", edge: "below", enabled: false })}
-      </TableSubmenu>
-      <TableSubmenu label={gt`Layout`}>
+      </LatexFooterSubmenu>
+      <LatexFooterSubmenu label={gt`Layout`}>
         {props.hasCaption && (
-          <TableSubmenu label={gt`Caption position`}>
+          <LatexFooterSubmenu label={gt`Caption position`}>
             {action(gt({ context: "caption position" })`Above`, {
               kind: "caption-position",
               position: "above",
@@ -132,29 +110,23 @@ export function LatexTableProperties(props: {
               kind: "caption-position",
               position: "below",
             })}
-          </TableSubmenu>
+          </LatexFooterSubmenu>
         )}
         {float && (
-          <TableSubmenu label={gt`Placement`}>
-            <MenuRadioGroup value={float[1] ?? "htbp"}>
-              {[
+          <LatexFooterSubmenu label={gt`Placement`}>
+            <LatexRadioChoices
+              value={float[1] ?? "htbp"}
+              options={[
                 { value: "htbp", label: gt`Automatic` },
                 { value: "t", label: gt({ context: "float placement" })`Top` },
                 { value: "b", label: gt({ context: "float placement" })`Bottom` },
                 { value: "p", label: gt`Float page` },
                 { value: "H", label: gt({ context: "float placement" })`Here` },
-              ].map((option) => (
-                <DockCommandRadioItem
-                  key={option.value}
-                  value={option.value}
-                  disabled={props.disabled}
-                  onClick={() => props.apply({ kind: "placement", value: option.value })}
-                >
-                  {option.label}
-                </DockCommandRadioItem>
-              ))}
-            </MenuRadioGroup>
-          </TableSubmenu>
+              ]}
+              disabled={props.disabled}
+              onChoose={(value) => props.apply({ kind: "placement", value })}
+            />
+          </LatexFooterSubmenu>
         )}
         {shape?.environment !== "longtable" &&
           action(
@@ -163,7 +135,7 @@ export function LatexTableProperties(props: {
             props.disabled || shape?.environment !== "tabular",
           )}
         {shape?.environment === "longtable" && (
-          <TableSubmenu label={gt`Continuation`}>
+          <LatexFooterSubmenu label={gt`Continuation`}>
             <LatexContextMenuForm label={gt`Table continuation`}>
               <label>
                 <T>Header rows</T>
@@ -202,9 +174,9 @@ export function LatexTableProperties(props: {
                 props.disabled || /[\\{}%#$&_^~]/u.test(continuation),
               )}
             </LatexContextMenuForm>
-          </TableSubmenu>
+          </LatexFooterSubmenu>
         )}
-      </TableSubmenu>
+      </LatexFooterSubmenu>
     </>
   );
 }

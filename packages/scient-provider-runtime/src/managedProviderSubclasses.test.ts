@@ -8,9 +8,11 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import { resolveReviewedAntigravityArtifact } from "./antigravityManifest.ts";
 import { resolveReviewedDroidArtifact } from "./droidManifest.ts";
 import { resolveReviewedGrokArtifact } from "./grokManifest.ts";
-import { ManagedAntigravityRuntime } from "./managedAntigravityRuntime.ts";
-import { ManagedDroidRuntime } from "./managedDroidRuntime.ts";
-import { ManagedGrokRuntime } from "./managedGrokRuntime.ts";
+import {
+  ManagedAntigravityRuntime,
+  ManagedDroidRuntime,
+  ManagedGrokRuntime,
+} from "./managedRuntimes.ts";
 
 const temporaryRoots: string[] = [];
 

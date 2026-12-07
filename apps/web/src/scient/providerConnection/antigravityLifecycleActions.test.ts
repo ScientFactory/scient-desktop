@@ -6,11 +6,8 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import {
-  hasManagedAntigravityUpdate,
-  startAntigravitySignIn,
-  updateAntigravityRuntime,
-} from "./antigravityLifecycleActions";
+import { startAntigravitySignIn, updateAntigravityRuntime } from "./antigravityLifecycleActions";
+import { hasManagedProviderUpdate } from "./providerLifecycleActions";
 import type { ProviderLifecycleController } from "./useProviderLifecycleController";
 
 const INSTANCE_ID = ProviderInstanceId.make("antigravity");
@@ -95,7 +92,7 @@ describe("Antigravity lifecycle actions", () => {
       startRuntime: vi.fn(async () => provider()),
     });
 
-    expect(hasManagedAntigravityUpdate(current)).toBe(true);
+    expect(hasManagedProviderUpdate(current)).toBe(true);
     await updateAntigravityRuntime(lifecycle, current);
     expect(lifecycle.startRuntime).toHaveBeenCalledWith(plan);
     expect(lifecycle.updateExternalRuntime).not.toHaveBeenCalled();

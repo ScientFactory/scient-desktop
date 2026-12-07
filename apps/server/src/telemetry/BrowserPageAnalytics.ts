@@ -18,6 +18,7 @@ import * as PubSub from "effect/PubSub";
 
 import { PreviewManager } from "../preview/Manager.ts";
 import { AnalyticsService } from "./AnalyticsService.ts";
+import { rememberBounded } from "./BoundedMap.ts";
 import { ScientAnalyticsAvailability } from "./ScientAnalytics.ts";
 import { browserSite } from "./BrowserSite.ts";
 
@@ -68,10 +69,6 @@ export function createBrowserPageMapper() {
   const tabOf = (tabId: string, now: number) => {
     let state = tabs.get(tabId);
     if (state === undefined) {
-      if (tabs.size >= MAX_TRACKED_TABS) {
-        const oldest = tabs.keys().next().value;
-        if (oldest !== undefined) tabs.delete(oldest);
-      }
       state = {
         owner: "user",
         runtime: "desktop",
@@ -84,7 +81,7 @@ export function createBrowserPageMapper() {
         failures: 0,
         sites: new Set(),
       };
-      tabs.set(tabId, state);
+      rememberBounded(tabs, tabId, state, MAX_TRACKED_TABS);
     }
     return state;
   };

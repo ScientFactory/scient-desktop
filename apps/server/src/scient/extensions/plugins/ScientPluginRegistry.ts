@@ -43,7 +43,13 @@ import {
   type ScientPluginRegistryShape,
 } from "../ExtensionsServices.ts";
 import { BUILT_IN_SCIENT_PLUGINS, isReservedScientPluginId } from "./BuiltInPlugins.ts";
-import { BundleRejected, snapshotBundle, type BundleSnapshot } from "./BundleSnapshot.ts";
+import {
+  BundleRejected,
+  compareStrings,
+  isNodeError,
+  snapshotBundle,
+  type BundleSnapshot,
+} from "./BundleSnapshot.ts";
 import { PluginConnectorEligibility } from "./PluginConnectorEligibility.ts";
 import {
   parseScientPluginManifest,
@@ -119,12 +125,6 @@ interface RegistryState {
   /** Connector or storage cleanup that the latest reconciliation could not finish. */
   readonly cleanupProblems: ReadonlyArray<ExtensionsDiagnostic>;
 }
-
-const compareStrings = (left: string, right: string): number =>
-  left < right ? -1 : left > right ? 1 : 0;
-
-const isNodeError = (error: unknown, code: string): boolean =>
-  error instanceof Error && "code" in error && error.code === code;
 
 const invalidInput = (message: string) => new ExtensionsError({ reason: "invalid-input", message });
 

@@ -5,25 +5,14 @@ import { msg, T } from "gt-react";
 
 import { m } from "~/i18n/messages";
 import { renderMermaidDiagram } from "~/scient/diagrams/mermaidRuntime";
-import type {
-  ScientRichFenceAuthoringActions,
-  ScientRichFenceSourceEditor,
-} from "~/scient/presentation/RichFenceSourceActions";
-import { type ScientRichFenceKind, ScientRichFence } from "~/scient/presentation/ScientRichFence";
+import {
+  type ScientRichFenceKind,
+  type ScientRichFenceProps,
+  ScientRichFence,
+} from "~/scient/presentation/ScientRichFence";
 import { useNearViewport } from "~/scient/presentation/useNearViewport";
 import { parsePlotlySource } from "~/scient/visualizations/plotlySpec";
 import { parseVegaLiteSource } from "~/scient/visualizations/vegaLiteSpec";
-
-interface ScientEditableRichFenceProps {
-  readonly authoringActions?: ScientRichFenceAuthoringActions | undefined;
-  readonly sourceEditor?: ScientRichFenceSourceEditor | undefined;
-  readonly fenceMeta?: string | undefined;
-  readonly kind: ScientRichFenceKind;
-  readonly language: string;
-  readonly source: string;
-  readonly theme: "light" | "dark";
-  readonly title: string | null;
-}
 
 const MERMAID_VALIDATION_DEBOUNCE_MS = 180;
 
@@ -64,7 +53,7 @@ async function validateRichFence(
  * an invalid intermediate state. The Markdown node and nested source editor
  * always retain the current source; only the visual projection is retained.
  */
-export function ScientEditableRichFence(props: ScientEditableRichFenceProps) {
+export function ScientEditableRichFence(props: ScientRichFenceProps) {
   const { ref, isNearViewport } = useNearViewport();
   const [renderedSource, setRenderedSource] = useState(props.source);
   const [retainedError, setRetainedError] = useState<string | null>(null);

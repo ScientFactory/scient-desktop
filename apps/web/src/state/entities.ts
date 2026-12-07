@@ -57,10 +57,10 @@ const EMPTY_PROJECT_ATOM = Atom.make<EnvironmentProject | null>(null).pipe(
 const EMPTY_THREAD_REFS_ATOM = Atom.make(EMPTY_THREAD_REFS).pipe(
   Atom.withLabel("web-thread-refs:empty"),
 );
-const EMPTY_THREAD_SHELLS_ATOM = Atom.make(EMPTY_THREAD_SHELLS).pipe(
-  Atom.withLabel("web-thread-shells:empty"),
-);
-const EMPTY_ENVIRONMENT_THREAD_SHELLS_ATOM = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]);
+const EMPTY_THREAD_SHELLS_ATOM = Atom.make<ReadonlyArray<EnvironmentThreadShell>>(
+  Object.freeze([]),
+).pipe(Atom.withLabel("web-thread-shells:empty"));
+const EMPTY_V2_THREAD_SHELLS_ATOM = Atom.make(EMPTY_THREAD_SHELLS);
 const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null).pipe(
   Atom.withLabel("web-thread-shell:empty"),
 );
@@ -111,7 +111,7 @@ export function useEnvironmentThreadShells(
 ): ReadonlyArray<OrchestrationV2ThreadShell> {
   return useAtomValue(
     environmentId === null
-      ? EMPTY_THREAD_SHELLS_ATOM
+      ? EMPTY_V2_THREAD_SHELLS_ATOM
       : environmentThreadShells.environmentThreadsAtom(environmentId),
   );
 }
@@ -130,7 +130,7 @@ export function useServerConfigs() {
 
 export function useThreadShells(enabled = true): ReadonlyArray<EnvironmentThreadShell> {
   return useAtomValue(
-    enabled ? environmentThreadShells.threadShellsAtom : EMPTY_ENVIRONMENT_THREAD_SHELLS_ATOM,
+    enabled ? environmentThreadShells.threadShellsAtom : EMPTY_THREAD_SHELLS_ATOM,
   );
 }
 
@@ -147,9 +147,7 @@ export function useHiddenThreadKeys(): ReadonlySet<string> {
 /** Thread shells minus those the tag filter hides, for lists that show threads to the user. */
 export function useVisibleThreadShells(enabled = true): ReadonlyArray<EnvironmentThreadShell> {
   return useAtomValue(
-    enabled
-      ? environmentThreadShells.visibleThreadShellsAtom
-      : EMPTY_ENVIRONMENT_THREAD_SHELLS_ATOM,
+    enabled ? environmentThreadShells.visibleThreadShellsAtom : EMPTY_THREAD_SHELLS_ATOM,
   );
 }
 
@@ -200,9 +198,7 @@ export function useQuietThreadShells(live = false): ReadonlyArray<EnvironmentThr
 
 export function useChildThreadInputs(ref: ScopedThreadRef | null) {
   return useAtomValue(
-    ref === null
-      ? EMPTY_ENVIRONMENT_THREAD_SHELLS_ATOM
-      : environmentThreadShells.childThreadInputsAtom(ref),
+    ref === null ? EMPTY_THREAD_SHELLS_ATOM : environmentThreadShells.childThreadInputsAtom(ref),
   );
 }
 

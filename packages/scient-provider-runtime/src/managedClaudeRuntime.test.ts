@@ -6,7 +6,7 @@ import * as NodePath from "node:path";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { resolveReviewedClaudeArtifact } from "./claudeManifest.ts";
-import { ManagedClaudeRuntime } from "./managedClaudeRuntime.ts";
+import { ManagedClaudeRuntime } from "./managedRuntimes.ts";
 import type { ManagedRuntimeChecksum } from "./managedRuntimeArtifact.ts";
 
 const temporaryRoots: string[] = [];

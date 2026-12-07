@@ -28,6 +28,7 @@ import {
 
 import { windowsFileIdentity, windowsNativeFile } from "./WindowsNativeFile.ts";
 import { runWindowsRetainedMutation } from "./WindowsRetainedFileMutation.ts";
+import { isAbsentError as absent, isNodeError } from "./WorkspaceFileErrors.ts";
 
 const Identity = Schema.Struct({ dev: Schema.String, ino: Schema.String });
 const Binding = Schema.Struct({
@@ -340,8 +341,6 @@ export async function publicationLeaseBindings(
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([, binding]) => binding);
 }
-const absent = (e: unknown) =>
-  ["ENOENT", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code ?? "");
 export const retainedFileNames = ["slot", "retained", "provisional"] as const;
 export async function directoryIdentity(directory: string, helper?: string): Promise<Identity> {
   if (HostProcess.Platform.defaultValue() === "win32") {
@@ -568,12 +567,6 @@ export async function syncDirectory(directory: string) {
   const handle = await NodeFSP.open(directory, "r");
   try {
     await handle.sync();
-  } catch (e) {
-    if (
-      HostProcess.Platform.defaultValue() !== "win32" ||
-      !["EINVAL", "EPERM", "EISDIR"].includes((e as NodeJS.ErrnoException).code ?? "")
-    )
-      throw e;
   } finally {
     await handle.close();
   }
@@ -679,7 +672,7 @@ export async function prepareRetainedDirectory(retention: string, id: string, he
   try {
     await assertPrivateRetention(directory, helper);
   } catch (cause) {
-    if (!isRetainedMissing(cause)) throw cause;
+    if (!isNodeError(cause, "ENOENT")) throw cause;
     const prepared = await ensureNativePrivateRetentionDirectory(helper, directory);
     if (prepared !== directory)
       throw new RetainedMutationError(
@@ -727,6 +720,14 @@ export async function retainedMutationReceipt(
 ): Promise<RetainedMutationResult | null> {
   const record = await readRetainedRecord(directory, helper);
   if (record.version !== 2 || record.phase !== "done") return null;
+  return retainedReceipt(record, directory, helper);
+}
+/** A record's result, naming the `retained` copy (else the first one left) as the one kept. */
+export async function retainedReceipt(
+  record: RetainedRecord,
+  directory: string,
+  helper?: string,
+): Promise<RetainedMutationResult> {
   const paths = await retainedPaths(directory);
   const kept = paths.find((path) => NodePath.basename(path) === "retained") ?? paths[0] ?? null;
   return {
@@ -744,6 +745,45 @@ export async function retainedMutationReceipt(
     ...(record.publicationEpoch === undefined ? {} : { publicationEpoch: record.publicationEpoch }),
   };
 }
+/** Refuses a reused mutation id whose record holds a different intent. */
+export function assertSameRetainedIntent(
+  record: RetainedRecord,
+  input: RetainedMutationInput,
+  target: string,
+  kind: RetainedRecord["kind"],
+  condition: RetainedRecord["condition"],
+  options: { readonly compareVisibleRetention: boolean },
+) {
+  if (
+    record.mutationId !== (input.mutationId ?? input.id) ||
+    record.target !== target ||
+    record.destination !== (input.destination ?? null) ||
+    record.kind !== kind ||
+    record.condition !== condition ||
+    record.expected !== input.expectedRevision ||
+    record.executable !== (input.executable ?? false) ||
+    record.guardMaxBytes !== (input.guardMaxBytes ?? null) ||
+    JSON.stringify(record.peerGuards ?? []) !== JSON.stringify(input.peerGuards ?? []) ||
+    (record.expectedMutationEpoch ?? null) !== (input.expectedMutationEpoch ?? null) ||
+    (options.compareVisibleRetention &&
+      record.visibleRetentionPath !== (input.visibleRetentionPath ?? null)) ||
+    (input.bytes !== undefined &&
+      record.desired !== (input.bytes === null ? null : bytesRevision(input.bytes)))
+  )
+    throw new RetainedMutationError(
+      "intent",
+      "Retained mutation id was reused with a different intent.",
+      input.id,
+    );
+}
+/** A hook point the caller may observe; the lease must be held on both sides of it. */
+export const leasePoint =
+  (lease: NativeFilePublicationLease, hooks: RetainedMutationHooks) =>
+  async (name: MutationPoint) => {
+    lease.assertHeld();
+    await hooks.at?.(name);
+    lease.assertHeld();
+  };
 export async function mutateRetainedFile(
   input: RetainedMutationInput,
   target: string,
@@ -891,11 +931,7 @@ async function run(
     slot = NodePath.join(directory, "slot"),
     retained = NodePath.join(directory, "retained"),
     provisional = NodePath.join(directory, "provisional");
-  const point = async (name: MutationPoint) => {
-    lease.assertHeld();
-    await hooks.at?.(name);
-    lease.assertHeld();
-  };
+  const point = leasePoint(lease, hooks);
   const kind = input.kind ?? (input.bytes === null ? "delete" : "write");
   const condition = input.condition ?? (input.expectedRevision === null ? "absent" : "revision");
   let record: PosixRetainedRecord;
@@ -922,26 +958,9 @@ async function run(
     );
   if (previous) {
     record = previous;
-    if (
-      record.mutationId !== (input.mutationId ?? input.id) ||
-      record.target !== target ||
-      record.destination !== (input.destination ?? null) ||
-      record.kind !== kind ||
-      record.condition !== condition ||
-      record.expected !== input.expectedRevision ||
-      record.executable !== (input.executable ?? false) ||
-      record.guardMaxBytes !== (input.guardMaxBytes ?? null) ||
-      JSON.stringify(record.peerGuards ?? []) !== JSON.stringify(input.peerGuards ?? []) ||
-      (record.expectedMutationEpoch ?? null) !== (input.expectedMutationEpoch ?? null) ||
-      record.visibleRetentionPath !== (input.visibleRetentionPath ?? null) ||
-      (input.bytes !== undefined &&
-        record.desired !== (input.bytes === null ? null : bytesRevision(input.bytes)))
-    )
-      throw new RetainedMutationError(
-        "intent",
-        "Retained mutation id was reused with a different intent.",
-        input.id,
-      );
+    assertSameRetainedIntent(record, input, target, kind, condition, {
+      compareVisibleRetention: true,
+    });
   } else {
     if (input.bytes === undefined && !["rename", "delete", "prune"].includes(kind))
       throw new RetainedMutationError("recovery", "No durable intent to recover.", input.id);
@@ -1013,26 +1032,7 @@ async function run(
     record = validateRecord({ ...record, ...patch, generation: record.generation + 1 });
     await durableJson(journalPath, record);
   };
-  const result = async (): Promise<RetainedMutationResult> => {
-    const paths = await retainedPaths(directory);
-    const kept = paths.find((p) => NodePath.basename(p) === "retained") ?? paths[0] ?? null;
-    return {
-      outcome: record.outcome ?? "attention",
-      recordDirectory: directory,
-      retainedPath: kept,
-      retainedRevision: kept ? await fileRevision(kept) : null,
-      retainedIdentity: kept ? await fileIdentity(kept) : null,
-      mutationId: record.mutationId,
-      revision: record.publishedRevision,
-      currentRevision: record.currentRevision,
-      failure: record.failure,
-      retainedPaths: paths,
-      ...(record.sourceMutation === undefined ? {} : { sourceMutation: record.sourceMutation }),
-      ...(record.publicationEpoch === undefined
-        ? {}
-        : { publicationEpoch: record.publicationEpoch }),
-    };
-  };
+  const result = () => retainedReceipt(record, directory);
   const finish = async (
     outcome: RetainedMutationResult["outcome"],
     failure: RetainedRecord["failure"] = null,
@@ -1691,15 +1691,8 @@ export async function retainedViewPath(
     await NodeFSP.link(source, view);
     await syncDirectory(directory);
   } catch (e) {
-    if (!isRetainedExists(e) || !sameIdentity(await fileIdentity(view, helper), identity)) throw e;
+    if (!isNodeError(e, "EEXIST") || !sameIdentity(await fileIdentity(view, helper), identity))
+      throw e;
   }
   return view;
-}
-
-function isRetainedExists(e: unknown): e is NodeJS.ErrnoException {
-  return e instanceof Error && "code" in e && e.code === "EEXIST";
-}
-
-function isRetainedMissing(cause: unknown): cause is NodeJS.ErrnoException {
-  return cause instanceof Error && "code" in cause && cause.code === "ENOENT";
 }

@@ -48,27 +48,15 @@ export const makeScientProviderTransientState = Effect.fnUntraced(function* () {
   const prune = Effect.fn("ScientProviderTransientState.prune")(function* (
     knownInstanceIds: ReadonlySet<ProviderInstanceId>,
   ) {
-    yield* Ref.update(connectionOperationStatesRef, (previous) => {
-      const next = new Map(previous);
-      for (const instanceId of previous.keys()) {
-        if (!knownInstanceIds.has(instanceId)) next.delete(instanceId);
-      }
-      return next;
-    });
-    yield* Ref.update(authenticationFailuresRef, (previous) => {
-      const next = new Map(previous);
-      for (const instanceId of previous.keys()) {
-        if (!knownInstanceIds.has(instanceId)) next.delete(instanceId);
-      }
-      return next;
-    });
-    yield* Ref.update(managedRuntimeStatesRef, (previous) => {
-      const next = new Map(previous);
-      for (const instanceId of previous.keys()) {
-        if (!knownInstanceIds.has(instanceId)) next.delete(instanceId);
-      }
-      return next;
-    });
+    const keepKnown = <V>(ref: Ref.Ref<ReadonlyMap<ProviderInstanceId, V>>) =>
+      Ref.update(
+        ref,
+        (previous) =>
+          new Map([...previous].filter(([instanceId]) => knownInstanceIds.has(instanceId))),
+      );
+    yield* keepKnown(connectionOperationStatesRef);
+    yield* keepKnown(authenticationFailuresRef);
+    yield* keepKnown(managedRuntimeStatesRef);
   });
 
   /** The setters ProviderRegistry serves; each re-applies the overlay to its instance. */
@@ -84,6 +72,16 @@ export const makeScientProviderTransientState = Effect.fnUntraced(function* () {
     ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
   }) => {
     const { providersRef, instanceRegistry, applyProviderTransientState, upsertProviders } = deps;
+    /** Re-applies the overlay to the instance's published snapshot, when there is one. */
+    const reapply = Effect.fnUntraced(function* (instanceId: ProviderInstanceId) {
+      const existingProviders = yield* Ref.get(providersRef);
+      const matchingProvider = existingProviders.find(
+        (candidate) => candidate.instanceId === instanceId,
+      );
+      if (!matchingProvider) return existingProviders;
+      const nextProvider = yield* applyProviderTransientState(matchingProvider);
+      return yield* upsertProviders([nextProvider], { persist: false });
+    });
     const setProviderConnectionOperation = Effect.fn("setProviderConnectionOperation")(
       function* (input: {
         readonly instanceId: ProviderInstanceId;
@@ -98,19 +96,7 @@ export const makeScientProviderTransientState = Effect.fnUntraced(function* () {
           }
           return next;
         });
-
-        const existingProviders = yield* Ref.get(providersRef);
-        const matchingProvider = existingProviders.find(
-          (candidate) => candidate.instanceId === input.instanceId,
-        );
-        if (!matchingProvider) {
-          return existingProviders;
-        }
-
-        const nextProvider = yield* applyProviderTransientState(matchingProvider);
-        return yield* upsertProviders([nextProvider], {
-          persist: false,
-        });
+        return yield* reapply(input.instanceId);
       },
     );
 
@@ -168,13 +154,7 @@ export const makeScientProviderTransientState = Effect.fnUntraced(function* () {
           }
           return next;
         });
-        const existingProviders = yield* Ref.get(providersRef);
-        const matchingProvider = existingProviders.find(
-          (candidate) => candidate.instanceId === input.instanceId,
-        );
-        if (!matchingProvider) return existingProviders;
-        const nextProvider = yield* applyProviderTransientState(matchingProvider);
-        return yield* upsertProviders([nextProvider], { persist: false });
+        return yield* reapply(input.instanceId);
       },
     );
 

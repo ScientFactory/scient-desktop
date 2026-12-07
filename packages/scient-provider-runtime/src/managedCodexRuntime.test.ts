@@ -6,7 +6,7 @@ import * as NodePath from "node:path";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { resolveReviewedCodexArtifact } from "./codexManifest.ts";
-import { ManagedCodexRuntime } from "./managedCodexRuntime.ts";
+import { ManagedCodexRuntime } from "./managedRuntimes.ts";
 
 const temporaryRoots: string[] = [];
 

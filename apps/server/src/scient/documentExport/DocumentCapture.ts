@@ -52,13 +52,13 @@ export const documentLogicalKey = (kind: "markdown-pdf" | "conversation-pdf", id
 export const CapturedDocumentSource = Schema.Union([
   /**
    * A project file. Publication requires its settled mutation epoch as well as
-   * the same canonical file and digest. Legacy captures must be captured again.
+   * the same canonical file and digest.
    */
   Schema.TaggedStruct("workspace-file", {
     workspaceRoot: Schema.String,
     relativePath: Schema.String,
     canonicalPath: Schema.String,
-    mutationEpoch: Schema.optional(Schema.String),
+    mutationEpoch: Schema.String,
   }),
   /** A conversation snapshot is immutable; its digest already identifies it. */
   Schema.TaggedStruct("conversation", {}),

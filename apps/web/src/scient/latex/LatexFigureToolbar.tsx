@@ -1,51 +1,24 @@
 import { T, useGT } from "gt-react";
-import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import type { Editor } from "@tiptap/core";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Input } from "~/components/ui/input";
-import {
-  MenuItemLabel,
-  MenuRadioGroup,
-  MenuSeparator,
-  MenuSub,
-  MenuSubPopup,
-  MenuSubTrigger,
-} from "~/components/ui/menu";
+import { MenuItemLabel, MenuSeparator } from "~/components/ui/menu";
 import {
   refreshProjectFiles,
   useProjectEntriesQuery,
 } from "~/components/files/projectFilesQueryState";
-import {
-  DockCommandItem,
-  DockCommandRadioItem,
-  DockMenu,
-  dockButtonClass,
-} from "../writing/dockChrome";
+import { DockCommandItem, DockMenu, dockButtonClass } from "../writing/dockChrome";
 import { LatexReferenceLabelControl } from "./LatexReferenceLabelControl";
 import { LatexLengthField } from "./LatexLengthField";
 import { LatexContextMenuForm } from "./LatexContextMenuForm";
+import { LatexFooterSubmenu, LatexRadioChoices } from "./LatexFooterSubmenu";
 import { latexEquationReferencesKey } from "./latexEquationReferences";
-import { useLatexObjectContext } from "./useLatexObjectContext";
+import { LatexObjectToolbar } from "./LatexObjectToolbar";
 import { useLatexActionNotice } from "./latexObjectAuthoring";
 import { relativeLatexImagePath } from "./figureSource";
 import { uploadLatexImage } from "./imageUpload";
-
-function FigureSubmenu(props: { label: string; children: ReactNode }) {
-  const id = useId();
-  return (
-    <MenuSub>
-      <MenuSubTrigger id={id}>{props.label}</MenuSubTrigger>
-      <MenuSubPopup
-        data-writing-menu-owner={id}
-        data-dock-command-scope="latex"
-        data-keybinding-capture=""
-      >
-        {props.children}
-      </MenuSubPopup>
-    </MenuSub>
-  );
-}
+import { settleAfter } from "../sources/settleAfter";
 
 function FigureWidth(props: { value: string; onChange: (width: string) => void }) {
   const gt = useGT();
@@ -150,7 +123,6 @@ export function LatexFigureToolbar(props: {
   onDelete: () => void;
 }) {
   const gt = useGT();
-  const { active, bar } = useLatexObjectContext(props.editor, props.root, props.selected);
   const [uploading, setUploading] = useState(false);
   const file = useRef<HTMLInputElement>(null);
   const live = useRef(true);
@@ -171,31 +143,26 @@ export function LatexFigureToolbar(props: {
     if (!environmentId || !cwd || !relativePath || uploading) return;
     setUploading(true);
     report(null);
-    await settleImageImport(
+    await settleAfter(
       async () => {
-        const result = await uploadLatexImage(environmentId, {
-          cwd,
-          documentRelativePath: relativePath,
-          file: image,
-        });
-        if (!live.current) return;
-        refreshProjectFiles(environmentId, cwd);
-        replace(result.relativePath);
-      },
-      () => {
-        if (live.current) report(gt`Could not import the image. Use a PNG or JPEG under 20 MB.`);
+        try {
+          const result = await uploadLatexImage(environmentId, {
+            cwd,
+            documentRelativePath: relativePath,
+            file: image,
+          });
+          if (!live.current) return;
+          refreshProjectFiles(environmentId, cwd);
+          replace(result.relativePath);
+        } catch {
+          if (live.current) report(gt`Could not import the image. Use a PNG or JPEG under 20 MB.`);
+        }
       },
       () => {
         if (live.current) setUploading(false);
       },
     );
   };
-  const host = active
-    ? props.editor.view.dom
-        .closest(".scient-latex-visual-workspace")
-        ?.querySelector(".scient-latex-context-tools-slot")
-    : null;
-  if (!active || !host || !props.editor.isEditable) return null;
   const disabled = !props.editable || uploading;
   const placements = [
     { value: "", label: gt`Automatic` },
@@ -209,17 +176,14 @@ export function LatexFigureToolbar(props: {
       value: props.placement,
       label: gt({ context: "custom float placement" })`Custom`,
     });
-  return createPortal(
-    <div
-      ref={bar}
-      role="toolbar"
-      aria-label={gt`Figure tools`}
-      data-context-name={gt({ context: "LaTeX object" })`Figure`}
-      data-context-presentation="inline"
-      className="scient-latex-context-toolbar"
-      onPointerDown={(event) => event.stopPropagation()}
-      onFocusCapture={(event) => event.stopPropagation()}
-      onClick={(event) => event.stopPropagation()}
+  return (
+    <LatexObjectToolbar
+      editor={props.editor}
+      root={props.root}
+      selected={props.selected}
+      label={gt`Figure tools`}
+      name={gt({ context: "LaTeX object" })`Figure`}
+      inline
     >
       <input
         ref={file}
@@ -259,61 +223,43 @@ export function LatexFigureToolbar(props: {
         commandScope="latex"
         disabled={disabled}
       >
-        <FigureSubmenu label={gt`Width`}>
+        <LatexFooterSubmenu label={gt`Width`}>
           <FigureWidth
             key={props.width}
             value={props.width}
             onChange={(figureWidth) => props.onAppearance({ figureWidth })}
           />
-        </FigureSubmenu>
-        <FigureSubmenu label={gt`Alignment`}>
-          <MenuRadioGroup value={props.alignment}>
-            {[
+        </LatexFooterSubmenu>
+        <LatexFooterSubmenu label={gt`Alignment`}>
+          <LatexRadioChoices
+            value={props.alignment}
+            options={[
               { value: "left", label: gt({ context: "figure alignment" })`Left` },
               { value: "center", label: gt({ context: "figure alignment" })`Center` },
               { value: "right", label: gt({ context: "figure alignment" })`Right` },
-            ].map((option) => (
-              <DockCommandRadioItem
-                key={option.value}
-                value={option.value}
-                onClick={() => props.onAppearance({ figureAlignment: option.value })}
-              >
-                {option.label}
-              </DockCommandRadioItem>
-            ))}
-          </MenuRadioGroup>
-        </FigureSubmenu>
+            ]}
+            onChoose={(figureAlignment) => props.onAppearance({ figureAlignment })}
+          />
+        </LatexFooterSubmenu>
         {props.hasCaption && (
-          <FigureSubmenu label={gt`Caption position`}>
-            <MenuRadioGroup value={props.captionPosition}>
-              {[
+          <LatexFooterSubmenu label={gt`Caption position`}>
+            <LatexRadioChoices
+              value={props.captionPosition}
+              options={[
                 { value: "above", label: gt({ context: "caption position" })`Above` },
                 { value: "below", label: gt({ context: "caption position" })`Below` },
-              ].map((option) => (
-                <DockCommandRadioItem
-                  key={option.value}
-                  value={option.value}
-                  onClick={() => props.onAppearance({ figureCaptionPosition: option.value })}
-                >
-                  {option.label}
-                </DockCommandRadioItem>
-              ))}
-            </MenuRadioGroup>
-          </FigureSubmenu>
+              ]}
+              onChoose={(figureCaptionPosition) => props.onAppearance({ figureCaptionPosition })}
+            />
+          </LatexFooterSubmenu>
         )}
-        <FigureSubmenu label={gt`Placement`}>
-          <MenuRadioGroup value={props.placement}>
-            {placements.map((option) => (
-              <DockCommandRadioItem
-                key={option.value}
-                value={option.value}
-                onClick={() => props.onAppearance({ figurePlacement: option.value })}
-              >
-                {option.label}
-              </DockCommandRadioItem>
-            ))}
-          </MenuRadioGroup>
-        </FigureSubmenu>
+        <LatexFooterSubmenu label={gt`Placement`}>
+          <LatexRadioChoices
+            value={props.placement}
+            options={placements}
+            onChoose={(figurePlacement) => props.onAppearance({ figurePlacement })}
+          />
+        </LatexFooterSubmenu>
         <MenuSeparator />
         <DockCommandItem variant="destructive" onClick={props.onDelete}>
           <T>Delete figure</T>
@@ -344,22 +290,6 @@ export function LatexFigureToolbar(props: {
           onCommit={props.onLabel}
         />
       )}
-    </div>,
-    host,
+    </LatexObjectToolbar>
   );
-}
-
-// Outside the component: the React Compiler does not compile try/finally.
-async function settleImageImport(
-  task: () => Promise<void>,
-  failed: () => void,
-  settled: () => void,
-): Promise<void> {
-  try {
-    await task();
-  } catch {
-    failed();
-  } finally {
-    settled();
-  }
 }

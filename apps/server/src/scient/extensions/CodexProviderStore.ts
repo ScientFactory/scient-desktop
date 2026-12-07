@@ -89,6 +89,15 @@ export function codexAppInstallUrl(value: string | null | undefined): string | u
     return undefined;
   }
 }
+const toStoreApp = (app: App): ProviderStoreApp => {
+  const installUrl = codexAppInstallUrl(app.installUrl);
+  return {
+    name: app.name,
+    connected: app.isAccessible === true,
+    enabled: app.isEnabled !== false,
+    ...(installUrl ? { installUrl } : {}),
+  };
+};
 
 export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(function* <E>(
   open: (cwd: string | undefined) => Effect.Effect<Client, E, Scope.Scope>,
@@ -435,14 +444,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
       ...(info?.category ? { category: info.category } : {}),
       installed,
       includes: [],
-      apps: entryApps.map((app): ProviderStoreApp => ({
-        name: app.name,
-        connected: app.isAccessible === true,
-        enabled: app.isEnabled !== false,
-        ...(codexAppInstallUrl(app.installUrl)
-          ? { installUrl: codexAppInstallUrl(app.installUrl) }
-          : {}),
-      })),
+      apps: entryApps.map(toStoreApp),
       authPolicy: plugin.authPolicy,
       ...(plugin.version ? { version: plugin.version } : {}),
       ...(info?.developerName ? { publisher: info.developerName } : {}),
@@ -737,16 +739,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
           ...plugin,
           apps: apps
             .filter((app) => references[index]?.some((reference) => reference.id === app.id))
-            .map((app): ProviderStoreApp => {
-              const url = codexAppInstallUrl(app.installUrl);
-              return {
-                id: app.id,
-                name: app.name,
-                connected: app.isAccessible === true,
-                enabled: app.isEnabled !== false,
-                ...(url ? { installUrl: url } : {}),
-              };
-            }),
+            .map((app): ProviderStoreApp => ({ id: app.id, ...toStoreApp(app) })),
         }));
       }),
     );

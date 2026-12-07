@@ -53,7 +53,7 @@ export function LatexCitationControls(props: {
     <>
       <DockMenu icon={undefined} label={gt`References`} commandScope="latex">
         {props.keys.map((key, index) => (
-          <LatexFooterSubmenu key={key} label={key}>
+          <LatexFooterSubmenu key={key} label={key} contentSized>
             <DockCommandItem disabled={!props.onOpen} onClick={() => props.onOpen?.(key)}>
               {entries.has(key) ? gt`Edit reference` : gt`Find reference`}
             </DockCommandItem>
@@ -76,7 +76,7 @@ export function LatexCitationControls(props: {
           </LatexFooterSubmenu>
         ))}
         <MenuSeparator />
-        <LatexFooterSubmenu label={gt`Add reference`} disabled={props.disabled}>
+        <LatexFooterSubmenu label={gt`Add reference`} disabled={props.disabled} contentSized>
           <LatexContextMenuForm label={gt`Find citation reference`}>
             <Input
               size="compact"

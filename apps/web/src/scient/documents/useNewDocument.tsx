@@ -1,6 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import * as Schema from "effect/Schema";
 import { msg, useGT, useMessages } from "gt-react";
 import { ChevronDown } from "lucide-react";
 import {
@@ -17,7 +16,6 @@ import { setProjectFileQueryData } from "~/components/files/projectFilesQuerySta
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { toastManager } from "~/components/ui/toast";
 import { m } from "~/i18n/messages";
-import { useLocalStorage } from "~/hooks/useLocalStorage";
 import type {
   MarkdownPersistenceLease,
   MarkdownPersistenceMoveTransaction,
@@ -45,11 +43,7 @@ import {
   templateHasTitle,
 } from "./documentTemplates";
 import { caretOffsetInEditor, focusNewDocumentWhenOpen } from "./focusNewDocument";
-import {
-  DEFAULT_NEW_DOCUMENT_TEMPLATE,
-  NEW_DOCUMENT_TEMPLATE_STORAGE_KEY,
-  normalizeNewDocumentTemplate,
-} from "./documentPreferences";
+import { useNewDocumentTemplatePreference } from "./documentPreferences";
 import { NewDocumentOnPage, STRIP_ATTRIBUTE } from "./NewDocumentOnPage";
 import { syncCompanionFiles } from "./newDocumentCompanions";
 import {
@@ -64,7 +58,7 @@ import {
 import { newDocuments, pathHasLeftoverDrafts, templateEdits } from "./newDocuments";
 import { builtInPreviewReference } from "./templatePreviews";
 import { TemplateRow } from "./TemplateRow";
-import { useNewDocumentFiles } from "./useNewDocumentFiles";
+import { isPathExistsFailure, useNewDocumentFiles } from "./useNewDocumentFiles";
 import { useTemplateChoices } from "./useTemplateChoices";
 import { useTemplateSaving } from "./useTemplateSaving";
 import { userTemplates } from "./userTemplates";
@@ -179,12 +173,7 @@ export function useNewDocument(input: {
   const documentFiles = useNewDocumentFiles();
   const saving = useTemplateSaving({ environmentId, cwd, relativePath, lease });
   const templateChoices = useTemplateChoices();
-  const [storedDefault, setStoredDefault] = useLocalStorage(
-    NEW_DOCUMENT_TEMPLATE_STORAGE_KEY,
-    DEFAULT_NEW_DOCUMENT_TEMPLATE,
-    Schema.String,
-  );
-  const defaultTemplate = normalizeNewDocumentTemplate(storedDefault);
+  const [defaultTemplate, setStoredDefault] = useNewDocumentTemplatePreference();
   const inTitle = useCaretInTitle(entry !== null);
   const renaming = useRef(false);
   const switching = useRef(false);
@@ -313,14 +302,7 @@ export function useNewDocument(input: {
         if (outcome.kind === "moved" || outcome.kind === "repair") return outcome.revision;
         if (outcome.kind === "attention")
           return { attention: outcome.attention, cause: outcome.cause };
-        if (
-          outcome.kind === "failed" &&
-          typeof outcome.cause === "object" &&
-          outcome.cause !== null &&
-          "failure" in outcome.cause &&
-          outcome.cause.failure === "path_exists"
-        )
-          return "taken";
+        if (outcome.kind === "failed" && isPathExistsFailure(outcome.cause)) return "taken";
         return null;
       },
       () => {
@@ -463,13 +445,7 @@ export function useNewDocument(input: {
                 return;
               }
               if (outcome.kind === "failed") {
-                const cause = outcome.cause;
-                const taken =
-                  typeof cause === "object" &&
-                  cause !== null &&
-                  "failure" in cause &&
-                  cause.failure === "path_exists";
-                if (taken) continue;
+                if (isPathExistsFailure(outcome.cause)) continue;
                 break;
               }
               templateEdits.move(key, { ...key, relativePath: outcome.destinationRelativePath });

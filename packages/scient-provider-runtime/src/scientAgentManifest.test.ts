@@ -4,7 +4,7 @@ import {
   hydrateManagedRuntimeArtifact,
   type ManagedRuntimeArtifactReceipt,
 } from "./managedRuntimeArtifact.ts";
-import { ManagedScientAgentRuntime } from "./managedScientAgentRuntime.ts";
+import { ManagedScientAgentRuntime } from "./managedRuntimes.ts";
 import {
   isSupportedScientAgentVersion,
   resolveScientAgentArtifactPolicy,

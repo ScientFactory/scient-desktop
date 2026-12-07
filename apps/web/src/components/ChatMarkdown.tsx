@@ -2324,6 +2324,14 @@ const CHAT_MARKDOWN_COMPONENTS = {
         </RenderErrorBoundary>
       );
     }
+    // Hebrew or Arabic code reads right to left; Copy message shares it.
+    const codeDir = chatCodeBoxDirection({
+      code: codeBlock.code,
+      language,
+      fenceMeta,
+      conversationDirection: resolvedContentDirection,
+      isStreaming,
+    });
     // SCIENT-FORK:END
     const highlightedCode = (
       <RenderErrorBoundary
@@ -2354,15 +2362,8 @@ const CHAT_MARKDOWN_COMPONENTS = {
           language={language}
           fenceTitle={fenceTitle}
           isStreaming={isStreaming}
-          // SCIENT-FORK:START — the source view keeps Scient's code direction.
-          dir={chatCodeBoxDirection({
-            code: codeBlock.code,
-            language,
-            fenceMeta,
-            conversationDirection: resolvedContentDirection,
-            isStreaming,
-          })}
-          // SCIENT-FORK:END
+          // SCIENT-FORK: the source view keeps Scient's code direction.
+          dir={codeDir}
         >
           {highlightedCode}
         </PreviewableMarkdownFence>
@@ -2380,14 +2381,8 @@ const CHAT_MARKDOWN_COMPONENTS = {
             : undefined
         }
         isStreaming={isStreaming}
-        // SCIENT-FORK:START — Hebrew or Arabic code reads right to left; Copy message shares it.
-        dir={chatCodeBoxDirection({
-          code: codeBlock.code,
-          language,
-          fenceMeta,
-          conversationDirection: resolvedContentDirection,
-          isStreaming,
-        })}
+        // SCIENT-FORK:START — Scient's code direction (see codeDir).
+        dir={codeDir}
         // A failed copy says so beside the Copy button, like Copy message.
         onCopyFailure={(cause, copyButton) => showAnchoredCopyErrorToast(copyButton, cause)}
         // SCIENT-FORK:END

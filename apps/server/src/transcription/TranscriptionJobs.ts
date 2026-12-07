@@ -124,6 +124,7 @@ import {
 } from "./subtitleJob.ts";
 
 const revision = /^[0-9]{4}-[0-9]{2}-[0-9]{2}-[\p{L}\p{N}\p{M}-]+-[a-f0-9]{8}$/u;
+const ffmpegPath = () => process.env.SERVE_EMU_FFMPEG?.trim() || "ffmpeg";
 const path = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096));
 const subtitleSelection = Schema.Union([
   Schema.Struct({ stream: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) }),
@@ -661,7 +662,7 @@ const make = Effect.gen(function* () {
       const fingerprint = `${stat.size}:${stat.mtimeMs}`;
       const cached = durationCache.get(file);
       if (cached?.fingerprint === fingerprint) return await cached.result;
-      const ffmpeg = process.env.SERVE_EMU_FFMPEG?.trim() || "ffmpeg";
+      const ffmpeg = ffmpegPath();
       const result = run(
         durationGate.withPermit(
           Effect.promise(() => probeRecordingDuration(ffmpeg, file, AbortSignal.timeout(5000))),
@@ -810,7 +811,7 @@ const make = Effect.gen(function* () {
     project: string,
     input: typeof InventoryInput.Type,
   ) {
-    const ffmpeg = process.env.SERVE_EMU_FFMPEG?.trim() || "ffmpeg";
+    const ffmpeg = ffmpegPath();
     const mediaAvailable = yield* Effect.promise((signal) =>
       runMediaTool(ffmpeg, ["-version"], {
         signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
@@ -994,6 +995,10 @@ const make = Effect.gen(function* () {
         });
         if (rootStat && !rootStat.isDirectory()) throw invalid("Invalid transcription directory.");
         if (!rootStat && input.action === "list") return [];
+        const revisionNames = async () =>
+          (await NodeFSP.readdir(root, { withFileTypes: true }))
+            .filter((entry) => entry.isDirectory() && revision.test(entry.name))
+            .map((entry) => entry.name);
         if (input.action === "sample-language") {
           if (!NodePath.isAbsolute(input.source)) throw invalid("Expected an absolute media path.");
           const source = await NodeFSP.realpath(input.source);
@@ -1027,7 +1032,7 @@ const make = Effect.gen(function* () {
             const settings = await run(serverSettings.getSettings, { signal });
             const vad = await openVad(speech, signal);
             try {
-              const ffmpeg = process.env.SERVE_EMU_FFMPEG?.trim() || "ffmpeg";
+              const ffmpeg = ffmpegPath();
               return await sampleSpeechLanguage(
                 scoreSpeech(decodePcm(ffmpeg, source, signal, 0, 30, true), vad.score),
                 () =>
@@ -1067,7 +1072,7 @@ const make = Effect.gen(function* () {
           const stat = await NodeFSP.stat(source);
           if (!stat.isFile()) throw invalid("Expected a media file.");
           const duration = await recordingDuration(
-            process.env.SERVE_EMU_FFMPEG?.trim() || "ffmpeg",
+            ffmpegPath(),
             source,
             AbortSignal.timeout(5000),
           ).catch(() => undefined);
@@ -1172,15 +1177,11 @@ const make = Effect.gen(function* () {
             const revisions = rootStat
               ? (
                   await Promise.all(
-                    (await NodeFSP.readdir(root, { withFileTypes: true }))
-                      .filter((entry) => entry.isDirectory() && revision.test(entry.name))
-                      .map(async (entry) => {
-                        const job = await readJson<Job>(
-                          NodePath.join(root, entry.name),
-                          "job.json",
-                        ).catch(() => undefined);
-                        return job?.source === source ? NodePath.join(root, entry.name) : undefined;
-                      }),
+                    (await revisionNames()).map(async (name) => {
+                      const directory = NodePath.join(root, name);
+                      const job = await readJson<Job>(directory, "job.json").catch(() => undefined);
+                      return job?.source === source ? directory : undefined;
+                    }),
                   )
                 ).filter((directory) => directory !== undefined)
               : [];
@@ -1464,9 +1465,8 @@ const make = Effect.gen(function* () {
                       files.add(file);
                     }
                   }
-                  for (const entry of await NodeFSP.readdir(root, { withFileTypes: true })) {
-                    if (!entry.isDirectory() || !revision.test(entry.name)) continue;
-                    const directory = NodePath.join(root, entry.name);
+                  for (const name of await revisionNames()) {
+                    const directory = NodePath.join(root, name);
                     const job = await readJson<Job>(directory, "job.json");
                     if (sources.includes(job.source)) files.add(directory);
                   }
@@ -1484,22 +1484,18 @@ const make = Effect.gen(function* () {
                   const revisions = (
                     await Promise.all(
                       (
-                        await NodeFSP.readdir(root, { withFileTypes: true }).catch(
-                          (error: unknown) => {
-                            if (missing(error)) return [];
-                            throw error;
-                          },
-                        )
-                      )
-                        .filter((entry) => entry.isDirectory() && revision.test(entry.name))
-                        .map(async (entry) => {
-                          try {
-                            const info = await status(entry.name);
-                            return info.job.source === source ? info : undefined;
-                          } catch {
-                            return undefined;
-                          }
-                        }),
+                        await revisionNames().catch((error: unknown) => {
+                          if (missing(error)) return [];
+                          throw error;
+                        })
+                      ).map(async (name) => {
+                        try {
+                          const info = await status(name);
+                          return info.job.source === source ? info : undefined;
+                        } catch {
+                          return undefined;
+                        }
+                      }),
                     )
                   ).filter((entry) => entry !== undefined);
                   if (media && !resolved) throw invalid("Locate the missing recording first.");
@@ -1817,21 +1813,11 @@ const make = Effect.gen(function* () {
             words,
             [source, await fingerprint(source)],
             undefined,
-            await recordingDuration(
-              process.env.SERVE_EMU_FFMPEG?.trim() || "ffmpeg",
-              source,
-              AbortSignal.timeout(120_000),
-            ),
+            await recordingDuration(ffmpegPath(), source, AbortSignal.timeout(120_000)),
           );
         }
-        if (input.action === "suggestions-list") {
-          if ((await status(input.id)).state.stage !== "completed")
-            throw invalid("Select a completed transcript revision.");
-          return (
-            (await readJson<Published>(NodePath.join(root, input.id), "transcript.json"))
-              .suggestions ?? []
-          );
-        }
+        if (input.action === "suggestions-list")
+          return (await completedRevision(input.id)).published.suggestions ?? [];
         const publishTranscript = async (directory: string, job: Job, published: Published) => {
           await atomicWrite(
             NodePath.join(directory, "transcript.md"),
@@ -1846,12 +1832,9 @@ const make = Effect.gen(function* () {
         };
         const latestRevision = async (job: Job) => {
           const recording = job.recording ?? job.id;
-          const entries = await NodeFSP.readdir(root, { withFileTypes: true });
           const completed = (
             await Promise.all(
-              entries
-                .filter((entry) => entry.isDirectory() && revision.test(entry.name))
-                .map((entry) => status(entry.name).catch(() => undefined)),
+              (await revisionNames()).map((name) => status(name).catch(() => undefined)),
             )
           ).filter(
             (entry) =>
@@ -2048,57 +2031,53 @@ const make = Effect.gen(function* () {
               ? undefined
               : await NodeFSP.realpath(input.source).catch(() => null);
           if (source === null) return [];
-          const entries = await NodeFSP.readdir(root, { withFileTypes: true });
           const revisions = await Promise.all(
-            entries
-              .filter((entry) => entry.isDirectory() && revision.test(entry.name))
-              .map(async (entry) => {
-                try {
-                  const current = await status(entry.name);
-                  if (source !== undefined && current.job.source !== source) return undefined;
-                  if (!input.includeCreated) return current;
-                  const metadata = await NodeFSP.stat(NodePath.join(root, entry.name, "job.json"));
-                  const corrected =
-                    current.state.stage === "completed" &&
-                    (current.job.correctionOnly ||
-                      (current.job.correction && current.job.correction.mode !== "off"));
-                  const query = input.query?.trim().toLocaleLowerCase();
-                  const published =
-                    corrected || (query && current.state.stage === "completed")
-                      ? await readJson<Published>(
-                          NodePath.join(root, entry.name),
-                          "transcript.json",
-                        ).catch(() => undefined)
-                      : undefined;
-                  const match =
-                    query && published ? findTranscriptMatch(published.segments, query) : undefined;
-                  const duration = current.job.transcriptOnly
-                    ? undefined
-                    : await durationFor(project, current.job.source);
-                  const modelName =
-                    current.job.settings?.engine === "local"
-                      ? getTranscriptionModel(current.job.settings.model)?.name
-                      : undefined;
-                  const reviewCount = published?.reviewItems?.length;
-                  return {
-                    ...current,
-                    created: metadata.birthtimeMs || metadata.mtimeMs,
-                    ...(reviewCount === undefined ? {} : { reviewCount }),
-                    ...match,
-                    ...(duration === undefined ? {} : { duration }),
-                    ...(modelName ? { modelName } : {}),
-                  };
-                } catch (error) {
-                  if (missing(error)) return undefined;
-                  if ((error as NodeJS.ErrnoException)?.code) throw error;
-                  await run(
-                    Effect.logWarning("Skipping unreadable transcription revision", {
-                      revision: entry.name,
-                    }),
-                  );
-                  return undefined;
-                }
-              }),
+            (await revisionNames()).map(async (name) => {
+              try {
+                const current = await status(name);
+                if (source !== undefined && current.job.source !== source) return undefined;
+                if (!input.includeCreated) return current;
+                const metadata = await NodeFSP.stat(NodePath.join(root, name, "job.json"));
+                const corrected =
+                  current.state.stage === "completed" &&
+                  (current.job.correctionOnly ||
+                    (current.job.correction && current.job.correction.mode !== "off"));
+                const query = input.query?.trim().toLocaleLowerCase();
+                const published =
+                  corrected || (query && current.state.stage === "completed")
+                    ? await readJson<Published>(NodePath.join(root, name), "transcript.json").catch(
+                        () => undefined,
+                      )
+                    : undefined;
+                const match =
+                  query && published ? findTranscriptMatch(published.segments, query) : undefined;
+                const duration = current.job.transcriptOnly
+                  ? undefined
+                  : await durationFor(project, current.job.source);
+                const modelName =
+                  current.job.settings?.engine === "local"
+                    ? getTranscriptionModel(current.job.settings.model)?.name
+                    : undefined;
+                const reviewCount = published?.reviewItems?.length;
+                return {
+                  ...current,
+                  created: metadata.birthtimeMs || metadata.mtimeMs,
+                  ...(reviewCount === undefined ? {} : { reviewCount }),
+                  ...match,
+                  ...(duration === undefined ? {} : { duration }),
+                  ...(modelName ? { modelName } : {}),
+                };
+              } catch (error) {
+                if (missing(error)) return undefined;
+                if ((error as NodeJS.ErrnoException)?.code) throw error;
+                await run(
+                  Effect.logWarning("Skipping unreadable transcription revision", {
+                    revision: name,
+                  }),
+                );
+                return undefined;
+              }
+            }),
           );
           const available = revisions.filter((entry) => entry !== undefined);
           return input.includeCreated
@@ -2114,7 +2093,7 @@ const make = Effect.gen(function* () {
           (input.action === "use-subtitles" || input.action === "discover-subtitles")
         )
           throw invalid("Subtitle actions require the server API.");
-        const ffmpeg = process.env.SERVE_EMU_FFMPEG?.trim() || "ffmpeg";
+        const ffmpeg = ffmpegPath();
         if (input.action === "discover-subtitles") {
           if (!NodePath.isAbsolute(input.source)) throw invalid("Expected an absolute media path.");
           const source = await NodeFSP.realpath(input.source);

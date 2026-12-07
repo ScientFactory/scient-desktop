@@ -14,6 +14,7 @@ import type { MarkdownPersistenceLease } from "~/scient/markdownEditor/persisten
 import { ScientMarkdownPersistenceNotice } from "~/scient/markdownEditor/ui/ScientMarkdownPersistenceNotice";
 import { useMarkdownPersistenceLease } from "~/scient/markdownEditor/persistence/useMarkdownPersistenceLease";
 import { projectEnvironment } from "~/state/projects";
+import { settleAfter } from "../sources/settleAfter";
 import { bibliographyPaths } from "./latexAuthoringModel";
 import { LatexSelect } from "./LatexSelect";
 import {
@@ -221,15 +222,6 @@ function draftSource(draft: EntryDraft) {
   if (draft.sourceMode) return draft.raw;
   const raw = bibliographyEntrySource(draft.entry, draft);
   return raw;
-}
-
-// React Compiler cannot lower finally inside a component's event handler.
-async function withSavingCleanup(save: () => Promise<void>, setSaving: (saving: boolean) => void) {
-  try {
-    await save();
-  } finally {
-    setSaving(false);
-  }
 }
 
 /** Document-scoped reference management; insertion remains in the writing menu. */
@@ -504,25 +496,28 @@ export function LatexReferencesPanel(props: {
     }
     setSaving(true);
     setNotice(null);
-    await withSavingCleanup(async () => {
-      try {
-        if (await target.apply(draft.original, next)) {
-          setDraft(null);
-          setRemoveConfirm(false);
-          props.onSaved();
-          setNotice(
-            remove
-              ? gt`Reference removed. Existing citations keep their keys.`
-              : gt`Reference saved.`,
-          );
-        } else
-          setNotice(
-            gt`The file changed before the reference was saved, or the save failed. Your entry draft is retained.`,
-          );
-      } catch {
-        setNotice(gt`Could not save this reference. Your draft is retained.`);
-      }
-    }, setSaving);
+    await settleAfter(
+      async () => {
+        try {
+          if (await target.apply(draft.original, next)) {
+            setDraft(null);
+            setRemoveConfirm(false);
+            props.onSaved();
+            setNotice(
+              remove
+                ? gt`Reference removed. Existing citations keep their keys.`
+                : gt`Reference saved.`,
+            );
+          } else
+            setNotice(
+              gt`The file changed before the reference was saved, or the save failed. Your entry draft is retained.`,
+            );
+        } catch {
+          setNotice(gt`Could not save this reference. Your draft is retained.`);
+        }
+      },
+      () => setSaving(false),
+    );
   };
   const change = (patch: Partial<EntryDraft>) => {
     setDraft((current) => current && { ...current, ...patch });

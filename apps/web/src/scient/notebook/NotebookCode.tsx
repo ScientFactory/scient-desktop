@@ -168,6 +168,19 @@ function textOffsetAt(root: HTMLElement, x: number, y: number): number | "end" {
   return "end";
 }
 
+function renderSpans(spans: ReadonlyArray<HighlightedCodeSpan>): ReactNode[] {
+  return spans.map((span, index) =>
+    span.className === "" ? (
+      span.text
+    ) : (
+      // oxlint-disable-next-line react/no-array-index-key -- spans are the text in order and have no identity.
+      <span key={index} className={span.className}>
+        {span.text}
+      </span>
+    ),
+  );
+}
+
 /** A cell's code without an editor. It lays out exactly like one, so opening never moves it. */
 export function NotebookCodeSource(props: {
   readonly source: string;
@@ -222,18 +235,7 @@ export function NotebookCodeSource(props: {
                   : "grid-cols-[2rem_max-content] before:sticky before:left-0 before:bg-(--markdown-code-block-background)",
               )}
             >
-              <span className="min-h-5 min-w-0">
-                {line.spans.map((span, index) =>
-                  span.className === "" ? (
-                    span.text
-                  ) : (
-                    // oxlint-disable-next-line react/no-array-index-key -- spans are the text in order and have no identity.
-                    <span key={index} className={span.className}>
-                      {span.text}
-                    </span>
-                  ),
-                )}
-              </span>
+              <span className="min-h-5 min-w-0">{renderSpans(line.spans)}</span>
             </span>
           ))}
         </span>
@@ -248,18 +250,7 @@ export function NotebookCodeSource(props: {
       )}
       onClick={editable ? editAt : undefined}
     >
-      {spans === null
-        ? source
-        : spans.map((span, index) =>
-            span.className === "" ? (
-              span.text
-            ) : (
-              // oxlint-disable-next-line react/no-array-index-key -- spans are the text in order and have no identity.
-              <span key={index} className={span.className}>
-                {span.text}
-              </span>
-            ),
-          )}
+      {spans === null ? source : renderSpans(spans)}
       {source === "" || source.endsWith("\n") ? "\n" : null}
     </pre>
   );

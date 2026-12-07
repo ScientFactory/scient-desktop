@@ -33,8 +33,19 @@ export const makeSkillRpcHandlers = ({
   readonly scientSkillManagement: ScientSkillManagementShape;
   readonly providerRegistry: ProviderRegistryShape;
 }) => {
+  // Every skill RPC carries the same trace attribute.
+  const observe = <A, E, R>(method: string, effect: Effect.Effect<A, E, R>) =>
+    observeRpcEffect(method, effect, { "rpc.aggregate": "skills" });
   const skillContextError = (operation: string, message: string) =>
     new ScientSkillManagementError({ operation, message });
+  const projectShell = (projectId: ProjectId) =>
+    projectService
+      .getShell(projectId)
+      .pipe(
+        Effect.mapError(() =>
+          skillContextError("list", "The project workspace could not be resolved."),
+        ),
+      );
   const resolveScientSkillProjectRoot = Effect.fn("ws.resolveScientSkillProjectRoot")(
     function* (input: {
       readonly projectId?: ProjectId | undefined;
@@ -58,25 +69,13 @@ export const makeSkillRpcHandlers = ({
         }
         if (thread.value.worktreePath) return thread.value.worktreePath;
         if (thread.value.projectId) {
-          const project = yield* projectService
-            .getShell(thread.value.projectId)
-            .pipe(
-              Effect.mapError(() =>
-                skillContextError("list", "The project workspace could not be resolved."),
-              ),
-            );
+          const project = yield* projectShell(thread.value.projectId);
           if (Option.isSome(project)) return project.value.workspaceRoot;
         }
         return yield* skillContextError("list", "That thread has no project workspace.");
       }
       if (input.projectId) {
-        const project = yield* projectService
-          .getShell(input.projectId)
-          .pipe(
-            Effect.mapError(() =>
-              skillContextError("list", "The project workspace could not be resolved."),
-            ),
-          );
+        const project = yield* projectShell(input.projectId);
         if (Option.isNone(project)) {
           return yield* skillContextError("list", "That project is not available.");
         }
@@ -90,37 +89,27 @@ export const makeSkillRpcHandlers = ({
   const personal = scientSkillManagement.personal;
   return {
     [WS_METHODS.providerSkillsReadDocument]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.providerSkillsReadDocument,
-        providerSkillManagement.readDocument(input),
-        { "rpc.aggregate": "skills" },
-      ),
+      observe(WS_METHODS.providerSkillsReadDocument, providerSkillManagement.readDocument(input)),
     [WS_METHODS.providerSkillsSetEnabled]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.providerSkillsSetEnabled,
-        providerSkillManagement.setEnabled(input),
-        { "rpc.aggregate": "skills" },
-      ),
+      observe(WS_METHODS.providerSkillsSetEnabled, providerSkillManagement.setEnabled(input)),
     [WS_METHODS.skillsList]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.skillsList,
         Effect.gen(function* () {
           const projectRoot = yield* resolveScientSkillProjectRoot(input);
           return yield* scientSkillManagement.list(projectRoot);
         }),
-        { "rpc.aggregate": "skills" },
       ),
     [WS_METHODS.skillsReadDocument]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.skillsReadDocument,
         Effect.gen(function* () {
           const projectRoot = yield* resolveScientSkillProjectRoot(input);
           return yield* scientSkillManagement.readDocument(input.releaseKey, projectRoot);
         }),
-        { "rpc.aggregate": "skills" },
       ),
     [WS_METHODS.skillsSetProjectPreference]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.skillsSetProjectPreference,
         Effect.gen(function* () {
           const projectRoot = yield* resolveScientSkillProjectRoot({
@@ -139,48 +128,35 @@ export const makeSkillRpcHandlers = ({
             invocationPolicy: input.invocationPolicy,
           });
         }),
-        { "rpc.aggregate": "skills" },
       ),
     [WS_METHODS.skillsSetUserActivation]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.skillsSetUserActivation,
-        scientSkillManagement.setUserActivation(input),
-        { "rpc.aggregate": "skills" },
-      ),
+      observe(WS_METHODS.skillsSetUserActivation, scientSkillManagement.setUserActivation(input)),
     [WS_METHODS.skillsPersonalInspect]: (input) =>
-      observeRpcEffect(WS_METHODS.skillsPersonalInspect, personal.inspect(input.source), {
-        "rpc.aggregate": "skills",
-      }),
+      observe(WS_METHODS.skillsPersonalInspect, personal.inspect(input.source)),
     [WS_METHODS.skillsPersonalAdd]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.skillsPersonalAdd,
         Effect.gen(function* () {
           const added = yield* personal.add(input);
           return { added: [...added], inventory: yield* scientSkillManagement.list() };
         }),
-        { "rpc.aggregate": "skills" },
       ),
     [WS_METHODS.skillsPersonalRemove]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.skillsPersonalRemove,
         personal.remove(input.name).pipe(Effect.andThen(scientSkillManagement.list())),
-        { "rpc.aggregate": "skills" },
       ),
     [WS_METHODS.skillsPersonalUndo]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.skillsPersonalUndo,
         personal.undo(input.name).pipe(Effect.andThen(scientSkillManagement.list())),
-        { "rpc.aggregate": "skills" },
       ),
     [WS_METHODS.skillsPersonalExport]: (input) =>
-      observeRpcEffect(WS_METHODS.skillsPersonalExport, personal.exportZip(input.name), {
-        "rpc.aggregate": "skills",
-      }),
+      observe(WS_METHODS.skillsPersonalExport, personal.exportZip(input.name)),
     [WS_METHODS.skillsPersonalImportable]: () =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.skillsPersonalImportable,
         personal.importables.pipe(Effect.map((skills) => ({ skills: [...skills] }))),
-        { "rpc.aggregate": "skills" },
       ),
   } satisfies ScientRpcHandlerSubset<
     typeof WsServerManagementRpcGroup,

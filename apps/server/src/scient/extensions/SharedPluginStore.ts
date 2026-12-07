@@ -483,23 +483,7 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
           }
         }
       }
-      const reviews = yield* optionalJson(
-        path.join(options.claudeHome, "plugins", "plugin-directory-cache-v2.json"),
-      ).pipe(
-        Effect.flatMap((raw) =>
-          raw === undefined
-            ? Effect.succeed([])
-            : decodeReviews(raw).pipe(
-                Effect.map((value) =>
-                  value.listings.flatMap((entry) => {
-                    const parsed = decodeReview(entry);
-                    return parsed._tag === "Some" ? [parsed.value] : [];
-                  }),
-                ),
-              ),
-        ),
-        Effect.orElseSucceed(() => []),
-      );
+      const reviews = yield* readReviews();
       const normalizeRepo = (url: string) =>
         url
           .replace(/\.git$/, "")

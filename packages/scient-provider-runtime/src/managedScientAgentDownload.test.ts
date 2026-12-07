@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { ManagedProviderRuntimeProgress } from "./managedProviderRuntime.ts";
 import { hydrateManagedRuntimeArtifact } from "./managedRuntimeArtifact.ts";
-import { ManagedScientAgentRuntime } from "./managedScientAgentRuntime.ts";
+import { ManagedScientAgentRuntime } from "./managedRuntimes.ts";
 import { resolveScientAgentArtifactPolicy } from "./scientAgentManifest.ts";
 import { managedRuntimeFailureRetryable, managedRuntimeRetryAfterMs } from "./runtimeFiles.ts";
 

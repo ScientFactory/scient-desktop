@@ -1,4 +1,4 @@
-import { presentProviderCitationText } from "./providerCitationMarkdown.ts";
+import { presentProviderCitationText } from "@scientfactory/conversation/provider-citation-markdown";
 import { isIntermediateCheckpointBaseline } from "@t3tools/contracts";
 import type {
   CheckpointId,
@@ -423,13 +423,7 @@ function projectHistoricalTaskInput(
   const text = (value: string) => {
     if (Buffer.byteLength(value, "utf8") <= MAX_HISTORICAL_TASK_TEXT_BYTES) return value;
     // Include the marker in this limit so projecting an already shortened record is stable.
-    return (
-      truncateDetail(
-        value,
-        MAX_HISTORICAL_TASK_TEXT_BYTES -
-          Buffer.byteLength("\n… output truncated for transport", "utf8"),
-      ) ?? ""
-    );
+    return truncateDetail(value, MAX_HISTORICAL_TASK_TEXT_BYTES - TRUNCATION_MARKER_BYTES) ?? "";
   };
   const payload = Object.fromEntries(
     Object.entries(record.payload).map(([key, value]) => {

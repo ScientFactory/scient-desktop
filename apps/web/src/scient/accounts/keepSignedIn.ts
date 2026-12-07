@@ -1,4 +1,3 @@
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { GOOGLE_SITE, type AccountSummary, type EnvironmentId } from "@t3tools/contracts";
 import { profileSignIns } from "@t3tools/shared/scientBrowserProfileChoice";
 import { signedOutOnPurpose } from "@t3tools/shared/scientAccountSignIn";
@@ -11,6 +10,7 @@ import {
 import { isLoginPlace } from "@t3tools/shared/scientSignInPage";
 import type { AtomRegistry } from "effect/reactivity";
 import { accountsState } from "./accountsState";
+import { readSnapshotQuietly, runQuietly } from "./quietCommands";
 import { parseUrl } from "@t3tools/shared/url";
 
 const FIRST_GAP_MS = 24 * 60 * 60 * 1000;
@@ -108,12 +108,7 @@ export function watchKeepSignedIn(
   if (!visit) return () => undefined;
   const key = `scient:quiet-visits:${environmentId}`;
   const tick = async () => {
-    const snapshot = await runAtomCommand(
-      registry,
-      accountsState.readSnapshot,
-      { environmentId, input: { omitExternalIdentities: true } },
-      { reportFailure: false },
-    );
+    const snapshot = await readSnapshotQuietly(registry, environmentId);
     if (snapshot._tag !== "Success") return;
     const visits = readVisits(key);
     const now = Date.now();
@@ -133,22 +128,14 @@ export function watchKeepSignedIn(
     );
     // The server's glance reads OpenAthens' own answer and keeps it on the row.
     if (target.confirm)
-      await runAtomCommand(
-        registry,
-        accountsState.check,
-        { environmentId, input: { accountId: target.accountId, glance: true } },
-        { reportFailure: false },
-      );
+      await runQuietly(registry, accountsState.check, environmentId, {
+        accountId: target.accountId,
+        glance: true,
+      });
     if (ended)
-      await runAtomCommand(
-        registry,
-        accountsState.sessionEnded,
-        {
-          environmentId,
-          input: { accountId: target.accountId },
-        },
-        { reportFailure: false },
-      );
+      await runQuietly(registry, accountsState.sessionEnded, environmentId, {
+        accountId: target.accountId,
+      });
   };
   const timer = setInterval(() => void tick(), TICK_MS);
   return () => clearInterval(timer);

@@ -4,7 +4,7 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { runMigrations } from "./Migrations.ts";
-import { runScientMigrations } from "../orchestration-v2/scient-fork/schema.ts";
+import { runScientMigrations } from "../orchestration-v2/scient-fork/scientMigrator.ts";
 
 for (const previousId of [49, 50, 71] as const) {
   it.layer(Layer.fresh(NodeSqliteClient.layer({ filename: ":memory:" })))(

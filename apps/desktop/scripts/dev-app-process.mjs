@@ -135,22 +135,20 @@ export function findOwnedDevelopmentChildProcess({
   );
 }
 
-export function waitForOwnedDevelopmentChildProcess(
-  input,
-  { timeoutMs = 30_000, intervalMs = 25, setTimer = setTimeout } = {},
-) {
+// Resolves with the first truthy `find()` result, checking every `intervalMs` until `timeoutMs`.
+function pollUntilPublished(find, published, { timeoutMs, intervalMs, setTimer }) {
   const startedAt = Date.now();
   return new Promise((resolve, reject) => {
     const check = () => {
-      const child = findOwnedDevelopmentChildProcess(input);
-      if (child) {
-        resolve(child);
+      const found = find();
+      if (found) {
+        resolve(found);
         return;
       }
       if (Date.now() - startedAt >= timeoutMs) {
         reject(
           new Error(
-            `The macOS development app did not publish its owned backend within ${String(timeoutMs)}ms.`,
+            `The macOS development app did not publish ${published} within ${String(timeoutMs)}ms.`,
           ),
         );
         return;
@@ -161,29 +159,25 @@ export function waitForOwnedDevelopmentChildProcess(
   });
 }
 
+export function waitForOwnedDevelopmentChildProcess(
+  input,
+  { timeoutMs = 30_000, intervalMs = 25, setTimer = setTimeout } = {},
+) {
+  return pollUntilPublished(() => findOwnedDevelopmentChildProcess(input), "its owned backend", {
+    timeoutMs,
+    intervalMs,
+    setTimer,
+  });
+}
+
 export function waitForOwnedDevelopmentAppProcess(
   input,
   { timeoutMs = 10_000, intervalMs = 25, setTimer = setTimeout } = {},
 ) {
-  const startedAt = Date.now();
-  return new Promise((resolve, reject) => {
-    const check = () => {
-      const process = readOwnedDevelopmentAppProcess(input);
-      if (process) {
-        resolve(process);
-        return;
-      }
-      if (Date.now() - startedAt >= timeoutMs) {
-        reject(
-          new Error(
-            `The macOS development app did not publish an owned process within ${String(timeoutMs)}ms.`,
-          ),
-        );
-        return;
-      }
-      setTimer(check, intervalMs)?.unref?.();
-    };
-    check();
+  return pollUntilPublished(() => readOwnedDevelopmentAppProcess(input), "an owned process", {
+    timeoutMs,
+    intervalMs,
+    setTimer,
   });
 }
 

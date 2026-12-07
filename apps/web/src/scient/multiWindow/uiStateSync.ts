@@ -35,6 +35,8 @@ function mergeUiState(
   stored: UiState,
   localOnlyProjectExpansionKeys: ReadonlySet<string>,
 ): UiState {
+  const value = <K extends keyof UiState>(field: K) =>
+    mergeWindowValue(local[field], synced[field], stored[field]);
   const merged: UiState = {
     projectExpandedById: mergeWindowEntries(
       local.projectExpandedById,
@@ -42,28 +44,16 @@ function mergeUiState(
       stored.projectExpandedById,
       { isLocalOnly: (key) => localOnlyProjectExpansionKeys.has(key) },
     ),
-    projectOrder: mergeWindowValue(local.projectOrder, synced.projectOrder, stored.projectOrder),
-    sidebarProjectScopeKeys: mergeWindowValue(
-      local.sidebarProjectScopeKeys,
-      synced.sidebarProjectScopeKeys,
-      stored.sidebarProjectScopeKeys,
-    ),
+    projectOrder: value("projectOrder"),
+    sidebarProjectScopeKeys: value("sidebarProjectScopeKeys"),
     threadLastVisitedAtById: mergeWindowEntries(
       local.threadLastVisitedAtById,
       synced.threadLastVisitedAtById,
       stored.threadLastVisitedAtById,
       { resolveChanged: resolveThreadVisit },
     ),
-    defaultAdvertisedEndpointKey: mergeWindowValue(
-      local.defaultAdvertisedEndpointKey,
-      synced.defaultAdvertisedEndpointKey,
-      stored.defaultAdvertisedEndpointKey,
-    ),
-    pullRequestMergeMethod: mergeWindowValue(
-      local.pullRequestMergeMethod,
-      synced.pullRequestMergeMethod,
-      stored.pullRequestMergeMethod,
-    ),
+    defaultAdvertisedEndpointKey: value("defaultAdvertisedEndpointKey"),
+    pullRequestMergeMethod: value("pullRequestMergeMethod"),
   };
   return UI_STATE_FIELDS.every((field) => merged[field] === local[field]) ? local : merged;
 }

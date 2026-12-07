@@ -892,6 +892,20 @@ export function githubIdentities(
 
 type ManagedRowsByInstance = ReadonlyMap<ProviderInstanceId, ReadonlyArray<ProviderManagedAccount>>;
 
+/** One of an agent's connections as a row; its id keeps the name the agent reports. */
+const managedRow = (
+  kind: ProviderManagedAccount["kind"],
+  provider: ServerProvider,
+  idName: string,
+  name = idName,
+) => ({
+  kind,
+  id: JSON.stringify([provider.instanceId, idName]),
+  instanceId: provider.instanceId,
+  name,
+  href: "/settings/extensions/installed" as const,
+});
+
 function claudeRows(
   provider: ServerProvider,
   servers: NonNullable<ServerProvider["mcpServers"]>,
@@ -910,12 +924,13 @@ function claudeRows(
           (server.status !== "disabled" && known(server))),
     )
     .map((server) => ({
-      kind: "claude" as const,
-      id: JSON.stringify([provider.instanceId, server.name]),
-      instanceId: provider.instanceId,
       // Claude names its own connectors "claude.ai <name>"; the row already says Claude.
-      name: server.name.replace(/^claude\.ai[ :·-]*/i, ""),
-      href: "/settings/extensions/installed" as const,
+      ...managedRow(
+        "claude",
+        provider,
+        server.name,
+        server.name.replace(/^claude\.ai[ :·-]*/i, ""),
+      ),
       ...(server.status === "needs-auth"
         ? { connection: "needs-sign-in" as const }
         : server.status === "failed"
@@ -930,13 +945,7 @@ function claudeRows(
 function scientRows(provider: ServerProvider, servers: NonNullable<ServerProvider["mcpServers"]>) {
   return servers
     .filter((server) => server.scope === "chatgpt" && server.status === "connected")
-    .map((server) => ({
-      kind: "scient" as const,
-      id: JSON.stringify([provider.instanceId, server.name]),
-      instanceId: provider.instanceId,
-      name: server.name,
-      href: "/settings/extensions/installed" as const,
-    }));
+    .map((server) => managedRow("scient", provider, server.name));
 }
 
 function codexRows(
@@ -953,26 +962,14 @@ function codexRows(
         .map((server) => ({ name: server.name })),
     ].map((app) => [app.name, app]),
   );
-  return [...apps].map(([id, app]) => ({
-    kind: "codex" as const,
-    id: JSON.stringify([provider.instanceId, id]),
-    instanceId: provider.instanceId,
-    name: app.name,
-    href: "/settings/extensions/installed" as const,
-  }));
+  return [...apps].map(([id, app]) => managedRow("codex", provider, id, app.name));
 }
 
 /** Droid's servers holding the user's sign-in; a local server or one never signed in is not one. */
 function droidRows(provider: ServerProvider, servers: NonNullable<ServerProvider["mcpServers"]>) {
   return servers
     .filter((server) => server.signedIn === true)
-    .map((server) => ({
-      kind: "droid" as const,
-      id: JSON.stringify([provider.instanceId, server.name]),
-      instanceId: provider.instanceId,
-      name: server.name,
-      href: "/settings/extensions/installed" as const,
-    }));
+    .map((server) => managedRow("droid", provider, server.name));
 }
 
 /**

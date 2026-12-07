@@ -701,6 +701,23 @@ function accountServiceRoutesFromInventory(
     };
     const fromStore = (family: StorePluginRoute["family"], id: string | undefined) =>
       id === undefined ? [] : [storeRoute(provider, base, family, id, service, resolve)];
+    const chatgptRoute = (id: string) => ({
+      ...base,
+      family: "chatgpt" as const,
+      page: chatGptServicePage(service, id),
+    });
+    /** Connected, or one step from it: connecting the app in ChatGPT. */
+    const chatgptApp = (
+      chatgpt: ReturnType<typeof chatgptRoute>,
+      connected: boolean,
+    ): AccountAppRoute =>
+      connected
+        ? { ...chatgpt, state: "connected" }
+        : {
+            ...chatgpt,
+            state: "connect",
+            reason: resolve(msg`Connect ${{ service: service.name }} in ChatGPT`),
+          };
     if (provider.driver === "scient") {
       if (appId === undefined) {
         if (service.stores?.claude) return fromStore("claude-store", service.stores.claude);
@@ -715,11 +732,7 @@ function accountServiceRoutesFromInventory(
           ? [storeRoute(codex, base, "codex-store", codexId, service, resolve)]
           : [];
       }
-      const chatgpt = {
-        ...base,
-        family: "chatgpt" as const,
-        page: chatGptServicePage(service, appId),
-      };
+      const chatgpt = chatgptRoute(appId);
       const chatGptSignedIn = (provider.connection?.accounts ?? []).some(
         (account) => account.connected && account.id === "openai-codex",
       );
@@ -749,23 +762,11 @@ function accountServiceRoutesFromInventory(
           },
         ];
       }
-      return [
-        scientHas(provider, service)
-          ? { ...chatgpt, state: "connected" }
-          : {
-              ...chatgpt,
-              state: "connect",
-              reason: resolve(msg`Connect ${{ service: service.name }} in ChatGPT`),
-            },
-      ];
+      return [chatgptApp(chatgpt, scientHas(provider, service))];
     }
     if (provider.driver === "codex") {
       if (appId === undefined) return fromStore("codex-store", service.stores?.codex);
-      const chatgpt = {
-        ...base,
-        family: "chatgpt" as const,
-        page: chatGptServicePage(service, appId),
-      };
+      const chatgpt = chatgptRoute(appId);
       if (provider.auth.status !== "authenticated" || provider.auth.type !== "chatgpt")
         return [
           { ...chatgpt, state: "sign-in", reason: resolve(msg("Sign in to Codex with ChatGPT")) },
@@ -780,15 +781,8 @@ function accountServiceRoutesFromInventory(
           },
         ];
       const email = chatGptEmail(provider);
-      return [
-        app === "on" || (email !== undefined && chatGptAccountsWith.has(email))
-          ? { ...chatgpt, state: "connected" }
-          : {
-              ...chatgpt,
-              state: "connect",
-              reason: resolve(msg`Connect ${{ service: service.name }} in ChatGPT`),
-            },
-      ];
+      const connected = app === "on" || (email !== undefined && chatGptAccountsWith.has(email));
+      return [chatgptApp(chatgpt, connected)];
     }
     // Antigravity's own Marketplace plugin; its sign-in happens the first time a chat uses it.
     if (provider.driver === "antigravity")

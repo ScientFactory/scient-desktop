@@ -4,9 +4,7 @@ import type { ScientConversationExportRequest, ThreadId } from "@t3tools/contrac
 
 import type { PreparedConnection } from "../connection/model.ts";
 
-import { ManagedRelayDpopSigner } from "../relay/managedRelay.ts";
-import { executeAuthenticatedEnvironmentHttpRequest } from "./environmentHttpAuth.ts";
-import { RemoteEnvironmentAuthorization } from "../authorization/service.ts";
+import { executeScientEnvironmentHttpRequest } from "./scientEnvironmentHttp.ts";
 
 /**
  * Client for Scient conversation export. Mirrors `scientThreadQueueHttp.ts`;
@@ -20,12 +18,8 @@ const EXPORT_TIMEOUT_MS = 180_000;
 export const prepareEnvironmentConversationExport = Effect.fn(
   "clientRuntime.state.prepareEnvironmentConversationExport",
 )(function* (input: { readonly prepared: PreparedConnection; readonly threadId: ThreadId }) {
-  const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
-  const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
-  return yield* executeAuthenticatedEnvironmentHttpRequest({
+  return yield* executeScientEnvironmentHttpRequest({
     prepared: input.prepared,
-    signer,
-    remoteAuthorization,
     method: "POST",
     url: (urls) => urls.prepare(),
     timeoutMs: PREPARE_TIMEOUT_MS,
@@ -41,12 +35,8 @@ export const exportEnvironmentConversation = Effect.fn(
   readonly prepared: PreparedConnection;
   readonly request: ScientConversationExportRequest;
 }) {
-  const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
-  const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
-  return yield* executeAuthenticatedEnvironmentHttpRequest({
+  return yield* executeScientEnvironmentHttpRequest({
     prepared: input.prepared,
-    signer,
-    remoteAuthorization,
     method: "POST",
     url: (urls) => urls.export(),
     timeoutMs: EXPORT_TIMEOUT_MS,
@@ -61,12 +51,8 @@ export const prepareEnvironmentConversationWordDiagrams = Effect.fn(
   readonly prepared: PreparedConnection;
   readonly request: ScientConversationExportRequest;
 }) {
-  const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
-  const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
-  return yield* executeAuthenticatedEnvironmentHttpRequest({
+  return yield* executeScientEnvironmentHttpRequest({
     prepared: input.prepared,
-    signer,
-    remoteAuthorization,
     method: "POST",
     url: (urls) => urls.prepareWordDiagrams(),
     timeoutMs: EXPORT_TIMEOUT_MS,

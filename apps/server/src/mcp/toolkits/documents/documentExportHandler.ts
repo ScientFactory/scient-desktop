@@ -16,7 +16,6 @@ import {
 } from "../../../scient/documentExport/DocumentCapture.ts";
 import {
   beginDocumentPdfProduction,
-  confirmCapturedSourceCurrent,
   DOCUMENT_PDF_TOO_LARGE_DETAIL,
   collectDocumentPdfWarnings,
   publishDocumentPdfBytes,
@@ -181,7 +180,6 @@ export const exportScientDocumentForInvocation = Effect.fn("ScientDocumentExport
     return yield* Effect.gen(function* () {
       const rendered = yield* renderCapture(invocation, record, inputRelativeUrl);
       const bytes = yield* validateDocumentRender(record, rendered).pipe(
-        Effect.tap(() => confirmCapturedSourceCurrent(record)),
         Effect.mapError(exportErrorToToolError),
       );
       const generatedDocuments = yield* GeneratedDocumentStore.GeneratedDocumentStore;
@@ -189,7 +187,7 @@ export const exportScientDocumentForInvocation = Effect.fn("ScientDocumentExport
         Effect.mapError(exportErrorToToolError),
       );
 
-      if (record.source._tag !== "workspace-file" || record.source.mutationEpoch === undefined) {
+      if (record.source._tag !== "workspace-file") {
         yield* abandonQuietly(generatedDocuments, handle, "The capture has no workspace epoch.");
         return yield* toolError("source-changed", "Export the project document again.");
       }

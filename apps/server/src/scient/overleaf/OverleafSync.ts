@@ -255,6 +255,23 @@ export interface OverleafSyncProgress {
 /** A sync's or preview's progress so far, collected as it goes. */
 type Progress = { -readonly [K in keyof OverleafSyncProgress]: OverleafSyncProgress[K] };
 
+/** What a sync is asked to do. */
+interface SyncInput {
+  readonly caller: OverleafCaller;
+  readonly connectionId: string;
+  readonly requestId: string;
+  /** Conflict choices by conflict key: how a person or agent settles a conflict. */
+  readonly choices?: ReadonlyMap<string, ConflictChoice>;
+  /**
+   * Overleaf's tree of the review whose conflicts the choices answer (its
+   * `remoteTree`). If Overleaf has moved since, the choices are not applied to its
+   * new content: the sync asks again.
+   */
+  readonly reviewedRemote?: string;
+  /** Per-file decisions: keep a new file only here, or send a skipped or kept file. */
+  readonly files?: OverleafFileDecisions;
+}
+
 /** Errors a person or agent can act on; anything else is an internal failure. */
 export const OVERLEAF_ACTIONABLE_ERRORS: ReadonlySet<string> = new Set([
   "OverleafFilesystemError",
@@ -457,6 +474,25 @@ const make = Effect.fn("OverleafSync.make")(function* (options: OverleafSyncOpti
       return yield* new OverleafSyncRefusedError({ reason: "token-missing" });
     return token;
   });
+  /**
+   * Runs `use` with the saved token under the credential lock, waiting out rate limits.
+   * With `epoch`, a token renewed since then counts as unavailable.
+   */
+  const withToken = <A, E, R>(use: (token: Uint8Array) => Effect.Effect<A, E, R>, epoch?: number) =>
+    waitOutRateLimit(
+      credentialLock.withPermits(1)(
+        Effect.gen(function* () {
+          const token = yield* readToken;
+          if (
+            token === null ||
+            token.length === 0 ||
+            (epoch !== undefined && credentialEpoch !== epoch)
+          )
+            return yield* credentialUnavailable;
+          return yield* use(token);
+        }),
+      ),
+    );
 
   const gitUrl = options.gitUrl ?? ((projectId: string) => `https://git.overleaf.com/${projectId}`);
   const coordinator = yield* OverleafCoordinator.make({
@@ -470,52 +506,27 @@ const make = Effect.fn("OverleafSync.make")(function* (options: OverleafSyncOpti
     credentialEpoch: () => credentialEpoch,
     gitUrl: (connection) => gitUrl(connection.remote.projectId),
     fetchRemote: (input) =>
-      waitOutRateLimit(
-        credentialLock.withPermits(1)(
-          Effect.gen(function* () {
-            const token = yield* readToken;
-            if (token === null || token.length === 0) return yield* credentialUnavailable;
-            return yield* fetching.withPermits(1)(
-              repos.fetch({
-                repo: input.repo,
-                branch: input.connection.remote.branch,
-                token,
-              }),
-            );
-          }),
+      withToken((token) =>
+        fetching.withPermits(1)(
+          repos.fetch({ repo: input.repo, branch: input.connection.remote.branch, token }),
         ),
       ),
     remoteHead: (input) =>
-      waitOutRateLimit(
-        credentialLock.withPermits(1)(
-          Effect.gen(function* () {
-            const token = yield* readToken;
-            if (token === null || token.length === 0) return yield* credentialUnavailable;
-            return yield* repos.remoteHead({
-              repo: input.repo,
-              branch: input.connection.remote.branch,
-              token,
-            });
-          }),
-        ),
+      withToken((token) =>
+        repos.remoteHead({ repo: input.repo, branch: input.connection.remote.branch, token }),
       ),
     // Never under another token than the review's: a renewal between send admission and
     // here fails the push before Git runs, and the attempt stays unknown, never resent.
     pushRemote: (input) =>
-      waitOutRateLimit(
-        credentialLock.withPermits(1)(
-          Effect.gen(function* () {
-            const token = yield* readToken;
-            if (token === null || token.length === 0 || credentialEpoch !== input.credentialEpoch)
-              return yield* credentialUnavailable;
-            return yield* repos.push({
-              repo: input.repo,
-              commit: input.commit,
-              branch: input.connection.remote.branch,
-              token,
-            });
+      withToken(
+        (token) =>
+          repos.push({
+            repo: input.repo,
+            commit: input.commit,
+            branch: input.connection.remote.branch,
+            token,
           }),
-        ),
+        input.credentialEpoch,
       ),
   });
   const connections = yield* makeOverleafConnections({
@@ -955,21 +966,7 @@ const make = Effect.fn("OverleafSync.make")(function* (options: OverleafSyncOpti
     ...(input.files?.release ? { releaseMarked: input.files.release } : {}),
   });
 
-  const sync = Effect.fn("OverleafSync.sync")(function* (input: {
-    readonly caller: OverleafCaller;
-    readonly connectionId: string;
-    readonly requestId: string;
-    /** Conflict choices by conflict key: how a person or agent settles a conflict. */
-    readonly choices?: ReadonlyMap<string, ConflictChoice>;
-    /**
-     * Overleaf's tree of the review whose conflicts the choices answer (its
-     * `remoteTree`). If Overleaf has moved since, the choices are not applied to its
-     * new content: the sync asks again.
-     */
-    readonly reviewedRemote?: string;
-    /** Per-file decisions: keep a new file only here, or send a skipped or kept file. */
-    readonly files?: OverleafFileDecisions;
-  }) {
+  const sync = Effect.fn("OverleafSync.sync")(function* (input: SyncInput) {
     const { document, guard, linkedElsewhere } = yield* authorize(input.caller, input.connectionId);
     yield* requireToken;
     return yield* claimingSync(input.connectionId, (running) =>
@@ -999,14 +996,7 @@ const make = Effect.fn("OverleafSync.make")(function* (options: OverleafSyncOpti
     });
 
   const syncClaimed = Effect.fn("OverleafSync.syncClaimed")(function* (
-    input: {
-      readonly caller: OverleafCaller;
-      readonly connectionId: string;
-      readonly requestId: string;
-      readonly choices?: ReadonlyMap<string, ConflictChoice>;
-      readonly reviewedRemote?: string;
-      readonly files?: OverleafFileDecisions;
-    },
+    input: SyncInput,
     document: OverleafConnectionDocument,
     guard: (connection: OverleafConnectionDocument) => Effect.Effect<boolean>,
     linkedElsewhere: boolean,
@@ -1068,14 +1058,7 @@ const make = Effect.fn("OverleafSync.make")(function* (options: OverleafSyncOpti
   });
 
   const syncOnce = Effect.fn("OverleafSync.syncOnce")(function* (
-    input: {
-      readonly caller: OverleafCaller;
-      readonly connectionId: string;
-      readonly requestId: string;
-      readonly choices?: ReadonlyMap<string, ConflictChoice>;
-      readonly reviewedRemote?: string;
-      readonly files?: OverleafFileDecisions;
-    },
+    input: SyncInput,
     document: OverleafConnectionDocument,
     linkedElsewhere: boolean,
     running: { readonly operationId: string; readonly cancelled: boolean },
@@ -1400,14 +1383,7 @@ const make = Effect.fn("OverleafSync.make")(function* (options: OverleafSyncOpti
       return yield* new OverleafSyncRefusedError({ reason: "workspace-not-authorized" });
     // The connection's owner is the host project of the binding it recorded, found by
     // that binding's ID even when its checkout is gone. Unknown ownership fails closed.
-    const owner = yield* bindings
-      .getById(read.document.binding.bindingId as WorkspaceBindingId)
-      .pipe(Effect.orElseSucceed(() => null));
-    if (
-      owner === null ||
-      owner.environmentId !== resolved.binding.environmentId ||
-      owner.hostProjectId !== resolved.binding.hostProjectId
-    )
+    if (!(yield* ownedBy(resolved)(read.document.binding.bindingId)))
       return yield* new OverleafSyncRefusedError({ reason: "workspace-not-authorized" });
     return yield* connections.relink({
       connectionId: input.connectionId,

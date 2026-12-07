@@ -1054,6 +1054,13 @@ const layerBase: Layer.Layer<
     const commitCommandEffect = Effect.fn("orchestrationV2.EventSink.commitCommand")(function* (
       input: Parameters<EventSinkV2Shape["commitCommand"]>[0],
     ) {
+      // SCIENT-FORK: Scient's write failures for this command.
+      const writeError = (cause: unknown) =>
+        new EventSinkWriteError({
+          commandId: input.commandId,
+          eventCount: input.events.length,
+          cause,
+        });
       const result = yield* commitAndPublish(
         [input.threadId, ...projectedThreadIds(input.events)],
         Effect.gen(function* () {
@@ -1074,23 +1081,10 @@ const layerBase: Layer.Layer<
           // SCIENT-FORK:START — a running-fork source commits only while its authority holds.
           if (input.runningForkSource !== undefined) {
             const { owner, capture } = input.runningForkSource;
-            const current = yield* readRunningForkOwner(owner).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new EventSinkWriteError({
-                    commandId: input.commandId,
-                    eventCount: input.events.length,
-                    cause,
-                  }),
-              ),
-            );
+            const current = yield* readRunningForkOwner(owner).pipe(Effect.mapError(writeError));
             const project = yield* projectStore.get(capture.projection.thread.projectId);
             if (runningForkAuthorityChanged(owner, capture, current, project))
-              return yield* new EventSinkWriteError({
-                commandId: input.commandId,
-                eventCount: input.events.length,
-                cause: new ProviderTextSnapshotError({ reason: "owner-lost" }),
-              });
+              return yield* writeError(new ProviderTextSnapshotError({ reason: "owner-lost" }));
           }
           // SCIENT-FORK:END
 
@@ -1099,13 +1093,11 @@ const layerBase: Layer.Layer<
             input.commandType === "legacy-queue.import" &&
             (yield* legacyQueueImportReusesMessageIdentity(sql, input.events))
           ) {
-            return yield* new EventSinkWriteError({
-              commandId: input.commandId,
-              eventCount: input.events.length,
-              cause: new Error(
+            return yield* writeError(
+              new Error(
                 "The legacy queue message identity already belongs to conversation history.",
               ),
-            });
+            );
           }
           // SCIENT-FORK:END
 
@@ -1170,16 +1162,7 @@ const layerBase: Layer.Layer<
                 yield* writeForkHistory(sql, input.threadId, input.forkHistory);
               if (input.conversationFork !== undefined)
                 yield* writeConversationFork(sql, input.threadId, input.conversationFork);
-            }).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new EventSinkWriteError({
-                    commandId: input.commandId,
-                    eventCount: input.events.length,
-                    cause,
-                  }),
-              ),
-            );
+            }).pipe(Effect.mapError(writeError));
           // SCIENT-FORK:END
           yield* effectOutbox.enqueue(input.effects);
           const receipt: CommandReceiptStore.CommandReceiptV2 = {
@@ -1224,14 +1207,7 @@ const layerBase: Layer.Layer<
         ? yield* eventStore.readByCommandId({ commandId: input.commandId }).pipe(
             Stream.runCollect,
             Effect.map((events): ReadonlyArray<OrchestrationV2StoredEvent> => Array.from(events)),
-            Effect.mapError(
-              (cause) =>
-                new EventSinkWriteError({
-                  commandId: input.commandId,
-                  eventCount: input.events.length,
-                  cause,
-                }),
-            ),
+            Effect.mapError(writeError),
           )
         : result.storedEvents;
       // SCIENT-FORK:END

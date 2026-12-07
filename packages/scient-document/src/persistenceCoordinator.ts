@@ -142,6 +142,19 @@ export interface DocumentPersistenceOptions<
   readonly prepareExternalUpdate?: PrepareDocumentExternalUpdate<R>;
 }
 
+/** The options a coordinator calls to reach the file. */
+type DocumentPersistenceIo<R extends DocumentReconciliation> = Pick<
+  DocumentPersistenceOptions<R>,
+  | "write"
+  | "read"
+  | "readForReview"
+  | "classifyFailure"
+  | "describeAttention"
+  | "describeOutcome"
+  | "resolve"
+  | "persistAuthorizedCurrentReview"
+>;
+
 /** How long a failed save waits before going again; the last delay repeats. */
 const SAVE_RETRY_DELAYS_MS = [250, 1_000, 3_000, 10_000, 30_000];
 const KEEP_LOCAL_RETRY_MS = 10_000;
@@ -242,17 +255,7 @@ export class DocumentPersistenceCoordinator<
   private renameHold: object | null = null;
   private renameRelease: (() => void) | null = null;
   /** Where saves and reads go; replaced only by the holder of a rename. */
-  private io: Pick<
-    DocumentPersistenceOptions<R>,
-    | "write"
-    | "read"
-    | "readForReview"
-    | "classifyFailure"
-    | "describeAttention"
-    | "describeOutcome"
-    | "resolve"
-    | "persistAuthorizedCurrentReview"
-  >;
+  private io: DocumentPersistenceIo<R>;
   private publicationUncertain = false;
   /** A failed save is due again, so its shown error doesn't hold the next write. */
   private savingAgain = false;
@@ -308,18 +311,7 @@ export class DocumentPersistenceCoordinator<
 
   constructor(options: DocumentPersistenceOptions<R>) {
     this.options = options;
-    this.io = {
-      write: options.write,
-      read: options.read,
-      ...(options.readForReview ? { readForReview: options.readForReview } : {}),
-      classifyFailure: options.classifyFailure,
-      ...(options.describeAttention ? { describeAttention: options.describeAttention } : {}),
-      ...(options.describeOutcome ? { describeOutcome: options.describeOutcome } : {}),
-      ...(options.resolve ? { resolve: options.resolve } : {}),
-      ...(options.persistAuthorizedCurrentReview
-        ? { persistAuthorizedCurrentReview: options.persistAuthorizedCurrentReview }
-        : {}),
-    };
+    this.io = options;
     this.ambiguousIntent = options.initialPublication ?? null;
     this.publicationUncertain = this.ambiguousIntent !== null;
     this.missingCreationHold =
@@ -716,19 +708,7 @@ export class DocumentPersistenceCoordinator<
       this.readRequest !== null
     )
       return null;
-    const hold = {};
-    this.renameHold = hold;
-    this.clearDebounce();
-    this.publish();
-    const release = () => {
-      if (this.disposed || this.renameHold !== hold) return;
-      this.renameHold = null;
-      this.renameRelease = null;
-      this.publish();
-      this.drive();
-    };
-    this.renameRelease = release;
-    return release;
+    return this.takeRenameHold();
   }
 
   /** Replays only a separately journaled namespace intent, never a save intent. */
@@ -746,10 +726,14 @@ export class DocumentPersistenceCoordinator<
       this.readRequest !== null
     )
       return null;
+    this.clearRetry();
+    return this.takeRenameHold();
+  }
+
+  private takeRenameHold(): () => void {
     const hold = {};
     this.renameHold = hold;
     this.clearDebounce();
-    this.clearRetry();
     this.publish();
     const release = () => {
       if (this.disposed || this.renameHold !== hold) return;
@@ -791,20 +775,7 @@ export class DocumentPersistenceCoordinator<
    * The file was renamed while held: saves and reads go to the new path from
    * now on. Only the current rename's holder may do this, and only while held.
    */
-  replaceIo(
-    renameRelease: () => void,
-    io: Pick<
-      DocumentPersistenceOptions<R>,
-      | "write"
-      | "read"
-      | "readForReview"
-      | "classifyFailure"
-      | "describeAttention"
-      | "describeOutcome"
-      | "resolve"
-      | "persistAuthorizedCurrentReview"
-    >,
-  ): boolean {
+  replaceIo(renameRelease: () => void, io: DocumentPersistenceIo<R>): boolean {
     if (this.disposed || this.renameHold === null || this.renameRelease !== renameRelease)
       return false;
     this.io = { ...io };
@@ -1310,11 +1281,15 @@ export class DocumentPersistenceCoordinator<
       this.snapshot.attention !== null &&
       this.snapshot.publicationAttention === initialAttention &&
       (initialAttention === null || initialAttention.recoveryId === purpose.recoveryId);
-    const persist = this.io.persistAuthorizedCurrentReview;
-    if (!isCurrent() || persist === undefined) {
+    const reject = (attention?: DocumentFilePublicationAttention | null) => {
       this.readOperation = null;
       operation.request.resolve?.(false);
-      this.publish();
+      if (attention) this.observePublicationAttention(attention);
+      else this.publish();
+    };
+    const persist = this.io.persistAuthorizedCurrentReview;
+    if (!isCurrent() || persist === undefined) {
+      reject();
       return;
     }
     let authorized = this.snapshot.authorizedCurrentReview;
@@ -1331,14 +1306,11 @@ export class DocumentPersistenceCoordinator<
         attention?.recoveryId !== purpose.recoveryId ||
         this.io.resolve === undefined
       ) {
-        this.readOperation = null;
-        operation.request.resolve?.(false);
-        if (
-          disk.publicationAttention &&
-          disk.publicationAttention.recoveryId !== purpose.recoveryId
-        )
-          this.observePublicationAttention(disk.publicationAttention);
-        else this.publish();
+        reject(
+          disk.publicationAttention?.recoveryId === purpose.recoveryId
+            ? null
+            : disk.publicationAttention,
+        );
         return;
       }
       if (initialAttention === null && attention !== null) {
@@ -1359,9 +1331,7 @@ export class DocumentPersistenceCoordinator<
         this.snapshot.attention === null ||
         resolved.revision !== purpose.currentRevision
       ) {
-        this.readOperation = null;
-        operation.request.resolve?.(false);
-        this.publish();
+        reject();
         return;
       }
       authorized = { recoveryId: purpose.recoveryId, currentRevision: purpose.currentRevision };
@@ -1371,18 +1341,14 @@ export class DocumentPersistenceCoordinator<
       authorized.recoveryId !== purpose.recoveryId ||
       authorized.currentRevision !== purpose.currentRevision
     ) {
-      this.readOperation = null;
-      operation.request.resolve?.(false);
-      this.publish();
+      reject();
       return;
     }
     // Restored and failed admissions must re-prove journal ownership, but never
     // issue a second native resolution for the already authorized revision.
     await persist(this.snapshot);
     if (!isCurrent() || this.snapshot.authorizedCurrentReview !== authorized) {
-      this.readOperation = null;
-      operation.request.resolve?.(false);
-      this.publish();
+      reject();
       return;
     }
     const verified = await (this.io.readForReview?.() ?? this.io.read());
@@ -1394,11 +1360,7 @@ export class DocumentPersistenceCoordinator<
       verified.revision !== authorized.currentRevision ||
       (authorized.currentRevision === null ? verified.missing !== true : verified.missing === true)
     ) {
-      this.readOperation = null;
-      operation.request.resolve?.(false);
-      if (verified.publicationAttention)
-        this.observePublicationAttention(verified.publicationAttention);
-      else this.publish();
+      reject(verified.publicationAttention);
       return;
     }
     let accepted: DocumentPersistenceSnapshot;
@@ -1432,9 +1394,7 @@ export class DocumentPersistenceCoordinator<
       await persist(accepted);
       if (!isCurrent() || this.snapshot.authorizedCurrentReview !== authorized) {
         await persist(this.snapshot);
-        this.readOperation = null;
-        operation.request.resolve?.(false);
-        this.publish();
+        reject();
         return;
       }
     } while (accepted.editVersion !== this.snapshot.editVersion);

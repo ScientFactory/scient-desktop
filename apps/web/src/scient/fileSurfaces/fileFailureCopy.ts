@@ -81,77 +81,61 @@ export function fileReadFailureCopy(input: {
 }): FileFailureCopy {
   const resolve = input.resolve ?? m;
   const details = input.message?.trim() || null;
+  const copy = (title: string, description: string, retryable = true): FileFailureCopy => ({
+    title: resolve(title),
+    description: resolve(description),
+    details,
+    retryable,
+  });
   switch (input.reason) {
     case "not_found":
       // With files to choose from, the choice is the point, not the failure.
       return (input.candidateCount ?? 0) > 0
-        ? {
-            title: resolve(msg("Which file did you mean?")),
-            description: resolve(msg("Nothing exists at this location.")),
-            details,
-            retryable: true,
-          }
-        : {
-            title: resolve(msg("File not found")),
-            description: resolve(
-              msg("Nothing exists at this location. It may have been moved, renamed, or deleted."),
-            ),
-            details,
-            retryable: true,
-          };
+        ? copy(msg("Which file did you mean?"), msg("Nothing exists at this location."))
+        : copy(
+            msg("File not found"),
+            msg("Nothing exists at this location. It may have been moved, renamed, or deleted."),
+          );
     case "permission_denied":
       // No settings shortcut: even `EPERM` on a Mac does not prove a privacy
       // setting denied the read, and the setting lives on the host.
-      return {
-        title: resolve(msg("Access denied")),
-        description: resolve(
-          readDeniedDescription({
-            osErrorCode: input.osErrorCode ?? null,
-            hostOs: input.hostOs ?? null,
-          }),
-        ),
-        details,
-        retryable: true,
-      };
+      return copy(
+        msg("Access denied"),
+        readDeniedDescription({
+          osErrorCode: input.osErrorCode ?? null,
+          hostOs: input.hostOs ?? null,
+        }),
+      );
     default:
       break;
   }
   switch (input.failure) {
     case "binary_file":
       return {
-        title: resolve(UNSUPPORTED_PREVIEW_TITLE),
-        description: resolve(msg("Scient can't preview this type of file yet.")),
+        ...copy(
+          UNSUPPORTED_PREVIEW_TITLE,
+          msg("Scient can't preview this type of file yet."),
+          false,
+        ),
         details: null,
-        retryable: false,
       };
     case "workspace_path_outside_root":
     case "resolved_path_outside_root":
-      return {
-        title: resolve(msg("Outside this project")),
-        description: resolve(
-          msg("This file is outside the project folder. You can still open it read-only."),
-        ),
-        details,
-        retryable: false,
-      };
+      return copy(
+        msg("Outside this project"),
+        msg("This file is outside the project folder. You can still open it read-only."),
+        false,
+      );
     case "path_not_file":
-      return {
-        title: resolve(msg("Not a file")),
-        description: resolve(
-          msg("This path points to a folder or another item that isn't a regular file."),
-        ),
-        details,
-        retryable: true,
-      };
+      return copy(
+        msg("Not a file"),
+        msg("This path points to a folder or another item that isn't a regular file."),
+      );
     default:
-      return {
-        title: resolve(msg("Couldn't open this file")),
-        description: resolve(
-          msg("It may have been moved, renamed, or deleted, or it can't be read right now."),
-        ),
-        details,
-        retryable: true,
-      };
+      return copy(
+        msg("Couldn't open this file"),
+        msg("It may have been moved, renamed, or deleted, or it can't be read right now."),
+      );
   }
 }
 

@@ -2,7 +2,7 @@ import type {
   ManagedRuntimeArchiveFormat,
   ManagedRuntimeArtifact,
 } from "./managedRuntimeArtifact.ts";
-import type { ManagedRuntimeTarget } from "./target.ts";
+import { glibcArtifactKey, type ManagedRuntimeTarget } from "./target.ts";
 
 const VERSION = "2026.08.11-e8db854";
 const RELEASE_BASE = `https://downloads.cursor.com/lab/${VERSION}`;
@@ -92,16 +92,10 @@ const ARTIFACTS = {
   },
 } as const satisfies Readonly<Record<string, ArtifactRecord>>;
 
-function artifactKey(target: ManagedRuntimeTarget): keyof typeof ARTIFACTS | undefined {
-  if (target.platform === "linux" && target.libc === "musl") return undefined;
-  const key = `${target.platform}-${target.arch}`;
-  return key in ARTIFACTS ? (key as keyof typeof ARTIFACTS) : undefined;
-}
-
 export function resolveReviewedCursorArtifact(
   target: ManagedRuntimeTarget,
 ): ManagedRuntimeArtifact | undefined {
-  const key = artifactKey(target);
+  const key = glibcArtifactKey(ARTIFACTS, target);
   if (!key) return undefined;
   const artifact: ArtifactRecord = ARTIFACTS[key];
   return {

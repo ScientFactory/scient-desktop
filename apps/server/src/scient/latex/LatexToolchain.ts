@@ -265,73 +265,65 @@ export const make = Effect.gen(function* () {
   yield* Effect.addFinalizer(() => Scope.close(discoveryScope, Exit.void));
   const tectonicGate = yield* Semaphore.make(1);
 
+  /** One bounded version probe; a timeout is a result, not a failure. */
+  const runProbe = (command: string, args: ReadonlyArray<string>, env: NodeJS.ProcessEnv) =>
+    processRunner.run({
+      command,
+      args,
+      env,
+      timeout: Duration.seconds(PROBE_TIMEOUT_SECONDS),
+      maxOutputBytes: PROBE_MAX_OUTPUT_BYTES,
+      outputMode: "truncate",
+      timeoutBehavior: "timedOutResult",
+    });
+
   const runCandidate = (
     candidate: ToolchainCandidate,
     probedAtEpochMs: number,
     source: NonNullable<ScientLatexToolchainStatus["source"]> = "system",
     env: NodeJS.ProcessEnv = {},
   ): Effect.Effect<CandidateProbe> =>
-    processRunner
-      .run({
-        command: candidate.executable,
-        args: candidate.args,
-        env,
-        timeout: Duration.seconds(PROBE_TIMEOUT_SECONDS),
-        maxOutputBytes: PROBE_MAX_OUTPUT_BYTES,
-        outputMode: "truncate",
-        timeoutBehavior: "timedOutResult",
-      })
-      .pipe(
-        Effect.flatMap((result) =>
-          Effect.gen(function* (): Effect.fn.Return<CandidateProbe> {
-            // A missing engine fails to spawn and is caught below. This is the
-            // other Windows case: a `.cmd`/`.bat` shim that does resolve, runs
-            // through cmd.exe, and cannot find what it wraps — which exits
-            // 9009 with a diagnostic instead of failing to start.
-            const notFound = yield* isWindowsCommandNotFound(result.code, result.stderr);
-            if (notFound) return { _tag: "missing" };
-            if (result.timedOut || result.code !== 0) {
-              return {
-                _tag: "unusable",
-                unusable: {
-                  executable: candidate.executable,
-                  // Redacted before the line is chosen and cut, so a cut
-                  // inside the home folder cannot leave half of it behind.
-                  reason: latexProbeFailureReason({
-                    stdout: withoutHomeDirectory(result.stdout, hostEnvironment),
-                    stderr: withoutHomeDirectory(result.stderr, hostEnvironment),
-                    code: result.code,
-                    timedOut: result.timedOut,
-                    timeoutSeconds: PROBE_TIMEOUT_SECONDS,
-                  }),
-                },
-              };
-            }
-            const banner = `${result.stdout}\n${result.stderr}`;
+    runProbe(candidate.executable, candidate.args, env).pipe(
+      Effect.flatMap((result) =>
+        Effect.gen(function* (): Effect.fn.Return<CandidateProbe> {
+          // A missing engine fails to spawn and is caught below. This is the
+          // other Windows case: a `.cmd`/`.bat` shim that does resolve, runs
+          // through cmd.exe, and cannot find what it wraps — which exits
+          // 9009 with a diagnostic instead of failing to start.
+          const notFound = yield* isWindowsCommandNotFound(result.code, result.stderr);
+          if (notFound) return { _tag: "missing" };
+          if (result.timedOut || result.code !== 0) {
             return {
-              _tag: "found",
-              status: {
-                kind: candidate.kind,
+              _tag: "unusable",
+              unusable: {
                 executable: candidate.executable,
-                version: parseLatexToolchainVersion(candidate.kind, banner),
-                probedAtEpochMs,
-                source,
+                // Redacted before the line is chosen and cut, so a cut
+                // inside the home folder cannot leave half of it behind.
+                reason: latexProbeFailureReason({
+                  stdout: withoutHomeDirectory(result.stdout, hostEnvironment),
+                  stderr: withoutHomeDirectory(result.stderr, hostEnvironment),
+                  code: result.code,
+                  timedOut: result.timedOut,
+                  timeoutSeconds: PROBE_TIMEOUT_SECONDS,
+                }),
               },
             };
-          }),
-        ),
-        // A spawn error means the engine is not installed on this machine.
-        Effect.orElseSucceed((): CandidateProbe => ({ _tag: "missing" })),
-      );
-
-  const probeCandidate = (
-    candidate: ToolchainCandidate,
-    probedAtEpochMs: number,
-    source: NonNullable<ScientLatexToolchainStatus["source"]> = "system",
-    env: NodeJS.ProcessEnv = {},
-  ) =>
-    runCandidate(candidate, probedAtEpochMs, source, env).pipe(
-      Effect.map((probed) => (probed._tag === "found" ? probed.status : null)),
+          }
+          const banner = `${result.stdout}\n${result.stderr}`;
+          return {
+            _tag: "found",
+            status: {
+              kind: candidate.kind,
+              executable: candidate.executable,
+              version: parseLatexToolchainVersion(candidate.kind, banner),
+              probedAtEpochMs,
+              source,
+            },
+          };
+        }),
+      ),
+      // A spawn error means the engine is not installed on this machine.
+      Effect.orElseSucceed((): CandidateProbe => ({ _tag: "missing" })),
     );
 
   const fileExists = (file: string) =>
@@ -436,36 +428,26 @@ export const make = Effect.gen(function* () {
           (yield* Effect.promise(async () =>
             resolveExecutable(compiler, platform, { ...hostEnvironment, ...environment }),
           )) ?? compiler;
-        return yield* processRunner
-          .run({
-            command: executable,
-            args: ["--version"],
-            env: environment,
-            timeout: Duration.seconds(PROBE_TIMEOUT_SECONDS),
-            maxOutputBytes: PROBE_MAX_OUTPUT_BYTES,
-            outputMode: "truncate",
-            timeoutBehavior: "timedOutResult",
-          })
-          .pipe(
-            Effect.flatMap((result) =>
-              Effect.gen(function* () {
-                const notFound = yield* isWindowsCommandNotFound(result.code, result.stderr);
-                if (result.timedOut || notFound || result.code !== 0) return missing;
-                const banner = `${result.stdout}\n${result.stderr}`;
-                return {
-                  compiler,
-                  available: true,
-                  executable,
-                  version:
-                    (
-                      COMPILER_VERSION_PATTERNS[compiler].exec(banner) ??
-                      LOOSE_VERSION_PATTERN.exec(banner)
-                    )?.[1] ?? null,
-                };
-              }),
-            ),
-            Effect.orElseSucceed(() => missing),
-          );
+        return yield* runProbe(executable, ["--version"], environment).pipe(
+          Effect.flatMap((result) =>
+            Effect.gen(function* () {
+              const notFound = yield* isWindowsCommandNotFound(result.code, result.stderr);
+              if (result.timedOut || notFound || result.code !== 0) return missing;
+              const banner = `${result.stdout}\n${result.stderr}`;
+              return {
+                compiler,
+                available: true,
+                executable,
+                version:
+                  (
+                    COMPILER_VERSION_PATTERNS[compiler].exec(banner) ??
+                    LOOSE_VERSION_PATTERN.exec(banner)
+                  )?.[1] ?? null,
+              };
+            }),
+          ),
+          Effect.orElseSucceed(() => missing),
+        );
       }),
     );
   });
@@ -496,7 +478,7 @@ export const make = Effect.gen(function* () {
     // Optional compilers never replace the working default driver.
     const managed = yield* findManagedInstall;
     if (managed !== null) {
-      const status = yield* probeCandidate(
+      const probed = yield* runCandidate(
         { kind: "latexmk", executable: managed.executable, args: ["-v"] },
         probedAtEpochMs,
         "scient-managed",
@@ -507,8 +489,8 @@ export const make = Effect.gen(function* () {
           pathDelimiter,
         }),
       );
-      if (status !== null) {
-        const additional = { ...status, compilers: yield* probeCompilers(status) };
+      if (probed._tag === "found") {
+        const additional = { ...probed.status, compilers: yield* probeCompilers(probed.status) };
         if (primary.kind === null) {
           return { primary: additional, additional: null, report: additional };
         }

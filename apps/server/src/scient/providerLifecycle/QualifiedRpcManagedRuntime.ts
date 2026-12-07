@@ -22,6 +22,31 @@ import {
 import type { OmpTarget } from "../../provider/omp/OmpTarget.ts";
 import type { ProviderConnectionActionError } from "./ProviderConnectionActions.ts";
 
+/**
+ * RPC startup requires at least one model even in an isolated home. Supply an unroutable stub
+ * without prompting, and disable local discovery so activation checks do not depend on other
+ * machine services.
+ */
+export const RPC_QUALIFICATION_MODELS = `providers:
+  scient-qualification:
+    baseUrl: http://127.0.0.1:9/v1
+    api: openai-completions
+    auth: none
+    models:
+      - id: stub
+        name: Scient qualification stub
+        input: [text]
+        contextWindow: 8192
+        maxTokens: 1024
+`;
+export const RPC_QUALIFICATION_CONFIG = `disabledProviders:
+  - ollama
+  - llama.cpp
+  - lm-studio
+`;
+/** A first launch of the large standalone binary can be slow on a cold machine. */
+export const RPC_QUALIFICATION_TIMEOUT = "30 seconds";
+
 export type ManagedRpcQualification = (input: {
   readonly executablePath: string;
   readonly expectedVersion: string;

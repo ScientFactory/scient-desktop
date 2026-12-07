@@ -165,26 +165,15 @@ function remember(key: string, markup: string | null, reading: boolean) {
   );
 }
 
-export function rememberMathReadingFallback(
-  source: string,
-  display: boolean,
-  macros: Readonly<Record<string, DocumentMathMacro>>,
-  colors: Readonly<Record<string, string>> | undefined,
-) {
-  const context = contextFor(macros, colors);
-  remember(JSON.stringify([context.id, display, source]), null, true);
-}
-
-/** A previously offscreen result becomes a reading-cache entry when visited. */
+/** A visited offscreen result, or a final fallback (null), joins the reading cache. */
 export function retainMathReadingPreview(
   source: string,
   display: boolean,
   macros: Readonly<Record<string, DocumentMathMacro>>,
   colors: Readonly<Record<string, string>> | undefined,
-  markup: string,
+  markup: string | null,
 ) {
-  const context = contextFor(macros, colors);
-  remember(JSON.stringify([context.id, display, source]), markup, true);
+  remember(mathReadingPreviewKey(source, display, macros, colors), markup, true);
 }
 
 function deliver(job: PreviewJob, markup: string | null, transient = false) {

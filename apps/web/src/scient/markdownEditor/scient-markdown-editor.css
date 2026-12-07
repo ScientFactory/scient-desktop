@@ -79,11 +79,11 @@
   min-width: 1.65rem;
   min-height: 1.65rem;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   border: 0;
   border-radius: 0.3rem;
   background: transparent;
-  padding: 0.2rem 0.42rem;
+  padding: 0.2rem 0.55rem;
   color: var(--contrast-muted-foreground);
   font-size: 0.75rem;
   line-height: 1;
@@ -111,14 +111,6 @@
   padding: 0.35rem;
   color: var(--popover-foreground);
   box-shadow: 0 0.6rem 2rem color-mix(in oklab, black 16%, transparent);
-}
-
-.scient-markdown-slash-menu button {
-  justify-content: flex-start;
-  padding-inline: 0.55rem;
-}
-
-.scient-markdown-slash-menu {
   inset-block-start: 3rem;
   --scient-markdown-menu-inset: max(1rem, calc((100% - 56rem) / 2 + 1.5rem));
   inset-inline-start: var(--scient-markdown-menu-inset);

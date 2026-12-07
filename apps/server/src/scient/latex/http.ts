@@ -31,6 +31,23 @@ const handle = Effect.fn("ScientLatexHttp.handle")(function* <A, E>(
   return yield* run.pipe(Effect.catch((cause) => failEnvironmentInternal(reason, cause)));
 });
 
+/** The endpoint a handler serves; only its name is read, to annotate the request. */
+interface HandlerArgs {
+  readonly endpoint: { readonly name: string };
+}
+
+const read = <A, E>(
+  args: HandlerArgs,
+  reason: EnvironmentInternalErrorReason,
+  run: Effect.Effect<A, E>,
+) => handle(args.endpoint.name, AuthOrchestrationReadScope, reason, run);
+
+const operate = <A, E>(
+  args: HandlerArgs,
+  reason: EnvironmentInternalErrorReason,
+  run: Effect.Effect<A, E>,
+) => handle(args.endpoint.name, AuthOrchestrationOperateScope, reason, run);
+
 export const scientLatexHttpApiLayer = HttpApiBuilder.group(
   EnvironmentHttpApi,
   "scientLatex",
@@ -61,12 +78,7 @@ export const scientLatexHttpApiLayer = HttpApiBuilder.group(
 
     return handlers
       .handle("artwork", (args) =>
-        handle(
-          args.endpoint.name,
-          AuthOrchestrationOperateScope,
-          "scient_latex_build_failed",
-          artwork.render(args.payload),
-        ),
+        operate(args, "scient_latex_build_failed", artwork.render(args.payload)),
       )
       .handle("imageUpload", (args) =>
         Effect.gen(function* () {
@@ -89,65 +101,29 @@ export const scientLatexHttpApiLayer = HttpApiBuilder.group(
         }),
       )
       .handle("resolve", (args) =>
-        handle(
-          args.endpoint.name,
-          AuthOrchestrationReadScope,
-          "scient_latex_build_failed",
-          builds.resolveDocument(args.payload),
-        ),
+        read(args, "scient_latex_build_failed", builds.resolveDocument(args.payload)),
       )
       .handle("build", (args) =>
-        handle(
-          args.endpoint.name,
-          AuthOrchestrationOperateScope,
-          "scient_latex_build_failed",
-          builds.requestBuild(args.payload),
-        ),
+        operate(args, "scient_latex_build_failed", builds.requestBuild(args.payload)),
       )
       .handle("status", (args) =>
-        handle(
-          args.endpoint.name,
-          AuthOrchestrationReadScope,
-          "scient_latex_build_failed",
-          builds.status(args.payload),
-        ),
+        read(args, "scient_latex_build_failed", builds.status(args.payload)),
       )
       .handle("cancel", (args) =>
-        handle(
-          args.endpoint.name,
-          AuthOrchestrationOperateScope,
-          "scient_latex_build_failed",
-          builds.cancel(args.payload),
-        ),
+        operate(args, "scient_latex_build_failed", builds.cancel(args.payload)),
       )
       .handle("forwardSync", (args) =>
-        handle(
-          args.endpoint.name,
-          AuthOrchestrationReadScope,
-          "scient_latex_navigation_failed",
-          syncTex.forward(args.payload),
-        ),
+        read(args, "scient_latex_navigation_failed", syncTex.forward(args.payload)),
       )
       .handle("inverseSync", (args) =>
-        handle(
-          args.endpoint.name,
-          AuthOrchestrationReadScope,
-          "scient_latex_navigation_failed",
-          syncTex.inverse(args.payload),
-        ),
+        read(args, "scient_latex_navigation_failed", syncTex.inverse(args.payload)),
       )
       .handle("pageAnchors", (args) =>
-        handle(
-          args.endpoint.name,
-          AuthOrchestrationReadScope,
-          "scient_latex_navigation_failed",
-          syncTex.pageAnchors(args.payload),
-        ),
+        read(args, "scient_latex_navigation_failed", syncTex.pageAnchors(args.payload)),
       )
       .handle("currentDocument", (args) =>
-        handle(
-          args.endpoint.name,
-          AuthOrchestrationReadScope,
+        read(
+          args,
           "scient_latex_build_failed",
           documents.getDescriptor(args.payload.logicalDocumentKey).pipe(
             Effect.map((descriptor) => ({ descriptor })),
@@ -162,20 +138,10 @@ export const scientLatexHttpApiLayer = HttpApiBuilder.group(
         ),
       )
       .handle("toolchain", (args) =>
-        handle(
-          args.endpoint.name,
-          AuthOrchestrationReadScope,
-          "scient_latex_toolchain_failed",
-          toolchainReport(args.payload.refresh),
-        ),
+        read(args, "scient_latex_toolchain_failed", toolchainReport(args.payload.refresh)),
       )
       .handle("installToolchain", (args) =>
-        handle(
-          args.endpoint.name,
-          AuthOrchestrationOperateScope,
-          "scient_latex_install_failed",
-          managed.install,
-        ),
+        operate(args, "scient_latex_install_failed", managed.install),
       );
   }),
 );

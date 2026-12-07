@@ -18,7 +18,6 @@ function importKey(input: {
 
 export function continueSourceImport(input: {
   readonly environmentId: EnvironmentId;
-  readonly root: string;
   readonly operation: ScientSourceImportOperation;
   readonly advance: (operationId: string) => Promise<ScientSourceImportOperation>;
   readonly onProgress?: (operation: ScientSourceImportOperation) => void;

@@ -7,6 +7,7 @@ export {
   type SkillCatalogDiagnostic,
 } from "./catalog.ts";
 export {
+  compareStrings,
   SCIENT_SKILLS_LOCK_FILE,
   SKILL_DOCUMENT_FILE,
   skillOriginKey,
@@ -31,6 +32,7 @@ export {
   type ProjectSkillLockReadResult,
 } from "./projectLock.ts";
 export {
+  digestReleaseFiles,
   isStrictSemver,
   loadEmbeddedSkillRelease,
   loadSkillRelease,
@@ -54,4 +56,8 @@ export {
   type ProjectSkillCatalog,
   type ProjectSkillDiagnostic,
 } from "./projectSkills.ts";
-export { parseSkillDocument, type ParsedSkillDocument } from "./skillDocument.ts";
+export {
+  parseSkillDocument,
+  SKILL_NAME_PATTERN,
+  type ParsedSkillDocument,
+} from "./skillDocument.ts";

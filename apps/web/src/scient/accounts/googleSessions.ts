@@ -1,8 +1,8 @@
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { BrowserProfileId, type EnvironmentId } from "@t3tools/contracts";
 import type { AtomRegistry } from "effect/reactivity";
 import { resolveBrowserDefaults } from "~/browser/browserDefaults";
 import { accountsState } from "./accountsState";
+import { runQuietly } from "./quietCommands";
 import {
   googleCopyGeneration,
   observeGoogleCopy,
@@ -65,15 +65,10 @@ export function watchGoogleSessions(
         if (disposed) return;
         if (generation) observeGoogleCopy(environmentId, id, generation, sessions);
         if (sessions)
-          await runAtomCommand(
-            registry,
-            accountsState.googleSessionsSeen,
-            {
-              environmentId,
-              input: { profileId: BrowserProfileId.make(id), sessions },
-            },
-            { reportFailure: false },
-          );
+          await runQuietly(registry, accountsState.googleSessionsSeen, environmentId, {
+            profileId: BrowserProfileId.make(id),
+            sessions,
+          });
       }
     } finally {
       checking = false;

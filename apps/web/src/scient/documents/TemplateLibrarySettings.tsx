@@ -1,18 +1,12 @@
-import * as Schema from "effect/Schema";
 import { msg, type Msg, T, useGT, useMessages } from "gt-react";
 import { EllipsisIcon } from "lucide-react";
 import { useState } from "react";
 
-import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { Button } from "~/components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "~/components/ui/menu";
 import { SettingsRow } from "~/components/settings/settingsLayout";
 
-import {
-  DEFAULT_NEW_DOCUMENT_TEMPLATE,
-  NEW_DOCUMENT_TEMPLATE_STORAGE_KEY,
-  normalizeNewDocumentTemplate,
-} from "./documentPreferences";
+import { useNewDocumentTemplatePreference } from "./documentPreferences";
 import {
   moveTemplateToMore,
   moveTemplateToPage,
@@ -47,12 +41,7 @@ export function TemplatesSettingsRow() {
   const { layout, isDefault, update, restoreDefaults } = useTemplateLayout(
     templates.map((entry) => entry.id),
   );
-  const [stored, setDefault] = useLocalStorage(
-    NEW_DOCUMENT_TEMPLATE_STORAGE_KEY,
-    DEFAULT_NEW_DOCUMENT_TEMPLATE,
-    Schema.String,
-  );
-  const defaultTemplate = normalizeNewDocumentTemplate(stored);
+  const [defaultTemplate, setDefault] = useNewDocumentTemplatePreference();
   const [open, setOpen] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
   const nameOf = (id: string) => templates.find((entry) => entry.id === id)?.name ?? id;

@@ -10,7 +10,6 @@ import {
   mathReadingPreviewContextId,
   mathReadingPreviewReady,
   retainMathReadingPreview,
-  rememberMathReadingFallback,
 } from "./mathReadingPreview";
 import {
   mathReadingPriority,
@@ -177,7 +176,7 @@ export function mathReadingNodeView(
             props.node,
             mathReadingPreviewContextId(macros, configuration.colors),
           );
-          rememberMathReadingFallback(value, display, macros, configuration.colors);
+          retainMathReadingPreview(value, display, macros, configuration.colors, null);
         }
         if (markup === null && transient && retries < 1) {
           retries++;
@@ -318,17 +317,14 @@ export function mathReadingNodeView(
       "compositionupdate",
       "compositionend",
     ];
-    for (const type of inputEvents) admissionDocument.addEventListener(type, waitingInput, true);
-    admissionDocument.addEventListener("pointerdown", superseded, true);
-    admissionDocument.addEventListener("focusin", superseded, true);
-    admissionDocument.addEventListener("keydown", waitingKey, true);
-    const stopIntent = () => {
-      for (const type of inputEvents)
-        admissionDocument.removeEventListener(type, waitingInput, true);
-      admissionDocument.removeEventListener("pointerdown", superseded, true);
-      admissionDocument.removeEventListener("focusin", superseded, true);
-      admissionDocument.removeEventListener("keydown", waitingKey, true);
-    };
+    const intent = new AbortController();
+    const intentCapture = { capture: true, signal: intent.signal };
+    for (const type of inputEvents)
+      admissionDocument.addEventListener(type, waitingInput, intentCapture);
+    admissionDocument.addEventListener("pointerdown", superseded, intentCapture);
+    admissionDocument.addEventListener("focusin", superseded, intentCapture);
+    admissionDocument.addEventListener("keydown", waitingKey, intentCapture);
+    const stopIntent = () => intent.abort();
     const rollback = (failed = false) => {
       stopIntent();
       cancelAnimationFrame(previewFrame);
@@ -451,14 +447,14 @@ export function mathReadingNodeView(
       }
     };
     const document = dom.ownerDocument;
-    document.addEventListener("pointermove", moved, true);
-    document.addEventListener("pointerup", ended, true);
-    document.addEventListener("pointercancel", ended, true);
+    const gesture = new AbortController();
+    const gestureCapture = { capture: true, signal: gesture.signal };
+    document.addEventListener("pointermove", moved, gestureCapture);
+    document.addEventListener("pointerup", ended, gestureCapture);
+    document.addEventListener("pointercancel", ended, gestureCapture);
     cancelPointer = () => {
       cancelAnimationFrame(pointerFrame);
-      document.removeEventListener("pointermove", moved, true);
-      document.removeEventListener("pointerup", ended, true);
-      document.removeEventListener("pointercancel", ended, true);
+      gesture.abort();
     };
     const started = performance.now();
     const relay = () => {

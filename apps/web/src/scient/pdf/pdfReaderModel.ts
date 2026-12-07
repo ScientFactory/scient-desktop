@@ -20,10 +20,6 @@ export function parsePdfPageInput(value: string, pageCount: number): number | nu
   return Number.isSafeInteger(parsed) && parsed >= 1 && parsed <= pageCount ? parsed : null;
 }
 
-export function nextPdfRotation(rotation: number): number {
-  return ((rotation % 360) + 450) % 360;
-}
-
 export function formatPdfZoom(scale: number): string {
   return `${Math.round(scale * 100)}%`;
 }

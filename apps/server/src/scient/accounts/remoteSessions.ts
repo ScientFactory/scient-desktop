@@ -2,9 +2,12 @@
 import {
   AccountsError,
   type AccountSessionsApplied,
+  type AccountSessionsAppliedInput,
+  type AccountSessionsBindInput,
   type AccountSessionsList,
   type AccountSessionsReceiveInput,
   type AccountSessionsReceiveResult,
+  type AccountSessionsWithdrawInput,
   type AccountsQualifyCase,
   AuthSessionId,
   type BrowserProfileId,
@@ -61,6 +64,10 @@ import type { ProfileCookieJar } from "./profileCookieJar.ts";
 
 const unavailable = (message: string) => new AccountsError({ reason: "unavailable", message });
 const denied = (message: string) => new AccountsError({ reason: "denied", message });
+
+type BindInput = typeof AccountSessionsBindInput.Type;
+type AppliedInput = typeof AccountSessionsAppliedInput.Type;
+type WithdrawInput = typeof AccountSessionsWithdrawInput.Type;
 
 /** Senders one profile takes copies from; a further one is refused, never squeezed out. */
 const SENDERS_PER_PROFILE = 4;
@@ -194,11 +201,7 @@ export class RemoteSessions extends Context.Service<
   {
     readonly bind: (
       caller: AccountsCallerSession,
-      input: {
-        readonly source: EnvironmentId;
-        readonly label: string;
-        readonly key?: Redacted.Redacted<string> | undefined;
-      },
+      input: BindInput,
     ) => Effect.Effect<{ readonly key?: Redacted.Redacted<string> }, AccountsError>;
     readonly receive: (
       caller: AccountsCallerSession,
@@ -206,21 +209,11 @@ export class RemoteSessions extends Context.Service<
     ) => Effect.Effect<AccountSessionsReceiveResult, AccountsError>;
     readonly applied: (
       caller: AccountsCallerSession,
-      input: {
-        readonly source: EnvironmentId;
-        readonly key: Redacted.Redacted<string>;
-        readonly profileId: BrowserProfileId;
-      },
+      input: AppliedInput,
     ) => Effect.Effect<AccountSessionsApplied, AccountsError>;
     readonly withdraw: (
       caller: AccountsCallerSession,
-      input: {
-        readonly source: EnvironmentId;
-        readonly key: Redacted.Redacted<string>;
-        readonly profileId?: BrowserProfileId | undefined;
-        readonly all?: true | undefined;
-        readonly revision?: number | undefined;
-      },
+      input: WithdrawInput,
     ) => Effect.Effect<{ readonly deleted: number }, AccountsError>;
     readonly list: (
       profileId: BrowserProfileId,
@@ -625,11 +618,7 @@ export const makeRemoteSessions = Effect.gen(function* () {
    */
   const bind = Effect.fn("RemoteSessions.bind")(function* (
     caller: AccountsCallerSession,
-    input: {
-      readonly source: EnvironmentId;
-      readonly label: string;
-      readonly key?: Redacted.Redacted<string> | undefined;
-    },
+    input: BindInput,
   ) {
     return yield* exclusive(
       Effect.gen(function* () {
@@ -871,11 +860,7 @@ export const makeRemoteSessions = Effect.gen(function* () {
 
   const applied = Effect.fn("RemoteSessions.applied")(function* (
     caller: AccountsCallerSession,
-    input: {
-      readonly source: EnvironmentId;
-      readonly key: Redacted.Redacted<string>;
-      readonly profileId: BrowserProfileId;
-    },
+    input: AppliedInput,
   ) {
     return yield* exclusive(
       Effect.gen(function* () {
@@ -894,13 +879,7 @@ export const makeRemoteSessions = Effect.gen(function* () {
 
   const withdraw = Effect.fn("RemoteSessions.withdraw")(function* (
     caller: AccountsCallerSession,
-    input: {
-      readonly source: EnvironmentId;
-      readonly key: Redacted.Redacted<string>;
-      readonly profileId?: BrowserProfileId | undefined;
-      readonly all?: true | undefined;
-      readonly revision?: number | undefined;
-    },
+    input: WithdrawInput,
   ) {
     return yield* exclusive(
       Effect.gen(function* () {

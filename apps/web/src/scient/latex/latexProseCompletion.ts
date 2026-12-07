@@ -1,6 +1,13 @@
 import { Extension } from "@tiptap/core";
-import { Fragment } from "@tiptap/pm/model";
-import { NodeSelection, Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
+import { Fragment, type Mark } from "@tiptap/pm/model";
+import {
+  NodeSelection,
+  Plugin,
+  PluginKey,
+  TextSelection,
+  type EditorState,
+  type Transaction,
+} from "@tiptap/pm/state";
 import { closeHistory } from "@tiptap/pm/history";
 import type { EditorView } from "@tiptap/pm/view";
 import { latexTableInlineContent } from "./latexVisualDocument";
@@ -44,34 +51,49 @@ function paragraphInput(view: EditorView) {
   };
 }
 
+/** The colour mark a finished, empty-bodied colour template starts; null otherwise. */
+function colorSnippetMark(
+  view: EditorView,
+  source: string,
+  colors: LatexCompletionContext["colors"],
+): Mark | null {
+  const color =
+    /^\\(color|textcolor|colorbox|fcolorbox)\{([^{}]+)\}(?:\{([^{}]*)\})?(?:\{([^{}]*)\})?$/u.exec(
+      source,
+    );
+  if (!color || !latexColorCss(color[2]!, colors ? { ...colors } : undefined)) return null;
+  const command = color[1] === "color" ? "textcolor" : color[1]!;
+  const body = command === "fcolorbox" ? color[4] : color[3];
+  const background = command === "fcolorbox" ? color[3] : "";
+  const mark = view.state.schema.marks[command === "textcolor" ? "latexColor" : "latexBackground"];
+  if (!mark || body || (command === "fcolorbox" && !(background && latexColorCss(background))))
+    return null;
+  return mark.create({ command, color: color[2], background: background ?? "" });
+}
+
+/** Write with `mark` from the caret on, replacing any stored mark of its type. */
+function storeMark(tr: Transaction, state: EditorState, mark: Mark) {
+  tr.setStoredMarks([
+    ...(state.storedMarks ?? state.selection.$from.marks()).filter(
+      (existing) => existing.type !== mark.type,
+    ),
+    mark,
+  ]);
+}
+
 function finishSnippet(
   view: EditorView,
   snippet: Snippet,
   context: LatexCompletionContext,
 ): boolean {
   const source = view.state.doc.textBetween(snippet.from, snippet.to, "\n", "\ufffc");
-  const color =
-    /^\\(color|textcolor|colorbox|fcolorbox)\{([^{}]+)\}(?:\{([^{}]*)\})?(?:\{([^{}]*)\})?$/u.exec(
-      source,
-    );
-  if (color && latexColorCss(color[2]!, context.colors ? { ...context.colors } : undefined)) {
-    const command = color[1] === "color" ? "textcolor" : color[1]!;
-    const body = command === "fcolorbox" ? color[4] : color[3];
-    const background = command === "fcolorbox" ? color[3] : "";
-    const mark =
-      view.state.schema.marks[command === "textcolor" ? "latexColor" : "latexBackground"];
-    if (mark && !body && (command !== "fcolorbox" || (background && latexColorCss(background)))) {
-      const tr = view.state.tr.delete(snippet.from, snippet.to).setMeta(key, null);
-      tr.setSelection(TextSelection.create(tr.doc, snippet.from));
-      tr.setStoredMarks([
-        ...(view.state.storedMarks ?? view.state.selection.$from.marks()).filter(
-          (existing) => existing.type !== mark,
-        ),
-        mark.create({ command, color: color[2], background: background ?? "" }),
-      ]);
-      view.dispatch(tr);
-      return true;
-    }
+  const color = colorSnippetMark(view, source, context.colors);
+  if (color) {
+    const tr = view.state.tr.delete(snippet.from, snippet.to).setMeta(key, null);
+    tr.setSelection(TextSelection.create(tr.doc, snippet.from));
+    storeMark(tr, view.state, color);
+    view.dispatch(tr);
+    return true;
   }
   const content = latexTableInlineContent(source);
   if (!content?.length) return false;
@@ -206,12 +228,7 @@ export const LatexProseCompletion = Extension.create<{ context: () => LatexCompl
                   .replaceWith(from, base + argument.end, fragment)
                   .setMeta(key, null);
                 tr.setSelection(TextSelection.create(tr.doc, from));
-                tr.setStoredMarks([
-                  ...(view.state.storedMarks ?? view.state.selection.$from.marks()).filter(
-                    (mark) => mark.type.name !== markName,
-                  ),
-                  view.state.schema.marks[markName]!.create(),
-                ]);
+                storeMark(tr, view.state, view.state.schema.marks[markName]!.create());
                 view.dispatch(tr.scrollIntoView());
                 view.focus();
                 return true;
@@ -220,12 +237,7 @@ export const LatexProseCompletion = Extension.create<{ context: () => LatexCompl
               const tr = closeHistory(view.state.tr)
                 .delete(from, argument ? base + argument.end : to)
                 .setMeta(key, null);
-              tr.setStoredMarks([
-                ...(view.state.storedMarks ?? view.state.selection.$from.marks()).filter(
-                  (mark) => mark.type.name !== markName,
-                ),
-                view.state.schema.marks[markName]!.create(),
-              ]);
+              storeMark(tr, view.state, view.state.schema.marks[markName]!.create());
               view.dispatch(tr);
               view.focus();
               return true;
@@ -238,40 +250,15 @@ export const LatexProseCompletion = Extension.create<{ context: () => LatexCompl
             if (snippet && !choice.label.startsWith("\\")) {
               const start = snippet.from - base;
               const end = snippet.to - base + choice.replacement.length - (choice.to - choice.from);
-              const raw = source.slice(start, end);
-              const color =
-                /^\\(color|textcolor|colorbox|fcolorbox)\{([^{}]+)\}(?:\{([^{}]*)\})?(?:\{([^{}]*)\})?$/u.exec(
-                  raw,
-                );
-              if (
-                color &&
-                latexColorCss(color[2]!, context().colors ? { ...context().colors } : undefined)
-              ) {
-                const command = color[1] === "color" ? "textcolor" : color[1]!;
-                const background = command === "fcolorbox" ? color[3] : "";
-                const body = command === "fcolorbox" ? color[4] : color[3];
-                const mark =
-                  view.state.schema.marks[
-                    command === "textcolor" ? "latexColor" : "latexBackground"
-                  ];
-                if (
-                  mark &&
-                  !body &&
-                  (command !== "fcolorbox" || (background && latexColorCss(background)))
-                ) {
-                  const tr = closeHistory(view.state.tr)
-                    .delete(snippet.from, snippet.to)
-                    .setMeta(key, null);
-                  tr.setStoredMarks([
-                    ...(view.state.storedMarks ?? view.state.selection.$from.marks()).filter(
-                      (existing) => existing.type !== mark,
-                    ),
-                    mark.create({ command, color: color[2], background: background ?? "" }),
-                  ]);
-                  view.dispatch(tr);
-                  view.focus();
-                  return true;
-                }
+              const color = colorSnippetMark(view, source.slice(start, end), context().colors);
+              if (color) {
+                const tr = closeHistory(view.state.tr)
+                  .delete(snippet.from, snippet.to)
+                  .setMeta(key, null);
+                storeMark(tr, view.state, color);
+                view.dispatch(tr);
+                view.focus();
+                return true;
               }
             }
             // Math commands can be started from a prose caret without opening a menu first.

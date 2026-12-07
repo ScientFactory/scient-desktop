@@ -299,11 +299,12 @@ export function installMathCommandCompletion(
     event.stopImmediatePropagation();
     accept(completion);
   };
-  document.addEventListener("click", suggested, true);
+  const listeners = new AbortController();
+  const { signal } = listeners;
+  document.addEventListener("click", suggested, { capture: true, signal });
   for (const name of ["input", "selection-change", "mode-change", "focus"])
-    math.addEventListener(name, schedule);
-  const blur = () => hide();
-  math.addEventListener("blur", blur);
+    math.addEventListener(name, schedule, { signal });
+  math.addEventListener("blur", () => hide(), { signal });
   return {
     handleKeyDown,
     completeTyped,
@@ -312,10 +313,7 @@ export function installMathCommandCompletion(
       disposed = true;
       hide();
       menu.remove();
-      for (const name of ["input", "selection-change", "mode-change", "focus"])
-        math.removeEventListener(name, schedule);
-      math.removeEventListener("blur", blur);
-      document.removeEventListener("click", suggested, true);
+      listeners.abort();
     },
   };
 }

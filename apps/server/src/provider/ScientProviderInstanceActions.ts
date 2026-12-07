@@ -14,26 +14,12 @@ export function makeScientProviderInstanceActions(
   liveSubsRef: Ref.Ref<ReadonlyMap<ProviderInstanceId, ScientProviderInstance>>,
   instanceRegistry: Pick<ProviderInstanceRegistryShape, "getInstance">,
 ) {
-  const getProviderConnectionActionsForInstance = Effect.fn(
-    "getProviderConnectionActionsForInstance",
-  )(function* (instanceId: ProviderInstanceId) {
-    const instance = (yield* Ref.get(liveSubsRef)).get(instanceId);
-    return instance?.connectionActions;
-  });
-
-  const getProviderManagedRuntimeActionsForInstance = Effect.fn(
-    "getProviderManagedRuntimeActionsForInstance",
-  )(function* (instanceId: ProviderInstanceId) {
-    const instance = (yield* Ref.get(liveSubsRef)).get(instanceId);
-    return instance?.managedRuntimeActions;
-  });
-
-  const getProviderSkillActionsForInstance = Effect.fn("getProviderSkillActionsForInstance")(
-    function* (instanceId: ProviderInstanceId) {
+  /** Reads one field of the live instance, traced under the getter's name. */
+  const liveField = <K extends keyof ScientProviderInstance>(spanName: string, key: K) =>
+    Effect.fn(spanName)(function* (instanceId: ProviderInstanceId) {
       const instance = (yield* Ref.get(liveSubsRef)).get(instanceId);
-      return instance?.skillActions;
-    },
-  );
+      return instance?.[key];
+    });
 
   // Plugin actions change provider configuration, so they come from the
   // instance registry's current generation, never the trailing live map.
@@ -44,18 +30,23 @@ export function makeScientProviderInstanceActions(
     },
   );
 
-  const getVoiceTranscriptCorrectionForInstance = Effect.fn(
-    "getVoiceTranscriptCorrectionForInstance",
-  )(function* (instanceId: ProviderInstanceId) {
-    const instance = (yield* Ref.get(liveSubsRef)).get(instanceId);
-    return instance?.voiceTranscriptCorrection;
-  });
-
   return {
-    getProviderConnectionActionsForInstance,
-    getProviderManagedRuntimeActionsForInstance,
-    getProviderSkillActionsForInstance,
+    getProviderConnectionActionsForInstance: liveField(
+      "getProviderConnectionActionsForInstance",
+      "connectionActions",
+    ),
+    getProviderManagedRuntimeActionsForInstance: liveField(
+      "getProviderManagedRuntimeActionsForInstance",
+      "managedRuntimeActions",
+    ),
+    getProviderSkillActionsForInstance: liveField(
+      "getProviderSkillActionsForInstance",
+      "skillActions",
+    ),
     getProviderPluginActionsForInstance,
-    getVoiceTranscriptCorrectionForInstance,
+    getVoiceTranscriptCorrectionForInstance: liveField(
+      "getVoiceTranscriptCorrectionForInstance",
+      "voiceTranscriptCorrection",
+    ),
   };
 }

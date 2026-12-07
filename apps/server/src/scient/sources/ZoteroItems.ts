@@ -24,6 +24,7 @@ import {
 import { ScientUnplacedAnnotation } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
+import { publicationYear } from "./publicationYear.ts";
 import { ZOTERO_NOTE_CHARACTERS, zoteroNotesMarkdown } from "./ZoteroNoteMarkdown.ts";
 
 export const ZOTERO_ITEM_KEY_PATTERN = /^[23456789ABCDEFGHIJKLMNPQRSTUVWXYZ]{8}$/u;
@@ -200,11 +201,6 @@ function creator(raw: typeof ZoteroRawCreator.Type): ScientSourceCreator | null 
     familyName,
     literalName,
   };
-}
-
-function publicationYear(date: string | undefined): number | null {
-  const match = date?.match(/(?:^|\D)(1[5-9]\d{2}|20\d{2}|21\d{2})(?:\D|$)/u);
-  return match?.[1] ? Number.parseInt(match[1], 10) : null;
 }
 
 const EXTRA_FIELDS: Readonly<Record<string, string>> = {

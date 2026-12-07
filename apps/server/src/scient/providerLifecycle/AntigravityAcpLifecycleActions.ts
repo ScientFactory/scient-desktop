@@ -16,6 +16,7 @@ import * as Stream from "effect/Stream";
 import {
   isProviderConnectionActionError,
   ProviderConnectionActionError,
+  providerConnectionActionError as failure,
 } from "./ProviderConnectionActions.ts";
 import type {
   ProviderConnectionActions,
@@ -51,13 +52,6 @@ function isTerminalInstallPhase(
 ): phase is "succeeded" | "failed" | "cancelled" {
   return phase === "succeeded" || phase === "failed" || phase === "cancelled";
 }
-
-const failure = (message: string, cause?: unknown, reason?: ProviderConnectionFailureReason) =>
-  new ProviderConnectionActionError({
-    message,
-    ...(cause === undefined ? {} : { cause }),
-    ...(reason === undefined ? {} : { failureReason: reason }),
-  });
 
 export const ANTIGRAVITY_STARTING_MESSAGE = "Antigravity can take up to a minute to start.";
 

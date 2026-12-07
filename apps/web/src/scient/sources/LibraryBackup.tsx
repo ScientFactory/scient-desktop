@@ -3,6 +3,7 @@ import type {
   ScientSourcesBackupStatus,
   ScientSourcesJoinStatus,
   ScientSourcesLibraryCopies,
+  ScientSourcesOrganizeRequest,
   ScientSourcesRestoreStatus,
 } from "@t3tools/contracts";
 import { msg, T, useMessages } from "gt-react";
@@ -292,8 +293,13 @@ export function useLibraryBackup(input: {
     return () => window.clearTimeout(timer);
   }, [working, unread, context, load, reads]);
 
-  /** A request while the same kind runs started nothing: said at once, the running one kept. */
-  const stillRunning = (kind: CopyKind, title: string, operationId: string | null) =>
+  /** A request that failed to start: said at once, as how the person's action ended. */
+  const failedNow = (
+    kind: CopyKind,
+    title: string,
+    operationId: string | null,
+    description: string,
+  ) =>
     report({
       key: randomUUID(),
       environmentId: input.environmentId,
@@ -301,43 +307,45 @@ export function useLibraryBackup(input: {
       operationId,
       failed: true,
       title,
-      description: m(STILL_RUNNING_HELP),
+      description,
     });
 
-  /** A request that was refused never ran: said at once, as how the person's action ended. */
+  /** A request that was refused never ran. */
   const failed = (kind: CopyKind, title: string, operationId: string | null) => (cause: unknown) =>
-    report({
-      key: randomUUID(),
-      environmentId: input.environmentId,
-      kind,
-      operationId,
-      failed: true,
-      title,
-      description: sourcesErrorMessage(cause),
-    });
+    failedNow(kind, title, operationId, sourcesErrorMessage(cause));
 
-  /** `operationId` names the result-slot operation the backup's ending belongs to. */
-  const start = (inFolder: string, operationId: string | null = null) => {
+  /**
+   * Starts a backup or an addition from another Library. `operationId` names the result-slot
+   * operation the copy's ending belongs to.
+   */
+  const startCopy = (
+    kind: "backup" | "join",
+    change: ScientSourcesOrganizeRequest["change"],
+    labels: typeof BACKUP_LABELS | typeof JOIN_LABELS,
+    operationId: string | null,
+  ) => {
     const asked = context;
-    return organizeScientSources(input.environmentId, {
-      root: input.root,
-      change: { action: "back-up-library", inFolder },
-    }).then(
+    return organizeScientSources(input.environmentId, { root: input.root, change }).then(
       (answer) => {
-        // Only the request that started the backup owns its ending.
-        if (answer.outcome === "backup-running") {
-          stillRunning("backup", m(BACKUP_LABELS.stillRunning), operationId);
-          follow(input.environmentId, "backup", null);
+        // Only the request that started the copy owns its ending. A request while the same kind
+        // runs started nothing: said at once, the running one kept.
+        if (answer.outcome === `${kind}-running`) {
+          failedNow(kind, m(labels.stillRunning), operationId, m(STILL_RUNNING_HELP));
+          follow(input.environmentId, kind, null);
         } else {
-          follow(input.environmentId, "backup", operationId);
+          follow(input.environmentId, kind, operationId);
         }
         // The server said it runs; shown at once, so the timer asks even if the next read fails.
-        show(asked, { backup: { state: "running", done: 0, total: 0 } });
+        const running = { state: "running", done: 0, total: 0 } as const;
+        show(asked, kind === "backup" ? { backup: running } : { join: running });
         return load(asked);
       },
-      failed("backup", m(BACKUP_LABELS.failed), operationId),
+      failed(kind, m(labels.failed), operationId),
     );
   };
+
+  const start = (inFolder: string, operationId: string | null = null) =>
+    startCopy("backup", { action: "back-up-library", inFolder }, BACKUP_LABELS, operationId);
 
   const changeRestore = (
     change:
@@ -357,25 +365,8 @@ export function useLibraryBackup(input: {
     );
   };
 
-  const addFrom = (fromFolder: string, operationId: string | null = null) => {
-    const asked = context;
-    return organizeScientSources(input.environmentId, {
-      root: input.root,
-      change: { action: "add-from-library", fromFolder },
-    }).then(
-      (answer) => {
-        if (answer.outcome === "join-running") {
-          stillRunning("join", m(JOIN_LABELS.stillRunning), operationId);
-          follow(input.environmentId, "join", null);
-        } else {
-          follow(input.environmentId, "join", operationId);
-        }
-        show(asked, { join: { state: "running", done: 0, total: 0 } });
-        return load(asked);
-      },
-      failed("join", m(JOIN_LABELS.failed), operationId),
-    );
-  };
+  const addFrom = (fromFolder: string, operationId: string | null = null) =>
+    startCopy("join", { action: "add-from-library", fromFolder }, JOIN_LABELS, operationId);
 
   // Cancel names the restore this window shows: one another window chose since is not dropped.
   const waiting =

@@ -41,6 +41,7 @@ import {
 import { ISBNS_PER_REQUEST, lookupIsbns } from "./IsbnIdentifierLookup.ts";
 import { METADATA_USER_AGENT, requestMetadata, type MetadataRequest } from "./metadataHttp.ts";
 import { runWithNcbiRequestLimit } from "./NcbiRequestLane.ts";
+import { publicationYear } from "./publicationYear.ts";
 
 const LOOKUP_DEADLINE_MS = 6_500;
 // Dice over content words: accepts a title with one wrong or missing word but rejects two
@@ -117,11 +118,6 @@ function text(value: unknown): string | null {
   return trimmed ? trimmed : null;
 }
 
-function year(value: string | null | undefined): number | null {
-  const match = value?.match(/(?:^|\D)(1[5-9]\d{2}|20\d{2}|21\d{2})(?:\D|$)/u);
-  return match?.[1] ? Number.parseInt(match[1], 10) : null;
-}
-
 export function cslIssuedDate(issued: CslMetadata["issued"]): {
   readonly raw: string | null;
   readonly year: number | null;
@@ -157,7 +153,7 @@ export function cslIssuedDate(issued: CslMetadata["issued"]): {
         ].join("-");
   return {
     raw: raw ?? formatted,
-    year: validYear ?? year(raw),
+    year: validYear ?? publicationYear(raw),
   };
 }
 
@@ -377,7 +373,7 @@ function metadataFromPubmed(pmid: string, summary: PubmedSummary): ResolvedSourc
       return name ? [pubmedCreator(name)] : [];
     }),
     issuedRaw,
-    issuedYear: year(issuedRaw),
+    issuedYear: publicationYear(issuedRaw),
     identifiers: mergeIdentifiers([
       { scheme: "pmid", value: pmid },
       ...(summary.articleids ?? []).flatMap((identifier) => {

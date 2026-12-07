@@ -30,17 +30,14 @@ import {
   AssistedSetupUpdateStatus,
   ProviderSetupIcon,
 } from "./AssistedProviderSetup";
-import {
-  cancelAntigravitySignIn,
-  startAntigravitySignIn,
-  startReviewedAntigravityRuntimeAction,
-  updateAntigravityRuntime,
-} from "./antigravityLifecycleActions";
+import { startAntigravitySignIn, updateAntigravityRuntime } from "./antigravityLifecycleActions";
 import {
   externalProviderUpdate,
   externalProviderUpdateProgress,
   providerUpdateIssue,
   providerUpdateOffer,
+  runProviderSetupAction,
+  startReviewedProviderRuntimeAction,
 } from "./providerLifecycleActions";
 import {
   cancelRuntimeActionLabel,
@@ -314,7 +311,7 @@ export function AntigravityInlineSetup(props: {
   };
 
   const runtimeAction = async (action: "install" | "repair") => {
-    const provider = await startReviewedAntigravityRuntimeAction(props.controller, action);
+    const provider = await startReviewedProviderRuntimeAction(props.controller, action);
     if (
       action === "repair" &&
       provider.connection?.runtime?.operation?.action === "repair" &&
@@ -334,36 +331,25 @@ export function AntigravityInlineSetup(props: {
     signInInvocation.current = null;
     return activeConnectionOperation
       ? run("cancel-sign-in", () =>
-          cancelAntigravitySignIn(props.controller, activeConnectionOperation.operationId),
+          props.controller.cancelConnection(activeConnectionOperation.operationId),
         )
       : Promise.resolve();
   };
 
   const submitCode = async () => {
     if (!activeConnectionOperation || authorizationCode.trim().length === 0) return;
-    setLocalError(null);
-    setPendingAction("submit-code");
-    let actionFailure: { readonly cause: unknown } | undefined;
-    try {
-      try {
+    await runProviderSetupAction(
+      { setPending: setPendingAction, setError: setLocalError },
+      "submit-code",
+      gt`Scient could not return the sign-in response to Antigravity.`,
+      async () => {
         await props.controller.submitAuthorizationCode(
           activeConnectionOperation.operationId,
           authorizationCode,
         );
         setAuthorizationCode("");
-      } catch (error) {
-        setLocalError(
-          providerLifecycleFailureMessage(
-            error,
-            gt`Scient could not return the sign-in response to Antigravity.`,
-          ),
-        );
-      }
-    } catch (cause) {
-      actionFailure = { cause };
-    }
-    setPendingAction(null);
-    if (actionFailure) throw actionFailure.cause;
+      },
+    );
   };
 
   const runtimeDiagnostics = (

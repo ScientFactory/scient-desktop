@@ -233,8 +233,8 @@ function MenuCheckboxItem({
   indicatorPlacement = "start",
   ...props
 }: MenuPrimitive.CheckboxItem.Props & {
-  // SCIENT-FORK: "button" and "icon-slot" serve Scient's chip menus and writing docks.
-  variant?: "default" | "icon" | "switch" | "button" | "icon-slot";
+  // SCIENT-FORK: "icon-slot" serves Scient's writing docks.
+  variant?: "default" | "icon" | "switch" | "icon-slot";
   indicatorPlacement?: "start" | "end";
 }) {
   // Icon rows reuse the leading icon slot for the check, without an extra gutter.
@@ -256,27 +256,6 @@ function MenuCheckboxItem({
         >
           <CheckIcon className="size-4" />
         </MenuPrimitive.CheckboxItemIndicator>
-      </MenuPrimitive.CheckboxItem>
-    );
-  }
-  if (variant === "button") {
-    return (
-      <MenuPrimitive.CheckboxItem
-        checked={checked}
-        className={cn(
-          buttonVariants({ size: "micro", variant: checked ? "selected-strong" : "outline" }),
-          "data-disabled:pointer-events-none data-disabled:opacity-64 data-highlighted:outline-1 data-highlighted:outline-ring",
-          className,
-        )}
-        data-slot="menu-checkbox-item"
-        {...props}
-      >
-        {children}
-        <span aria-hidden="true" className="flex size-3 shrink-0 items-center justify-center">
-          <MenuPrimitive.CheckboxItemIndicator>
-            <CheckIcon />
-          </MenuPrimitive.CheckboxItemIndicator>
-        </span>
       </MenuPrimitive.CheckboxItem>
     );
   }

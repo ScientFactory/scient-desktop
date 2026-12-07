@@ -114,11 +114,13 @@ export function installLatexMathViewport(math: MathfieldElement, viewport: HTMLE
     revealCaret();
   };
   const stopResize = observeResize([viewport, math], schedule);
-  viewport.addEventListener("scroll", schedule);
-  viewport.addEventListener("wheel", wheel, { passive: false, capture: true });
-  math.addEventListener("pointerdown", pointerStarted, true);
-  math.ownerDocument.addEventListener("pointerup", pointerFinished, true);
-  math.ownerDocument.addEventListener("pointercancel", pointerFinished, true);
+  const listeners = new AbortController();
+  const { signal } = listeners;
+  viewport.addEventListener("scroll", schedule, { signal });
+  viewport.addEventListener("wheel", wheel, { passive: false, capture: true, signal });
+  math.addEventListener("pointerdown", pointerStarted, { capture: true, signal });
+  math.ownerDocument.addEventListener("pointerup", pointerFinished, { capture: true, signal });
+  math.ownerDocument.addEventListener("pointercancel", pointerFinished, { capture: true, signal });
   schedule();
   return {
     setEditing,
@@ -126,11 +128,7 @@ export function installLatexMathViewport(math: MathfieldElement, viewport: HTMLE
     dispose: () => {
       cancelUpdate?.();
       stopResize();
-      viewport.removeEventListener("scroll", schedule);
-      viewport.removeEventListener("wheel", wheel, true);
-      math.removeEventListener("pointerdown", pointerStarted, true);
-      math.ownerDocument.removeEventListener("pointerup", pointerFinished, true);
-      math.ownerDocument.removeEventListener("pointercancel", pointerFinished, true);
+      listeners.abort();
       viewport.removeAttribute("data-math-viewport-active");
       viewport.removeAttribute("data-math-wide");
       viewport.scrollLeft = 0;

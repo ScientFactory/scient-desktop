@@ -1,4 +1,5 @@
 import { sha256 } from "@noble/hashes/sha2";
+import { bytesToHex } from "@noble/hashes/utils";
 import { msg } from "gt-react";
 
 import { m } from "~/i18n/messages";
@@ -30,8 +31,23 @@ type Persist = (
   operationId: string,
 ) => Promise<ScientPdfEditSaveResult>;
 const EMPTY_FRAME: PdfEditFrame = { pages: [], selection: [] };
-const revisionForBytes = (bytes: Uint8Array) =>
-  "sha256:" + [...sha256(bytes)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+const INITIAL_SNAPSHOT = {
+  active: false,
+  busy: false,
+  /** The PDF has a structure tree, so its original pages cannot be deleted or duplicated. */
+  tagged: false,
+  error: null as string | null,
+  frame: EMPTY_FRAME,
+  url: null as string | null,
+  bytes: null as Uint8Array | null,
+  canUndo: false,
+  canRedo: false,
+  savedPath: null as string | null,
+  savedSource: null as ScientPdfEditSaveResult["source"] | null,
+  copiedPath: null as string | null,
+  restorePage: 1,
+};
+const revisionForBytes = (bytes: Uint8Array) => `sha256:${bytesToHex(sha256(bytes))}`;
 
 export class PdfEditSession {
   private listeners = new Set<() => void>();
@@ -51,22 +67,7 @@ export class PdfEditSession {
   private queue: Promise<void> = Promise.resolve();
   private focusedId: string | null = null;
   private anchor: string | null = null;
-  private snapshot = {
-    active: false,
-    busy: false,
-    /** The PDF has a structure tree, so its original pages cannot be deleted or duplicated. */
-    tagged: false,
-    error: null as string | null,
-    frame: EMPTY_FRAME,
-    url: null as string | null,
-    bytes: null as Uint8Array | null,
-    canUndo: false,
-    canRedo: false,
-    savedPath: null as string | null,
-    savedSource: null as ScientPdfEditSaveResult["source"] | null,
-    copiedPath: null as string | null,
-    restorePage: 1,
-  };
+  private snapshot = INITIAL_SNAPSHOT;
 
   constructor(private readonly onUnused?: () => void) {}
 
@@ -365,19 +366,7 @@ export class PdfEditSession {
     this.revision = "";
     this.focusedId = null;
     this.anchor = null;
-    this.update({
-      active: false,
-      tagged: false,
-      frame: EMPTY_FRAME,
-      url: null,
-      bytes: null,
-      canUndo: false,
-      canRedo: false,
-      savedPath: null,
-      savedSource: null,
-      copiedPath: null,
-      restorePage: 1,
-    });
+    this.update({ ...INITIAL_SNAPSHOT, busy: this.snapshot.busy, error: this.snapshot.error });
   }
   reset = () => this.run(async () => this.clearState());
   dismissError = () => this.update({ error: null });

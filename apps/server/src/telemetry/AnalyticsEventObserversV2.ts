@@ -17,6 +17,7 @@ import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.t
 import { AnalyticsService } from "./AnalyticsService.ts";
 import { ScientAnalyticsAvailability } from "./ScientAnalytics.ts";
 import { analyticsRunRef } from "./AnalyticsRunRef.ts";
+import { rememberBounded } from "./BoundedMap.ts";
 import { createProviderAccountAnalyticsMapper } from "./ProviderAccountAnalytics.ts";
 import { createProviderExtensionAnalyticsMapper } from "./ExtensionAnalytics.ts";
 import { createProviderLifecycleAnalyticsMapper } from "./ProviderLifecycleAnalytics.ts";
@@ -55,11 +56,7 @@ type ErrorTurnItem = Extract<OrchestrationV2TurnItem, { type: "error" }>;
 type RetryRow = { settledAttempts: number; attempt: number; settled: boolean };
 const MAX_ERROR_ITEMS_PER_RUN = 1_000;
 function remember<K, V>(map: Map<K, V>, key: K, value: V) {
-  if (!map.has(key) && map.size >= CAPACITY) {
-    const oldest = map.keys().next().value;
-    if (oldest !== undefined) map.delete(oldest);
-  }
-  map.set(key, value);
+  rememberBounded(map, key, value, CAPACITY);
 }
 
 /**
@@ -82,14 +79,16 @@ function countRetry(retries: Map<string, RetryRow>, item: ErrorTurnItem) {
   row.settled = item.status !== "running";
 }
 
-const TERMINAL_ITEM_STATUSES = new Set(["completed", "failed", "cancelled", "interrupted"]);
+/** Statuses that end a turn item or a run. */
+const ENDED_STATUSES = new Set(["completed", "failed", "cancelled", "interrupted"]);
+const ENDED_OR_ROLLED_BACK = new Set([...ENDED_STATUSES, "rolled_back"]);
 
 /** Tallies an agent's own terminal command once, when it ends; only its category is kept. */
 function countCommand(
   run: { commands: Map<string, CommandTally>; countedCommands: Set<string> },
   item: Extract<OrchestrationV2DomainEvent, { type: "turn-item.updated" }>["payload"],
 ) {
-  if (!TERMINAL_ITEM_STATUSES.has(item.status) || run.countedCommands.has(item.id)) return;
+  if (!ENDED_STATUSES.has(item.status) || run.countedCommands.has(item.id)) return;
   if (run.countedCommands.size >= MAX_COMMANDS_PER_RUN) return;
   const command = shellCommandOf(item);
   if (command === undefined) return;
@@ -199,11 +198,12 @@ export function createV2AnalyticsEventMapper(browserCalls?: BrowserToolCallLedge
         runtimeMode: run.runtimeMode,
         interactionMode: run.interactionMode,
       });
+      const live = !ENDED_OR_ROLLED_BACK.has(run.status);
       const observations: Observation[] = [];
       if (
         entry.type === "run.created" &&
         driver !== undefined &&
-        !["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(run.status) &&
+        live &&
         !submissions.has(run.userMessageId)
       ) {
         remember(submissions, run.userMessageId, true);
@@ -217,9 +217,6 @@ export function createV2AnalyticsEventMapper(browserCalls?: BrowserToolCallLedge
           },
         });
       }
-      const live = !["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(
-        run.status,
-      );
       const known = runs.get(key);
       if (known !== undefined) {
         known.rootNodeId = run.rootNodeId;
@@ -247,8 +244,7 @@ export function createV2AnalyticsEventMapper(browserCalls?: BrowserToolCallLedge
           countedCommands: new Set<string>(),
         });
       }
-      if (!["completed", "failed", "cancelled", "interrupted"].includes(run.status))
-        return observations;
+      if (!ENDED_STATUSES.has(run.status)) return observations;
       runMetadata.delete(key);
       remember(terminals, key, true);
       const browser = browserCalls?.take(entry.threadId, DateTime.toEpochMillis(entry.occurredAt));
