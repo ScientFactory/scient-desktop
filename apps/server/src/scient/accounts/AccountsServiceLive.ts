@@ -921,11 +921,13 @@ export const layer = Layer.effect(
     const keyDigests = new Map<string, string>();
     const sameKeys = Effect.gen(function* () {
       const byDigest = new Map<string, AccountId[]>();
+      const live = new Set<string>();
       for (const { summary, values } of state.accounts) {
         const ref = values.token;
         if (summary.details.kind !== "api-key" || summary.secrets.token?.source.type !== "scient")
           continue;
         if (ref === undefined) continue;
+        live.add(ref);
         let digest = keyDigests.get(ref);
         if (digest === undefined) {
           const value = yield* Effect.option(readValue(ref));
@@ -937,6 +939,7 @@ export const layer = Layer.effect(
         }
         byDigest.set(digest, [...(byDigest.get(digest) ?? []), summary.accountId]);
       }
+      for (const ref of keyDigests.keys()) if (!live.has(ref)) keyDigests.delete(ref);
       return [...byDigest.values()].filter((ids) => ids.length > 1);
     });
     // Health stays in this process too: each stored password's SHA-1 and strength by value, and
