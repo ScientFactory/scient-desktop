@@ -75,17 +75,24 @@ export function makeScientProviderReload(deps: {
           ),
     );
 
-  const refreshInstanceStrict = Effect.fn("ProviderRegistry.refreshInstanceStrict")(function* (
+  /** The instance's live source, or the strict-refresh error for a missing one. */
+  const requireLiveInstance = Effect.fnUntraced(function* (
+    operation: ProviderRegistry.ProviderRegistryRefreshError["operation"],
     instanceId: ProviderInstanceId,
   ) {
     const instance = (yield* getLiveInstances).get(instanceId);
-    if (!instance) {
-      return yield* new ProviderRegistry.ProviderRegistryRefreshError({
-        operation: "refresh",
-        instanceId,
-        message: `Provider refresh failed for ${instanceId}: no live source is available.`,
-      });
-    }
+    if (instance) return instance;
+    return yield* new ProviderRegistry.ProviderRegistryRefreshError({
+      operation,
+      instanceId,
+      message: `Provider ${operation} failed for ${instanceId}: no live source is available.`,
+    });
+  });
+
+  const refreshInstanceStrict = Effect.fn("ProviderRegistry.refreshInstanceStrict")(function* (
+    instanceId: ProviderInstanceId,
+  ) {
+    const instance = yield* requireLiveInstance("refresh", instanceId);
     return yield* refreshOneSource(instance).pipe(failStrictRefresh("refresh", instanceId));
   });
 
@@ -93,14 +100,7 @@ export function makeScientProviderReload(deps: {
     "ProviderRegistry.refreshInstanceAfterAccountChange",
   )(function* (instanceId: ProviderInstanceId) {
     const previousFailure = (yield* Ref.get(authenticationFailuresRef)).get(instanceId);
-    const instance = (yield* getLiveInstances).get(instanceId);
-    if (!instance) {
-      return yield* new ProviderRegistry.ProviderRegistryRefreshError({
-        operation: "refresh",
-        instanceId,
-        message: `Provider refresh failed for ${instanceId}: no live source is available.`,
-      });
-    }
+    const instance = yield* requireLiveInstance("refresh", instanceId);
 
     // Keep the proven failure visible while the provider performs fresh
     // account verification. Clearing it first creates a false-ready window
@@ -128,14 +128,7 @@ export function makeScientProviderReload(deps: {
   const readFreshInstance = Effect.fn("ProviderRegistry.readFreshInstance")(function* (
     instanceId: ProviderInstanceId,
   ) {
-    const instance = (yield* getLiveInstances).get(instanceId);
-    if (!instance) {
-      return yield* new ProviderRegistry.ProviderRegistryRefreshError({
-        operation: "refresh",
-        instanceId,
-        message: `Provider refresh failed for ${instanceId}: no live source is available.`,
-      });
-    }
+    const instance = yield* requireLiveInstance("refresh", instanceId);
     // Canonical and unpublished: a proven authentication failure stays shown until verification.
     return yield* readRefreshedSource(instance).pipe(failStrictRefresh("refresh", instanceId));
   });
@@ -146,14 +139,7 @@ export function makeScientProviderReload(deps: {
     return yield* Effect.gen(function* () {
       yield* rebuildOne(instanceId);
       yield* syncLiveSources.pipe(Effect.provideService(Scope.Scope, layerScope));
-      const instance = (yield* getLiveInstances).get(instanceId);
-      if (!instance) {
-        return yield* new ProviderRegistry.ProviderRegistryRefreshError({
-          operation: "reload",
-          instanceId,
-          message: `Provider reload failed for ${instanceId}: no live source is available.`,
-        });
-      }
+      const instance = yield* requireLiveInstance("reload", instanceId);
       return yield* refreshOneSource(instance);
     }).pipe(failStrictRefresh("reload", instanceId));
   });
