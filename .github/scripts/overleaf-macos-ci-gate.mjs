@@ -1,19 +1,9 @@
 // SCIENT-FORK:START — the advisory Overleaf macOS job runs on a pull request only when its diff
 // can reach what that job tests. Main pushes and the nightly run always run it.
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
-import * as NodeModule from "node:module";
 import * as NodeURL from "node:url";
-import { resolveComparisonBase } from "./ci-comparison-base.cjs";
-import {
-  lockfileAffectsImporters,
-  readGitBlob,
-  rootPackageJsonAffects,
-  workspaceClosureDirs,
-} from "./lockfile-impact.mjs";
-
-const require = NodeModule.createRequire(import.meta.url);
-const { readWorkspace } = require("./ci-changes.cjs");
+import { readChangedPaths } from "./ci-comparison-base.cjs";
+import { lockfileAffectsClosure, rootPackageAffectsScripts } from "./lockfile-impact.mjs";
 
 // What only macOS can show: the job's platform files (overleaf-platform-tests.cjs), the code they
 // test, the native file-publication helper they build, the Electron browser smokes and the
@@ -61,41 +51,20 @@ const PREFIXES = [
 const PACKAGE_CONFIG =
   /^(?:apps\/(?:server|desktop)|packages\/(?:shared|contracts|provider-core)|scripts)\/(?:package\.json|vite\.config\.ts|tsconfig\.json)$/;
 
-function lockfileAffectsMacOverleaf(context) {
-  if (!context?.base || !context?.head) return true;
-  const packages = context.packages ?? readWorkspace();
-  const targetImporters = workspaceClosureDirs(
-    ["t3", "@t3tools/desktop", "@t3tools/scripts"],
-    packages,
-  );
-  if (!targetImporters) return true;
-  const baseContent = readGitBlob(context.base, "pnpm-lock.yaml", context.cwd);
-  const headContent = readGitBlob(context.head, "pnpm-lock.yaml", context.cwd);
-  return lockfileAffectsImporters({ baseContent, headContent, targetImporters });
-}
-
-function rootPackageAffectsMacOverleaf(context) {
-  if (!context?.base || !context?.head) return true;
-  const baseContent = readGitBlob(context.base, "package.json", context.cwd);
-  const headContent = readGitBlob(context.head, "package.json", context.cwd);
-  return rootPackageJsonAffects({
-    baseContent,
-    headContent,
-    relevantScripts: (name) =>
-      name === "build:file-exchange" || name === "overleaf:qualify:git" || name.startsWith("test"),
-  });
-}
+const CLOSURE_ROOTS = ["t3", "@t3tools/desktop", "@t3tools/scripts"];
+const relevantScripts = (name) =>
+  name === "build:file-exchange" || name === "overleaf:qualify:git" || name.startsWith("test");
 
 export function needsMacOverleaf(paths, context = null) {
   for (const path of paths) {
     if (EXACT.has(path) || PREFIXES.some((prefix) => path.startsWith(prefix))) return true;
     if (PACKAGE_CONFIG.test(path)) return true;
     if (path === "pnpm-lock.yaml") {
-      if (lockfileAffectsMacOverleaf(context)) return true;
+      if (lockfileAffectsClosure(context, CLOSURE_ROOTS)) return true;
       continue;
     }
     if (path === "package.json") {
-      if (rootPackageAffectsMacOverleaf(context)) return true;
+      if (rootPackageAffectsScripts(context, relevantScripts)) return true;
     }
   }
   return false;
@@ -103,19 +72,7 @@ export function needsMacOverleaf(paths, context = null) {
 
 function detect() {
   try {
-    const event = JSON.parse(NodeFS.readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
-    const head = process.env.GITHUB_SHA;
-    const base = resolveComparisonBase({ event, head });
-    if (![base, head].every((sha) => typeof sha === "string" && /^[a-f0-9]{40,64}$/.test(sha)))
-      throw new Error("Missing immutable diff bounds");
-    // No rename detection: a file moved out of these directories counts by its old path too.
-    const paths = NodeChildProcess.execFileSync(
-      "git",
-      ["diff", "--name-only", "--no-renames", "-z", base, head, "--"],
-      { encoding: "utf8", timeout: 30_000, maxBuffer: 16 * 1024 * 1024 },
-    )
-      .split("\0")
-      .filter(Boolean);
+    const { base, head, paths } = readChangedPaths();
     return needsMacOverleaf(paths, { base, head });
   } catch {
     console.warn("Could not establish the changed paths; running Overleaf macOS.");
