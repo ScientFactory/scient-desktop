@@ -6961,6 +6961,80 @@ rl.on("line", (line) => {
         expect(yield* gated.spawns).toBe(5);
       }).pipe(Effect.provide(testLayer)),
   );
+
+  it.live("starts, keeps and hands over programs per protocol and capabilities", () =>
+    Effect.gen(function* () {
+      const gate = yield* childGate();
+      const harness = yield* makeHarness({
+        discoveryTimeoutMs: 150,
+        startTimeoutMs: 20_000,
+        discoveryCooldownMs: 30_000,
+      });
+      const gated = yield* addGatedConnector(harness, gate, "hold");
+      const open = (providerSessionId: string, body: unknown) =>
+        harness
+          .forward(gated.connectorId, body, { providerSessionId })
+          .pipe(Effect.flatMap(forwardedMessages));
+      const asking = (id: number, params: Record<string, unknown>) => ({
+        ...initialize(id),
+        params: { ...initialize(id).params, ...params },
+      });
+      const ready = (providerSessionId: string) =>
+        eventually(
+          harness.runtime.sessionDiscoveryState!(providerSessionId, gated.connectorId),
+          (state) => state === "retry",
+        );
+      const unavailable = { result: { serverInfo: { name: "scient-connector-unavailable" } } };
+      const real = { result: { serverInfo: { name: "gated" } } };
+
+      expect(yield* open("version-a", initialize(1))).toMatchObject([unavailable]);
+      yield* gated.setMode("ok");
+      yield* gate.release;
+      yield* ready("version-a");
+      // From here only a warm program can answer an initialize in time.
+      yield* gate.hold;
+      yield* gated.setMode("hold");
+
+      // regression: a 2025-06-18 client was handed, then shut out by, the 2025-11-25 program.
+      expect(yield* open("version-b", asking(2, { protocolVersion: "2025-06-18" }))).toMatchObject([
+        unavailable,
+      ]);
+      yield* eventually(gated.spawns, (spawns) => spawns === 2);
+      yield* gate.arrived("initialize-2");
+      // Other capabilities are another handshake, with a start of their own.
+      expect(
+        yield* open("elicits", asking(3, { capabilities: { elicitation: {} } })),
+      ).toMatchObject([unavailable]);
+      yield* eventually(gated.spawns, (spawns) => spawns === 3);
+      yield* gate.arrived("initialize-3");
+
+      // The first program stayed for a client that matches (clientInfo may differ), and its
+      // adopter starts that handshake's next spare.
+      expect(
+        yield* open("version-a-again", asking(4, { clientInfo: { name: "other", version: "2" } })),
+      ).toMatchObject([
+        { id: 4, result: { protocolVersion: "2025-11-25", serverInfo: { name: "gated" } } },
+      ]);
+      yield* eventually(gated.spawns, (spawns) => spawns === 4);
+      yield* gate.arrived("initialize-4");
+
+      // Each handshake's start finishes, and each client then takes its own program at once.
+      yield* gated.setMode("ok");
+      yield* gate.release;
+      yield* ready("version-b");
+      yield* ready("elicits");
+      yield* ready("version-a");
+      yield* gate.hold;
+      yield* gated.setMode("hold");
+      expect(
+        yield* open("version-b-again", asking(5, { protocolVersion: "2025-06-18" })),
+      ).toMatchObject([real]);
+      expect(yield* open("version-a-third", initialize(6))).toMatchObject([real]);
+      expect(
+        yield* open("elicits-again", asking(7, { capabilities: { elicitation: {} } })),
+      ).toMatchObject([real]);
+    }).pipe(Effect.provide(testLayer)),
+  );
 });
 
 describe("bounded discovery ownership", () => {

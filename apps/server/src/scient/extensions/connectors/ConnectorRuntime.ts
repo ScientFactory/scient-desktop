@@ -243,7 +243,41 @@ interface BackgroundStart {
   fiber?: Fiber.Fiber<void>;
   /** Done once the start is warm or over, for the sessions waiting on it. */
   readonly changed: Deferred.Deferred<void>;
+  /** The initialize it was started with; only an identical one may adopt it. */
+  readonly handshake: string | undefined;
 }
+
+/** Canonical JSON: equal values give equal text whatever their key order. */
+const canonicalJson = (value: unknown): string => {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (typeof value === "object" && value !== null) {
+    const entries = Object.entries(value).toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+};
+
+/**
+ * What a server may answer an initialize by: its protocol version and client capabilities, not
+ * its clientInfo. Undefined when the body is not such a request.
+ */
+const initializeHandshakeOf = (body: Uint8Array | undefined): string | undefined => {
+  if (body === undefined) return undefined;
+  try {
+    const params = (JSON.parse(new TextDecoder().decode(body)) as { readonly params?: unknown })
+      .params;
+    if (typeof params !== "object" || params === null) return undefined;
+    const { protocolVersion, capabilities } = params as {
+      readonly protocolVersion?: unknown;
+      readonly capabilities?: unknown;
+    };
+    return typeof protocolVersion === "string"
+      ? `${protocolVersion}\u0000${canonicalJson(capabilities ?? {})}`
+      : undefined;
+  } catch {
+    return undefined;
+  }
+};
 
 /** The reply to one startup request, redacted. */
 interface StartReply {
@@ -982,11 +1016,18 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
    */
   const slowStarts = new Set<string>();
   /** A local session's initialize reply until its first catalog, for a start that outlives it. */
-  const initializeReplies = new Map<string, string>();
+  const initializeReplies = new Map<
+    string,
+    { readonly reply: string; readonly handshake: string | undefined }
+  >();
   const MAX_INITIALIZE_REPLIES = 256;
-  const rememberInitializeReply = (upstreamSessionId: string, reply: string) => {
+  const rememberInitializeReply = (
+    upstreamSessionId: string,
+    reply: string,
+    handshake: string | undefined,
+  ) => {
     initializeReplies.delete(upstreamSessionId);
-    initializeReplies.set(upstreamSessionId, reply);
+    initializeReplies.set(upstreamSessionId, { reply, handshake });
     for (const [oldest] of initializeReplies) {
       if (initializeReplies.size <= MAX_INITIALIZE_REPLIES) break;
       initializeReplies.delete(oldest);
@@ -1002,6 +1043,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       readonly connectorId: string;
       readonly serverName: string;
       readonly cooldownKey: string;
+      /** The session's own start, keyed by its handshake within the cooldown key. */
+      readonly startKey: string;
     }
   >();
   const discoveryHealthGeneration = (connectorId: string) =>
@@ -1041,6 +1084,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     providerSessionId: string,
     record: Pick<ConnectorRecord, "connectorId" | "serverName">,
     cooldownKey: string,
+    startKey: string,
   ) => {
     const key = sessionDiscoveryKey(providerSessionId, record.connectorId);
     sessionDiscoveryOutcomes.delete(key);
@@ -1049,6 +1093,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       connectorId: record.connectorId,
       serverName: record.serverName,
       cooldownKey,
+      startKey,
     });
     for (const [oldest] of sessionDiscoveryOutcomes) {
       if (sessionDiscoveryOutcomes.size <= MAX_SESSION_DISCOVERY_ENTRIES) break;
@@ -3732,18 +3777,33 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           }
         | undefined;
       const agentDeadlineAt = now() + discoveryTimeoutMs;
+      const handshake =
+        boundedDiscovery?.method === "initialize"
+          ? initializeHandshakeOf(request.body)
+          : upstreamSessionId === undefined
+            ? undefined
+            : initializeReplies.get(upstreamSessionId)?.handshake;
+      // Starts, warm programs and spares are one per handshake; health and cooldown stay shared.
+      const startKey = `${cooldownKey}\u0001${handshake ?? ""}`;
       // A session with its own program or vendor session does not need the start under way.
       if (boundedDiscovery !== undefined && upstreamSessionId === undefined) {
-        let pendingStart = backgroundStarts.get(cooldownKey);
+        let pendingStart = backgroundStarts.get(startKey);
         while (
           pendingStart !== undefined &&
           pendingStart.generation === discoveryHealthGeneration(record.connectorId)
         ) {
+          // An initialize the broker cannot read never takes over a program started for another.
+          if (
+            boundedDiscovery.method === "initialize" &&
+            (handshake === undefined || pendingStart.handshake !== handshake)
+          ) {
+            break;
+          }
           const warm = pendingStart.warm;
           if (warm !== undefined) {
             if (boundedDiscovery.method !== "initialize") break;
             // The program that finished starting after its agent gave up serves this session.
-            backgroundStarts.delete(cooldownKey);
+            backgroundStarts.delete(startKey);
             pendingStart.adopted = true;
             pendingStart.fiber?.interruptUnsafe();
             adoption = {
@@ -3755,7 +3815,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           }
           const remaining = agentDeadlineAt - now();
           if (boundedDiscovery.method !== "initialize" || remaining <= 0) {
-            markSessionDiscoveryUnavailable(providerSessionId, record, cooldownKey);
+            markSessionDiscoveryUnavailable(providerSessionId, record, cooldownKey, startKey);
             return discoveryFallbackResponse(
               `${record.displayName} is still starting.`,
               boundedDiscovery.method === "initialize",
@@ -3765,7 +3825,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           yield* Deferred.await(pendingStart.changed).pipe(
             Effect.timeoutOption(Duration.millis(remaining)),
           );
-          pendingStart = backgroundStarts.get(cooldownKey);
+          pendingStart = backgroundStarts.get(startKey);
         }
       }
       const startGeneration = discoveryHealthGeneration(record.connectorId);
@@ -3802,7 +3862,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             activeCooldown.probe.providerSessionId !== providerSessionId &&
             now() < activeCooldown.probe.until;
           if (now() < activeCooldown.expiresAt || otherProbe) {
-            markSessionDiscoveryUnavailable(providerSessionId, record, cooldownKey);
+            markSessionDiscoveryUnavailable(providerSessionId, record, cooldownKey, startKey);
             return discoveryFallbackResponse(
               activeCooldown.message,
               boundedDiscovery.method === "initialize",
@@ -4024,7 +4084,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               if (first.reply?.genuine !== true) return undefined;
               if (boundedDiscovery?.method !== "initialize") {
                 const initializeReply =
-                  upstream === undefined ? undefined : initializeReplies.get(upstream);
+                  upstream === undefined ? undefined : initializeReplies.get(upstream)?.reply;
                 if (upstream !== undefined) initializeReplies.delete(upstream);
                 return { initializeReply };
               }
@@ -4054,13 +4114,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               ),
             );
             const current =
-              backgroundStarts.get(cooldownKey) === start &&
+              backgroundStarts.get(startKey) === start &&
               discoveryHealthGeneration(record.connectorId) === start.generation &&
               isLive(record.connectorId);
             yield* release;
             if (Option.isNone(finished) || finished.value === undefined) {
               if (!current) return;
-              backgroundStarts.delete(cooldownKey);
+              backgroundStarts.delete(startKey);
               return yield* markStartBroken(
                 Option.isNone(finished)
                   ? timeoutMessage
@@ -4084,7 +4144,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               upstream === undefined ||
               initializeReply === undefined
             ) {
-              backgroundStarts.delete(cooldownKey);
+              backgroundStarts.delete(startKey);
               return;
             }
             start.warm = { upstreamSessionId: upstream, initializeReply };
@@ -4095,8 +4155,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             effect.pipe(
               Effect.ensuring(
                 Effect.suspend(() => {
-                  if (backgroundStarts.get(cooldownKey) === start) {
-                    backgroundStarts.delete(cooldownKey);
+                  if (backgroundStarts.get(startKey) === start) {
+                    backgroundStarts.delete(startKey);
                   }
                   Deferred.doneUnsafe(start.changed, Effect.void);
                   return start.adopted
@@ -4131,7 +4191,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             const healthy =
               discoveryHealthGeneration(record.connectorId) === startGeneration &&
               isLive(record.connectorId);
-            const running = backgroundStarts.get(cooldownKey);
+            const running = backgroundStarts.get(startKey);
             const startRunning = running !== undefined && running.generation === startGeneration;
             // Slow is not broken: the agent stops waiting, the start goes on to its own bound.
             if (
@@ -4146,14 +4206,15 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                 adopted: false,
                 upstreamSessionId: sessionToStop,
                 changed: Deferred.makeUnsafe<void>(),
+                handshake,
               };
-              backgroundStarts.set(cooldownKey, start);
+              backgroundStarts.set(startKey, start);
               foreground = undefined;
               const fiber = yield* continueStart(start, timeoutInput.pending.step).pipe(
                 Effect.forkIn(runtimeScope),
               );
               start.fiber = fiber;
-              if (backgroundStarts.get(cooldownKey) !== start) fiber.interruptUnsafe();
+              if (backgroundStarts.get(startKey) !== start) fiber.interruptUnsafe();
             } else {
               if (timeoutInput.pending !== undefined) yield* timeoutInput.pending.abandon;
               yield* release;
@@ -4166,7 +4227,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             } else if (proxySessionId !== undefined) {
               sessions.replaceWithSynthetic(proxySessionId, message);
             }
-            markSessionDiscoveryUnavailable(providerSessionId, record, cooldownKey);
+            markSessionDiscoveryUnavailable(providerSessionId, record, cooldownKey, startKey);
             return {
               message,
               json: discoveryFallbackJson(message),
@@ -4180,7 +4241,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         if (adoption !== undefined) {
           const taken = adoption;
           // Another start took the key while this request waited for its permit.
-          if (backgroundStarts.has(cooldownKey)) {
+          if (backgroundStarts.has(startKey)) {
             yield* release;
             return adoptedResponse(taken);
           }
@@ -4190,8 +4251,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             generation: startGeneration,
             adopted: false,
             changed: Deferred.makeUnsafe<void>(),
+            handshake,
           };
-          backgroundStarts.set(cooldownKey, spare);
+          backgroundStarts.set(startKey, spare);
           const step = exchangeLocal(
             record,
             { method: "POST", sessionId: undefined, body: request.body, signal: exchange.signal },
@@ -4211,7 +4273,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           );
           const fiber = yield* continueStart(spare, step).pipe(Effect.forkIn(runtimeScope));
           spare.fiber = fiber;
-          if (backgroundStarts.get(cooldownKey) !== spare) fiber.interruptUnsafe();
+          if (backgroundStarts.get(startKey) !== spare) fiber.interruptUnsafe();
           return adoptedResponse(taken);
         }
 
@@ -4291,7 +4353,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           yield* recordToolUse(outcome.type === "lost" ? "denied" : "allowed", "error");
           yield* recordToolCall("error", { failureClass: outcome.type });
           if (boundedDiscovery !== undefined && outcome.type !== "rejected") {
-            markSessionDiscoveryUnavailable(providerSessionId, record, cooldownKey);
+            markSessionDiscoveryUnavailable(providerSessionId, record, cooldownKey, startKey);
           }
           // A refused key, Source Control token or sign-in is the user's to fix, so the agent's
           // session hears it fail; a connector that is gone or a failed transport meets the empty
@@ -4354,7 +4416,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             return yield* settle(credentialRefusal(request, scopeMessage));
           }
           if (boundedDiscovery !== undefined) {
-            markSessionDiscoveryUnavailable(providerSessionId, record, cooldownKey);
+            markSessionDiscoveryUnavailable(providerSessionId, record, cooldownKey, startKey);
           }
           return yield* settle(refusal(request, message, 502, "connector_error"));
         }
@@ -4394,7 +4456,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             document?: string,
           ) {
             if (!genuineResult) {
-              markSessionDiscoveryUnavailable(providerSessionId, record, cooldownKey);
+              markSessionDiscoveryUnavailable(providerSessionId, record, cooldownKey, startKey);
               return;
             }
             if (
@@ -4403,7 +4465,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               issuedSessionId !== null &&
               document !== undefined
             ) {
-              rememberInitializeReply(issuedSessionId, document);
+              rememberInitializeReply(issuedSessionId, document, handshake);
               if (discoveryHealthGeneration(record.connectorId) === startGeneration) {
                 slowStarts.delete(cooldownKey);
               }
@@ -5303,7 +5365,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         sessionDiscoveryKey(providerSessionId, connectorId),
       );
       if (entry === undefined) return "ok" as const;
-      const starting = backgroundStarts.get(entry.cooldownKey);
+      const starting = backgroundStarts.get(entry.startKey);
       if (
         starting !== undefined &&
         starting.warm === undefined &&
