@@ -985,11 +985,13 @@ export interface ClaudeAgentSdkQueryOpenInput {
   /** Reports the step the CLI is on before the turn can start, such as `mcp`; `undefined` ends it. */
   readonly onStartupPhase?: (phase: string | undefined) => Effect.Effect<void>;
   // SCIENT-FORK:START Scient Extensions connectors
-  /** Native workspace servers take precedence over Scient connectors; unknown ownership withholds all.
+  /** Native servers win: setMcpServers replaces a native server of the same name. When the CLI
+   * can't list its servers, connectors named like one it last listed in this folder are withheld.
    * Begin registration synchronously and report only the settled outcome, so the latest
-   * query owns the receipt and records only servers it actually registered. */
+   * query owns the receipt. */
   readonly yieldToNativeServers?: {
     readonly serverNames: ReadonlyArray<string>;
+    readonly lastNativeServerNames: ReadonlyArray<string>;
     readonly beginRegistration: Effect.Effect<McpProviderSession.McpConnectorRegistrationReporter>;
   };
   // SCIENT-FORK:END
@@ -1017,6 +1019,10 @@ export interface ClaudeAgentSdkQuerySession {
     ReadonlyArray<ClaudeMcpServerStatus>,
     ClaudeAgentSdkQueryRunnerError
   >;
+  // SCIENT-FORK:START Scient Extensions connectors
+  /** The MCP servers this query set; a withheld connector's name stays the native server's. */
+  readonly registeredMcpServerNames?: ReadonlySet<string>;
+  // SCIENT-FORK:END
   readonly readMcpResource: (input: {
     readonly server: string;
     readonly uri: string;
@@ -2129,6 +2135,9 @@ export const layerQueryRunner: Layer.Layer<
         });
         return child;
       };
+      // SCIENT-FORK:START Scient Extensions connectors
+      let registeredMcpServerNames: ReadonlySet<string> | undefined;
+      // SCIENT-FORK:END
       const queryRuntime = yield* Effect.uninterruptibleMask((restore) =>
         Effect.try({
           try: () =>
@@ -2214,17 +2223,19 @@ export const layerQueryRunner: Layer.Layer<
                             duration: CLAUDE_NATIVE_MCP_DISCOVERY_TIMEOUT,
                             orElse: () => Effect.fail("timeout"),
                           }),
-                          Effect.catch(() =>
-                            Effect.logWarning(
+                          Effect.catch(() => {
+                            const lastNative = new Set(yielding?.lastNativeServerNames);
+                            const unsafe = yieldNames.filter((name) => lastNative.has(name));
+                            return Effect.logWarning(
                               "orchestration-v2.claude-native-mcp-status-unavailable",
-                              { threadId: input.threadId, withheld: yieldNames },
+                              { threadId: input.threadId, withheld: unsafe },
                             ).pipe(
                               Effect.as({
-                                serverNames: yieldNames,
+                                serverNames: unsafe,
                                 reason: "native-servers-unknown" as const,
                               }),
-                            ),
-                          ),
+                            );
+                          }),
                         );
                   const withheld = withholding?.serverNames ?? [];
                   const registered =
@@ -2233,6 +2244,7 @@ export const layerQueryRunner: Layer.Layer<
                       : Object.fromEntries(
                           Object.entries(mcpServers).filter(([name]) => !withheld.includes(name)),
                         );
+                  registeredMcpServerNames = new Set(Object.keys(registered));
                   if (withholding !== undefined && withheld.length > 0)
                     yield* Effect.logInfo("orchestration-v2.claude-connectors-withheld", {
                       threadId: input.threadId,
@@ -2516,6 +2528,9 @@ export const layerQueryRunner: Layer.Layer<
           try: () => queryRuntime.mcpServerStatus(),
           catch: (cause) => queryRunnerError(cause, "mcpServerStatus"),
         }),
+        // SCIENT-FORK:START Scient Extensions connectors
+        ...(registeredMcpServerNames === undefined ? {} : { registeredMcpServerNames }),
+        // SCIENT-FORK:END
         readMcpResource: ({ server, uri }) =>
           Effect.tryPromise({
             try: () => queryRuntime.readMcpResource(server, uri),
@@ -6884,6 +6899,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   const reportedContextWindows = new Map<string, number>();
   // A resumed session's result totals include its earlier turns; this anchor outlives idle release.
   const modelLedgers = new Map<string, ClaudeModelLedger>();
+  // SCIENT-FORK:START Scient Extensions: native MCP server names each folder's last session listed.
+  const lastNativeMcpServerNames = new Map<string, ReadonlyArray<string>>();
+  // SCIENT-FORK:END
   const claudeContextWindow = (modelSelection: ModelSelection): number | null =>
     resolveClaudeCatalogContextWindowTokens(modelCatalog, modelSelection) ??
     claudeReportedContextWindow(
@@ -16116,6 +16134,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                                   undefined,
                               )
                               .map((connector) => connector.serverName),
+                            lastNativeServerNames:
+                              lastNativeMcpServerNames.get(resolvedTurnCwd ?? "") ?? [],
                             beginRegistration:
                               mcpSession.beginConnectorRegistration ??
                               Effect.succeed(() => Effect.void),
@@ -16192,7 +16212,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               receivedInit: false,
               checkMcpSignIns: false,
               mcpStatusAttachment: undefined,
-              injectedMcpServerNames: new Set(Object.keys(mcpOverrides.mcpServers ?? {})),
+              // SCIENT-FORK:START Scient Extensions: a withheld connector's name stays native.
+              injectedMcpServerNames:
+                querySession.registeredMcpServerNames ??
+                new Set(Object.keys(mcpOverrides.mcpServers ?? {})),
+              // SCIENT-FORK:END
               capabilities: new Set(),
               claudeCodeVersion: undefined,
               permissionMode: queryOptions.permissionMode,
@@ -16329,17 +16353,19 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       context.permissionMode = message.permissionMode;
                     // SCIENT-FORK:START Scient Extensions: publish the session's native inventory,
                     // leaving out every MCP server Scient itself injected into this query.
-                    if (
-                      adapterOptions.onNativeInventory !== undefined &&
-                      message.type === "system" &&
-                      message.subtype === "init"
-                    )
-                      yield* adapterOptions.onNativeInventory(
-                        claudeNativeInventoryFromInit(
-                          message,
-                          new Set(Object.keys(mcpOverrides.mcpServers ?? {})),
-                        ),
+                    if (message.type === "system" && message.subtype === "init") {
+                      const inventory = claudeNativeInventoryFromInit(
+                        message,
+                        context.injectedMcpServerNames,
                       );
+                      if (inventory.mcpServers !== undefined)
+                        lastNativeMcpServerNames.set(
+                          resolvedTurnCwd ?? "",
+                          inventory.mcpServers.map(({ name }) => name),
+                        );
+                      if (adapterOptions.onNativeInventory !== undefined)
+                        yield* adapterOptions.onNativeInventory(inventory);
+                    }
                     // SCIENT-FORK:END
                     if (message.type === "result") {
                       const ledger = claudeModelLedger(message.modelUsage);

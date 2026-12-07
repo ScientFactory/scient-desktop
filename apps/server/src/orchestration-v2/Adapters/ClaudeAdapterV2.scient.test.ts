@@ -915,6 +915,90 @@ describe("ClaudeAdapterV2 provider-native inventory (NativeInventory)", () => {
       }),
     ).pipe(Effect.provide(adapterServices)),
   );
+
+  it.effect(
+    "keeps a native server named like a withheld connector, for the next query in its folder",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const reports: Array<ProviderNativeInventory> = [];
+          const harness = yield* makeWakeHarnessWithOptions({
+            onNativeInventory: (inventory) => Effect.sync(() => void reports.push(inventory)),
+            // The runner withheld the github connector: the workspace has its own github.
+            registeredMcpServerNames: new Set(["scient"]),
+          });
+          const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+          const startWithGithub = Effect.fnUntraced(function* (
+            threadId: ThreadId,
+            runtime: typeof harness.runtime,
+            providerThread: typeof harness.providerThread,
+          ) {
+            yield* mcpSessions.set({
+              environmentId: EnvironmentId.make("environment-claude-native-collision"),
+              threadId,
+              providerSessionId: `mcp-session-${threadId}`,
+              providerInstanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+              endpoint: "http://127.0.0.1:43123/mcp",
+              authorizationHeader: "Bearer native-collision-token",
+              capabilities: new Set(),
+              connectors: [
+                {
+                  connectorId: "connector-github",
+                  serverName: "github",
+                  displayName: "GitHub",
+                  url: "http://127.0.0.1:43123/mcp/connectors/connector-github",
+                },
+              ],
+            });
+            yield* runtime.startTurn(
+              makeClaudeTestTurnInput({
+                threadId,
+                providerThread,
+                now: yield* DateTime.now,
+                attemptId: RunAttemptId.make(`attempt-${threadId}`),
+                text: "List my issues.",
+                attachments: [],
+              }),
+            );
+          });
+
+          yield* startWithGithub(harness.threadId, harness.runtime, harness.providerThread);
+          // An older CLI omits `source`, so only the registered names mark Scient's servers.
+          yield* harness.offerAndWait(
+            claudeSdkFrame({
+              type: "system",
+              subtype: "init",
+              uuid: "00000000-0000-4000-8000-000000009301",
+              session_id: WAKE_NATIVE_SESSION,
+              mcp_servers: [
+                { name: "github", status: "connected" },
+                { name: "scient", status: "connected" },
+              ],
+            }),
+          );
+          assert.deepStrictEqual(reports[0]?.mcpServers, [{ name: "github", status: "connected" }]);
+
+          const threadId = ThreadId.make("thread-claude-native-collision-second");
+          const runtime = yield* harness.adapter.openSession({
+            threadId,
+            providerSessionId: ProviderSessionId.make("provider-session-native-second"),
+            modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+            runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+          });
+          const providerThread = yield* runtime.ensureThread({
+            threadId,
+            modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+            runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+          });
+          yield* startWithGithub(threadId, runtime, providerThread);
+          // If this query can't list its servers, github stays withheld.
+          assert.deepStrictEqual(
+            harness.openInputs[1]?.yieldToNativeServers?.lastNativeServerNames,
+            ["github"],
+          );
+        }),
+      ).pipe(Effect.provide(adapterServices)),
+  );
 });
 
 describe("ClaudeAdapterV2 thread MCP status", () => {
