@@ -10,12 +10,9 @@ import * as Effect from "effect/Effect";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import { issueAssetUrl } from "../../assets/AssetAccess.ts";
-import {
-  annotateEnvironmentRequest,
-  failEnvironmentInternal,
-  requireEnvironmentScope,
-} from "../../auth/http.ts";
+import { failEnvironmentInternal } from "../../auth/http.ts";
 import { CONVERSATION_EXPORT_RETENTION } from "../conversationExport/ConversationExportFiles.ts";
+import { scopedRequest } from "../http/scopedRequest.ts";
 import { PandocManagedTool } from "./PandocManagedTool.ts";
 import { DOCX_MEDIA_TYPE } from "./PandocWordConverter.ts";
 import { WordFileExport } from "./WordFileExport.ts";
@@ -34,81 +31,53 @@ export const scientWordExportHttpApiLayer = HttpApiBuilder.group(
     const fileExport = yield* WordFileExport;
     const internal = (cause: unknown) =>
       failEnvironmentInternal("scient_word_export_failed", cause);
+    // Untraced: it runs inside the route's own span, as the inline steps did before.
+    const wordFile = Effect.fnUntraced(function* (
+      produce: ReturnType<WordFileExport["Service"]["export"]>,
+    ) {
+      const produced = yield* produce.pipe(
+        Effect.catchTags({ ConversationExportFileError: internal }),
+      );
+      const asset = yield* issueAssetUrl({
+        resource: {
+          _tag: "environment-file",
+          path: EnvironmentFilePath.make(produced.path),
+          access: "exact",
+        },
+        expiresInMs: Duration.toMillis(CONVERSATION_EXPORT_RETENTION),
+      }).pipe(Effect.catch(internal));
+      return {
+        file: {
+          fileName: produced.fileName,
+          mediaType: DOCX_MEDIA_TYPE,
+          byteLength: produced.byteLength,
+          relativeUrl: asset.relativeUrl,
+          expiresAt: asset.expiresAt,
+        },
+        warnings: produced.warnings,
+      } satisfies ScientWordFileExportResult;
+    });
     return handlers
       .handle("tool", ({ endpoint }) =>
-        Effect.gen(function* () {
-          yield* annotateEnvironmentRequest(endpoint.name);
-          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
-          return yield* tool.status;
-        }),
+        scopedRequest(endpoint.name, AuthOrchestrationReadScope, () => tool.status),
       )
       .handle("installTool", ({ endpoint }) =>
-        Effect.gen(function* () {
-          yield* annotateEnvironmentRequest(endpoint.name);
-          yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
-          return yield* tool.install;
-        }),
+        scopedRequest(endpoint.name, AuthOrchestrationOperateScope, () => tool.install),
       )
       .handle("prepareFileDiagrams", ({ endpoint, payload }) =>
-        Effect.gen(function* () {
-          yield* annotateEnvironmentRequest(endpoint.name);
-          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
-          return yield* fileExport.prepareDiagrams(payload);
-        }),
+        scopedRequest(endpoint.name, AuthOrchestrationReadScope, () =>
+          fileExport.prepareDiagrams(payload),
+        ),
       )
       .handle("exportFile", ({ endpoint, payload }) =>
-        Effect.gen(function* () {
-          yield* annotateEnvironmentRequest(endpoint.name);
-          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
-          const produced = yield* fileExport
-            .export(payload)
-            .pipe(Effect.catchTags({ ConversationExportFileError: internal }));
-          const asset = yield* issueAssetUrl({
-            resource: {
-              _tag: "environment-file",
-              path: EnvironmentFilePath.make(produced.path),
-              access: "exact",
-            },
-            expiresInMs: Duration.toMillis(CONVERSATION_EXPORT_RETENTION),
-          }).pipe(Effect.catch(internal));
-          return {
-            file: {
-              fileName: produced.fileName,
-              mediaType: DOCX_MEDIA_TYPE,
-              byteLength: produced.byteLength,
-              relativeUrl: asset.relativeUrl,
-              expiresAt: asset.expiresAt,
-            },
-            warnings: produced.warnings,
-          } satisfies ScientWordFileExportResult;
-        }),
+        scopedRequest(endpoint.name, AuthOrchestrationReadScope, () =>
+          wordFile(fileExport.export(payload)),
+        ),
       )
       .handle("exportLatex", ({ endpoint, payload }) =>
-        Effect.gen(function* () {
-          yield* annotateEnvironmentRequest(endpoint.name);
-          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
-          const produced = yield* fileExport
-            .exportLatex(payload)
-            .pipe(Effect.catchTags({ ConversationExportFileError: internal }));
-          const asset = yield* issueAssetUrl({
-            resource: {
-              _tag: "environment-file",
-              path: EnvironmentFilePath.make(produced.path),
-              access: "exact",
-            },
-            expiresInMs: Duration.toMillis(CONVERSATION_EXPORT_RETENTION),
-          }).pipe(Effect.catch(internal));
-          return {
-            file: {
-              fileName: produced.fileName,
-              mediaType: DOCX_MEDIA_TYPE,
-              byteLength: produced.byteLength,
-              relativeUrl: asset.relativeUrl,
-              expiresAt: asset.expiresAt,
-            },
-            warnings: produced.warnings,
-          } satisfies ScientWordFileExportResult;
-        }),
+        scopedRequest(endpoint.name, AuthOrchestrationReadScope, () =>
+          wordFile(fileExport.exportLatex(payload)),
+        ),
       );
   }),
 );
