@@ -17,17 +17,21 @@ const isWriteFailure = Schema.is(ProjectWriteFileError);
 const isRenameFailure = Schema.is(ProjectRenameFileError);
 const isDeleteFailure = Schema.is(ProjectDeleteFileError);
 
+/** A failure the workspace reported for a file operation. */
+export type ProjectFileFailure =
+  | ProjectReadFileError
+  | ProjectWriteFileError
+  | ProjectRenameFileError
+  | ProjectDeleteFileError;
+
+export const isProjectFileFailure = (error: unknown): error is ProjectFileFailure =>
+  isWriteFailure(error) || isReadFailure(error) || isRenameFailure(error) || isDeleteFailure(error);
+
 function fileFailures(error: unknown) {
   const reasons = Cause.isCause(error)
     ? error.reasons.flatMap((reason) => (reason._tag === "Fail" ? [reason.error] : []))
     : [error];
-  return reasons.filter(
-    (reason) =>
-      isWriteFailure(reason) ||
-      isReadFailure(reason) ||
-      isRenameFailure(reason) ||
-      isDeleteFailure(reason),
-  );
+  return reasons.filter(isProjectFileFailure);
 }
 
 /** What the workspace said about a failed file operation, when it said anything. */
@@ -83,10 +87,7 @@ export function describeDocumentPublicationAttention(
     : [error];
   for (const reason of reasons) {
     if (
-      (isWriteFailure(reason) ||
-        isReadFailure(reason) ||
-        isRenameFailure(reason) ||
-        isDeleteFailure(reason)) &&
+      isProjectFileFailure(reason) &&
       (reason.publicationOutcome === "retained-attention" ||
         reason.failure === "recovery_required") &&
       reason.recoveryId !== undefined &&
@@ -113,12 +114,7 @@ export function documentPublicationOutcome(error: unknown): ProjectFilePublicati
       continue;
     }
     const value = reason.error;
-    if (
-      isWriteFailure(value) ||
-      isReadFailure(value) ||
-      isRenameFailure(value) ||
-      isDeleteFailure(value)
-    ) {
+    if (isProjectFileFailure(value)) {
       if (value.publicationOutcome === "retained-attention") return "retained-attention";
       if (value.publicationOutcome !== "unchanged") unchanged = false;
     } else unchanged = false;
