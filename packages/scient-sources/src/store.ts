@@ -37,6 +37,7 @@ import {
   atomicWriteJson,
   ensureDirectory,
   isNodeError,
+  linkOrCopyExclusive,
   readBoundedJson,
   snapshot,
 } from "./storeFiles.ts";
@@ -3293,21 +3294,7 @@ async function preparePdf(input: {
     );
     const finalPath = NodePath.join(input.paths.base, ...relativePath.split("/"));
     await ensureDirectory(NodePath.dirname(finalPath));
-    let created = false;
-    try {
-      await NodeFSP.link(temporaryPath, finalPath);
-      created = true;
-    } catch (error) {
-      if (!isNodeError(error, "EEXIST")) {
-        if (!isNodeError(error, "EPERM") && !isNodeError(error, "ENOTSUP")) throw error;
-        try {
-          await NodeFSP.copyFile(temporaryPath, finalPath, NodeFSP.constants.COPYFILE_EXCL);
-          created = true;
-        } catch (copyError) {
-          if (!isNodeError(copyError, "EEXIST")) throw copyError;
-        }
-      }
-    }
+    const created = await linkOrCopyExclusive(temporaryPath, finalPath);
     await NodeFSP.rm(temporaryPath, { force: true });
     const finalStats = await NodeFSP.lstat(finalPath);
     if (!finalStats.isFile() || finalStats.isSymbolicLink() || finalStats.size !== byteLength) {

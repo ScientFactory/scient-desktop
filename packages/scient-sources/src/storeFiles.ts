@@ -156,23 +156,31 @@ export async function atomicCreateJson(
     await handle.sync();
     await handle.close();
     handle = null;
-    try {
-      await NodeFSP.link(temporaryPath, filePath);
-      return true;
-    } catch (error) {
-      if (isNodeError(error, "EEXIST")) return false;
-      if (!isNodeError(error, "EPERM") && !isNodeError(error, "ENOTSUP")) throw error;
-      try {
-        await NodeFSP.copyFile(temporaryPath, filePath, NodeFSP.constants.COPYFILE_EXCL);
-        return true;
-      } catch (copyError) {
-        if (isNodeError(copyError, "EEXIST")) return false;
-        throw copyError;
-      }
-    }
+    return await linkOrCopyExclusive(temporaryPath, filePath);
   } finally {
     await handle?.close();
     await NodeFSP.rm(temporaryPath, { force: true });
+  }
+}
+
+/**
+ * Creates `target` with `source`'s bytes unless it exists (false): a hard link, or an exclusive
+ * copy where the file system cannot link.
+ */
+export async function linkOrCopyExclusive(source: string, target: string): Promise<boolean> {
+  try {
+    await NodeFSP.link(source, target);
+    return true;
+  } catch (error) {
+    if (isNodeError(error, "EEXIST")) return false;
+    if (!isNodeError(error, "EPERM") && !isNodeError(error, "ENOTSUP")) throw error;
+    try {
+      await NodeFSP.copyFile(source, target, NodeFSP.constants.COPYFILE_EXCL);
+      return true;
+    } catch (copyError) {
+      if (isNodeError(copyError, "EEXIST")) return false;
+      throw copyError;
+    }
   }
 }
 
