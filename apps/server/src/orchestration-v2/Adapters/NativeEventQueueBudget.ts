@@ -2,7 +2,6 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
-const encoder = new TextEncoder();
 const encodeNativeJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 
 export interface NativeEventQueueLimits {
@@ -32,7 +31,7 @@ export function makeNativeEventQueueBudget(limits?: NativeEventQueueLimits) {
   const bytesOf = (event: unknown) => {
     if (!limits) return 0;
     try {
-      return encoder.encode(encodeNativeJson(event)).byteLength;
+      return Buffer.byteLength(encodeNativeJson(event));
     } catch {
       return limits.maxBytes + 1;
     }
@@ -78,9 +77,9 @@ export function makeNativeEventQueueBudget(limits?: NativeEventQueueLimits) {
         ) =>
           permit.withPermit(
             Effect.gen(function* () {
-              const bytes = bytesOf(event);
               if (owner.released || (!control && owner.closed))
                 return { admitted: false, charge: undefined };
+              const bytes = bytesOf(event);
               if (!control && limits) {
                 if (
                   owner.bytes + bytes > limits.maxBytes ||
