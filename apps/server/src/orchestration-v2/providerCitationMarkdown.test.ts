@@ -5,7 +5,7 @@ import {
   extractCodexProseCitations,
   presentProviderCitationText,
   renderProviderCitationMarkdown,
-} from "./providerCitationMarkdown.ts";
+} from "@scientfactory/conversation/provider-citation-markdown";
 
 describe("provider citation Markdown", () => {
   const sources = [

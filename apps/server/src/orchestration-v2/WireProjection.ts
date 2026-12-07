@@ -1,4 +1,4 @@
-import { presentProviderCitationText } from "./providerCitationMarkdown.ts";
+import { presentProviderCitationText } from "@scientfactory/conversation/provider-citation-markdown";
 import { isIntermediateCheckpointBaseline } from "@t3tools/contracts";
 import type {
   CheckpointId,
