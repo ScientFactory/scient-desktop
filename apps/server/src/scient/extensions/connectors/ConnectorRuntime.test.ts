@@ -8050,6 +8050,7 @@ describe("bounded discovery: cached discovery and lazy programs", () => {
 const addKeyedGatedBundle = Effect.fn("addKeyedGatedBundle")(function* (
   harness: Harness,
   gate: { readonly base: string },
+  mode: "hold" | "ok" = "hold",
 ) {
   const folder = NodePath.join(harness.config.stateDir, "..");
   const archive = NodePath.join(folder, "keyed.mcpb");
@@ -8078,7 +8079,7 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
 });
 `;
   yield* Effect.promise(async () => {
-    await NodeFSP.writeFile(modeFile, "hold");
+    await NodeFSP.writeFile(modeFile, mode);
     await NodeFSP.writeFile(spawnLog, "");
     const zip = new yazl.ZipFile();
     zip.addBuffer(
@@ -8169,8 +8170,6 @@ describe("bounded discovery: cache identity, scope, pages and ownership", () => 
       const accounts = fakeKeyAccounts();
       const harness = yield* makeHarness({
         ...settings,
-        // A start that meets the key change's restart of every copy may be tried again at once.
-        discoveryCooldownMs: 1,
         onStartSettled: signals.hook,
         onLocalEvent: signals.local,
       }).pipe(Effect.provide(accounts.layer));
@@ -8207,21 +8206,9 @@ describe("bounded discovery: cache identity, scope, pages and ownership", () => 
       });
       yield* signals.next("stopped");
       expect(isRunning(pidA!)).toBe(false);
-      // Key B's program comes up (its first start may be stopped by the restart of every copy
-      // that a key change causes, and then the next chat starts it again).
+      // Key B's program comes up on its first start, and the next chat is answered from it.
       yield* gate.release;
-      const firstB = yield* Effect.raceFirst(
-        signals.next("warm").pipe(Effect.as("warm" as const)),
-        signals.next("failed").pipe(Effect.as("failed" as const)),
-      );
-      if (firstB === "failed") {
-        yield* gate.hold;
-        expect(JSON.stringify(yield* open("b-retry", initialize(8)))).not.toContain(
-          keyHash("key-A"),
-        );
-        yield* gate.release;
-        yield* signals.next("warm");
-      }
+      yield* signals.next("warm");
       yield* gate.hold;
       const withB = yield* open("b-2", initialize(5));
       expect(yield* send("b-2", withB.session, listTools(6))).toMatchObject([
@@ -8237,6 +8224,66 @@ describe("bounded discovery: cache identity, scope, pages and ownership", () => 
         providerSessionId: "off",
       });
       expect(JSON.stringify(yield* forwardedMessages(off))).not.toContain("keyed_");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("keeps a copy started with the new key running and stops the one with the old key", () =>
+    Effect.gen(function* () {
+      const gate = yield* childGate();
+      const accounts = fakeKeyAccounts();
+      const harness = yield* makeHarness().pipe(Effect.provide(accounts.layer));
+      const keyed = yield* addKeyedGatedBundle(harness, gate, "ok");
+      // A chat holds a copy started with key A.
+      const withA = yield* harness.proxy(keyed.connectorId, initialize(1));
+      const sessionA = withA.headers.get("mcp-session-id")!;
+      yield* readEvents(withA);
+      expect(
+        yield* readEvents(
+          yield* harness.proxy(keyed.connectorId, listTools(2), { session: sessionA }),
+        ),
+      ).toMatchObject([{ result: { tools: [{ name: keyHash("key-A") }] } }]);
+      const [pidA] = yield* keyed.pids;
+
+      yield* AccountsService.pipe(
+        Effect.flatMap((service) =>
+          service.save({
+            accountId: AccountId.make([...accounts.keys.keys()][0]!),
+            name: "Keyed API key",
+            details: { kind: "api-key", sites: [], auth: { type: "bearer" } },
+            secrets: { token: { type: "scient", value: "key-B" } },
+          }),
+        ),
+        Effect.provide(accounts.layer),
+      );
+      // A new chat's copy starts with key B; its own follow-up requests keep it running.
+      const withB = yield* harness.proxy(keyed.connectorId, initialize(3), {
+        token: OTHER_AGENT_TOKEN,
+      });
+      const sessionB = withB.headers.get("mcp-session-id")!;
+      yield* readEvents(withB);
+      const noted = yield* harness.proxy(
+        keyed.connectorId,
+        { jsonrpc: "2.0", method: "notifications/initialized" },
+        { token: OTHER_AGENT_TOKEN, session: sessionB },
+      );
+      expect(noted.status).toBe(202);
+      // regression: the key change restarted every copy, the new one too, so this list failed.
+      expect(
+        yield* readEvents(
+          yield* harness.proxy(keyed.connectorId, listTools(4), {
+            token: OTHER_AGENT_TOKEN,
+            session: sessionB,
+          }),
+        ),
+      ).toMatchObject([{ result: { tools: [{ name: keyHash("key-B") }] } }]);
+      // The copy holding key A stopped: its chat is no longer told key A's tools.
+      expect(isRunning(pidA!)).toBe(false);
+      expect(
+        yield* readText(
+          yield* harness.proxy(keyed.connectorId, listTools(5), { session: sessionA }),
+        ),
+      ).not.toContain(keyHash("key-A"));
+      expect(yield* keyed.pids).toHaveLength(2);
     }).pipe(Effect.provide(testLayer)),
   );
 

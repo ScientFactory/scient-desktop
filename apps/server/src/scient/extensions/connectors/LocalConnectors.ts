@@ -233,6 +233,8 @@ const NO_CREDENTIALS = credentialSet([]);
 /** How a start went that the check reports: what it ran without. */
 export interface CheckedStart extends LocalStart {
   readonly missing: ReadonlyArray<string>;
+  /** Names the key values this start used, for judging its copy by its own keys later. */
+  readonly keyStamp?: string;
 }
 
 export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (options: {
@@ -286,6 +288,10 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
   >();
   const authorizationKey = (connectorId: string, projectId: ProjectId | undefined) =>
     `${connectorId}\u0000${projectId ?? ""}`;
+  /** Each start's key values under an opaque stamp its copy carries; the values stay here. */
+  const startedWith = new Map<string, string>();
+  const MAX_STARTED_WITH = 1_024;
+  let startSequence = 0;
 
   /** Parsed manifests by folder, re-read when the file changes. */
   const manifests = new Map<
@@ -1099,10 +1105,17 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
         values: joined,
         mixed: before !== undefined && (before.mixed || before.values !== joined),
       });
+      const keyStamp = `start-${++startSequence}`;
+      startedWith.set(keyStamp, joined);
+      for (const [oldest] of startedWith) {
+        if (startedWith.size <= MAX_STARTED_WITH) break;
+        startedWith.delete(oldest);
+      }
       return {
         launch,
         credentials: programCredentials(Object.values(built.secrets), session.hide),
         liveCredentials: () => credentialsFor(record.connectorId),
+        keyStamp,
         missing,
         ...(asked === undefined ? {} : { signInGeneration: generation }),
       } satisfies CheckedStart;
@@ -1289,14 +1302,16 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
   });
 
   /**
-   * Whether running copies may keep their keys: checked again whenever Accounts changed since
-   * they started. A key turned off, removed, out of the project's scope or changed returns false.
+   * Whether a copy may keep its keys once Accounts changed: false for a key turned off, removed,
+   * out of scope or changed. `held` (its `keyStamp`, or `"latest"`) judges that copy's own keys;
+   * an unstamped copy returns false while copies with other keys may run, so all restart.
    */
   const stillAuthorized = Effect.fn("LocalConnectors.stillAuthorized")(function* (
     record: ConnectorRecord,
     location:
       | { readonly projectId: ProjectId; readonly scheduledTaskId?: string | undefined }
       | undefined,
+    held?: string,
   ) {
     const local = record.local;
     const signInAccount = local === undefined ? undefined : signInAccountOf(local);
@@ -1310,13 +1325,18 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
     const key = authorizationKey(record.connectorId, location?.projectId);
     const previous = authorized.get(key);
     if (previous === undefined) return true;
+    const own =
+      held === "latest" ? previous.values : held === undefined ? undefined : startedWith.get(held);
     // Older copies may hold a key the newest start replaced: restart them all.
-    if (previous.mixed) {
+    if (own === undefined && previous.mixed) {
       authorized.delete(key);
       return false;
     }
+    const judged = own ?? previous.values;
     const revision = yield* revisionOf;
-    if (revision !== undefined && previous.revision === revision) return true;
+    if (revision !== undefined && previous.revision === revision && judged === previous.values) {
+      return true;
+    }
     // The linked sign-in is held to Accounts' Off switches, scope and existence, like a key.
     if (signInAccount !== undefined && Option.isSome(options.sessions)) {
       const site = yield* signInSiteOf(local);
@@ -1331,7 +1351,7 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
       if (!allowed) return false;
     }
     if (!checksKeys || Option.isNone(options.accounts)) {
-      authorized.set(key, { revision, values: previous.values, mixed: false });
+      authorized.set(key, { revision, values: previous.values, mixed: previous.mixed });
       return true;
     }
     const values: string[] = [];
@@ -1352,8 +1372,11 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
       if (value._tag === "Failure") return false;
       values.push(Redacted.value(value.success));
     }
-    if (values.join("\u0000") !== previous.values) return false;
-    authorized.set(key, { revision, values: previous.values, mixed: false });
+    const current = values.join("\u0000");
+    if (current !== judged) return false;
+    if (current === previous.values) {
+      authorized.set(key, { revision, values: previous.values, mixed: previous.mixed });
+    }
     return true;
   });
 

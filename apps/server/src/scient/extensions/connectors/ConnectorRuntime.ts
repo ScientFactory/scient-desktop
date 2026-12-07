@@ -1192,6 +1192,16 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         epoch: catalogEpoch(record.connectorId),
       })),
     );
+  /** Which keys each running local copy started with, by its session, to judge it by its own. */
+  const copyKeys = new Map<
+    string,
+    {
+      readonly connectorId: string;
+      readonly projectId: string | undefined;
+      readonly keyStamp: string;
+    }
+  >();
+  const MAX_COPY_KEYS = 1_024;
   /** Whether the connector here is still what the stamp says: config, health, catalog and keys. */
   const stampHolds = Effect.fn("ConnectorRuntime.stampHolds")(function* (
     stamp: DiscoveryStamp,
@@ -1206,7 +1216,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     ) {
       return false;
     }
-    return yield* localConnectors.stillAuthorized(record, location);
+    return yield* localConnectors.stillAuthorized(record, location, "latest");
   });
   /**
    * Per start key (connector, location and client handshake): the initialize reply and whole
@@ -1840,26 +1850,64 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     location: ConnectorForwardRequest["location"],
   ) {
     // A key turned off, removed or changed in Accounts stops the copies holding it; the agent's
-    // next request starts a fresh one, which asks Accounts again.
+    // next request starts a fresh one, which asks Accounts again. Each copy is judged by the keys
+    // it started with, so one started with the current keys runs on.
+    const reason = `${record.displayName} restarted because its key or sign-in changed in Accounts.`;
+    const stopStaleCopies = Effect.fn("ConnectorRuntime.stopStaleCopies")(function* (
+      except: string | undefined,
+    ) {
+      for (const [sessionId, copy] of copyKeys) {
+        if (
+          sessionId === except ||
+          copy.connectorId !== record.connectorId ||
+          copy.projectId !== location?.projectId
+        ) {
+          continue;
+        }
+        if (yield* localConnectors.stillAuthorized(record, location, copy.keyStamp)) continue;
+        copyKeys.delete(sessionId);
+        yield* localHost.stopSession(record.connectorId, sessionId, reason).pipe(Effect.ignore);
+      }
+    });
+    const held = request.sessionId === undefined ? undefined : copyKeys.get(request.sessionId);
     if (
       request.sessionId !== undefined &&
-      !(yield* localConnectors.stillAuthorized(record, location))
+      !(yield* localConnectors.stillAuthorized(record, location, held?.keyStamp))
     ) {
       forgetDiscovery(record.connectorId);
-      yield* localHost.stop(
-        record.connectorId,
-        `${record.displayName} restarted because its key or sign-in changed in Accounts.`,
-      );
+      if (held === undefined) yield* localHost.stop(record.connectorId, reason);
+      else yield* stopStaleCopies(undefined);
       // A sign-in that was turned off or removed leaves no session behind.
       if (record.local?.signIn !== undefined && Option.isSome(signInSessions))
         yield* signInSessions.value.remove(record.connectorId);
     }
+    let keyStamp: string | undefined;
     const response = yield* localHost.exchange(
       { connectorId: record.connectorId, displayName: record.displayName },
       request,
-      localConnectors.start(record, record.serverName, location),
+      localConnectors.start(record, record.serverName, location).pipe(
+        Effect.tap((prepared) =>
+          Effect.sync(() => {
+            keyStamp = prepared.keyStamp;
+          }),
+        ),
+      ),
       record.local?.signIn === undefined ? undefined : signInHandler(record, location),
     );
+    const issued = request.sessionId === undefined ? response.headers.get("mcp-session-id") : null;
+    if (issued !== null && keyStamp !== undefined) {
+      copyKeys.set(issued, {
+        connectorId: record.connectorId,
+        projectId: location?.projectId,
+        keyStamp,
+      });
+      for (const [oldest] of copyKeys) {
+        if (copyKeys.size <= MAX_COPY_KEYS) break;
+        copyKeys.delete(oldest);
+      }
+      // A copy started with new keys: the ones still holding the replaced keys stop now.
+      yield* stopStaleCopies(issued);
+    }
     return {
       type: "response",
       response,
@@ -1909,6 +1957,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       : Effect.sync(() => {
           initializeReplies.delete(sessionId);
           unansweredServerRequests.delete(sessionId);
+          copyKeys.delete(sessionId);
         }).pipe(
           Effect.andThen(localHost.stopSession(record.connectorId, sessionId, reason)),
           Effect.ignore,
