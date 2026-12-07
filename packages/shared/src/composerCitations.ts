@@ -8,7 +8,6 @@ import {
   type ComposerCitation,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import * as Option from "effect/Option";
 import {
   assistantCitationLabel,
   collectAssistantCitations,
@@ -16,61 +15,39 @@ import {
   parseAssistantCitationHref,
   serializeAssistantCitation,
 } from "./assistantCitations.ts";
+import { citationLinkCodec } from "./citationLink.ts";
 import {
-  COMPUTE_CITATION_LINK,
   COMPUTE_CITATION_PROVIDER_NOTE,
   computeCitationForProvider,
   computeCitationLabel,
+  computeCitationLink,
   parseComputeCitationHref,
   serializeComputeCitation,
 } from "./computeCitations.ts";
 import {
-  OFFICE_CITATION_LINK,
   OFFICE_CITATION_PROVIDER_NOTE,
   officeCitationForProvider,
   officeCitationLabel,
+  officeCitationLink,
   parseOfficeCitationHref,
   serializeOfficeCitation,
 } from "./officeCitations.ts";
 import {
-  PDF_CITATION_LINK,
   PDF_CITATION_PROVIDER_NOTE,
   parsePdfCitationHref,
   pdfCitationForProvider,
   pdfCitationLabel,
+  pdfCitationLink,
   serializePdfCitation,
 } from "./pdfCitations.ts";
 
 export const FILE_CITATION_PROTOCOL = "scient-file-citation";
-const PREFIX = `${FILE_CITATION_PROTOCOL}://v1/`;
-const MAX_HREF_LENGTH = 240_000;
-// Generated URLs encode parentheses. Reject raw opening parentheses too so a
-// run of unfinished link prefixes cannot repeatedly scan the entire prompt.
-const FILE_LINK = /\[File quote\]\((scient-file-citation:\/\/v1\/[^\s()]{1,240000})\)/g;
-const decodeFile = Schema.decodeUnknownOption(FileCitation);
-
-export function parseFileCitationHref(href: string): FileCitation | null {
-  if (!href.startsWith(PREFIX) || href.length > MAX_HREF_LENGTH) return null;
-  try {
-    const url = new URL(href);
-    if (
-      url.origin !== "null" ||
-      url.protocol !== `${FILE_CITATION_PROTOCOL}:` ||
-      url.hostname !== "v1" ||
-      url.pathname !== "/" ||
-      url.hash ||
-      url.port ||
-      url.username ||
-      url.password ||
-      url.searchParams.size !== 1 ||
-      !url.searchParams.has("data")
-    )
-      return null;
-    return Option.getOrNull(decodeFile(JSON.parse(url.searchParams.get("data")!)));
-  } catch {
-    return null;
-  }
-}
+const fileCitationLink = citationLinkCodec(
+  FILE_CITATION_PROTOCOL,
+  "File",
+  Schema.decodeUnknownOption(FileCitation),
+);
+export const { format: formatFileCitationHref, parse: parseFileCitationHref } = fileCitationLink;
 
 /** Visible quote-chip label, shared by rendering and conversation search. */
 export function composerCitationLabel(citation: ComposerCitation): string {
@@ -99,11 +76,7 @@ export function serializeComposerCitation(citation: ComposerCitation): string {
   if (isComputeCitation(citation)) return serializeComputeCitation(citation);
   if (isOfficeCitation(citation)) return serializeOfficeCitation(citation);
   if (!isFileCitation(citation)) return serializeAssistantCitation(citation);
-  return `[File quote](${formatFileCitationHref(citation)})`;
-}
-
-export function formatFileCitationHref(citation: FileCitation): string {
-  return `${PREFIX}?${new URLSearchParams({ data: JSON.stringify(citation) })}`;
+  return fileCitationLink.serialize(citation);
 }
 
 export function withComposerCitationComment(
@@ -115,48 +88,25 @@ export function withComposerCitationComment(
   return trimmed ? { ...source, comment: trimmed } : source;
 }
 
+const QUOTE_LINKS: readonly {
+  readonly link: RegExp;
+  readonly parse: (href: string) => ComposerCitation | null;
+}[] = [fileCitationLink, pdfCitationLink, computeCitationLink, officeCitationLink];
+
 export function collectComposerCitations(text: string) {
   const matches: { citation: ComposerCitation; source: string; start: number; end: number }[] =
     collectAssistantCitations(text);
-  for (const match of text.matchAll(FILE_LINK)) {
-    const citation = parseFileCitationHref(match[1]!);
-    if (citation)
-      matches.push({
-        citation,
-        source: match[0],
-        start: match.index,
-        end: match.index + match[0].length,
-      });
-  }
-  for (const match of text.matchAll(PDF_CITATION_LINK)) {
-    const citation = parsePdfCitationHref(match[1]!);
-    if (citation)
-      matches.push({
-        citation,
-        source: match[0],
-        start: match.index,
-        end: match.index + match[0].length,
-      });
-  }
-  for (const match of text.matchAll(COMPUTE_CITATION_LINK)) {
-    const citation = parseComputeCitationHref(match[1]!);
-    if (citation)
-      matches.push({
-        citation,
-        source: match[0],
-        start: match.index,
-        end: match.index + match[0].length,
-      });
-  }
-  for (const match of text.matchAll(OFFICE_CITATION_LINK)) {
-    const citation = parseOfficeCitationHref(match[1]!);
-    if (citation)
-      matches.push({
-        citation,
-        source: match[0],
-        start: match.index,
-        end: match.index + match[0].length,
-      });
+  for (const { link, parse } of QUOTE_LINKS) {
+    for (const match of text.matchAll(link)) {
+      const citation = parse(match[1]!);
+      if (citation)
+        matches.push({
+          citation,
+          source: match[0],
+          start: match.index,
+          end: match.index + match[0].length,
+        });
+    }
   }
   return matches.sort((a, b) => a.start - b.start);
 }
