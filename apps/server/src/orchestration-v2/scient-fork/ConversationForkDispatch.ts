@@ -13,7 +13,6 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
-  type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadProjection,
   type ScientConversationFork,
   type ThreadId,
@@ -49,6 +48,7 @@ import type {
   ConversationForkService,
   ThreadForkV2Command,
 } from "./ConversationForkService.ts";
+import type { Emit, MapDispatchError } from "./DispatchDeps.ts";
 import type { ForkHistoryEntry } from "./ForkHistory.ts";
 
 /** A running turn's unsaved text, captured before the fork took its thread locks. */
@@ -75,17 +75,6 @@ export interface ConversationForkCommitPlan {
 const isForkRefusal = Schema.is(
   Schema.Union([OrchestrationDispatchCommandError, ProviderTextSnapshotError]),
 );
-
-type Emit = (
-  events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
-  command: OrchestrationV2ServerCommand,
-) => <Event extends OrchestrationV2DomainEvent>(
-  event: Omit<Event, "id">,
-) => Effect.Effect<Event, OrchestratorDispatchError>;
-
-type MapDispatchError = (
-  command: OrchestrationV2ServerCommand,
-) => <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, OrchestratorDispatchError, R>;
 
 /** The fork's T3 thread with Scient's frozen facts in place of the live source link. */
 function withFrozenFacts(input: {
