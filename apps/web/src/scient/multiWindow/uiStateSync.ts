@@ -81,16 +81,15 @@ export function createUiStateWindowSync(options: {
       return null;
     }
   };
-  const readStored = (): UiState | null => {
+  const parseStored = (raw: string | null): UiState | null => {
     try {
-      const raw = readRaw();
       return raw ? options.parse(JSON.parse(raw) as PersistedUiState) : null;
     } catch {
       return null;
     }
   };
   const sync = createCrossWindowStateSync<UiState>({
-    read: readStored,
+    read: () => parseStored(readRaw()),
     merge: (local, synced, stored) =>
       mergeUiState(
         local,
@@ -112,10 +111,11 @@ export function createUiStateWindowSync(options: {
       const local = pickUiState(state);
       const before = readRaw();
       options.persist(sync.mergeForWrite(local));
+      const after = readRaw();
       // `persist` swallows write errors (a full quota); a failed write leaves storage as it was.
-      if (readRaw() !== before) sync.didWrite(local);
+      if (after !== before) sync.didWrite(local);
       // Storage can already hold this window's choice, so the bytes need not change.
-      if (sameJson(readStored()?.sidebarProjectScopeKeys, local.sidebarProjectScopeKeys)) {
+      if (sameJson(parseStored(after)?.sidebarProjectScopeKeys, local.sidebarProjectScopeKeys)) {
         ownScope = local.sidebarProjectScopeKeys;
       }
     },
