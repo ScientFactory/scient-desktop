@@ -1512,6 +1512,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["connectors remote mcp server oauth sign in api key token linear notion"],
   },
   {
+    id: "extensions-recently-removed",
+    title: msg("Recently removed connectors"),
+    to: "/settings/extensions",
+    searchTerms: ["undo removed connector deleted bring back restore"],
+  },
+  {
     id: "extensions-scient-plugins",
     title: msg("Scient plugins"),
     to: "/settings/extensions",

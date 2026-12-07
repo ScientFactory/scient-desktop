@@ -540,7 +540,16 @@ const callbackOrigin = Effect.gen(function* () {
   return loopback ? `http://127.0.0.1:${config.value.port}` : undefined;
 });
 
-export type ControlAction = "on" | "off" | "restart" | "sign-in";
+export type ControlAction = "on" | "off" | "restart" | "sign-in" | "remove";
+
+/** Whether the caller's project receives it, the rule delivery uses; any project when unknown. */
+const forThisProject = (
+  summary: Pick<ConnectorSummary, "availability">,
+  location: ConnectorLocation | undefined,
+) =>
+  location === undefined ||
+  summary.availability.type === "all-projects" ||
+  (location.projectId != null && summary.availability.projectIds.includes(location.projectId));
 
 /**
  * Turns a connector on or off, restarts a local one, or opens a sign-in for the user to finish:
@@ -558,6 +567,11 @@ export const controlConnector = Effect.fn("ConnectorAgentControl.control")(funct
       const summary = yield* requireSummary(input.connector);
       if (!forThisAgent(summary, location?.providerInstanceId))
         return yield* invalid(notForThisAgent(input.connector));
+      // SCIENT-FORK: plan review fix 11 (2026-12-07): changes stay within the chat's project.
+      if (!forThisProject(summary, location))
+        return yield* invalid(
+          `${input.connector} isn't available in this chat's project, so it can't be changed from here. The user can change it in Settings → Extensions.`,
+        );
       const name = summary.displayName;
       const server = summary.serverName;
       const now = Effect.map(
@@ -584,6 +598,14 @@ export const controlConnector = Effect.fn("ConnectorAgentControl.control")(funct
               ? `${name} is off. Agents stop getting it from the user's next message.`
               : `${name} is on. ${nextStep(current, agentStatusOf(current))}`,
           );
+        }
+        case "remove": {
+          yield* runtime.remove({ connectorId: summary.connectorId, removedBy: "agent" });
+          return {
+            connector: server,
+            status: "off" as const,
+            message: `${name} is removed. Agents stop getting it from the user's next message. The user can bring it back${summary.local === undefined ? ", with its sign-in or key," : ""} for 30 days from Recently removed in Settings → Extensions.`,
+          };
         }
         case "restart": {
           if (summary.local === undefined)

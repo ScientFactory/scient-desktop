@@ -264,6 +264,7 @@ export const makeExtensionsRpcHandlers = ({
         const iconUrl = icons.get(connector.url);
         return iconUrl === undefined ? connector : { ...connector, iconUrl };
       }),
+      ...(connectors.removed === undefined ? {} : { removed: connectors.removed }),
       providerSupport: connectorProviderSupport(providers),
       plugins: plugins.plugins,
       diagnostics: [...connectors.diagnostics, ...plugins.diagnostics],

@@ -467,12 +467,12 @@ const connectorControl = metadata(
     // A restart starts the connector once, with only what the chat's project may use.
     dependencies: connectorDependencies,
     description:
-      "Turn a connector on or off, restart a local one, or sign in: a hosted connector's sign-in opens in this chat's browser as the user's own tab, which your preview tools don't see, for them to finish. Removing stays the user's.",
+      "Turn a connector on or off, restart a local one, sign in, or remove it. A hosted connector's sign-in opens in this chat's browser as the user's own tab, which your preview tools don't see, for them to finish. remove: the user can bring it back, with its sign-in or key, for 30 days from Settings → Extensions.",
     parameters: Schema.Struct({
       connector: TrimmedNonEmptyString.check(Schema.isMaxLength(120)).annotate({
         description: "Its MCP server name.",
       }),
-      action: Schema.Literals(["on", "off", "restart", "sign-in"]),
+      action: Schema.Literals(["on", "off", "restart", "sign-in", "remove"]),
     }),
     success: Schema.Struct({
       connector: Schema.String,

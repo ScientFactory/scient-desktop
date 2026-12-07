@@ -338,7 +338,9 @@ backed by the credential port, following MCP authorization 2025-11-25:
    upstream 401, `invalid_grant`/`invalid_client`/`unauthorized_client` mark
    `needs-auth`; transient failures keep the connection. Rotated refresh tokens
    are kept in memory if persisting fails.
-7. Disconnect commits removal first, then best-effort RFC 7009 revocation.
+7. Disconnect commits removal first. The person's or an agent's removal keeps the grant for
+   Undo (see Removed connectors); plugin uninstall and a failed authoring rollback revoke at once,
+   best-effort under RFC 7009.
 
 **Redirect URI (local and remote).** The callback is served by the Scient server
 at `<origin>/oauth/connectors/callback`, where `<origin>` is the server origin
@@ -513,6 +515,24 @@ before they are acknowledged; a sync failure fails the operation, and only
 platforms that cannot sync a directory (Windows) skip that step. A removal also
 purges preserved duplicate entries with the same id so they never become live
 after a restart.
+
+### Removed connectors
+
+Decision 9: the person's and agents' removals keep the connector for 30 days. The removal and its
+`removed` entry (the record, `removedAt`, `removedBy`) commit in one write, so the connector's own
+vault entry is never orphaned; Accounts and Source Control credentials were never its to delete.
+The fence above still applies at once: sign-ins, streams and delivery end with the removal. Undo
+(`extensions.connectors.undo`) checks the deadline itself, under the lifecycle lock, refuses a
+destination connected again since (no newer install is overwritten) and a plugin that is off,
+then restores the record with its on/off state, a new `authRevision` and no session from before.
+Its status is what its stored sign-in or key still supports. The sweep runs at startup and daily:
+under the same lock it marks the entry `cleanup: "pending"`, deletes the vault entry, revokes the
+OAuth session best-effort unless the same service is connected again (some services end the whole
+grant), then drops the entry. A failed delete leaves it pending for the next sweep, and Undo of a
+pending entry finishes the cleanup instead. Plugin uninstall cleans up that plugin's entries at
+once. Older builds ignore `removed`; a downgraded build that saves the file drops it, leaving the
+vault entries unreferenced. A local connector's entry lists it; its folder comes back from
+connector history as before.
 
 ### Grants and delivery
 
@@ -787,12 +807,13 @@ connectors alike through the calls the Extensions page makes:
   the key becomes an Accounts key bound to the connector, the app's client ID and secret go to
   the connector; nothing passes through the chat. Entries that need an address or GitHub's
   Source Control account are refused with that reason. A local add records `changedBy: agent`.
-- `scient_connector_control {connector, action}`: `on`/`off` and `restart` through
-  `connectors.update`; `sign-in` for a hosted OAuth connector starts `startSignIn` with Scient's
+- `scient_connector_control {connector, action}`: refused for a connector the chat's project
+  doesn't receive (delivery's rule). `on`/`off` and `restart` through `connectors.update`;
+  `remove` through `connectors.remove` as the agent's (Removed connectors); `sign-in` for a hosted OAuth connector starts `startSignIn` with Scient's
   own loopback origin and opens the authorization page as the user's own tab in the chat's
   browser (no agent holds it, so there is nothing to take over), or returns the link when the
   chat has no browser. A local connector's sign-in points
-  at `scient_account_sign_in` with its linked account. Removing stays the user's.
+  at `scient_account_sign_in` with its linked account.
 
 `scient_connector_check {connector, calls?}` without a folder runs `connectors.test` on the
 installed connector, hosted ones too, with the chat's project, so a sign-in or key scoped to another

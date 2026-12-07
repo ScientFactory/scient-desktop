@@ -23,6 +23,7 @@ import {
   ThreadId,
   VaultSecretRef,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -2773,7 +2774,7 @@ describe("connector token lifecycle", () => {
 });
 
 describe("connector disconnect", () => {
-  it.live("stops forwarding as soon as the connector is removed and revokes its grant", () =>
+  it.live("stops forwarding as soon as the connector is removed; its grant waits for Undo", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       const connectorId = yield* harness.connectSecure();
@@ -2783,7 +2784,8 @@ describe("connector disconnect", () => {
       expect(response.status).toBe(200);
       expect(yield* readJson(response)).toMatchObject({ id: 9, error: { code: -32001 } });
       expect(vendor.upstream).toHaveLength(calls);
-      expect(yield* connectorSecrets(harness.config)).toEqual([]);
+      expect(yield* connectorSecrets(harness.config)).toHaveLength(1);
+      expect(vendor.revocations).toEqual([]);
     }).pipe(Effect.provide(testLayer)),
   );
 
@@ -3114,7 +3116,8 @@ describe("connector disconnect", () => {
       const response = yield* Fiber.join(inFlight);
       expect(yield* readJson(response)).toMatchObject({ id: 1, error: { code: -32001 } });
       expect(vendor.upstream).toHaveLength(calls);
-      expect(yield* connectorSecrets(harness.config)).toEqual([]);
+      // The sign-in from before the removal stays for Undo; the refresh's result is not kept.
+      expect(yield* connectorSecrets(harness.config)).toHaveLength(1);
       expect((yield* harness.runtime.list()).connectors).toEqual([]);
     }).pipe(Effect.provide(testLayer)),
   );
@@ -4787,6 +4790,57 @@ describe("connectors agents run", () => {
         agent(controlConnector({ connector: "Echo", action: "sign-in" }, noBrowser)),
       );
       expect(local.message).toContain("scient_connector_setup");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  // SCIENT-FORK: Decision 9 (2026-12-07): agents remove connectors; the person can undo it.
+  it.live("removes a connector for an agent in its project, which the person can undo", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const connectorId = yield* harness.connectSecure();
+      yield* harness.runtime.update({
+        connectorId,
+        availability: { type: "projects", projectIds: [PROJECT] },
+      });
+      const agent = <A, E>(effect: Effect.Effect<A, E>) =>
+        effect.pipe(Effect.provideService(ConnectorRuntime, harness.runtime));
+      const remove = (projectId: ProjectId) =>
+        agent(
+          controlConnector({ connector: "Vendor", action: "remove" }, noBrowser, {
+            projectId,
+            worktreePath: null,
+          }),
+        );
+
+      // Another project's chat changes nothing of it.
+      for (const action of ["off", "remove"] as const) {
+        const refused = yield* Effect.flip(
+          agent(
+            controlConnector({ connector: "Vendor", action }, noBrowser, {
+              projectId: OTHER_PROJECT,
+              worktreePath: null,
+            }),
+          ),
+        );
+        expect(refused.message).toContain("isn't available in this chat's project");
+      }
+      expect((yield* harness.runtime.list()).connectors).toHaveLength(1);
+
+      const removed = yield* remove(PROJECT);
+      expect(removed).toMatchObject({ status: "off" });
+      expect(removed.message).toContain("bring it back, with its sign-in or key, for 30 days");
+      const listed = yield* harness.runtime.list();
+      expect(listed.connectors).toEqual([]);
+      expect(listed.removed).toMatchObject([{ connectorId, removedBy: "agent" }]);
+
+      yield* harness.runtime.undo({ connectorId });
+      expect((yield* harness.runtime.list()).connectors).toMatchObject([
+        { connectorId, status: "connected", enabled: true },
+      ]);
+      expect(yield* readJson(yield* harness.proxy(connectorId, toolCall(1)))).toMatchObject({
+        id: 1,
+        result: {},
+      });
     }).pipe(Effect.provide(testLayer)),
   );
 
@@ -7727,3 +7781,181 @@ describe("same-origin connector moves", () => {
   );
 });
 // SCIENT-FORK:END
+
+// SCIENT-FORK: Decision 9 (2026-12-07): removals keep the credential and sign-in for 30 days.
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** Runs `effect` on the real clock moved `days` ahead, as if that long had passed. */
+const daysLater =
+  (days: number) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.clockWith((real) => {
+      const ms = days * DAY_MS;
+      const ns = BigInt(Math.round(ms)) * 1_000_000n;
+      const shifted: Clock.Clock = {
+        currentTimeMillisUnsafe: () => real.currentTimeMillisUnsafe() + ms,
+        currentTimeMillis: Effect.map(real.currentTimeMillis, (now) => now + ms),
+        currentTimeNanosUnsafe: () => real.currentTimeNanosUnsafe() + ns,
+        currentTimeNanos: Effect.map(real.currentTimeNanos, (now) => now + ns),
+        monotonicTimeNanosUnsafe: () => real.monotonicTimeNanosUnsafe(),
+        monotonicTimeNanos: real.monotonicTimeNanos,
+        sleep: (duration) => real.sleep(duration),
+      };
+      return effect.pipe(Effect.provideService(Clock.Clock, shifted));
+    });
+
+describe("kept removals", () => {
+  const sweep = (runtime: { readonly sweepRemoved?: () => Effect.Effect<void> }) =>
+    runtime.sweepRemoved!();
+  /** Both of a session's tokens revoked: refresh, then access. */
+  const revoked = () => {
+    const done = Promise.withResolvers<void>();
+    vendor.revoked = () => {
+      if (vendor.revocations.length >= 2) done.resolve();
+    };
+    return Effect.promise(() => done.promise);
+  };
+
+  it.live("Undo on day 29 brings it back signed in, after a restart too", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const connectorId = yield* harness.connectSecure();
+      yield* harness.runtime.update({ connectorId, enabled: false });
+      const before = (yield* harness.runtime.list()).connectors[0]!.authRevision;
+      yield* harness.runtime.remove({ connectorId, removedBy: "agent" });
+      const listed = yield* harness.runtime.list();
+      expect(listed.connectors).toEqual([]);
+      expect(listed.removed).toMatchObject([
+        { connectorId, displayName: "Vendor", kind: "hosted", removedBy: "agent" },
+      ]);
+
+      // A restart keeps it, and a sweep before the window ends leaves it alone.
+      const reopened = yield* makeConnectorRuntime({ stateDir: harness.config.stateDir });
+      yield* sweep(reopened).pipe(daysLater(29));
+      expect((yield* reopened.list()).removed).toHaveLength(1);
+      expect(yield* connectorSecrets(harness.config)).toHaveLength(1);
+
+      yield* harness.runtime.undo({ connectorId }).pipe(daysLater(29));
+      const [back] = (yield* harness.runtime.list()).connectors;
+      // Its sign-in and its off switch come back; a new revision ends sessions from before.
+      expect(back).toMatchObject({ connectorId, status: "connected", enabled: false });
+      expect(back!.authRevision).toBe(before + 1);
+      expect((yield* harness.runtime.list()).removed).toEqual([]);
+      yield* harness.runtime.update({ connectorId, enabled: true });
+      expect(yield* readJson(yield* harness.proxy(connectorId, toolCall(1)))).toMatchObject({
+        id: 1,
+        result: {},
+      });
+      expect(vendor.revocations).toEqual([]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("at 30 days the credential is deleted and the grant revoked, once", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const connectorId = yield* harness.connectSecure();
+      yield* harness.runtime.remove({ connectorId });
+      const revocation = revoked();
+      // Undo checks the deadline itself: the daily sweep may not have run yet.
+      const refused = yield* Effect.flip(harness.runtime.undo({ connectorId }).pipe(daysLater(30)));
+      expect(refused.message).toContain("over 30 days ago");
+      expect(yield* connectorSecrets(harness.config)).toEqual([]);
+      yield* revocation;
+      expect(vendor.revocations[0]).toBe("vendor-refresh-token-1");
+      const sent = vendor.revocations.length;
+      expect((yield* harness.runtime.list()).removed).toEqual([]);
+
+      yield* sweep(harness.runtime).pipe(daysLater(31));
+      yield* sweep(harness.runtime).pipe(daysLater(31));
+      expect(vendor.revocations).toHaveLength(sent);
+      const written = JSON.parse(
+        yield* Effect.promise(() => NodeFSP.readFile(harness.statePath, "utf8")),
+      );
+      expect(written.removed).toBeUndefined();
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("a cleanup that could not finish stays pending and is never undone", () =>
+    Effect.gen(function* () {
+      let failRemove = true;
+      const harness = yield* makeHarness({
+        wrapCredentials: (store) => ({
+          ...store,
+          remove: (ref) =>
+            failRemove
+              ? Effect.fail(new ExtensionsError({ reason: "state-unavailable", message: "x" }))
+              : store.remove(ref),
+        }),
+      });
+      const connectorId = yield* harness.connectSecure();
+      yield* harness.runtime.remove({ connectorId });
+      yield* sweep(harness.runtime).pipe(daysLater(31));
+      expect(yield* connectorSecrets(harness.config)).toHaveLength(1);
+      const written = JSON.parse(
+        yield* Effect.promise(() => NodeFSP.readFile(harness.statePath, "utf8")),
+      );
+      expect(written.removed).toMatchObject([{ cleanup: "pending" }]);
+      expect((yield* harness.runtime.list()).removed).toEqual([]);
+
+      failRemove = false;
+      // Past its window either way: Undo finishes the cleanup instead.
+      expect(
+        (yield* Effect.flip(harness.runtime.undo({ connectorId }).pipe(daysLater(31)))).message,
+      ).toContain("over 30 days ago");
+      expect(yield* connectorSecrets(harness.config)).toEqual([]);
+      expect((yield* harness.runtime.list()).connectors).toEqual([]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("Undo waits for a cleanup that has begun and then refuses", () =>
+    Effect.gen(function* () {
+      const arrived = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const harness = yield* makeHarness({
+        wrapCredentials: (store) => ({
+          ...store,
+          remove: (ref) =>
+            Effect.promise(async () => {
+              arrived.resolve();
+              await release.promise;
+            }).pipe(Effect.andThen(store.remove(ref))),
+        }),
+      });
+      const connectorId = yield* harness.connectSecure();
+      yield* harness.runtime.remove({ connectorId });
+      const sweeping = yield* sweep(harness.runtime).pipe(daysLater(31), Effect.forkScoped);
+      yield* Effect.promise(() => arrived.promise);
+      // The window has not ended for this Undo's clock, but cleanup holds the connector.
+      const undoing = yield* harness.runtime
+        .undo({ connectorId })
+        .pipe(daysLater(29), Effect.flip, Effect.forkScoped);
+      release.resolve();
+      yield* Fiber.join(sweeping);
+      expect((yield* Fiber.join(undoing)).reason).toBe("not-found");
+      expect((yield* harness.runtime.list()).connectors).toEqual([]);
+      expect(yield* connectorSecrets(harness.config)).toEqual([]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("a newer connection to the same service keeps its sign-in and its grant", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const first = yield* harness.connectSecure();
+      yield* harness.runtime.remove({ connectorId: first });
+      const second = yield* harness.connectSecure();
+      expect(yield* connectorSecrets(harness.config)).toHaveLength(2);
+
+      // Undo never brings the old one back over the new one.
+      const refused = yield* Effect.flip(harness.runtime.undo({ connectorId: first }));
+      expect(refused.message).toContain("already connected");
+      expect((yield* harness.runtime.list()).removed).toHaveLength(1);
+
+      yield* sweep(harness.runtime).pipe(daysLater(31));
+      expect(yield* connectorSecrets(harness.config)).toHaveLength(1);
+      expect(vendor.revocations).toEqual([]);
+      expect(yield* readJson(yield* harness.proxy(second, toolCall(2)))).toMatchObject({
+        id: 2,
+        result: {},
+      });
+    }).pipe(Effect.provide(testLayer)),
+  );
+});

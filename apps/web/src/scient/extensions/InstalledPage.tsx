@@ -1,6 +1,7 @@
 import type {
   McpServerConfig,
   ProviderInstanceId,
+  RemovedConnectorSummary,
   ScientPluginSummary,
   ServerProviderMcpServer,
 } from "@t3tools/contracts";
@@ -12,7 +13,7 @@ import { useMcpServerDialog } from "../../components/settings/McpServerDialog";
 import { SettingsSearchTarget } from "../../components/settings/settingsLayout";
 import type { SettingsSearchItemId } from "../../components/settings/settingsSearch";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { actOnProviderPlugin } from "./extensionsState";
+import { actOnProviderPlugin, undoConnector } from "./extensionsState";
 import { openAuthorizationPage } from "./openAuthorizationPage";
 import { Button } from "../../components/ui/button";
 import { NativeSelect } from "../../components/ui/select";
@@ -36,7 +37,7 @@ import {
   useExtensionsEnvironment,
   useRememberListPage,
 } from "./ExtensionsPage";
-import { ExtensionTable } from "./ExtensionRow";
+import { ExtensionRow, ExtensionTable } from "./ExtensionRow";
 import {
   collectProviderExtensionGroups,
   connectorsReach,
@@ -352,6 +353,63 @@ function YoursTable({
   );
 }
 
+const REMOVED_DATE_FORMAT = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+
+// SCIENT-FORK: Decision 9 (2026-12-07): removals by the person or an agent stay undoable here.
+/** Connectors removed in the last 30 days, the person's or an agent's, each with its Undo. */
+function RecentlyRemoved({
+  removed,
+  canWrite,
+}: {
+  readonly removed: ReadonlyArray<RemovedConnectorSummary>;
+  readonly canWrite: boolean;
+}) {
+  const gt = useGT();
+  const { environmentId } = useExtensionsEnvironment();
+  const undo = useAtomCommand(undoConnector, { reportFailure: true });
+  const [pending, setPending] = useState<string | null>(null);
+  return (
+    <ExtensionsSection
+      id={"extensions-recently-removed" satisfies SettingsSearchItemId}
+      title={gt`Recently removed`}
+    >
+      <ul aria-label={gt`Recently removed`} className="grid gap-1">
+        {removed.map((entry) => {
+          const on = REMOVED_DATE_FORMAT.format(Date.parse(entry.removedAt));
+          const until = REMOVED_DATE_FORMAT.format(Date.parse(entry.expiresAt));
+          return (
+            <ExtensionRow
+              key={entry.connectorId}
+              target={null}
+              name={entry.displayName}
+              tagline={
+                entry.removedBy === "agent"
+                  ? gt`Removed by an agent on ${{ on }}. You can bring it back until ${{ until }}.`
+                  : gt`Removed on ${{ on }}. You can bring it back until ${{ until }}.`
+              }
+              trailing={
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={!canWrite || pending !== null}
+                  onClick={() => {
+                    setPending(entry.connectorId);
+                    void undo({ environmentId, input: { connectorId: entry.connectorId } }).finally(
+                      () => setPending(null),
+                    );
+                  }}
+                >
+                  {pending === entry.connectorId ? gt`Bringing back…` : gt`Undo`}
+                </Button>
+              }
+            />
+          );
+        })}
+      </ul>
+    </ExtensionsSection>
+  );
+}
+
 const CHATGPT_APPS_PAGE = "https://chatgpt.com/apps";
 const CLAUDE_CONNECTORS_PAGE = "https://claude.ai/customize/connectors";
 
@@ -442,6 +500,9 @@ function Installed({ kind }: { readonly kind: ExtensionKind | undefined }) {
           curated={curated}
           plugins={plugins}
         />
+      ) : null}
+      {showsKind(kind, "plugins") && (inventory?.removed?.length ?? 0) > 0 ? (
+        <RecentlyRemoved removed={inventory?.removed ?? []} canWrite={canWrite} />
       ) : null}
 
       {showsKind(kind, "skills") ? (

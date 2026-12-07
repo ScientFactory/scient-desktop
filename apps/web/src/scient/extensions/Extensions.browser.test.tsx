@@ -2379,7 +2379,7 @@ describe("Detail pages", () => {
     expect(fixture.section("Projects").textContent).toContain("Loading projects…");
   });
 
-  it("removes a connector only after confirmation", async () => {
+  it("asks before removing a connector when its server deletes it at once", async () => {
     await using fixture = setup();
     state.confirm.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     state.commands.remove.mockResolvedValue({ _tag: "Success", value: inventory() });
@@ -2390,6 +2390,50 @@ describe("Detail pages", () => {
     expect(state.commands.remove).toHaveBeenCalledExactlyOnceWith({
       environmentId: "local",
       input: { connectorId: LINEAR },
+    });
+  });
+
+  // SCIENT-FORK: Decision 9 (2026-12-07): a server that lists removals keeps them for Undo.
+  it("removes without asking where the server keeps removals, and lists them with Undo", async () => {
+    await using fixture = setup();
+    state.inventory = inventory({ removed: [] });
+    state.commands.remove.mockResolvedValue({ _tag: "Success", value: inventory({ removed: [] }) });
+    state.commands.undo.mockResolvedValue({ _tag: "Success", value: inventory({ removed: [] }) });
+    await fixture.render(<ConnectorDetailPage connectorId="con_linear0001" />);
+    await userEvent.click(buttonIn(fixture.header(), "Remove")!);
+    expect(state.confirm).not.toHaveBeenCalled();
+    expect(state.commands.remove).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "local",
+      input: { connectorId: LINEAR },
+    });
+    expect(state.toast.mock.calls.at(-1)?.[0]).toMatchObject({
+      title: "Removed Linear",
+      actionProps: { children: "Undo" },
+    });
+
+    const notion = ConnectorId.make("con_notion0001");
+    state.inventory = inventory({
+      connectors: [],
+      removed: [
+        {
+          connectorId: notion,
+          displayName: "Notion",
+          serverName: "notion",
+          kind: "hosted",
+          removedAt: "2026-12-01T10:00:00.000Z",
+          expiresAt: "2026-12-31T10:00:00.000Z",
+          removedBy: "agent",
+        },
+      ],
+    });
+    await fixture.render(<InstalledPage />);
+    const row = fixture.row("Notion");
+    expect(row.textContent).toContain("Removed by an agent on");
+    expect(row.textContent).toContain("You can bring it back until");
+    await userEvent.click(buttonIn(row, "Undo")!);
+    expect(state.commands.undo).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "local",
+      input: { connectorId: notion },
     });
   });
 

@@ -128,6 +128,19 @@ export const ConnectorRecord = Schema.Struct({
 });
 export type ConnectorRecord = typeof ConnectorRecord.Type;
 
+/**
+ * A connector the person or an agent removed, kept for Undo. Its credential stays in the vault,
+ * referenced by `record`, until the window ends and the sweep deletes it.
+ */
+export const RemovedConnectorRecord = Schema.Struct({
+  record: ConnectorRecord,
+  removedAt: IsoDateTime,
+  removedBy: Schema.Literals(["you", "agent"]),
+  /** The window ended and its cleanup began; it can no longer be brought back. */
+  cleanup: Schema.optional(Schema.Literal("pending")),
+});
+export type RemovedConnectorRecord = typeof RemovedConnectorRecord.Type;
+
 const STATE_FORMAT_VERSION = 2;
 
 const PersistedFile = Schema.Struct({
@@ -135,6 +148,8 @@ const PersistedFile = Schema.Struct({
   connectors: Schema.Array(Schema.Unknown),
   /** The user removed GitHub, so Source Control's account is not connected again on its own. */
   githubFromSourceControlDeclined: Schema.optionalKey(Schema.Boolean),
+  /** Older builds ignore it, so the removed connectors' credentials stay until this build sweeps. */
+  removed: Schema.optionalKey(Schema.Array(Schema.Unknown)),
 });
 /** Format 1: `projectPolicy` on each connector plus per-project selection records. */
 const PersistedFileV1 = Schema.Struct({
@@ -152,6 +167,8 @@ const decodeFile = Schema.decodeUnknownExit(
   Schema.fromJsonString(Schema.Union([PersistedFile, PersistedFileV1])),
 );
 const decodeRecord = Schema.decodeUnknownExit(ConnectorRecord);
+const decodeRemoved = Schema.decodeUnknownExit(RemovedConnectorRecord);
+const encodeRemoved = Schema.encodeSync(RemovedConnectorRecord);
 const decodeLegacySelection = Schema.decodeUnknownExit(LegacySelection);
 const encodeRecord = Schema.encodeSync(ConnectorRecord);
 
@@ -192,6 +209,8 @@ export interface ConnectorStateData {
   readonly connectors: ReadonlyArray<ConnectorRecord>;
   /** Until the user adds GitHub again, Source Control's account is never connected on its own. */
   readonly githubFromSourceControlDeclined: boolean;
+  /** Removed connectors within their Undo window; a transform that omits it keeps the current list. */
+  readonly removed?: ReadonlyArray<RemovedConnectorRecord>;
 }
 
 export interface ConnectorStateSnapshot extends ConnectorStateData {
@@ -201,7 +220,10 @@ export interface ConnectorStateSnapshot extends ConnectorStateData {
 }
 
 interface LoadedState extends ConnectorStateSnapshot {
+  readonly removed: ReadonlyArray<RemovedConnectorRecord>;
   readonly unreadableConnectors: ReadonlyArray<unknown>;
+  /** Removed entries this build cannot read, kept verbatim. */
+  readonly unreadableRemoved: ReadonlyArray<unknown>;
   /** Loaded from an older format; saved in the current one right after loading. */
   readonly migrated: boolean;
 }
@@ -224,7 +246,9 @@ const isNodeError = (error: unknown, code: string): error is NodeJS.ErrnoExcepti
 const unloadable = (message: string): LoadedState => ({
   connectors: [],
   githubFromSourceControlDeclined: false,
+  removed: [],
   unreadableConnectors: [],
+  unreadableRemoved: [],
   migrated: false,
   diagnostics: [{ code: "state-unreadable", message }],
   writable: false,
@@ -239,7 +263,9 @@ const loadState = async (statePath: string): Promise<LoadedState> => {
       return {
         connectors: [],
         githubFromSourceControlDeclined: false,
+        removed: [],
         unreadableConnectors: [],
+        unreadableRemoved: [],
         migrated: false,
         diagnostics: [],
         writable: true,
@@ -283,11 +309,20 @@ const loadState = async (statePath: string): Promise<LoadedState> => {
     // never become live; removing that id purges them too (see `update`).
     unreadableConnectors.push(entry);
   }
+  const removed: RemovedConnectorRecord[] = [];
+  const unreadableRemoved: unknown[] = [];
+  for (const entry of decoded.value.formatVersion === 1 ? [] : (decoded.value.removed ?? [])) {
+    const tombstone = decodeRemoved(entry);
+    if (Exit.isSuccess(tombstone)) removed.push(tombstone.value);
+    else unreadableRemoved.push(entry);
+  }
   return withDiagnostics({
     connectors,
     githubFromSourceControlDeclined:
       decoded.value.formatVersion !== 1 && decoded.value.githubFromSourceControlDeclined === true,
+    removed,
     unreadableConnectors,
+    unreadableRemoved,
     migrated,
     diagnostics: [],
     writable: true,
@@ -328,6 +363,14 @@ const encodeState = (state: LoadedState): string =>
         ...state.unreadableConnectors,
       ],
       ...(state.githubFromSourceControlDeclined ? { githubFromSourceControlDeclined: true } : {}),
+      ...(state.removed.length + state.unreadableRemoved.length === 0
+        ? {}
+        : {
+            removed: [
+              ...state.removed.map((entry) => encodeRemoved(entry)),
+              ...state.unreadableRemoved,
+            ],
+          }),
     },
     null,
     2,
@@ -450,6 +493,7 @@ export const makeConnectorStateStore = Effect.fn("ConnectorStateStore.make")(fun
             ...current,
             connectors: next.connectors,
             githubFromSourceControlDeclined: next.githubFromSourceControlDeclined,
+            removed: next.removed ?? current.removed,
             unreadableConnectors: current.unreadableConnectors.filter(
               (entry) => !removed.has(String(preservedConnectorId(entry))),
             ),

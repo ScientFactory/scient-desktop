@@ -38,3 +38,21 @@ it.live("opens the extensions change feed on the default test server", () =>
     ),
   ),
 );
+
+// SCIENT-FORK: Decision 9 (2026-12-07): the inventory carries the connectors kept for Undo.
+it.live("lists the connectors removed within their Undo window", () =>
+  Effect.gen(function* () {
+    yield* buildAppUnderTest();
+    const wsUrl = yield* getWsServerUrl("/ws");
+    const inventory = yield* Effect.scoped(
+      withWsRpcClient(wsUrl, (client) => client[WS_METHODS.extensionsList]({})),
+    );
+    assert.deepEqual(inventory.removed, []);
+  }).pipe(
+    Effect.provide(
+      NodeHttpServerTest.pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
+      ),
+    ),
+  ),
+);
