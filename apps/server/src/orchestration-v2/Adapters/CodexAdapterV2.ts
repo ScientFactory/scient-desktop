@@ -2877,13 +2877,22 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           new Map<string, PendingCodexRuntimeRequest>(),
         );
         // SCIENT-FORK:START — settle open runtime requests on interrupt, MCP tool completion, or turn end.
+        // T3 keeps approvals answerable after a successful turn; its ingestor drops user input then.
+        type CodexRequestTurnEndRetirement = "any-turn-end" | "unsuccessful-turn-end";
         interface LiveCodexRuntimeRequest {
-          readonly cancel: (at: DateTime.Utc) => Effect.Effect<void>;
           readonly retire: (at: DateTime.Utc) => Effect.Effect<void>;
+          readonly retireOnTurnEnd: CodexRequestTurnEndRetirement;
           readonly boundMcpToolCallIds?: Set<string>;
         }
         const liveRuntimeRequestsByTurn = new Map<string, Map<string, LiveCodexRuntimeRequest>>();
-        const closedRequestTurnContexts = new WeakSet<ActiveCodexTurnContext>();
+        const endedRequestTurnContexts = new WeakMap<
+          ActiveCodexTurnContext,
+          OrchestrationV2ProviderTurn["status"]
+        >();
+        const retiresAtTurnEnd = (
+          retireOnTurnEnd: CodexRequestTurnEndRetirement,
+          status: OrchestrationV2ProviderTurn["status"],
+        ) => retireOnTurnEnd === "any-turn-end" || status === "interrupted" || status === "failed";
         const registerOpenRuntimeRequest = (input: {
           readonly context: ActiveCodexTurnContext;
           readonly artifacts: {
@@ -2891,14 +2900,18 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             readonly turnItem: OrchestrationV2TurnItem;
             readonly request: OrchestrationV2RuntimeRequest;
           };
-          // T3 keeps approvals answerable after their turn ends; its ingestor drops user input then.
-          readonly retireOnTurnEnd?: boolean;
+          readonly retireOnTurnEnd: CodexRequestTurnEndRetirement;
           readonly boundMcpToolCallIds?: ReadonlyArray<string>;
         }) => {
           const nativeTurnId = input.context.nativeTurnId;
           const requestKey = String(input.artifacts.request.id);
           let settlement: "open" | "responded" | "cancelled" = "open";
           let handler: Fiber.Fiber<unknown, unknown> | undefined;
+          const published = Deferred.makeUnsafe<void>();
+          const boundMcpToolCallIds =
+            input.boundMcpToolCallIds === undefined || input.boundMcpToolCallIds.length === 0
+              ? undefined
+              : new Set(input.boundMcpToolCallIds);
           const unregister = () => {
             const turnEntries = liveRuntimeRequestsByTurn.get(nativeTurnId);
             if (turnEntries === undefined) return;
@@ -2948,35 +2961,39 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             },
             (effect) => Effect.ignore(effect),
           );
-          // Codex settles a request itself when its turn ends, so the handler stops without replying.
+          // Codex settles a request itself when its turn or calling tool ends, so the handler
+          // stops without replying. The cancellation waits for the open card it follows.
           const retire = Effect.fnUntraced(function* (at: DateTime.Utc) {
             if (settlement === "responded") return;
+            yield* Deferred.await(published);
             yield* cancel(at);
             if (handler !== undefined) yield* Fiber.interrupt(handler);
           });
-          const activate = Effect.gen(function* () {
-            if (settlement !== "open" || input.retireOnTurnEnd !== true) return true;
-            if (closedRequestTurnContexts.has(input.context)) {
-              yield* cancel(yield* DateTime.now);
+          // One synchronous step, so a turn end either finds this entry or fences its publication.
+          const admit = () => {
+            const endedAs = endedRequestTurnContexts.get(input.context);
+            if (endedAs !== undefined) {
+              if (!retiresAtTurnEnd(input.retireOnTurnEnd, endedAs)) return true;
+              settlement = "cancelled";
               return false;
-            }
-            let remainingMcpToolCallIds: Set<string> | undefined;
-            if (input.boundMcpToolCallIds !== undefined && input.boundMcpToolCallIds.length > 0) {
-              const running = (yield* Ref.get(runningDynamicToolsByTurn)).get(nativeTurnId);
-              remainingMcpToolCallIds = new Set(
-                input.boundMcpToolCallIds.filter((id) => running?.has(id) === true),
-              );
-              if (remainingMcpToolCallIds.size === 0) yield* cancel(yield* DateTime.now);
             }
             const turnEntries = liveRuntimeRequestsByTurn.get(nativeTurnId) ?? new Map();
             turnEntries.set(requestKey, {
-              cancel,
               retire,
-              ...(remainingMcpToolCallIds === undefined || remainingMcpToolCallIds.size === 0
-                ? {}
-                : { boundMcpToolCallIds: remainingMcpToolCallIds }),
+              retireOnTurnEnd: input.retireOnTurnEnd,
+              ...(boundMcpToolCallIds === undefined ? {} : { boundMcpToolCallIds }),
             });
             liveRuntimeRequestsByTurn.set(nativeTurnId, turnEntries);
+            return true;
+          };
+          const callingToolEnded = Effect.gen(function* () {
+            if (boundMcpToolCallIds === undefined) return false;
+            const running = (yield* Ref.get(runningDynamicToolsByTurn)).get(nativeTurnId);
+            for (const id of boundMcpToolCallIds) {
+              if (running?.has(id) !== true) boundMcpToolCallIds.delete(id);
+            }
+            if (boundMcpToolCallIds.size > 0) return false;
+            yield* cancel(yield* DateTime.now);
             return true;
           });
           const awaitSettled = <A>(
@@ -2986,8 +3003,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             Effect.uninterruptibleMask((restore) =>
               Effect.gen(function* () {
                 handler = yield* Effect.fiber;
+                if (!(yield* Effect.sync(admit))) return yield* Effect.interrupt;
                 yield* emitOpen;
-                if (!(yield* activate)) return yield* Effect.interrupt;
+                yield* Deferred.succeed(published, undefined);
+                if (yield* callingToolEnded) return yield* Effect.interrupt;
                 return yield* restore(Deferred.await(deferred)).pipe(
                   Effect.onInterrupt(() => DateTime.now.pipe(Effect.flatMap((now) => cancel(now)))),
                 );
@@ -2996,6 +3015,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   Effect.sync(() => {
                     if (settlement === "open") settlement = "responded";
                     unregister();
+                    Deferred.doneUnsafe(published, Effect.void);
                   }),
                 ),
               ),
@@ -3005,36 +3025,36 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const retireRuntimeRequestsForTurn = (
           context: ActiveCodexTurnContext,
           nativeTurnId: string,
+          status: OrchestrationV2ProviderTurn["status"],
           at: DateTime.Utc,
         ) =>
           Effect.suspend(() => {
-            closedRequestTurnContexts.add(context);
+            endedRequestTurnContexts.set(context, status);
             const entries = liveRuntimeRequestsByTurn.get(nativeTurnId);
             if (entries === undefined || entries.size === 0) return Effect.void;
             liveRuntimeRequestsByTurn.delete(nativeTurnId);
-            return Effect.forEach([...entries.values()], (entry) => entry.retire(at), {
-              discard: true,
-            });
+            const retiring = [...entries.values()].filter((entry) =>
+              retiresAtTurnEnd(entry.retireOnTurnEnd, status),
+            );
+            return Effect.forEach(retiring, (entry) => entry.retire(at), { discard: true });
           });
-        const cancelElicitationsForCompletedMcpToolCall = (
+        const retireElicitationsForCompletedMcpToolCall = (
           nativeTurnId: string,
           nativeItemId: string,
         ) =>
           Effect.suspend(() => {
             const entries = liveRuntimeRequestsByTurn.get(nativeTurnId);
             if (entries === undefined || entries.size === 0) return Effect.void;
-            const toCancel: Array<(at: DateTime.Utc) => Effect.Effect<void>> = [];
+            const toRetire: Array<LiveCodexRuntimeRequest> = [];
             for (const entry of entries.values()) {
               if (entry.boundMcpToolCallIds === undefined) continue;
               if (!entry.boundMcpToolCallIds.delete(nativeItemId)) continue;
-              if (entry.boundMcpToolCallIds.size === 0) {
-                toCancel.push(entry.cancel);
-              }
+              if (entry.boundMcpToolCallIds.size === 0) toRetire.push(entry);
             }
-            if (toCancel.length === 0) return Effect.void;
+            if (toRetire.length === 0) return Effect.void;
             return DateTime.now.pipe(
               Effect.flatMap((now) =>
-                Effect.forEach(toCancel, (cancel) => cancel(now), { discard: true }),
+                Effect.forEach(toRetire, (entry) => entry.retire(now), { discard: true }),
               ),
             );
           });
@@ -6973,7 +6993,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               yield* clearRunningDynamicTool(payload.turnId, payload.item.id);
               // SCIENT-FORK:START — settle in-tool MCP elicitations once their calling tool finishes.
               if (payload.item.type === "mcpToolCall") {
-                yield* cancelElicitationsForCompletedMcpToolCall(payload.turnId, payload.item.id);
+                yield* retireElicitationsForCompletedMcpToolCall(payload.turnId, payload.item.id);
               }
               // SCIENT-FORK:END
               const appResourceUri = codexMcpAppResourceUri(payload.item);
@@ -7230,8 +7250,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               reason: payload.reason,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
-            // SCIENT-FORK:START — settle open command approval on interrupt.
-            const openRequest = registerOpenRuntimeRequest({ context, artifacts });
+            // SCIENT-FORK:START — settle open command approval on interrupt or unsuccessful turn end.
+            const openRequest = registerOpenRuntimeRequest({
+              context,
+              artifacts,
+              retireOnTurnEnd: "unsuccessful-turn-end",
+            });
             // SCIENT-FORK:END
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
@@ -7316,8 +7340,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               reason: payload.reason,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
-            // SCIENT-FORK:START — settle open file-change approval on interrupt.
-            const openRequest = registerOpenRuntimeRequest({ context, artifacts });
+            // SCIENT-FORK:START — settle open file-change approval on interrupt or unsuccessful turn end.
+            const openRequest = registerOpenRuntimeRequest({
+              context,
+              artifacts,
+              retireOnTurnEnd: "unsuccessful-turn-end",
+            });
             // SCIENT-FORK:END
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
@@ -7393,8 +7421,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               reason: payload.reason,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
-            // SCIENT-FORK:START — settle open permissions approval on interrupt.
-            const openRequest = registerOpenRuntimeRequest({ context, artifacts });
+            // SCIENT-FORK:START — settle open permissions approval on interrupt or unsuccessful turn end.
+            const openRequest = registerOpenRuntimeRequest({
+              context,
+              artifacts,
+              retireOnTurnEnd: "unsuccessful-turn-end",
+            });
             // SCIENT-FORK:END
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
@@ -7515,6 +7547,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
             // SCIENT-FORK:START — bind in-tool MCP elicitations to currently running tool calls for mid-turn expiry.
+            // Codex names no originating call, so the card waits for every running call on its
+            // server; serverRequest/resolved settles it by wire id before then.
             const isInToolMcpElicitation =
               payload.mode === "url" ||
               !(
@@ -7540,7 +7574,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const openRequest = registerOpenRuntimeRequest({
               context,
               artifacts,
-              retireOnTurnEnd: true,
+              retireOnTurnEnd: "any-turn-end",
               ...(boundMcpToolCallIds !== undefined && boundMcpToolCallIds.length > 0
                 ? { boundMcpToolCallIds }
                 : {}),
@@ -7635,8 +7669,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               reason: payload.reason,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
-            // SCIENT-FORK:START — settle open command approval on interrupt.
-            const openRequest = registerOpenRuntimeRequest({ context, artifacts });
+            // SCIENT-FORK:START — settle open command approval on interrupt or unsuccessful turn end.
+            const openRequest = registerOpenRuntimeRequest({
+              context,
+              artifacts,
+              retireOnTurnEnd: "unsuccessful-turn-end",
+            });
             // SCIENT-FORK:END
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
@@ -7717,8 +7755,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               reason: payload.reason,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
-            // SCIENT-FORK:START — settle open file-change approval on interrupt.
-            const openRequest = registerOpenRuntimeRequest({ context, artifacts });
+            // SCIENT-FORK:START — settle open file-change approval on interrupt or unsuccessful turn end.
+            const openRequest = registerOpenRuntimeRequest({
+              context,
+              artifacts,
+              retireOnTurnEnd: "unsuccessful-turn-end",
+            });
             // SCIENT-FORK:END
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
@@ -7795,7 +7837,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const openRequest = registerOpenRuntimeRequest({
               context,
               artifacts,
-              retireOnTurnEnd: true,
+              retireOnTurnEnd: "any-turn-end",
             });
             // SCIENT-FORK:END
             yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -8407,6 +8449,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               yield* retireRuntimeRequestsForTurn(
                 input.context,
                 input.nativeTurnId,
+                input.status,
                 input.completedAt,
               );
               // SCIENT-FORK:END

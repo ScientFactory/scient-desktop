@@ -6139,3 +6139,373 @@ describe("Codex turn-end runtime request settlement", () => {
     }).pipe(Effect.scoped, Effect.provide(adapterServices)),
   );
 });
+
+describe("Codex runtime request retirement before the turn ends", () => {
+  const openTrackedAdapter = (
+    transcript: CodexReplay.CodexAppServerReplayTranscript,
+    beforeEmitInbound: NonNullable<CodexReplay.CodexAppServerReplayDriver["beforeEmitInbound"]>,
+  ) =>
+    Effect.gen(function* () {
+      const driver = yield* CodexReplay.makeReplayDriver(withConfigReads(transcript), {
+        beforeEmitInbound,
+      });
+      const handlerExits = new Map<string, Exit.Exit<unknown, unknown>>();
+      const clientFactory: CodexAdapterV2.CodexAppServerClientFactoryShape = {
+        open: () =>
+          Layer.build(CodexReplay.layerReplayWithDriver(driver)).pipe(
+            Effect.flatMap((context) =>
+              Effect.service(CodexClient.CodexAppServerClient).pipe(Effect.provide(context)),
+            ),
+            Effect.map(
+              (client) =>
+                ({
+                  ...client,
+                  handleServerRequest: (method, handler) =>
+                    client.handleServerRequest(method, (payload) =>
+                      handler(payload).pipe(
+                        Effect.onExit((exit) => Effect.sync(() => handlerExits.set(method, exit))),
+                      ),
+                    ),
+                }) satisfies CodexClient.CodexAppServerClient["Service"],
+            ),
+            Effect.orDie,
+          ),
+      };
+      const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
+        digest: yield* Digest.Digest,
+        instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+        settings: DEFAULT_CODEX_SETTINGS,
+        environment: {},
+        clientFactory,
+        fileSystem: yield* FileSystem.FileSystem,
+        path: yield* Path.Path,
+        idAllocator: yield* IdAllocator.IdAllocatorV2,
+        serverConfig: yield* makeReplayServerConfig(transcript.scenario).pipe(Effect.orDie),
+        continuationRequests: { offer: () => Effect.void },
+      });
+      const threadId = ThreadId.make(`thread-${transcript.scenario}`);
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make(`provider-session-${transcript.scenario}`),
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      });
+      const events: Array<ProviderAdapterV2Event> = [];
+      yield* runtime.events.pipe(
+        Stream.runForEach((event) => Effect.sync(() => events.push(event))),
+        Effect.forkScoped,
+      );
+      return { driver, handlerExits, runtime, providerThread, threadId, events };
+    });
+
+  const statusesOf = (
+    events: ReadonlyArray<ProviderAdapterV2Event>,
+    requestId: OrchestrationV2RuntimeRequest["id"],
+  ) =>
+    events.flatMap((event) =>
+      event.type === "runtime_request.updated" && event.runtimeRequest.id === requestId
+        ? [event.runtimeRequest.status]
+        : [],
+    );
+
+  // Codex names no originating call, so only the call that was alone on the server owns the card.
+  it.effect.each(["owner", "sibling"] as const)(
+    "releases an elicitation's handler when its calling tool ends while a sibling call runs (%s ends first)",
+    (firstToEnd) =>
+      Effect.gen(function* () {
+        const nativeThreadId = `codex-elicitation-owner-${firstToEnd}-thread`;
+        const nativeTurnId = `codex-elicitation-owner-${firstToEnd}-turn`;
+        const call = (id: string, status: "inProgress" | "completed") => ({
+          type: "mcpToolCall",
+          id,
+          server: "portal",
+          tool: "open_portal",
+          status,
+          arguments: {},
+          ...(status === "completed"
+            ? { result: { content: [{ type: "text", text: "portal request ended" }] } }
+            : {}),
+        });
+        const notify = (label: string, method: string, item: unknown) =>
+          ({
+            type: "emit_inbound",
+            label,
+            frame: { method, params: { threadId: nativeThreadId, turnId: nativeTurnId, item } },
+          }) as const;
+        // Notifications are handled in order, so a later one shows the completion was handled.
+        const marker = (label: string, totalTokens: number) => {
+          const usage = {
+            totalTokens,
+            inputTokens: totalTokens,
+            cachedInputTokens: 0,
+            outputTokens: 0,
+            reasoningOutputTokens: 0,
+          };
+          return {
+            type: "emit_inbound",
+            label,
+            frame: {
+              method: "thread/tokenUsage/updated",
+              params: {
+                threadId: nativeThreadId,
+                turnId: nativeTurnId,
+                tokenUsage: { total: usage, last: usage, modelContextWindow: 200_000 },
+              },
+            },
+          } as const;
+        };
+        const [first, second] =
+          firstToEnd === "owner" ? ["call-owner", "call-sibling"] : ["call-sibling", "call-owner"];
+        const transcript = makeCodexReplayTranscript({
+          scenario: `codex-elicitation-owner-${firstToEnd}`,
+          entries: [
+            ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "Open the portal." }),
+            notify("owner/started", "item/started", call("call-owner", "inProgress")),
+            {
+              type: "emit_inbound",
+              label: "elicitation",
+              frame: {
+                id: 13,
+                method: "mcpServer/elicitation/request",
+                params: {
+                  mode: "url",
+                  message: "Open the portal.",
+                  serverName: "portal",
+                  threadId: nativeThreadId,
+                  turnId: nativeTurnId,
+                  elicitationId: "elicit-owner",
+                  url: "https://example.com/portal",
+                },
+              },
+            },
+            notify("sibling/started", "item/started", call("call-sibling", "inProgress")),
+            notify("first/completed", "item/completed", call(first, "completed")),
+            marker("after-first", 10),
+            notify("second/completed", "item/completed", call(second, "completed")),
+            marker("after-second", 20),
+            {
+              type: "emit_inbound",
+              label: "turn/completed",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                },
+              },
+            },
+          ],
+        });
+        const gates = {
+          "sibling/started": yield* Deferred.make<void>(),
+          "second/completed": yield* Deferred.make<void>(),
+          "turn/completed": yield* Deferred.make<void>(),
+        };
+        const harness = yield* openTrackedAdapter(transcript, (entry) =>
+          entry.label !== undefined && entry.label in gates
+            ? Deferred.await(gates[entry.label as keyof typeof gates])
+            : Effect.void,
+        );
+        const sawUsage = (usedTokens: number) => () =>
+          harness.events.some(
+            (event) =>
+              event.type === "provider_turn.updated" &&
+              event.providerTurn.tokenUsage?.usedTokens === usedTokens,
+          );
+        yield* harness.runtime.startTurn(
+          makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make(`codex-elicitation-owner-${firstToEnd}-attempt`),
+            text: "Open the portal.",
+          }),
+        );
+        yield* awaitUntil(
+          () =>
+            harness.events.some(
+              (event) =>
+                event.type === "runtime_request.updated" &&
+                event.runtimeRequest.status === "pending",
+            ),
+          "elicitation card",
+        );
+        const requestId = harness.events.flatMap((event) =>
+          event.type === "runtime_request.updated" ? [event.runtimeRequest.id] : [],
+        )[0]!;
+        const elicitationHandler = "mcpServer/elicitation/request";
+        yield* Deferred.succeed(gates["sibling/started"], undefined);
+
+        yield* awaitUntil(sawUsage(10), "work after the first call ended");
+        if (firstToEnd === "owner") {
+          assert.deepEqual(statusesOf(harness.events, requestId), ["pending", "cancelled"]);
+          const exit = harness.handlerExits.get(elicitationHandler);
+          assert.isTrue(exit !== undefined && Exit.hasInterrupts(exit), "handler released");
+        } else {
+          assert.deepEqual(statusesOf(harness.events, requestId), ["pending"]);
+          assert.isFalse(harness.handlerExits.has(elicitationHandler));
+        }
+        yield* Deferred.succeed(gates["second/completed"], undefined);
+
+        yield* awaitUntil(sawUsage(20), "work after both calls ended");
+        assert.deepEqual(statusesOf(harness.events, requestId), ["pending", "cancelled"]);
+        const exit = harness.handlerExits.get(elicitationHandler);
+        assert.isTrue(exit !== undefined && Exit.hasInterrupts(exit), "handler released");
+        const late = yield* Effect.flip(
+          harness.runtime.respondToRuntimeRequest({ requestId, decision: "accept" }),
+        );
+        assert.include(String(late.cause), "No pending Codex runtime request");
+
+        yield* Deferred.succeed(gates["turn/completed"], undefined);
+        yield* awaitUntil(
+          () => harness.events.some((event) => event.type === "turn.terminal"),
+          "turn terminal",
+        );
+        assert.deepEqual(statusesOf(harness.events, requestId), ["pending", "cancelled"]);
+        // A late answer that reached Codex would be an unexpected outbound frame.
+        assert.isNull((yield* Ref.get(harness.driver.state)).failure);
+      }).pipe(Effect.scoped, Effect.provide(adapterServices)),
+  );
+
+  it.effect("cancels an open approval when an unconfirmed Stop is followed by unload", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "codex-unload-approval-thread";
+      const nativeTurnId = "codex-unload-approval-turn";
+      const usage = {
+        totalTokens: 15,
+        inputTokens: 10,
+        cachedInputTokens: 2,
+        outputTokens: 5,
+        reasoningOutputTokens: 1,
+      };
+      const transcript = makeCodexReplayTranscript({
+        scenario: "codex-unload-approval",
+        entries: [
+          ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "Fetch it." }),
+          {
+            type: "emit_inbound",
+            label: "item/commandExecution/requestApproval",
+            frame: {
+              id: 20,
+              method: "item/commandExecution/requestApproval",
+              params: {
+                threadId: nativeThreadId,
+                turnId: nativeTurnId,
+                itemId: "exec-curl",
+                command: "curl https://example.com",
+                startedAtMs: 0,
+                networkApprovalContext: { host: "example.com", protocol: "https" },
+              },
+            },
+          },
+          {
+            type: "expect_outbound",
+            label: "turn/interrupt",
+            frame: {
+              id: 4,
+              method: "turn/interrupt",
+              params: { threadId: nativeThreadId, turnId: nativeTurnId },
+            },
+          },
+          {
+            type: "emit_inbound",
+            label: "still working",
+            frame: {
+              method: "thread/tokenUsage/updated",
+              params: {
+                threadId: nativeThreadId,
+                turnId: nativeTurnId,
+                tokenUsage: { total: usage, last: usage, modelContextWindow: 200_000 },
+              },
+            },
+          },
+          { type: "emit_inbound", label: "turn/interrupt", frame: { id: 4, result: {} } },
+          {
+            type: "expect_outbound",
+            label: "thread/unsubscribe",
+            frame: { id: 5, method: "thread/unsubscribe", params: { threadId: nativeThreadId } },
+          },
+          {
+            type: "emit_inbound",
+            label: "thread/unsubscribe",
+            frame: { id: 5, result: { status: "unsubscribed" } },
+          },
+        ],
+      });
+      const harness = yield* openTrackedAdapter(transcript, () => Effect.void);
+      yield* harness.runtime.startTurn(
+        makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("codex-unload-approval-attempt"),
+          text: "Fetch it.",
+        }),
+      );
+      yield* awaitUntil(
+        () =>
+          harness.events.some(
+            (event) =>
+              event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending",
+          ),
+        "approval card",
+      );
+      const requestId = harness.events.flatMap((event) =>
+        event.type === "runtime_request.updated" ? [event.runtimeRequest.id] : [],
+      )[0]!;
+      const stopping = yield* harness.runtime
+        .interruptTurn({
+          providerThread: harness.providerThread,
+          providerTurnId: (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
+            driver: CodexAdapterV2.CODEX_DRIVER_KIND,
+            nativeTurnId,
+          }),
+        })
+        .pipe(Effect.result, Effect.forkScoped);
+      yield* awaitUntil(
+        () =>
+          harness.events.some(
+            (event) =>
+              event.type === "provider_turn.updated" &&
+              event.providerTurn.tokenUsage?.usedTokens === usage.totalTokens,
+          ),
+        "work reported after Stop",
+      );
+      yield* TestClock.adjust("10 seconds");
+      assert.equal((yield* Fiber.join(stopping))._tag, "Failure");
+      assert.deepEqual(statusesOf(harness.events, requestId), ["pending"]);
+
+      yield* harness.runtime.unloadThread!({ providerThread: harness.providerThread });
+      yield* awaitUntil(
+        () => harness.events.some((event) => event.type === "turn.terminal"),
+        "interrupted terminal",
+      );
+      const terminalIndex = harness.events.findIndex((event) => event.type === "turn.terminal");
+      const terminal = harness.events[terminalIndex];
+      assert.equal(terminal?.type === "turn.terminal" ? terminal.status : undefined, "interrupted");
+      const cancelledIndex = harness.events.findIndex(
+        (event) =>
+          event.type === "runtime_request.updated" &&
+          event.runtimeRequest.id === requestId &&
+          event.runtimeRequest.status === "cancelled",
+      );
+      assert.isAtLeast(cancelledIndex, 0, "approval cancelled");
+      assert.isBelow(cancelledIndex, terminalIndex);
+      assert.deepEqual(statusesOf(harness.events, requestId), ["pending", "cancelled"]);
+      const exit = harness.handlerExits.get("item/commandExecution/requestApproval");
+      assert.isTrue(exit !== undefined && Exit.hasInterrupts(exit), "handler released");
+
+      const late = yield* Effect.flip(
+        harness.runtime.respondToRuntimeRequest({ requestId, decision: "accept" }),
+      );
+      assert.include(String(late.cause), "No pending Codex runtime request");
+      // A late answer that reached Codex would be an unexpected outbound frame.
+      assert.isNull((yield* Ref.get(harness.driver.state)).failure);
+    }).pipe(Effect.scoped, Effect.provide(adapterServices)),
+  );
+});
