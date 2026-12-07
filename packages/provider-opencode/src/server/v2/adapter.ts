@@ -1032,8 +1032,19 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
     const mcpAddLock = Semaphore.makeUnsafe(1);
     // Connectors that timed out or failed earlier in this session are probed last on later turns.
     const slowMcp = new Set<string>();
-    // How long each connector's last successful add took, to estimate whether its next one fits.
+    // How long each connector's last successful add took, to estimate whether its next one fits:
+    // a first add in a thread, and a re-add of a server the thread already holds.
     const mcpAddMillis = new Map<string, number>();
+    const mcpReAddMillis = new Map<string, number>();
+    // Connectors left out for lack of window, in skip order; they go first on the next turn.
+    const budgetSkippedMcp = new Map<string, number>();
+    let nextBudgetSkip = 0;
+    const markBudgetSkipped = (url: string) => {
+      if (!budgetSkippedMcp.has(url)) budgetSkippedMcp.set(url, ++nextBudgetSkip);
+    };
+    // OpenCode keeps running an add whose reply was lost or timed out; a DELETE sent before this
+    // time could be overtaken by it.
+    const mcpUnsettledUntil = new Map<string, number>();
     let nextMcpEntryOwner = 0;
     let adapterClosed = false;
     const mcpEntryKey = (entry: { readonly name: string; readonly directory: string }) =>
@@ -4749,10 +4760,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
     const strandedUserMcp: Array<{ readonly name: string; readonly directory: string }> = [];
 
     // SCIENT-FORK:START — stop late connector registrations before removing tracked servers.
-    // Entries that may be registered in OpenCode while no live thread lists them: released ones,
-    // and late adds whose thread left. Each stays here until a removal under its entry lock
-    // succeeds or a newer add holds it again, so shutdown removes whatever is left.
-    const orphanMcp = new Map<string, { readonly name: string; readonly directory: string }>();
+    // Servers OpenCode may hold that no live thread lists, kept until a removal under the entry
+    // lock succeeds or a newer add holds them; shutdown removes the rest. `owner` is the thread
+    // whose unanswered first add left one here, and whose release removes it.
+    const orphanMcp = new Map<
+      string,
+      { readonly name: string; readonly directory: string; readonly owner?: ThreadState }
+    >();
+    const mcpNowMillis = Effect.map(DateTime.now, DateTime.toEpochMillis);
     // Orphan removals in flight; shutdown waits for them (each is bounded at 5 s) before it
     // inventories and closes the connection that would cancel them.
     const pendingMcpRemovals = new Set<Deferred.Deferred<void>>();
@@ -4788,9 +4803,48 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
         orphanMcp.set(key, { name: entry.name, directory: entry.directory });
         return { entry, releaseToken };
       });
+    // The orphan entries a releasing thread owns, beside the ones it lists.
+    const ownedOrphanMcp = (
+      owners: ReadonlySet<ThreadState>,
+      listed: ReadonlyArray<{ readonly name: string; readonly directory: string }>,
+    ) => {
+      const listedKeys = new Set(listed.map(mcpEntryKey));
+      return [...orphanMcp].flatMap(([key, orphan]) =>
+        orphan.owner !== undefined && owners.has(orphan.owner) && !listedKeys.has(key)
+          ? [{ name: orphan.name, directory: orphan.directory }]
+          : [],
+      );
+    };
+    // Rechecks the release token under the lock so a delayed removal never deletes a reopened add.
+    const removeIfStillReleased = (
+      entry: { readonly name: string; readonly directory: string },
+      releaseToken: number,
+    ) =>
+      Effect.suspend(() => {
+        const key = mcpEntryKey(entry);
+        return mcpEntryOwners.get(key)?.token === releaseToken && orphanMcp.has(key)
+          ? removeOrphanMcp(entry)
+          : Effect.succeed(false);
+      });
+    const unsettledMillis = (entry: { readonly name: string; readonly directory: string }) =>
+      Effect.map(mcpNowMillis, (now) => (mcpUnsettledUntil.get(mcpEntryKey(entry)) ?? now) - now);
+    // Detached, so neither a turn nor an unload waits for an add to settle or a 5 s DELETE.
+    const removeReleasedMcpLater = (
+      entry: { readonly name: string; readonly directory: string },
+      releaseToken: number,
+    ) =>
+      unsettledMillis(entry).pipe(
+        Effect.flatMap((waitMs) =>
+          waitMs > 0 ? Effect.sleep(Duration.millis(waitMs)) : Effect.void,
+        ),
+        Effect.andThen(
+          mcpEntryLock(entry).withPermits(1)(removeIfStillReleased(entry, releaseToken)),
+        ),
+        Effect.forkDetach,
+        Effect.asVoid,
+      );
     // Never waits behind a hanging add: an add holding the entry lock sees the release and
     // removes the entry itself when it finishes, so unload stays prompt and cleanup still runs.
-    // Rechecks the release token under the lock so a delayed unload never deletes a reopened add.
     const removeReleasedMcp = ({
       entry,
       releaseToken,
@@ -4798,15 +4852,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
       readonly entry: { readonly name: string; readonly directory: string };
       readonly releaseToken: number;
     }) =>
-      mcpEntryLock(entry)
-        .withPermitsIfAvailable(1)(
-          Effect.suspend(() =>
-            mcpEntryOwners.get(mcpEntryKey(entry))?.token === releaseToken
-              ? removeOrphanMcp(entry)
-              : Effect.succeed(false),
-          ),
-        )
-        .pipe(Effect.asVoid);
+      unsettledMillis(entry).pipe(
+        Effect.flatMap((waitMs) =>
+          waitMs > 0
+            ? removeReleasedMcpLater(entry, releaseToken)
+            : mcpEntryLock(entry)
+                .withPermitsIfAvailable(1)(removeIfStillReleased(entry, releaseToken))
+                .pipe(Effect.asVoid),
+        ),
+      );
 
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
@@ -4836,9 +4890,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
     const CONNECTOR_ADMISSION_BUDGET_MS = 5_000;
     const CONNECTOR_PUT_WATCHDOG_MS = 10_000;
     const CONNECTOR_OPENCODE_TIMEOUT_MS = 4_000;
-    // Estimate for a connector with no add on record. A known-bad one is estimated at the broker's
-    // discovery bound (CONNECTOR_OPENCODE_TIMEOUT_MS), since OpenCode's add finishes no sooner.
+    // OpenCode's startup and catalog timeouts (2.4.5+) or the broker's discovery bound end an
+    // unanswered add by then, so its removal no longer races it.
+    const CONNECTOR_ADD_SETTLE_MS = CONNECTOR_PUT_WATCHDOG_MS;
+    // Known-bad connectors are estimated at the broker's discovery bound. A ready one is estimated at
+    // most at this, since the broker answers it from a warm process after a slow first start.
     const CONNECTOR_FIRST_ADD_ESTIMATE_MS = 1_000;
+    // OpenCode keeps an unchanged server's connection when it is added again.
+    const CONNECTOR_READD_ESTIMATE_MS = 100;
     // Transport errors can lose a response after OpenCode already applied the PUT; keep orphanMcp
     // on ambiguous failures and only classify explicit HTTP status rejections as "rejected".
     const isDefinitiveMcpRejection = (error: unknown): boolean => {
@@ -5001,7 +5060,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
       const generation = (mcpGenerations.get(state) ?? 0) + 1;
       mcpGenerations.set(state, generation);
       const stale = yield* mcpStateLock.withPermits(1)(
-        Effect.sync(() => releaseMcp(staleOpenCode2McpEntries(state.mcp, wanted))),
+        Effect.sync(() => {
+          const kept = (wanted === undefined ? [] : [wanted, ...wanted.connectors]).map(
+            mcpEntryKey,
+          );
+          return releaseMcp([
+            ...staleOpenCode2McpEntries(state.mcp, wanted),
+            ...ownedOrphanMcp(new Set([state]), state.mcp).filter(
+              (orphan) => !kept.includes(mcpEntryKey(orphan)),
+            ),
+          ]);
+        }),
       );
       if (stale.length > 0) {
         const staleEntries = stale.map((item) => item.entry);
@@ -5021,11 +5090,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
       // Re-adding an unchanged config keeps its existing connection.
       let mcpAvailable = false;
       if (wanted !== undefined) {
-        // SCIENT-FORK:START — Scient Extensions connectors: OpenCode 2.x serializes MCP adds
-        // server-side and holds prompts while any is pending, and aborting a PUT does not cancel
-        // its add. The window opens before T3's own add, and a connector is sent only when its
-        // estimated add still ends inside it.
-        const nowMillis = Effect.map(DateTime.now, DateTime.toEpochMillis);
+        // SCIENT-FORK:START — Scient Extensions connectors: OpenCode holds prompts while any MCP
+        // add is pending, and aborting a PUT does not cancel its add.
+        const nowMillis = mcpNowMillis;
         const admissionDeadlineMs = (yield* nowMillis) + CONNECTOR_ADMISSION_BUDGET_MS;
         const fresh = !state.mcp.some((entry) => entry.name === wanted.name);
         mcpAvailable = yield* addMcp(
@@ -5078,27 +5145,24 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
         };
         const registerOneConnector = Effect.fnUntraced(function* (
           connector: (typeof wanted.connectors)[number],
-          latestSendMs: number,
+          fits: (nowMs: number) => boolean,
         ) {
           const key = mcpEntryKey(connector);
           const ownerToken = ++nextMcpEntryOwner;
           // A release this claim supersedes stays orphaned until this add holds the entry.
           mcpEntryOwners.set(key, { token: ownerToken, released: false });
+          const isHeld = () => state.mcp.some((entry) => mcpEntryKey(entry) === key);
           const markOrphanIfUnheld = () => {
-            if (!state.mcp.some((entry) => mcpEntryKey(entry) === key)) {
-              orphanMcp.set(key, { name: connector.name, directory: connector.directory });
+            if (!isHeld()) {
+              orphanMcp.set(key, {
+                name: connector.name,
+                directory: connector.directory,
+                owner: state,
+              });
             }
           };
           const scheduleReleasedRemoval = (releaseToken: number) =>
-            mcpEntryLock(connector)
-              .withPermits(1)(
-                Effect.suspend(() =>
-                  mcpEntryOwners.get(key)?.token === releaseToken && orphanMcp.has(key)
-                    ? removeOrphanMcp(connector)
-                    : Effect.succeed(false),
-                ),
-              )
-              .pipe(Effect.forkDetach, Effect.asVoid);
+            removeReleasedMcpLater(connector, releaseToken);
           // A release that met this lock held skipped its own removal; perform it on its behalf.
           const yieldToNewerClaim = Effect.suspend(() => {
             const owner = mcpEntryOwners.get(key);
@@ -5107,15 +5171,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
               : Effect.void;
           }).pipe(Effect.as("skipped" as const));
           let sentAtMs: number | undefined;
+          let sentHeld = false;
           return yield* mcpEntryLock(connector).withPermits(1)(
             Effect.uninterruptibleMask((restore) =>
               Effect.gen(function* () {
                 if (mcpEntryOwners.get(key)?.token !== ownerToken) return yield* yieldToNewerClaim;
                 const preState = yield* restore(readDiscoveryState(connector.serverName));
                 if (preState === "retry") {
-                  // Cooldown/health cleared after a previous empty synthetic session: remove the
-                  // cached OpenCode entry first so the next PUT opens a fresh MCP session. Until
-                  // that removal succeeds the entry stays held, or orphaned by a release.
+                  // OpenCode keeps the empty session it got earlier until the entry is removed.
                   const removed = yield* restore(removeOrphanMcp(connector));
                   if (removed) {
                     yield* mcpStateLock.withPermits(1)(
@@ -5139,13 +5202,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
                         const now = yield* nowMillis;
                         if (
                           !isCurrentGeneration() ||
-                          mcpEntryOwners.get(key)?.token !== ownerToken ||
-                          now > latestSendMs
+                          mcpEntryOwners.get(key)?.token !== ownerToken
                         ) {
                           return false;
                         }
-                        // Track uncertain registration right before sending PUT so shutdown cannot miss it.
+                        if (!fits(now)) {
+                          markBudgetSkipped(connector.url);
+                          return false;
+                        }
+                        budgetSkippedMcp.delete(connector.url);
+                        sentHeld = isHeld();
                         markOrphanIfUnheld();
+                        mcpUnsettledUntil.set(key, now + CONNECTOR_ADD_SETTLE_MS);
                         sentAtMs = now;
                         return true;
                       }),
@@ -5164,7 +5232,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
                         mcpEntryOwners.delete(key);
                         markOrphanIfUnheld();
                       } else if (owner?.released === true) {
-                        // Never block on a 5s DELETE during interrupt cleanup; orphanMcp already tracks it.
                         yield* scheduleReleasedRemoval(owner.token);
                       } else {
                         markOrphanIfUnheld();
@@ -5172,10 +5239,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
                     }),
                   ),
                 );
+                // Success means OpenCode finished this add and every add queued before it.
+                if (sentAtMs !== undefined && outcome === "added") {
+                  mcpUnsettledUntil.delete(key);
+                }
                 const owner = mcpEntryOwners.get(key);
                 if (owner?.token !== ownerToken) {
-                  // Released while this add ran: schedule removal detached so prepareTurn/timeout
-                  // never blocks on a 5s DELETE; orphanMcp + pendingMcpRemovals still track it.
                   if (owner?.released === true) yield* scheduleReleasedRemoval(owner.token);
                   return outcome;
                 }
@@ -5198,7 +5267,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
                 } else {
                   slowMcp.delete(connector.url);
                   if (sentAtMs !== undefined) {
-                    mcpAddMillis.set(connector.url, (yield* nowMillis) - sentAtMs);
+                    (sentHeld ? mcpReAddMillis : mcpAddMillis).set(
+                      connector.url,
+                      (yield* nowMillis) - sentAtMs,
+                    );
                   }
                 }
                 const active = yield* mcpStateLock.withPermits(1)(
@@ -5238,29 +5310,51 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
 
         if (wanted.connectors.length > 0) {
           const runSequentialBudget = Effect.gen(function* () {
-            const primary: Array<{
+            const candidates: Array<{
               readonly connector: (typeof wanted.connectors)[number];
               readonly estimateMs: number;
+              readonly order: readonly [number, number];
             }> = [];
-            const deferred: typeof primary = [];
             for (const connector of wanted.connectors) {
               const discovery = yield* readDiscoveryState(connector.serverName);
               // The broker answers an empty server until cooldown ends; its existing entry stays.
               if (discovery === "cooldown") continue;
-              if (discovery === "retry" || slowMcp.has(connector.url)) {
-                deferred.push({ connector, estimateMs: CONNECTOR_OPENCODE_TIMEOUT_MS });
-              } else {
-                const estimateMs =
-                  mcpAddMillis.get(connector.url) ?? CONNECTOR_FIRST_ADD_ESTIMATE_MS;
-                primary.push({ connector, estimateMs: Math.max(1, estimateMs) });
-              }
+              const slow = discovery === "retry" || slowMcp.has(connector.url);
+              const measured = state.mcp.some(
+                (entry) => mcpEntryKey(entry) === mcpEntryKey(connector),
+              )
+                ? (mcpReAddMillis.get(connector.url) ?? CONNECTOR_READD_ESTIMATE_MS)
+                : (mcpAddMillis.get(connector.url) ?? CONNECTOR_FIRST_ADD_ESTIMATE_MS);
+              const estimateMs = slow
+                ? CONNECTOR_OPENCODE_TIMEOUT_MS
+                : Math.max(1, Math.min(measured, CONNECTOR_FIRST_ADD_ESTIMATE_MS));
+              const skipped = budgetSkippedMcp.get(connector.url);
+              candidates.push({
+                connector,
+                estimateMs,
+                order: skipped !== undefined ? [0, skipped] : slow ? [2, 0] : [1, estimateMs],
+              });
             }
-            for (const { connector, estimateMs } of [...primary, ...deferred]) {
+            const ordered = candidates.toSorted(
+              ({ order: a }, { order: b }) => a[0] - b[0] || a[1] - b[1],
+            );
+            let sent = false;
+            for (const [index, { connector, estimateMs }] of ordered.entries()) {
               if (!isCurrentGeneration()) break;
               const now = yield* nowMillis;
-              if (now >= admissionDeadlineMs) break;
-              if (now + estimateMs > admissionDeadlineMs) continue;
-              yield* registerOneConnector(connector, admissionDeadlineMs - estimateMs);
+              if (now >= admissionDeadlineMs) {
+                for (const rest of ordered.slice(index)) markBudgetSkipped(rest.connector.url);
+                break;
+              }
+              // The first add in a window is sent whatever its estimate, so none is shut out.
+              const first = !sent;
+              const fits = (at: number) =>
+                at < admissionDeadlineMs && (first || at + estimateMs <= admissionDeadlineMs);
+              if (!fits(now)) {
+                markBudgetSkipped(connector.url);
+                continue;
+              }
+              if ((yield* registerOneConnector(connector, fits)) !== "skipped") sent = true;
             }
           });
           yield* runSequentialBudget.pipe(
@@ -6314,12 +6408,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
         // SCIENT-FORK:START — release every connector of the thread and the native children it
         // takes along, in the same step that unlists them, so shutdown never sees an entry in
         // neither inventory.
-        const mcpToRemove = releaseMcp([
-          ...state.mcp,
-          ...[...childOwners].flatMap(([child, owner]) =>
-            owner === state ? (threads.get(child)?.mcp ?? []) : [],
-          ),
+        const releasing = new Set([
+          state,
+          ...[...childOwners].flatMap(([child, owner]) => {
+            const childState = owner === state ? threads.get(child) : undefined;
+            return childState === undefined ? [] : [childState];
+          }),
         ]);
+        const listedMcp = [...releasing].flatMap((released) => released.mcp);
+        const mcpToRemove = releaseMcp([...listedMcp, ...ownedOrphanMcp(releasing, listedMcp)]);
         // SCIENT-FORK:END
         threads.delete(nativeId);
         for (const [child, owner] of childOwners) {
