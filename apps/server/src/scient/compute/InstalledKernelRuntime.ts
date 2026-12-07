@@ -231,6 +231,14 @@ function kernelProgramPresent(base: DiscoveryContext, spec: InstalledKernelSpec)
   return pathMatches(context, names).length > 0;
 }
 
+/** Why an installed kernel cannot run now, or null when its program is present. */
+function kernelProblem(base: DiscoveryContext, spec: InstalledKernelSpec | undefined) {
+  if (spec === undefined) return "This kernel is no longer installed.";
+  return kernelProgramPresent(base, spec)
+    ? null
+    : `The kernel's program ${spec.argv[0]} was not found.`;
+}
+
 /**
  * Any installed Jupyter kernel behind the existing bridge. Its capabilities are only what every
  * kernel provides: there is no variables or table inspection for a language Scient does not know.
@@ -312,38 +320,40 @@ export const makeInstalledKernelBinding = Effect.fn("InstalledKernelRuntime.make
         : profiles;
     });
 
+    const unusable = (profile: ComputeRuntimeProfile, message: string) => ({
+      profile,
+      readiness: "unusable" as const,
+      missingRequirements: [],
+      message,
+      packages: [],
+    });
+    const missingHost = (profile: ComputeRuntimeProfile, message: string) => ({
+      profile,
+      readiness: "missing-requirement" as const,
+      missingRequirements: ["Python with jupyter_client"],
+      message,
+      packages: [],
+    });
+    const ready = (profile: ComputeRuntimeProfile) => ({
+      profile,
+      readiness: "ready" as const,
+      connection: "detected" as const,
+      missingRequirements: [],
+      message: null,
+      packages: [],
+    });
+
     const verify: ComputeLanguageAdapter["verify"] = Effect.fn("InstalledKernelRuntime.verify")(
       function* (request) {
         const context = yield* discoveryContext;
-        const spec = installed(context, request.profile.executable);
-        const unusable = (message: string) => ({
-          profile: request.profile,
-          readiness: "unusable" as const,
-          missingRequirements: [],
-          message,
-          packages: [],
-        });
-        if (spec === undefined) return unusable("This kernel is no longer installed.");
-        if (!kernelProgramPresent(context, spec))
-          return unusable(`The kernel's program ${spec.argv[0]} was not found.`);
+        const problem = kernelProblem(context, installed(context, request.profile.executable));
+        if (problem !== null) return unusable(request.profile, problem);
         const host = yield* Effect.result(
           input.host.executable(yield* input.configuredExecutable("python")),
         );
-        if (host._tag === "Failure")
-          return {
-            ...unusable(host.failure.message),
-            readiness: "missing-requirement" as const,
-            missingRequirements: ["Python with jupyter_client"],
-          };
+        if (host._tag === "Failure") return missingHost(request.profile, host.failure.message);
         // Discovery read files only; Test and the first Run are the one real launch.
-        return {
-          profile: request.profile,
-          readiness: "ready" as const,
-          connection: "detected" as const,
-          missingRequirements: [],
-          message: null,
-          packages: [],
-        };
+        return ready(request.profile);
       },
     );
 
@@ -351,39 +361,15 @@ export const makeInstalledKernelBinding = Effect.fn("InstalledKernelRuntime.make
       "InstalledKernelRuntime.assess",
     )(function* (profile) {
       const context = yield* discoveryContext;
-      const spec = installed(context, profile.executable);
-      const problem =
-        spec === undefined
-          ? "This kernel is no longer installed."
-          : kernelProgramPresent(context, spec)
-            ? null
-            : `The kernel's program ${spec.argv[0]} was not found.`;
-      if (problem !== null)
-        return {
-          profile,
-          readiness: "unusable" as const,
-          missingRequirements: [],
-          message: problem,
-          packages: [],
-        };
+      const problem = kernelProblem(context, installed(context, profile.executable));
+      if (problem !== null) return unusable(profile, problem);
       const hostFound = yield* input.host.mayHost(yield* input.configuredExecutable("python"));
       return hostFound
-        ? {
+        ? ready(profile)
+        : missingHost(
             profile,
-            readiness: "ready" as const,
-            connection: "detected" as const,
-            missingRequirements: [],
-            message: null,
-            packages: [],
-          }
-        : {
-            profile,
-            readiness: "missing-requirement" as const,
-            missingRequirements: ["Python with jupyter_client"],
-            message:
-              "Set up Scientific Python, or choose a Python with jupyter_client and ipykernel.",
-            packages: [],
-          };
+            "Set up Scientific Python, or choose a Python with jupyter_client and ipykernel.",
+          );
     });
 
     const prepareLaunch: ComputeLanguageAdapter["prepareLaunch"] = Effect.fn(
@@ -441,9 +427,7 @@ export const makeInstalledKernelBinding = Effect.fn("InstalledKernelRuntime.make
         source: "conventional",
         ...(spec.resourceDir === configured ? { configured: true } : {}),
         version: null,
-        problem: kernelProgramPresent(context, spec)
-          ? null
-          : `The kernel's program ${spec.argv[0]} was not found.`,
+        problem: kernelProblem(context, spec),
         origin: spec.displayName,
       }));
       return configured !== null && !specs.some((spec) => spec.resourceDir === configured)
