@@ -16,6 +16,7 @@ import {
   retainedStorageBytes,
   readRetainedRecord,
   RetainedMutationError,
+  sameIdentity as same,
   type RetainedRefusal,
   type WindowsRetainedRecord,
   type RetainedMutationInput,
@@ -24,19 +25,15 @@ import {
   type MutationPoint,
 } from "./RetainedFileMutation.ts";
 import { windowsFileIdentity, windowsNativeFile } from "./WindowsNativeFile.ts";
+import { isAbsentError as absent } from "./WorkspaceFileErrors.ts";
 import { overleafFilesAvailability } from "../overleaf/overleafFileAvailability.ts";
 import type {
   NativeFileBinding,
-  NativeFileIdentity,
   NativeFilePublicationLease,
   NativeFilePublicationRequest,
   NativeFilePublicationResult,
 } from "./NativeFilePublication.ts";
 
-const same = (a: NativeFileIdentity | null | undefined, b: NativeFileIdentity | null | undefined) =>
-  !!a && !!b && a.dev === b.dev && a.ino === b.ino;
-const absent = (error: unknown) =>
-  ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
 const good = (reply: NativeFilePublicationResult) =>
   reply.code === 0 &&
   reply.outcome === "applied" &&

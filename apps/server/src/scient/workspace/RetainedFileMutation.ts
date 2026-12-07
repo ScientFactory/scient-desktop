@@ -28,6 +28,7 @@ import {
 
 import { windowsFileIdentity, windowsNativeFile } from "./WindowsNativeFile.ts";
 import { runWindowsRetainedMutation } from "./WindowsRetainedFileMutation.ts";
+import { isAbsentError as absent, isNodeError } from "./WorkspaceFileErrors.ts";
 
 const Identity = Schema.Struct({ dev: Schema.String, ino: Schema.String });
 const Binding = Schema.Struct({
@@ -340,8 +341,6 @@ export async function publicationLeaseBindings(
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([, binding]) => binding);
 }
-const absent = (e: unknown) =>
-  ["ENOENT", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code ?? "");
 export const retainedFileNames = ["slot", "retained", "provisional"] as const;
 export async function directoryIdentity(directory: string, helper?: string): Promise<Identity> {
   if (HostProcess.Platform.defaultValue() === "win32") {
@@ -673,7 +672,7 @@ export async function prepareRetainedDirectory(retention: string, id: string, he
   try {
     await assertPrivateRetention(directory, helper);
   } catch (cause) {
-    if (!isRetainedMissing(cause)) throw cause;
+    if (!isNodeError(cause, "ENOENT")) throw cause;
     const prepared = await ensureNativePrivateRetentionDirectory(helper, directory);
     if (prepared !== directory)
       throw new RetainedMutationError(
@@ -1685,15 +1684,8 @@ export async function retainedViewPath(
     await NodeFSP.link(source, view);
     await syncDirectory(directory);
   } catch (e) {
-    if (!isRetainedExists(e) || !sameIdentity(await fileIdentity(view, helper), identity)) throw e;
+    if (!isNodeError(e, "EEXIST") || !sameIdentity(await fileIdentity(view, helper), identity))
+      throw e;
   }
   return view;
-}
-
-function isRetainedExists(e: unknown): e is NodeJS.ErrnoException {
-  return e instanceof Error && "code" in e && e.code === "EEXIST";
-}
-
-function isRetainedMissing(cause: unknown): cause is NodeJS.ErrnoException {
-  return cause instanceof Error && "code" in cause && cause.code === "ENOENT";
 }

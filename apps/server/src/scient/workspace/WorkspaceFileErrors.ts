@@ -12,6 +12,10 @@ export function isNodeError(error: unknown, code: string): error is NodeJS.Errno
   return error instanceof Error && "code" in error && error.code === code;
 }
 
+/** A missing path, or one whose parent is not a folder. */
+export const isAbsentError = (error: unknown) =>
+  ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
+
 export class WorkspaceFileRevisionConflictError extends Schema.TaggedError<WorkspaceFileRevisionConflictError>()(
   "WorkspaceFileRevisionConflictError",
   {
