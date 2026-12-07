@@ -104,6 +104,7 @@ const state = vi.hoisted(() => ({
   navigate: vi.fn(),
   commands: {
     settingsUpdate: vi.fn(),
+    gatewaySignOut: vi.fn(),
     add: vi.fn(),
     update: vi.fn(),
     remove: vi.fn(),
@@ -170,6 +171,7 @@ vi.mock("../../state/server", async () => {
     providersIgnoringCheckedAtAtom: (environmentId: string) => environmentId,
     serverEnvironment: {
       updateSettings: { name: "settingsUpdate" },
+      mcpGatewaySignOut: { name: "gatewaySignOut" },
       refreshProviders: {
         permissionAtom: () => permission,
         // Commands run as Effects; the fakes below answer with a Promise of the settled result.
@@ -1518,7 +1520,7 @@ describe("Discover", () => {
 });
 
 describe("Installed", () => {
-  it("lists and changes settings servers beside connectors, with one way to add", async () => {
+  it("lists and changes settings servers beside connectors", async () => {
     await using fixture = setup();
     state.scopeEnvironmentId = "remote";
     // The server asks only for providers:manage.
@@ -1550,15 +1552,10 @@ describe("Installed", () => {
     await fixture.render(installed);
     const yours = page.getByRole("list", { name: "Yours" });
     await expect.element(yours.getByText("uvx papers my lab")).toBeVisible();
-    await expect
-      .element(page.getByRole("button", { name: "Add MCP server" }))
-      .not.toBeInTheDocument();
-
     expect(fixture.row("papers").textContent).not.toContain("All agents");
 
     const mailRow = page.elementLocator(fixture.row("mail"));
     await expect.element(mailRow.getByRole("menuitem", { name: "Remove" })).toBeVisible();
-    await expect.element(mailRow.getByRole("menuitem", { name: "Edit" })).not.toBeInTheDocument();
     await userEvent.click(mailRow.getByRole("menuitem", { name: "Turn off" }));
     expect(state.commands.settingsUpdate).toHaveBeenLastCalledWith({
       environmentId: "remote",
@@ -1631,11 +1628,124 @@ describe("Installed", () => {
     });
   });
 
+  it("adds command and URL servers, and edits headers and sign-in in the full form", async () => {
+    await using fixture = setup();
+    state.scopeEnvironmentId = "remote";
+    const mail = {
+      enabled: true,
+      transport: {
+        type: "http" as const,
+        url: "https://mail.example/mcp",
+        headers: [{ name: "Authorization", sensitive: true, value: "", valueRedacted: true }],
+        oauth: {
+          clientId: "client",
+          clientSecret: { value: "", sensitive: true, valueRedacted: true },
+        },
+      },
+    };
+    state.sharedServers = { mail };
+    state.commands.settingsUpdate.mockResolvedValue({ _tag: "Success" });
+    state.commands.gatewaySignOut.mockResolvedValue({ _tag: "Success" });
+    await fixture.render(
+      <>
+        <style>{appCss}</style>
+        <InstalledPage />
+      </>,
+    );
+    const addServer = page.getByRole("region", { name: "Yours" }).getByRole("button", {
+      name: "Add server",
+    });
+    const dialog = page.getByRole("dialog");
+
+    await userEvent.click(addServer);
+    await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "papers");
+    await userEvent.click(page.getByRole("button", { name: "Command" }));
+    await userEvent.fill(page.getByRole("textbox", { name: "Command" }), "uvx");
+    await userEvent.fill(page.getByRole("textbox", { name: "Arguments, one per line" }), "papers");
+    await userEvent.click(page.getByRole("button", { name: "Add variable" }));
+    await userEvent.fill(page.getByRole("textbox", { name: "Variable name" }), "PAPERS_KEY");
+    await userEvent.fill(page.getByLabelText("Value of PAPERS_KEY"), "papers-secret");
+    await userEvent.click(dialog.getByRole("button", { name: "Add server" }));
+    await expect.element(dialog).not.toBeInTheDocument();
+    // An add expects no server of that name, so one another client added meanwhile is kept.
+    expect(state.commands.settingsUpdate).toHaveBeenLastCalledWith({
+      environmentId: "remote",
+      input: {
+        patch: {
+          mcpServers: {
+            papers: {
+              enabled: true,
+              transport: {
+                type: "stdio",
+                command: "uvx",
+                args: ["papers"],
+                env: [{ name: "PAPERS_KEY", value: "papers-secret", sensitive: true }],
+              },
+            },
+          },
+          mcpServersExpected: {},
+        },
+      },
+    });
+
+    await userEvent.click(addServer);
+    await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "lab");
+    await userEvent.click(page.getByRole("button", { name: "URL" }));
+    await userEvent.fill(page.getByRole("textbox", { name: "URL" }), "http://10.0.4.20:8000/mcp");
+    await userEvent.click(page.getByRole("button", { name: "Add header" }));
+    await userEvent.fill(page.getByRole("textbox", { name: "Header name" }), "X-Lab-Key");
+    await userEvent.fill(page.getByLabelText("Value of header X-Lab-Key"), "lab-secret");
+    await userEvent.click(dialog.getByRole("button", { name: "Add server" }));
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(state.commands.settingsUpdate).toHaveBeenLastCalledWith({
+      environmentId: "remote",
+      input: {
+        patch: {
+          mcpServers: {
+            lab: {
+              enabled: true,
+              transport: {
+                type: "http",
+                url: "http://10.0.4.20:8000/mcp",
+                headers: [{ name: "X-Lab-Key", value: "lab-secret", sensitive: true }],
+              },
+            },
+          },
+          mcpServersExpected: {},
+        },
+      },
+    });
+
+    // The one-line form can't keep headers or sign-in settings, so Edit opens the full one, which
+    // keeps the saved secrets and signs the old address out before saving the new one.
+    await userEvent.click(
+      page.elementLocator(fixture.row("mail")).getByRole("menuitem", { name: "Edit" }),
+    );
+    await userEvent.fill(page.getByRole("textbox", { name: "URL" }), "https://mail.example/mcp/");
+    await userEvent.click(page.getByRole("button", { name: "Save", exact: true }));
+    expect(state.commands.gatewaySignOut).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "remote",
+      input: { server: "mail" },
+    });
+    expect(state.commands.settingsUpdate).toHaveBeenLastCalledWith({
+      environmentId: "remote",
+      input: {
+        patch: {
+          mcpServers: {
+            mail: { ...mail, transport: { ...mail.transport, url: "https://mail.example/mcp/" } },
+          },
+          mcpServersExpected: { mail },
+        },
+      },
+    });
+  });
+
   it.each([
-    ["the connection cannot manage providers", { canManageProviders: false }],
-    ["the server would save a stale change", { refusesStaleServers: false }],
-    ["a policy locks part of it", { lockedSettings: ["mcpServers.docs.transport"] }],
-  ])("shows settings servers without actions when %s", async (_reason, limits) => {
+    ["the connection cannot manage providers", { canManageProviders: false }, false],
+    ["the server would save a stale change", { refusesStaleServers: false }, false],
+    ["a policy locks part of it", { lockedSettings: ["mcpServers.docs.transport"] }, true],
+    ["a policy locks the list", { lockedSettings: ["mcpServers"] }, false],
+  ])("shows settings servers without actions when %s", async (_reason, limits, canAdd) => {
     await using fixture = setup();
     Object.assign(state, limits);
     state.sharedServers = {
@@ -1649,6 +1759,7 @@ describe("Installed", () => {
     await expect
       .element(page.getByRole("button", { name: "More for docs" }))
       .not.toBeInTheDocument();
+    expect(page.getByRole("button", { name: "Add server" }).elements().length).toBe(canAdd ? 1 : 0);
     expect(fixture.row("docs").textContent?.includes("Managed by Example Corp.")).toBe(
       state.lockedSettings.length > 0,
     );

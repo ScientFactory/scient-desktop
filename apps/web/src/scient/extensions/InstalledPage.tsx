@@ -5,9 +5,10 @@ import type {
   ServerProviderMcpServer,
 } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
-import { RefreshCwIcon } from "lucide-react";
+import { PlusIcon, RefreshCwIcon } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 
+import { useMcpServerDialog } from "../../components/settings/McpServerDialog";
 import { SettingsSearchTarget } from "../../components/settings/settingsLayout";
 import type { SettingsSearchItemId } from "../../components/settings/settingsSearch";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -17,6 +18,7 @@ import { Button } from "../../components/ui/button";
 import { NativeSelect } from "../../components/ui/select";
 import { useEnvironment } from "../../state/environments";
 import { EditSettingsServerDialog, SettingsServerItem } from "./SettingsServerItem";
+import { useCanAddSettingsServer } from "./extensionActions";
 import { AddYourOwn } from "./AddYourOwn";
 import {
   ConnectorItem,
@@ -40,6 +42,7 @@ import {
   connectorsReach,
   type ExtensionKind,
   type ProviderExtensionGroup,
+  canEditSettingsServer,
   providerAvailable,
   providerExtensionAudience,
   showsKind,
@@ -168,6 +171,14 @@ function YoursTable({
     (service) => service.scientSetup === "whatsapp" && isWhatsAppInstalled(whatsApp?.state),
   );
   const settingsServers = useEnvironment(environmentId)?.serverConfig?.settings.mcpServers ?? {};
+  const canAddServer = useCanAddSettingsServer();
+  // T3's full form, for adding and for what the one-line form can't keep: headers, sign-in
+  // settings and environment values.
+  const serverDialog = useMcpServerDialog({
+    environmentId,
+    names: new Set(Object.keys(settingsServers)),
+    refusesStaleChanges: true,
+  });
   const act = useAtomCommand(actOnProviderPlugin, { reportFailure: true });
   const waitingForConnection = useRef(false);
   const refreshAgents = () => {
@@ -213,7 +224,11 @@ function YoursTable({
           name={name}
           server={server}
           editing={edited?.name === name}
-          onEdit={() => setEdited({ name, server })}
+          onEdit={() =>
+            canEditSettingsServer(server)
+              ? setEdited({ name, server })
+              : serverDialog.edit(name, server)
+          }
         />
       )),
     ...plugins
@@ -248,6 +263,11 @@ function YoursTable({
         title={gt({ context: "the user's own extensions" })`Yours`}
         action={
           <div className="flex items-center gap-2">
+            {canAddServer ? (
+              <SectionAction icon={PlusIcon} onClick={serverDialog.add}>
+                {gt`Add server`}
+              </SectionAction>
+            ) : null}
             <SectionAction icon={RefreshCwIcon} disabled={!canWrite} onClick={refreshAgents}>
               {gt`Refresh`}
             </SectionAction>
@@ -294,6 +314,7 @@ function YoursTable({
         {edited !== null ? (
           <EditSettingsServerDialog {...edited} onClose={() => setEdited(null)} />
         ) : null}
+        {serverDialog.dialog}
         {chatGptApps || claudeConnectors ? (
           <div className="flex flex-wrap gap-2">
             {chatGptApps ? (

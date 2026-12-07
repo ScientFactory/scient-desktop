@@ -327,6 +327,20 @@ export function useConnectorActions(connector: ConnectorSummary): ConnectorActio
   };
 }
 
+/**
+ * Whether this connection can add servers to the environment's settings: the same permission and
+ * stale-change check as changing one, and no policy locking the whole list.
+ */
+export function useCanAddSettingsServer(): boolean {
+  const { environmentId } = useExtensionsEnvironment();
+  const config = useEnvironment(environmentId)?.serverConfig;
+  return (
+    useEnvironmentScope(environmentId, AuthProvidersManageScope) &&
+    config?.mcpServersExpected === true &&
+    config.managedPolicy?.lockedSettings.includes("mcpServers") !== true
+  );
+}
+
 /** Changes one server in the environment's settings, only while it is still `server`. */
 export function useSettingsServerActions(
   name: string,

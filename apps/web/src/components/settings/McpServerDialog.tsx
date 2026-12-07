@@ -45,6 +45,9 @@ export function useMcpServerDialog(options: {
   readonly names: ReadonlySet<string>;
   /** After a server is added, by hand or from an agent's config. */
   readonly onAdded?: (name: string, config: McpServerConfig) => void;
+  // SCIENT-FORK:START — Extensions saves only while the server is as this form opened it.
+  readonly refusesStaleChanges?: boolean;
+  // SCIENT-FORK:END
 }) {
   const [session, setSession] = useState<{ readonly mode: Mode; readonly id: number } | null>(null);
   // Never reset, so a save that finishes late can't match a dialog opened after it.
@@ -65,6 +68,8 @@ export function useMcpServerDialog(options: {
             environmentId={options.environmentId}
             names={options.names}
             {...(options.onAdded === undefined ? {} : { onAdded: options.onAdded })}
+            // SCIENT-FORK
+            refusesStaleChanges={options.refusesStaleChanges === true}
             // A save that finishes after this dialog was replaced leaves the new one open.
             onClose={() => setSession((current) => (current?.id === session.id ? null : current))}
           />
@@ -97,12 +102,16 @@ function McpServerForm({
   names,
   onAdded,
   onClose,
+  // SCIENT-FORK
+  refusesStaleChanges,
 }: {
   readonly mode: Mode;
   readonly environmentId: EnvironmentId;
   readonly names: ReadonlySet<string>;
   readonly onAdded?: (name: string, config: McpServerConfig) => void;
   readonly onClose: () => void;
+  // SCIENT-FORK
+  readonly refusesStaleChanges: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -144,7 +153,16 @@ function McpServerForm({
         ? signedOut
         : await save({
             environmentId,
-            input: { patch: { mcpServers: { [name]: config } } },
+            input: {
+              patch: {
+                mcpServers: { [name]: config },
+                // SCIENT-FORK:START — an add expects no server of this name.
+                ...(refusesStaleChanges
+                  ? { mcpServersExpected: mode.kind === "edit" ? { [name]: mode.config } : {} }
+                  : {}),
+                // SCIENT-FORK:END
+              },
+            },
           });
     setSaving(false);
     if (result._tag === "Failure") {
