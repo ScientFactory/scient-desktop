@@ -164,7 +164,7 @@ function resourceKind(path: string): SkillResourceSummary["kind"] {
   return "other";
 }
 
-function digestReleaseFiles(files: ReadonlyArray<ReleaseFile>): string {
+export function digestReleaseFiles(files: ReadonlyArray<ReleaseFile>): string {
   const hash = NodeCrypto.createHash("sha256");
   for (const file of files) {
     const pathBytes = Buffer.from(file.relativePath, "utf8");

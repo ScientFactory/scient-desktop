@@ -5,11 +5,11 @@
  * validate descriptor identity/size/times, not inode alone (it can be reused). Directory times may
  * change benignly.
  */
-import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
+import { digestReleaseFiles } from "@scientfactory/scient-skills";
 import * as Schema from "effect/Schema";
 
 export interface BundleFile {
@@ -65,24 +65,11 @@ const OPEN_FLAGS =
   (NodeFS.constants.O_NOFOLLOW ?? 0) |
   (NodeFS.constants.O_NONBLOCK ?? 0);
 
-const compareStrings = (left: string, right: string): number =>
+export const compareStrings = (left: string, right: string): number =>
   left < right ? -1 : left > right ? 1 : 0;
 
-const isNodeError = (error: unknown, code: string): boolean =>
+export const isNodeError = (error: unknown, code: string): boolean =>
   error instanceof Error && "code" in error && error.code === code;
-
-/** Same length-prefixed scheme as skill releases: sorted paths, then contents. */
-function digestBundleFiles(files: ReadonlyArray<BundleFile>): string {
-  const hash = NodeCrypto.createHash("sha256");
-  for (const file of files) {
-    const pathBytes = Buffer.from(file.relativePath, "utf8");
-    hash.update(`${pathBytes.byteLength}:`);
-    hash.update(pathBytes);
-    hash.update(`:${file.bytes.byteLength}:`);
-    hash.update(file.bytes);
-  }
-  return `sha256:${hash.digest("hex")}`;
-}
 
 interface Identity {
   readonly dev: number;
@@ -317,5 +304,5 @@ export async function snapshotBundle(
     throw new BundleRejected({ message: "The bundle root changed while the bundle was read." });
   }
   files.sort((left, right) => compareStrings(left.relativePath, right.relativePath));
-  return { files, digest: digestBundleFiles(files) };
+  return { files, digest: digestReleaseFiles(files) };
 }

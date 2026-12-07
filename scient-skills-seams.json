@@ -287,6 +287,11 @@
   ],
   "scientMounts": [
     {
+      "path": "apps/server/src/scient/extensions/plugins/BundleSnapshot.ts",
+      "anchor": "digestReleaseFiles(files)",
+      "purpose": "Plugin bundle snapshots reuse the skill release digest, so plugin and skill bundles are hashed by one function."
+    },
+    {
       "path": "apps/server/src/telemetry/ScientFeatureUsage.ts",
       "anchor": "[WS_METHODS.skillsSetProjectPreference]",
       "purpose": "Count skill settings changes and agents loading skills as Scient feature use in analytics, without skill names."
