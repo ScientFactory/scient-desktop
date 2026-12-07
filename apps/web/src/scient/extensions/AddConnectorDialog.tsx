@@ -40,6 +40,7 @@ import {
   ActionError,
   commandFailureMessage,
   commandFailureMove,
+  commandFailureRetryable,
   SignInBlockedNotice,
 } from "./ExtensionsFeedback";
 import {
@@ -355,7 +356,12 @@ function RemoteConnectorDialog({
       const message = commandFailureMessage(result);
       if (message === null) return;
       setMovedTo(entry ? null : commandFailureMove(result));
-      setServerError(sentSecret ? gt`${{ message }} Enter the key again to retry.` : message);
+      // SCIENT-FORK: live finding P1 (2026-12-07): only where sending it again could help.
+      setServerError(
+        sentSecret && commandFailureRetryable(result)
+          ? gt`${{ message }} Enter the key again to retry.`
+          : message,
+      );
       return;
     }
     if (result.value.nextStep === "sign-in-required") {

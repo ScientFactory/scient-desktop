@@ -9,6 +9,7 @@ import {
   type ConnectorSecretOwner,
 } from "../extensions/connectors/ConnectorCredentialStore.ts";
 import { AccountVault } from "./AccountVault.ts";
+import { ACCOUNTS_AWAIT_PERSON, awaitsPerson } from "./awaitPerson.ts";
 
 const Envelope = Schema.Struct({
   format: Schema.Literal(1),
@@ -28,10 +29,11 @@ const envelopeJson = Schema.fromJsonString(Envelope);
 const encodeEnvelope = Schema.encodeEffect(envelopeJson);
 const decodeEnvelope = Schema.decodeUnknownEffect(envelopeJson);
 const refPattern = /^connector-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const unavailable = () =>
+// SCIENT-FORK: live finding P1 (2026-12-07): the store waiting for the person says so.
+const unavailable = (cause?: unknown) =>
   new ExtensionsError({
     reason: "state-unavailable",
-    message: "Connector credentials are unavailable.",
+    message: awaitsPerson(cause) ? ACCOUNTS_AWAIT_PERSON : "Connector credentials are unavailable.",
   });
 
 export const layer = Layer.effect(

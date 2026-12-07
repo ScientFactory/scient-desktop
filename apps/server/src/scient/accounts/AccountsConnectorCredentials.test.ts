@@ -1,17 +1,21 @@
 import { expect, it } from "@effect/vitest";
-import { VaultSecretRef } from "@t3tools/contracts";
+import { AccountsError, VaultSecretRef } from "@t3tools/contracts";
 import { Context, Effect, Layer, Option } from "effect";
 import { ServerSecretStore } from "../../auth/ServerSecretStore.ts";
 import { ConnectorCredentialStore } from "../extensions/connectors/ConnectorCredentialStore.ts";
 import { AccountVault, makeAccountVault } from "./AccountVault.ts";
 import * as EncryptedCredentials from "./AccountsConnectorCredentials.ts";
+import { ACCOUNTS_AWAIT_PERSON } from "./awaitPerson.ts";
 import { memoryStore, noKeychain, syntheticValue } from "./Accounts.testkit.ts";
 
 const owner = { type: "connector", connectorId: "synthetic-connector" } as const;
 const make = Effect.fn("AccountsConnectorCredentialsTest.make")(function* (
   storage: ReturnType<typeof memoryStore>,
+  closed?: string,
 ) {
-  const vault = yield* makeAccountVault(storage.store, "/synthetic/connector", noKeychain);
+  const opened = yield* makeAccountVault(storage.store, "/synthetic/connector", noKeychain);
+  const refuse = () => Effect.fail(new AccountsError({ reason: "unavailable", message: closed! }));
+  const vault = closed === undefined ? opened : { ...opened, encrypt: refuse, decrypt: refuse };
   const context = yield* Layer.build(
     EncryptedCredentials.layer.pipe(
       Layer.provide(Layer.succeed(AccountVault, vault)),
@@ -126,3 +130,27 @@ it.effect("refuses tampered or misplaced encrypted connector envelopes", () =>
     );
   }),
 );
+
+// SCIENT-FORK:START — live finding P1 (2026-12-07): the vault's own reason reaches the person.
+it.effect(
+  "says the store waits for the person, and nothing more, when that is why it is closed",
+  () =>
+    Effect.gen(function* () {
+      const material = new TextEncoder().encode(syntheticValue());
+      const away = yield* make(memoryStore(), ACCOUNTS_AWAIT_PERSON);
+      const waiting = yield* Effect.flip(
+        away.put(owner, "bearer", material, { label: "Synthetic" }),
+      );
+      expect(waiting).toMatchObject({
+        reason: "state-unavailable",
+        message: ACCOUNTS_AWAIT_PERSON,
+      });
+
+      const broken = yield* make(memoryStore(), "Scient Accounts store is unavailable.");
+      const failed = yield* Effect.flip(
+        broken.put(owner, "bearer", material, { label: "Synthetic" }),
+      );
+      expect(failed.message).toBe("Connector credentials are unavailable.");
+    }),
+);
+// SCIENT-FORK:END
