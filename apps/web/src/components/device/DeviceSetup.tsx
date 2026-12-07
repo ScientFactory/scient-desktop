@@ -235,10 +235,8 @@ export function DeviceSetup(props: {
                 disabled={!canConfigure || busy || pending !== null}
                 aria-label={gt`Enable device hub`}
                 onCheckedChange={(checked) =>
-                  void update("hub", {
-                    enabled: Boolean(checked),
-                    ...(checked ? {} : { agentAccessEnabled: false }),
-                  })
+                  // SCIENT-FORK: the hub switch leaves agent access alone; the hub off already withholds tools.
+                  void update("hub", { enabled: Boolean(checked) })
                 }
               />
             </div>

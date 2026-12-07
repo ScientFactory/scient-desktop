@@ -171,6 +171,46 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("guest links defa
 });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
+  "agent device access default",
+  (it) => {
+    // Scient turned agent device access on by default; an omitted global value takes the new default.
+    it.effect("reads an older file with no stored value as on and keeps a stored off", () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const projectId = ProjectId.make("project-device-off");
+        yield* fs.writeFileString(
+          config.settingsPath,
+          JSON.stringify({ enableDeviceSupport: true }),
+        );
+        assert.isTrue((yield* service.getSettings).enableAgentDeviceAccess);
+
+        yield* service.updateSettings({
+          enableAgentDeviceAccess: false,
+          projectSettingsOverrides: { [projectId]: { enableAgentDeviceAccess: false } },
+        });
+        const stored = JSON.parse(yield* fs.readFileString(config.settingsPath));
+        assert.isFalse(stored.enableAgentDeviceAccess);
+        assert.isFalse(stored.projectSettingsOverrides[projectId].enableAgentDeviceAccess);
+        yield* service.updateSettings({ defaultAutoPull: true });
+        const reloaded = yield* service.getSettings;
+        assert.isFalse(reloaded.enableAgentDeviceAccess);
+
+        yield* service.updateSettings({ enableAgentDeviceAccess: true });
+        const settings = yield* service.getSettings;
+        assert.isTrue(settings.enableAgentDeviceAccess);
+        assert.isFalse(settings.projectSettingsOverrides[projectId]?.enableAgentDeviceAccess);
+        assert.notInclude(
+          yield* fs.readFileString(config.settingsPath),
+          '"enableAgentDeviceAccess": true',
+        );
+      }).pipe(Effect.provide(layerSettings)),
+    );
+  },
+);
+
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
   "continue threads after restarts",
   (it) => {
     const projectOff = ProjectId.make("project-off");

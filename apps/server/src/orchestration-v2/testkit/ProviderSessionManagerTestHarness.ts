@@ -651,6 +651,7 @@ function makeBrowserAccessProject(projectId: ProjectId): Project {
 const runBrowserAccessScenario = Effect.fn("runBrowserAccessScenario")(function* (input: {
   readonly enableAgentBrowserAccess: boolean;
   readonly enableAgentDeviceAccess?: boolean;
+  readonly enableDeviceSupport?: boolean;
   readonly projectOverride?: boolean;
   readonly deviceOverride?: boolean;
   readonly createThread?: boolean;
@@ -731,6 +732,9 @@ const runBrowserAccessScenario = Effect.fn("runBrowserAccessScenario")(function*
           ...(input.enableAgentDeviceAccess === undefined
             ? {}
             : { enableAgentDeviceAccess: input.enableAgentDeviceAccess }),
+          ...(input.enableDeviceSupport === undefined
+            ? {}
+            : { enableDeviceSupport: input.enableDeviceSupport }),
           projectSettingsOverrides: {
             [projectId]: {
               ...(input.projectOverride === undefined
