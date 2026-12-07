@@ -5223,166 +5223,188 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
           }).pipe(Effect.as("skipped" as const));
           let sentAtMs: number | undefined;
           let sentHeld = false;
-          return yield* mcpEntryLock(connector).withPermits(1)(
-            Effect.uninterruptibleMask((restore) =>
-              Effect.gen(function* () {
-                if (mcpEntryOwners.get(key)?.token !== ownerToken) return yield* yieldToNewerClaim;
-                const lastOutcome = readRegistrationOutcome(connector.serverName);
-                // Without the outcome, a broker restart stands in for a fallback.
-                const stale =
-                  fallbackMcp.has(key) ||
-                  (lastOutcome === undefined
-                    ? (yield* restore(readDiscoveryState(connector.serverName))) === "retry"
-                    : (yield* restore(lastOutcome)) === "fallback");
-                if (stale && (isHeld() || orphanMcp.has(key))) {
-                  // OpenCode keeps the empty session it got earlier until the entry is removed.
-                  const removalMs = allowanceDeadlineMs - (yield* nowMillis);
-                  const removed =
-                    removalMs > 0 &&
-                    (yield* restore(
-                      removeOrphanMcp(connector).pipe(
-                        Effect.timeoutOption(Duration.millis(removalMs)),
-                        Effect.map(Option.getOrElse(() => false)),
-                      ),
-                    ));
-                  if (!removed) {
-                    // An unchanged re-add would keep that session; the entry stays for cleanup.
-                    if (mcpEntryOwners.get(key)?.token !== ownerToken) {
-                      return yield* yieldToNewerClaim;
-                    }
-                    mcpEntryOwners.delete(key);
-                    return "skipped" as const;
+          // The turn stops waiting for the entry lock, which a delayed removal or an earlier add
+          // may hold, when the allowance ends; the connector then goes first on the next turn.
+          const entryLock = mcpEntryLock(connector);
+          const lockWaitMs = Math.max(0, allowanceDeadlineMs - (yield* nowMillis));
+          const lockTimedOut = Effect.suspend(() => {
+            markBudgetSkipped(connector.url);
+            if (mcpEntryOwners.get(key)?.token !== ownerToken) return yieldToNewerClaim;
+            mcpEntryOwners.delete(key);
+            return Effect.succeed("skipped" as const);
+          });
+          const underLock = Effect.uninterruptibleMask((restore) =>
+            Effect.gen(function* () {
+              if (mcpEntryOwners.get(key)?.token !== ownerToken) return yield* yieldToNewerClaim;
+              const lastOutcome = readRegistrationOutcome(connector.serverName);
+              // Without the outcome, a broker restart stands in for a fallback.
+              const stale =
+                fallbackMcp.has(key) ||
+                (lastOutcome === undefined
+                  ? (yield* restore(readDiscoveryState(connector.serverName))) === "retry"
+                  : (yield* restore(lastOutcome)) === "fallback");
+              if (stale && (isHeld() || orphanMcp.has(key))) {
+                // OpenCode keeps the empty session it got earlier until the entry is removed.
+                const removalMs = allowanceDeadlineMs - (yield* nowMillis);
+                const removed =
+                  removalMs > 0 &&
+                  (yield* restore(
+                    removeOrphanMcp(connector).pipe(
+                      Effect.timeoutOption(Duration.millis(removalMs)),
+                      Effect.map(Option.getOrElse(() => false)),
+                    ),
+                  ));
+                if (!removed) {
+                  // An unchanged re-add would keep that session; the entry stays for cleanup.
+                  if (mcpEntryOwners.get(key)?.token !== ownerToken) {
+                    return yield* yieldToNewerClaim;
                   }
-                  yield* mcpStateLock.withPermits(1)(
-                    Effect.sync(() => {
-                      state.mcp = state.mcp.filter((entry) => mcpEntryKey(entry) !== key);
-                    }),
-                  );
-                }
-                if (mcpEntryOwners.get(key)?.token !== ownerToken) return yield* yieldToNewerClaim;
-                const hadOrphanBefore = orphanMcp.has(key);
-                const outcome = yield* restore(
-                  addMcpOutcome(
-                    connector,
-                    connector.url,
-                    `Could not add the ${connector.displayName} connector to OpenCode.`,
-                    Duration.millis(CONNECTOR_PUT_WATCHDOG_MS),
-                    {
-                      configTimeout: connectorConfigTimeout,
-                      timeoutIncludesQueue: true,
-                      beforeSend: Effect.gen(function* () {
-                        const now = yield* nowMillis;
-                        if (
-                          !isCurrentGeneration() ||
-                          mcpEntryOwners.get(key)?.token !== ownerToken
-                        ) {
-                          return false;
-                        }
-                        if (!fits(now)) {
-                          markBudgetSkipped(connector.url);
-                          return false;
-                        }
-                        budgetSkippedMcp.delete(connector.url);
-                        sentHeld = isHeld();
-                        markOrphanIfUnheld();
-                        mcpUnsettledUntil.set(key, now + CONNECTOR_ADD_SETTLE_MS);
-                        sentAtMs = now;
-                        return true;
-                      }),
-                    },
-                  ),
-                ).pipe(
-                  Effect.onInterrupt(() =>
-                    Effect.gen(function* () {
-                      yield* Effect.logWarning(
-                        `Could not add the ${connector.displayName} connector to OpenCode.`,
-                        { interrupted: true },
-                      );
-                      slowMcp.add(connector.url);
-                      const owner = mcpEntryOwners.get(key);
-                      if (owner?.token === ownerToken) {
-                        mcpEntryOwners.delete(key);
-                        markOrphanIfUnheld();
-                      } else if (owner?.released === true) {
-                        yield* scheduleReleasedRemoval(owner.token);
-                      } else {
-                        markOrphanIfUnheld();
-                      }
-                    }),
-                  ),
-                );
-                // An answer means OpenCode finished this add and every add queued before it.
-                if (sentAtMs !== undefined && (outcome === "added" || outcome === "rejected")) {
-                  mcpUnsettledUntil.delete(key);
-                }
-                const owner = mcpEntryOwners.get(key);
-                if (owner?.token !== ownerToken) {
-                  if (owner?.released === true) yield* scheduleReleasedRemoval(owner.token);
-                  return outcome;
-                }
-                if (outcome === "skipped") {
                   mcpEntryOwners.delete(key);
-                  if (!hadOrphanBefore) orphanMcp.delete(key);
-                  return outcome;
+                  return "skipped" as const;
                 }
-                if (outcome !== "added") {
-                  mcpEntryOwners.delete(key);
-                  slowMcp.add(connector.url);
-                  if (outcome === "rejected" && !hadOrphanBefore) {
-                    orphanMcp.delete(key);
-                  }
-                  return outcome;
-                }
-                // A cached catalog leaves readiness "warm", so only the outcome tells a fallback.
-                const addOutcome = readRegistrationOutcome(connector.serverName);
-                const gotFallback =
-                  addOutcome === undefined
-                    ? (yield* readDiscoveryState(connector.serverName)) !== "ok"
-                    : (yield* addOutcome) === "fallback";
-                if (gotFallback) {
-                  slowMcp.add(connector.url);
-                  fallbackMcp.add(key);
-                } else {
-                  slowMcp.delete(connector.url);
-                  fallbackMcp.delete(key);
-                  if (sentAtMs !== undefined) {
-                    (sentHeld ? mcpReAddMillis : mcpAddMillis).set(
-                      connector.url,
-                      (yield* nowMillis) - sentAtMs,
-                    );
-                  }
-                }
-                const active = yield* mcpStateLock.withPermits(1)(
+                yield* mcpStateLock.withPermits(1)(
                   Effect.sync(() => {
-                    if (!isCurrentGeneration()) return false;
-                    hold(connector);
-                    orphanMcp.delete(key);
-                    registered.add(connector.name);
-                    return true;
+                    state.mcp = state.mcp.filter((entry) => mcpEntryKey(entry) !== key);
                   }),
                 );
-                if (!active) {
-                  // Its thread left while it was added: remove unless a newer claim took over.
-                  const currentOwner = mcpEntryOwners.get(key);
-                  if (currentOwner?.token === ownerToken) {
-                    const releaseToken = ++nextMcpEntryOwner;
-                    mcpEntryOwners.set(key, { token: releaseToken, released: true });
-                    orphanMcp.set(key, {
-                      name: connector.name,
-                      directory: connector.directory,
-                    });
-                    yield* scheduleReleasedRemoval(releaseToken);
-                  } else if (currentOwner?.released === true) {
-                    yield* scheduleReleasedRemoval(currentOwner.token);
-                  } else {
-                    orphanMcp.set(key, {
-                      name: connector.name,
-                      directory: connector.directory,
-                    });
-                  }
+              }
+              if (mcpEntryOwners.get(key)?.token !== ownerToken) return yield* yieldToNewerClaim;
+              const hadOrphanBefore = orphanMcp.has(key);
+              // The turn stops waiting, for the add lock and the PUT alike, when the allowance
+              // ends; OpenCode may keep running a cut-off add, which stays tracked as unsettled.
+              const waitMs = Math.min(
+                CONNECTOR_PUT_WATCHDOG_MS,
+                allowanceDeadlineMs - (yield* nowMillis),
+              );
+              const outcome = yield* restore(
+                addMcpOutcome(
+                  connector,
+                  connector.url,
+                  `Could not add the ${connector.displayName} connector to OpenCode.`,
+                  Duration.millis(Math.max(0, waitMs)),
+                  {
+                    configTimeout: connectorConfigTimeout,
+                    timeoutIncludesQueue: true,
+                    beforeSend: Effect.gen(function* () {
+                      const now = yield* nowMillis;
+                      if (!isCurrentGeneration() || mcpEntryOwners.get(key)?.token !== ownerToken) {
+                        return false;
+                      }
+                      if (!fits(now)) {
+                        markBudgetSkipped(connector.url);
+                        return false;
+                      }
+                      budgetSkippedMcp.delete(connector.url);
+                      sentHeld = isHeld();
+                      markOrphanIfUnheld();
+                      mcpUnsettledUntil.set(key, now + CONNECTOR_ADD_SETTLE_MS);
+                      sentAtMs = now;
+                      return true;
+                    }),
+                  },
+                ),
+              ).pipe(
+                Effect.onInterrupt(() =>
+                  Effect.gen(function* () {
+                    yield* Effect.logWarning(
+                      `Could not add the ${connector.displayName} connector to OpenCode.`,
+                      { interrupted: true },
+                    );
+                    slowMcp.add(connector.url);
+                    const owner = mcpEntryOwners.get(key);
+                    if (owner?.token === ownerToken) {
+                      mcpEntryOwners.delete(key);
+                      markOrphanIfUnheld();
+                    } else if (owner?.released === true) {
+                      yield* scheduleReleasedRemoval(owner.token);
+                    } else {
+                      markOrphanIfUnheld();
+                    }
+                  }),
+                ),
+              );
+              // An answer means OpenCode finished this add and every add queued before it.
+              if (sentAtMs !== undefined && (outcome === "added" || outcome === "rejected")) {
+                mcpUnsettledUntil.delete(key);
+              }
+              const owner = mcpEntryOwners.get(key);
+              if (owner?.token !== ownerToken) {
+                if (owner?.released === true) yield* scheduleReleasedRemoval(owner.token);
+                return outcome;
+              }
+              if (outcome === "skipped") {
+                mcpEntryOwners.delete(key);
+                if (!hadOrphanBefore) orphanMcp.delete(key);
+                return outcome;
+              }
+              if (outcome !== "added") {
+                mcpEntryOwners.delete(key);
+                slowMcp.add(connector.url);
+                if (outcome === "rejected" && !hadOrphanBefore) {
+                  orphanMcp.delete(key);
                 }
                 return outcome;
-              }),
+              }
+              // A cached catalog leaves readiness "warm", so only the outcome tells a fallback.
+              const addOutcome = readRegistrationOutcome(connector.serverName);
+              const gotFallback =
+                addOutcome === undefined
+                  ? (yield* readDiscoveryState(connector.serverName)) !== "ok"
+                  : (yield* addOutcome) === "fallback";
+              if (gotFallback) {
+                slowMcp.add(connector.url);
+                fallbackMcp.add(key);
+              } else {
+                slowMcp.delete(connector.url);
+                fallbackMcp.delete(key);
+                if (sentAtMs !== undefined) {
+                  (sentHeld ? mcpReAddMillis : mcpAddMillis).set(
+                    connector.url,
+                    (yield* nowMillis) - sentAtMs,
+                  );
+                }
+              }
+              const active = yield* mcpStateLock.withPermits(1)(
+                Effect.sync(() => {
+                  if (!isCurrentGeneration()) return false;
+                  hold(connector);
+                  orphanMcp.delete(key);
+                  registered.add(connector.name);
+                  return true;
+                }),
+              );
+              if (!active) {
+                // Its thread left while it was added: remove unless a newer claim took over.
+                const currentOwner = mcpEntryOwners.get(key);
+                if (currentOwner?.token === ownerToken) {
+                  const releaseToken = ++nextMcpEntryOwner;
+                  mcpEntryOwners.set(key, { token: releaseToken, released: true });
+                  orphanMcp.set(key, {
+                    name: connector.name,
+                    directory: connector.directory,
+                  });
+                  yield* scheduleReleasedRemoval(releaseToken);
+                } else if (currentOwner?.released === true) {
+                  yield* scheduleReleasedRemoval(currentOwner.token);
+                } else {
+                  orphanMcp.set(key, {
+                    name: connector.name,
+                    directory: connector.directory,
+                  });
+                }
+              }
+              return outcome;
+            }),
+          );
+          return yield* Effect.uninterruptibleMask((restoreLock) =>
+            restoreLock(
+              entryLock.take(1).pipe(Effect.timeoutOption(Duration.millis(lockWaitMs))),
+            ).pipe(
+              Effect.flatMap((taken) =>
+                Option.isNone(taken)
+                  ? lockTimedOut
+                  : restoreLock(underLock).pipe(Effect.ensuring(entryLock.release(1))),
+              ),
             ),
           );
         });
@@ -5441,22 +5463,26 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
               // Past the window, a warm add or the turn's one deferred add may still start when
               // it would end inside the allowance, even if the deferred one hangs.
               const lateMs = warm ? estimateMs : CONNECTOR_OPENCODE_TIMEOUT_MS;
+              const inWindow = (at: number) =>
+                at < windowMs && (first || at + estimateMs <= windowMs);
               const fits = (at: number) =>
-                (at < windowMs && (first || at + estimateMs <= windowMs)) ||
-                ((warm || deferred) && at + lateMs <= allowanceDeadlineMs);
+                inWindow(at) || ((warm || deferred) && at + lateMs <= allowanceDeadlineMs);
               if (!fits(now)) {
                 markBudgetSkipped(connector.url);
                 continue;
               }
               let sentAtMs: number | undefined;
+              let borrowed = false;
               const outcome = yield* registerOneConnector(connector, (at) => {
                 if (!fits(at)) return false;
                 sentAtMs = at;
+                borrowed = !inWindow(at);
                 return true;
               });
               if (outcome === "skipped") continue;
               if (tier === 0) sentKnown = true;
-              if (deferred) deferredSlot = false;
+              // Only an add sent past the window spends the slot.
+              if (deferred && borrowed) deferredSlot = false;
               // An add that met the fallback, wherever it was listed, does not take the window
               // from the ones after it; lock waits and removals are not excused.
               if (sentAtMs !== undefined && slowMcp.has(connector.url)) {

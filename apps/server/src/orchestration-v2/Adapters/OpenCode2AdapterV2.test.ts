@@ -4870,83 +4870,75 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         }).pipe(Effect.scoped),
     );
 
-    it.effect(
-      "sends the prompt inside the admission window on every turn beside one hung connector",
-      () =>
-        Effect.gen(function* () {
-          const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-          const healthy = ["alpha", "beta", "gamma", "kv"] as const;
-          const receipt = yield* makeReceiptFor([...healthy, "hang"]);
-          let hangDiscovery: "ok" | "cooldown" = "ok";
-          yield* setConnectors(
-            [...healthy, "hang"].map((name) => connector(name, name)),
-            receipt.begin,
-            (connectorId) =>
-              Effect.sync(() => (connectorId === "connector-hang" ? hangDiscovery : "ok")),
-          );
-          yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
-          const registration = [
-            add(server, "http://127.0.0.1:3773/mcp"),
-            reply("mcp.add", null),
-            ...healthy.flatMap(addTimedConnector),
-          ];
-          let cold = true;
-          const clock = yield* makeAddClock(
-            (name) => (name === "t3" ? 500 : name === "hang" ? 3_500 : cold ? 1_100 : 100),
-            (name) => {
-              if (name === "hang") hangDiscovery = "cooldown";
-            },
-          );
-          const { runtime, thread } = yield* resumed(
-            [
-              out("session.update", {
-                sessionID: SESSION,
-                permissions: [
-                  ...t3Rules,
-                  ...[...healthy, "hang"].map((name) => allowed(connectorServer(name))),
-                ],
-              }),
-              reply("session.update", null),
-              // Turn 1: cold healthy adds fill the window, so hang would end long after it.
-              ...registration,
-              ...turn,
-              // Turn 2: the quick healthy re-adds go first; hang, skipped for the window, follows
-              // and the broker answers it at 3.5 s.
-              ...registration,
-              ...addTimedConnector("hang"),
-              ...turn,
-              // Turn 3: hang is in broker cooldown and is not sent.
-              ...registration,
-              ...turn,
-              ...removeServers([server, ...[...healthy, "hang"].map(connectorServer)]),
-            ],
-            {
-              version: "2.4.5",
-              shellRecovery: shellRecovery245,
-              beforeResponse: clock.beforeResponse,
-            },
-          );
+    it.effect("sends a hung connector once past the window, then keeps later turns inside it", () =>
+      Effect.gen(function* () {
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const healthy = ["alpha", "beta", "gamma", "kv"] as const;
+        const receipt = yield* makeReceiptFor([...healthy, "hang"]);
+        let hangDiscovery: "ok" | "cooldown" = "ok";
+        yield* setConnectors(
+          [...healthy, "hang"].map((name) => connector(name, name)),
+          receipt.begin,
+          (connectorId) =>
+            Effect.sync(() => (connectorId === "connector-hang" ? hangDiscovery : "ok")),
+        );
+        yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+        const registration = [
+          add(server, "http://127.0.0.1:3773/mcp"),
+          reply("mcp.add", null),
+          ...healthy.flatMap(addTimedConnector),
+        ];
+        let cold = true;
+        const clock = yield* makeAddClock(
+          (name) => (name === "t3" ? 500 : name === "hang" ? 3_500 : cold ? 1_100 : 100),
+          (name) => {
+            if (name === "hang") hangDiscovery = "cooldown";
+          },
+        );
+        const { runtime, thread } = yield* resumed(
+          [
+            out("session.update", {
+              sessionID: SESSION,
+              permissions: [
+                ...t3Rules,
+                ...[...healthy, "hang"].map((name) => allowed(connectorServer(name))),
+              ],
+            }),
+            reply("session.update", null),
+            // Turn 1: cold healthy adds fill the window; hang borrows the deferred slot past it
+            // and the broker answers it at 3.5 s.
+            ...registration,
+            ...addTimedConnector("hang"),
+            ...turn,
+            // Turn 2: hang is in broker cooldown and is not sent.
+            ...registration,
+            ...turn,
+            ...removeServers([server, ...[...healthy, "hang"].map(connectorServer)]),
+          ],
+          {
+            version: "2.4.5",
+            shellRecovery: shellRecovery245,
+            beforeResponse: clock.beforeResponse,
+          },
+        );
 
-          const first = yield* clock.runTurn(runtime, thread);
-          assert.deepEqual(first.sent, ["t3", ...healthy]);
-          assert.isAtMost(first.promptAfterMs, 5_000);
-          assert.deepEqual(yield* receipt.current, {
-            delivered: [...healthy],
-            skipped: [["hang", "registration-failed"]],
-          });
+        const first = yield* clock.runTurn(runtime, thread);
+        assert.deepEqual(first.sent, ["t3", ...healthy, "hang"]);
+        // 5 s window plus the 4 s allowance.
+        assert.isAtMost(first.promptAfterMs, 9_000);
+        assert.deepEqual(yield* receipt.current, {
+          delivered: [...healthy, "hang"],
+          skipped: [],
+        });
 
-          cold = false;
-          const second = yield* clock.runTurn(runtime, thread);
-          assert.deepEqual(second.sent, ["t3", ...healthy, "hang"]);
-          assert.isAtMost(second.promptAfterMs, 5_000);
+        cold = false;
+        const second = yield* clock.runTurn(runtime, thread);
+        assert.deepEqual(second.sent, ["t3", ...healthy]);
+        assert.isAtMost(second.promptAfterMs, 1_000);
 
-          const third = yield* clock.runTurn(runtime, thread);
-          assert.deepEqual(third.sent, ["t3", ...healthy]);
-          assert.isAtMost(third.promptAfterMs, 1_000);
-
-          clock.timing = false;
-          yield* runtime.unloadThread!({ providerThread: thread });
-        }).pipe(Effect.scoped),
+        clock.timing = false;
+        yield* runtime.unloadThread!({ providerThread: thread });
+      }).pipe(Effect.scoped),
     );
 
     it.effect("sends a connector skipped for the window on the next turn", () =>
@@ -4955,8 +4947,12 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         const names = ["alpha", "beta", "gamma", "tail"] as const;
         yield* setConnectors(names.map((name) => connector(name, name)));
         yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
-        // Every add takes as long on both turns.
-        const clock = yield* makeAddClock((name) => (name === "t3" ? 500 : 1_200));
+        // Cold adds take 1.7 s, so tail can neither fit the window nor borrow past it; re-adds
+        // of held connectors are quick.
+        let cold = true;
+        const clock = yield* makeAddClock((name) =>
+          name === "t3" ? 500 : cold || name === "tail" ? 1_700 : 200,
+        );
         const { runtime, thread } = yield* resumed(
           [
             out("session.update", {
@@ -4983,10 +4979,10 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
 
         const first = yield* clock.runTurn(runtime, thread);
         assert.deepEqual(first.sent, ["t3", "alpha", "beta", "gamma"]);
+        cold = false;
         const second = yield* clock.runTurn(runtime, thread);
         assert.deepEqual(second.sent, ["t3", "alpha", "beta", "gamma", "tail"]);
-        // The re-adds were estimated as quick; tail, the first untried add, is sent regardless.
-        assert.isAtMost(second.promptAfterMs, 6_000);
+        assert.isAtMost(second.promptAfterMs, 5_000);
 
         clock.timing = false;
         yield* runtime.unloadThread!({ providerThread: thread });
@@ -5665,6 +5661,337 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         clock.timing = false;
         yield* runtime.unloadThread!({ providerThread: thread });
       }).pipe(Effect.scoped),
+    );
+
+    it.effect("keeps the deferred slot when an unknown add finishes inside the window", () =>
+      Effect.gen(function* () {
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const names = ["first", "second"] as const;
+        yield* setConnectors(names.map((name) => connector(name, name)));
+        yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+        // 4 s of setup, then two quick unknown adds estimated at 1 s each.
+        const clock = yield* makeAddClock((name) => (name === "t3" ? 4_000 : 200));
+        const { runtime, thread } = yield* resumed(
+          [
+            out("session.update", {
+              sessionID: SESSION,
+              permissions: [...t3Rules, ...names.map((name) => allowed(connectorServer(name)))],
+            }),
+            reply("session.update", null),
+            add(server, "http://127.0.0.1:3773/mcp"),
+            reply("mcp.add", null),
+            // first fits the window; second borrows past it with the slot first left alone.
+            ...names.flatMap(addTimedConnector),
+            ...turn,
+            ...removeServers([server, ...names.map(connectorServer)]),
+          ],
+          {
+            version: "2.4.5",
+            shellRecovery: shellRecovery245,
+            beforeResponse: clock.beforeResponse,
+          },
+        );
+
+        const result = yield* clock.runTurn(runtime, thread);
+        assert.deepEqual(result.sent, ["t3", ...names]);
+        clock.timing = false;
+        yield* runtime.unloadThread!({ providerThread: thread });
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("stops waiting for a late warm add that stalls when the allowance ends", () =>
+      Effect.gen(function* () {
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const names = ["early", "late"] as const;
+        const location = makeBrokerLocation();
+        for (const name of names) location.cached.add(name);
+        const credential = location.credential();
+        yield* setConnectors(
+          names.map((name) => connector(name, name)),
+          undefined,
+          credential.readiness,
+          credential.outcome,
+        );
+        yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+        const entered = yield* Queue.unbounded<string>();
+        const durations: Record<string, number> = {
+          [server]: 4_500,
+          [connectorServer("early")]: 3_500,
+        };
+        const prompts: Array<unknown> = [];
+        const { runtime, thread } = yield* resumed(
+          [
+            out("session.update", {
+              sessionID: SESSION,
+              permissions: [...t3Rules, ...names.map((name) => allowed(connectorServer(name)))],
+            }),
+            reply("session.update", null),
+            add(server, "http://127.0.0.1:3773/mcp"),
+            reply("mcp.add", null),
+            ...addTimedConnector("early"),
+            // Admitted at 8 s, warm and estimated at 1 s; OpenCode never answers it.
+            add(connectorServer("late"), "http://127.0.0.1:3773/mcp/connectors/connector-late", {
+              startup: 4_000,
+              catalog: 4_000,
+            }),
+            reply("mcp.add", "<hang>"),
+            ...turn,
+            ...removeServers([server, connectorServer("early"), connectorServer("late")]),
+          ],
+          {
+            version: "2.4.5",
+            shellRecovery: shellRecovery245,
+            onPrompt: (input) => prompts.push(input),
+            beforeResponse: (path, method) => {
+              const name = path.slice("/api/experimental/mcp/".length);
+              const ms = method === "PUT" ? durations[name] : undefined;
+              return ms === undefined
+                ? Effect.void
+                : Queue.offer(entered, name).pipe(Effect.andThen(Effect.sleep(ms)));
+            },
+          },
+        );
+
+        const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+        const started = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
+        assert.equal(yield* Queue.take(entered), server);
+        yield* TestClock.adjust("4500 millis");
+        assert.equal(yield* Queue.take(entered), connectorServer("early"));
+        yield* TestClock.adjust("3500 millis");
+        yield* TestClock.adjust("999 millis");
+        assert.lengthOf(prompts, 0);
+        // 9 s: the allowance ends, not the 10 s watchdog started at 8 s.
+        yield* TestClock.adjust("1 millis");
+        yield* Fiber.join(started);
+        assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+        assert.lengthOf(prompts, 1);
+        // The cut-off add may still be running in OpenCode; its removal waits until it settles.
+        yield* TestClock.adjust("10 seconds");
+        yield* runtime.unloadThread!({ providerThread: thread });
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("stops waiting for the add lock another thread holds when the allowance ends", () =>
+      Effect.gen(function* () {
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const names = ["one", "two"] as const;
+        const location = makeBrokerLocation();
+        for (const name of names) location.cached.add(name);
+        const credential = location.credential();
+        // A slow broker read for two lets the other thread's add take the lock first.
+        let slowRead = true;
+        yield* setConnectors(
+          names.map((name) => connector(name, name)),
+          undefined,
+          credential.readiness,
+          (connectorId) =>
+            connectorId === "connector-two" && slowRead
+              ? Effect.sleep("1 second").pipe(
+                  Effect.andThen(
+                    Effect.sync(() => {
+                      slowRead = false;
+                    }),
+                  ),
+                  Effect.andThen(credential.outcome(connectorId)),
+                )
+              : credential.outcome(connectorId),
+        );
+        // The other thread holds the add lock with a PUT OpenCode never answers, until its own
+        // allowance ends a second after this thread's.
+        const holder = makeBrokerLocation().credential();
+        const threadB = ThreadId.make("thread:opencode2-adapter:b");
+        const SESSION_B = "ses_f148ca2deffeBBBBBBBBBBBBBB";
+        const serverB = `t3-code-${NodeCrypto.createHash("sha256").update(threadB).digest("hex").slice(0, 16)}`;
+        yield* mcpSessions.set({
+          ...(yield* mcpSessions.read(threadId))!,
+          threadId: threadB,
+          providerSessionId: "mcp:opencode2-adapter-b",
+          connectors: [connector("stall", "stall")],
+          readConnectorDiscoveryState: holder.readiness,
+          readConnectorRegistrationOutcome: holder.outcome,
+        });
+        yield* Effect.addFinalizer(() => mcpSessions.clear(threadB));
+        yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+        const entered = yield* Queue.unbounded<string>();
+        const durations: Record<string, number> = {
+          [server]: 500,
+          [connectorServer("one")]: 4_000,
+          [serverB]: 500,
+        };
+        const prompts: Array<unknown> = [];
+        const rulesB = [
+          t3Rules[0],
+          mcpRules[0],
+          { action: `${serverB}_*`, resource: "*", effect: "allow" },
+          mcpRules[2],
+          allowed(`${serverB}-stall`),
+        ];
+        const forB = (entries: ReadonlyArray<ProviderReplayEntry>): ProviderReplayEntry[] =>
+          JSON.parse(JSON.stringify(entries).split(SESSION).join(SESSION_B));
+        const timed = { startup: 4_000, catalog: 4_000 };
+        const { runtime, thread } = yield* resumed(
+          [
+            out("session.update", {
+              sessionID: SESSION,
+              permissions: [...t3Rules, ...names.map((name) => allowed(connectorServer(name)))],
+            }),
+            reply("session.update", null),
+            out("session.create", {
+              id: null,
+              parentID: null,
+              title: null,
+              agent: null,
+              model: { providerID: "opencode", id: "big-pickle" },
+              location: { directory: WORK },
+              metadata: null,
+              permissions: rulesB,
+            }),
+            replyData("session.create", sessionInfo({ id: SESSION_B, permissions: rulesB })),
+            // 0 s: this thread starts; one holds the lock until 4.5 s.
+            add(server, "http://127.0.0.1:3773/mcp"),
+            reply("mcp.add", null),
+            ...addTimedConnector("one"),
+            // 1 s: the other thread starts and waits for the lock.
+            add(serverB, "http://127.0.0.1:3773/mcp"),
+            reply("mcp.add", null),
+            add(`${serverB}-stall`, "http://127.0.0.1:3773/mcp/connectors/connector-stall", timed),
+            reply("mcp.add", "<hang>"),
+            // 9 s: this thread's allowance ends while two still waits for the lock.
+            ...turn,
+            // 10 s: the other thread's allowance ends.
+            out("session.instructions.entry.put", {
+              sessionID: SESSION_B,
+              key: "t3-code",
+              value: "<any>",
+            }),
+            reply("session.instructions.entry.put", null),
+            ...forB(turn),
+            ...removeServers([server, connectorServer("one")]),
+            ...removeServers([serverB, `${serverB}-stall`]),
+          ],
+          {
+            version: "2.4.5",
+            shellRecovery: shellRecovery245,
+            onPrompt: (input) => prompts.push(input),
+            beforeResponse: (path, method) => {
+              const name = path.slice("/api/experimental/mcp/".length);
+              const ms = method === "PUT" ? durations[name] : undefined;
+              return ms === undefined
+                ? Effect.void
+                : Queue.offer(entered, name).pipe(Effect.andThen(Effect.sleep(ms)));
+            },
+          },
+        );
+        const other = yield* runtime.ensureThread({
+          threadId: threadB,
+          modelSelection: bigPickle,
+          runtimePolicy: policy(),
+        });
+
+        const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+        const started = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
+        assert.equal(yield* Queue.take(entered), server);
+        yield* TestClock.adjust("500 millis");
+        assert.equal(yield* Queue.take(entered), connectorServer("one"));
+        yield* TestClock.adjust("500 millis");
+        const startedB = yield* runtime
+          .startTurn({ ...turnInput(other), threadId: threadB })
+          .pipe(Effect.forkScoped);
+        yield* TestClock.adjust("3500 millis");
+        assert.equal(yield* Queue.take(entered), serverB);
+        // 5 s: stall takes the lock; 5.5 s: two asks for it.
+        yield* TestClock.adjust("500 millis");
+        yield* TestClock.adjust("500 millis");
+        yield* TestClock.adjust("3499 millis");
+        assert.lengthOf(prompts, 0);
+        yield* TestClock.adjust("1 millis");
+        yield* Fiber.join(started);
+        assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+        assert.lengthOf(prompts, 1);
+        yield* TestClock.adjust("1 second");
+        yield* Fiber.join(startedB);
+        assert.lengthOf(prompts, 2);
+        yield* TestClock.adjust("10 seconds");
+        yield* runtime.unloadThread!({ providerThread: thread });
+        yield* runtime.unloadThread!({ providerThread: other });
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect(
+      "replaces a connection whose first catalog failed after initialize, then keeps it",
+      () =>
+        Effect.gen(function* () {
+          const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+          const location = makeBrokerLocation();
+          const credential = location.credential();
+          // Initialize succeeds and the first tools/list fails: the broker answers the empty
+          // fallback, records that outcome and asks for a retry.
+          let readiness: "ok" | "retry" = "ok";
+          let recovered = false;
+          yield* setConnectors(
+            [connector("alpha", "alpha"), connector("flaky", "flaky")],
+            undefined,
+            () => Effect.succeed(readiness),
+            credential.outcome,
+          );
+          yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+          const clock = yield* makeAddClock(
+            (name) => (name === "t3" ? 500 : 200),
+            (name, removal) => {
+              if (removal || name === "t3") return;
+              const real = name !== "flaky" || recovered;
+              credential.answer(name, real);
+              if (name === "flaky") readiness = real ? "ok" : "retry";
+            },
+          );
+          const t3Add = [add(server, "http://127.0.0.1:3773/mcp"), reply("mcp.add", null)];
+          const { runtime, thread } = yield* resumed(
+            [
+              out("session.update", {
+                sessionID: SESSION,
+                permissions: [
+                  ...t3Rules,
+                  allowed(connectorServer("alpha")),
+                  allowed(connectorServer("flaky")),
+                ],
+              }),
+              reply("session.update", null),
+              ...t3Add,
+              ...addTimedConnector("alpha"),
+              ...addTimedConnector("flaky"),
+              ...turn,
+              // Its held connection is empty: removed, then added again.
+              ...t3Add,
+              ...addTimedConnector("alpha"),
+              ...removeServers([connectorServer("flaky")]),
+              ...addTimedConnector("flaky"),
+              ...turn,
+              // The broker recorded the real catalog: the connection stays, and its unmeasured
+              // re-add goes first.
+              ...t3Add,
+              ...addTimedConnector("flaky"),
+              ...addTimedConnector("alpha"),
+              ...turn,
+              ...removeServers([server, connectorServer("alpha"), connectorServer("flaky")]),
+            ],
+            {
+              version: "2.4.5",
+              shellRecovery: shellRecovery245,
+              beforeResponse: clock.beforeResponse,
+            },
+          );
+
+          const first = yield* clock.runTurn(runtime, thread);
+          assert.deepEqual(first.sent, ["t3", "alpha", "flaky"]);
+          recovered = true;
+          const second = yield* clock.runTurn(runtime, thread);
+          assert.deepEqual(second.removed, ["flaky"]);
+          const third = yield* clock.runTurn(runtime, thread);
+          assert.deepEqual(third.removed, []);
+          assert.deepEqual(third.sent, ["t3", "flaky", "alpha"]);
+          clock.timing = false;
+          yield* runtime.unloadThread!({ providerThread: thread });
+        }).pipe(Effect.scoped),
     );
 
     it.effect("removes a connector whose add hit the watchdog when its thread unloads", () =>
